@@ -27,7 +27,8 @@ Every primitive is:
 ## The Inheritance Chain
 
 ```
-Level 0: Logical Primitives    identity, constant, not, and, or, equals, compare, compose
+Level 0: Primitives (16)       identity, constant, compose, apply, partial, flip, tap, memoize
+                               not, and, or, equals, compare, pair, nothing, is-type
             │
 Level 1: Control Primitives    if-then, select, guard, pipe, apply, partial
             │
@@ -84,16 +85,37 @@ One spec. Many implementations. Currently targeting:
 
 🧬 **Level 0: Logical Primitives** — specs written, first factory build pending
 
+### Functions & Composition
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
 | identity | ✅ | 10 | ⏳ | - | - | - |
 | constant | ✅ | 8 | ⏳ | - | - | - |
+| compose | ✅ | 12 | ⏳ | - | - | - |
+| apply | ✅ | 10 | ⏳ | - | - | - |
+| partial | ✅ | 11 | ⏳ | - | - | - |
+| flip | ✅ | 6 | ⏳ | - | - | - |
+| tap | ✅ | 8 | ⏳ | - | - | - |
+| memoize | ✅ | 9 | ⏳ | - | - | - |
+
+### Logic
+| Primitive | Spec | Scenarios | TS | PY | RS | GO |
+|-----------|------|-----------|----|----|----|----|
 | not | ✅ | 7 | ⏳ | - | - | - |
 | and | ✅ | 11 | ⏳ | - | - | - |
 | or | ✅ | 11 | ⏳ | - | - | - |
+
+### Comparison
+| Primitive | Spec | Scenarios | TS | PY | RS | GO |
+|-----------|------|-----------|----|----|----|----|
 | equals | ✅ | 12 | ⏳ | - | - | - |
 | compare | ✅ | 10 | ⏳ | - | - | - |
-| compose | ✅ | 12 | ⏳ | - | - | - |
+
+### Data & Types
+| Primitive | Spec | Scenarios | TS | PY | RS | GO |
+|-----------|------|-----------|----|----|----|----|
+| pair | ✅ | 10 | ⏳ | - | - | - |
+| nothing | ✅ | 11 | ⏳ | - | - | - |
+| is-type | ✅ | 10 | ⏳ | - | - | - |
 
 ## License
 

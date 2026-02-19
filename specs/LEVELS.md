@@ -1,29 +1,48 @@
 # EsperantCode — Level Map
 
-## Level 0: Logical Primitives (the axioms)
+## Level 0: Primitives (the axioms)
 The irreducible atoms. You cannot decompose these further. Everything else is built from combinations of these.
 
+### Functions & Composition
 ```
-identity    — x → x (the do-nothing function, the zero of composition)
-constant    — x → () → x (always returns the same value)
-not         — bool → bool (logical negation)
-and         — (bool, bool) → bool (logical conjunction)
-or          — (bool, bool) → bool (logical disjunction)
-equals      — (a, b) → bool (structural equality)
-compare     — (a, b) → -1 | 0 | 1 (ordering)
-compose     — (f, g) → x → g(f(x)) (right-to-left function composition — the primitive, pipe is sugar)
+identity    — x → x (the zero of composition)
+constant    — x → () → x (fixed value factory)
+compose     — (f, g) → x → g(f(x)) (the fundamental combinator)
+apply       — (f, x) → f(x) (function application made explicit)
+partial     — (f, ...args) → f with some args fixed (currying)
+flip        — f(a,b) → f(b,a) (argument reordering)
+tap         — (f) → x → { f(x); return x } (controlled side-effect window)
+memoize     — f → cached f (trade space for time)
 ```
 
-These 8 are the foundation. They are to code what {NOT, AND, OR} are to logic gates, what {0, successor} are to natural numbers.
+### Logic
+```
+not         — bool → bool (negation)
+and         — (bool, bool) → bool (conjunction, short-circuit)
+or          — (bool, bool) → bool (disjunction, short-circuit)
+```
+
+### Comparison
+```
+equals      — (a, b) → bool (structural equality)
+compare     — (a, b) → -1 | 0 | 1 (ordering)
+```
+
+### Data & Types
+```
+pair        — (a, b) → Pair (simplest container, atom of data structures)
+nothing     — the absence value (terminates lists, represents optional)
+is-type     — value → type name (runtime type inspection)
+```
+
+These 16 are the foundation. {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
 
 ## Level 1: Control Primitives (built from Level 0)
 ```
 if-then     — compose + not/and/or + branching
 select      — if-then applied N times with short-circuit
 guard       — and + equals + error collection
-pipe        — compose applied left-to-right (syntactic inversion of compose)
-apply       — f → x → f(x) (function application)
-partial     — f(a, b) → a → f_b(b) (partial application / currying)
+pipe        — compose applied left-to-right (syntactic sugar for compose chain)
 ```
 
 ## Level 2: Iteration Primitives (built from Level 1)
@@ -35,7 +54,6 @@ timeout     — compose + race between operation and timer
 
 ## Level 3: Data Primitives (built from Level 0-2)
 ```
-pair        — (a, b) → {first, second} (the simplest container)
 option      — value | nothing (nullable without null)
 result      — ok(value) | error(message) (guard's output formalized)
 list        — pair of (head, tail) (linked list from pairs)
