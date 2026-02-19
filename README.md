@@ -1,8 +1,8 @@
-# EsperantCode
+# uncode.it
 
-*The universal language of code.*
+*Strip code down to its universal essence.*
 
-Esperanto was designed to be everyone's second language — a bridge between cultures. EsperantCode is the same idea applied to software: **universal behavioral specs** that produce optimized implementations in any programming language.
+**unmake.it** unmakes fund administration. **uncode.it** uncodes software — reduces it to universal behavioral primitives that produce optimized implementations in any programming language.
 
 ## What Is This?
 
