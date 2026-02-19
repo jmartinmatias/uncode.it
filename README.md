@@ -8,7 +8,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 A coding factory that builds software from the absolute bottom up:
 
-1. **Logical primitives** — the irreducible axioms (`identity`, `not`, `and`, `or`, `equals`, `compare`, `compose`)
+1. **Logical primitives** — 16 fundamental building blocks spanning functions, logic, comparison, and data types
 2. **Control primitives** — built from logical primitives (`if-then`, `select`, `guard`, `pipe`)
 3. **Iteration primitives** — built from control primitives (`loop`, `retry`, `timeout`)
 4. **Data primitives** — built from all above (`pair`, `option`, `result`, `list`)
@@ -27,8 +27,9 @@ Every primitive is:
 ## The Inheritance Chain
 
 ```
-Level 0: Primitives (16)       identity, constant, compose, apply, partial, flip, tap, memoize
-                               not, and, or, equals, compare, pair, nothing, is-type
+Level 0: Logical Primitives (16)  Functions: identity, constant, compose, apply, partial, flip, tap, memoize
+                                  Logic: not, and, or  |  Comparison: equals, compare
+                                  Data: pair, nothing, is-type
             │
 Level 1: Control Primitives    if-then, select, guard, pipe, apply, partial
             │
