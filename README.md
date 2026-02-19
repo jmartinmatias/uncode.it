@@ -6,12 +6,15 @@
 
 ## What Is This?
 
-A coding factory that builds software from the bottom up:
+A coding factory that builds software from the absolute bottom up:
 
-1. **Amino acids** — the smallest composable primitives (`if-then`, `pipe`, `guard`, `retry`...)
-2. **Molecules** — combine 2-3 amino acids into higher patterns (`validator`, `fetcher`, `transformer`...)
-3. **Proteins** — combine molecules into functional units (`api-client`, `state-machine`, `pipeline`...)
-4. **And up.** Each level inherits from the one below. Never rewrites.
+1. **Logical primitives** — the irreducible axioms (`identity`, `not`, `and`, `or`, `equals`, `compare`, `compose`)
+2. **Control primitives** — built from logical primitives (`if-then`, `select`, `guard`, `pipe`)
+3. **Iteration primitives** — built from control primitives (`loop`, `retry`, `timeout`)
+4. **Data primitives** — built from all above (`pair`, `option`, `result`, `list`)
+5. **Composition patterns** — combine lower levels (`validator`, `fetcher`, `transformer`)
+6. **Functional units** — full components (`api-client`, `state-machine`, `pipeline`)
+7. **And up.** Each level inherits from the one below. Never rewrites.
 
 Every primitive is:
 - **Specified** in language-agnostic pseudocode
@@ -20,6 +23,26 @@ Every primitive is:
 - **Tested** against holdout scenarios the builder never saw
 - **Locked** when all council scores ≥ 4/5 and all scenarios pass
 - **Implemented** in multiple languages from the same spec
+
+## The Inheritance Chain
+
+```
+Level 0: Logical Primitives    identity, constant, not, and, or, equals, compare, compose
+            │
+Level 1: Control Primitives    if-then, select, guard, pipe, apply, partial
+            │
+Level 2: Iteration Primitives  loop, retry, timeout
+            │
+Level 3: Data Primitives       pair, option, result, list
+            │
+Level 4: Composition Patterns  validator, transformer, fetcher, matcher, emitter
+            │
+Level 5: Functional Units      api-client, state-machine, pipeline, queue, cache
+            │
+Level 6: Systems & Apps        Built entirely from locked lower levels
+```
+
+Each level is locked before the next begins. Optimization at Level 0 cascades upward through everything.
 
 ## The Council
 
@@ -41,18 +64,13 @@ Inspired by [StrongDM's Software Factory](https://www.strongdm.com): scenarios l
 
 The builder builds to the **spec**. The scenario runner tests against **scenarios**. If it passes both, the code actually works.
 
-## The Inheritance Chain
+## Dual Evolution
 
-```
-Level 0: Amino Acids      →  if-then, select, guard, pipe, loop, retry, timeout
-Level 1: Molecules         →  validator, transformer, fetcher, matcher, emitter
-Level 2: Proteins          →  api-client, state-machine, pipeline, queue, cache
-Level 3: Cells             →  service, worker, monitor, scheduler
-Level 4: Organs            →  auth-system, data-pipeline, event-bus, api-gateway
-Level 5: Organisms         →  Full applications (composition only, no new code)
-```
+The factory runs two parallel tracks:
 
-Each level is locked before the next begins. Optimization at Level 0 cascades upward through everything.
+**Code track** — builds and optimizes the primitives themselves.
+
+**Workflow track** — builds, forks, and optimizes the factory processes (how the builder is prompted, how the council runs, how retries work). Every build is also an A/B test of the factory's own workflow. By Level 1, the factory is empirically better than it was at Level 0.
 
 ## Languages
 
@@ -64,17 +82,18 @@ One spec. Many implementations. Currently targeting:
 
 ## Status
 
-🧬 **Level 0: Amino Acids** — specs written, first factory build pending
+🧬 **Level 0: Logical Primitives** — specs written, first factory build pending
 
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| if-then | ✅ | 12 | ⏳ | - | - | - |
-| select | ✅ | 10 | ⏳ | - | - | - |
-| guard | ✅ | 10 | ⏳ | - | - | - |
-| pipe | ✅ | 12 | ⏳ | - | - | - |
-| loop | ✅ | 12 | ⏳ | - | - | - |
-| retry | ✅ | 12 | ⏳ | - | - | - |
-| timeout | ✅ | 10 | ⏳ | - | - | - |
+| identity | ✅ | 10 | ⏳ | - | - | - |
+| constant | ✅ | 8 | ⏳ | - | - | - |
+| not | ✅ | 7 | ⏳ | - | - | - |
+| and | ✅ | 11 | ⏳ | - | - | - |
+| or | ✅ | 11 | ⏳ | - | - | - |
+| equals | ✅ | 12 | ⏳ | - | - | - |
+| compare | ✅ | 10 | ⏳ | - | - | - |
+| compose | ✅ | 12 | ⏳ | - | - | - |
 
 ## License
 
