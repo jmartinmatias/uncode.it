@@ -2,7 +2,7 @@
 
 *Strip code down to its universal essence.*
 
-**unmake.it** unmakes fund administration. **uncode.it** uncodes software — reduces it to universal behavioral primitives that produce optimized implementations in any programming language.
+Universal behavioral primitives that produce optimized implementations in any programming language.
 
 ## What Is This?
 
