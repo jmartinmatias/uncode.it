@@ -1,0 +1,25 @@
+{
+  "name": "uncode.it",
+  "version": "1.0.0",
+  "description": "*Strip code down to its universal essence.*",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://jmartinmatias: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@github.com/jmartinmatias/uncode.it.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/jmartinmatias/uncode.it/issues"
+  },
+  "homepage": "https://github.com/jmartinmatias/uncode.it#readme",
+  "devDependencies": {
+    "@types/node": "^25.3.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}
