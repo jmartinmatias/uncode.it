@@ -3,14 +3,39 @@
 ## Level -3: Mathematics (the theoretical contract)
 The ideas that prove computation is possible. Hardware implements these in silicon. Everything above is a projection of this layer.
 
+### Foundations
 ```
-boolean algebra   — true/false, AND/OR/NOT (Boole)
-set theory        — membership, union, intersection (Cantor)
-lambda calculus    — function abstraction + application (Church)
-recursion theory   — computability, halting (Turing)
-formal logic       — implication, quantifiers (Frege, Gödel)
-number theory      — natural numbers, successor (Peano)
-category theory    — composition, morphisms, functors (Mac Lane)
+propositional logic — AND/OR/NOT/IMPLIES, truth tables (Boole)
+first-order logic   — quantifiers ∀/∃, predicates, variables (Frege, Gödel)
+set theory          — membership, union, intersection, power set (Cantor, Zermelo)
+number theory       — natural numbers, successor, induction (Peano)
+```
+
+### Structures
+```
+functions           — injection, surjection, bijection, composition
+relations           — binary relations, equivalence, ordering
+cardinality         — countable, uncountable, diagonalization (Cantor)
+graph theory        — adjacency, connectivity, paths, cycles (Euler)
+combinatorics       — pigeonhole principle, counting
+```
+
+### Computation Theory
+```
+lambda calculus     — function abstraction + application (Church)
+finite automata     — DFA, NFA, regular languages (Kleene)
+regular expressions — pattern matching, Myhill-Nerode theorem
+context-free grammars — pushdown automata, parsing (Chomsky)
+Turing machines     — universal computation, tape model (Turing)
+computability       — decidability, recognizability, halting problem
+self-reference      — diagonalization, quines, fixed points (Gödel)
+```
+
+### Complexity
+```
+complexity classes  — P, NP, NP-complete, reductions (Cook, Karp)
+verifiers           — polynomial-time verification
+category theory     — composition, morphisms, functors (Mac Lane)
 ```
 
 **Below this line is philosophy. Above it is mathematics.**
