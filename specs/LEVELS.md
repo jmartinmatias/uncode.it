@@ -1,4 +1,4 @@
-# EsperantCode — Level Map
+# uncode.it — Level Map
 
 ## Level 0: Primitives (the axioms)
 The irreducible atoms. You cannot decompose these further. Everything else is built from combinations of these.
@@ -11,8 +11,6 @@ compose     — (f, g) → x → g(f(x)) (the fundamental combinator)
 apply       — (f, x) → f(x) (function application made explicit)
 partial     — (f, ...args) → f with some args fixed (currying)
 flip        — f(a,b) → f(b,a) (argument reordering)
-tap         — (f) → x → { f(x); return x } (controlled side-effect window)
-memoize     — f → cached f (trade space for time)
 ```
 
 ### Logic
@@ -35,46 +33,82 @@ nothing     — the absence value (terminates lists, represents optional)
 is-type     — value → type name (runtime type inspection)
 ```
 
-These 16 are the foundation. {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
+These 14 are the foundation. {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
 
-## Level 1: Control Primitives (built from Level 0)
-```
-if-then     — compose + not/and/or + branching
-select      — if-then applied N times with short-circuit
-guard       — and + equals + error collection
-pipe        — compose applied left-to-right (syntactic sugar for compose chain)
-```
+## Level 1: Molecules (built from Level 0)
 
-## Level 2: Iteration Primitives (built from Level 1)
+### Flow Control
 ```
-loop        — if-then + recursive apply (map, filter, reduce, until)
-retry       — loop + guard + timeout-aware
-timeout     — compose + race between operation and timer
+if-then     — conditional branching (compose + not/and/or)
+select      — pattern matching/selection (if-then applied N times)
+guard       — input validation/preconditions (and + equals + error collection)
+loop        — iteration (if-then + recursive apply)
+pipe        — left-to-right composition (syntactic sugar for compose chain)
 ```
 
-## Level 3: Data Primitives (built from Level 0-2)
+### Error Handling
+```
+try-catch   — structured error capture + recovery
+fallback    — try alternatives in order until one succeeds
+```
+
+### Collection Operations
+```
+map         — transform each element in a collection
+filter      — keep elements matching a predicate
+reduce      — accumulate a collection into a single value
+merge       — combine two or more values into one
+```
+
+### Side Effects & Caching
+```
+tap         — observe/log without altering data flow
+memo        — cache results for same inputs
+```
+
+### Timing & Async
+```
+retry       — repeat on failure with backoff
+timeout     — time-bounded execution
+debounce    — delay until input settles
+throttle    — limit execution frequency
+defer       — schedule for later execution
+race        — first of N concurrent to complete wins
+```
+
+### Fan-out / Fan-in
+```
+split       — send one input to multiple functions (broadcast)
+join        — combine multiple results into one (merge point)
+```
+
+**Total: 21 molecules** (7 original + 14 new)
+
+## Level 2: Proteins (combine 2-3 molecules)
 ```
 option      — value | nothing (nullable without null)
 result      — ok(value) | error(message) (guard's output formalized)
 list        — pair of (head, tail) (linked list from pairs)
-```
-
-## Level 4: Composition Patterns (built from Level 0-3)
-```
 validator   — guard + select + if-then
-transformer — pipe + loop + guard
-fetcher     — retry + timeout + guard
+transformer — pipe + map + filter + reduce
+fetcher     — retry + timeout + fallback + try-catch
 matcher     — select + pipe
 emitter     — constant + apply (event pattern)
 ```
 
-## Level 5: Functional Units (built from Level 4)
+## Level 3: Cells (combine proteins)
 ```
 api-client, state-machine, pipeline, queue, cache
 ```
 
-## Level 6+: Systems, Applications
+## Level 4: Organs (combine cells into systems)
+```
+auth-system, data-pipeline, event-bus, api-gateway
+```
+
+## Level 5: Organisms (full applications)
 Built entirely from locked lower levels.
+No new code — only composition + configuration.
 
 ---
 
