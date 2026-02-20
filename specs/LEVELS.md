@@ -9,8 +9,17 @@ identity    — x → x (the zero of composition)
 constant    — x → () → x (fixed value factory)
 compose     — (f, g) → x → g(f(x)) (the fundamental combinator)
 apply       — (f, x) → f(x) (function application made explicit)
-partial     — (f, ...args) → f with some args fixed (currying)
+partial     — (f, ...args) → f with some args fixed (manual)
+curry       — f(a,b,c) → a → b → c → result (structural auto-currying)
 flip        — f(a,b) → f(b,a) (argument reordering)
+noop        — (...args) → void (the zero of side effects)
+```
+
+### Data
+```
+pair        — (a, b) → Pair (simplest container, atom of data structures)
+nothing     — the absence value (terminates lists, represents optional)
+clone       — value → deep copy (referential isolation)
 ```
 
 ### Logic
@@ -26,14 +35,12 @@ equals      — (a, b) → bool (structural equality)
 compare     — (a, b) → -1 | 0 | 1 (ordering)
 ```
 
-### Data & Types
+### Types
 ```
-pair        — (a, b) → Pair (simplest container, atom of data structures)
-nothing     — the absence value (terminates lists, represents optional)
 is-type     — value → type name (runtime type inspection)
 ```
 
-These 14 are the foundation. {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
+These 17 are the foundation. {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
 
 ## Level 1: Molecules (built from Level 0)
 
