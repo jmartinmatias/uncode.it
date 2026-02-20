@@ -1,5 +1,22 @@
 # uncode.it — Level Map
 
+## Level -3: Mathematics (the theoretical contract)
+The ideas that prove computation is possible. Hardware implements these in silicon. Everything above is a projection of this layer.
+
+```
+boolean algebra   — true/false, AND/OR/NOT (Boole)
+set theory        — membership, union, intersection (Cantor)
+lambda calculus    — function abstraction + application (Church)
+recursion theory   — computability, halting (Turing)
+formal logic       — implication, quantifiers (Frege, Gödel)
+number theory      — natural numbers, successor (Peano)
+category theory    — composition, morphisms, functors (Mac Lane)
+```
+
+**Below this line is philosophy. Above it is mathematics.**
+
+---
+
 ## Level -2: Hardware (the physical contract)
 The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists.
 
