@@ -200,21 +200,79 @@ lens            — composable getter/setter for immutable deep updates
 
 **Total: 15 proteins** across 3 categories
 
-## Level 3: Cells (combine proteins)
+## Level 3: Cells (combine 2-3 proteins)
+
+### Services
 ```
-api-client, state-machine, pipeline, queue, cache
+api-client      — resilient HTTP client (fetcher + result + circuit-breaker + transformer)
+worker          — background task processor (stream + result + emitter + circuit-breaker)
+pipeline        — multi-stage processing with rollback (transformer + result + emitter + validator)
 ```
 
-## Level 4: Organs (combine cells into systems)
+### State & Storage
 ```
-auth-system, data-pipeline, event-bus, api-gateway
+state-machine   — explicit state transitions with guards (matcher + result + emitter + validator)
+store           — immutable state container with undo (lens + emitter + option + stream)
+cache           — key-value with TTL and LRU eviction (option + result + scheduler + emitter)
+queue           — async message queue with dead-letter (list + scheduler + result + emitter)
 ```
+
+### Integration
+```
+router          — pattern-based input dispatcher (matcher + result + validator + transformer)
+middleware      — composable interceptor chain (transformer + result + validator + emitter)
+monitor         — threshold-based watchdog with alerts (stream + validator + emitter + circuit-breaker)
+```
+
+**Total: 10 cells** across 3 categories
+
+## Level 4: Organs (combine 2-3 cells into systems)
+
+### External Interface
+```
+api-gateway          — HTTP service layer (router + middleware + cache + monitor + state-machine)
+auth-system          — authentication + authorization (store + middleware + cache + api-client + state-machine)
+notification-system  — multi-channel delivery (router + queue + cache + worker + store)
+```
+
+### Internal Systems
+```
+data-pipeline        — ETL orchestration (pipeline + queue + worker + monitor + cache)
+event-bus            — application event system (queue + router + store + worker + monitor)
+task-engine          — workflow orchestration (state-machine + pipeline + queue + worker + store + monitor)
+```
+
+**Total: 6 organs** across 2 categories
 
 ## Level 5: Organisms (full applications)
-Built entirely from locked lower levels.
-No new code — only composition + configuration.
+Built entirely from locked lower levels. No new code — only composition + configuration.
+
+```
+web-service     — complete web application (api-gateway + auth + data-pipeline + event-bus + task-engine + notifications)
+cli-tool        — command-line application (router + task-engine + data-pipeline + notification-system)
+agent           — autonomous AI agent (task-engine + event-bus + data-pipeline + api-gateway + notification-system)
+```
+
+**Total: 3 organisms**
+
+The `agent` is the meta-layer: the organism that reads specs and builds all other organisms. Level 5 building Levels 0-4. The dark factory's soul.
 
 ---
+
+## Summary
+
+| Level | Name | Count | What |
+|-------|------|-------|------|
+| -3 | Mathematics | 20 | Theoretical foundations |
+| -2 | Hardware | 6 | Physical primitives |
+| -1 | Substrate | 10 | Runtime contract |
+| 0 | Axioms | 17 | Irreducible primitives |
+| 1 | Molecules | 21 | Single-purpose compositions |
+| 2 | Proteins | 15 | Functional building blocks |
+| 3 | Cells | 10 | Standalone services |
+| 4 | Organs | 6 | Multi-cell systems |
+| 5 | Organisms | 3 | Complete applications |
+| **Total** | | **108** | **From Turing to apps** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.
