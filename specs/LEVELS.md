@@ -1,5 +1,21 @@
 # uncode.it — Level Map
 
+## Level -2: Hardware (the physical contract)
+The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists.
+
+```
+registers    — store/retrieve bits
+arithmetic   — add, subtract, compare bits
+addressing   — locate a position in memory
+branching    — jump to a different instruction
+clock        — sequential execution tick
+I/O          — read/write to the outside world
+```
+
+**Below this line is physics. Above it is logic.**
+
+---
+
 ## Level -1: Substrate (the runtime contract)
 What uncode.it expects to exist but does not build. These are the host language's responsibility. If your target language provides these, uncode.it can run on it.
 
