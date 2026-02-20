@@ -1,5 +1,25 @@
 # uncode.it — Level Map
 
+## Level -1: Substrate (the runtime contract)
+What uncode.it expects to exist but does not build. These are the host language's responsibility. If your target language provides these, uncode.it can run on it.
+
+```
+function-call   — invoke a function with arguments
+assignment      — bind a value to a name
+reference       — retrieve a value by name
+scope           — lexical variable containment
+recursion       — a function can call itself
+evaluation      — expressions produce values
+memory          — values persist within scope lifetime
+exception       — throw/catch mechanism (for try-catch to wrap)
+concurrency     — async/await or equivalent (for race, defer, debounce)
+collection      — ordered iterable structure (for map, filter, reduce)
+```
+
+**Below this line is your language's problem. Above it is ours.**
+
+---
+
 ## Level 0: Primitives (the axioms)
 The irreducible atoms. You cannot decompose these further. Everything else is built from combinations of these.
 
