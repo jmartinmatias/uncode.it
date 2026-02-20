@@ -170,16 +170,35 @@ join        — combine multiple results into one (merge point)
 **Total: 21 molecules** (7 original + 14 new)
 
 ## Level 2: Proteins (combine 2-3 molecules)
+
+### Data Types
 ```
-option      — value | nothing (nullable without null)
-result      — ok(value) | error(message) (guard's output formalized)
-list        — pair of (head, tail) (linked list from pairs)
-validator   — guard + select + if-then
-transformer — pipe + map + filter + reduce
-fetcher     — retry + timeout + fallback + try-catch
-matcher     — select + pipe
-emitter     — constant + apply (event pattern)
+option          — value | nothing (nullable without null)
+result          — ok(value) | error(message) (explicit error handling)
+list            — immutable linked list (pair + nothing)
+iterator        — lazy pull-based sequences (infinite-safe)
+stream          — async push-based data flow (observable)
 ```
+
+### Patterns
+```
+validator       — multi-rule validation, collects all errors
+transformer     — composable ETL pipeline (map + filter + reduce)
+fetcher         — resilient async calls (retry + timeout + fallback)
+matcher         — pattern matching on values (when/otherwise)
+emitter         — publish-subscribe event system
+```
+
+### Infrastructure
+```
+circuit-breaker — fail fast after N failures (closed/open/half-open)
+pool            — limit concurrent execution (resource management)
+batch           — process collections in bounded chunks
+scheduler       — priority queue with rate limiting and timing
+lens            — composable getter/setter for immutable deep updates
+```
+
+**Total: 15 proteins** across 3 categories
 
 ## Level 3: Cells (combine proteins)
 ```
