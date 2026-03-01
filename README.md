@@ -87,9 +87,9 @@ done
 ## Languages
 
 One spec. Many implementations. Currently shipping:
-- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15, Level 3: 10/10) — **L0-L3 Complete**
-- **Python** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15, Level 3: 10/10) — **L0-L3 Complete** (composed from L0-L2)
-- **Go** 🚧 (Level 2P3: fetcher shipped, Levels 0-1 planned for Q2 2026)
+- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15, Level 3: 10/10) — **L0-L3 Complete (5.0/5.0)**
+- **Python** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15, Level 3: 10/10) — **L0-L3 Complete (5.0/5.0)**
+- **Go** 🚧 (Level 0: 19/19 at 5.0/5.0, Level 1 building, Level 2P3: fetcher shipped)
 - **Rust** ⏳ (planned for Q3 2026)
 
 **Multi-Language Status:**
