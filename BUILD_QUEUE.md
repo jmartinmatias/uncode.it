@@ -16,7 +16,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 4 | constant | ✅ 8/8 |
 | 5 | equals | ✅ 12/12 |
 | 6 | flip | ✅ 6/6 |
-| 7 | is-type | ⏳ |
+| 7 | is-type | ✅ 10/10 |
 | 8 | memoize | ⏳ |
 | 9 | noop | ⏳ |
 | 10 | nothing | ⏳ |
