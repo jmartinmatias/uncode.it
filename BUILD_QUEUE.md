@@ -10,7 +10,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 
 | # | Primitive | Status |
 |---|-----------|--------|
-| 1 | and | ⏳ |
+| 1 | and | ✅ 12/12 |
 | 2 | clone | ⏳ |
 | 3 | compare | ⏳ |
 | 4 | constant | ⏳ |
