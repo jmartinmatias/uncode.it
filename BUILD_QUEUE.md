@@ -39,9 +39,9 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 22 | filter | ✅ 20/20 |
 | 23 | map | ✅ 20/20 |
 | 24 | reduce | ✅ 21/21 |
-| 25 | merge | ⏳ |
-| 26 | split | ⏳ |
-| 27 | tap-l1 | ⏳ |
+| 25 | merge | ✅ 20/20 |
+| 26 | split | ✅ 20/20 |
+| 27 | tap-l1 | ✅ |
 | 28 | fallback | ⏳ |
 | 29 | race | ⏳ |
 | 30 | join | ⏳ |
