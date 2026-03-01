@@ -1,32 +1,30 @@
 /**
  * nothing — Level 0 Primitive
  * The absence of a value. The zero of data.
- * The singleton representing "there is no value here."
+ * Distinct from null/undefined but maps to them idiomatically.
  */
 
-// The singleton absence value — a unique symbol so it can't be confused with any real value
-const NOTHING_SYMBOL = Symbol('nothing');
+// Unique symbol ensures nothing is distinct from all other values
+const NOTHING_SYMBOL = Symbol('nothing')
 
-export type Nothing = { readonly __type: typeof NOTHING_SYMBOL };
+// The singleton absence value
+export const nothing: unique symbol = NOTHING_SYMBOL as unique symbol
 
-// The single Nothing value
-export const nothing: Nothing = Object.freeze({ __type: NOTHING_SYMBOL } as const) as Nothing;
+export type Nothing = typeof nothing
 
 /**
- * Returns true if the value is the nothing singleton.
- * 0, "", false, null, undefined are all NOT nothing — they are values.
+ * Returns true only for the nothing singleton.
+ * 0, "", false, null, undefined are all values — not nothing.
  */
 export function isNothing(value: unknown): value is Nothing {
-  return typeof value === 'object' && value !== null && (value as any).__type === NOTHING_SYMBOL;
+  return value === nothing
 }
 
 /**
- * Returns the value if it's not nothing, otherwise returns the fallback.
- * withDefault(nothing, 42) → 42
- * withDefault(5, 42) → 5
+ * Returns the value if it's not nothing, otherwise returns fallback.
  */
 export function withDefault<T>(value: T | Nothing, fallback: T): T {
-  return isNothing(value) ? fallback : (value as T);
+  return isNothing(value) ? fallback : (value as T)
 }
 
-export default { nothing, isNothing, withDefault };
+export default { nothing, isNothing, withDefault }
