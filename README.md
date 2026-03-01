@@ -31,7 +31,7 @@ Level 0: Logical Primitives (19)  Functions: identity, constant, compose, apply,
                                   Logic: not, and, or  |  Comparison: equals, compare, clone, is-type
                                   Data: pair, nothing
             │
-Level 1: Control Primitives    if-then ✅, pipe ✅, select, guard, loop, retry, timeout, filter, map, reduce...
+Level 1: Control Primitives    if-then ✅, pipe ✅, guard ✅, select ✅, loop ✅, retry ✅, timeout ✅, filter ✅, map ✅, reduce ✅, merge ✅, split ✅, tap ✅, fallback ✅, race ✅, join ✅, memo ✅, debounce ✅, throttle ✅, defer ✅, try-catch ✅
             │
 Level 2: Iteration Primitives  loop, retry, timeout
             │
@@ -91,7 +91,7 @@ done
 ## Languages
 
 One spec. Many implementations. Currently targeting:
-- TypeScript ✅ (Level 0 complete, Level 1 in progress)
+- TypeScript ✅ (Level 0 complete, Level 1 complete)
 - Python ⏳
 - Rust ⏳
 - Go ⏳
@@ -144,7 +144,7 @@ Mathematical foundation also complete:
 
 ---
 
-### 🚧 Level 1: Control Primitives — **IN PROGRESS** (9/21)
+### 🔒 Level 1: Control Primitives — **COMPLETE** (21/21)
 
 | Primitive  | Spec | Scenarios | TS | PY | RS | GO |
 |------------|------|-----------|----|----|----|----|
@@ -160,19 +160,19 @@ Mathematical foundation also complete:
 | reduce     | ✅   | 21        | ✅ | -  | -  | -  |
 | merge      | ✅   | 20        | ✅ | -  | -  | -  |
 | split      | ✅   | 20        | ✅ | -  | -  | -  |
-| tap-l1     | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| fallback   | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| race       | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| join       | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| memo       | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| debounce   | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| throttle   | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| defer      | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| try-catch  | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| tap-l1     | ✅   | 20        | ✅ | -  | -  | -  |
+| fallback   | ✅   | 20        | ✅ | -  | -  | -  |
+| race       | ✅   | 18        | ✅ | -  | -  | -  |
+| join       | ✅   | 15        | ✅ | -  | -  | -  |
+| memo       | ✅   | 24        | ✅ | -  | -  | -  |
+| debounce   | ✅   | 20        | ✅ | -  | -  | -  |
+| throttle   | ✅   | 18        | ✅ | -  | -  | -  |
+| defer      | ✅   | 15        | ✅ | -  | -  | -  |
+| try-catch  | ✅   | 17        | ✅ | -  | -  | -  |
 
 ---
 
-### ⏳ Level 2+: Not yet started
+### ⏳ Level 2+: Up next
 
 ## License
 

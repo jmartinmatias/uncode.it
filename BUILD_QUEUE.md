@@ -41,15 +41,15 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 24 | reduce | ✅ 21/21 |
 | 25 | merge | ✅ 20/20 |
 | 26 | split | ✅ 20/20 |
-| 27 | tap-l1 | ✅ |
-| 28 | fallback | ⏳ |
-| 29 | race | ⏳ |
-| 30 | join | ⏳ |
-| 31 | memo | ⏳ |
-| 32 | debounce | ⏳ |
-| 33 | throttle | ⏳ |
-| 34 | defer | ⏳ |
-| 35 | try-catch | ⏳ |
+| 27 | tap-l1 | ✅ 20/20 |
+| 28 | fallback | ✅ 20/20 |
+| 29 | race | ✅ 18/18 |
+| 30 | join | ✅ 15/15 |
+| 31 | memo | ✅ 24/24 |
+| 32 | debounce | ✅ 20/20 |
+| 33 | throttle | ✅ 18/18 |
+| 34 | defer | ✅ 15/15 |
+| 35 | try-catch | ✅ 17/17 |
 
 ---
 
