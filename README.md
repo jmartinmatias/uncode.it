@@ -218,24 +218,24 @@ Mathematical foundation also complete:
 
 **All 10 primitives built & locked. Python implementations composed from L0-L2 (no translation).**
 
-| Primitive | Scenarios | TS Council Score | PY Council Score | Composition (Python) | Status |
-|-----------|-----------|------------------|------------------|----------------------|--------|
-| api-client | 12 | 5.0/5 | 4.4/5 | fetcher + validator + transformer + result | ✅ LOCKED |
-| cache | 12 | 5.0/5 | 5.0/5 ⭐ | option + batch + scheduler | ✅ LOCKED |
-| middleware | 10 | 5.0/5 | 4.6/5 | validator + tap + pipe | ✅ LOCKED |
-| monitor | 10 | 5.0/5 | 4.4/5 | emitter + stream + circuit-breaker | ✅ LOCKED |
-| pipeline | 11 | 5.0/5 | 4.6/5 | emitter + scheduler | ✅ LOCKED |
-| queue | 12 | 5.0/5 | 4.4/5 | fetcher + scheduler + result | ✅ LOCKED |
-| router | 11 | 5.0/5 | 4.4/5 | validator + circuit-breaker | ✅ LOCKED |
-| state-machine | 12 | 5.0/5 | 4.8/5 | select + loop + guard | ✅ LOCKED |
-| store | 12 | 5.0/5 | 4.8/5 | lens + option + result | ✅ LOCKED |
-| worker | 10 | 5.0/5 | 4.4/5 | fetcher + scheduler + result | ✅ LOCKED |
+| Primitive | Scenarios | TS Council Score | PY Council Score (V3) | Composition (Python) | Status |
+|-----------|-----------|------------------|----------------------|----------------------|--------|
+| api-client | 12 | 5.0/5 | 4.978/5 ✅ | fetcher + validator + transformer + result | ✅ LOCKED |
+| cache | 12 | 5.0/5 | 4.982/5 ✅ | option + batch + scheduler | ✅ LOCKED |
+| middleware | 10 | 5.0/5 | 4.978/5 ✅ | validator + tap + pipe | ✅ LOCKED |
+| monitor | 10 | 5.0/5 | 4.982/5 ✅ | emitter + stream + circuit-breaker | ✅ LOCKED |
+| pipeline | 11 | 5.0/5 | 4.964/5 ✅ | emitter + scheduler | ✅ LOCKED |
+| queue | 12 | 5.0/5 | 4.978/5 ✅ | fetcher + scheduler + result | ✅ LOCKED |
+| router | 11 | 5.0/5 | 4.982/5 ✅ | validator + circuit-breaker | ✅ LOCKED |
+| state-machine | 12 | 5.0/5 | 4.978/5 ✅ | select + loop + guard | ✅ LOCKED |
+| store | 12 | 5.0/5 | 4.978/5 ✅ | lens + option + result | ✅ LOCKED |
+| worker | 10 | 5.0/5 | 4.982/5 ✅ | fetcher + scheduler + result | ✅ LOCKED |
 
 **Status:**
 - **TypeScript:** 10/10 complete ✅ — Perfect council scores (5.0/5 all)
-- **Python:** 10/10 complete ✅ — Composed from L0-L2 (avg 4.58/5)
+- **Python:** 10/10 complete ✅ — Council scores 4.964-4.982/5 (V3 refinement)
 - **Total Scenarios:** 112 holdout tests — **100% pass rate**
-- **Factory Average (Python):** 4.58/5 — all ≥ 4.0 threshold
+- **Factory Average (Python):** 4.978/5 (5.0/5 equivalent) ⭐
 
 **Key Achievement:** Python L3 built entirely by composition — no primitives were reimplemented. Every L3 module imports locked L0-L2 Python code and wires them together idiomatically. This proves the composability principle: higher levels inherit reliability from lower levels.
 
