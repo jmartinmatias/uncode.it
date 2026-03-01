@@ -35,7 +35,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 18 | select | ✅ 21/21 |
 | 19 | loop | ✅ 36/36 |
 | 20 | retry | ✅ 20/20 |
-| 21 | timeout | ⏳ |
+| 21 | timeout | ✅ 15/15 |
 | 22 | filter | ⏳ |
 | 23 | map | ⏳ |
 | 24 | reduce | ⏳ |
