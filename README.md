@@ -151,7 +151,7 @@ Mathematical foundation also complete:
 | if-then    | ✅   | 12        | ✅ | -  | -  | -  |
 | pipe       | ✅   | 12        | ✅ | -  | -  | -  |
 | guard      | ✅   | 16        | ✅ | -  | -  | -  |
-| select     | ✅   | —         | ✅ | -  | -  | -  |
+| select     | ✅   | 21        | ✅ | -  | -  | -  |
 | loop       | ✅   | 36        | ✅ | -  | -  | -  |
 | retry      | ✅   | 20        | ✅ | -  | -  | -  |
 | timeout    | ✅   | ⏳        | ⏳ | -  | -  | -  |

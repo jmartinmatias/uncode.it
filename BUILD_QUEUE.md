@@ -32,7 +32,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 15 | if-then | ✅ 12/12 |
 | 16 | pipe | ✅ 12/12 |
 | 17 | guard | ✅ 16/16 |
-| 18 | select | ✅ |
+| 18 | select | ✅ 21/21 |
 | 19 | loop | ✅ 36/36 |
 | 20 | retry | ✅ 20/20 |
 | 21 | timeout | ⏳ |
