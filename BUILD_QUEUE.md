@@ -12,7 +12,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 |---|-----------|--------|
 | 1 | and | ✅ 12/12 |
 | 2 | clone | ✅ 12/12 |
-| 3 | compare | ⏳ |
+| 3 | compare | ✅ 10/10 |
 | 4 | constant | ⏳ |
 | 5 | equals | ⏳ |
 | 6 | flip | ⏳ |
