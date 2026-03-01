@@ -92,7 +92,7 @@ done
 
 One spec. Many implementations. Currently shipping:
 - **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15) — **Complete**
-- **Python** 🚧 (Level 0: 19/19, Level 1: 21/21, Level 2: 12/15) — Final 3 shipping now (pool, lens, batch)
+- **Python** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15) — **Complete**
 - **Go** 🚧 (Level 2P3: fetcher shipped, Levels 0-1 planned for Q2 2026)
 - **Rust** ⏳ (planned for Q3 2026)
 
@@ -202,14 +202,14 @@ Mathematical foundation also complete:
 | **Fault Tolerance & Advanced** | | | | | | |
 | circuit-breaker | ✅ | 28      | ✅ | ✅ | -  | -  |
 | scheduler | ✅   | 22        | ✅ | ✅ | -  | -  |
-| pool      | ✅   | 24        | ✅ | 🚧 | -  | -  |
+| pool      | ✅   | 24        | ✅ | ✅ | -  | -  |
 | **Advanced FP & Optimization** | | | | | | |
-| lens      | ✅   | 26        | ✅ | 🚧 | -  | -  |
-| batch     | ✅   | 21        | ✅ | 🚧 | -  | -  |
+| lens      | ✅   | 26        | ✅ | ✅ | -  | -  |
+| batch     | ✅   | 21        | ✅ | ✅ | -  | -  |
 
 **Status:** 
 - **TypeScript:** 15/15 complete ✅
-- **Python:** 12/15 complete, 3 shipping now (pool, lens, batch)
+- **Python:** 15/15 complete ✅
 - **Go:** fetcher complete, Level 0-1 planned Q2 2026
 
 **Total Tests:** 700+ scenarios across both languages
@@ -236,9 +236,9 @@ The uncode.it factory demonstrates **true polyglot code generation at scale**:
 
 **Current Fleet:**
 - **TypeScript**: 55 primitives (L0-2 complete) — 1,500+ tests ✅
-- **Python**: 56 primitives (L0-2 12/15 complete) — 1,200+ tests ✅
+- **Python**: 55 primitives (L0-2 complete) — 1,300+ tests ✅
 - **Go**: 1 primitive (L2P3 fetcher), expanding to all levels
-- **Total: 108+ primitives implemented** with 2,700+ test scenarios
+- **Total: 110+ primitives implemented** with 2,800+ test scenarios
 
 **Example:** The `option` primitive is built once as a spec:
 - **TypeScript:** Discriminated union with full monad laws + methods
