@@ -45,4 +45,37 @@ pipe(
 This reads like a DSL already.
 
 ---
+
+## The Dark Factory Model — LLM Fine-Tuning Vision
+
+**JL insight (2026-03-01):** The factory output is the perfect training corpus for a specialized LLM.
+
+### The Dataset We're Building
+- **Universal specs** — language-agnostic behavioral contracts (the logical form)
+- **Idiomatic implementations** — TypeScript, Python, Rust, Go (each in its native paradigm)
+- **Cross-language mappings** — how `memoize` → `lru_cache` (Python) → `RefCell<HashMap>` (Rust)
+- **Verified correctness** — every primitive passes holdout scenarios
+- **Language philosophy** embedded — when `all()` beats a loop, when traits beat interfaces
+
+### What the Model Would Learn
+- The **native logical form** underneath all programming
+- How behavioral specs → idiomatic implementations in ANY language
+- Cross-paradigm translation (functional ↔ OOP ↔ procedural ↔ systems)
+- Architecture-agnostic reasoning about computation
+
+### The Vision
+Input: `"Build a retry primitive with exponential backoff"`
+Output:
+- Python: `@functools.wraps` + `time.sleep(delay * (2 ** attempt))`
+- Rust: `tokio::time::sleep(Duration::from_millis(...))`
+- TypeScript: `Promise<T>` with `setTimeout`
+
+Each natively idiomatic — not translated, not ported. **Thought in the target language.**
+
+### Why This Is Unique
+By the time we have 4 languages × 100+ primitives across all levels, we have the richest computational abstraction dataset ever built. A model trained on this doesn't just code — it thinks in universal computational patterns and expresses them in any paradigm natively.
+
+**That's not a coding assistant. That's a computational intelligence.**
+
+---
 *Added: 2026-03-01 — from JL brainstorming session*
