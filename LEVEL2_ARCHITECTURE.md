@@ -91,20 +91,66 @@ Built from: tap (Level 1) + functional callbacks
 Scenarios: pub/sub, event-driven architecture
 ```
 
-## Deferred (Specialized)
+## Specialized & Optional (5)
 
-- **circuit-breaker** — Fault tolerance (domain-specific, can be built from Level 2 patterns)
-- **scheduler** — Task scheduling (domain-specific)
-- **pool** — Resource pooling (optimization concern)
-- **lens** — Functional optics (advanced FP, not essential)
-- **batch** — Batching/chunking (composable from Level 2)
+#### 11. **circuit-breaker** — Fault tolerance
+```
+state: closed | open | half-open
+Built from: result + state machine pattern (Level 1 select + loop)
+Scenarios: fail fast, recover gradually, threshold-based tripping
+```
 
-## Build Order
+#### 12. **scheduler** — Task scheduling
+```
+schedule(task, delay) / scheduleRepeating(task, interval)
+Built from: Level 1 defer + timeout
+Scenarios: delayed execution, periodic tasks, priority queues
+```
 
-**Phase 1 (Core):** option, result, list, iterator (2-3 days)
-**Phase 2 (Composition):** validator, transformer, matcher (1-2 days)
-**Phase 3 (Real-world):** fetcher (1 day)
-**Phase 4 (If needed):** stream, emitter (1-2 days)
+#### 13. **pool** — Resource pooling (connection, thread, etc)
+```
+acquire() → resource or wait, release(resource)
+Built from: result + iterator (semaphore pattern)
+Scenarios: connection pooling, concurrency limits, resource reuse
+```
+
+#### 14. **lens** — Functional optics (deeply composable getters/setters)
+```
+lens.get(obj) / lens.set(obj, newVal) / lens.modify(obj, fn)
+Built from: function composition (Level 0) + immutability patterns
+Scenarios: deeply nested data updates, composable property access
+```
+
+#### 15. **batch** — Batching/chunking operations
+```
+batch(items, batchSize) → list<list>
+Built from: list + transformer
+Scenarios: process in chunks, batch API calls, memory-efficient streaming
+```
+
+## Build Order — All 15 Primitives
+
+**Phase 1 (Core Foundation) — 2-3 days**
+- option, result, list, iterator
+
+**Phase 2 (Composition Patterns) — 1-2 days**
+- validator, transformer, matcher
+
+**Phase 3 (Real-world Integration) — 1 day**
+- fetcher
+
+**Phase 4 (Advanced Sequences) — 1-2 days**
+- stream, emitter
+
+**Phase 5 (Fault Tolerance & Advanced) — 1-2 days**
+- circuit-breaker, scheduler, pool
+
+**Phase 6 (Advanced FP & Optimization) — 1 day**
+- lens, batch
+
+**Total:** ~7-10 days for complete Level 2 (all languages)
+
+**Parallelization:** Can build TypeScript + Python simultaneously. TypeScript first (validation), Python/Rust/Go follow from same specs.
 
 ## Holdout Principle
 
