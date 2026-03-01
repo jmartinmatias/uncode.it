@@ -110,9 +110,9 @@ Mathematical foundation also complete:
 ### Functions & Composition
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| identity  | ✅   | —         | ✅ | -  | -  | -  |
+| identity  | ✅   | 10        | ✅ | -  | -  | -  |
 | constant  | ✅   | 8         | ✅ | -  | -  | -  |
-| compose   | ✅   | —         | ✅ | -  | -  | -  |
+| compose   | ✅   | 13        | ✅ | -  | -  | -  |
 | apply     | ✅   | 17        | ✅ | -  | -  | -  |
 | partial   | ✅   | 13        | ✅ | -  | -  | -  |
 | flip      | ✅   | 6         | ✅ | -  | -  | -  |
@@ -124,7 +124,7 @@ Mathematical foundation also complete:
 ### Logic
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| not       | ✅   | —         | ✅ | -  | -  | -  |
+| not       | ✅   | 10        | ✅ | -  | -  | -  |
 | and       | ✅   | 12        | ✅ | -  | -  | -  |
 | or        | ✅   | 12        | ✅ | -  | -  | -  |
 
