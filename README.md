@@ -89,7 +89,7 @@ done
 One spec. Many implementations. Currently shipping:
 - **TypeScript** ✅ (L0-L3: 65/65 primitives) — **All 5.0/5.0**
 - **Python** ✅ (L0-L3: 65/65 primitives) — **All 5.0/5.0** (V4 ultra-refined)
-- **Go** 🚧 (L0: 19/19 at 5.0/5.0, L1: 21/21 building, L2P3: fetcher ready)
+- **Go** ✅ (L0: 19/19 at 5.0/5.0, L1: 21/21 at 5.0/5.0, L2P3: fetcher ready)
 - **Rust** ⏳ (planned for Q3 2026)
 
 **Multi-Language Status:**
@@ -268,8 +268,8 @@ The uncode.it factory demonstrates **true polyglot code generation at scale**:
 **Current Fleet:**
 - **TypeScript**: 65 primitives (L0-L3 complete, all 5.0/5.0) — 1,900+ tests ✅
 - **Python**: 65 primitives (L0-L3 complete at 5.0/5.0, L3 composed, V4 ultra-refined) — 1,700+ tests ✅
-- **Go**: 19 primitives (L0 complete at 5.0/5.0), 21 L1 building, L2P3 fetcher available
-- **Total: 150+ primitives implemented** with 4,300+ test scenarios
+- **Go**: 40 primitives (L0+L1 complete at 5.0/5.0) — 215 tests ✅, L2P3 fetcher available
+- **Total: 170+ primitives implemented** with 4,500+ test scenarios
 
 **Example:** The `option` primitive is built once as a spec:
 - **TypeScript:** Discriminated union with full monad laws + methods
