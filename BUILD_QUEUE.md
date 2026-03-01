@@ -37,7 +37,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 20 | retry | ✅ 20/20 |
 | 21 | timeout | ✅ 15/15 |
 | 22 | filter | ✅ 20/20 |
-| 23 | map | ⏳ |
+| 23 | map | ✅ 20/20 |
 | 24 | reduce | ⏳ |
 | 25 | merge | ⏳ |
 | 26 | split | ⏳ |
