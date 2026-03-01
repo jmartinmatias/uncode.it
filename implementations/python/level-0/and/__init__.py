@@ -1,41 +1,45 @@
 """
 and — Level 0 Primitive
-Logical conjunction with short-circuit evaluation.
+
+Logical conjunction with short-circuit evaluation and predicate combining.
 """
 
-from typing import Callable, TypeVar, Union
+from typing import Callable, TypeVar
 
 T = TypeVar("T")
 
 
-def and_(a: bool, b: Union[bool, Callable[[], bool]]) -> bool:
-    """Direct conjunction with short-circuit on first false.
+def and_(a: bool, b: bool) -> bool:
+    """Direct short-circuit conjunction of two boolean values.
 
-    If a is False, b is never evaluated (even if callable).
+    Python's native ``and`` operator provides short-circuit semantics:
+    if *a* is falsy, *b* is never further evaluated in compound expressions.
+
+    Args:
+        a: First operand.
+        b: Second operand.
+
+    Returns:
+        True if both *a* and *b* are truthy, False otherwise.
     """
-    if not a:
-        return False
-    return b() if callable(b) else b
+    return bool(a and b)
 
 
-def and_fn(
-    pred1: Callable[[T], bool],
-    pred2: Callable[[T], bool],
-) -> Callable[[T], bool]:
-    """Combine two predicates: both must return True for a given value."""
-    return lambda x: pred1(x) and pred2(x)
+def combine_predicates(*predicates: Callable[[T], bool]) -> Callable[[T], bool]:
+    """Combine any number of predicates into one: all must return True.
 
+    Uses ``all()`` with a generator expression for lazy short-circuit
+    evaluation — stops at the first predicate that returns False.
+    An empty predicate list returns True for any input (vacuous truth).
 
-def and_all(*predicates: Callable[[T], bool]) -> Callable[[T], bool]:
-    """N-ary predicate combiner: all predicates must return True.
+    Args:
+        *predicates: Zero or more single-argument predicate callables.
 
-    Short-circuits at the first False. Empty predicate list returns True
-    (vacuous truth).
+    Returns:
+        A new predicate that returns True only when every given predicate
+        returns True for the same input.
     """
     def combined(x: T) -> bool:
-        for pred in predicates:
-            if not pred(x):
-                return False
-        return True
+        return all(pred(x) for pred in predicates)
 
     return combined
