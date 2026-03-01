@@ -92,7 +92,7 @@ done
 
 One spec. Many implementations. Currently targeting:
 - TypeScript ✅ (Level 0 complete, Level 1 complete)
-- Python 🚧 (Level 0 in progress — 2/19)
+- Python ✅ (Level 0 complete — 19/19)
 - Rust ⏳
 - Go ⏳
 
@@ -110,37 +110,37 @@ Mathematical foundation also complete:
 ### Functions & Composition
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| identity  | ✅   | 10        | ✅ | -  | -  | -  |
-| constant  | ✅   | 8         | ✅ | -  | -  | -  |
-| compose   | ✅   | 13        | ✅ | -  | -  | -  |
-| apply     | ✅   | 17        | ✅ | -  | -  | -  |
-| partial   | ✅   | 13        | ✅ | -  | -  | -  |
-| flip      | ✅   | 6         | ✅ | -  | -  | -  |
-| tap       | ✅   | 8         | ✅ | -  | -  | -  |
-| memoize   | ✅   | 10        | ✅ | -  | -  | -  |
-| curry     | ✅   | 20        | ✅ | -  | -  | -  |
-| noop      | ✅   | 8         | ✅ | -  | -  | -  |
+| identity  | ✅   | 10        | ✅ | ✅ | -  | -  |
+| constant  | ✅   | 8         | ✅ | ✅ | -  | -  |
+| compose   | ✅   | 13        | ✅ | ✅ | -  | -  |
+| apply     | ✅   | 17        | ✅ | ✅ | -  | -  |
+| partial   | ✅   | 13        | ✅ | ✅ | -  | -  |
+| flip      | ✅   | 6         | ✅ | ✅ | -  | -  |
+| tap       | ✅   | 8         | ✅ | ✅ | -  | -  |
+| memoize   | ✅   | 10        | ✅ | ✅ | -  | -  |
+| curry     | ✅   | 20        | ✅ | ✅ | -  | -  |
+| noop      | ✅   | 8         | ✅ | ✅ | -  | -  |
 
 ### Logic
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| not       | ✅   | 10        | ✅ | -  | -  | -  |
+| not       | ✅   | 10        | ✅ | ✅ | -  | -  |
 | and       | ✅   | 12        | ✅ | ✅ | -  | -  |
-| or        | ✅   | 12        | ✅ | -  | -  | -  |
+| or        | ✅   | 12        | ✅ | ✅ | -  | -  |
 
 ### Comparison & Identity
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| equals    | ✅   | 12        | ✅ | -  | -  | -  |
-| compare   | ✅   | 10        | ✅ | -  | -  | -  |
+| equals    | ✅   | 12        | ✅ | ✅ | -  | -  |
+| compare   | ✅   | 10        | ✅ | ✅ | -  | -  |
 | clone     | ✅   | 12        | ✅ | ✅ | -  | -  |
-| is-type   | ✅   | 10        | ✅ | -  | -  | -  |
+| is-type   | ✅   | 10        | ✅ | ✅ | -  | -  |
 
 ### Data & Types
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| pair      | ✅   | 10        | ✅ | -  | -  | -  |
-| nothing   | ✅   | 11        | ✅ | -  | -  | -  |
+| pair      | ✅   | 10        | ✅ | ✅ | -  | -  |
+| nothing   | ✅   | 11        | ✅ | ✅ | -  | -  |
 
 ---
 
