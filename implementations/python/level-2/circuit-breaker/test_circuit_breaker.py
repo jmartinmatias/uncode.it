@@ -1,0 +1,623 @@
+"""
+Test suite for circuit-breaker primitive - Fault Tolerance
+"""
+
+import pytest
+import time
+import asyncio
+from unittest.mock import Mock, patch
+try:
+    from .circuit_breaker import *
+except ImportError:
+    import sys
+    import os
+    sys.path.insert(0, os.path.dirname(__file__))
+    from circuit_breaker import *
+
+from circuit_breaker import (
+    CircuitBreaker, CircuitBreakerState, CircuitBreakerOptions,
+    CircuitBreakerError, CircuitBreakerOpenError,
+    circuit_breaker, get_circuit_breaker, clear_circuit_breakers,
+    BulkheadCircuitBreaker
+)
+
+class TestBasicCircuitBreakerFunctionality:
+    """Test basic circuit breaker operations."""
+    
+    def test_should_create_circuit_breaker_with_default_options(self):
+        cb = CircuitBreaker()
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        assert cb.get_failure_count() == 0
+    
+    def test_should_create_circuit_breaker_with_custom_options(self):
+        options = CircuitBreakerOptions(failure_threshold=3, timeout=30.0)
+        cb = CircuitBreaker(options)
+        assert cb.options.failure_threshold == 3
+        assert cb.options.timeout == 30.0
+    
+    def test_should_allow_calls_when_closed(self):
+        cb = CircuitBreaker()
+        
+        def test_func(x):
+            return x * 2
+        
+        wrapped = cb(test_func)
+        result = wrapped(5)
+        assert result == 10
+    
+    def test_should_track_successful_calls(self):
+        success_callback = Mock()
+        options = CircuitBreakerOptions(on_success=success_callback)
+        cb = CircuitBreaker(options)
+        
+        def test_func():
+            return "success"
+        
+        wrapped = cb(test_func)
+        result = wrapped()
+        
+        assert result == "success"
+        success_callback.assert_called_once_with("success")
+
+class TestCircuitBreakerStates:
+    """Test circuit breaker state transitions."""
+    
+    def test_should_open_after_failure_threshold(self):
+        options = CircuitBreakerOptions(failure_threshold=3, failure_timeout=1.0)
+        cb = CircuitBreaker(options)
+        
+        def failing_func():
+            raise ValueError("Test error")
+        
+        wrapped = cb(failing_func)
+        
+        # Should remain closed for first few failures
+        for i in range(2):
+            with pytest.raises(ValueError):
+                wrapped()
+            assert cb.get_state() == CircuitBreakerState.CLOSED
+        
+        # Should open after threshold reached
+        with pytest.raises(ValueError):
+            wrapped()
+        assert cb.get_state() == CircuitBreakerState.OPEN
+    
+    def test_should_reject_calls_when_open(self):
+        cb = CircuitBreaker()
+        cb.force_open()  # Manually force open
+        
+        def test_func():
+            return "should not execute"
+        
+        wrapped = cb(test_func)
+        
+        with pytest.raises(CircuitBreakerOpenError):
+            wrapped()
+    
+    def test_should_transition_to_half_open_after_timeout(self):
+        options = CircuitBreakerOptions(timeout=0.1)  # Short timeout for testing
+        cb = CircuitBreaker(options)
+        cb.force_open()
+        
+        assert cb.get_state() == CircuitBreakerState.OPEN
+        
+        # Wait for timeout
+        time.sleep(0.15)
+        
+        # Check state should trigger transition
+        assert cb.get_state() == CircuitBreakerState.HALF_OPEN
+    
+    def test_should_close_after_successful_half_open_call(self):
+        options = CircuitBreakerOptions(timeout=0.1, success_threshold=1)
+        cb = CircuitBreaker(options)
+        cb.force_open()
+        
+        def working_func():
+            return "success"
+        
+        wrapped = cb(working_func)
+        
+        # Wait for timeout to reach half-open
+        time.sleep(0.15)
+        
+        # Successful call should close circuit
+        result = wrapped()
+        assert result == "success"
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+    
+    def test_should_reopen_on_failure_in_half_open(self):
+        options = CircuitBreakerOptions(timeout=0.1)
+        cb = CircuitBreaker(options)
+        cb.force_open()
+        
+        def failing_func():
+            raise RuntimeError("Still failing")
+        
+        wrapped = cb(failing_func)
+        
+        # Wait for timeout to reach half-open
+        time.sleep(0.15)
+        
+        # Failure should reopen circuit
+        with pytest.raises(RuntimeError):
+            wrapped()
+        assert cb.get_state() == CircuitBreakerState.OPEN
+
+class TestDecoratorSyntax:
+    """Test circuit breaker decorator syntax."""
+    
+    def test_should_work_as_simple_decorator(self):
+        @circuit_breaker
+        def test_func(x):
+            return x * 2
+        
+        result = test_func(5)
+        assert result == 10
+    
+    def test_should_work_as_parametrized_decorator(self):
+        @circuit_breaker(failure_threshold=2, timeout=30)
+        def test_func():
+            return "success"
+        
+        result = test_func()
+        assert result == "success"
+    
+    def test_should_work_as_wrapper_function(self):
+        def original_func(x):
+            return x + 1
+        
+        wrapped = circuit_breaker(original_func, failure_threshold=3)
+        result = wrapped(5)
+        assert result == 6
+
+class TestAsyncSupport:
+    """Test circuit breaker with async functions."""
+    
+    @pytest.mark.asyncio
+    async def test_should_wrap_async_functions(self):
+        cb = CircuitBreaker()
+        
+        async def async_func(x):
+            await asyncio.sleep(0.01)
+            return x * 2
+        
+        wrapped = cb(async_func)
+        result = await wrapped(5)
+        assert result == 10
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_async_failures(self):
+        options = CircuitBreakerOptions(failure_threshold=2)
+        cb = CircuitBreaker(options)
+        
+        async def failing_async_func():
+            await asyncio.sleep(0.01)
+            raise ValueError("Async error")
+        
+        wrapped = cb(failing_async_func)
+        
+        # First failure
+        with pytest.raises(ValueError):
+            await wrapped()
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        
+        # Second failure should open circuit
+        with pytest.raises(ValueError):
+            await wrapped()
+        assert cb.get_state() == CircuitBreakerState.OPEN
+    
+    @pytest.mark.asyncio
+    async def test_should_reject_async_calls_when_open(self):
+        cb = CircuitBreaker()
+        cb.force_open()
+        
+        async def async_func():
+            return "should not execute"
+        
+        wrapped = cb(async_func)
+        
+        with pytest.raises(CircuitBreakerOpenError):
+            await wrapped()
+
+class TestFailureDetection:
+    """Test failure detection and exception handling."""
+    
+    def test_should_detect_specific_exception_types(self):
+        options = CircuitBreakerOptions(
+            failure_threshold=2,
+            failure_exceptions=(ValueError, RuntimeError)
+        )
+        cb = CircuitBreaker(options)
+        
+        def test_func(error_type):
+            if error_type == "value":
+                raise ValueError("Value error")
+            elif error_type == "runtime":
+                raise RuntimeError("Runtime error")
+            elif error_type == "other":
+                raise TypeError("Type error")
+            return "success"
+        
+        wrapped = cb(test_func)
+        
+        # ValueError should count as failure
+        with pytest.raises(ValueError):
+            wrapped("value")
+        assert cb.get_failure_count() == 1
+        
+        # RuntimeError should count as failure
+        with pytest.raises(RuntimeError):
+            wrapped("runtime")
+        assert cb.get_state() == CircuitBreakerState.OPEN
+        
+        # Reset for next test
+        cb.reset()
+        
+        # TypeError should NOT count as failure (not in failure_exceptions)
+        with pytest.raises(TypeError):
+            wrapped("other")
+        assert cb.get_failure_count() == 0
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+    
+    def test_should_use_sliding_window_for_failures(self):
+        options = CircuitBreakerOptions(
+            failure_threshold=3, 
+            failure_timeout=0.2  # 200ms window
+        )
+        cb = CircuitBreaker(options)
+        
+        def failing_func():
+            raise ValueError("Error")
+        
+        wrapped = cb(failing_func)
+        
+        # Trigger 2 failures
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                wrapped()
+        
+        assert cb.get_failure_count() == 2
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        
+        # Wait for sliding window to expire
+        time.sleep(0.25)
+        
+        # Check should clean up old failures
+        assert cb.get_failure_count() == 0
+        
+        # Should take 3 more failures to open (not 1)
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                wrapped()
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        
+        # This should open it
+        with pytest.raises(ValueError):
+            wrapped()
+        assert cb.get_state() == CircuitBreakerState.OPEN
+
+class TestCallbacks:
+    """Test circuit breaker callbacks."""
+    
+    def test_should_call_state_change_callback(self):
+        state_changes = []
+        
+        def on_state_change(old_state, new_state):
+            state_changes.append((old_state, new_state))
+        
+        options = CircuitBreakerOptions(
+            failure_threshold=2,
+            on_state_change=on_state_change
+        )
+        cb = CircuitBreaker(options)
+        
+        def failing_func():
+            raise ValueError("Error")
+        
+        wrapped = cb(failing_func)
+        
+        # Trigger failures to open circuit
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                wrapped()
+        
+        # Should have recorded state change
+        assert len(state_changes) == 1
+        assert state_changes[0] == (CircuitBreakerState.CLOSED, CircuitBreakerState.OPEN)
+    
+    def test_should_call_failure_callback(self):
+        failures = []
+        
+        def on_failure(exception):
+            failures.append(exception)
+        
+        options = CircuitBreakerOptions(on_failure=on_failure)
+        cb = CircuitBreaker(options)
+        
+        def failing_func():
+            raise ValueError("Test error")
+        
+        wrapped = cb(failing_func)
+        
+        with pytest.raises(ValueError):
+            wrapped()
+        
+        assert len(failures) == 1
+        assert isinstance(failures[0], ValueError)
+        assert str(failures[0]) == "Test error"
+
+class TestCircuitBreakerManagement:
+    """Test circuit breaker management functions."""
+    
+    def test_should_get_named_circuit_breaker(self):
+        clear_circuit_breakers()  # Clean slate
+        
+        cb1 = get_circuit_breaker('service1')
+        cb2 = get_circuit_breaker('service1')  # Same name
+        cb3 = get_circuit_breaker('service2')  # Different name
+        
+        assert cb1 is cb2  # Should be same instance
+        assert cb1 is not cb3  # Should be different instance
+    
+    def test_should_create_named_breaker_with_options(self):
+        clear_circuit_breakers()
+        
+        options = CircuitBreakerOptions(failure_threshold=10)
+        cb = get_circuit_breaker('custom_service', options)
+        
+        assert cb.options.failure_threshold == 10
+    
+    def test_should_reset_circuit_breaker(self):
+        cb = CircuitBreaker()
+        
+        # Force some failures
+        cb._on_failure(ValueError("test"))
+        cb._on_failure(ValueError("test"))
+        cb.force_open()
+        
+        assert cb.get_state() == CircuitBreakerState.OPEN
+        assert cb.get_failure_count() > 0
+        
+        # Reset should clear everything
+        cb.reset()
+        
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        assert cb.get_failure_count() == 0
+    
+    def test_should_get_circuit_breaker_stats(self):
+        cb = CircuitBreaker()
+        
+        stats = cb.get_stats()
+        
+        assert 'state' in stats
+        assert 'failure_count' in stats
+        assert 'success_count' in stats
+        assert 'last_failure_time' in stats
+        assert 'state_change_time' in stats
+        assert 'time_since_state_change' in stats
+        
+        assert stats['state'] == 'closed'
+        assert stats['failure_count'] == 0
+
+class TestBulkheadCircuitBreaker:
+    """Test bulkhead circuit breaker pattern."""
+    
+    def test_should_create_separate_breakers_per_resource(self):
+        bulkhead = BulkheadCircuitBreaker()
+        
+        cb1 = bulkhead.get_breaker('database')
+        cb2 = bulkhead.get_breaker('api')
+        cb3 = bulkhead.get_breaker('database')  # Same resource
+        
+        assert cb1 is not cb2  # Different resources
+        assert cb1 is cb3     # Same resource
+    
+    def test_should_isolate_failures_between_resources(self):
+        options = CircuitBreakerOptions(failure_threshold=2)
+        bulkhead = BulkheadCircuitBreaker(options)
+        
+        def failing_db():
+            raise ValueError("DB error")
+        
+        def working_api():
+            return "API success"
+        
+        db_func = bulkhead.wrap('database', failing_db)
+        api_func = bulkhead.wrap('api', working_api)
+        
+        # Fail database service
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                db_func()
+        
+        # Database should be open
+        db_breaker = bulkhead.get_breaker('database')
+        assert db_breaker.get_state() == CircuitBreakerState.OPEN
+        
+        # API should still work
+        api_breaker = bulkhead.get_breaker('api')
+        assert api_breaker.get_state() == CircuitBreakerState.CLOSED
+        assert api_func() == "API success"
+    
+    def test_should_get_stats_for_all_resources(self):
+        bulkhead = BulkheadCircuitBreaker()
+        
+        bulkhead.get_breaker('service1')
+        bulkhead.get_breaker('service2')
+        
+        stats = bulkhead.get_stats()
+        
+        assert 'service1' in stats
+        assert 'service2' in stats
+        assert stats['service1']['state'] == 'closed'
+        assert stats['service2']['state'] == 'closed'
+
+class TestComplexScenarios:
+    """Test complex real-world scenarios."""
+    
+    def test_api_service_resilience(self):
+        """Test API service with circuit breaker protection."""
+        call_count = 0
+        
+        def unreliable_api_call():
+            nonlocal call_count
+            call_count += 1
+            
+            # Fail first 5 calls, then succeed
+            if call_count <= 5:
+                raise ConnectionError("Service unavailable")
+            return {"status": "success", "data": "API response"}
+        
+        options = CircuitBreakerOptions(
+            failure_threshold=3,
+            timeout=0.1,  # Quick recovery for testing
+            success_threshold=1
+        )
+        
+        @circuit_breaker(**options.__dict__)
+        def api_call():
+            return unreliable_api_call()
+        
+        # First 3 calls should fail and open circuit
+        for i in range(3):
+            with pytest.raises(ConnectionError):
+                api_call()
+        
+        # Next calls should fail fast (circuit open)
+        with pytest.raises(CircuitBreakerOpenError):
+            api_call()
+        
+        # Wait for circuit to go half-open
+        time.sleep(0.15)
+        
+        # Next call should still fail (service still down)
+        with pytest.raises(ConnectionError):
+            api_call()
+        
+        # Wait again
+        time.sleep(0.15)
+        
+        # Now service should work and circuit should close
+        result = api_call()
+        assert result["status"] == "success"
+        
+        # Subsequent calls should work normally
+        result = api_call()
+        assert result["status"] == "success"
+    
+    def test_database_connection_pool_protection(self):
+        """Test database connection with circuit breaker."""
+        connection_attempts = 0
+        
+        def get_db_connection():
+            nonlocal connection_attempts
+            connection_attempts += 1
+            
+            if connection_attempts <= 4:
+                raise ConnectionError("Database connection timeout")
+            
+            return "db_connection_object"
+        
+        options = CircuitBreakerOptions(
+            failure_threshold=2,
+            timeout=0.05,
+            failure_exceptions=(ConnectionError,)
+        )
+        
+        protected_connect = circuit_breaker(get_db_connection, **options.__dict__)
+        
+        # Should fail and open circuit after 2 attempts
+        with pytest.raises(ConnectionError):
+            protected_connect()
+        with pytest.raises(ConnectionError):
+            protected_connect()
+        
+        # Should now fail fast
+        with pytest.raises(CircuitBreakerOpenError):
+            protected_connect()
+        
+        # Reset connection_attempts to simulate service recovery
+        connection_attempts = 10  # Will succeed now
+        
+        # Wait for half-open
+        time.sleep(0.1)
+        
+        # Should work and close circuit
+        result = protected_connect()
+        assert result == "db_connection_object"
+
+class TestPerformanceAndEdgeCases:
+    """Test performance and edge cases."""
+    
+    def test_should_handle_high_frequency_calls(self):
+        """Test circuit breaker under high load."""
+        cb = CircuitBreaker()
+        
+        def fast_func(x):
+            return x * 2
+        
+        wrapped = cb(fast_func)
+        
+        # Make many rapid calls
+        for i in range(1000):
+            result = wrapped(i)
+            assert result == i * 2
+        
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+    
+    def test_should_handle_zero_thresholds(self):
+        """Test edge case with zero thresholds."""
+        options = CircuitBreakerOptions(failure_threshold=0)
+        cb = CircuitBreaker(options)
+        
+        # Should open immediately on any failure
+        def failing_func():
+            raise ValueError("Error")
+        
+        wrapped = cb(failing_func)
+        
+        with pytest.raises(ValueError):
+            wrapped()
+        
+        assert cb.get_state() == CircuitBreakerState.OPEN
+    
+    def test_should_handle_concurrent_access(self):
+        """Test thread safety (basic check)."""
+        import threading
+        
+        cb = CircuitBreaker()
+        results = []
+        
+        def test_func(x):
+            time.sleep(0.001)  # Small delay
+            return x * 2
+        
+        wrapped = cb(test_func)
+        
+        def worker(value):
+            result = wrapped(value)
+            results.append(result)
+        
+        # Create multiple threads
+        threads = []
+        for i in range(10):
+            thread = threading.Thread(target=worker, args=(i,))
+            threads.append(thread)
+            thread.start()
+        
+        # Wait for all threads
+        for thread in threads:
+            thread.join()
+        
+        assert len(results) == 10
+        assert sorted(results) == [i * 2 for i in range(10)]
+    
+    def test_should_handle_very_short_timeouts(self):
+        """Test with very short timeout values."""
+        options = CircuitBreakerOptions(timeout=0.001)  # 1ms
+        cb = CircuitBreaker(options)
+        cb.force_open()
+        
+        # Should transition quickly
+        time.sleep(0.002)
+        assert cb.get_state() == CircuitBreakerState.HALF_OPEN
