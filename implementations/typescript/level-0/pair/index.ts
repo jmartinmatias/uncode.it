@@ -1,43 +1,49 @@
 /**
  * pair — Level 0 Primitive
  * The simplest possible container. Two values, together.
- * The atom of data structures — everything more complex can be built from pairs.
+ * Everything more complex (lists, maps, trees) can be built from pairs.
  */
 
-// Pair type: an immutable tuple of two values
-export type Pair<A, B> = { readonly _fst: A; readonly _snd: B };
-
-/**
- * Creates an immutable pair of two values.
- */
-export function pair<A, B>(fst: A, snd: B): Pair<A, B> {
-  return Object.freeze({ _fst: fst, _snd: snd });
+export interface Pair<A, B> {
+  readonly _first: A
+  readonly _second: B
+  readonly _isPair: true
 }
 
 /**
- * Returns the first element of a pair.
+ * Create an immutable pair of two values.
+ */
+export function pair<A, B>(a: A, b: B): Pair<A, B> {
+  return Object.freeze({
+    _first: a,
+    _second: b,
+    _isPair: true as const
+  })
+}
+
+/**
+ * Extract the first value from a pair.
  */
 export function first<A, B>(p: Pair<A, B>): A {
-  return p._fst;
+  return p._first
 }
 
 /**
- * Returns the second element of a pair.
+ * Extract the second value from a pair.
  */
 export function second<A, B>(p: Pair<A, B>): B {
-  return p._snd;
+  return p._second
 }
 
 /**
- * Maps two functions over the first and second elements of a pair.
- * Returns a new pair — original is unchanged.
+ * Apply fn1 to first and fn2 to second, return a new pair.
  */
 export function mapPair<A, B, C, D>(
   fn1: (a: A) => C,
   fn2: (b: B) => D,
   p: Pair<A, B>
 ): Pair<C, D> {
-  return pair(fn1(p._fst), fn2(p._snd));
+  return pair(fn1(p._first), fn2(p._second))
 }
 
-export default { pair, first, second, mapPair };
+export default { pair, first, second, mapPair }
