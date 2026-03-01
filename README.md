@@ -144,7 +144,7 @@ Mathematical foundation also complete:
 
 ---
 
-### 🚧 Level 1: Control Primitives — **IN PROGRESS** (7/21)
+### 🚧 Level 1: Control Primitives — **IN PROGRESS** (8/21)
 
 | Primitive  | Spec | Scenarios | TS | PY | RS | GO |
 |------------|------|-----------|----|----|----|----|
@@ -155,7 +155,7 @@ Mathematical foundation also complete:
 | loop       | ✅   | 36        | ✅ | -  | -  | -  |
 | retry      | ✅   | 20        | ✅ | -  | -  | -  |
 | timeout    | ✅   | 15        | ✅ | -  | -  | -  |
-| filter     | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| filter     | ✅   | 20        | ✅ | -  | -  | -  |
 | map        | ✅   | ⏳        | ⏳ | -  | -  | -  |
 | reduce     | ✅   | ⏳        | ⏳ | -  | -  | -  |
 | merge      | ✅   | ⏳        | ⏳ | -  | -  | -  |
