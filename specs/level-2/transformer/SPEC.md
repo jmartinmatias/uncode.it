@@ -1,33 +1,50 @@
-# SPEC: transformer
+# transformer — Data Transformation Pipelines
 
 ## Purpose
-A composable data transformation pipeline. Takes input, applies a series of typed steps (map, filter, reduce, merge), and produces output. The "ETL primitive."
+Composable data transformers that chain naturally via pipe, enabling readable ETL and data processing.
 
-## Composed From (Level 0-1)
-- `pipe` (Level 1) — chain steps
-- `map` (Level 1) — transform elements
-- `filter` (Level 1) — select elements
-- `reduce` (Level 1) — aggregate
-- `tap` (Level 1) — observe intermediate state
+## Core Operations
 
-## Interface (pseudocode)
+#### `transform(input, fn) → output`
+Apply transformation function.
 ```
-transformer()
-  .map(fn)
-  .filter(pred)
-  .reduce(fn, init)
-  .tap(fn)
-  .build() → function(input) → output
+transform(data, parseJSON) → parsed
 ```
 
-## Behavior
-- Builder pattern: chain steps, then .build() to get the final function
-- Steps execute in order, each feeding into the next
-- .map() transforms each element (collection in → collection out)
-- .filter() removes elements (collection in → smaller collection out)
-- .reduce() collapses (collection in → single value out)
-- .tap() observes without changing (for logging/debugging)
-- Built transformer is a plain function, composable in pipe
-- Immutable builder: each .map()/.filter() returns a new transformer, doesn't mutate
-- Type-safe: the chain tracks input/output types through each step
-- Empty transformer: identity function
+#### `pipe(value, ...fns) → result`
+Apply transformers sequentially (already in Level 1, compose here).
+```
+pipe(data, parse, validate, enrich) → enriched
+```
+
+#### `batch(data, size, batchFn) → list`
+Transform in batches.
+```
+batch([1..100], 10, processBatch) → [results]
+```
+
+#### `parallel(data, transformFn, concurrency) → list`
+Transform with concurrency limit.
+```
+parallel(items, expensiveTransform, 4) → transformed
+```
+
+#### `map(transformer, fn) → transformer`
+Compose transformers.
+```
+map(parseJSON, validate) → combined
+```
+
+#### `chainable` 
+Transformers support method chaining naturally.
+
+## Holdout Scenarios
+
+1. Simple transforms
+2. Chained transformations
+3. Error propagation
+4. Empty input
+5. Large datasets
+6. Parallel batching
+7. Null/undefined handling
+8. Type preservation

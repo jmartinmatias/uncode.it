@@ -1,30 +1,61 @@
-# SPEC: validator
+# validator — Composable Validation Chains
 
 ## Purpose
-Validate input against multiple rules, collecting all failures. Unlike guard (which fails fast on first error), validator runs ALL checks and returns a complete error report.
+Composable validators that return result<value, error>, enabling declarative validation pipelines.
 
-## Composed From (Level 0-1)
-- `guard` (Level 1) — individual rule checks
-- `select` (Level 1) — choose which rules apply
-- `if-then` (Level 1) — conditional checks
-- `map` (Level 1) — transform error messages
-- `reduce` (Level 1) — accumulate errors
+## Core Operations
 
-## Interface (pseudocode)
+#### `validator(predicate, errorMsg) → fn`
+Create validator from predicate.
 ```
-validator(rule1, rule2, ..., ruleN) → function(input) → Result<A, Error[]>
-
-Where:
-  rule: { check: A → boolean, message: string | (A → string) }
-  Result: ok(input) if all pass, error([...messages]) if any fail
+validator(x => x > 0, "must be positive") → fn: (x) => result
 ```
 
-## Behavior
-- Runs ALL rules against input (does not short-circuit)
-- Returns ok(input) if all rules pass
-- Returns error(messages[]) if any fail — includes ALL failure messages
-- Rules execute in order but all run regardless of failures
-- Each rule has a `check` function and a `message` (static string or function of input)
-- Composable: validators can be combined — validator.and(otherValidator) merges rules
-- Async variant: `validatorAsync` — for rules that need async checks (e.g., DB lookups)
-- Empty validator (no rules): always returns ok
+#### `validate(value, validators...) → result`
+Apply multiple validators, short-circuit on first error.
+```
+validate(5, [isPositive, isEven]) → Ok(5) or Err("not even")
+```
+
+#### `and(v1, v2) → validator`
+Combine validators, both must pass.
+```
+and(minLength(3), maxLength(10)) → combined validator
+```
+
+#### `or(v1, v2) → validator`
+Either validator must pass.
+```
+or(isEmail, isPhoneNumber) → accepts email or phone
+```
+
+#### `map(validator, fn) → validator`
+Transform value if validation succeeds.
+```
+map(parseInt, toUpperCase) → parse then uppercase
+```
+
+#### `async(asyncValidator) → validator`
+Support async validation (returns promise<result>).
+```
+async(checkEmailExists) → async validator
+```
+
+## Laws
+
+- **Composition:** validators compose associatively via `and`/`or`
+- **Error chaining:** errors preserve through validation chains
+- **Immutability:** validators don't mutate input
+
+## Holdout Scenarios
+
+1. Single validator pass/fail
+2. Multiple validators and/or
+3. Nested object validation
+4. Array element validation
+5. Custom error messages
+6. Async validators
+7. Early exit on first error
+8. Collect all errors mode
+9. Transform then validate
+10. Conditional validators

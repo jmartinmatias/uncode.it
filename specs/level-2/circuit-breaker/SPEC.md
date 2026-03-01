@@ -1,36 +1,23 @@
-# SPEC: circuit-breaker
+# circuit-breaker — Fault Tolerance
 
-## Purpose
-Fail fast after repeated failures. Prevents cascading failures by stopping calls to a known-broken dependency. Three states: closed (normal), open (blocking), half-open (testing recovery).
+## Core Operations
 
-## Composed From (Level 0-1)
-- `retry` (Level 1) — controlled retry in half-open state
-- `guard` (Level 1) — check state before allowing call
-- `memo` (Level 1) — remember failure count and state
-- `try-catch` (Level 1) — capture call outcomes
-- `timeout` (Level 1) — time-bound calls
-
-## Interface (pseudocode)
+#### `circuitBreaker(fn, options) → fn`
+Wrap function with circuit breaker.
 ```
-circuitBreaker(fn, options) → function(input) → Promise<Result<A, E>>
-
-Options:
-  failureThreshold: number (default 5 — failures before opening)
-  resetTimeMs: number (default 30000 — time before trying half-open)
-  timeoutMs: number (optional — per-call timeout)
-  onStateChange: (from, to) → void (optional — monitoring callback)
+circuitBreaker(fetchAPI, { failureThreshold: 5, timeout: 60000 })
 ```
 
-## Behavior
-- **Closed** (normal): calls pass through to fn. Failures increment counter.
-- When failures reach threshold: transitions to **Open**
-- **Open**: all calls fail immediately with CircuitOpenError (fn not called)
-- After resetTimeMs: transitions to **Half-Open**
-- **Half-Open**: allows ONE call through. If it succeeds → Closed (counter reset). If it fails → Open (timer restarts)
-- Success in Closed state resets failure counter to 0
-- Returns Result: ok(value) or error(reason)
-- Never throws — errors captured in Result
-- State is per-instance (not global)
-- Provides .state() → 'closed' | 'open' | 'half-open'
-- Provides .reset() → force back to Closed
-- Composable: returns a function, pipeable
+#### States: closed → open → half-open → closed
+
+#### Options
+- `failureThreshold: n` — open after n failures
+- `successThreshold: n` — close after n successes in half-open
+- `timeout: ms` — when to retry (half-open)
+
+## Holdout Scenarios
+1. Closed (normal): requests pass through
+2. Open (broken): requests fail fast
+3. Half-open: test single request
+4. State transitions
+5. Reset on success

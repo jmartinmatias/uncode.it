@@ -1,30 +1,28 @@
-# SPEC: batch
+# batch — Batching/Chunking Operations
 
-## Purpose
-Process collections in bounded chunks. Prevents memory/resource exhaustion on large inputs by splitting work into fixed-size groups. The "chunked work" protein.
+## Core Operations
 
-## Composed From (Level 0-1)
-- `loop` (Level 1) — iterate through chunks
-- `map` (Level 1) — transform each chunk
-- `reduce` (Level 1) — accumulate results across chunks
-
-## Interface (pseudocode)
+#### `batch(items, batchSize) → list<list>`
+Split into chunks.
 ```
-batch(fn, size) → function(collection) → Promise<results[]>
-
-Where:
-  fn: chunk[] → Promise<result[]>  (process one batch)
-  size: number (max items per batch)
+batch([1..10], 3) → [[1,2,3], [4,5,6], [7,8,9], [10]]
 ```
 
-## Behavior
-- Splits input collection into chunks of `size` items
-- Last chunk may be smaller than `size`
-- Calls fn(chunk) for each batch sequentially (default) or concurrently
-- Returns flattened results in original order
-- Options: { concurrency: number } — how many batches run in parallel (default: 1 = sequential)
-- If fn throws on any batch: stops remaining batches, returns error
-- Empty collection → empty results (fn never called)
-- Single item → one batch of size 1
-- Composable: batch(fn, size) returns a function, pipeable
-- Progress callback: onBatch(batchIndex, totalBatches) for monitoring
+#### `batchBy(items, batchSize, processFn) → promise<list>`
+Process in batches with concurrency control.
+```
+batchBy(items, 5, processItems) → batched results
+```
+
+#### `take(items, n) → list`
+Take first n items.
+```
+take([1,2,3,4,5], 2) → [1, 2]
+```
+
+## Holdout Scenarios
+1. Exact chunks
+2. Remainder handling
+3. Large datasets
+4. Empty input
+5. Single item

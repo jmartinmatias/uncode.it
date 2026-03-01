@@ -1,45 +1,99 @@
-# SPEC: iterator
+# iterator — Generic Iteration Protocol
 
 ## Purpose
-Lazy, pull-based evaluation over sequences. Values are computed on demand, not upfront. The "lazy list" protein — enables infinite sequences and memory-efficient processing.
+Unified interface for iterating over any collection or sequence, enabling composable iteration patterns.
 
-## Composed From (Level 0-1)
-- `loop` (Level 1) — step-by-step iteration
-- `defer` (Level 1) — delayed computation
-- `map`, `filter` (Level 1) — lazy transforms
-- `guard` (Level 1) — termination conditions
+## Semantics
 
-## Interface (pseudocode)
+### Protocol
 ```
-iterator(stepFn) → Iterator<A>
-
-Where:
-  stepFn: (state) → { value: A, done: boolean, nextState }
-
-iterator.map(fn)         → Iterator<B>     (lazy transform)
-iterator.filter(pred)    → Iterator<A>     (lazy filter)
-iterator.take(n)         → Iterator<A>     (limit to N values)
-iterator.skip(n)         → Iterator<A>     (skip first N)
-iterator.takeWhile(pred) → Iterator<A>     (take while predicate holds)
-iterator.zip(other)      → Iterator<[A,B]> (pair elements from two iterators)
-iterator.toArray()       → A[]             (force all values — careful with infinite!)
-iterator.forEach(fn)     → void            (consume all values)
-iterator.reduce(fn, init) → B             (consume and accumulate)
-iterator.next()          → { value: A, done: boolean }
-
-Constructors:
-  iter.range(start, end?, step?)  → Iterator<number>
-  iter.from(array)                → Iterator<A>
-  iter.repeat(value)              → Iterator<A>    (infinite)
-  iter.generate(fn, seed)         → Iterator<A>    (infinite, fn(prev) → next)
+iterator<T> = {
+  hasNext() → boolean,
+  next() → T,
+  reset() → void
+}
 ```
 
-## Behavior
-- Lazy: no computation until next()/toArray()/forEach() is called
-- Pull-based: consumer controls pace (call next() when ready)
-- Operators (map, filter, take) return new iterators — chainable
-- Infinite sequences are safe as long as consumer limits (take, takeWhile)
-- toArray() on infinite iterator: hangs forever (user's responsibility to limit)
-- Consumed iterators are exhausted — calling next() returns { done: true }
-- Iterators are single-pass (cannot restart without creating new iterator)
-- Compatible with for-of loops (implements iterable protocol where language supports it)
+### Core Operations
+
+#### `iterator(collection) → iterator`
+Create iterator from array, list, string, or custom collection.
+```
+iterator([1, 2, 3]) → iterator with hasNext/next/reset
+iterator("abc") → character iterator
+```
+
+#### `hasNext(it) → boolean`
+Check if more elements exist.
+```
+hasNext(iter) → true/false
+```
+
+#### `next(it) → T`
+Get next element or error if exhausted.
+```
+next(iter) → element
+next(exhausted) → ERROR
+```
+
+#### `reset(it) → void`
+Return iterator to start.
+```
+reset(iter) → (iter now at beginning)
+```
+
+#### `map(it, fn) → iterator`
+Create iterator that applies function to each element.
+```
+map(iterator([1,2,3]), x => x * 2) → iterator yielding 2,4,6
+```
+
+#### `filter(it, predicate) → iterator`
+Create iterator that skips non-matching elements.
+```
+filter(iterator([1,2,3,4]), x => x > 2) → iterator yielding 3,4
+```
+
+#### `take(it, n) → iterator`
+Create iterator that yields first n elements.
+```
+take(iterator([1,2,3,4]), 2) → iterator yielding 1,2
+```
+
+#### `drop(it, n) → iterator`
+Create iterator that skips first n elements.
+```
+drop(iterator([1,2,3,4]), 2) → iterator yielding 3,4
+```
+
+#### `fold(it, initial, fn) → T`
+Consume iterator and reduce to value.
+```
+fold(it, 0, (acc, x) => acc + x) → sum
+```
+
+#### `toList(it) → list`
+Consume iterator into list.
+```
+toList(it) → [elements]
+```
+
+## Laws
+
+1. **Composition:** `next(filter(map(it, f), g)) === next(map(filter(it, g), f))` (for compatible operations)
+2. **Exhaustion:** After hasNext returns false, next throws/errors
+3. **Reset idempotence:** `reset(it); reset(it)` same as single reset
+4. **Take+drop:** `take(drop(it, n), m)` skips n, takes m
+
+## Holdout Scenarios
+
+1. Empty iterator
+2. Single-element iterator
+3. Map/filter/take/drop chains
+4. Reset in middle of iteration
+5. Reset after exhaustion
+6. Nested iterators
+7. fold consumption
+8. toList on various sizes
+9. Iterator over custom collections
+10. hasNext/next pairing

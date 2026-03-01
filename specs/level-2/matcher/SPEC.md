@@ -1,30 +1,50 @@
-# SPEC: matcher
+# matcher — Pattern Matching & Case Expressions
 
 ## Purpose
-Pattern matching on values. Test input against multiple patterns and execute the first matching handler. A more expressive alternative to if-then chains.
+Readable case expressions for matching on values, types, and predicates without if/else chains.
 
-## Composed From (Level 0-1)
-- `select` (Level 1) — ordered pattern testing
-- `guard` (Level 1) — pattern predicates
-- `pipe` (Level 1) — chain with other operations
+## Core Operations
 
-## Interface (pseudocode)
+#### `match(value)`
+Start pattern match.
 ```
-matcher()
-  .when(predicate, handler)
-  .when(predicate, handler)
-  .otherwise(handler)
-  .build() → function(input) → result
+match(result) → matcher builder
 ```
 
-## Behavior
-- Tests predicates in order, first match wins
-- Calls the winning handler with the input, returns its result
-- `.otherwise()` is the default case — runs if no predicate matches
-- If no match and no otherwise: throws MatchError
-- Predicates are functions: input → boolean
-- Convenience: .when(value, handler) — matches by equality (not just predicates)
-- Convenience: .when(type, handler) — matches by is-type check
-- Built matcher is a plain function, composable in pipe
-- Immutable builder: each .when() returns a new matcher
-- Short-circuits: stops at first match, remaining predicates not evaluated
+#### `case(pattern) → (handler) → matcher`
+Match pattern and handle.
+```
+case(Some(x)) => handler(x)
+case(Err(e)) => handler(e)
+```
+
+#### `default(handler) → result`
+Default case (must be last).
+```
+default(() => fallback)
+```
+
+#### `Pattern types`
+- Value matching: `case(5)`
+- Type matching: `case(isString)`
+- Predicate matching: `case(x => x > 0)`
+- Destructuring: `case([a, b])`
+- Exhaustiveness check (compiler-time in TS)
+
+## Laws
+
+- **Ordered matching:** First match wins
+- **Exhaustiveness:** Compiler warns if not all cases covered
+- **Immutability:** Matching doesn't mutate value
+
+## Holdout Scenarios
+
+1. Simple value match
+2. Type matching
+3. Predicate matching
+4. Nested patterns
+5. Default case
+6. Multiple values
+7. Exhaustiveness
+8. No default (all cases covered)
+9. Partial matches (with default)

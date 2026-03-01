@@ -1,33 +1,61 @@
-# SPEC: fetcher
+# fetcher — Resilient Async Data Fetching
 
 ## Purpose
-Resilient data retrieval. Wraps an async operation with retry, timeout, fallback, and error handling. The "reliable call" protein.
+HTTP/data fetching with built-in retry, timeout, error handling—no try/catch needed.
 
-## Composed From (Level 0-1)
-- `retry` (Level 1) — retry on failure
-- `timeout` (Level 1) — time-bound the call
-- `fallback` (Level 1) — try alternatives
-- `try-catch` (Level 1) — capture errors
-- `pipe` (Level 1) — chain steps
+## Core Operations
 
-## Interface (pseudocode)
+#### `fetcher(url, options?) → promise<result<response, error>>`
+Fetch with resilience built-in.
 ```
-fetcher(fn, options?) → function(input) → Promise<Result<A, E>>
-
-Options:
-  retries: number (default 3)
-  timeoutMs: number (default 5000)
-  backoff: 'linear' | 'exponential' (default 'exponential')
-  fallbackFn: function (optional — tried if all retries fail)
-  onRetry: function (optional — called on each retry for logging)
+fetcher('/api/users/1') → promise<result<data, fetchError>>
 ```
 
-## Behavior
-- Calls fn(input) with a timeout
-- If fn throws or times out: retries up to N times with backoff
-- Between retries: calls onRetry(error, attemptNumber) if provided
-- If all retries fail and fallbackFn exists: tries fallbackFn(input)
-- Returns Result: ok(value) on success, error(lastError) on total failure
-- Never throws — all errors are captured in the Result
-- Composable: fetcher returns a function, pipeable
-- Each attempt gets its own timeout (timeout resets per retry)
+#### Options
+- `retry: { attempts: 3, backoff: 'exponential' }`
+- `timeout: 5000`
+- `headers: { ... }`
+- `body: data`
+
+#### `retry(fn, options) → promise<result>`
+Auto-retry on failure.
+```
+retry(fetchUser, { attempts: 3, backoff: 'exponential' })
+```
+
+#### `timeout(promise, ms) → promise<result>`
+Add timeout to async operation.
+```
+timeout(fetch(...), 5000)
+```
+
+#### `mapResponse(result, fn) → result`
+Transform response if success.
+```
+mapResponse(fetcher(url), validateSchema) → result<validated, error>
+```
+
+#### `fallback(result1, result2) → promise<result>`
+Try first, fallback to second if error.
+```
+fallback(fetchAPI1, fetchAPI2)
+```
+
+## Laws
+
+- **Timeout precedence:** timeout applies to entire retry chain
+- **Backoff crescendo:** exponential grows, linear constant
+- **Error type preservation:** network vs validation vs timeout
+
+## Holdout Scenarios
+
+1. Successful fetch
+2. Network error with retry
+3. Timeout
+4. 4xx/5xx responses
+5. Retry exhaustion
+6. Fallback to secondary
+7. Response validation
+8. Large payload
+9. Redirects
+10. Auth headers
