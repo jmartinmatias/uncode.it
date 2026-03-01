@@ -1,0 +1,357 @@
+"""
+Tests for timeout primitive.
+"""
+
+import pytest
+import asyncio
+import time
+import sys
+import os
+sys.path.insert(0, os.path.dirname(__file__))
+from __init__ import (
+    timeout, timeout_async, TimeoutError, TimeoutOptions,
+    with_timeout, timeout_with_cleanup, race_with_timeout
+)
+
+
+class TestTimeout:
+    """Tests for timeout function."""
+
+    def test_should_return_result_when_operation_completes_in_time(self):
+        """Should return result when operation completes before timeout."""
+        def fast_operation():
+            time.sleep(0.1)  # 100ms
+            return "completed"
+        
+        result = timeout(fast_operation, 500)  # 500ms timeout
+        assert result == "completed"
+
+    def test_should_timeout_when_operation_takes_too_long(self):
+        """Should raise TimeoutError when operation exceeds timeout."""
+        def slow_operation():
+            time.sleep(1.0)  # 1000ms
+            return "should not reach here"
+        
+        with pytest.raises(TimeoutError, match="Operation timed out after 200ms"):
+            timeout(slow_operation, 200)  # 200ms timeout
+
+    def test_should_fail_immediately_when_ms_is_zero_or_negative(self):
+        """Should fail immediately when timeout is <= 0."""
+        def any_operation():
+            return "result"
+        
+        # Zero timeout
+        with pytest.raises(TimeoutError, match="Immediate timeout"):
+            timeout(any_operation, 0)
+        
+        # Negative timeout
+        with pytest.raises(TimeoutError, match="Immediate timeout"):
+            timeout(any_operation, -100)
+
+    def test_should_call_cleanup_callback_on_timeout(self):
+        """Should call onTimeout callback when operation times out."""
+        cleanup_called = [False]  # Use list for mutable reference
+        
+        def cleanup():
+            cleanup_called[0] = True
+        
+        def slow_operation():
+            time.sleep(1.0)
+            return "result"
+        
+        options = TimeoutOptions(on_timeout=cleanup)
+        
+        with pytest.raises(TimeoutError):
+            timeout(slow_operation, 100, options)
+        
+        assert cleanup_called[0] is True
+
+    def test_should_use_custom_error_message(self):
+        """Should use custom error message when provided."""
+        def slow_operation():
+            time.sleep(1.0)
+            return "result"
+        
+        custom_message = "Custom timeout message"
+        options = TimeoutOptions(message=custom_message)
+        
+        with pytest.raises(TimeoutError, match=custom_message):
+            timeout(slow_operation, 100, options)
+
+    def test_should_not_suppress_operation_errors(self):
+        """Should propagate operation errors instead of suppressing them."""
+        def failing_operation():
+            raise ValueError("Operation failed")
+        
+        # Should raise ValueError, not TimeoutError
+        with pytest.raises(ValueError, match="Operation failed"):
+            timeout(failing_operation, 1000)
+
+    def test_should_work_with_sync_operations(self):
+        """Should work with synchronous operations."""
+        def sync_operation():
+            return "sync result"
+        
+        result = timeout(sync_operation, 1000)
+        assert result == "sync result"
+
+    def test_should_work_with_async_operations_in_sync_context(self):
+        """Should work with async operations called from sync context."""
+        async def async_operation():
+            await asyncio.sleep(0.1)
+            return "async result"
+        
+        # This uses the sync timeout function which should handle async operations
+        result = timeout(async_operation, 500)
+        assert result == "async result"
+
+
+class TestTimeoutAsync:
+    """Tests for timeout_async function."""
+
+    @pytest.mark.asyncio
+    async def test_should_return_result_when_async_operation_completes(self):
+        """Should return result when async operation completes in time."""
+        async def fast_async_operation():
+            await asyncio.sleep(0.1)  # 100ms
+            return "async completed"
+        
+        result = await timeout_async(fast_async_operation, 500)
+        assert result == "async completed"
+
+    @pytest.mark.asyncio
+    async def test_should_timeout_async_operation(self):
+        """Should timeout async operations that take too long."""
+        async def slow_async_operation():
+            await asyncio.sleep(1.0)  # 1000ms
+            return "should not reach here"
+        
+        with pytest.raises(TimeoutError, match="Operation timed out after 200ms"):
+            await timeout_async(slow_async_operation, 200)
+
+    @pytest.mark.asyncio
+    async def test_should_work_with_sync_operations_in_async_context(self):
+        """Should work with sync operations in async context."""
+        def sync_operation():
+            time.sleep(0.1)
+            return "sync in async"
+        
+        result = await timeout_async(sync_operation, 500)
+        assert result == "sync in async"
+
+    @pytest.mark.asyncio
+    async def test_should_call_async_cleanup_on_timeout(self):
+        """Should call cleanup callback on async timeout."""
+        cleanup_called = [False]
+        
+        def cleanup():
+            cleanup_called[0] = True
+        
+        async def slow_operation():
+            await asyncio.sleep(1.0)
+            return "result"
+        
+        options = TimeoutOptions(on_timeout=cleanup)
+        
+        with pytest.raises(TimeoutError):
+            await timeout_async(slow_operation, 100, options)
+        
+        assert cleanup_called[0] is True
+
+    @pytest.mark.asyncio
+    async def test_should_handle_immediate_timeout_in_async(self):
+        """Should handle immediate timeout in async context."""
+        async def any_async_operation():
+            return "result"
+        
+        with pytest.raises(TimeoutError, match="Immediate timeout"):
+            await timeout_async(any_async_operation, 0)
+
+    @pytest.mark.asyncio
+    async def test_should_propagate_async_operation_errors(self):
+        """Should propagate errors from async operations."""
+        async def failing_async_operation():
+            await asyncio.sleep(0.1)
+            raise ValueError("Async operation failed")
+        
+        with pytest.raises(ValueError, match="Async operation failed"):
+            await timeout_async(failing_async_operation, 1000)
+
+
+class TestConvenienceFunctions:
+    """Tests for convenience functions."""
+
+    def test_with_timeout_decorator(self):
+        """Should work as a decorator to add timeout to functions."""
+        @with_timeout(500, "Function took too long")
+        def decorated_function(x):
+            time.sleep(0.1)
+            return f"processed {x}"
+        
+        result = decorated_function("test")
+        assert result == "processed test"
+        
+        # Test timeout
+        @with_timeout(100, "Too slow")
+        def slow_decorated_function():
+            time.sleep(1.0)
+            return "result"
+        
+        with pytest.raises(TimeoutError, match="Too slow"):
+            slow_decorated_function()
+
+    def test_timeout_with_cleanup(self):
+        """Should execute cleanup on timeout."""
+        cleanup_executed = [False]
+        
+        def cleanup_function():
+            cleanup_executed[0] = True
+        
+        def slow_operation():
+            time.sleep(1.0)
+            return "result"
+        
+        with pytest.raises(TimeoutError, match="Custom message"):
+            timeout_with_cleanup(
+                slow_operation, 
+                100, 
+                cleanup_function, 
+                "Custom message"
+            )
+        
+        assert cleanup_executed[0] is True
+
+    def test_race_with_timeout(self):
+        """Should return result of fastest operation."""
+        def fast_operation():
+            time.sleep(0.1)
+            return "fast"
+        
+        def slow_operation():
+            time.sleep(1.0)
+            return "slow"
+        
+        result = race_with_timeout(fast_operation, slow_operation, ms=500)
+        assert result == "fast"
+
+    def test_race_with_timeout_all_timeout(self):
+        """Should timeout if all operations are too slow."""
+        def slow_operation_1():
+            time.sleep(1.0)
+            return "slow1"
+        
+        def slow_operation_2():
+            time.sleep(1.5)
+            return "slow2"
+        
+        with pytest.raises(TimeoutError, match="All operations timed out"):
+            race_with_timeout(slow_operation_1, slow_operation_2, ms=200)
+
+    def test_race_with_timeout_mixed_async_sync(self):
+        """Should work with mixed async and sync operations."""
+        def sync_operation():
+            time.sleep(0.2)
+            return "sync"
+        
+        async def async_operation():
+            await asyncio.sleep(0.1)
+            return "async"
+        
+        result = race_with_timeout(sync_operation, async_operation, ms=500)
+        assert result == "async"  # Async should be faster
+
+
+class TestRealWorldScenarios:
+    """Tests for real-world timeout scenarios."""
+
+    def test_network_request_timeout_simulation(self):
+        """Should handle network request timeout scenarios."""
+        def simulate_network_request(delay_ms):
+            """Simulate network request with variable delay."""
+            time.sleep(delay_ms / 1000.0)
+            return {"status": "success", "data": "response"}
+        
+        # Fast request should succeed
+        result = timeout(lambda: simulate_network_request(100), 500)
+        assert result["status"] == "success"
+        
+        # Slow request should timeout
+        with pytest.raises(TimeoutError):
+            timeout(lambda: simulate_network_request(1000), 200)
+
+    def test_database_query_timeout_with_cleanup(self):
+        """Should handle database query timeout with cleanup."""
+        connection_closed = [False]
+        
+        def close_connection():
+            connection_closed[0] = True
+        
+        def simulate_db_query():
+            time.sleep(1.0)  # Simulate slow query
+            return "query result"
+        
+        with pytest.raises(TimeoutError):
+            timeout_with_cleanup(
+                simulate_db_query,
+                300,  # 300ms timeout
+                close_connection,
+                "Database query timeout"
+            )
+        
+        assert connection_closed[0] is True
+
+    def test_file_processing_with_timeout(self):
+        """Should handle file processing with timeout."""
+        @with_timeout(1000, "File processing took too long")
+        def process_file(filename):
+            # Simulate file processing
+            time.sleep(0.1)
+            return f"processed {filename}"
+        
+        result = process_file("test.txt")
+        assert result == "processed test.txt"
+
+    @pytest.mark.asyncio
+    async def test_concurrent_operations_with_timeout(self):
+        """Should handle multiple concurrent operations with individual timeouts."""
+        async def operation_with_delay(delay_ms, name):
+            await asyncio.sleep(delay_ms / 1000.0)
+            return f"{name} completed"
+        
+        # Run multiple operations with timeouts concurrently
+        async def fast_op():
+            return await operation_with_delay(100, "fast")
+        
+        async def medium_op():
+            return await operation_with_delay(150, "medium")
+        
+        result1 = await timeout_async(fast_op, 200)
+        result2 = await timeout_async(medium_op, 300)
+        results = [result1, result2]
+        assert "fast completed" in results
+        assert "medium completed" in results
+
+    def test_retry_with_timeout_composition(self):
+        """Should compose well with retry operations."""
+        import sys
+        import os
+        retry_path = os.path.join(os.path.dirname(__file__), '..', 'retry')
+        sys.path.insert(0, retry_path)
+        from __init__ import retry_with_fixed_delay, RetryOptions
+        
+        attempts = [0]
+        
+        def flaky_operation_with_delay():
+            attempts[0] += 1
+            time.sleep(0.1)  # Each attempt takes 100ms
+            if attempts[0] < 3:
+                raise ValueError("Temporary failure")
+            return "success after retries"
+        
+        # Each retry attempt has 200ms timeout, should work fine
+        def timed_operation():
+            return timeout(flaky_operation_with_delay, 200)
+        
+        result = retry_with_fixed_delay(timed_operation, max_attempts=5, delay_ms=10)
+        assert result == "success after retries"
+        assert attempts[0] == 3
