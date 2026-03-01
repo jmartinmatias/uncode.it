@@ -17,13 +17,13 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 5 | equals | ✅ 12/12 |
 | 6 | flip | ✅ 6/6 |
 | 7 | is-type | ✅ 10/10 |
-| 8 | memoize | ⏳ |
-| 9 | noop | ⏳ |
-| 10 | nothing | ⏳ |
-| 11 | or | ⏳ |
-| 12 | pair | ⏳ |
-| 13 | partial | ⏳ |
-| 14 | tap | ⏳ |
+| 8 | memoize | ✅ 10/10 |
+| 9 | noop | ✅ 8/8 |
+| 10 | nothing | ✅ 11/11 |
+| 11 | or | ✅ 12/12 |
+| 12 | pair | ✅ 10/10 |
+| 13 | partial | ✅ 13/13 |
+| 14 | tap | ✅ 8/8 |
 
 ## Level 1 — Molecules (21 remaining)
 

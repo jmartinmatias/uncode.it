@@ -8,7 +8,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 A coding factory that builds software from the absolute bottom up:
 
-1. **Logical primitives** — 16 fundamental building blocks spanning functions, logic, comparison, and data types
+1. **Logical primitives** — 19 fundamental building blocks spanning functions, logic, comparison, and data types
 2. **Control primitives** — built from logical primitives (`if-then`, `select`, `guard`, `pipe`)
 3. **Iteration primitives** — built from control primitives (`loop`, `retry`, `timeout`)
 4. **Data primitives** — built from all above (`pair`, `option`, `result`, `list`)
@@ -27,11 +27,11 @@ Every primitive is:
 ## The Inheritance Chain
 
 ```
-Level 0: Logical Primitives (16)  Functions: identity, constant, compose, apply, partial, flip, tap, memoize
-                                  Logic: not, and, or  |  Comparison: equals, compare
-                                  Data: pair, nothing, is-type
+Level 0: Logical Primitives (19)  Functions: identity, constant, compose, apply, partial, flip, tap, memoize, curry, noop
+                                  Logic: not, and, or  |  Comparison: equals, compare, clone, is-type
+                                  Data: pair, nothing
             │
-Level 1: Control Primitives    if-then, select, guard, pipe, apply, partial
+Level 1: Control Primitives    if-then ✅, pipe ✅, select, guard, loop, retry, timeout, filter, map, reduce...
             │
 Level 2: Iteration Primitives  loop, retry, timeout
             │
@@ -74,49 +74,105 @@ The factory runs two parallel tracks:
 
 **Workflow track** — builds, forks, and optimizes the factory processes (how the builder is prompted, how the council runs, how retries work). Every build is also an A/B test of the factory's own workflow. By Level 1, the factory is empirically better than it was at Level 0.
 
+## Running Tests
+
+Tests use a custom holdout scenario runner (not Vitest). Run with `tsx`:
+
+```bash
+# Run a single primitive
+npx tsx implementations/typescript/level-0/or/or.test.ts
+
+# Run all Level 0
+for f in implementations/typescript/level-0/*/; do
+  npx tsx "$f"*.test.ts 2>/dev/null
+done
+```
+
 ## Languages
 
 One spec. Many implementations. Currently targeting:
-- TypeScript
-- Python
-- Rust
-- Go
+- TypeScript ✅ (Level 0 complete, Level 1 in progress)
+- Python ⏳
+- Rust ⏳
+- Go ⏳
 
 ## Status
 
-🧬 **Level 0: Logical Primitives** — specs written, first factory build pending
+### 🔒 Level 0: Logical Primitives — **COMPLETE** (19/19)
+
+Mathematical foundation also complete:
+- Lambda calculus proofs: **156/156** ✅
+- Set theory proofs: **136/136** ✅
+- Boolean algebra proofs: **74/74** ✅
+- Category theory proofs: **72/72** ✅
+- Composition-identity proof ✅
 
 ### Functions & Composition
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| identity | ✅ | 10 | ⏳ | - | - | - |
-| constant | ✅ | 8 | ⏳ | - | - | - |
-| compose | ✅ | 12 | ⏳ | - | - | - |
-| apply | ✅ | 10 | ⏳ | - | - | - |
-| partial | ✅ | 11 | ⏳ | - | - | - |
-| flip | ✅ | 6 | ⏳ | - | - | - |
-| tap | ✅ | 8 | ⏳ | - | - | - |
-| memoize | ✅ | 9 | ⏳ | - | - | - |
+| identity  | ✅   | —         | ✅ | -  | -  | -  |
+| constant  | ✅   | 8         | ✅ | -  | -  | -  |
+| compose   | ✅   | —         | ✅ | -  | -  | -  |
+| apply     | ✅   | 17        | ✅ | -  | -  | -  |
+| partial   | ✅   | 13        | ✅ | -  | -  | -  |
+| flip      | ✅   | 6         | ✅ | -  | -  | -  |
+| tap       | ✅   | 8         | ✅ | -  | -  | -  |
+| memoize   | ✅   | 10        | ✅ | -  | -  | -  |
+| curry     | ✅   | 20        | ✅ | -  | -  | -  |
+| noop      | ✅   | 8         | ✅ | -  | -  | -  |
 
 ### Logic
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| not | ✅ | 7 | ⏳ | - | - | - |
-| and | ✅ | 11 | ⏳ | - | - | - |
-| or | ✅ | 11 | ⏳ | - | - | - |
+| not       | ✅   | —         | ✅ | -  | -  | -  |
+| and       | ✅   | 12        | ✅ | -  | -  | -  |
+| or        | ✅   | 12        | ✅ | -  | -  | -  |
 
-### Comparison
+### Comparison & Identity
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| equals | ✅ | 12 | ⏳ | - | - | - |
-| compare | ✅ | 10 | ⏳ | - | - | - |
+| equals    | ✅   | 12        | ✅ | -  | -  | -  |
+| compare   | ✅   | 10        | ✅ | -  | -  | -  |
+| clone     | ✅   | 12        | ✅ | -  | -  | -  |
+| is-type   | ✅   | 10        | ✅ | -  | -  | -  |
 
 ### Data & Types
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
-| pair | ✅ | 10 | ⏳ | - | - | - |
-| nothing | ✅ | 11 | ⏳ | - | - | - |
-| is-type | ✅ | 10 | ⏳ | - | - | - |
+| pair      | ✅   | 10        | ✅ | -  | -  | -  |
+| nothing   | ✅   | 11        | ✅ | -  | -  | -  |
+
+---
+
+### 🚧 Level 1: Control Primitives — **IN PROGRESS** (2/21)
+
+| Primitive  | Spec | Scenarios | TS | PY | RS | GO |
+|------------|------|-----------|----|----|----|----|
+| if-then    | ✅   | 12        | ✅ | -  | -  | -  |
+| pipe       | ✅   | 12        | ✅ | -  | -  | -  |
+| guard      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| select     | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| loop       | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| retry      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| timeout    | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| filter     | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| map        | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| reduce     | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| merge      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| split      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| tap-l1     | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| fallback   | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| race       | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| join       | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| memo       | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| debounce   | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| throttle   | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| defer      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| try-catch  | ✅   | ⏳        | ⏳ | -  | -  | -  |
+
+---
+
+### ⏳ Level 2+: Not yet started
 
 ## License
 
