@@ -92,7 +92,7 @@ done
 
 One spec. Many implementations. Currently targeting:
 - TypeScript ✅ (Level 0 complete, Level 1 complete)
-- Python ⏳
+- Python 🚧 (Level 0 in progress — 2/19)
 - Rust ⏳
 - Go ⏳
 
@@ -125,7 +125,7 @@ Mathematical foundation also complete:
 | Primitive | Spec | Scenarios | TS | PY | RS | GO |
 |-----------|------|-----------|----|----|----|----|
 | not       | ✅   | 10        | ✅ | -  | -  | -  |
-| and       | ✅   | 12        | ✅ | -  | -  | -  |
+| and       | ✅   | 12        | ✅ | ✅ | -  | -  |
 | or        | ✅   | 12        | ✅ | -  | -  | -  |
 
 ### Comparison & Identity
@@ -133,7 +133,7 @@ Mathematical foundation also complete:
 |-----------|------|-----------|----|----|----|----|
 | equals    | ✅   | 12        | ✅ | -  | -  | -  |
 | compare   | ✅   | 10        | ✅ | -  | -  | -  |
-| clone     | ✅   | 12        | ✅ | -  | -  | -  |
+| clone     | ✅   | 12        | ✅ | ✅ | -  | -  |
 | is-type   | ✅   | 10        | ✅ | -  | -  | -  |
 
 ### Data & Types
