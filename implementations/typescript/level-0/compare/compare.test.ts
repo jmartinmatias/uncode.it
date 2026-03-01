@@ -1,0 +1,90 @@
+/**
+ * compare — Holdout Scenario Tests
+ */
+import { compare, compareBy, reverseCompare } from './index';
+
+let passed = 0;
+let failed = 0;
+
+function test(name: string, fn: () => boolean) {
+  try {
+    if (fn()) {
+      console.log(`✅ ${name}`);
+      passed++;
+    } else {
+      console.log(`❌ ${name}`);
+      failed++;
+    }
+  } catch (e) {
+    console.log(`❌ ${name} — threw: ${e}`);
+    failed++;
+  }
+}
+
+function arraysEqual<T>(a: T[], b: T[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
+
+// S1: Less than
+test('S1: Less than — compare(1, 2) → -1', () => compare(1, 2) === -1);
+
+// S2: Greater than
+test('S2: Greater than — compare(5, 3) → 1', () => compare(5, 3) === 1);
+
+// S3: Equal
+test('S3: Equal — compare(4, 4) → 0', () => compare(4, 4) === 0);
+
+// S4: Strings lexicographic
+test('S4a: Strings — compare("apple", "banana") → -1', () => compare("apple", "banana") === -1);
+test('S4b: Strings — compare("banana", "apple") → 1', () => compare("banana", "apple") === 1);
+test('S4c: Strings — compare("same", "same") → 0', () => compare("same", "same") === 0);
+
+// S5: Consistency
+test('S5: Consistency — if compare(a,b) = -1 then compare(b,a) = 1', () => {
+  const a = 1, b = 2;
+  return compare(a, b) === -1 && compare(b, a) === 1;
+});
+
+// S6: compareBy
+test('S6a: compareBy age — {age: 25} vs {age: 30} → -1', () => {
+  return compareBy((x: {age: number}) => x.age)({age: 25}, {age: 30}) === -1;
+});
+test('S6b: compareBy age — {age: 30} vs {age: 25} → 1', () => {
+  return compareBy((x: {age: number}) => x.age)({age: 30}, {age: 25}) === 1;
+});
+
+// S7: compareBy with strings
+test('S7: compareBy name — Alice vs Bob → -1', () => {
+  return compareBy((x: {name: string}) => x.name)({name: "Alice"}, {name: "Bob"}) === -1;
+});
+
+// S8: reverseCompare
+test('S8a: reverseCompare — rev(1, 2) → 1', () => {
+  const rev = reverseCompare(compare);
+  return rev(1, 2) === 1;
+});
+test('S8b: reverseCompare — rev(5, 3) → -1', () => {
+  const rev = reverseCompare(compare);
+  return rev(5, 3) === -1;
+});
+
+// S9: Composable — usable as sort comparator
+test('S9a: sort([3, 1, 2], compare) → [1, 2, 3]', () => {
+  const result = [3, 1, 2].sort(compare);
+  return arraysEqual(result, [1, 2, 3]);
+});
+test('S9b: sort([3, 1, 2], reverseCompare(compare)) → [3, 2, 1]', () => {
+  const result = [3, 1, 2].sort(reverseCompare(compare));
+  return arraysEqual(result, [3, 2, 1]);
+});
+
+// S10: compareBy composable
+test('S10: sort people by age', () => {
+  const people = [{age: 30, name: "B"}, {age: 20, name: "A"}, {age: 25, name: "C"}];
+  const sorted = [...people].sort(compareBy(p => p.age));
+  return sorted[0].age === 20 && sorted[1].age === 25 && sorted[2].age === 30;
+});
+
+console.log(`\n${passed}/${passed + failed} tests passed`);
+process.exit(failed > 0 ? 1 : 0);

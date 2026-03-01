@@ -1,0 +1,37 @@
+/**
+ * compare — Ordering comparison
+ * 
+ * Determines the relative order of two values.
+ * Returns -1 if a < b, 0 if a = b, 1 if a > b.
+ */
+
+export type CompareResult = -1 | 0 | 1;
+export type Comparator<T> = (a: T, b: T) => CompareResult;
+
+/**
+ * Compare two values using natural ordering.
+ * Works with numbers (numeric) and strings (lexicographic).
+ */
+export function compare<T>(a: T, b: T): CompareResult {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+/**
+ * Create a comparator that compares by a derived value.
+ * compareBy(fn)(a, b) ≡ compare(fn(a), fn(b))
+ */
+export function compareBy<T, U>(fn: (x: T) => U): Comparator<T> {
+  return (a: T, b: T): CompareResult => compare(fn(a), fn(b));
+}
+
+/**
+ * Reverse a comparator — flip the ordering.
+ * reverseCompare(cmp)(a, b) ≡ cmp(b, a)
+ */
+export function reverseCompare<T>(cmp: Comparator<T>): Comparator<T> {
+  return (a: T, b: T): CompareResult => cmp(b, a);
+}
+
+export default compare;
