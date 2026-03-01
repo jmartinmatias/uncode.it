@@ -1,0 +1,66 @@
+# Build Queue — uncode.it Primitives
+
+## Usage
+Tell Nestor: `build 1` or `build 5-10` or `build 1,3,7` or `build all level-0`
+Optional: `build 5-10 interval 5m` (5 minutes between each)
+
+---
+
+## Level 0 — Axioms (14 remaining)
+
+| # | Primitive | Status |
+|---|-----------|--------|
+| 1 | and | ⏳ |
+| 2 | clone | ⏳ |
+| 3 | compare | ⏳ |
+| 4 | constant | ⏳ |
+| 5 | equals | ⏳ |
+| 6 | flip | ⏳ |
+| 7 | is-type | ⏳ |
+| 8 | memoize | ⏳ |
+| 9 | noop | ⏳ |
+| 10 | nothing | ⏳ |
+| 11 | or | ⏳ |
+| 12 | pair | ⏳ |
+| 13 | partial | ⏳ |
+| 14 | tap | ⏳ |
+
+## Level 1 — Molecules (21 remaining)
+
+| # | Primitive | Status |
+|---|-----------|--------|
+| 15 | if-then | ⏳ |
+| 16 | pipe | ⏳ |
+| 17 | guard | ⏳ |
+| 18 | select | ⏳ |
+| 19 | loop | ⏳ |
+| 20 | retry | ⏳ |
+| 21 | timeout | ⏳ |
+| 22 | filter | ⏳ |
+| 23 | map | ⏳ |
+| 24 | reduce | ⏳ |
+| 25 | merge | ⏳ |
+| 26 | split | ⏳ |
+| 27 | tap-l1 | ⏳ |
+| 28 | fallback | ⏳ |
+| 29 | race | ⏳ |
+| 30 | join | ⏳ |
+| 31 | memo | ⏳ |
+| 32 | debounce | ⏳ |
+| 33 | throttle | ⏳ |
+| 34 | defer | ⏳ |
+| 35 | try-catch | ⏳ |
+
+---
+
+## Already Done ✅
+- identity (Level 0)
+- not (Level 0)
+- compose (Level 0)
+- apply (Level 0)
+- curry (Level 0)
+- composition-identity proof (Level 0)
+- Lambda calculus proofs (156/156)
+- Set theory proofs (136/136)
+- Boolean algebra proofs (74/74)
+- Category theory proofs (72/72)
