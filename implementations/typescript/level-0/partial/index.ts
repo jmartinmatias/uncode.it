@@ -1,42 +1,40 @@
 /**
  * partial — Level 0 Primitive
- * Partial application. Fix some arguments of a function,
- * return a new function that takes the rest.
+ * Partial application. Fix some arguments of a function, return a new function
+ * that takes the rest. The mechanism that makes all curried APIs possible.
  */
 
 /**
- * Partially applies a function with fixed leading arguments.
- * partial(fn, a, b)(c) === fn(a, b, c)
- * partial(fn, a, b) with all args === fn(a, b) immediately
+ * Fix some arguments of a function, return a new function for remaining args.
+ * If all args are provided, result is returned immediately.
  */
-export function partial<T>(
-  fn: (...args: any[]) => T,
-  ...fixedArgs: any[]
-): any {
-  // If all required args are supplied, call immediately
-  if (fixedArgs.length >= fn.length) {
-    return fn(...fixedArgs);
+export function partial<T extends unknown[], R>(
+  fn: (...args: T) => R,
+  ...fixedArgs: Partial<T>
+): (...remainingArgs: unknown[]) => R {
+  return (...remainingArgs: unknown[]): R => {
+    const allArgs = [...fixedArgs, ...remainingArgs] as unknown as T
+    return fn(...allArgs)
   }
-  return (...remainingArgs: any[]): T => fn(...fixedArgs, ...remainingArgs);
 }
 
 /**
- * Auto-currying. Returns a function that accumulates arguments until
- * the original function's arity is satisfied.
- * curry(fn)(a)(b) === fn(a, b)
- * curry(fn)(a, b) also works
+ * Auto-curry a function. Returns a curried version that can be called one
+ * argument at a time, or with multiple arguments at once.
  */
-export function curry<T>(fn: (...args: any[]) => T): any {
-  const arity = fn.length;
-  
-  function curried(...args: any[]): any {
+export function curry<T extends unknown[], R>(
+  fn: (...args: T) => R
+): unknown {
+  const arity = fn.length
+
+  function curried(...args: unknown[]): unknown {
     if (args.length >= arity) {
-      return fn(...args);
+      return fn(...(args as unknown as T))
     }
-    return (...moreArgs: any[]) => curried(...args, ...moreArgs);
+    return (...moreArgs: unknown[]) => curried(...args, ...moreArgs)
   }
-  
-  return curried;
+
+  return curried
 }
 
-export default { partial, curry };
+export default { partial, curry }
