@@ -144,16 +144,16 @@ Mathematical foundation also complete:
 
 ---
 
-### 🚧 Level 1: Control Primitives — **IN PROGRESS** (2/21)
+### 🚧 Level 1: Control Primitives — **IN PROGRESS** (6/21)
 
 | Primitive  | Spec | Scenarios | TS | PY | RS | GO |
 |------------|------|-----------|----|----|----|----|
 | if-then    | ✅   | 12        | ✅ | -  | -  | -  |
 | pipe       | ✅   | 12        | ✅ | -  | -  | -  |
-| guard      | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| select     | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| loop       | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| retry      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| guard      | ✅   | 16        | ✅ | -  | -  | -  |
+| select     | ✅   | —         | ✅ | -  | -  | -  |
+| loop       | ✅   | 36        | ✅ | -  | -  | -  |
+| retry      | ✅   | 20        | ✅ | -  | -  | -  |
 | timeout    | ✅   | ⏳        | ⏳ | -  | -  | -  |
 | filter     | ✅   | ⏳        | ⏳ | -  | -  | -  |
 | map        | ✅   | ⏳        | ⏳ | -  | -  | -  |
