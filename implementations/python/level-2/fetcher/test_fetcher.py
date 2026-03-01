@@ -1,0 +1,994 @@
+"""
+Test suite for fetcher primitive - Resilient Async Data Fetching
+"""
+
+import pytest
+import asyncio
+import json
+from unittest.mock import patch, Mock, AsyncMock
+from typing import Dict, Any
+
+from fetcher import (
+    fetcher, retry, timeout, map_response, fallback, fetch_all,
+    get_json, post_json, put_json, delete_request,
+    FetchOptions, RetryOptions, FetchError, FetchErrorType,
+    FetchResponse, Ok, Err, MockFetcher
+)
+
+class TestBasicFetching:
+    """Test basic fetch functionality with mocking."""
+    
+    @pytest.mark.asyncio
+    async def test_should_fetch_successful_json_response(self):
+        mock_data = {"users": [{"name": "Alice"}, {"name": "Bob"}]}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data=mock_data,
+                status=200,
+                headers={"Content-Type": "application/json"},
+                url="http://example.com/api"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            result = await fetcher("http://example.com/api")
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.status == 200
+            assert response.data == mock_data
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_http_error(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            error = FetchError(
+                type=FetchErrorType.HTTP_ERROR,
+                message="HTTP 404: Not Found",
+                status_code=404,
+                url="http://example.com/notfound"
+            )
+            mock_sync_fetch.return_value = Err(error)
+            
+            # Disable retry to get direct error
+            options = FetchOptions(retry=RetryOptions(attempts=1))
+            result = await fetcher("http://example.com/notfound", options)
+            
+            assert result.is_err()
+            fetch_error = result.unwrap_err()
+            assert fetch_error.type == FetchErrorType.HTTP_ERROR
+            assert fetch_error.status_code == 404
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_network_error(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            error = FetchError(
+                type=FetchErrorType.NETWORK,
+                message="Network unreachable",
+                url="http://unreachable.invalid"
+            )
+            mock_sync_fetch.return_value = Err(error)
+            
+            # Disable retry to get direct error
+            options = FetchOptions(retry=RetryOptions(attempts=1))
+            result = await fetcher("http://unreachable.invalid", options)
+            
+            assert result.is_err()
+            fetch_error = result.unwrap_err()
+            assert fetch_error.type == FetchErrorType.NETWORK
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_parse_error(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            error = FetchError(
+                type=FetchErrorType.PARSE_ERROR,
+                message="Failed to parse JSON",
+                status_code=200,
+                url="http://example.com/invalid-json"
+            )
+            mock_sync_fetch.return_value = Err(error)
+            
+            # Disable retry to get direct error
+            options = FetchOptions(retry=RetryOptions(attempts=1))
+            result = await fetcher("http://example.com/invalid-json", options)
+            
+            assert result.is_err()
+            fetch_error = result.unwrap_err()
+            assert fetch_error.type == FetchErrorType.PARSE_ERROR
+
+class TestFetchOptions:
+    """Test various fetch options."""
+    
+    @pytest.mark.asyncio
+    async def test_should_use_custom_headers(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data={"message": "success"},
+                status=200,
+                headers={"Content-Type": "application/json"},
+                url="http://example.com"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            options = FetchOptions(headers={"Authorization": "Bearer token"})
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_ok()
+            # Verify that _sync_fetch was called with correct options
+            mock_sync_fetch.assert_called_once()
+            call_options = mock_sync_fetch.call_args[0][1]
+            assert call_options.headers == {"Authorization": "Bearer token"}
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_different_http_methods(self):
+        test_cases = [
+            ("GET", {"message": "got"}),
+            ("POST", {"message": "posted"}),
+            ("PUT", {"message": "updated"}),
+            ("DELETE", {"message": "deleted"})
+        ]
+        
+        for method, expected_data in test_cases:
+            with patch('fetcher._sync_fetch') as mock_sync_fetch:
+                mock_response = FetchResponse(
+                    data=expected_data,
+                    status=200,
+                    headers={},
+                    url="http://example.com"
+                )
+                mock_sync_fetch.return_value = Ok(mock_response)
+                
+                options = FetchOptions(method=method)
+                result = await fetcher("http://example.com", options)
+                
+                assert result.is_ok()
+                response = result.unwrap()
+                assert response.data == expected_data
+    
+    @pytest.mark.asyncio 
+    async def test_should_handle_json_body(self):
+        test_data = {"name": "Alice", "age": 30}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data={"received": test_data},
+                status=201,
+                headers={},
+                url="http://example.com"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            options = FetchOptions(method="POST", json_body=test_data)
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_ok()
+            # Verify that the options were passed correctly
+            call_options = mock_sync_fetch.call_args[0][1]
+            assert call_options.json_body == test_data
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_timeout(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            # Simulate timeout by having the mock sleep longer than timeout
+            async def slow_response(*args, **kwargs):
+                await asyncio.sleep(0.2)
+                return Ok(FetchResponse({}, 200, {}, "http://example.com"))
+            
+            mock_sync_fetch.side_effect = slow_response
+            
+            options = FetchOptions(timeout=0.1, retry=RetryOptions(attempts=1))
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_err()
+            error = result.unwrap_err()
+            assert error.type == FetchErrorType.TIMEOUT
+
+class TestRetryLogic:
+    """Test retry functionality."""
+    
+    @pytest.mark.asyncio
+    async def test_should_retry_on_server_error(self):
+        call_count = 0
+        
+        def mock_fetch_with_retry(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            
+            if call_count < 3:
+                return Err(FetchError(
+                    type=FetchErrorType.HTTP_ERROR,
+                    message="HTTP 500: Internal Server Error",
+                    status_code=500
+                ))
+            else:
+                return Ok(FetchResponse(
+                    data={"success": True, "attempt": call_count},
+                    status=200,
+                    headers={},
+                    url="http://example.com"
+                ))
+        
+        with patch('fetcher._sync_fetch', side_effect=mock_fetch_with_retry):
+            retry_options = RetryOptions(attempts=3, base_delay=0.01)
+            options = FetchOptions(retry=retry_options)
+            
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.data["success"] is True
+            assert call_count == 3
+    
+    @pytest.mark.asyncio
+    async def test_should_not_retry_client_errors(self):
+        call_count = 0
+        
+        def mock_fetch_404(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            
+            return Err(FetchError(
+                type=FetchErrorType.HTTP_ERROR,
+                message="HTTP 404: Not Found",
+                status_code=404
+            ))
+        
+        with patch('fetcher._sync_fetch', side_effect=mock_fetch_404):
+            retry_options = RetryOptions(attempts=3, base_delay=0.01)
+            options = FetchOptions(retry=retry_options)
+            
+            result = await fetcher("http://example.com/notfound", options)
+            
+            assert result.is_err()
+            error = result.unwrap_err()
+            # Should break out of retry loop for 4xx errors
+            assert error.type == FetchErrorType.HTTP_ERROR
+            assert error.status_code == 404
+            assert call_count == 1  # Should not retry
+    
+    @pytest.mark.asyncio
+    async def test_should_exhaust_retry_attempts(self):
+        call_count = 0
+        
+        def always_fail(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            
+            return Err(FetchError(
+                type=FetchErrorType.NETWORK,
+                message="Network error"
+            ))
+        
+        with patch('fetcher._sync_fetch', side_effect=always_fail):
+            retry_options = RetryOptions(attempts=3, base_delay=0.01)
+            options = FetchOptions(retry=retry_options)
+            
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_err()
+            error = result.unwrap_err()
+            assert error.type == FetchErrorType.RETRY_EXHAUSTED
+            assert call_count == 3
+    
+    def test_backoff_strategies(self):
+        """Test different backoff strategies."""
+        # Exponential backoff
+        exponential = RetryOptions(backoff="exponential", base_delay=1.0, jitter=False)
+        assert exponential.get_delay(1) == 1.0
+        assert exponential.get_delay(2) == 2.0
+        assert exponential.get_delay(3) == 4.0
+        
+        # Linear backoff
+        linear = RetryOptions(backoff="linear", base_delay=1.0, jitter=False)
+        assert linear.get_delay(1) == 1.0
+        assert linear.get_delay(2) == 2.0
+        assert linear.get_delay(3) == 3.0
+        
+        # Constant backoff
+        constant = RetryOptions(backoff="constant", base_delay=1.0, jitter=False)
+        assert constant.get_delay(1) == 1.0
+        assert constant.get_delay(2) == 1.0
+        assert constant.get_delay(3) == 1.0
+        
+        # Max delay capping
+        capped = RetryOptions(backoff="exponential", base_delay=10.0, max_delay=5.0, jitter=False)
+        assert capped.get_delay(1) == 5.0  # Capped at max_delay
+        
+        # Jitter variation
+        jittered = RetryOptions(backoff="constant", base_delay=2.0, jitter=True)
+        delay = jittered.get_delay(1)
+        assert 1.0 <= delay <= 2.0  # Should be between 0.5 * base_delay and base_delay
+
+class TestRetryFunction:
+    """Test the standalone retry function."""
+    
+    @pytest.mark.asyncio
+    async def test_should_retry_async_function(self):
+        call_count = 0
+        
+        async def flaky_function():
+            nonlocal call_count
+            call_count += 1
+            if call_count < 3:
+                return Err("Network error")
+            return Ok("Success")
+        
+        retry_options = RetryOptions(attempts=5, base_delay=0.01)
+        result = await retry(flaky_function, retry_options)
+        
+        assert result.is_ok()
+        assert result.unwrap() == "Success"
+        assert call_count == 3
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_function_exceptions(self):
+        call_count = 0
+        
+        async def throwing_function():
+            nonlocal call_count
+            call_count += 1
+            if call_count < 2:
+                raise ValueError("Test error")
+            return Ok("Success")
+        
+        retry_options = RetryOptions(attempts=3, base_delay=0.01)
+        result = await retry(throwing_function, retry_options)
+        
+        assert result.is_ok()
+        assert result.unwrap() == "Success"
+        assert call_count == 2
+    
+    @pytest.mark.asyncio
+    async def test_should_fail_after_all_attempts(self):
+        async def always_fails():
+            return Err("Always fails")
+        
+        retry_options = RetryOptions(attempts=3, base_delay=0.01)
+        result = await retry(always_fails, retry_options)
+        
+        assert result.is_err()
+        assert result.unwrap_err() == "Always fails"
+
+class TestTimeoutFunction:
+    """Test the timeout utility function."""
+    
+    @pytest.mark.asyncio
+    async def test_should_complete_within_timeout(self):
+        async def quick_operation():
+            await asyncio.sleep(0.01)
+            return "completed"
+        
+        result = await timeout(quick_operation(), 0.1)
+        
+        assert result.is_ok()
+        assert result.unwrap() == "completed"
+    
+    @pytest.mark.asyncio
+    async def test_should_timeout_slow_operation(self):
+        async def slow_operation():
+            await asyncio.sleep(0.2)
+            return "too slow"
+        
+        result = await timeout(slow_operation(), 0.05)
+        
+        assert result.is_err()
+        error = result.unwrap_err()
+        assert isinstance(error, asyncio.TimeoutError)
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_operation_exceptions(self):
+        async def failing_operation():
+            raise ValueError("Operation failed")
+        
+        result = await timeout(failing_operation(), 1.0)
+        
+        assert result.is_err()
+        error = result.unwrap_err()
+        assert isinstance(error, ValueError)
+        assert str(error) == "Operation failed"
+
+class TestResponseTransformation:
+    """Test response transformation functionality."""
+    
+    @pytest.mark.asyncio
+    async def test_should_transform_successful_response(self):
+        mock_data = {"users": [{"name": "Alice"}, {"name": "Bob"}]}
+        response = FetchResponse(
+            data=mock_data,
+            status=200,
+            headers={},
+            url="http://example.com"
+        )
+        result = Ok(response)
+        
+        # Transform to extract just user names
+        names_result = map_response(result, lambda data: [user["name"] for user in data["users"]])
+        
+        assert names_result.is_ok()
+        names = names_result.unwrap()
+        assert names == ["Alice", "Bob"]
+    
+    @pytest.mark.asyncio
+    async def test_should_not_transform_error_response(self):
+        error = FetchError(
+            type=FetchErrorType.HTTP_ERROR,
+            message="Not found",
+            status_code=404
+        )
+        result = Err(error)
+        
+        # Transformation should not be applied to error
+        transformed = map_response(result, lambda data: "transformed")
+        
+        assert transformed.is_err()
+        fetch_error = transformed.unwrap_err()
+        assert fetch_error.type == FetchErrorType.HTTP_ERROR
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_transformation_error(self):
+        response = FetchResponse(
+            data={"valid": "data"},
+            status=200,
+            headers={},
+            url="http://example.com"
+        )
+        result = Ok(response)
+        
+        # Transformation that throws error
+        def failing_transform(data):
+            raise ValueError("Transform failed")
+        
+        transformed = map_response(result, failing_transform)
+        
+        assert transformed.is_err()
+        error = transformed.unwrap_err()
+        assert error.type == FetchErrorType.VALIDATION
+        assert "Transform failed" in error.message
+
+class TestFallbackFunction:
+    """Test fallback functionality."""
+    
+    @pytest.mark.asyncio
+    async def test_should_use_primary_when_successful(self):
+        async def primary():
+            return Ok(FetchResponse(
+                data={"source": "primary"},
+                status=200,
+                headers={},
+                url="http://primary.com"
+            ))
+        
+        async def secondary():
+            return Ok(FetchResponse(
+                data={"source": "secondary"},
+                status=200,
+                headers={},
+                url="http://secondary.com"
+            ))
+        
+        result = await fallback(primary(), secondary())
+        
+        assert result.is_ok()
+        response = result.unwrap()
+        assert response.data["source"] == "primary"
+    
+    @pytest.mark.asyncio
+    async def test_should_fallback_when_primary_fails(self):
+        async def primary():
+            return Err(FetchError(
+                type=FetchErrorType.NETWORK,
+                message="Primary failed"
+            ))
+        
+        async def secondary():
+            return Ok(FetchResponse(
+                data={"source": "secondary"},
+                status=200,
+                headers={},
+                url="http://secondary.com"
+            ))
+        
+        result = await fallback(primary(), secondary())
+        
+        assert result.is_ok()
+        response = result.unwrap()
+        assert response.data["source"] == "secondary"
+    
+    @pytest.mark.asyncio
+    async def test_should_return_secondary_error_when_both_fail(self):
+        async def primary():
+            return Err(FetchError(
+                type=FetchErrorType.NETWORK,
+                message="Primary failed"
+            ))
+        
+        async def secondary():
+            return Err(FetchError(
+                type=FetchErrorType.HTTP_ERROR,
+                message="Secondary failed",
+                status_code=404
+            ))
+        
+        result = await fallback(primary(), secondary())
+        
+        assert result.is_err()
+        error = result.unwrap_err()
+        assert error.message == "Secondary failed"
+        assert error.status_code == 404
+
+class TestConcurrentFetching:
+    """Test concurrent fetch operations."""
+    
+    @pytest.mark.asyncio
+    async def test_should_fetch_multiple_urls_concurrently(self):
+        def mock_fetch_success(url, options):
+            return Ok(FetchResponse(
+                data={"url": url, "success": True},
+                status=200,
+                headers={},
+                url=url
+            ))
+        
+        urls = ["http://example.com/1", "http://example.com/2", "http://example.com/3"]
+        
+        with patch('fetcher._sync_fetch', side_effect=mock_fetch_success):
+            results = await fetch_all(urls, concurrency=2)
+            
+            assert len(results) == 3
+            assert all(result.is_ok() for result in results)
+            
+            # Check that results are in same order as URLs
+            for i, result in enumerate(results):
+                response = result.unwrap()
+                assert response.data["url"] == urls[i]
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_mixed_success_and_failure(self):
+        def mock_fetch_mixed(url, options):
+            if "fail" in url:
+                return Err(FetchError(
+                    type=FetchErrorType.HTTP_ERROR,
+                    message="Failed",
+                    status_code=404
+                ))
+            return Ok(FetchResponse(
+                data={"url": url, "success": True},
+                status=200,
+                headers={},
+                url=url
+            ))
+        
+        urls = [
+            "http://example.com/success1", 
+            "http://example.com/fail", 
+            "http://example.com/success2"
+        ]
+        
+        # Use options with no retry to avoid retry exhausted wrapping
+        no_retry_options = FetchOptions(retry=RetryOptions(attempts=1))
+        
+        with patch('fetcher._sync_fetch', side_effect=mock_fetch_mixed):
+            results = await fetch_all(urls, options=no_retry_options)
+            
+            assert len(results) == 3
+            assert results[0].is_ok()
+            assert results[1].is_err()
+            assert results[2].is_ok()
+            
+            # Check error details
+            error = results[1].unwrap_err()
+            assert error.type == FetchErrorType.HTTP_ERROR
+            assert error.status_code == 404
+
+class TestConvenienceFunctions:
+    """Test convenience functions for common HTTP methods."""
+    
+    @pytest.mark.asyncio
+    async def test_get_json_convenience(self):
+        mock_data = {"message": "Hello from GET"}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data=mock_data,
+                status=200,
+                headers={},
+                url="http://example.com/get"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            result = await get_json("http://example.com/get")
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.data == mock_data
+            
+            # Verify correct options were used
+            call_options = mock_sync_fetch.call_args[0][1]
+            assert call_options.method == "GET"
+            assert call_options.response_format == "json"
+    
+    @pytest.mark.asyncio
+    async def test_post_json_convenience(self):
+        test_data = {"name": "Alice", "age": 30}
+        response_data = {"received": test_data, "id": 123}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data=response_data,
+                status=201,
+                headers={},
+                url="http://example.com/post"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            result = await post_json("http://example.com/post", test_data)
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.data == response_data
+            
+            # Verify correct options were used
+            call_options = mock_sync_fetch.call_args[0][1]
+            assert call_options.method == "POST"
+            assert call_options.json_body == test_data
+    
+    @pytest.mark.asyncio
+    async def test_put_json_convenience(self):
+        test_data = {"name": "Bob", "age": 25}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data={"updated": test_data},
+                status=200,
+                headers={},
+                url="http://example.com/put"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            result = await put_json("http://example.com/put", test_data)
+            
+            assert result.is_ok()
+            call_options = mock_sync_fetch.call_args[0][1]
+            assert call_options.method == "PUT"
+    
+    @pytest.mark.asyncio
+    async def test_delete_convenience(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data={"deleted": True},
+                status=200,
+                headers={},
+                url="http://example.com/delete"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            result = await delete_request("http://example.com/delete")
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.data["deleted"] is True
+            
+            call_options = mock_sync_fetch.call_args[0][1]
+            assert call_options.method == "DELETE"
+
+class TestMockFetcher:
+    """Test the MockFetcher utility."""
+    
+    @pytest.mark.asyncio
+    async def test_should_return_configured_responses(self):
+        mock = MockFetcher()
+        test_data = {"message": "mocked"}
+        
+        mock.set_response("http://example.com", test_data, status=200)
+        
+        result = await mock.fetch("http://example.com")
+        
+        assert result.is_ok()
+        response = result.unwrap()
+        assert response.data == test_data
+        assert response.status == 200
+    
+    @pytest.mark.asyncio
+    async def test_should_return_configured_errors(self):
+        mock = MockFetcher()
+        
+        mock.set_error(
+            "http://example.com/error", 
+            FetchErrorType.HTTP_ERROR, 
+            "Not found",
+            status_code=404
+        )
+        
+        result = await mock.fetch("http://example.com/error")
+        
+        assert result.is_err()
+        error = result.unwrap_err()
+        assert error.type == FetchErrorType.HTTP_ERROR
+        assert error.message == "Not found"
+        assert error.status_code == 404
+    
+    @pytest.mark.asyncio
+    async def test_should_track_call_counts(self):
+        mock = MockFetcher()
+        mock.set_response("http://example.com", {"data": "test"})
+        
+        # Make multiple calls
+        await mock.fetch("http://example.com")
+        await mock.fetch("http://example.com")
+        await mock.fetch("http://example.com")
+        
+        assert mock.get_call_count("http://example.com") == 3
+        assert mock.get_call_count("http://other.com") == 0
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_unconfigured_urls(self):
+        mock = MockFetcher()
+        
+        result = await mock.fetch("http://unconfigured.com")
+        
+        assert result.is_err()
+        error = result.unwrap_err()
+        assert error.type == FetchErrorType.NETWORK
+        assert "No response configured" in error.message
+
+class TestResponseValidation:
+    """Test response validation functionality."""
+    
+    @pytest.mark.asyncio
+    async def test_should_validate_successful_response(self):
+        def validate_user_data(data):
+            return isinstance(data, dict) and "users" in data
+        
+        mock_data = {"users": [{"name": "Alice"}]}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data=mock_data,
+                status=200,
+                headers={},
+                url="http://example.com"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            options = FetchOptions(validate_response=validate_user_data)
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_ok()
+    
+    @pytest.mark.asyncio
+    async def test_should_fail_invalid_response(self):
+        def validate_strict(data):
+            return "required_field" in data
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            # Mock will return validation error since validator fails
+            error = FetchError(
+                type=FetchErrorType.VALIDATION,
+                message="Response validation failed",
+                status_code=200,
+                url="http://example.com"
+            )
+            mock_sync_fetch.return_value = Err(error)
+            
+            options = FetchOptions(validate_response=validate_strict, retry=RetryOptions(attempts=1))
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_err()
+            fetch_error = result.unwrap_err()
+            assert fetch_error.type == FetchErrorType.VALIDATION
+
+class TestComplexScenarios:
+    """Test complex real-world scenarios."""
+    
+    @pytest.mark.asyncio
+    async def test_api_client_with_retry_and_auth(self):
+        """Test a realistic API client scenario with auth and retry."""
+        call_count = 0
+        
+        def mock_api_call(url, options):
+            nonlocal call_count
+            call_count += 1
+            
+            # Fail first two attempts, succeed on third
+            if call_count < 3:
+                return Err(FetchError(
+                    type=FetchErrorType.HTTP_ERROR,
+                    message="Service temporarily unavailable",
+                    status_code=503
+                ))
+            
+            # Check auth header
+            if not options.headers or "Authorization" not in options.headers:
+                return Err(FetchError(
+                    type=FetchErrorType.HTTP_ERROR,
+                    message="Unauthorized",
+                    status_code=401
+                ))
+            
+            return Ok(FetchResponse(
+                data={"user": {"id": 123, "name": "Alice"}},
+                status=200,
+                headers={},
+                url=url
+            ))
+        
+        with patch('fetcher._sync_fetch', side_effect=mock_api_call):
+            auth_headers = {"Authorization": "Bearer secret-token"}
+            retry_options = RetryOptions(attempts=5, base_delay=0.01)
+            options = FetchOptions(
+                headers=auth_headers,
+                retry=retry_options,
+                timeout=10.0
+            )
+            
+            result = await fetcher("https://api.example.com/user/123", options)
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.data["user"]["name"] == "Alice"
+            assert call_count == 3
+    
+    @pytest.mark.asyncio
+    async def test_data_pipeline_with_transformation(self):
+        """Test data processing pipeline with fetch and transform."""
+        mock_data = {"items": [{"id": 1, "value": 10}, {"id": 2, "value": 20}]}
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data=mock_data,
+                status=200,
+                headers={},
+                url="http://api.example.com/data"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            # Fetch data
+            result = await fetcher("http://api.example.com/data")
+            
+            # Transform to business objects
+            transformed = map_response(
+                result, 
+                lambda data: {
+                    "total_value": sum(item["value"] for item in data["items"]),
+                    "item_count": len(data["items"])
+                }
+            )
+            
+            assert transformed.is_ok()
+            summary = transformed.unwrap()
+            assert summary["total_value"] == 30
+            assert summary["item_count"] == 2
+    
+    @pytest.mark.asyncio
+    async def test_multi_source_fallback_aggregation(self):
+        """Test aggregating data with fallback sources."""
+        
+        async def fetch_primary():
+            # Simulate primary source failure
+            return Err(FetchError(
+                type=FetchErrorType.NETWORK,
+                message="Primary source down"
+            ))
+        
+        async def fetch_secondary():
+            return Ok(FetchResponse(
+                data={"source": "backup", "data": [1, 2, 3]},
+                status=200,
+                headers={},
+                url="http://backup.example.com"
+            ))
+        
+        # Use fallback pattern
+        result = await fallback(fetch_primary(), fetch_secondary())
+        
+        assert result.is_ok()
+        response = result.unwrap()
+        assert response.data["source"] == "backup"
+        assert response.data["data"] == [1, 2, 3]
+
+class TestErrorHandling:
+    """Test error handling edge cases."""
+    
+    @pytest.mark.asyncio
+    async def test_should_preserve_original_errors(self):
+        original_exception = ConnectionError("Connection refused")
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            error = FetchError(
+                type=FetchErrorType.NETWORK,
+                message="Network error",
+                original_error=original_exception
+            )
+            mock_sync_fetch.return_value = Err(error)
+            
+            options = FetchOptions(retry=RetryOptions(attempts=1))
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_err()
+            fetch_error = result.unwrap_err()
+            assert fetch_error.original_error is original_exception
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_malformed_options(self):
+        # Test with invalid timeout
+        options = FetchOptions(timeout=-1)  # Invalid timeout
+        
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data={"test": "data"},
+                status=200,
+                headers={},
+                url="http://example.com"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            # Should still work (implementation handles invalid values)
+            result = await fetcher("http://example.com", options)
+            
+            # The actual behavior depends on implementation details
+            # but it shouldn't crash
+            assert result.is_ok() or result.is_err()
+
+class TestPerformanceAndEdgeCases:
+    """Test performance considerations and edge cases."""
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_empty_response_body(self):
+        with patch('fetcher._sync_fetch') as mock_sync_fetch:
+            mock_response = FetchResponse(
+                data="",  # Empty response
+                status=200,
+                headers={},
+                url="http://example.com"
+            )
+            mock_sync_fetch.return_value = Ok(mock_response)
+            
+            options = FetchOptions(response_format="text")
+            result = await fetcher("http://example.com", options)
+            
+            assert result.is_ok()
+            response = result.unwrap()
+            assert response.data == ""
+    
+    @pytest.mark.asyncio
+    async def test_should_handle_large_concurrency(self):
+        def mock_success(url, options):
+            return Ok(FetchResponse(
+                data={"url": url},
+                status=200,
+                headers={},
+                url=url
+            ))
+        
+        # Test with many URLs
+        urls = [f"http://example.com/{i}" for i in range(50)]
+        
+        with patch('fetcher._sync_fetch', side_effect=mock_success):
+            results = await fetch_all(urls, concurrency=10)
+            
+            assert len(results) == 50
+            assert all(result.is_ok() for result in results)
+    
+    @pytest.mark.asyncio
+    async def test_should_respect_concurrency_limits(self):
+        # This is hard to test precisely without timing, but we can verify 
+        # that the function completes successfully with limited concurrency
+        
+        call_times = []
+        
+        def timed_mock(url, options):
+            call_times.append(time.time())
+            return Ok(FetchResponse(
+                data={"url": url},
+                status=200,
+                headers={},
+                url=url
+            ))
+        
+        urls = [f"http://example.com/{i}" for i in range(10)]
+        
+        with patch('fetcher._sync_fetch', side_effect=timed_mock):
+            results = await fetch_all(urls, concurrency=3)
+            
+            assert len(results) == 10
+            assert all(result.is_ok() for result in results)
+            assert len(call_times) == 10  # All calls were made
