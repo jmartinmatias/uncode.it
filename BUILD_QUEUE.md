@@ -33,8 +33,8 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 16 | pipe | ✅ 12/12 |
 | 17 | guard | ✅ 16/16 |
 | 18 | select | ✅ |
-| 19 | loop | ⏳ |
-| 20 | retry | ⏳ |
+| 19 | loop | ✅ 36/36 |
+| 20 | retry | ✅ |
 | 21 | timeout | ⏳ |
 | 22 | filter | ⏳ |
 | 23 | map | ⏳ |
