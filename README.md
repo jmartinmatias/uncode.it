@@ -157,9 +157,9 @@ Mathematical foundation also complete:
 | timeout    | ✅   | 15        | ✅ | -  | -  | -  |
 | filter     | ✅   | 20        | ✅ | -  | -  | -  |
 | map        | ✅   | 20        | ✅ | -  | -  | -  |
-| reduce     | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| merge      | ✅   | ⏳        | ⏳ | -  | -  | -  |
-| split      | ✅   | ⏳        | ⏳ | -  | -  | -  |
+| reduce     | ✅   | 21        | ✅ | -  | -  | -  |
+| merge      | ✅   | 20        | ✅ | -  | -  | -  |
+| split      | ✅   | 20        | ✅ | -  | -  | -  |
 | tap-l1     | ✅   | ⏳        | ⏳ | -  | -  | -  |
 | fallback   | ✅   | ⏳        | ⏳ | -  | -  | -  |
 | race       | ✅   | ⏳        | ⏳ | -  | -  | -  |
