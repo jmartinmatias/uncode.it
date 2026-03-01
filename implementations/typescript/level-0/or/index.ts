@@ -1,42 +1,33 @@
 /**
  * or — Level 0 Primitive
  * Logical disjunction with short-circuit evaluation.
+ * Complements `and`. Boolean algebra completeness with AND + NOT.
  */
 
-/**
- * Direct boolean disjunction with short-circuit.
- * or(true, x) → true without evaluating x if x is a thunk.
- * Accepts a lazy second argument (thunk) to enable genuine short-circuit.
- */
+// Direct disjunction (short-circuits on first true)
 export function or(a: boolean, b: boolean | (() => boolean)): boolean {
-  if (a) return true;
-  return typeof b === 'function' ? b() : b;
+  if (a) return true
+  return typeof b === 'function' ? b() : b
 }
 
-/**
- * Predicate combiner: at least one predicate must return true.
- * orFn(p1, p2)(x) ≡ or(p1(x), p2(x))
- */
+// Predicate combiner: at least one predicate must return true
 export function orFn<T>(
   pred1: (x: T) => boolean,
   pred2: (x: T) => boolean
 ): (x: T) => boolean {
-  return (x: T) => pred1(x) || pred2(x);
+  return (x: T) => pred1(x) || pred2(x)
 }
 
-/**
- * N-ary: any predicate must return true (short-circuits at first true).
- * orAll() → always false (vacuous: no condition satisfied)
- */
+// N-ary: at least one predicate must be true (short-circuits at first true)
 export function orAll<T>(
   ...predicates: Array<(x: T) => boolean>
 ): (x: T) => boolean {
   return (x: T) => {
     for (const pred of predicates) {
-      if (pred(x)) return true;
+      if (pred(x)) return true
     }
-    return false;
-  };
+    return false // vacuous: no condition satisfied
+  }
 }
 
-export default { or, orFn, orAll };
+export default { or, orFn, orAll }
