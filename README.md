@@ -30,18 +30,14 @@ Every primitive is:
 Level 0: Logical Primitives (19)  Functions: identity, constant, compose, apply, partial, flip, tap, memoize, curry, noop
                                   Logic: not, and, or  |  Comparison: equals, compare, clone, is-type
                                   Data: pair, nothing
-            │
-Level 1: Control Primitives    if-then ✅, pipe ✅, guard ✅, select ✅, loop ✅, retry ✅, timeout ✅, filter ✅, map ✅, reduce ✅, merge ✅, split ✅, tap ✅, fallback ✅, race ✅, join ✅, memo ✅, debounce ✅, throttle ✅, defer ✅, try-catch ✅
-            │
-Level 2: Iteration Primitives  loop, retry, timeout
-            │
-Level 3: Data Primitives       pair, option, result, list
-            │
-Level 4: Composition Patterns  validator, transformer, fetcher, matcher, emitter
-            │
-Level 5: Functional Units      api-client, state-machine, pipeline, queue, cache
-            │
-Level 6: Systems & Apps        Built entirely from locked lower levels
+            │ ✅ LOCKED (TS + Python)
+Level 1: Control Primitives (21)  if-then, pipe, guard, select, loop, retry, timeout, filter, map, reduce, merge, split, tap, fallback, race, join, memo, debounce, throttle, defer, try-catch
+            │ ✅ LOCKED (TS + Python)
+Level 2: Composition Primitives (15)  option, result, list, iterator, validator, transformer, matcher, fetcher, stream, emitter, circuit-breaker, scheduler, pool, lens, batch
+            │ ✅ LOCKED (TS + Python)
+Level 3: Functional Units (10)    api-client, cache, middleware, monitor, pipeline, queue, router, state-machine, store, worker
+            │ ✅ LOCKED (TS + Python, Python composed from L0-L2)
+Level 4+: Systems & Apps          Built entirely from locked lower levels, ready for unmake.it product
 ```
 
 Each level is locked before the next begins. Optimization at Level 0 cascades upward through everything.
@@ -91,13 +87,15 @@ done
 ## Languages
 
 One spec. Many implementations. Currently shipping:
-- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15) — **Complete**
-- **Python** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15) — **Complete**
+- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15, Level 3: 10/10) — **L0-L3 Complete**
+- **Python** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2: 15/15, Level 3: 10/10) — **L0-L3 Complete** (composed from L0-L2)
 - **Go** 🚧 (Level 2P3: fetcher shipped, Levels 0-1 planned for Q2 2026)
 - **Rust** ⏳ (planned for Q3 2026)
 
 **Multi-Language Status:**
-- TypeScript + Python: **108+ primitives complete** (L0-2)
+- TypeScript: **55 primitives complete** (L0-L2) + **10 L3** = **65 total**
+- Python: **55 primitives complete** (L0-L2) + **10 L3** = **65 total**
+- **Factory Total: 130+ primitives** across 2 languages, all locked & tested
 - Go: First primitive (fetcher) shipped, expanding to all levels
 - Full factory operational across 3 languages simultaneously
 
