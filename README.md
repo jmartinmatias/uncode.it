@@ -90,11 +90,13 @@ done
 
 ## Languages
 
-One spec. Many implementations. Currently shipping:
-- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2 Phase 1: 4/4)
-- **Python** ✅ (Level 0: 19/19, Level 1: 21/21)
-- **Rust** ⏳ (planned for Q2 2026)
-- **Go** ⏳ (planned for Q2 2026)
+One spec. Many implementations. Currently shipping & building:
+- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2 Phase 1: 4/4) — Complete
+- **Python** 🚧 (Level 0: 19/19, Level 1: 21/21, Level 2 Phase 1: Building now)
+- **Go** 🚧 (Level 0-2: Architecture planned, building starting Q2 2026)
+- **Rust** ⏳ (planned for Q3 2026)
+
+See `GO_IMPLEMENTATION_PLAN.md` for Go strategy (generics-first with idiomatic patterns).
 
 ## Status
 
@@ -183,21 +185,43 @@ Mathematical foundation also complete:
 | list      | ✅   | 91        | ✅ | -  | -  | -  |
 | iterator  | ✅   | 91        | ✅ | -  | -  | -  |
 
-**Phase 2-6 (Composition & Real-world)** — Building
+**Phase 2-6 (Composition & Real-world)** — Building Now
 
-- Phase 2: validator, transformer, matcher (composition patterns)
-- Phase 3: fetcher (resilient async data fetching)
-- Phase 4: stream, emitter (advanced sequences)
-- Phase 5: circuit-breaker, scheduler, pool (fault tolerance & advanced)
-- Phase 6: lens, batch (functional optics & optimization)
+TypeScript:
+- Phase 2: validator, transformer, matcher (composition patterns) — Building
 
-**Status:** Core 4 primitives locked. 11 remaining queued. All specs in `specs/level-2/`.
+Python:
+- Phase 1: option, result, list, iterator (core foundation) — Building
+
+**Status:** 
+- TS L2P1: 4/4 complete (319 tests)
+- TS L2P2: 3 primitives building (validator, transformer, matcher)
+- Py L2P1: 4 primitives building (option, result, list, iterator)
+- Go: Architecture + planning complete, Level 0+ ready for implementation
 
 ---
 
 ### ⏳ Level 3+: Future
 
 Roadmap planned once Level 2 complete.
+
+## Multi-Language Factory
+
+The uncode.it factory demonstrates **true polyglot code generation**:
+
+1. **Single Spec** — `specs/level-{X}/{primitive}/SPEC.md` is the source of truth
+2. **Language-Specific Builders** — Each language gets:
+   - Dedicated builder prompt (respects idioms)
+   - Language template (TypeScript, Python, Go styles)
+   - Independent test scenarios
+3. **Parallel Builds** — All languages build simultaneously across levels
+4. **Composable Results** — Every primitive is independently testable and composable within its language
+
+**Current Parallelization:**
+- TypeScript & Python: Levels 0-2 actively building
+- Go: Planning & Level 0+ queuedactory.json
+
+Example: The `option` primitive is built once as a spec, then implemented natively in TypeScript (discriminated union), Python (dataclass + match), and Go (generic type with methods).
 
 ## License
 
