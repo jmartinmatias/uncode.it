@@ -38,7 +38,7 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 | 21 | timeout | ✅ 15/15 |
 | 22 | filter | ✅ 20/20 |
 | 23 | map | ✅ 20/20 |
-| 24 | reduce | ⏳ |
+| 24 | reduce | ✅ 21/21 |
 | 25 | merge | ⏳ |
 | 26 | split | ⏳ |
 | 27 | tap-l1 | ⏳ |
