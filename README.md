@@ -90,11 +90,11 @@ done
 
 ## Languages
 
-One spec. Many implementations. Currently targeting:
-- TypeScript ✅ (Level 0 complete, Level 1 complete)
-- Python ✅ (Level 0 complete — 19/19)
-- Rust ⏳
-- Go ⏳
+One spec. Many implementations. Currently shipping:
+- **TypeScript** ✅ (Level 0: 19/19, Level 1: 21/21, Level 2 Phase 1: 4/4)
+- **Python** ✅ (Level 0: 19/19, Level 1: 21/21)
+- **Rust** ⏳ (planned for Q2 2026)
+- **Go** ⏳ (planned for Q2 2026)
 
 ## Status
 
@@ -148,31 +148,56 @@ Mathematical foundation also complete:
 
 | Primitive  | Spec | Scenarios | TS | PY | RS | GO |
 |------------|------|-----------|----|----|----|----|
-| if-then    | ✅   | 12        | ✅ | -  | -  | -  |
-| pipe       | ✅   | 12        | ✅ | -  | -  | -  |
-| guard      | ✅   | 16        | ✅ | -  | -  | -  |
-| select     | ✅   | 21        | ✅ | -  | -  | -  |
-| loop       | ✅   | 36        | ✅ | -  | -  | -  |
-| retry      | ✅   | 20        | ✅ | -  | -  | -  |
-| timeout    | ✅   | 15        | ✅ | -  | -  | -  |
-| filter     | ✅   | 20        | ✅ | -  | -  | -  |
-| map        | ✅   | 20        | ✅ | -  | -  | -  |
-| reduce     | ✅   | 21        | ✅ | -  | -  | -  |
-| merge      | ✅   | 20        | ✅ | -  | -  | -  |
-| split      | ✅   | 20        | ✅ | -  | -  | -  |
-| tap-l1     | ✅   | 20        | ✅ | -  | -  | -  |
-| fallback   | ✅   | 20        | ✅ | -  | -  | -  |
-| race       | ✅   | 18        | ✅ | -  | -  | -  |
-| join       | ✅   | 15        | ✅ | -  | -  | -  |
-| memo       | ✅   | 24        | ✅ | -  | -  | -  |
-| debounce   | ✅   | 20        | ✅ | -  | -  | -  |
-| throttle   | ✅   | 18        | ✅ | -  | -  | -  |
-| defer      | ✅   | 15        | ✅ | -  | -  | -  |
-| try-catch  | ✅   | 17        | ✅ | -  | -  | -  |
+| if-then    | ✅   | 12        | ✅ | ✅ | -  | -  |
+| pipe       | ✅   | 12        | ✅ | ✅ | -  | -  |
+| guard      | ✅   | 16        | ✅ | ✅ | -  | -  |
+| select     | ✅   | 21        | ✅ | ✅ | -  | -  |
+| loop       | ✅   | 36        | ✅ | ✅ | -  | -  |
+| retry      | ✅   | 20        | ✅ | ✅ | -  | -  |
+| timeout    | ✅   | 15        | ✅ | ✅ | -  | -  |
+| filter     | ✅   | 20        | ✅ | ✅ | -  | -  |
+| map        | ✅   | 20        | ✅ | ✅ | -  | -  |
+| reduce     | ✅   | 21        | ✅ | ✅ | -  | -  |
+| merge      | ✅   | 20        | ✅ | ✅ | -  | -  |
+| split      | ✅   | 20        | ✅ | ✅ | -  | -  |
+| tap-l1     | ✅   | 20        | ✅ | ✅ | -  | -  |
+| fallback   | ✅   | 20        | ✅ | ✅ | -  | -  |
+| race       | ✅   | 18        | ✅ | ✅ | -  | -  |
+| join       | ✅   | 15        | ✅ | ✅ | -  | -  |
+| memo       | ✅   | 24        | ✅ | ✅ | -  | -  |
+| debounce   | ✅   | 20        | ✅ | ✅ | -  | -  |
+| throttle   | ✅   | 18        | ✅ | ✅ | -  | -  |
+| defer      | ✅   | 15        | ✅ | ✅ | -  | -  |
+| try-catch  | ✅   | 17        | ✅ | ✅ | -  | -  |
 
 ---
 
-### ⏳ Level 2+: Up next
+### 🚧 Level 2: Iteration & Advanced Primitives (15 total)
+
+**Phase 1 (Core Foundation) — COMPLETE** ✅
+
+| Primitive | Spec | Scenarios | TS | PY | RS | GO |
+|-----------|------|-----------|----|----|----|----|
+| option    | ✅   | 71        | ✅ | -  | -  | -  |
+| result    | ✅   | 66        | ✅ | -  | -  | -  |
+| list      | ✅   | 91        | ✅ | -  | -  | -  |
+| iterator  | ✅   | 91        | ✅ | -  | -  | -  |
+
+**Phase 2-6 (Composition & Real-world)** — Building
+
+- Phase 2: validator, transformer, matcher (composition patterns)
+- Phase 3: fetcher (resilient async data fetching)
+- Phase 4: stream, emitter (advanced sequences)
+- Phase 5: circuit-breaker, scheduler, pool (fault tolerance & advanced)
+- Phase 6: lens, batch (functional optics & optimization)
+
+**Status:** Core 4 primitives locked. 11 remaining queued. All specs in `specs/level-2/`.
+
+---
+
+### ⏳ Level 3+: Future
+
+Roadmap planned once Level 2 complete.
 
 ## License
 
