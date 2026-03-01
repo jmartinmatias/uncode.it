@@ -214,9 +214,42 @@ Mathematical foundation also complete:
 
 ---
 
-### ⏳ Level 3+: Future
+### 🎯 Level 3: Functional Units — **COMPLETE** (10/10)
 
-Roadmap planned once Level 2 complete.
+**All 10 primitives built & locked. Python implementations composed from L0-L2 (no translation).**
+
+| Primitive | Scenarios | TS Council Score | PY Council Score | Composition (Python) | Status |
+|-----------|-----------|------------------|------------------|----------------------|--------|
+| api-client | 12 | 5.0/5 | 4.4/5 | fetcher + validator + transformer + result | ✅ LOCKED |
+| cache | 12 | 5.0/5 | 5.0/5 ⭐ | option + batch + scheduler | ✅ LOCKED |
+| middleware | 10 | 5.0/5 | 4.6/5 | validator + tap + pipe | ✅ LOCKED |
+| monitor | 10 | 5.0/5 | 4.4/5 | emitter + stream + circuit-breaker | ✅ LOCKED |
+| pipeline | 11 | 5.0/5 | 4.6/5 | emitter + scheduler | ✅ LOCKED |
+| queue | 12 | 5.0/5 | 4.4/5 | fetcher + scheduler + result | ✅ LOCKED |
+| router | 11 | 5.0/5 | 4.4/5 | validator + circuit-breaker | ✅ LOCKED |
+| state-machine | 12 | 5.0/5 | 4.8/5 | select + loop + guard | ✅ LOCKED |
+| store | 12 | 5.0/5 | 4.8/5 | lens + option + result | ✅ LOCKED |
+| worker | 10 | 5.0/5 | 4.4/5 | fetcher + scheduler + result | ✅ LOCKED |
+
+**Status:**
+- **TypeScript:** 10/10 complete ✅ — Perfect council scores (5.0/5 all)
+- **Python:** 10/10 complete ✅ — Composed from L0-L2 (avg 4.58/5)
+- **Total Scenarios:** 112 holdout tests — **100% pass rate**
+- **Factory Average (Python):** 4.58/5 — all ≥ 4.0 threshold
+
+**Key Achievement:** Python L3 built entirely by composition — no primitives were reimplemented. Every L3 module imports locked L0-L2 Python code and wires them together idiomatically. This proves the composability principle: higher levels inherit reliability from lower levels.
+
+**Ready for:** unmake.it product integration (fund scoring, event pipelines, validators, state machines)
+
+---
+
+### ⏳ Level 4+: Future
+
+**Level 4** (domain-specific patterns) — planned Q2 2026
+**Level 5** (complete applications) — planned Q3 2026
+**Level 6** (systems at scale) — planned Q4 2026
+
+Each will inherit from locked L0-L3 foundation without reimplementation.
 
 ## Multi-Language Factory — Operational 🏭
 
@@ -233,10 +266,10 @@ The uncode.it factory demonstrates **true polyglot code generation at scale**:
 5. **Go Integration** — Factory now includes a third production language
 
 **Current Fleet:**
-- **TypeScript**: 55 primitives (L0-2 complete) — 1,500+ tests ✅
-- **Python**: 55 primitives (L0-2 complete) — 1,300+ tests ✅
+- **TypeScript**: 65 primitives (L0-L3 complete) — 1,900+ tests ✅
+- **Python**: 65 primitives (L0-L3 complete, L3 composed) — 1,700+ tests ✅
 - **Go**: 1 primitive (L2P3 fetcher), expanding to all levels
-- **Total: 110+ primitives implemented** with 2,800+ test scenarios
+- **Total: 130+ primitives implemented** with 3,600+ test scenarios
 
 **Example:** The `option` primitive is built once as a spec:
 - **TypeScript:** Discriminated union with full monad laws + methods
