@@ -29,8 +29,8 @@ Optional: `build 5-10 interval 5m` (5 minutes between each)
 
 | # | Primitive | Status |
 |---|-----------|--------|
-| 15 | if-then | ⏳ |
-| 16 | pipe | ⏳ |
+| 15 | if-then | ✅ 12/12 |
+| 16 | pipe | ✅ 12/12 |
 | 17 | guard | ⏳ |
 | 18 | select | ⏳ |
 | 19 | loop | ⏳ |
