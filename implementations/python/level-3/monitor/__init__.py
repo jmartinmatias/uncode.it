@@ -203,9 +203,10 @@ class Monitor:
         if self._running:
             return
         self._running = True
-        # Fire first poll in a background thread immediately, then schedule recurring
-        t = threading.Thread(target=self._run_poll_loop, daemon=True)
-        t.start()
+        # Do first poll synchronously (ensures it always happens before returning),
+        # then schedule recurring polls via threading.Timer
+        self._perform_check_sync()
+        self._schedule_next()
 
     def stop(self) -> None:
         """Stop polling."""
