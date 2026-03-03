@@ -1,0 +1,260 @@
+"""
+cache — Level 3 Primitive
+
+LRU cache with TTL, events, and a wrap() helper.
+Imports:
+  - Some / Nothing / NOTHING  from L2 option  (via importlib)
+  - Emitter                   from L2 emitter  (via importlib)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import os
+import sys
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+
+# ─── Module loader helper ─────────────────────────────────────────────────────
+
+def _load_module(module_name: str, path: str):
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+
+# ─── Load L2 option ───────────────────────────────────────────────────────────
+
+_option_mod = _load_module(
+    'option_l2',
+    os.path.join(_ROOT, 'implementations', 'python', 'level-2', 'option', '__init__.py'),
+)
+Some = _option_mod.Some
+Nothing = _option_mod.Nothing
+NOTHING = _option_mod.NOTHING
+some = _option_mod.some
+is_some = _option_mod.is_some
+is_nothing = _option_mod.is_nothing
+
+Option = Union[Some, Nothing]
+
+# ─── Load L2 emitter ──────────────────────────────────────────────────────────
+
+_emitter_mod = _load_module(
+    'emitter_l2',
+    os.path.join(_ROOT, 'implementations', 'python', 'level-2', 'emitter', '__init__.py'),
+)
+Emitter = _emitter_mod.Emitter
+
+# ─── LRU node (doubly-linked list) ────────────────────────────────────────────
+
+class _Node:
+    __slots__ = ('key', 'value', 'expires_at', 'prev', 'next')
+
+    def __init__(self, key, value, expires_at: Optional[float]):
+        self.key = key
+        self.value = value
+        self.expires_at: Optional[float] = expires_at  # monotonic time, None = no TTL
+        self.prev: Optional['_Node'] = None
+        self.next: Optional['_Node'] = None
+
+# ─── Cache class ──────────────────────────────────────────────────────────────
+
+CacheEventType = str   # 'hit' | 'miss' | 'set' | 'evict' | 'expire'
+
+
+class Cache:
+    """
+    LRU cache with optional TTL and event emission.
+
+    Options:
+        max_size  — maximum number of entries (LRU eviction when exceeded)
+        ttl_ms    — default TTL in milliseconds (0 / None = no expiry)
+    """
+
+    def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None):
+        self._max_size: float = max_size if max_size is not None else float('inf')
+        self._default_ttl_s: Optional[float] = (ttl_ms / 1000.0) if ttl_ms and ttl_ms > 0 else None
+
+        self._map: Dict[Any, _Node] = {}
+        self._head: Optional[_Node] = None   # MRU end
+        self._tail: Optional[_Node] = None   # LRU end
+
+        self._emitter: Any = Emitter()
+
+    # ─── Public API ──────────────────────────────────────────────────────────
+
+    def get(self, key) -> Any:
+        """Return Some(value) on hit, NOTHING on miss or expiry."""
+        node = self._map.get(key)
+        if node is None:
+            self._emitter.emit('miss', {'key': key})
+            return NOTHING
+
+        # Lazy TTL check
+        if node.expires_at is not None and time.monotonic() > node.expires_at:
+            self._delete_node(node)
+            self._emitter.emit('expire', {'key': key})
+            self._emitter.emit('miss', {'key': key})
+            return NOTHING
+
+        self._move_to_head(node)
+        self._emitter.emit('hit', {'key': key, 'value': node.value})
+        return some(node.value)
+
+    def set(self, key, value, ttl_ms: Optional[float] = None) -> 'Cache':
+        """Store a value with optional per-entry TTL override."""
+        if ttl_ms is not None and ttl_ms > 0:
+            ttl_s = ttl_ms / 1000.0
+        else:
+            ttl_s = self._default_ttl_s
+        expires_at = (time.monotonic() + ttl_s) if ttl_s is not None else None
+
+        existing = self._map.get(key)
+        if existing is not None:
+            existing.value = value
+            existing.expires_at = expires_at
+            self._move_to_head(existing)
+        else:
+            node = _Node(key, value, expires_at)
+            self._map[key] = node
+            self._add_to_head(node)
+
+            # Evict LRU entry if over capacity
+            if len(self._map) > self._max_size and self._tail is not None:
+                evicted = self._tail
+                self._delete_node(evicted)
+                self._emitter.emit('evict', {'key': evicted.key, 'value': evicted.value})
+
+        self._emitter.emit('set', {'key': key, 'value': value})
+        return self
+
+    def has(self, key) -> bool:
+        """Return True if key exists and has not expired."""
+        node = self._map.get(key)
+        if node is None:
+            return False
+        if node.expires_at is not None and time.monotonic() > node.expires_at:
+            self._delete_node(node)
+            self._emitter.emit('expire', {'key': key})
+            return False
+        return True
+
+    def delete(self, key) -> bool:
+        """Remove key. Returns True if it was present."""
+        node = self._map.get(key)
+        if node is None:
+            return False
+        self._delete_node(node)
+        return True
+
+    def clear(self) -> 'Cache':
+        """Remove all entries."""
+        self._map.clear()
+        self._head = None
+        self._tail = None
+        return self
+
+    def size(self) -> int:
+        """Number of entries (may include not-yet-expired entries)."""
+        return len(self._map)
+
+    def keys(self) -> List:
+        """All keys (includes potentially stale but not yet accessed)."""
+        return list(self._map.keys())
+
+    def entries(self) -> List[Tuple]:
+        """All non-expired [key, value] pairs."""
+        now = time.monotonic()
+        return [
+            (k, n.value)
+            for k, n in self._map.items()
+            if n.expires_at is None or now <= n.expires_at
+        ]
+
+    def wrap(self, fn: Callable, key_fn: Optional[Callable] = None) -> Callable:
+        """
+        Return a cached version of fn.
+
+        key_fn(*args, **kwargs) → key  — default: str(args[0])
+        Works with both sync and async functions.
+        """
+        cache_self = self
+
+        async def _async_wrapper(*args, **kwargs):
+            key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
+            cached = cache_self.get(key)
+            if is_some(cached):
+                return cached.value
+            value = await fn(*args, **kwargs)
+            cache_self.set(key, value)
+            return value
+
+        def _sync_wrapper(*args, **kwargs):
+            key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
+            cached = cache_self.get(key)
+            if is_some(cached):
+                return cached.value
+            value = fn(*args, **kwargs)
+            cache_self.set(key, value)
+            return value
+
+        if asyncio.iscoroutinefunction(fn):
+            return _async_wrapper
+        return _sync_wrapper
+
+    def on(self, event: CacheEventType, handler: Callable) -> Callable:
+        """Subscribe to a cache event. Returns an unsubscribe function."""
+        return self._emitter.on(event, handler)
+
+    # ─── LRU internals ───────────────────────────────────────────────────────
+
+    def _add_to_head(self, node: _Node) -> None:
+        node.prev = None
+        node.next = self._head
+        if self._head is not None:
+            self._head.prev = node
+        self._head = node
+        if self._tail is None:
+            self._tail = node
+
+    def _remove_from_list(self, node: _Node) -> None:
+        if node.prev is not None:
+            node.prev.next = node.next
+        else:
+            self._head = node.next
+        if node.next is not None:
+            node.next.prev = node.prev
+        else:
+            self._tail = node.prev
+        node.prev = None
+        node.next = None
+
+    def _move_to_head(self, node: _Node) -> None:
+        if self._head is node:
+            return
+        self._remove_from_list(node)
+        self._add_to_head(node)
+
+    def _delete_node(self, node: _Node) -> None:
+        self._map.pop(node.key, None)
+        self._remove_from_list(node)
+
+
+# ─── Factory ─────────────────────────────────────────────────────────────────
+
+def create_cache(max_size: Optional[int] = None, ttl_ms: Optional[float] = None) -> Cache:
+    return Cache(max_size=max_size, ttl_ms=ttl_ms)
+
+
+__all__ = [
+    'Cache', 'create_cache',
+    'Some', 'Nothing', 'NOTHING', 'some', 'is_some', 'is_nothing',
+    'CacheEventType',
+]
