@@ -150,230 +150,292 @@ function joinUrl(base: string | undefined, path: string): string {
 
 function buildUrl(url: string, params?: Record<string, unknown>): string {
   if (!params || Object.keys(params).length === 0) return url
-  const qs = Object.entries(params)
-    .filter(([, v]) => v !== undefined && v !== null)
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-    .join('&')
+  const searchParams = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null) {
+      searchParams.append(key, String(value))
+    }
+  }
+  const qs = searchParams.toString()
   return qs ? `${url}?${qs}` : url
 }
 
-function buildAuthHeader(auth: Auth): Record<string, string> {
-  switch (auth.type) {
-    case 'bearer':
-      return { Authorization: `Bearer ${auth.token}` }
-    case 'basic': {
-      const creds = btoa(`${auth.username}:${auth.password}`)
-      return { Authorization: `Basic ${creds}` }
-    }
-    case 'api-key':
-      return { [auth.header]: auth.key }
+function applyAuth(headers: Record<string, string>, auth?: Auth): Record<string, string> {
+  if (!auth) return headers
+  const result = { ...headers }
+  if (auth.type === 'bearer') {
+    result['Authorization'] = `Bearer ${auth.token}`
+  } else if (auth.type === 'basic') {
+    const encoded = btoa(`${auth.username}:${auth.password}`)
+    result['Authorization'] = `Basic ${encoded}`
+  } else if (auth.type === 'api-key') {
+    result[auth.header] = auth.key
   }
+  return result
 }
 
-// ─── ApiClient ────────────────────────────────────────────────────────────────
+function isTransientError(status: number): boolean {
+  return status >= 500
+}
 
-export class ApiClient {
-  private readonly opts: Required<
-    Omit<ApiClientOptions, 'auth' | 'baseUrl' | 'circuitBreaker' | 'fetch'>
-  > & Pick<ApiClientOptions, 'auth' | 'baseUrl' | 'circuitBreaker' | 'fetch'>
-  private readonly middleware: Middleware[]
-  private readonly cb: CircuitBreaker | null
+// ─── Client interface ─────────────────────────────────────────────────────────
 
-  private constructor(
-    opts: ApiClientOptions,
-    middleware: Middleware[],
-    cb: CircuitBreaker | null,
-  ) {
-    this.opts = {
-      baseUrl: opts.baseUrl,
-      headers: opts.headers ?? {},
-      auth: opts.auth,
-      timeoutMs: opts.timeoutMs ?? 30_000,
-      retryOptions: opts.retryOptions ?? {},
-      circuitBreaker: opts.circuitBreaker,
-      fetch: opts.fetch,
-    }
-    this.middleware = middleware
-    this.cb = cb
-  }
+export interface RequestOptions {
+  params?: Record<string, unknown>
+  headers?: Record<string, string>
+  body?: unknown
+}
 
-  static create(opts: ApiClientOptions = {}): ApiClient {
-    const cb = opts.circuitBreaker
-      ? new CircuitBreaker(opts.circuitBreaker)
-      : null
-    return new ApiClient(opts, [], cb)
-  }
+export interface Client {
+  get<T>(path: string, params?: Record<string, unknown>): Promise<Result<T, ApiError>>
+  post<T>(path: string, body?: unknown): Promise<Result<T, ApiError>>
+  put<T>(path: string, body?: unknown): Promise<Result<T, ApiError>>
+  delete<T>(path: string): Promise<Result<T, ApiError>>
+  request<T>(method: string, path: string, options?: RequestOptions): Promise<Result<T, ApiError>>
+  use(middleware: Middleware): Client
+  clone(overrides?: ApiClientOptions): Client
+}
 
-  /** Return a new client with additional middleware. */
-  use(mw: Middleware): ApiClient {
-    return new ApiClient(this.opts, [...this.middleware, mw], this.cb?.clone() ?? null)
-  }
+// ─── Factory ──────────────────────────────────────────────────────────────────
 
-  /** Return a new client with merged options. */
-  clone(overrides: ApiClientOptions = {}): ApiClient {
-    const merged: ApiClientOptions = {
-      ...this.opts,
-      ...overrides,
-      headers: { ...this.opts.headers, ...(overrides.headers ?? {}) },
-    }
-    return new ApiClient(merged, [...this.middleware], this.cb?.clone() ?? null)
-  }
+export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Client {
+  const opts: ApiClientOptions = { baseUrl, ...options }
+  if (baseUrl) opts.baseUrl = baseUrl
 
-  // ─── Public request methods ──────────────────────────────────────────────
+  const middlewares: Middleware[] = []
+  const cb = opts.circuitBreaker ? new CircuitBreaker(opts.circuitBreaker) : null
+  const fetchImpl = opts.fetch ?? fetch
 
-  get<T>(path: string, params?: Record<string, unknown>, reqOpts?: Partial<ApiClientOptions>): Promise<Result<T>> {
-    return this.request<T>('GET', path, undefined, params, reqOpts)
-  }
-
-  post<T>(path: string, body?: unknown, reqOpts?: Partial<ApiClientOptions>): Promise<Result<T>> {
-    return this.request<T>('POST', path, body, undefined, reqOpts)
-  }
-
-  put<T>(path: string, body?: unknown, reqOpts?: Partial<ApiClientOptions>): Promise<Result<T>> {
-    return this.request<T>('PUT', path, body, undefined, reqOpts)
-  }
-
-  delete<T>(path: string, reqOpts?: Partial<ApiClientOptions>): Promise<Result<T>> {
-    return this.request<T>('DELETE', path, undefined, undefined, reqOpts)
-  }
-
-  async request<T>(
+  async function executeRequest<T>(
     method: string,
     path: string,
-    body?: unknown,
-    params?: Record<string, unknown>,
-    _reqOpts?: Partial<ApiClientOptions>,
-  ): Promise<Result<T>> {
-    // Circuit breaker check
-    if (this.cb?.isOpen()) {
-      return err({ code: 'CIRCUIT_OPEN', message: 'Circuit breaker is open' })
+    reqOptions: RequestOptions = {}
+  ): Promise<Result<T, ApiError>> {
+    // Check circuit breaker
+    if (cb && cb.isOpen()) {
+      return err<ApiError>({
+        code: 'CIRCUIT_OPEN',
+        message: 'Circuit breaker is open — service unavailable',
+      })
     }
 
-    // Build initial request context
-    const rawUrl = buildUrl(joinUrl(this.opts.baseUrl, path), params)
-    const headers: Record<string, string> = {
+    // Build URL
+    const rawUrl = joinUrl(opts.baseUrl, path)
+    const url = buildUrl(rawUrl, reqOptions.params)
+
+    // Build headers
+    let headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...this.opts.headers,
+      ...opts.headers,
+      ...reqOptions.headers,
     }
-    if (this.opts.auth) {
-      Object.assign(headers, buildAuthHeader(this.opts.auth))
+    headers = applyAuth(headers, opts.auth)
+
+    // Build request context
+    let reqCtx: RequestContext = {
+      url,
+      method: method.toUpperCase(),
+      headers,
+      body: reqOptions.body,
     }
 
-    let reqCtx: RequestContext = { url: rawUrl, method, headers, body }
-
-    // Run request middleware
-    for (const mw of this.middleware) {
+    // Apply request middleware
+    for (const mw of middlewares) {
       if (mw.request) {
         reqCtx = await mw.request(reqCtx)
       }
     }
 
-    const fetchImpl = this.opts.fetch ?? globalThis.fetch
+    // Define the actual fetch operation
+    const doFetch = async (): Promise<Result<T, ApiError>> => {
+      let fetchResponse: Response
 
-    const attempt = async (): Promise<Result<T>> => {
       try {
-        const fetchOpts: RequestInit = {
+        const fetchBody = reqCtx.body !== undefined ? JSON.stringify(reqCtx.body) : undefined
+        const fetchPromise = fetchImpl(reqCtx.url, {
           method: reqCtx.method,
           headers: reqCtx.headers,
+          body: fetchBody,
+        })
+
+        if (opts.timeoutMs) {
+          fetchResponse = await timeout(fetchPromise, opts.timeoutMs)
+        } else {
+          fetchResponse = await fetchPromise
         }
-        if (reqCtx.body !== undefined) {
-          fetchOpts.body = JSON.stringify(reqCtx.body)
-        }
-
-        const rawResponse = await timeout(
-          () => fetchImpl(reqCtx.url, fetchOpts),
-          this.opts.timeoutMs,
-        )
-
-        let resCtx: ResponseContext = {
-          status: rawResponse.status,
-          headers: Object.fromEntries(rawResponse.headers.entries()),
-          body: undefined,
-        }
-
-        // Parse response body
-        const contentType = rawResponse.headers.get('content-type') ?? ''
-        let parsedBody: unknown
-        try {
-          const text = await rawResponse.text()
-          parsedBody = text.length > 0 && contentType.includes('json')
-            ? JSON.parse(text)
-            : text
-        } catch {
-          return err<ApiError>({ code: 'PARSE_ERROR', message: 'Failed to parse response body' })
-        }
-
-        resCtx = { ...resCtx, body: parsedBody }
-
-        // Run response middleware
-        for (const mw of this.middleware) {
-          if (mw.response) {
-            resCtx = await mw.response(resCtx)
-          }
-        }
-
-        if (!rawResponse.ok) {
-          // 4xx — no retry
-          const e: ApiError = {
-            code: 'HTTP_ERROR',
-            message: `HTTP ${resCtx.status}`,
-            status: resCtx.status,
-            body: resCtx.body,
-          }
-          // 4xx errors don't trip the circuit breaker
-          if (resCtx.status >= 400 && resCtx.status < 500) {
-            return err(e)
-          }
-          // 5xx — throw so retry picks it up
-          throw Object.assign(new Error(`HTTP ${resCtx.status}`), { apiError: e, status: resCtx.status })
-        }
-
-        this.cb?.recordSuccess()
-        return ok(resCtx.body as T)
-      } catch (e: unknown) {
+      } catch (e) {
         if (e instanceof TimeoutError) {
-          throw Object.assign(new Error('Request timed out'), { apiError: { code: 'TIMEOUT', message: 'Request timed out' } })
+          return err<ApiError>({
+            code: 'TIMEOUT',
+            message: `Request timed out after ${opts.timeoutMs}ms`,
+          })
         }
-        throw e
+        return err<ApiError>({
+          code: 'NETWORK_ERROR',
+          message: e instanceof Error ? e.message : 'Network error',
+        })
       }
-    }
 
-    // Retry only on 5xx / network errors, not on 4xx
-    const { maxAttempts = 3, delayMs = 200 } = this.opts.retryOptions ?? {}
+      // Parse response body
+      let body: unknown
+      const contentType = fetchResponse.headers.get('content-type') ?? ''
+      try {
+        if (contentType.includes('application/json')) {
+          body = await fetchResponse.json()
+        } else {
+          const text = await fetchResponse.text()
+          // Try to parse as JSON anyway
+          try {
+            body = JSON.parse(text)
+          } catch {
+            body = text
+          }
+        }
+      } catch (e) {
+        return err<ApiError>({
+          code: 'PARSE_ERROR',
+          message: 'Failed to parse response body',
+        })
+      }
 
-    try {
-      const result = await retry(attempt, {
-        maxAttempts,
-        delayMs,
-        backoff: 'exponential',
-        shouldRetry: (error: unknown) => {
-          // Do not retry if it's a 4xx or a Result (already handled)
-          if (error && typeof error === 'object' && 'ok' in error) return false
-          const status = (error as { status?: number }).status
-          if (status !== undefined && status >= 400 && status < 500) return false
-          return true
-        },
+      // Build response headers map
+      const responseHeaders: Record<string, string> = {}
+      fetchResponse.headers.forEach((value, key) => {
+        responseHeaders[key] = value
       })
-      return result
-    } catch (error: unknown) {
-      this.cb?.recordFailure()
 
-      // Check if the error carries an embedded Result
-      if (error && typeof error === 'object' && 'apiError' in error) {
-        return err((error as { apiError: ApiError }).apiError)
+      // Build response context
+      let resCtx: ResponseContext = {
+        status: fetchResponse.status,
+        headers: responseHeaders,
+        body,
       }
 
-      const message = error instanceof Error ? error.message : String(error)
-      return err({ code: 'NETWORK_ERROR', message })
+      // Apply response middleware
+      for (const mw of middlewares) {
+        if (mw.response) {
+          resCtx = await mw.response(resCtx)
+        }
+      }
+
+      // Handle HTTP errors
+      if (!fetchResponse.ok) {
+        return err<ApiError>({
+          code: 'HTTP_ERROR',
+          message: `HTTP ${resCtx.status}`,
+          status: resCtx.status,
+          body: resCtx.body,
+        })
+      }
+
+      return ok<T>(resCtx.body as T)
     }
+
+    // Determine retry behavior
+    const maxAttempts = opts.retryOptions?.maxAttempts ?? 1
+    const delayMs = opts.retryOptions?.delayMs ?? 100
+
+    // Wrap with retry if configured
+    let result: Result<T, ApiError>
+
+    if (maxAttempts > 1) {
+      try {
+        result = await retry(
+          async () => {
+            const r = await doFetch()
+            // Throw on transient errors to trigger retry
+            if (!r.ok && r.error.code === 'HTTP_ERROR' && r.error.status !== undefined && isTransientError(r.error.status)) {
+              throw new Error(`Transient HTTP error: ${r.error.status}`)
+            }
+            if (!r.ok && (r.error.code === 'NETWORK_ERROR')) {
+              throw new Error(r.error.message)
+            }
+            return r
+          },
+          {
+            maxAttempts,
+            delayMs,
+            shouldRetry: (e: unknown) => {
+              if (e instanceof Error) {
+                return e.message.startsWith('Transient HTTP error:') || !e.message.startsWith('HTTP 4')
+              }
+              return true
+            },
+          }
+        )
+      } catch (e) {
+        // If retry exhausted, return the last error
+        result = err<ApiError>({
+          code: 'NETWORK_ERROR',
+          message: e instanceof Error ? e.message : 'Request failed after retries',
+        })
+      }
+    } else {
+      result = await doFetch()
+    }
+
+    // Update circuit breaker
+    if (cb) {
+      if (result.ok) {
+        cb.recordSuccess()
+      } else if (
+        result.error.code === 'NETWORK_ERROR' ||
+        result.error.code === 'TIMEOUT' ||
+        (result.error.code === 'HTTP_ERROR' && result.error.status !== undefined && isTransientError(result.error.status))
+      ) {
+        cb.recordFailure()
+      } else {
+        // 4xx errors don't count as circuit breaker failures
+        cb.recordSuccess()
+      }
+    }
+
+    return result
   }
+
+  const client: Client = {
+    get<T>(path: string, params?: Record<string, unknown>): Promise<Result<T, ApiError>> {
+      return executeRequest<T>('GET', path, { params })
+    },
+
+    post<T>(path: string, body?: unknown): Promise<Result<T, ApiError>> {
+      return executeRequest<T>('POST', path, { body })
+    },
+
+    put<T>(path: string, body?: unknown): Promise<Result<T, ApiError>> {
+      return executeRequest<T>('PUT', path, { body })
+    },
+
+    delete<T>(path: string): Promise<Result<T, ApiError>> {
+      return executeRequest<T>('DELETE', path)
+    },
+
+    request<T>(method: string, path: string, reqOptions?: RequestOptions): Promise<Result<T, ApiError>> {
+      return executeRequest<T>(method, path, reqOptions)
+    },
+
+    use(middleware: Middleware): Client {
+      middlewares.push(middleware)
+      return client
+    },
+
+    clone(overrides: ApiClientOptions = {}): Client {
+      const mergedOptions: ApiClientOptions = {
+        ...opts,
+        ...overrides,
+        headers: {
+          ...opts.headers,
+          ...overrides.headers,
+        },
+      }
+      const newClient = apiClient(mergedOptions.baseUrl, mergedOptions)
+      // Copy middlewares to new client
+      for (const mw of middlewares) {
+        newClient.use(mw)
+      }
+      return newClient
+    },
+  }
+
+  return client
 }
-
-// ─── Factory ──────────────────────────────────────────────────────────────────
-
-export function createApiClient(opts?: ApiClientOptions): ApiClient {
-  return ApiClient.create(opts ?? {})
-}
-
-export default { createApiClient, ApiClient, ok, err }
