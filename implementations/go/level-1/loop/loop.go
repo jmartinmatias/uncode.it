@@ -1,0 +1,60 @@
+package loop
+
+const defaultMaxIter = 10000
+
+// MapOver applies fn(element, index) to each element and returns a new slice.
+// Does not mutate the input.
+func MapOver[T, U any](fn func(T, int) U) func([]T) []U {
+	return func(items []T) []U {
+		result := make([]U, len(items))
+		for i, v := range items {
+			result[i] = fn(v, i)
+		}
+		return result
+	}
+}
+
+// FilterBy keeps elements where pred(element, index) returns true.
+// Does not mutate the input.
+func FilterBy[T any](pred func(T, int) bool) func([]T) []T {
+	return func(items []T) []T {
+		var result []T
+		for i, v := range items {
+			if pred(v, i) {
+				result = append(result, v)
+			}
+		}
+		return result
+	}
+}
+
+// ReduceInto folds a slice into a single value using reducer(accumulator, element, index).
+// Does not mutate the input.
+func ReduceInto[T, U any](reducer func(U, T, int) U, initial U) func([]T) U {
+	return func(items []T) U {
+		acc := initial
+		for i, v := range items {
+			acc = reducer(acc, v, i)
+		}
+		return acc
+	}
+}
+
+// IterateUntil repeatedly applies step to state until done(state) is true or maxIter is reached.
+// maxIter defaults to 10000 if not provided.
+func IterateUntil[T any](step func(T) T, done func(T) bool, maxIter ...int) func(T) T {
+	limit := defaultMaxIter
+	if len(maxIter) > 0 {
+		limit = maxIter[0]
+	}
+	return func(initial T) T {
+		state := initial
+		for i := 0; i < limit; i++ {
+			if done(state) {
+				return state
+			}
+			state = step(state)
+		}
+		return state
+	}
+}

@@ -1,0 +1,221 @@
+package retry
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestRetry(t *testing.T) {
+	t.Run("S1: Succeeds first try", func(t *testing.T) {
+		attempts := 0
+		result, err := Retry(func() (int, error) {
+			attempts++
+			return 42, nil
+		})
+		if err != nil {
+			t.Errorf("expected no error, got %v", err)
+		}
+		if result != 42 {
+			t.Errorf("expected 42, got %d", result)
+		}
+		if attempts != 1 {
+			t.Errorf("expected 1 attempt, got %d", attempts)
+		}
+	})
+
+	t.Run("S2: Fails then succeeds", func(t *testing.T) {
+		attempts := 0
+		result, err := Retry(func() (string, error) {
+			attempts++
+			if attempts < 3 {
+				return "", errors.New("not yet")
+			}
+			return "success", nil
+		}, Options{MaxAttempts: 5, DelayMs: 0})
+		if err != nil {
+			t.Errorf("expected no error, got %v", err)
+		}
+		if result != "success" {
+			t.Errorf("expected success, got %s", result)
+		}
+		if attempts != 3 {
+			t.Errorf("expected 3 attempts, got %d", attempts)
+		}
+	})
+
+	t.Run("S3: All attempts fail — returns last error", func(t *testing.T) {
+		lastErr := errors.New("final failure")
+		attempts := 0
+		_, err := Retry(func() (int, error) {
+			attempts++
+			return 0, lastErr
+		}, Options{MaxAttempts: 3, DelayMs: 0})
+		if err == nil {
+			t.Error("expected error, got nil")
+		}
+		if attempts != 3 {
+			t.Errorf("expected 3 attempts, got %d", attempts)
+		}
+	})
+
+	t.Run("S6: Fixed backoff", func(t *testing.T) {
+		attempts := 0
+		delays := []time.Duration{}
+		var lastTime time.Time
+
+		_, err := Retry(func() (int, error) {
+			now := time.Now()
+			if attempts > 0 {
+				delays = append(delays, now.Sub(lastTime))
+			}
+			lastTime = now
+			attempts++
+			return 0, errors.New("always fail")
+		}, Options{
+			MaxAttempts: 3,
+			DelayMs:     10,
+			Backoff:     "fixed",
+		})
+		if err == nil {
+			t.Error("expected error")
+		}
+		// Should have 2 delays (between attempts 1→2 and 2→3)
+		if len(delays) != 2 {
+			t.Fatalf("expected 2 delays, got %d", len(delays))
+		}
+		// Each delay should be ~10ms
+		for i, d := range delays {
+			if d < 5*time.Millisecond || d > 100*time.Millisecond {
+				t.Errorf("delay[%d] = %v, expected ~10ms", i, d)
+			}
+		}
+	})
+
+	t.Run("S5: Linear backoff", func(t *testing.T) {
+		attempts := 0
+		delays := []time.Duration{}
+		var lastTime time.Time
+
+		_, err := Retry(func() (int, error) {
+			now := time.Now()
+			if attempts > 0 {
+				delays = append(delays, now.Sub(lastTime))
+			}
+			lastTime = now
+			attempts++
+			return 0, errors.New("always fail")
+		}, Options{
+			MaxAttempts: 3,
+			DelayMs:     5,
+			Backoff:     "linear",
+		})
+		if err == nil {
+			t.Error("expected error")
+		}
+		// delay[0] = 5ms (attempt 1 * 5ms), delay[1] = 10ms (attempt 2 * 5ms)
+		if len(delays) != 2 {
+			t.Fatalf("expected 2 delays, got %d", len(delays))
+		}
+		if delays[1] < delays[0] {
+			t.Errorf("linear backoff: delay[1]=%v should be >= delay[0]=%v", delays[1], delays[0])
+		}
+	})
+
+	t.Run("S7: shouldRetry stops early", func(t *testing.T) {
+		attempts := 0
+		sentinelMsg := "code 404"
+		_, err := Retry(func() (int, error) {
+			attempts++
+			return 0, errors.New(sentinelMsg)
+		}, Options{
+			MaxAttempts: 5,
+			DelayMs:     0,
+			ShouldRetry: func(err error, _ int) bool {
+				return err.Error() != sentinelMsg
+			},
+		})
+		if err == nil {
+			t.Error("expected error")
+		}
+		if attempts != 1 {
+			t.Errorf("expected 1 attempt (no retry), got %d", attempts)
+		}
+	})
+
+	t.Run("S8: onRetry called with correct args", func(t *testing.T) {
+		var retryArgs []struct {
+			err     error
+			attempt int
+		}
+		retryErr := errors.New("fail")
+		attempts := 0
+		_, _ = Retry(func() (int, error) {
+			attempts++
+			if attempts < 3 {
+				return 0, retryErr
+			}
+			return 99, nil
+		}, Options{
+			MaxAttempts: 5,
+			DelayMs:     0,
+			OnRetry: func(err error, attempt int) {
+				retryArgs = append(retryArgs, struct {
+					err     error
+					attempt int
+				}{err, attempt})
+			},
+		})
+		// Should have been called twice (after attempt 1 and 2)
+		if len(retryArgs) != 2 {
+			t.Fatalf("expected 2 onRetry calls, got %d", len(retryArgs))
+		}
+		if retryArgs[0].attempt != 1 {
+			t.Errorf("first onRetry attempt should be 1, got %d", retryArgs[0].attempt)
+		}
+		if retryArgs[1].attempt != 2 {
+			t.Errorf("second onRetry attempt should be 2, got %d", retryArgs[1].attempt)
+		}
+	})
+
+	t.Run("S9: Default options work", func(t *testing.T) {
+		// With no options, should retry 3 times
+		attempts := 0
+		_, err := Retry(func() (int, error) {
+			attempts++
+			return 0, errors.New("always fail")
+		}, Options{DelayMs: 0}) // override delay to keep test fast
+		if err == nil {
+			t.Error("expected error")
+		}
+		if attempts != 3 {
+			t.Errorf("expected 3 attempts (default MaxAttempts), got %d", attempts)
+		}
+	})
+
+	t.Run("S10: maxAttempts=1 means no retries", func(t *testing.T) {
+		attempts := 0
+		_, err := Retry(func() (int, error) {
+			attempts++
+			return 0, errors.New("fail")
+		}, Options{MaxAttempts: 1, DelayMs: 0})
+		if err == nil {
+			t.Error("expected error")
+		}
+		if attempts != 1 {
+			t.Errorf("expected exactly 1 attempt, got %d", attempts)
+		}
+	})
+
+	t.Run("S11: Operation returns value", func(t *testing.T) {
+		result, err := Retry(func() (map[string]any, error) {
+			return map[string]any{"status": "ok", "code": 200}, nil
+		})
+		if err != nil {
+			t.Errorf("expected no error, got %v", err)
+		}
+		if result["status"] != "ok" {
+			t.Errorf("expected status=ok, got %v", result["status"])
+		}
+	})
+}
