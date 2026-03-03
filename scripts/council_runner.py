@@ -157,13 +157,13 @@ def evaluate_dim(lang, level, name, dim, impl_text, test_text, spec_text):
     council = read_council(lang, dim)
     prompt = EVAL_PROMPT.format(
         council_rules=council,
-        spec=spec_text[:1500],
-        test=test_text[:2500] if test_text else "(no test file found)",
-        impl=impl_text[:4000],
+        spec=spec_text[:2000],
+        test=test_text[:4000] if test_text else "(no test file found)",
+        impl=impl_text[:8000],
         lang=lang,
         dim=dim,
     )
-    raw = call_api(prompt)
+    raw = call_api(prompt, max_tokens=800)
     score = parse_score(raw, dim)
     issues = parse_issues(raw)
     return score, issues, raw
@@ -172,11 +172,16 @@ def evaluate_all(lang, level, name, impl_text, test_text, spec_text):
     scores = {}
     issues = {}
     for dim in DIMS:
-        s, iss, _ = evaluate_dim(lang, level, name, dim, impl_text, test_text, spec_text)
+        try:
+            s, iss, _ = evaluate_dim(lang, level, name, dim, impl_text, test_text, spec_text)
+        except Exception as e:
+            print(f"    ⚠️  {dim} eval failed: {e}")
+            s, iss = None, ""
         scores[dim] = s
         issues[dim] = iss
         time.sleep(0.3)
-    avg = sum(v for v in scores.values() if v) / len([v for v in scores.values() if v])
+    valid = [v for v in scores.values() if v is not None]
+    avg = sum(valid) / len(valid) if valid else 0.0
     return scores, issues, avg
 
 def fix_impl(lang, level, name, dim, impl_text, issues_text, spec_text):
