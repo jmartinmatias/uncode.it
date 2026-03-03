@@ -1,0 +1,233 @@
+/**
+ * router — Level 3 test suite
+ */
+
+import { router } from './router'
+
+let passed = 0
+let failed = 0
+
+async function test(name: string, fn: () => boolean | Promise<boolean>) {
+  try {
+    const result = await fn()
+    if (result) {
+      console.log(`  ✓ ${name}`)
+      passed++
+    } else {
+      console.error(`  ✗ ${name} — returned false`)
+      failed++
+    }
+  } catch (e) {
+    console.error(`  ✗ ${name} — threw: ${e}`)
+    failed++
+  }
+}
+
+async function run() {
+  console.log('\nrouter — Level 3\n')
+
+  // ── Exact string match ────────────────────────────────────────────────────
+  await test('exact string match routes to correct handler', async () => {
+    const r = router<string, string>()
+      .route('/users', () => 'users list')
+      .route('/home', () => 'home')
+      .build()
+
+    const result = await r.handle('/users')
+    return result.ok && result.value === 'users list'
+  })
+
+  await test('exact string — no match returns error', async () => {
+    const r = router<string, string>()
+      .route('/users', () => 'users')
+      .build()
+
+    const result = await r.handle('/unknown')
+    return !result.ok
+  })
+
+  // ── Path params ───────────────────────────────────────────────────────────
+  await test('path params extracted and passed to handler', async () => {
+    const r = router<string, string>()
+      .route('/users/:id', (_, params) => `user-${params.id}`)
+      .build()
+
+    const result = await r.handle('/users/42')
+    return result.ok && result.value === 'user-42'
+  })
+
+  await test('multiple path params extracted', async () => {
+    const r = router<string, string>()
+      .route('/users/:userId/posts/:postId', (_, params) =>
+        `user=${params.userId},post=${params.postId}`,
+      )
+      .build()
+
+    const result = await r.handle('/users/99/posts/7')
+    return result.ok && result.value === 'user=99,post=7'
+  })
+
+  await test('path param pattern does not match different structure', async () => {
+    const r = router<string, string>()
+      .route('/users/:id', () => 'matched')
+      .build()
+
+    const result = await r.handle('/users/42/extra')
+    return !result.ok
+  })
+
+  // ── match() returns handler and params ────────────────────────────────────
+  await test('match() returns Ok with handler and params', () => {
+    const r = router<string, string>()
+      .route('/items/:id', (_, p) => p.id)
+      .build()
+
+    const m = r.match('/items/abc')
+    if (!m.ok) return false
+    return typeof m.value.handler === 'function' && m.value.params.id === 'abc'
+  })
+
+  await test('match() returns Err with NO_MATCH reason when nothing matches', () => {
+    const r = router<string, string>()
+      .route('/users', () => 'users')
+      .build()
+
+    const m = r.match('/nope')
+    return !m.ok && m.error.reason === 'NO_MATCH'
+  })
+
+  // ── Regex match ───────────────────────────────────────────────────────────
+  await test('regex pattern match', async () => {
+    const r = router<string, string>()
+      .route(/^\/api\/v\d+\//, () => 'api versioned')
+      .build()
+
+    const result = await r.handle('/api/v2/users')
+    return result.ok && result.value === 'api versioned'
+  })
+
+  await test('regex with capture groups — groups exposed as _0, _1, ...', async () => {
+    const r = router<string, string>()
+      .route(/^\/items\/(\w+)$/, (_, params) => `item=${params['_0']}`)
+      .build()
+
+    const result = await r.handle('/items/foo')
+    return result.ok && result.value === 'item=foo'
+  })
+
+  // ── Predicate match ───────────────────────────────────────────────────────
+  await test('predicate function match', async () => {
+    const r = router<number, string>()
+      .route((n) => n > 100, () => 'big number')
+      .route((n) => n > 0, () => 'small positive')
+      .build()
+
+    const r1 = await r.handle(200)
+    const r2 = await r.handle(5)
+    return r1.ok && r1.value === 'big number' && r2.ok && r2.value === 'small positive'
+  })
+
+  // ── Fallback ──────────────────────────────────────────────────────────────
+  await test('fallback called when no routes match', async () => {
+    const r = router<string, string>()
+      .route('/known', () => 'known')
+      .fallback(() => 'fallback response')
+      .build()
+
+    const result = await r.handle('/unknown')
+    return result.ok && result.value === 'fallback response'
+  })
+
+  await test('no fallback + no match returns error Result', async () => {
+    const r = router<string, string>()
+      .route('/a', () => 'a')
+      .build()
+
+    const result = await r.handle('/z')
+    return !result.ok && result.error instanceof Error
+  })
+
+  // ── First route wins ──────────────────────────────────────────────────────
+  await test('first matching route wins', async () => {
+    const r = router<string, string>()
+      .route('/path', () => 'first')
+      .route('/path', () => 'second')
+      .build()
+
+    const result = await r.handle('/path')
+    return result.ok && result.value === 'first'
+  })
+
+  // ── Handler receives params ───────────────────────────────────────────────
+  await test('handler receives input and params', async () => {
+    const r = router<string, { input: string; id: string }>()
+      .route('/users/:id', (input, params) => ({ input, id: params.id }))
+      .build()
+
+    const result = await r.handle('/users/777')
+    return (
+      result.ok &&
+      result.value.input === '/users/777' &&
+      result.value.id === '777'
+    )
+  })
+
+  // ── Immutability ──────────────────────────────────────────────────────────
+  await test('builder is immutable — adding routes returns new builder', async () => {
+    const base = router<string, string>().route('/a', () => 'a')
+    const extended = base.route('/b', () => 'b')
+
+    const r1 = base.build()
+    const r2 = extended.build()
+
+    const res1 = await r1.handle('/b')
+    const res2 = await r2.handle('/b')
+
+    // Base builder should NOT see /b
+    return !res1.ok && res2.ok && res2.value === 'b'
+  })
+
+  await test('fallback addition is immutable', async () => {
+    const base = router<string, string>().route('/a', () => 'a')
+    const withFallback = base.fallback(() => 'fallback')
+
+    const r1 = base.build()
+    const r2 = withFallback.build()
+
+    const res1 = await r1.handle('/z')
+    const res2 = await r2.handle('/z')
+
+    return !res1.ok && res2.ok && res2.value === 'fallback'
+  })
+
+  // ── Handler error propagation ─────────────────────────────────────────────
+  await test('handler exception captured as Err Result', async () => {
+    const r = router<string, string>()
+      .route('/boom', () => {
+        throw new Error('handler exploded')
+      })
+      .build()
+
+    const result = await r.handle('/boom')
+    return !result.ok && result.error.message === 'handler exploded'
+  })
+
+  // ── Async handler ─────────────────────────────────────────────────────────
+  await test('async handler works', async () => {
+    const r = router<string, string>()
+      .route('/async', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        return 'async result'
+      })
+      .build()
+
+    const result = await r.handle('/async')
+    return result.ok && result.value === 'async result'
+  })
+
+  // ── Summary ───────────────────────────────────────────────────────────────
+  console.log(`\n${passed} passed, ${failed} failed`)
+  if (failed > 0) process.exit(1)
+}
+
+run()
