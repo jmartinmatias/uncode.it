@@ -1,0 +1,336 @@
+"""
+monitor — Level 3 Primitive
+Observe a system, detect anomalies, trigger alerts.
+
+Polls a probe function at a configurable interval, checks thresholds on each
+reading, emits events for alerts and recoveries, respects cooldowns to prevent
+alert storms, and maintains a sliding window of readings.
+
+Events: 'reading', 'alert', 'recovery', 'error'
+
+Composes from L2:
+  - emitter (Emitter) for event emission
+  - result (Ok/Err) for check() return type
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import asyncio
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+# ─── Load L2 dependencies ──────────────────────────────────────────────────────
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+
+
+def _load_module(module_name: str, path: str):
+    """Load a module from a file path, registering it under module_name."""
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_result = _load_module(
+    'result_l2_mon',
+    os.path.join(_ROOT, 'implementations', 'python', 'level-2', 'result', '__init__.py'),
+)
+Ok = _result.Ok
+Err = _result.Err
+ok = _result.ok
+err = _result.err
+is_ok = _result.is_ok
+Result = _result.Result
+
+_emitter_mod = _load_module(
+    'emitter_l2_mon',
+    os.path.join(_ROOT, 'implementations', 'python', 'level-2', 'emitter', '__init__.py'),
+)
+Emitter = _emitter_mod.Emitter
+
+
+# ─── Data types ────────────────────────────────────────────────────────────────
+
+@dataclass
+class Reading:
+    """A single probe reading with timestamp."""
+    value: Any
+    timestamp: float = field(default_factory=time.time)
+
+
+@dataclass
+class Threshold:
+    """A named threshold that checks a reading value."""
+    check: Callable[[Any], bool]
+    severity: str  # e.g. 'warning', 'critical'
+
+
+# ─── Monitor class ─────────────────────────────────────────────────────────────
+
+class Monitor:
+    """
+    Observes a system by polling a probe function and detecting anomalies.
+
+    Example:
+        def probe():
+            return get_cpu_usage()
+
+        mon = Monitor(probe, interval_ms=1000, thresholds={
+            'high_cpu': Threshold(check=lambda v: v > 90, severity='critical')
+        })
+        mon.on('alert', lambda evt: print(f"Alert: {evt['name']}"))
+        mon.start()
+    """
+
+    def __init__(
+        self,
+        probe_fn: Callable[[], Any],
+        interval_ms: int = 5000,
+        thresholds: Optional[Dict[str, Threshold]] = None,
+        window_size: int = 100,
+        cooldown_ms: int = 60_000,
+    ):
+        self._probe_fn = probe_fn
+        self._interval_ms = interval_ms
+        self._thresholds: Dict[str, Threshold] = thresholds or {}
+        self._window_size = window_size
+        self._cooldown_ms = cooldown_ms
+
+        self._emitter = Emitter()
+        self._history: List[Reading] = []
+        self._timer: Optional[threading.Timer] = None
+        self._running = False
+        self._lock = threading.Lock()
+
+        # Threshold state tracking
+        self._active_alerts: Dict[str, bool] = {}
+        self._last_alert_time: Dict[str, float] = {}
+
+    # ─── Internal ───────────────────────────────────────────────────────────
+
+    def _severity_rank(self, severity: str) -> int:
+        """Map severity string to numeric rank for comparison."""
+        ranks = {'warning': 1, 'degraded': 1, 'critical': 2}
+        return ranks.get(severity, 1)
+
+    def _perform_check_sync(self):
+        """Synchronous implementation of a single probe-and-evaluate cycle."""
+        try:
+            value = self._probe_fn()
+            reading = Reading(value=value, timestamp=time.time())
+
+            with self._lock:
+                self._history.append(reading)
+                if len(self._history) > self._window_size:
+                    self._history.pop(0)
+
+            self._emitter.emit('reading', reading)
+            self._evaluate_thresholds(value, reading)
+            return ok(reading)
+
+        except Exception as e:
+            self._emitter.emit('error', e)
+            return err(e)
+
+    def _evaluate_thresholds(self, value: Any, reading: Reading) -> None:
+        """Check all thresholds and emit alert/recovery events as needed."""
+        for name, threshold in self._thresholds.items():
+            try:
+                breached = threshold.check(value)
+            except Exception:
+                breached = False
+
+            was_breached = self._active_alerts.get(name, False)
+
+            if breached and not was_breached:
+                now = time.time() * 1000  # ms
+                last_alert = self._last_alert_time.get(name, 0)
+                within_cooldown = (now - last_alert) < self._cooldown_ms
+
+                if not within_cooldown:
+                    self._active_alerts[name] = True
+                    self._last_alert_time[name] = now
+                    self._emitter.emit('alert', {
+                        'name': name,
+                        'severity': threshold.severity,
+                        'reading': reading,
+                    })
+                else:
+                    # Still in cooldown — mark active but don't re-emit
+                    self._active_alerts[name] = True
+
+            elif not breached and was_breached:
+                self._active_alerts[name] = False
+                self._emitter.emit('recovery', {
+                    'name': name,
+                    'severity': threshold.severity,
+                    'reading': reading,
+                })
+
+    def _schedule_next(self) -> None:
+        """Schedule the next poll if still running."""
+        if not self._running:
+            return
+
+        def _tick():
+            if self._running:
+                self._perform_check_sync()
+                self._schedule_next()
+
+        self._timer = threading.Timer(self._interval_ms / 1000.0, _tick)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _run_poll_loop(self) -> None:
+        """Poll immediately, then schedule recurring polls."""
+        if self._running:
+            self._perform_check_sync()
+            self._schedule_next()
+
+    # ─── Public API ─────────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        """Begin polling. Calling start() while already running is a no-op."""
+        if self._running:
+            return
+        self._running = True
+        # Fire first poll in a background thread immediately, then schedule recurring
+        t = threading.Thread(target=self._run_poll_loop, daemon=True)
+        t.start()
+
+    def stop(self) -> None:
+        """Stop polling."""
+        self._running = False
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def check(self) -> Result:
+        """
+        Perform a one-shot probe and threshold evaluation.
+
+        Returns:
+            Ok(Reading) on success, Err(exception) on probe failure
+        """
+        return self._perform_check_sync()
+
+    def status(self) -> str:
+        """
+        Return the worst active threshold severity.
+
+        Returns:
+            'healthy', 'degraded', or 'critical'
+        """
+        worst_rank = 0
+        worst_status = 'healthy'
+
+        for name, active in self._active_alerts.items():
+            if active:
+                threshold = self._thresholds.get(name)
+                if threshold:
+                    rank = self._severity_rank(threshold.severity)
+                    if rank > worst_rank:
+                        worst_rank = rank
+                        worst_status = 'critical' if rank >= 2 else 'degraded'
+
+        return worst_status
+
+    def history(self, n: Optional[int] = None) -> List[Reading]:
+        """
+        Return the reading history.
+
+        Args:
+            n: Return last n readings, or all if None
+
+        Returns:
+            List of Reading objects
+        """
+        with self._lock:
+            snapshot = list(self._history)
+        if n is None:
+            return snapshot
+        return snapshot[-n:]
+
+    def on(self, event: str, fn: Callable) -> Callable:
+        """
+        Subscribe to monitor events.
+
+        Events:
+            'reading' — emitted on each successful probe
+            'alert'   — emitted when a threshold is first breached
+            'recovery' — emitted when a breached threshold passes again
+            'error'   — emitted when probe_fn raises
+
+        Args:
+            event: Event name
+            fn: Handler callable
+
+        Returns:
+            Unsubscribe function
+        """
+        return self._emitter.on(event, fn)
+
+
+# ─── Factory ───────────────────────────────────────────────────────────────────
+
+def monitor(
+    probe_fn: Callable[[], Any],
+    interval_ms: int = 5000,
+    thresholds: Optional[Dict[str, Threshold]] = None,
+    window_size: int = 100,
+    cooldown_ms: int = 60_000,
+) -> Monitor:
+    """
+    Create a Monitor that polls probe_fn at interval_ms.
+
+    Args:
+        probe_fn:     Callable returning a reading value (sync or async)
+        interval_ms:  Poll interval in milliseconds (default 5000)
+        thresholds:   Dict of name -> Threshold objects
+        window_size:  Max history size (default 100)
+        cooldown_ms:  Minimum ms between same-name alerts (default 60_000)
+
+    Returns:
+        Monitor instance
+
+    Example:
+        mon = monitor(
+            lambda: get_memory_percent(),
+            interval_ms=1000,
+            thresholds={
+                'high_mem': Threshold(check=lambda v: v > 80, severity='warning')
+            },
+            cooldown_ms=5000,
+        )
+        mon.on('alert', lambda evt: print(f"Alert: {evt['name']}"))
+        mon.start()
+    """
+    return Monitor(
+        probe_fn=probe_fn,
+        interval_ms=interval_ms,
+        thresholds=thresholds or {},
+        window_size=window_size,
+        cooldown_ms=cooldown_ms,
+    )
+
+
+__all__ = [
+    'Monitor',
+    'monitor',
+    'Threshold',
+    'Reading',
+    'Ok',
+    'Err',
+    'ok',
+    'err',
+    'is_ok',
+]
