@@ -41,7 +41,7 @@ Level 2: Composition Primitives (15) option, result, list, iterator, validator, 
             │ ✅ LOCKED (TS + Python + Go)
 Level 3: Functional Units (10)      api-client, cache, middleware, monitor, pipeline, queue, router,
                                     state-machine, store, worker
-            │ ⏳ Specs ready — implementation pending
+            │ ✅ COMPLETE (TS + Python)
 Level 4+: Systems & Apps            Built entirely from locked lower levels
             │ ⏳ Planned
 ```
@@ -100,15 +100,15 @@ One spec. Many implementations. Currently shipping:
 
 | Language | L0 (19) | L1 (21) | L2 (15) | L3 (10) | Total |
 |----------|---------|---------|---------|---------|-------|
-| **TypeScript** | ✅ 19/19 | ✅ 21/21 | ✅ 15/15 | ⏳ | **55** |
-| **Python** | ✅ 19/19 | ✅ 21/21 | ✅ 15/15 | ⏳ | **55** |
+| **TypeScript** | ✅ 19/19 | ✅ 21/21 | ✅ 15/15 | ✅ 10/10 | **65** |
+| **Python** | ✅ 19/19 | ✅ 21/21 | ✅ 15/15 | ✅ 10/10 | **65** |
 | **Go** | ✅ 19/19 | ✅ 21/21 | ✅ 15/15 | ⏳ | **55** |
 | **Rust** | ⏳ planned | | | | |
-| **Total** | **57** | **63** | **45** | — | **165** |
+| **Total** | **57** | **63** | **45** | **20** | **185** |
 
 All 55 Go primitives pass `go test ./...` (each module independently verified, 2026-03-03).
 
-**Factory total: 165 primitives across 3 languages — all council-locked at 5.0/5.0**
+**Factory total: 185 primitives across 3 languages — L0–L2 council-locked at 5.0/5.0, L3 complete in TS + Python**
 
 ## Multi-Language Design
 
@@ -222,11 +222,20 @@ Foundation proofs validating the logical basis of every primitive:
 
 ---
 
-### ⏳ Level 3: Functional Units — PENDING (specs ready)
+### ✅ Level 3: Functional Units — COMPLETE (10/10 × TS + Python)
 
-10 primitives specced, no implementation yet in any language:
-
-`api-client` · `cache` · `middleware` · `monitor` · `pipeline` · `queue` · `router` · `state-machine` · `store` · `worker`
+| Primitive | TS | PY | GO |
+|-----------|----|----|-----|
+| api-client | ✅ | ✅ | ⏳ |
+| cache | ✅ | ✅ | ⏳ |
+| middleware | ✅ | ✅ | ⏳ |
+| monitor | ✅ | ✅ | ⏳ |
+| pipeline | ✅ | ✅ | ⏳ |
+| queue | ✅ | ✅ | ⏳ |
+| router | ✅ | ✅ | ⏳ |
+| state-machine | ✅ | ✅ | ⏳ |
+| store | ✅ | ✅ | ⏳ |
+| worker | ✅ | ✅ | ⏳ |
 
 ---
 
