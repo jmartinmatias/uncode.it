@@ -3,7 +3,14 @@
  * Logical conjunction with short-circuit evaluation
  */
 
-// Direct conjunction (short-circuits on first false)
+/**
+ * Direct conjunction with short-circuit evaluation.
+ *
+ * The second argument `b` may be a thunk `() => boolean` to enable
+ * short-circuit semantics: when `a` is false, the thunk is never called,
+ * avoiding potentially expensive computation. This mirrors how `&&` works
+ * in JavaScript but makes the deferred evaluation explicit in the type.
+ */
 export function and(a: boolean, b: boolean | (() => boolean)): boolean {
   if (!a) return false
   return typeof b === 'function' ? b() : b

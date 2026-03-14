@@ -5,6 +5,9 @@
 import { compose, composeRight, composeAll } from './index';
 import { identity } from '../identity/index';
 
+// Monomorphic identity for use with compose (avoids generic inference issues)
+const id = (x: number): number => identity(x);
+
 let passed = 0;
 let failed = 0;
 
@@ -30,11 +33,11 @@ assert('S3: compose(toString, length)(42) → 2',
 // S4: Left identity
 const addOne = (x: number) => x + 1;
 assert('S4: compose(identity, f)(x) ≡ f(x)',
-  compose(identity, addOne)(5) === addOne(5));
+  compose(id, addOne)(5) === addOne(5));
 
 // S5: Right identity
 assert('S5: compose(f, identity)(x) ≡ f(x)',
-  compose(addOne, identity)(5) === addOne(5));
+  compose(addOne, id)(5) === addOne(5));
 
 // S6: Associativity
 const f = (x: number) => x + 1;

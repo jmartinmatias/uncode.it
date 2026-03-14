@@ -1,6 +1,6 @@
 /**
  * compose — Level 0 Axiom
- * 
+ *
  * Function composition. The most fundamental combinator.
  * compose(f, g)(x) = g(f(x)) — left-to-right.
  */
@@ -26,9 +26,18 @@ export function composeRight<A, B, C>(
  * composeAll — N-ary left-to-right composition
  * composeAll(f, g, h)(x) = h(g(f(x)))
  * composeAll() = identity
+ *
+ * Note: `any` is used here because TypeScript cannot track the intermediate
+ * types through a variadic chain of arbitrarily-typed functions. Each function's
+ * output type must match the next function's input type, but this constraint
+ * can only be enforced at the call site, not in the generic signature.
  */
-export function composeAll(...fns: Array<(x: any) => any>): (x: any) => any {
+export function composeAll(
+  ...fns: Array<(x: any) => any>
+): (x: any) => any {
   if (fns.length === 0) return (x: any) => x;
   if (fns.length === 1) return fns[0];
-  return fns.reduce((acc, fn) => (x: any) => fn(acc(x)));
+  return fns.reduce(
+    (acc, fn) => (x: unknown) => fn(acc(x))
+  );
 }

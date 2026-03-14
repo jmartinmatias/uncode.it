@@ -5,10 +5,8 @@
  */
 
 // Unique symbol ensures nothing is distinct from all other values
-const NOTHING_SYMBOL = Symbol('nothing')
-
 // The singleton absence value
-export const nothing: unique symbol = NOTHING_SYMBOL as unique symbol
+export const nothing: unique symbol = Symbol('nothing')
 
 export type Nothing = typeof nothing
 

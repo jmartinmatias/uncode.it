@@ -4,7 +4,14 @@
  * Complements `and`. Boolean algebra completeness with AND + NOT.
  */
 
-// Direct disjunction (short-circuits on first true)
+/**
+ * Direct disjunction with short-circuit evaluation.
+ *
+ * The second argument `b` may be a thunk `() => boolean` to enable
+ * short-circuit semantics: when `a` is true, the thunk is never called,
+ * avoiding potentially expensive computation. This mirrors how `||` works
+ * in JavaScript but makes the deferred evaluation explicit in the type.
+ */
 export function or(a: boolean, b: boolean | (() => boolean)): boolean {
   if (a) return true
   return typeof b === 'function' ? b() : b

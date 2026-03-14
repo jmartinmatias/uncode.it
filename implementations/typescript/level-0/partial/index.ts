@@ -7,6 +7,10 @@
 /**
  * Fix some arguments of a function, return a new function for remaining args.
  * If all args are provided, result is returned immediately.
+ *
+ * Note: The spread of fixed + remaining args cannot be fully typed without
+ * variadic tuple manipulation. The cast through `unknown` bridges the gap
+ * between the collected args array and the original function's parameter tuple.
  */
 export function partial<T extends unknown[], R>(
   fn: (...args: T) => R,
@@ -18,23 +22,4 @@ export function partial<T extends unknown[], R>(
   }
 }
 
-/**
- * Auto-curry a function. Returns a curried version that can be called one
- * argument at a time, or with multiple arguments at once.
- */
-export function curry<T extends unknown[], R>(
-  fn: (...args: T) => R
-): unknown {
-  const arity = fn.length
-
-  function curried(...args: unknown[]): unknown {
-    if (args.length >= arity) {
-      return fn(...(args as unknown as T))
-    }
-    return (...moreArgs: unknown[]) => curried(...args, ...moreArgs)
-  }
-
-  return curried
-}
-
-export default { partial, curry }
+export default { partial }

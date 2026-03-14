@@ -10,23 +10,13 @@ Exports:
   is_bool(value)          True if value is a bool.
   is_function(value)      True if value is callable.
   is_list(value)          True if value is a list.
-  is_pair(value)          True if value is a Pair.
+  is_pair(value)          True if value is a Pair (duck-typed via fst/snd attrs).
   is_nothing_type(value)  True if value is None (the "nothing" sentinel).
-
-The Pair namedtuple is defined here as the canonical two-element container;
-the pair primitive imports it from this module.
 """
 
 from __future__ import annotations
 
-from collections import namedtuple
 from typing import Any, Callable
-
-# ---------------------------------------------------------------------------
-# Pair — the canonical two-value container
-# ---------------------------------------------------------------------------
-
-Pair = namedtuple("Pair", ["first", "second"])
 
 
 # ---------------------------------------------------------------------------
@@ -76,7 +66,7 @@ def is_type(value: Any) -> str:
         return _TAG_NUMBER
     if isinstance(value, str):
         return _TAG_STRING
-    if isinstance(value, Pair):
+    if hasattr(value, 'fst') and hasattr(value, 'snd'):
         return _TAG_PAIR
     if isinstance(value, list):
         return _TAG_LIST

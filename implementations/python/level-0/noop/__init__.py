@@ -20,3 +20,4 @@ def noop(*args: Any, **kwargs: Any) -> None:
     Returns:
         None
     """
+    return None

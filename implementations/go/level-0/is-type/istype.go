@@ -2,8 +2,20 @@ package istype
 
 import "reflect"
 
+// PairLike is an interface that any pair type can implement for detection.
+type PairLike interface {
+	IsPair() bool
+}
+
+// NothingLike is an interface that any nothing type can implement for detection.
+type NothingLike interface {
+	IsNothing() bool
+}
+
 // nothingType is the internal singleton type for the nothing value.
 type nothingType struct{}
+
+func (nothingType) IsNothing() bool { return true }
 
 // NothingValue is the singleton nothing value used for type detection.
 var NothingValue = nothingType{}
@@ -13,6 +25,8 @@ type Pair struct {
 	First  any
 	Second any
 }
+
+func (Pair) IsPair() bool { return true }
 
 // IsType returns a string type identifier for the given value.
 // Returns: "number", "string", "boolean", "function", "pair", "list", "nothing", "object"
@@ -34,6 +48,13 @@ func IsType(val any) string {
 	case string:
 		return "string"
 	default:
+		// Check interfaces for cross-module compatibility
+		if _, ok := val.(NothingLike); ok {
+			return "nothing"
+		}
+		if _, ok := val.(PairLike); ok {
+			return "pair"
+		}
 		rv := reflect.ValueOf(val)
 		switch rv.Kind() {
 		case reflect.Func:
@@ -48,35 +69,66 @@ func IsType(val any) string {
 
 // IsNumber returns true if val is any numeric type.
 func IsNumber(val any) bool {
-	return IsType(val) == "number"
+	switch val.(type) {
+	case int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		float32, float64, complex64, complex128:
+		return true
+	default:
+		return false
+	}
 }
 
 // IsString returns true if val is a string.
 func IsString(val any) bool {
-	return IsType(val) == "string"
+	_, ok := val.(string)
+	return ok
 }
 
 // IsBool returns true if val is a boolean.
 func IsBool(val any) bool {
-	return IsType(val) == "boolean"
+	_, ok := val.(bool)
+	return ok
 }
 
 // IsFunction returns true if val is a function.
 func IsFunction(val any) bool {
-	return IsType(val) == "function"
+	if val == nil {
+		return false
+	}
+	return reflect.TypeOf(val).Kind() == reflect.Func
 }
 
 // IsList returns true if val is a slice or array.
 func IsList(val any) bool {
-	return IsType(val) == "list"
+	if val == nil {
+		return false
+	}
+	k := reflect.TypeOf(val).Kind()
+	return k == reflect.Slice || k == reflect.Array
 }
 
-// IsPair returns true if val is a Pair.
+// IsPair returns true if val is a Pair or implements PairLike.
 func IsPair(val any) bool {
-	return IsType(val) == "pair"
+	if _, ok := val.(Pair); ok {
+		return true
+	}
+	if p, ok := val.(PairLike); ok {
+		return p.IsPair()
+	}
+	return false
 }
 
-// IsNothingType returns true if val is the nothing singleton.
+// IsNothingType returns true if val is the nothing singleton or implements NothingLike.
 func IsNothingType(val any) bool {
-	return IsType(val) == "nothing"
+	if val == nil {
+		return true
+	}
+	if _, ok := val.(nothingType); ok {
+		return true
+	}
+	if n, ok := val.(NothingLike); ok {
+		return n.IsNothing()
+	}
+	return false
 }

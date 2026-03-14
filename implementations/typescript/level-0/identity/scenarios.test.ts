@@ -12,6 +12,9 @@ function compose<A, B, C>(f: (a: A) => B, g: (b: B) => C): (a: A) => C {
   return (x: A) => g(f(x));
 }
 
+// Monomorphic identity for use with compose (avoids generic inference issues)
+const id = (x: number): number => identity(x);
+
 let passed = 0;
 let failed = 0;
 
@@ -60,10 +63,10 @@ assertStrictEqual('S8: identity(identity) === identity', identity(identity), ide
 
 // S9: Composition left-identity — compose(identity, f)(x) === f(x)
 const addOne = (x: number) => x + 1;
-assertStrictEqual('S9: Left-identity', compose(identity, addOne)(5), addOne(5));
+assertStrictEqual('S9: Left-identity', compose(id, addOne)(5), addOne(5));
 
 // S10: Composition right-identity — compose(f, identity)(x) === f(x)
-assertStrictEqual('S10: Right-identity', compose(addOne, identity)(5), addOne(5));
+assertStrictEqual('S10: Right-identity', compose(addOne, id)(5), addOne(5));
 
 console.log(`\n📊 Results: ${passed} passed, ${failed} failed out of ${passed + failed}\n`);
 

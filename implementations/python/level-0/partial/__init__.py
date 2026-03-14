@@ -1,7 +1,6 @@
-"""partial — Partial application and auto-currying.
+"""partial — Partial application.
 
 partial(fn, *fixed_args) → new callable or immediate result
-curry(fn)                → auto-curried version of fn
 """
 
 from __future__ import annotations
@@ -52,28 +51,3 @@ def partial(fn: Callable, *fixed_args: Any) -> Any:
     return functools.partial(fn, *fixed_args)
 
 
-def curry(fn: Callable) -> Callable:
-    """Return an auto-curried version of *fn*.
-
-    Collects arguments one call at a time (or in batches) until all required
-    positional parameters are satisfied, then invokes *fn*.
-
-    curry(add)(5)(3)   == 8   # one at a time
-    curry(add)(5, 3)   == 8   # batch shorthand still works
-    """
-    arity = _required_arity(fn)
-    if arity is None or arity <= 1:
-        return fn
-
-    @functools.wraps(fn)
-    def _curried(*args: Any) -> Any:
-        if len(args) >= arity:
-            return fn(*args)
-
-        @functools.wraps(fn)
-        def _waiting(*more: Any) -> Any:
-            return _curried(*args, *more)
-
-        return _waiting
-
-    return _curried

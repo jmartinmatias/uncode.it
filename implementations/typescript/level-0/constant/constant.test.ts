@@ -59,7 +59,7 @@ test('S7: Called multiple times, same result', () => {
 
 // S8: Composable
 test('S8: compose(constant(42), identity)() → 42', () => {
-  return compose(constant(42), identity)() === 42;
+  return compose(constant(42), identity)(undefined as unknown) === 42;
 });
 
 console.log(`\n${passed}/${passed + failed} tests passed`);

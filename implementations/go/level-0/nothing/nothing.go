@@ -3,6 +3,9 @@ package nothing
 // nothingType is the private singleton type representing absence of a value.
 type nothingType struct{}
 
+// IsNothing implements the NothingLike interface for cross-module type detection.
+func (nothingType) IsNothing() bool { return true }
+
 // Nothing is the singleton value representing absence. It is distinct from nil.
 var Nothing = nothingType{}
 

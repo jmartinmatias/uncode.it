@@ -90,7 +90,7 @@ testThrows('S7: Error propagates', () => {
 
 // S8: Does not mutate return (but CAN mutate the object — that's the side-effect window)
 test('S8: Return reference unchanged', () => {
-  const obj = { a: 1 };
+  const obj: { a: number; b?: number } = { a: 1 };
   const result = tap((x: typeof obj) => { x.b = 2; })(obj);
   return result === obj; // same reference returned
 });

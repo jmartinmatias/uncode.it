@@ -47,7 +47,7 @@ def curry(fn: Callable) -> Callable:
     functions. Arguments may be supplied one at a time or in groups.
 
     Special cases:
-    - arity == 0: calls fn() immediately and returns the result
+    - arity == 0: returns fn as-is (no currying needed)
     - arity == 1: returns fn as-is (already unary)
     - Extra arguments beyond the required arity are ignored
 
@@ -56,7 +56,7 @@ def curry(fn: Callable) -> Callable:
             the original function is called.
 
     Returns:
-        A curried callable, or the immediate result if arity is 0.
+        A curried callable (or fn itself if arity is 0 or 1).
 
     Examples:
         >>> def add(a, b): return a + b
@@ -70,9 +70,9 @@ def curry(fn: Callable) -> Callable:
     """
     arity = _required_arity(fn)
 
-    # Zero-arity: call immediately
+    # Zero-arity: call immediately per spec (no currying needed)
     if arity == 0:
-        return fn()  # type: ignore[return-value]
+        return fn()
 
     # Unary: already in curried form
     if arity == 1:

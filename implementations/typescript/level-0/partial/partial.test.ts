@@ -3,7 +3,7 @@
  * Tests against SCENARIOS.md
  */
 
-import { partial, curry } from './index'
+import { partial } from './index'
 
 let passed = 0
 let failed = 0
@@ -44,26 +44,6 @@ test('S3: partial(add, 5, 3) → 8 immediately', () => {
 
 // S4: Fix no args — behaves same as original
 test('S4: partial(add) same as add', () => partial(add)(5, 3) === 8)
-
-// S5: curry basic
-test('S5: curry(add)(5)(3) → 8', () => (curry(add) as Function)(5)(3) === 8)
-
-// S6: curry multi-arg call
-test('S6: curry(add)(5, 3) → 8', () => (curry(add) as Function)(5, 3) === 8)
-
-// S7: curry preserves arity — 3-arg function
-test('S7a: curried(1)(2)(3) → 6', () => {
-  const fn = (a: number, b: number, c: number) => a + b + c
-  return (curry(fn) as Function)(1)(2)(3) === 6
-})
-test('S7b: curried(1, 2)(3) → 6', () => {
-  const fn = (a: number, b: number, c: number) => a + b + c
-  return (curry(fn) as Function)(1, 2)(3) === 6
-})
-test('S7c: curried(1)(2, 3) → 6', () => {
-  const fn = (a: number, b: number, c: number) => a + b + c
-  return (curry(fn) as Function)(1)(2, 3) === 6
-})
 
 // S8: Compose with partial — compose(partial(add,10), partial(multiply,2))(5) → 30
 test('S8: Compose with partial', () => {

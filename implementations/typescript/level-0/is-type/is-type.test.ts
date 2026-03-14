@@ -1,10 +1,10 @@
 /**
  * is-type — Holdout Scenario Tests
  */
-import { 
-  isType, isNumber, isString, isBool, isFunction, isList, isPair, isNothingType,
-  nothing, PAIR_SYMBOL
+import {
+  isType, isNumber, isString, isBool, isFunction, isList, isPair, isNothingType
 } from './index';
+import { nothing } from '../nothing/index';
 
 let passed = 0;
 let failed = 0;
@@ -24,8 +24,8 @@ function test(name: string, fn: () => boolean) {
   }
 }
 
-// Helper to create a pair for testing
-const pair = <A, B>(first: A, second: B) => ({ [PAIR_SYMBOL]: true as const, first, second });
+// Helper to create a pair for testing (using _isPair as the pair module does)
+const pair = <A, B>(first: A, second: B) => ({ _isPair: true as const, first, second });
 
 // Local helpers for composability tests
 const identity = <T>(x: T): T => x;

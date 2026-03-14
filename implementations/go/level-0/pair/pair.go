@@ -6,6 +6,9 @@ type Pair[A, B any] struct {
 	second B
 }
 
+// IsPair implements the PairLike interface for cross-module type detection.
+func (Pair[A, B]) IsPair() bool { return true }
+
 // NewPair creates a new Pair with the given first and second values.
 func NewPair[A, B any](first A, second B) Pair[A, B] {
 	return Pair[A, B]{first: first, second: second}

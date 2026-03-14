@@ -41,9 +41,7 @@ func CurryVariadic(fn func(...any) any, arity int) func(...any) any {
 	var accumulate func(collected []any) func(...any) any
 	accumulate = func(collected []any) func(...any) any {
 		return func(args ...any) any {
-			newCollected := make([]any, len(collected)+len(args))
-			copy(newCollected, collected)
-			copy(newCollected[len(collected):], args)
+			newCollected := append(collected[:len(collected):len(collected)], args...)
 
 			if len(newCollected) >= arity {
 				return fn(newCollected[:arity]...)

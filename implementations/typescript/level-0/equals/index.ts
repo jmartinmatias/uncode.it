@@ -82,14 +82,14 @@ export function deepEquals(a: any, b: any, seenA: WeakMap<object, object[]> = ne
     return false;
   }
   
-  // Object comparison
+  // Object comparison — cache keys to avoid duplicate Object.keys() calls
   const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  
-  if (keysA.length !== keysB.length) {
+  const keyCountB = Object.keys(b).length;
+
+  if (keysA.length !== keyCountB) {
     return false;
   }
-  
+
   for (const key of keysA) {
     if (!Object.prototype.hasOwnProperty.call(b, key)) {
       return false;

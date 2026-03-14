@@ -10,9 +10,11 @@ export type Comparator<T> = (a: T, b: T) => CompareResult;
 
 /**
  * Compare two values using natural ordering.
- * Works with numbers (numeric) and strings (lexicographic).
+ * Works with comparable types that support the `<` and `>` operators,
+ * primarily `string` (lexicographic) and `number` (numeric).
+ * For other types, behavior depends on JavaScript's coercion rules.
  */
-export function compare<T>(a: T, b: T): CompareResult {
+export function compare<T extends string | number>(a: T, b: T): CompareResult {
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
@@ -22,7 +24,7 @@ export function compare<T>(a: T, b: T): CompareResult {
  * Create a comparator that compares by a derived value.
  * compareBy(fn)(a, b) ≡ compare(fn(a), fn(b))
  */
-export function compareBy<T, U>(fn: (x: T) => U): Comparator<T> {
+export function compareBy<T, U extends string | number>(fn: (x: T) => U): Comparator<T> {
   return (a: T, b: T): CompareResult => compare(fn(a), fn(b));
 }
 

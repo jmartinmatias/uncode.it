@@ -22,7 +22,15 @@ _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)  # type: ignore[union-attr]
 
 partial = _mod.partial
-curry = _mod.curry
+
+# Import curry from the curry module (canonical definition)
+_curry_spec = importlib.util.spec_from_file_location(
+    "curry_module",
+    os.path.join(os.path.dirname(__file__), "..", "curry", "__init__.py"),
+)
+_curry_mod = importlib.util.module_from_spec(_curry_spec)
+_curry_spec.loader.exec_module(_curry_mod)  # type: ignore[union-attr]
+curry = _curry_mod.curry
 
 
 # ===========================================================================

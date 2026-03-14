@@ -63,8 +63,8 @@ test('S10: pair(1, nothing) — second is nothing', () => {
 
 // S11: Nothing is idempotent via withDefault nesting
 test('S11: withDefault(withDefault(nothing, nothing), 42) → 42', () => {
-  const inner = withDefault(nothing, nothing)   // still nothing
-  const outer = withDefault(inner, 42)           // → 42
+  const inner = withDefault<typeof nothing | number>(nothing, nothing)   // still nothing
+  const outer = withDefault<typeof nothing | number>(inner, 42)           // → 42
   return outer === 42
 })
 

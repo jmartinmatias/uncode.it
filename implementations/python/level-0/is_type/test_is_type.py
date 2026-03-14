@@ -15,7 +15,15 @@ _spec = importlib.util.spec_from_file_location(
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)  # type: ignore[union-attr]
 
-Pair = _mod.Pair
+# Import Pair from the pair module (canonical definition)
+_pair_spec = importlib.util.spec_from_file_location(
+    "pair_module",
+    os.path.join(os.path.dirname(__file__), "..", "pair", "__init__.py"),
+)
+_pair_mod = importlib.util.module_from_spec(_pair_spec)
+_pair_spec.loader.exec_module(_pair_mod)  # type: ignore[union-attr]
+Pair = _pair_mod.Pair
+
 is_type = _mod.is_type
 is_number = _mod.is_number
 is_string = _mod.is_string

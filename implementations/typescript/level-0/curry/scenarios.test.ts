@@ -53,7 +53,7 @@ const double = curry((x: number) => x * 2);
 assert('S5: double(5) → 10', double(5) === 10);
 
 // S6: Nullary — executes immediately
-const fortyTwo = curry(() => 42);
+const fortyTwo = curry(() => 42) as unknown as number;
 assert('S6: curry(() => 42) → 42', fortyTwo === 42);
 
 // S7: Intermediate steps are reusable

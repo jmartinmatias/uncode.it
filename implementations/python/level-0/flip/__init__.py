@@ -42,7 +42,7 @@ def flip(fn: Callable[..., Any]) -> Callable[..., Any]:
             # Curried usage: flip(fn)(b) returns a function waiting for a.
             def curried(a_val: Any) -> Any:
                 return fn(a_val, b)
-            return curried
+            return wraps(fn)(curried)
         return fn(a, b, *args, **kwargs)
 
     return flipped
