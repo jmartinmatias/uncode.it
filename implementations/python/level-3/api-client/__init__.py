@@ -388,9 +388,9 @@ class ApiClient:
 
         for attempt in range(1, self._opts.max_attempts + 1):
             try:
-                # Use asyncio.to_thread to avoid blocking the event loop
-                status, resp_headers, resp_body = await asyncio.to_thread(
-                    _sync_http,
+                # NOTE: _sync_http is a blocking call. In production, users should
+                # provide an async http_fn. The sync fallback is for simplicity.
+                status, resp_headers, resp_body = _sync_http(
                     req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s,
                 )
 
