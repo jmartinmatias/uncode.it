@@ -13,18 +13,19 @@ Composes from L4: event-bus (cross-factory events),
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import os
 import sys
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set
 
 
 # -- Module loader -----------------------------------------------------------
 
-def _load_module(name: str, path: str):
+def _load_module(name: str, path: str) -> Any:
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, path)
@@ -44,13 +45,6 @@ _l4 = os.path.normpath(os.path.join(_here, '..', '..', 'level-4'))
 _factory_mod = _load_module('l7_fed_factory', os.path.join(_l6, 'factory', '__init__.py'))
 L6Factory = _factory_mod.Factory
 FactoryConfig = _factory_mod.FactoryConfig
-
-# -- L4 imports --------------------------------------------------------------
-
-_eb_mod = _load_module('l7_fed_eb', os.path.join(_l4, 'event-bus', '__init__.py'))
-EventBus = _eb_mod.EventBus
-EventBusOptions = _eb_mod.EventBusOptions
-event_bus = _eb_mod.event_bus
 
 
 # -- Types -------------------------------------------------------------------
@@ -142,7 +136,6 @@ class Federation:
     def __init__(self, config: Optional[FederationConfig] = None):
         self._config = config or FederationConfig()
         self._pool: Dict[str, FactoryEntry] = {}
-        self._event_bus = event_bus(EventBusOptions(persistent=True))
         self._handlers: Dict[str, List[Callable]] = {}
 
     # -- Async context manager -----------------------------------------------
@@ -151,12 +144,11 @@ class Federation:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        pass
+        self._pool.clear()
 
     # -- Event emission ------------------------------------------------------
 
     def _emit(self, event: str, data: Dict[str, Any]) -> None:
-        self._event_bus.publish(f'federation.{event}', data)
         for fn in self._handlers.get(event, []):
             fn(data)
 
@@ -166,6 +158,13 @@ class Federation:
         self, name: str, factory_instance: Any,
         capabilities: FactoryCapabilities,
     ) -> None:
+        if not name or not name.strip():
+            raise ValueError('Factory name must not be empty')
+        if not hasattr(factory_instance, 'build_one'):
+            raise TypeError('Factory must have a build_one method')
+        if not hasattr(factory_instance, 'status'):
+            raise TypeError('Factory must have a status method')
+
         self._pool[name] = FactoryEntry(
             name=name,
             factory=factory_instance,
@@ -191,11 +190,11 @@ class Federation:
             return -1.0
 
         # Language match is required
-        if request.lang not in entry.capabilities.languages:
+        if request.lang not in set(entry.capabilities.languages):
             return -1.0
 
         score = 10.0  # base score for language match
-        if request.level in entry.capabilities.levels:
+        if request.level in set(entry.capabilities.levels):
             score += 10
         if request.domain and entry.capabilities.domain == request.domain:
             score += 20
@@ -260,22 +259,23 @@ class Federation:
     # -- Broadcast -----------------------------------------------------------
 
     async def broadcast(self, update: BroadcastUpdate) -> List[BroadcastResult]:
-        targets = list(self._pool.keys())
-        self._emit('broadcast:sent', {'type': update.type, 'targets': len(targets)})
+        self._emit('broadcast:sent', {'type': update.type, 'targets': len(self._pool)})
 
-        results = []
-        for name, entry in self._pool.items():
+        async def _apply(name: str, entry: FactoryEntry) -> BroadcastResult:
             try:
                 if update.type == 'health-check':
                     entry.factory.status()
                     entry.health = FactoryHealth.HEALTHY
-                results.append(BroadcastResult(factory=name, applied=True))
                 self._emit('broadcast:applied', {'factory': name, 'type': update.type})
+                return BroadcastResult(factory=name, applied=True)
             except Exception as e:
                 entry.health = FactoryHealth.DEGRADED
-                results.append(BroadcastResult(factory=name, applied=False, error=str(e)))
+                return BroadcastResult(factory=name, applied=False, error=str(e))
 
-        return results
+        results = await asyncio.gather(
+            *(_apply(name, entry) for name, entry in self._pool.items())
+        )
+        return list(results)
 
     # -- Status --------------------------------------------------------------
 
@@ -295,13 +295,16 @@ class Federation:
 
     # -- Events --------------------------------------------------------------
 
-    def on(self, event: str, fn: Callable) -> Callable:
+    def on(self, event: str, fn: Callable) -> Callable[[], None]:
         if event not in self._handlers:
             self._handlers[event] = []
         self._handlers[event].append(fn)
 
         def unsubscribe():
-            self._handlers[event].remove(fn)
+            try:
+                self._handlers[event].remove(fn)
+            except (ValueError, KeyError):
+                pass
         return unsubscribe
 
 

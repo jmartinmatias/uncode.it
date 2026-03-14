@@ -36,6 +36,15 @@ const (
 	Offline  Health = "offline"
 )
 
+// RoutingStrategy is a typed constant for routing strategies.
+type RoutingStrategy string
+
+const (
+	StrategyCapability RoutingStrategy = "capability"
+	StrategyLoad       RoutingStrategy = "load"
+	StrategyDomain     RoutingStrategy = "domain"
+)
+
 // FactoryEntry tracks a registered factory.
 type FactoryEntry struct {
 	Name         string
@@ -113,15 +122,22 @@ type Config struct {
 // --- Event Bus (inline L4 pattern) ---
 
 type eventBus struct {
-	mu   sync.RWMutex
-	subs []func(Event)
+	mu     sync.RWMutex
+	subs   map[uint64]func(Event)
+	nextID uint64
+}
+
+func newEventBus() *eventBus {
+	return &eventBus{subs: make(map[uint64]func(Event))}
 }
 
 func (b *eventBus) emit(e Event) {
 	e.Time = time.Now()
 	b.mu.RLock()
-	fns := make([]func(Event), len(b.subs))
-	copy(fns, b.subs)
+	fns := make([]func(Event), 0, len(b.subs))
+	for _, fn := range b.subs {
+		fns = append(fns, fn)
+	}
 	b.mu.RUnlock()
 	for _, fn := range fns {
 		func() {
@@ -133,15 +149,14 @@ func (b *eventBus) emit(e Event) {
 
 func (b *eventBus) subscribe(fn func(Event)) func() {
 	b.mu.Lock()
-	b.subs = append(b.subs, fn)
-	idx := len(b.subs) - 1
+	id := b.nextID
+	b.nextID++
+	b.subs[id] = fn
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		if idx < len(b.subs) {
-			b.subs = append(b.subs[:idx], b.subs[idx+1:]...)
-		}
+		delete(b.subs, id)
+		b.mu.Unlock()
 	}
 }
 
@@ -163,12 +178,19 @@ func New(cfg Config) *Federation {
 	return &Federation{
 		config: cfg,
 		pool:   make(map[string]*FactoryEntry),
-		events: &eventBus{},
+		events: newEventBus(),
 	}
 }
 
 // AddFactory registers a factory in the pool.
-func (f *Federation) AddFactory(name string, factory Factory, caps Capabilities) {
+func (f *Federation) AddFactory(name string, factory Factory, caps Capabilities) error {
+	if name == "" {
+		return fmt.Errorf("factory name must not be empty")
+	}
+	if factory == nil {
+		return fmt.Errorf("factory must not be nil")
+	}
+
 	f.mu.Lock()
 	f.pool[name] = &FactoryEntry{
 		Name:         name,
@@ -180,6 +202,7 @@ func (f *Federation) AddFactory(name string, factory Factory, caps Capabilities)
 	f.mu.Unlock()
 
 	f.events.emit(Event{Type: "factory:added", Message: name})
+	return nil
 }
 
 // RemoveFactory removes a factory from the pool.
@@ -267,6 +290,17 @@ func (f *Federation) selectFactory(req RouteRequest) *FactoryEntry {
 
 // Route sends a build request to the best-fit factory.
 func (f *Federation) Route(ctx context.Context, req RouteRequest) (BuildResult, error) {
+	// Check context before proceeding
+	select {
+	case <-ctx.Done():
+		return BuildResult{
+			OK: false, FactoryName: "none",
+			Lang: req.Lang, Level: req.Level, Primitive: req.Primitive,
+			Error: ctx.Err().Error(),
+		}, ctx.Err()
+	default:
+	}
+
 	entry := f.selectFactory(req)
 	if entry == nil {
 		err := fmt.Errorf("no factory for %s/L%d/%s", req.Lang, req.Level, req.Primitive)
@@ -303,7 +337,7 @@ func (f *Federation) Route(ctx context.Context, req RouteRequest) (BuildResult, 
 	}, nil
 }
 
-// Broadcast sends an update to all factories.
+// Broadcast sends an update to all factories concurrently.
 func (f *Federation) Broadcast(ctx context.Context, update BroadcastUpdate) []BroadcastResult {
 	f.mu.RLock()
 	entries := make([]*FactoryEntry, 0, len(f.pool))
@@ -317,31 +351,46 @@ func (f *Federation) Broadcast(ctx context.Context, update BroadcastUpdate) []Br
 		Message: fmt.Sprintf("%s to %d factories", update.Type, len(entries)),
 	})
 
+	var mu sync.Mutex
 	results := make([]BroadcastResult, 0, len(entries))
-	for _, entry := range entries {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					f.mu.Lock()
-					entry.Health = Degraded
-					f.mu.Unlock()
-					results = append(results, BroadcastResult{
-						Factory: entry.Name, Applied: false,
-						Error: fmt.Sprintf("%v", r),
-					})
-				}
-			}()
+	var wg sync.WaitGroup
 
-			if update.Type == "health-check" {
-				entry.Factory.Status()
-				f.mu.Lock()
-				entry.Health = Healthy
-				f.mu.Unlock()
-			}
-			results = append(results, BroadcastResult{Factory: entry.Name, Applied: true})
-			f.events.emit(Event{Type: "broadcast:applied", Message: entry.Name})
-		}()
+	for _, entry := range entries {
+		wg.Add(1)
+		go func(entry *FactoryEntry) {
+			defer wg.Done()
+			func() {
+				panicked := true
+				defer func() {
+					if panicked {
+						r := recover()
+						f.mu.Lock()
+						entry.Health = Degraded
+						f.mu.Unlock()
+						mu.Lock()
+						results = append(results, BroadcastResult{
+							Factory: entry.Name, Applied: false,
+							Error: fmt.Sprintf("%v", r),
+						})
+						mu.Unlock()
+					}
+				}()
+
+				if update.Type == "health-check" {
+					entry.Factory.Status()
+					f.mu.Lock()
+					entry.Health = Healthy
+					f.mu.Unlock()
+				}
+				panicked = false
+				mu.Lock()
+				results = append(results, BroadcastResult{Factory: entry.Name, Applied: true})
+				mu.Unlock()
+				f.events.emit(Event{Type: "broadcast:applied", Message: entry.Name})
+			}()
+		}(entry)
 	}
+	wg.Wait()
 
 	return results
 }

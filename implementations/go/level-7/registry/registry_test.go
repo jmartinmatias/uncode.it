@@ -16,6 +16,15 @@ func prim(name string) PrimitiveMetadata {
 	}
 }
 
+func mustPublish(t *testing.T, r *Registry, meta PrimitiveMetadata) *Entry {
+	t.Helper()
+	entry, err := r.Publish(meta)
+	if err != nil {
+		t.Fatalf("Publish(%q) unexpected error: %v", meta.Name, err)
+	}
+	return entry
+}
+
 func TestNew(t *testing.T) {
 	r := New(Config{})
 	if r.config.MaxResults != 10 {
@@ -29,7 +38,7 @@ func TestNew(t *testing.T) {
 
 func TestPublish(t *testing.T) {
 	r := New(Config{})
-	entry := r.Publish(prim("identity"))
+	entry := mustPublish(t, r, prim("identity"))
 
 	if entry.Primitive.Name != "identity" {
 		t.Errorf("name = %q, want identity", entry.Primitive.Name)
@@ -44,8 +53,8 @@ func TestPublish(t *testing.T) {
 
 func TestPublish_TracksDependents(t *testing.T) {
 	r := New(Config{})
-	r.Publish(prim("identity"))
-	r.Publish(PrimitiveMetadata{
+	mustPublish(t, r, prim("identity"))
+	mustPublish(t, r, PrimitiveMetadata{
 		Name: "pipe", Level: 1, Lang: "typescript", Version: 1,
 		ComposesFrom: []string{"identity"}, Description: "pipe",
 	})
@@ -58,11 +67,11 @@ func TestPublish_TracksDependents(t *testing.T) {
 
 func TestFind_Match(t *testing.T) {
 	r := New(Config{})
-	r.Publish(PrimitiveMetadata{
+	mustPublish(t, r, PrimitiveMetadata{
 		Name: "validator", Level: 2, Lang: "typescript", Version: 1,
 		Tags: []string{"validation", "financial"}, Description: "Validates financial data",
 	})
-	r.Publish(prim("identity"))
+	mustPublish(t, r, prim("identity"))
 
 	results := r.Find("financial validation")
 	if len(results) == 0 {
@@ -75,7 +84,7 @@ func TestFind_Match(t *testing.T) {
 
 func TestFind_NoMatch(t *testing.T) {
 	r := New(Config{})
-	r.Publish(prim("identity"))
+	mustPublish(t, r, prim("identity"))
 
 	results := r.Find("quantum entanglement")
 	if len(results) != 0 {
@@ -85,7 +94,7 @@ func TestFind_NoMatch(t *testing.T) {
 
 func TestFind_Cache(t *testing.T) {
 	r := New(Config{})
-	r.Publish(prim("identity"))
+	mustPublish(t, r, prim("identity"))
 
 	r.Find("identity")
 	results := r.Find("identity")
@@ -96,7 +105,7 @@ func TestFind_Cache(t *testing.T) {
 
 func TestFind_ExcludesDeprecated(t *testing.T) {
 	r := New(Config{})
-	r.Publish(PrimitiveMetadata{
+	mustPublish(t, r, PrimitiveMetadata{
 		Name: "old", Level: 0, Lang: "typescript", Version: 1,
 		Tags: []string{"validation"}, Description: "old validator",
 	})
@@ -110,7 +119,7 @@ func TestFind_ExcludesDeprecated(t *testing.T) {
 
 func TestResolve(t *testing.T) {
 	r := New(Config{})
-	r.Publish(prim("identity"))
+	mustPublish(t, r, prim("identity"))
 
 	entry := r.Resolve("identity", "")
 	if entry == nil {
@@ -123,8 +132,8 @@ func TestResolve(t *testing.T) {
 
 func TestResolve_ByLang(t *testing.T) {
 	r := New(Config{})
-	r.Publish(PrimitiveMetadata{Name: "identity", Level: 0, Lang: "typescript", Version: 1, Description: "ts"})
-	r.Publish(PrimitiveMetadata{Name: "identity", Level: 0, Lang: "python", Version: 1, Description: "py"})
+	mustPublish(t, r, PrimitiveMetadata{Name: "identity", Level: 0, Lang: "typescript", Version: 1, Description: "ts"})
+	mustPublish(t, r, PrimitiveMetadata{Name: "identity", Level: 0, Lang: "python", Version: 1, Description: "py"})
 
 	entry := r.Resolve("identity", "python")
 	if entry == nil {
@@ -144,11 +153,11 @@ func TestResolve_NotFound(t *testing.T) {
 
 func TestCheckBreaking(t *testing.T) {
 	r := New(Config{})
-	r.Publish(PrimitiveMetadata{
+	mustPublish(t, r, PrimitiveMetadata{
 		Name: "identity", Level: 0, Lang: "typescript", Version: 1,
 		ComposesFrom: []string{"core"}, Description: "identity",
 	})
-	r.Publish(PrimitiveMetadata{
+	mustPublish(t, r, PrimitiveMetadata{
 		Name: "pipe", Level: 1, Lang: "typescript", Version: 1,
 		ComposesFrom: []string{"identity"}, Description: "pipe",
 	})
@@ -164,7 +173,7 @@ func TestCheckBreaking(t *testing.T) {
 
 func TestCheckBreaking_NoDependents(t *testing.T) {
 	r := New(Config{})
-	r.Publish(prim("identity"))
+	mustPublish(t, r, prim("identity"))
 
 	changes := r.CheckBreaking("identity", []string{})
 	if len(changes) != 0 {
@@ -174,7 +183,7 @@ func TestCheckBreaking_NoDependents(t *testing.T) {
 
 func TestDeprecate(t *testing.T) {
 	r := New(Config{})
-	r.Publish(prim("old"))
+	mustPublish(t, r, prim("old"))
 
 	if !r.Deprecate("old") {
 		t.Error("expected true")
@@ -195,7 +204,7 @@ func TestEvents(t *testing.T) {
 		mu.Unlock()
 	})
 
-	r.Publish(prim("identity"))
+	mustPublish(t, r, prim("identity"))
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -225,9 +234,9 @@ func TestOn_Unsubscribe(t *testing.T) {
 		mu.Unlock()
 	})
 
-	r.Publish(prim("a"))
+	mustPublish(t, r, prim("a"))
 	unsub()
-	r.Publish(prim("b"))
+	mustPublish(t, r, prim("b"))
 
 	mu.Lock()
 	defer mu.Unlock()

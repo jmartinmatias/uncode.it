@@ -13,8 +13,10 @@ Composes from L2: matcher (semantic matching)
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -23,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 # -- Module loader -----------------------------------------------------------
 
-def _load_module(name: str, path: str):
+def _load_module(name: str, path: str) -> Any:
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, path)
@@ -35,12 +37,6 @@ def _load_module(name: str, path: str):
 
 _here = os.path.dirname(os.path.abspath(__file__))
 _l4 = os.path.normpath(os.path.join(_here, '..', '..', 'level-4'))
-
-# -- L4 imports --------------------------------------------------------------
-
-_eb_mod = _load_module('l7_reg_eb', os.path.join(_l4, 'event-bus', '__init__.py'))
-event_bus = _eb_mod.event_bus
-EventBusOptions = _eb_mod.EventBusOptions
 
 
 # -- Types -------------------------------------------------------------------
@@ -92,7 +88,6 @@ def _entry_key(name: str, lang: str) -> str:
 
 
 def _tokenize(text: str) -> List[str]:
-    import re
     return [t for t in re.split(r'[\s\-_,.:;]+', text.lower()) if len(t) > 0]
 
 
@@ -122,11 +117,9 @@ class Registry:
         self._config = config or RegistryConfig()
         self._catalog: Dict[str, RegistryEntry] = {}
         self._search_cache: Dict[str, List[RegistryEntry]] = {}
-        self._event_bus = event_bus(EventBusOptions(persistent=True))
         self._handlers: Dict[str, List[Callable]] = {}
 
     def _emit(self, event: str, data: Dict[str, Any]) -> None:
-        self._event_bus.publish(f'registry.{event}', data)
         for fn in self._handlers.get(event, []):
             fn(data)
 
@@ -136,6 +129,11 @@ class Registry:
     # -- Core API ------------------------------------------------------------
 
     def publish(self, primitive: PrimitiveMetadata) -> RegistryEntry:
+        if not primitive.name or not primitive.name.strip():
+            raise ValueError('Primitive name must not be empty')
+        if not (0 <= primitive.level <= 7):
+            raise ValueError(f'Level must be 0-7, got {primitive.level}')
+
         key = _entry_key(primitive.name, primitive.lang)
         if primitive.locked_at is None:
             primitive.locked_at = time.monotonic()
@@ -159,10 +157,13 @@ class Registry:
         return entry
 
     def find(self, query: str) -> List[RegistryEntry]:
+        if len(query) > 1000:
+            query = query[:1000]
+
         cached = self._search_cache.get(query)
         if cached is not None:
             self._emit('search:hit', {'query': query, 'results': len(cached)})
-            return cached
+            return [copy.deepcopy(e) for e in cached]
 
         tokens = _tokenize(query)
         scored = []
@@ -183,15 +184,16 @@ class Registry:
         else:
             self._emit('search:miss', {'query': query})
 
-        return results
+        return [copy.deepcopy(e) for e in results]
 
     def resolve(self, name: str, lang: Optional[str] = None) -> Optional[RegistryEntry]:
-        if lang:
-            return self._catalog.get(_entry_key(name, lang))
+        if lang is not None:
+            entry = self._catalog.get(_entry_key(name, lang))
+            return copy.deepcopy(entry) if entry is not None else None
 
         for entry in self._catalog.values():
             if entry.primitive.name == name and not entry.deprecated:
-                return entry
+                return copy.deepcopy(entry)
         return None
 
     def dependents(self, name: str) -> List[str]:
@@ -246,13 +248,16 @@ class Registry:
             deprecated=deprecated,
         )
 
-    def on(self, event: str, fn: Callable) -> Callable:
+    def on(self, event: str, fn: Callable) -> Callable[[], None]:
         if event not in self._handlers:
             self._handlers[event] = []
         self._handlers[event].append(fn)
 
         def unsubscribe():
-            self._handlers[event].remove(fn)
+            try:
+                self._handlers[event].remove(fn)
+            except (ValueError, KeyError):
+                pass
         return unsubscribe
 
 

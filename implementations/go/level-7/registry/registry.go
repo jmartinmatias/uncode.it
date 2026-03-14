@@ -12,6 +12,8 @@
 package registry
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -69,15 +71,22 @@ type Config struct {
 // --- Event Bus (inline L4 pattern) ---
 
 type eventBus struct {
-	mu   sync.RWMutex
-	subs []func(Event)
+	mu     sync.RWMutex
+	subs   map[uint64]func(Event)
+	nextID uint64
+}
+
+func newEventBus() *eventBus {
+	return &eventBus{subs: make(map[uint64]func(Event))}
 }
 
 func (b *eventBus) emit(e Event) {
 	e.Time = time.Now()
 	b.mu.RLock()
-	fns := make([]func(Event), len(b.subs))
-	copy(fns, b.subs)
+	fns := make([]func(Event), 0, len(b.subs))
+	for _, fn := range b.subs {
+		fns = append(fns, fn)
+	}
 	b.mu.RUnlock()
 	for _, fn := range fns {
 		func() {
@@ -89,15 +98,14 @@ func (b *eventBus) emit(e Event) {
 
 func (b *eventBus) subscribe(fn func(Event)) func() {
 	b.mu.Lock()
-	b.subs = append(b.subs, fn)
-	idx := len(b.subs) - 1
+	id := b.nextID
+	b.nextID++
+	b.subs[id] = fn
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		if idx < len(b.subs) {
-			b.subs = append(b.subs[:idx], b.subs[idx+1:]...)
-		}
+		delete(b.subs, id)
+		b.mu.Unlock()
 	}
 }
 
@@ -160,12 +168,19 @@ func New(cfg Config) *Registry {
 		config:      cfg,
 		catalog:     make(map[string]*Entry),
 		searchCache: make(map[string][]*Entry),
-		events:      &eventBus{},
+		events:      newEventBus(),
 	}
 }
 
 // Publish registers a primitive in the catalog.
-func (r *Registry) Publish(meta PrimitiveMetadata) *Entry {
+func (r *Registry) Publish(meta PrimitiveMetadata) (*Entry, error) {
+	if meta.Name == "" {
+		return nil, fmt.Errorf("primitive name must not be empty")
+	}
+	if meta.Lang == "" {
+		return nil, fmt.Errorf("primitive lang must not be empty")
+	}
+
 	if meta.LockedAt == 0 {
 		meta.LockedAt = time.Now().UnixMilli()
 	}
@@ -201,7 +216,7 @@ func (r *Registry) Publish(meta PrimitiveMetadata) *Entry {
 	r.mu.Unlock()
 
 	r.events.emit(Event{Type: "primitive:published", Message: meta.Name})
-	return entry
+	return entry, nil
 }
 
 // Find performs semantic search across the catalog.
@@ -235,12 +250,10 @@ func (r *Registry) Find(query string) []*Entry {
 	}
 	r.mu.RUnlock()
 
-	// Sort by score descending (simple insertion sort for small sets)
-	for i := 1; i < len(results); i++ {
-		for j := i; j > 0 && results[j].score > results[j-1].score; j-- {
-			results[j], results[j-1] = results[j-1], results[j]
-		}
-	}
+	// Sort by score descending
+	sort.Slice(results, func(i, j int) bool {
+		return results[i].score > results[j].score
+	})
 
 	limit := r.config.MaxResults
 	if limit > len(results) {
@@ -253,6 +266,9 @@ func (r *Registry) Find(query string) []*Entry {
 	}
 
 	r.mu.Lock()
+	if len(r.searchCache) > 1000 {
+		r.searchCache = make(map[string][]*Entry)
+	}
 	r.searchCache[query] = entries
 	r.mu.Unlock()
 
@@ -349,8 +365,6 @@ func (r *Registry) CheckBreaking(name string, newComposesFrom []string) []Breaki
 // Deprecate marks a primitive as deprecated.
 func (r *Registry) Deprecate(name string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	found := false
 	for _, entry := range r.catalog {
 		if entry.Primitive.Name == name {
@@ -361,6 +375,10 @@ func (r *Registry) Deprecate(name string) bool {
 
 	if found {
 		r.searchCache = make(map[string][]*Entry)
+	}
+	r.mu.Unlock()
+
+	if found {
 		r.events.emit(Event{Type: "primitive:deprecated", Message: name})
 	}
 	return found

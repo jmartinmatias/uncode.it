@@ -7,15 +7,9 @@
  *
  * Composes from:
  *   - Level-6 factory           (multiple instances — the pool)
- *   - Level-5 agent             (routing intelligence)
- *   - Level-4 event-bus         (cross-factory events)
- *   - Level-4 task-engine       (coordinated build DAGs)
  */
 
-import { factory as createFactory, type Factory, type FactoryConfig, type BuildResult } from '../../level-6/factory/factory'
-import { agent, type Agent } from '../../level-5/agent/agent'
-import { eventBus, type EventBus } from '../../level-4/event-bus/event-bus'
-import { taskEngine, type TaskEngine, type StepDefinition } from '../../level-4/task-engine/task-engine'
+import { type Factory, type BuildResult } from '../../level-6/factory/factory'
 
 // ---- Types ----------------------------------------------------------------
 
@@ -82,27 +76,25 @@ export interface Federation {
   status(): FederationStatus
   factories(): string[]
   on<E extends FederationEventName>(event: E, fn: (data: FederationEventMap[E]) => void): Unsubscribe
+  destroy(): void
 }
 
 export interface FederationConfig {
   /** Routing strategy: 'capability' matches by language/level, 'load' picks least-busy. */
   routingStrategy?: 'capability' | 'load' | 'domain'
-  /** Optional routing agent for intelligent request dispatch. */
-  routerAgent?: Agent
+  /** Maximum number of factories allowed in the pool. */
+  maxFactories?: number
 }
 
 // ---- Implementation -------------------------------------------------------
 
 export function federation(config: FederationConfig = {}): Federation {
-  const { routingStrategy = 'capability' } = config
+  const { routingStrategy = 'capability', maxFactories = 100 } = config
 
-  const bus: EventBus = eventBus({ persistent: true })
-  const engine: TaskEngine = taskEngine({ retries: 0 })
   const pool = new Map<string, FactoryEntry>()
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
 
   function emit<E extends FederationEventName>(event: E, data: FederationEventMap[E]): void {
-    bus.publish(`federation:${event}`, data)
     const handlers = eventHandlers.get(event)
     if (handlers) {
       for (const h of handlers) h(data)
@@ -126,9 +118,10 @@ export function federation(config: FederationConfig = {}): Federation {
     // Health penalty
     if (entry.health === 'degraded') score -= 5
 
-    // Load balancing: prefer less busy factories
+    // Load balancing: prefer less busy factories (normalized)
     if (routingStrategy === 'load') {
-      score -= entry.buildCount
+      const maxBuildCount = Math.max(...Array.from(pool.values()).map(e => e.buildCount), 1)
+      score -= (entry.buildCount / maxBuildCount) * 10
     }
 
     return score
@@ -151,6 +144,19 @@ export function federation(config: FederationConfig = {}): Federation {
 
   const instance: Federation = {
     addFactory(name: string, factoryInstance: Factory, capabilities: FactoryCapabilities): void {
+      if (typeof name !== 'string' || name.length === 0) {
+        throw new Error('Factory name must be a non-empty string')
+      }
+      if (pool.has(name)) {
+        throw new Error(`Factory '${name}' already exists`)
+      }
+      if (!capabilities.languages || capabilities.languages.length === 0) {
+        throw new Error('Factory must declare at least one language')
+      }
+      if (pool.size >= maxFactories) {
+        throw new Error(`Pool is full (max ${maxFactories} factories)`)
+      }
+
       pool.set(name, {
         name,
         factory: factoryInstance,
@@ -171,6 +177,16 @@ export function federation(config: FederationConfig = {}): Federation {
     },
 
     async route(request: RouteRequest): Promise<BuildResult> {
+      if (!request || typeof request.lang !== 'string' || request.lang.length === 0) {
+        throw new Error('RouteRequest must include a non-empty lang')
+      }
+      if (typeof request.level !== 'number') {
+        throw new Error('RouteRequest must include a numeric level')
+      }
+      if (typeof request.primitive !== 'string' || request.primitive.length === 0) {
+        throw new Error('RouteRequest must include a non-empty primitive')
+      }
+
       const entry = selectFactory(request)
 
       if (!entry) {
@@ -192,7 +208,11 @@ export function federation(config: FederationConfig = {}): Federation {
 
       try {
         const result = await entry.factory.build(request.lang, request.level, request.primitive)
-        emit('request:completed', { factory: entry.name, request, ok: result.ok })
+        if (result.ok) {
+          emit('request:completed', { factory: entry.name, request, ok: true })
+        } else {
+          emit('request:failed', { factory: entry.name, request, error: result.error || 'build failed' })
+        }
         return result
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e)
@@ -212,25 +232,25 @@ export function federation(config: FederationConfig = {}): Federation {
       const targets = Array.from(pool.keys())
       emit('broadcast:sent', { type: update.type, targets: targets.length })
 
-      const results: BroadcastResult[] = []
-
-      for (const [name, entry] of pool) {
-        try {
-          // Health check: verify factory is responsive
-          if (update.type === 'health-check') {
-            entry.factory.status()
-            entry.health = 'healthy'
+      const settled = await Promise.allSettled(
+        Array.from(pool.entries()).map(async ([name, entry]) => {
+          try {
+            // Health check: verify factory is responsive
+            if (update.type === 'health-check') {
+              entry.factory.status()
+              entry.health = 'healthy'
+            }
+            emit('broadcast:applied', { factory: name, type: update.type })
+            return { factory: name, applied: true } as BroadcastResult
+          } catch (e) {
+            const error = e instanceof Error ? e.message : String(e)
+            entry.health = 'degraded'
+            return { factory: name, applied: false, error } as BroadcastResult
           }
-          results.push({ factory: name, applied: true })
-          emit('broadcast:applied', { factory: name, type: update.type })
-        } catch (e) {
-          const error = e instanceof Error ? e.message : String(e)
-          entry.health = 'degraded'
-          results.push({ factory: name, applied: false, error })
-        }
-      }
+        })
+      )
 
-      return results
+      return settled.map(s => s.status === 'fulfilled' ? s.value : { factory: 'unknown', applied: false, error: String((s as PromiseRejectedResult).reason) })
     },
 
     status(): FederationStatus {
@@ -272,9 +292,12 @@ export function federation(config: FederationConfig = {}): Federation {
         if (idx !== -1) handlers.splice(idx, 1)
       }
     },
+
+    destroy(): void {
+      pool.clear()
+      eventHandlers.clear()
+    },
   }
 
   return instance
 }
-
-export default { federation }

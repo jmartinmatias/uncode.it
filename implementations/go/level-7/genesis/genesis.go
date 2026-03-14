@@ -66,20 +66,28 @@ type Event struct {
 type Config struct {
 	KnownPrimitives []string
 	FactoryBuilder  func(name string, targets []string) FactoryInstance
+	MaxSpawned      int // default 100
 }
 
 // --- Event Bus (inline L4 pattern) ---
 
 type eventBus struct {
-	mu   sync.RWMutex
-	subs []func(Event)
+	mu     sync.RWMutex
+	subs   map[uint64]func(Event)
+	nextID uint64
+}
+
+func newEventBus() *eventBus {
+	return &eventBus{subs: make(map[uint64]func(Event))}
 }
 
 func (b *eventBus) emit(e Event) {
 	e.Time = time.Now()
 	b.mu.RLock()
-	fns := make([]func(Event), len(b.subs))
-	copy(fns, b.subs)
+	fns := make([]func(Event), 0, len(b.subs))
+	for _, fn := range b.subs {
+		fns = append(fns, fn)
+	}
 	b.mu.RUnlock()
 	for _, fn := range fns {
 		func() {
@@ -91,15 +99,14 @@ func (b *eventBus) emit(e Event) {
 
 func (b *eventBus) subscribe(fn func(Event)) func() {
 	b.mu.Lock()
-	b.subs = append(b.subs, fn)
-	idx := len(b.subs) - 1
+	id := b.nextID
+	b.nextID++
+	b.subs[id] = fn
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
-		defer b.mu.Unlock()
-		if idx < len(b.subs) {
-			b.subs = append(b.subs[:idx], b.subs[idx+1:]...)
-		}
+		delete(b.subs, id)
+		b.mu.Unlock()
 	}
 }
 
@@ -107,9 +114,6 @@ func (b *eventBus) subscribe(fn func(Event)) func() {
 
 func extractDomain(spec string) string {
 	parts := strings.SplitN(spec, ".", 2)
-	if len(parts) == 0 {
-		return spec
-	}
 	first := strings.SplitN(parts[0], "\n", 2)[0]
 	first = strings.TrimSpace(first)
 	if len(first) > 50 {
@@ -178,11 +182,12 @@ func (f *defaultFactory) Build(ctx context.Context, lang string, level int, prim
 
 // Genesis is the factory-of-factories.
 type Genesis struct {
-	mu      sync.RWMutex
-	config  Config
-	known   map[string]bool
-	spawned []*SpawnedFactory
-	events  *eventBus
+	mu         sync.RWMutex
+	config     Config
+	known      map[string]bool
+	spawned    []*SpawnedFactory
+	maxSpawned int
+	events     *eventBus
 }
 
 // New creates a Genesis with the given configuration.
@@ -191,11 +196,16 @@ func New(cfg Config) *Genesis {
 	for _, p := range cfg.KnownPrimitives {
 		known[strings.ToLower(p)] = true
 	}
+	maxSpawned := cfg.MaxSpawned
+	if maxSpawned <= 0 {
+		maxSpawned = 100
+	}
 	return &Genesis{
-		config:  cfg,
-		known:   known,
-		spawned: nil,
-		events:  &eventBus{},
+		config:     cfg,
+		known:      known,
+		spawned:    nil,
+		maxSpawned: maxSpawned,
+		events:     newEventBus(),
 	}
 }
 
@@ -245,6 +255,18 @@ func (g *Genesis) Analyze(domainSpec string) DomainAnalysis {
 
 // Spawn creates a new specialized factory for the given domain.
 func (g *Genesis) Spawn(ctx context.Context, domainSpec string) (*SpawnedFactory, error) {
+	if strings.TrimSpace(domainSpec) == "" {
+		return nil, fmt.Errorf("domainSpec must not be empty")
+	}
+
+	// Check spawned limit
+	g.mu.RLock()
+	count := len(g.spawned)
+	g.mu.RUnlock()
+	if count >= g.maxSpawned {
+		return nil, fmt.Errorf("max spawned factory limit (%d) reached", g.maxSpawned)
+	}
+
 	analysis := g.Analyze(domainSpec)
 
 	safeDomain := strings.ToLower(strings.ReplaceAll(analysis.Domain, " ", "-"))
@@ -269,7 +291,17 @@ func (g *Genesis) Spawn(ctx context.Context, domainSpec string) (*SpawnedFactory
 
 	var factory FactoryInstance
 	if g.config.FactoryBuilder != nil {
-		factory = g.config.FactoryBuilder(name, targets)
+		// Recover from FactoryBuilder panic
+		var builderPanic interface{}
+		func() {
+			defer func() {
+				builderPanic = recover()
+			}()
+			factory = g.config.FactoryBuilder(name, targets)
+		}()
+		if builderPanic != nil {
+			return nil, fmt.Errorf("FactoryBuilder panicked: %v", builderPanic)
+		}
 	} else {
 		factory = &defaultFactory{name: name, targets: targets}
 	}

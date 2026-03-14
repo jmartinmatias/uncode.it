@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 # -- Module loader -----------------------------------------------------------
 
-def _load_module(name: str, path: str):
+def _load_module(name: str, path: str) -> Any:
     if name in sys.modules:
         return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, path)
@@ -44,12 +44,6 @@ _factory_mod = _load_module('l7_gen_factory', os.path.join(_l6, 'factory', '__in
 L6Factory = _factory_mod.Factory
 L6FactoryConfig = _factory_mod.FactoryConfig
 L6BuildTarget = _factory_mod.BuildTarget
-
-# -- L4 imports --------------------------------------------------------------
-
-_eb_mod = _load_module('l7_gen_eb', os.path.join(_l4, 'event-bus', '__init__.py'))
-event_bus = _eb_mod.event_bus
-EventBusOptions = _eb_mod.EventBusOptions
 
 
 # -- Types -------------------------------------------------------------------
@@ -96,7 +90,7 @@ class GenesisConfig:
 
 def _extract_domain_name(spec: str) -> str:
     first = re.split(r'[.\n]', spec)[0].strip()
-    return first[:50] if len(first) > 50 else first
+    return first[:50]
 
 
 def _decompose_spec(spec: str, known: Set[str]) -> List[Subsystem]:
@@ -136,17 +130,18 @@ class Genesis:
         self._config = config or GenesisConfig()
         self._known = set(p.lower() for p in self._config.known_primitives)
         self._spawned: List[SpawnedFactory] = []
-        self._event_bus = event_bus(EventBusOptions(persistent=True))
         self._handlers: Dict[str, List[Callable]] = {}
 
     def _emit(self, event: str, data: Dict[str, Any]) -> None:
-        self._event_bus.publish(f'genesis.{event}', data)
         for fn in self._handlers.get(event, []):
             fn(data)
 
     # -- Core API ------------------------------------------------------------
 
     def analyze(self, domain_spec: str) -> DomainAnalysis:
+        if not domain_spec or not domain_spec.strip():
+            raise ValueError('Domain spec must not be empty')
+
         domain = _extract_domain_name(domain_spec)
         subsystems = _decompose_spec(domain_spec, self._known)
 
@@ -181,12 +176,13 @@ class Genesis:
 
         return analysis
 
-    async def spawn(
-        self, domain_spec: str,
-        extra_config: Optional[Dict[str, Any]] = None,
-    ) -> SpawnedFactory:
+    async def spawn(self, domain_spec: str) -> SpawnedFactory:
+        if not domain_spec or not domain_spec.strip():
+            raise ValueError('Domain spec must not be empty')
+
         analysis = self.analyze(domain_spec)
-        name = re.sub(r'\s+', '-', analysis.domain.lower())[:30]
+        sanitized = re.sub(r'[^a-z0-9\s-]', '', analysis.domain.lower())
+        name = re.sub(r'\s+', '-', sanitized.strip())[:30]
         name = f'factory-{name}-{int(time.monotonic() * 1000)}'
 
         self._emit('factory:spawning', {
@@ -197,7 +193,8 @@ class Genesis:
             # Build targets from gaps
             gap_words = []
             for g in analysis.gaps:
-                word = g.split()[0] if g.split() else 'core'
+                parts = g.split()
+                word = parts[0] if parts else 'core'
                 gap_words.append(word)
 
             targets = [
@@ -249,13 +246,16 @@ class Genesis:
             total_gaps=total_gaps,
         )
 
-    def on(self, event: str, fn: Callable) -> Callable:
+    def on(self, event: str, fn: Callable) -> Callable[[], None]:
         if event not in self._handlers:
             self._handlers[event] = []
         self._handlers[event].append(fn)
 
         def unsubscribe():
-            self._handlers[event].remove(fn)
+            try:
+                self._handlers[event].remove(fn)
+            except (ValueError, KeyError):
+                pass
         return unsubscribe
 
 
