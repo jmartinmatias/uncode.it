@@ -38,7 +38,7 @@ async function run() {
     w.start()
     const result = await w.submit(5)
     await w.stop()
-    return result.ok === true && (result as { ok: true; value: number }).value === 10
+    return result.kind === 'ok' && (result as { kind: 'ok'; value: number }).value === 10
   })
 
   await test('submit before start queues and processes when started', async () => {
@@ -47,7 +47,7 @@ async function run() {
     w.start()
     const result = await promise
     await w.stop()
-    return result.ok === true && (result as { ok: true; value: number }).value === 11
+    return result.kind === 'ok' && (result as { kind: 'ok'; value: number }).value === 11
   })
 
   await test('multiple tasks processed in sequence (concurrency=1)', async () => {
@@ -106,7 +106,7 @@ async function run() {
     const queued = w.submit(2) // queued
     void w.stop()
     const result = await queued
-    return result.ok === false
+    return result.kind === 'err'
   })
 
   // ── kill — immediate ───────────────────────────────────────────────────────
@@ -122,7 +122,7 @@ async function run() {
     const q2 = w.submit(3)
     w.kill()
     const [r1, r2] = await Promise.all([q1, q2])
-    return r1.ok === false && r2.ok === false && w.status() === 'stopped'
+    return r1.kind === 'err' && r2.kind === 'err' && w.status() === 'stopped'
   })
 
   // ── concurrency ────────────────────────────────────────────────────────────
@@ -178,7 +178,7 @@ async function run() {
     w.start()
     const result = await w.submit(undefined)
     await w.stop()
-    return result.ok === false && attempts === 3 // 1 initial + 2 retries
+    return result.kind === 'err' && attempts === 3 // 1 initial + 2 retries
   })
 
   await test('retry: succeeds on second attempt', async () => {
@@ -194,7 +194,7 @@ async function run() {
     w.start()
     const result = await w.submit(undefined)
     await w.stop()
-    return result.ok === true && (result as { ok: true; value: string }).value === 'done'
+    return result.kind === 'ok' && (result as { kind: 'ok'; value: string }).value === 'done'
   })
 
   // ── timeout ────────────────────────────────────────────────────────────────
@@ -207,7 +207,7 @@ async function run() {
     w.start()
     const result = await w.submit(undefined)
     await w.stop()
-    return result.ok === false
+    return result.kind === 'err'
   })
 
   await test('timeout fast task completes successfully', async () => {
@@ -218,7 +218,7 @@ async function run() {
     w.start()
     const result = await w.submit(undefined)
     await w.stop()
-    return result.ok === true && (result as { ok: true; value: string }).value === 'fast'
+    return result.kind === 'ok' && (result as { kind: 'ok'; value: string }).value === 'fast'
   })
 
   // ── metrics ────────────────────────────────────────────────────────────────

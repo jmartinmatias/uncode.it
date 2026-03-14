@@ -28,7 +28,7 @@ async function run() {
       .build()
 
     const result = await p.run(5)
-    return result.ok === true && (result as any).value === 'result:20'
+    return result.kind === 'ok' && (result as any).value === 'result:20'
   })
 
   // ── Stage failure stops pipeline with PipelineError ──────────────────────
@@ -40,7 +40,7 @@ async function run() {
       .build()
 
     const result = await p.run(5)
-    if (result.ok) return false
+    if (result.kind === 'ok') return false
     const err = (result as any).error
     return err.stage === 'fail' && err.error instanceof Error && err.error.message === 'boom'
   })
@@ -64,7 +64,7 @@ async function run() {
     const result = await p.run(0)
     // s1 and s2 completed; s3 failed
     return (
-      !result.ok &&
+      result.kind === 'err' &&
       rollbackLog.length === 2 &&
       rollbackLog[0] === 'rollback:s2' &&
       rollbackLog[1] === 'rollback:s1'
@@ -83,7 +83,7 @@ async function run() {
       .build()
 
     const result = await p.run(-5)
-    if (result.ok) return false
+    if (result.kind === 'ok') return false
     const err = (result as any).error
     return err.stage === 'check-positive'
   })
@@ -101,7 +101,7 @@ async function run() {
       .build()
 
     const result = await p.run(0)
-    return result.ok === true && attempts === 3
+    return result.kind === 'ok' && attempts === 3
   })
 
   // ── runDry returns stage names ────────────────────────────────────────────

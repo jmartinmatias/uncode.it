@@ -1,6 +1,14 @@
 // Package queue implements a thread-safe in-memory message queue with FIFO ordering,
 // multiple consumers (round-robin dispatch), retry with delay, dead-letter queue,
 // pause/resume flow control, and typed event callbacks.
+//
+// NOTE: L1/retry is not used for the queue's retry mechanism. The queue uses a
+// fundamentally different retry pattern: failed messages are re-enqueued after a
+// fixed delay via a goroutine (time.Sleep + re-append to queue), preserving FIFO
+// ordering and allowing other messages to be processed in the meantime. L1 retry's
+// Retry[T] blocks the caller until all attempts complete, which would block the
+// entire processing loop. The queue's per-message async retry with re-enqueue is
+// an intentional architectural choice, not a reimplementation of L1 retry.
 package queue
 
 import (

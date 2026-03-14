@@ -73,7 +73,7 @@ async function run() {
       retryOptions: { maxAttempts: 1 },
     })
     const result = await client.get<{ id: number; name: string }>('/users/1')
-    return result.ok === true && result.ok && result.value.id === 1 && result.value.name === 'Alice'
+    return result.kind === 'ok' && result.value.id === 1 && result.value.name === 'Alice'
   })
 
   // S2: POST with body serializes to JSON
@@ -89,7 +89,7 @@ async function run() {
     const client = createApiClient({ fetch: mockFetch, retryOptions: { maxAttempts: 1 } })
     const result = await client.post<{ created: boolean }>('/users', { name: 'Bob' })
     const body = JSON.parse(capturedBody ?? '{}')
-    return result.ok === true && body.name === 'Bob' && result.ok && result.value.created === true
+    return result.kind === 'ok' && body.name === 'Bob' && result.value.created === true
   })
 
   // S3: Bearer auth adds Authorization header
@@ -199,7 +199,7 @@ async function run() {
       retryOptions: { maxAttempts: 3, delayMs: 0 },
     })
     const result = await client.get('/missing')
-    return result.ok === false && !result.ok && result.error.status === 404 && callCount === 1
+    return result.kind === 'err' && result.error.status === 404 && callCount === 1
   })
 
   // S9: 5xx triggers retries
@@ -223,7 +223,7 @@ async function run() {
       retryOptions: { maxAttempts: 3, delayMs: 0 },
     })
     const result = await client.get('/flaky')
-    return result.ok === true && callCount === 3
+    return result.kind === 'ok' && callCount === 3
   })
 
   // S10: Circuit breaker opens after failureThreshold failures
@@ -246,7 +246,7 @@ async function run() {
     await client.get('/b')
     // Third request should be rejected immediately by circuit breaker
     const result = await client.get('/c')
-    return result.ok === false && !result.ok && result.error.code === 'CIRCUIT_OPEN'
+    return result.kind === 'err' && result.error.code === 'CIRCUIT_OPEN'
   })
 
   // S11: clone() inherits options from parent

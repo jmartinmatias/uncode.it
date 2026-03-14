@@ -4,7 +4,12 @@
  *
  * Features: FIFO, retry with delay, dead-letter, multiple consumers
  * (round-robin), pause/resume, drain, maxSize.
+ *
+ * Composes from:
+ *   - Level-2 emitter (event system)
  */
+
+import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
 // ─── Event system ─────────────────────────────────────────────────────────────
 
@@ -18,29 +23,6 @@ export interface QueueEventMap<T> {
 
 type QueueEvent = keyof QueueEventMap<unknown>
 type Unsubscribe = () => void
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyHandler = (...args: any[]) => void
-
-class EventEmitter {
-  private listeners = new Map<string, Set<AnyHandler>>()
-
-  on(event: string, handler: AnyHandler): Unsubscribe {
-    if (!this.listeners.has(event)) {
-      this.listeners.set(event, new Set())
-    }
-    this.listeners.get(event)!.add(handler)
-    return () => {
-      this.listeners.get(event)?.delete(handler)
-    }
-  }
-
-  emit(event: string, data?: unknown): void {
-    this.listeners.get(event)?.forEach(handler => {
-      try { handler(data) } catch (_) { /* ignore */ }
-    })
-  }
-}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -99,7 +81,7 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
   const items: QueueEntry<T>[] = []
   const dead: T[] = []
   const consumers: MessageHandler<T>[] = []
-  const emitter = new EventEmitter()
+  const emitter = createL2Emitter<Record<string, unknown>>()
 
   let paused = false
   let processing = false
@@ -110,7 +92,7 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
 
   function notifyDrainIfEmpty(): void {
     if (items.length === 0) {
-      emitter.emit('drain')
+      emitter.emit('drain', undefined)
       drainResolvers.forEach(resolve => resolve())
       drainResolvers = []
     }
@@ -220,7 +202,7 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
     },
 
     on<E extends QueueEvent>(event: E, handler: (data: QueueEventMap<T>[E]) => void): Unsubscribe {
-      return emitter.on(event, handler as AnyHandler)
+      return emitter.on(event as string, handler as (data: unknown) => void)
     },
   }
 

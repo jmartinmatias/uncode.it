@@ -9,52 +9,10 @@
  * Events: 'reading', 'alert', 'recovery', 'error'
  */
 
-// ─── Result type (inline) ─────────────────────────────────────────────────────
-
-export type Ok<T> = { readonly ok: true; readonly value: T }
-export type Err<E> = { readonly ok: false; readonly error: E }
-export type Result<T, E = Error> = Ok<T> | Err<E>
-
-function okResult<T>(value: T): Ok<T> { return { ok: true, value } }
-function errResult<E>(error: E): Err<E> { return { ok: false, error } }
-
-// ─── Inline event emitter ─────────────────────────────────────────────────────
+import { type Result, ok as okResult, err as errResult } from '../../level-2/result/index'
+import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
 type Unsubscribe = () => void
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Handler = (...args: any[]) => void
-
-class EventEmitter {
-  private readonly _listeners: Map<string, Set<Handler>> = new Map()
-
-  on(event: string, handler: Handler): Unsubscribe {
-    if (!this._listeners.has(event)) {
-      this._listeners.set(event, new Set())
-    }
-    this._listeners.get(event)!.add(handler)
-    return () => {
-      this._listeners.get(event)?.delete(handler)
-    }
-  }
-
-  emit(event: string, ...args: unknown[]): void {
-    const handlers = this._listeners.get(event)
-    if (handlers) {
-      for (const handler of handlers) {
-        try { handler(...args) } catch { /* swallow listener errors */ }
-      }
-    }
-  }
-
-  off(event: string, handler?: Handler): void {
-    if (handler === undefined) {
-      this._listeners.delete(event)
-    } else {
-      this._listeners.get(event)?.delete(handler)
-    }
-  }
-}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -105,7 +63,7 @@ export type MonitorStatus = 'healthy' | 'degraded' | 'critical'
 export interface Monitor {
   start(): void
   stop(): void
-  check(): Promise<Result<Reading>>
+  check(): Promise<Result<Reading, Error>>
   status(): MonitorStatus
   history(n?: number): Reading[]
   on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe
@@ -124,7 +82,7 @@ function createMonitor(
     cooldownMs = 60_000,
   } = options
 
-  const emitter = new EventEmitter()
+  const emitter = createL2Emitter()
   const _history: Reading[] = []
   let _timer: ReturnType<typeof setInterval> | null = null
 
@@ -145,7 +103,7 @@ function createMonitor(
     return severityRank[sev] ?? 1
   }
 
-  async function performCheck(): Promise<Result<Reading>> {
+  async function performCheck(): Promise<Result<Reading, Error>> {
     try {
       const value = await probeFn()
       const reading: Reading = { value, timestamp: Date.now() }
@@ -205,7 +163,7 @@ function createMonitor(
       }
     },
 
-    async check(): Promise<Result<Reading>> {
+    async check(): Promise<Result<Reading, Error>> {
       return performCheck()
     },
 
@@ -236,7 +194,7 @@ function createMonitor(
     },
 
     on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe {
-      return emitter.on(event, fn as Handler)
+      return emitter.on(event, fn as (data: unknown) => void)
     },
   }
 }

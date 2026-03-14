@@ -15,51 +15,8 @@
 
 import { matcher } from '../../level-2/matcher/index'
 import { validator } from '../../level-2/validator/index'
-
-// ─── Result type ──────────────────────────────────────────────────────────────
-
-export type Ok<T> = { readonly ok: true; readonly value: T }
-export type Err<E> = { readonly ok: false; readonly error: E }
-export type Result<T, E = Error> = Ok<T> | Err<E>
-
-function ok<T>(value: T): Ok<T> {
-  return { ok: true, value }
-}
-function err<E>(error: E): Err<E> {
-  return { ok: false, error }
-}
-
-// ─── Inline Event Emitter ─────────────────────────────────────────────────────
-
-type Handler<D = unknown> = (data: D) => void
-
-interface EventEmitter {
-  on<D = unknown>(event: string, handler: Handler<D>): () => void
-  emit<D = unknown>(event: string, data: D): void
-  off(event: string, handler: Handler): void
-}
-
-function createEmitter(): EventEmitter {
-  const listeners = new Map<string, Set<Handler>>()
-
-  function on<D = unknown>(event: string, handler: Handler<D>): () => void {
-    if (!listeners.has(event)) listeners.set(event, new Set())
-    listeners.get(event)!.add(handler as Handler)
-    return () => {
-      listeners.get(event)?.delete(handler as Handler)
-    }
-  }
-
-  function emit<D = unknown>(event: string, data: D): void {
-    listeners.get(event)?.forEach((h) => h(data))
-  }
-
-  function off(event: string, handler: Handler): void {
-    listeners.get(event)?.delete(handler)
-  }
-
-  return { on, emit, off }
-}
+import { Result, ok, err } from '../../level-2/result/index'
+import { emitter as createEmitter } from '../../level-2/emitter/index'
 
 // ─── Config types ─────────────────────────────────────────────────────────────
 
@@ -146,7 +103,7 @@ export function stateMachine<C extends Context = Context>(
     ? (JSON.parse(JSON.stringify(config.context)) as C)
     : ({} as C)
 
-  const emitter = createEmitter()
+  const events = createEmitter()
 
   // Use L2 matcher to route events to transitions for the current state
   // (we rebuild the matcher on each send() — state changes between calls)
@@ -224,7 +181,7 @@ export function stateMachine<C extends Context = Context>(
       config.states[toState].entry?.(currentContext)
 
       // 5. Emit transition event
-      emitter.emit('transition', { from: fromState, to: toState, event })
+      events.emit('transition', { from: fromState, to: toState, event })
 
       return ok(currentState)
     },
@@ -259,7 +216,7 @@ export function stateMachine<C extends Context = Context>(
     },
 
     on(event: 'transition', handler: (data: TransitionEvent<C>) => void): () => void {
-      return emitter.on(event, handler)
+      return events.on(event, handler as (data: unknown) => void)
     },
 
     reset(): void {

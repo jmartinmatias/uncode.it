@@ -37,14 +37,14 @@ async function run() {
     const cache = createCache<string, number>()
     cache.set('x', 42)
     const result = cache.get('x')
-    return result.some === true && result.some && result.value === 42
+    return result.kind === 'some' && result.kind === 'some' && result.value === 42
   })
 
   // S2: get on missing key returns nothing
   await test('S2: get on missing key returns nothing', () => {
     const cache = createCache<string, number>()
     const result = cache.get('missing')
-    return result.some === false
+    return result.kind === 'none'
   })
 
   // S3: has() returns true for present, false for absent
@@ -59,7 +59,7 @@ async function run() {
     const cache = createCache<string, number>()
     cache.set('k', 1)
     const deleted = cache.delete('k')
-    return deleted === true && cache.get('k').some === false
+    return deleted === true && cache.get('k').kind === 'none'
   })
 
   // S5: clear() empties cache
@@ -106,7 +106,7 @@ async function run() {
     cache.set('temp', 'value')
     await sleep(80)
     const result = cache.get('temp')
-    return result.some === false
+    return result.kind === 'none'
   })
 
   // S10: TTL expiry — per-entry TTL override
@@ -114,7 +114,7 @@ async function run() {
     const cache = createCache<string, string>({ ttlMs: 5000 })
     cache.set('short', 'value', 50)  // override with 50ms
     await sleep(80)
-    return cache.get('short').some === false
+    return cache.get('short').kind === 'none'
   })
 
   // S11: LRU eviction — oldest evicted when maxSize reached
@@ -223,7 +223,7 @@ async function run() {
     cache.set('k', 1)
     cache.set('k', 99)
     const r = cache.get('k')
-    return r.some === true && r.some && r.value === 99
+    return r.kind === 'some' && r.kind === 'some' && r.value === 99
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

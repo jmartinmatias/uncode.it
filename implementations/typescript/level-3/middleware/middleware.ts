@@ -7,22 +7,14 @@
  * Not calling next() short-circuits remaining middleware.
  *
  * Composes from:
+ *   - Level-2 result (Result type)
  *   - Level-2 transformer (optional — pipeline utilities)
- *   - Inline Result<T,E> type
  */
 
-// ─── Result type ──────────────────────────────────────────────────────────────
+import { Result, Ok, Err, ok, err, isOk } from '../../level-2/result/index'
 
-export type Ok<T> = { readonly ok: true; readonly value: T }
-export type Err<E> = { readonly ok: false; readonly error: E }
-export type Result<T, E = Error> = Ok<T> | Err<E>
-
-export function okResult<T>(value: T): Ok<T> {
-  return { ok: true, value }
-}
-export function errResult<E>(error: E): Err<E> {
-  return { ok: false, error }
-}
+export type { Result, Ok, Err }
+export { ok as okResult, err as errResult }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -35,7 +27,7 @@ export interface Middleware<I = unknown, O = unknown> {
   /** Compose this chain with additional middlewares (this is outermost). */
   compose(...others: Array<Middleware<I, O>>): Middleware<I, O>
   /** Run the chain with input, capturing any thrown error as Err. */
-  run(input: I): Promise<Result<O>>
+  run(input: I): Promise<Result<O, Error>>
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -58,12 +50,12 @@ function createMiddleware<I, O>(handlers: ReadonlyArray<MiddlewareFn<I, O>>): Mi
       return createMiddleware<I, O>(allHandlers)
     },
 
-    async run(input: I): Promise<Result<O>> {
+    async run(input: I): Promise<Result<O, Error>> {
       try {
         const result = await dispatch(handlers, input, 0)
-        return okResult(result)
+        return ok(result)
       } catch (e) {
-        return errResult(e instanceof Error ? e : new Error(String(e)))
+        return err(e instanceof Error ? e : new Error(String(e)))
       }
     },
 
@@ -135,4 +127,4 @@ export function composeMiddleware<I, O>(...middlewares: Array<Middleware<I, O>>)
   return createMiddleware<I, O>(allHandlers)
 }
 
-export default { middleware, composeMiddleware, okResult, errResult }
+export default { middleware, composeMiddleware, okResult: ok, errResult: err }

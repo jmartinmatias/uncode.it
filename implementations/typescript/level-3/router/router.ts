@@ -13,19 +13,7 @@
 
 import { matcher } from '../../level-2/matcher/index'
 import { validator } from '../../level-2/validator/index'
-
-// ─── Result type ──────────────────────────────────────────────────────────────
-
-export type Ok<T> = { readonly ok: true; readonly value: T }
-export type Err<E> = { readonly ok: false; readonly error: E }
-export type Result<T, E = Error> = Ok<T> | Err<E>
-
-function ok<T>(value: T): Ok<T> {
-  return { ok: true, value }
-}
-function err<E>(error: E): Err<E> {
-  return { ok: false, error }
-}
+import { Result, Ok, Err, ok, err } from '../../level-2/result/index'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -193,7 +181,7 @@ function createBuilder<I, O>(
 
         async handle(input: I): Promise<Result<O, Error>> {
           const matchResult = this.match(input)
-          if (!matchResult.ok) {
+          if (matchResult.kind === 'err') {
             return err(new Error(`No route matched: ${JSON.stringify(input)}`))
           }
           const { handler, params } = matchResult.value

@@ -74,7 +74,7 @@ async function run() {
   await test('basic transition moves to new state', () => {
     const m = trafficLight()
     const result = m.send('NEXT')
-    return result.ok && m.state() === 'green'
+    return result.kind === 'ok' && m.state() === 'green'
   })
 
   await test('state() returns current state', () => {
@@ -94,7 +94,7 @@ async function run() {
   await test('invalid event returns error Result', () => {
     const m = trafficLight()
     const result = m.send('UNKNOWN_EVENT')
-    return !result.ok && result.error instanceof Error
+    return result.kind === 'err' && result.error instanceof Error
   })
 
   await test('invalid event does not change state', () => {
@@ -121,7 +121,7 @@ async function run() {
       },
     })
     const result = m.send('UNLOCK')
-    return !result.ok && m.state() === 'locked'
+    return result.kind === 'err' && m.state() === 'locked'
   })
 
   await test('guard returning true allows transition', () => {
@@ -141,7 +141,7 @@ async function run() {
       },
     })
     const result = m.send('UNLOCK')
-    return result.ok && m.state() === 'unlocked'
+    return result.kind === 'ok' && m.state() === 'unlocked'
   })
 
   // ── Action modifies context ────────────────────────────────────────────────

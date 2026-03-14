@@ -34,7 +34,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/users')
-    return result.ok && result.value === 'users list'
+    return result.kind === 'ok' && result.value === 'users list'
   })
 
   await test('exact string — no match returns error', async () => {
@@ -43,7 +43,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/unknown')
-    return !result.ok
+    return result.kind === 'err'
   })
 
   // ── Path params ───────────────────────────────────────────────────────────
@@ -53,7 +53,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/users/42')
-    return result.ok && result.value === 'user-42'
+    return result.kind === 'ok' && result.value === 'user-42'
   })
 
   await test('multiple path params extracted', async () => {
@@ -64,7 +64,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/users/99/posts/7')
-    return result.ok && result.value === 'user=99,post=7'
+    return result.kind === 'ok' && result.value === 'user=99,post=7'
   })
 
   await test('path param pattern does not match different structure', async () => {
@@ -73,7 +73,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/users/42/extra')
-    return !result.ok
+    return result.kind === 'err'
   })
 
   // ── match() returns handler and params ────────────────────────────────────
@@ -83,7 +83,7 @@ async function run() {
       .build()
 
     const m = r.match('/items/abc')
-    if (!m.ok) return false
+    if (m.kind === 'err') return false
     return typeof m.value.handler === 'function' && m.value.params.id === 'abc'
   })
 
@@ -93,7 +93,7 @@ async function run() {
       .build()
 
     const m = r.match('/nope')
-    return !m.ok && m.error.reason === 'NO_MATCH'
+    return m.kind === 'err' && m.error.reason === 'NO_MATCH'
   })
 
   // ── Regex match ───────────────────────────────────────────────────────────
@@ -103,7 +103,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/api/v2/users')
-    return result.ok && result.value === 'api versioned'
+    return result.kind === 'ok' && result.value === 'api versioned'
   })
 
   await test('regex with capture groups — groups exposed as _0, _1, ...', async () => {
@@ -112,7 +112,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/items/foo')
-    return result.ok && result.value === 'item=foo'
+    return result.kind === 'ok' && result.value === 'item=foo'
   })
 
   // ── Predicate match ───────────────────────────────────────────────────────
@@ -124,7 +124,7 @@ async function run() {
 
     const r1 = await r.handle(200)
     const r2 = await r.handle(5)
-    return r1.ok && r1.value === 'big number' && r2.ok && r2.value === 'small positive'
+    return r1.kind === 'ok' && r1.value === 'big number' && r2.kind === 'ok' && r2.value === 'small positive'
   })
 
   // ── Fallback ──────────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/unknown')
-    return result.ok && result.value === 'fallback response'
+    return result.kind === 'ok' && result.value === 'fallback response'
   })
 
   await test('no fallback + no match returns error Result', async () => {
@@ -144,7 +144,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/z')
-    return !result.ok && result.error instanceof Error
+    return result.kind === 'err' && result.error instanceof Error
   })
 
   // ── First route wins ──────────────────────────────────────────────────────
@@ -155,7 +155,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/path')
-    return result.ok && result.value === 'first'
+    return result.kind === 'ok' && result.value === 'first'
   })
 
   // ── Handler receives params ───────────────────────────────────────────────
@@ -166,7 +166,7 @@ async function run() {
 
     const result = await r.handle('/users/777')
     return (
-      result.ok &&
+      result.kind === 'ok' &&
       result.value.input === '/users/777' &&
       result.value.id === '777'
     )
@@ -184,7 +184,7 @@ async function run() {
     const res2 = await r2.handle('/b')
 
     // Base builder should NOT see /b
-    return !res1.ok && res2.ok && res2.value === 'b'
+    return res1.kind === 'err' && res2.kind === 'ok' && res2.value === 'b'
   })
 
   await test('fallback addition is immutable', async () => {
@@ -197,7 +197,7 @@ async function run() {
     const res1 = await r1.handle('/z')
     const res2 = await r2.handle('/z')
 
-    return !res1.ok && res2.ok && res2.value === 'fallback'
+    return res1.kind === 'err' && res2.kind === 'ok' && res2.value === 'fallback'
   })
 
   // ── Handler error propagation ─────────────────────────────────────────────
@@ -209,7 +209,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/boom')
-    return !result.ok && result.error.message === 'handler exploded'
+    return result.kind === 'err' && result.error.message === 'handler exploded'
   })
 
   // ── Async handler ─────────────────────────────────────────────────────────
@@ -222,7 +222,7 @@ async function run() {
       .build()
 
     const result = await r.handle('/async')
-    return result.ok && result.value === 'async result'
+    return result.kind === 'ok' && result.value === 'async result'
   })
 
   // ── Summary ───────────────────────────────────────────────────────────────

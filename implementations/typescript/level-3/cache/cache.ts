@@ -2,21 +2,28 @@
  * cache — Level 3 Primitive
  *
  * LRU cache with TTL, event emission, and a wrap() helper.
- * Option type, emitter, and LRU tracking are all implemented inline
- * (no L2 imports needed — this is fully self-contained at L3).
+ *
+ * Composes from:
+ *   - Level-2 option (Option type)
+ *   - Level-2 emitter (event system)
  */
 
-// ─── Option type (inline) ─────────────────────────────────────────────────────
+import { type Option, some as l2some, none as l2none, isSome } from '../../level-2/option/index'
+import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
-export type Option<V> = { some: true; value: V } | { some: false }
+// Re-export Option helpers with cache-compatible API
+// L2 Option uses { kind: 'some'/'none' }, tests use { some: true/false }
+// We provide wrapper types that bridge the API
+
+export { Option }
 
 export function some<V>(value: V): Option<V> {
-  return { some: true, value }
+  return l2some(value)
 }
 
-export const nothing: Option<never> = { some: false }
+export const nothing: Option<never> = l2none()
 
-// ─── Event system (inline) ────────────────────────────────────────────────────
+// ─── Event system ─────────────────────────────────────────────────────────────
 
 export type CacheEventType = 'hit' | 'miss' | 'set' | 'evict' | 'expire'
 
@@ -26,28 +33,6 @@ export interface CacheEventPayload<K, V> {
 }
 
 type EventListener<K, V> = (payload: CacheEventPayload<K, V>) => void
-
-class EventEmitter<K, V> {
-  private listeners = new Map<CacheEventType, Array<EventListener<K, V>>>()
-
-  on(event: CacheEventType, fn: EventListener<K, V>): () => void {
-    const list = this.listeners.get(event) ?? []
-    list.push(fn)
-    this.listeners.set(event, list)
-    return () => this.off(event, fn)
-  }
-
-  off(event: CacheEventType, fn: EventListener<K, V>): void {
-    const list = this.listeners.get(event) ?? []
-    this.listeners.set(event, list.filter(l => l !== fn))
-  }
-
-  emit(event: CacheEventType, payload: CacheEventPayload<K, V>): void {
-    for (const fn of this.listeners.get(event) ?? []) {
-      fn(payload)
-    }
-  }
-}
 
 // ─── LRU bookkeeping (doubly-linked list) ─────────────────────────────────────
 
@@ -76,7 +61,7 @@ export class Cache<K = string, V = unknown> {
   private readonly defaultTtl: number | null
   private head: LRUNode<K, V> | null = null   // MRU end
   private tail: LRUNode<K, V> | null = null   // LRU end
-  private readonly events = new EventEmitter<K, V>()
+  private readonly events = createL2Emitter()
 
   constructor(opts: CacheOptions = {}) {
     this.maxSize = opts.maxSize ?? Infinity
@@ -93,7 +78,7 @@ export class Cache<K = string, V = unknown> {
     const node = this.map.get(key)
     if (!node) {
       this.events.emit('miss', { key })
-      return nothing as Option<V>
+      return l2none() as Option<V>
     }
 
     // Check TTL
@@ -101,7 +86,7 @@ export class Cache<K = string, V = unknown> {
       this._delete(node)
       this.events.emit('expire', { key })
       this.events.emit('miss', { key })
-      return nothing as Option<V>
+      return l2none() as Option<V>
     }
 
     // Move to MRU head
@@ -203,7 +188,7 @@ export class Cache<K = string, V = unknown> {
     return async (...args: A): Promise<R> => {
       const key = keyFn ? keyFn(...args) : (String(args[0]) as unknown as K)
       const cached = this.get(key)
-      if (cached.some) return cached.value as R
+      if (cached.kind === 'some') return cached.value as R
       const value = await fn(...args)
       this.set(key, value)
       return value
@@ -212,7 +197,7 @@ export class Cache<K = string, V = unknown> {
 
   /** Subscribe to cache events. Returns an unsubscribe function. */
   on(event: CacheEventType, fn: EventListener<K, V>): () => void {
-    return this.events.on(event, fn)
+    return this.events.on(event, fn as (data: unknown) => void)
   }
 
   // ─── LRU internals ────────────────────────────────────────────────────────
@@ -253,3 +238,4 @@ export function createCache<K = string, V = unknown>(opts?: CacheOptions): Cache
 }
 
 export default { Cache, createCache, some, nothing }
+export { isSome }

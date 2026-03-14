@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	circuitbreaker "github.com/jmartinmatias/uncode.it/go/level-2/circuit-breaker"
 )
 
 // ---------- Auth ----------
@@ -57,73 +59,63 @@ func (a Auth) apply(req *http.Request) {
 	}
 }
 
-// ---------- Circuit Breaker (internal) ----------
-
-type cbState int
-
-const (
-	cbClosed   cbState = iota
-	cbOpen
-	cbHalfOpen
-)
+// ---------- Circuit Breaker (backed by L2 circuit-breaker) ----------
+//
+// The L2 circuit-breaker exposes a Call(input)-based API that wraps a single
+// function. The api-client needs to interleave circuit-breaker checks with
+// HTTP-specific logic: 4xx responses count as CB successes (not server faults),
+// while 5xx responses count as CB failures. The retry loop also wraps the CB.
+//
+// To bridge this gap, we use a cbWrapper that passes a swappable closure to
+// the L2 CircuitBreaker. Before each attempt, we set the closure to the
+// current HTTP operation. The L2 CB handles state transitions, thresholds,
+// timeout, and half-open recovery — we just control what "success" vs "failure"
+// means by returning or not returning an error from the closure.
+//
+// NOTE: L1/retry is NOT imported here. The api-client's retry loop is tightly
+// coupled with circuit-breaker gating, HTTP status-code semantics (4xx vs 5xx),
+// and context-aware backoff with select{}. L1 retry's Retry[T] function manages
+// the full loop internally with time.Sleep, which cannot be interrupted by
+// context cancellation. This is an intentional language-specific deviation.
 
 // ErrCircuitOpen is returned when the circuit breaker is open and rejects a call.
-var ErrCircuitOpen = errors.New("circuit breaker is open")
+// Re-exported from the L2 circuit-breaker package for API compatibility.
+var ErrCircuitOpen = circuitbreaker.ErrOpenCircuit
 
-type circuitBreaker struct {
-	mu               sync.Mutex
-	state            cbState
-	failures         int
-	failureThreshold int
-	timeout          time.Duration
-	lastFailTime     time.Time
+// cbWrapper provides circuit-breaker functionality backed by the L2 circuit-breaker.
+// It uses a swappable operation function so that each request attempt can be fed
+// through the same breaker instance.
+type cbWrapper struct {
+	inner *circuitbreaker.CircuitBreaker
+	mu    sync.Mutex
+	opFn  func(any) (any, error)
 }
 
-func newCircuitBreaker(failureThreshold int, timeoutMs int) *circuitBreaker {
-	if failureThreshold <= 0 {
-		failureThreshold = 5
+func newCircuitBreaker(failureThreshold int, timeoutMs int) *cbWrapper {
+	w := &cbWrapper{}
+	// The proxy delegates to w.opFn, which is swapped before each call.
+	proxy := func(input any) (any, error) {
+		w.mu.Lock()
+		fn := w.opFn
+		w.mu.Unlock()
+		return fn(input)
 	}
-	if timeoutMs <= 0 {
-		timeoutMs = 60_000
-	}
-	return &circuitBreaker{
-		state:            cbClosed,
-		failureThreshold: failureThreshold,
-		timeout:          time.Duration(timeoutMs) * time.Millisecond,
-	}
+	w.inner = circuitbreaker.New(proxy, circuitbreaker.Options{
+		FailureThreshold: failureThreshold,
+		SuccessThreshold: 1,
+		TimeoutMs:        timeoutMs,
+	})
+	return w
 }
 
-func (cb *circuitBreaker) allow() error {
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
-	switch cb.state {
-	case cbOpen:
-		if time.Since(cb.lastFailTime) >= cb.timeout {
-			cb.state = cbHalfOpen
-			return nil
-		}
-		return ErrCircuitOpen
-	}
-	return nil
-}
-
-func (cb *circuitBreaker) recordSuccess() {
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
-	cb.failures = 0
-	if cb.state == cbHalfOpen {
-		cb.state = cbClosed
-	}
-}
-
-func (cb *circuitBreaker) recordFailure() {
-	cb.mu.Lock()
-	defer cb.mu.Unlock()
-	cb.failures++
-	cb.lastFailTime = time.Now()
-	if cb.state == cbHalfOpen || cb.failures >= cb.failureThreshold {
-		cb.state = cbOpen
-	}
+// execute runs fn through the circuit breaker. If the circuit is open, it returns
+// ErrCircuitOpen (= circuitbreaker.ErrOpenCircuit). Otherwise fn is invoked and
+// its error determines whether the CB records a success or failure.
+func (w *cbWrapper) execute(fn func() (any, error)) (any, error) {
+	w.mu.Lock()
+	w.opFn = func(_ any) (any, error) { return fn() }
+	w.mu.Unlock()
+	return w.inner.Call(nil)
 }
 
 // ---------- Middleware ----------
@@ -165,7 +157,7 @@ type Client struct {
 	timeoutMs  int
 	retries    int
 	backoffMs  int
-	cb         *circuitBreaker
+	cb         *cbWrapper
 	middleware []Middleware
 	httpClient *http.Client
 }
@@ -308,6 +300,13 @@ func (c *Client) Patch(ctx context.Context, path string, body ...any) (*Response
 // ---------- Core request ----------
 
 // Request performs an HTTP request with retry, circuit breaker, and middleware.
+//
+// NOTE: L1/retry is not used here. The retry loop is tightly integrated with
+// circuit-breaker gating (via L2 CB), HTTP status semantics (4xx vs 5xx),
+// and context-aware exponential backoff using select{}. L1 retry uses
+// time.Sleep which is not interruptible by context cancellation, and its
+// ShouldRetry callback does not have access to HTTP response status codes.
+// Keeping the inline retry loop is an intentional choice for correctness.
 func (c *Client) Request(ctx context.Context, method, path string, opts RequestOptions) (*Response, error) {
 	fullURL := c.buildURL(path, opts.Params)
 
@@ -340,51 +339,78 @@ func (c *Client) Request(ctx context.Context, method, path string, opts RequestO
 			}
 		}
 
-		// Circuit breaker check
+		// Use the L2 circuit breaker if configured. The CB's execute() method
+		// handles open-circuit rejection and success/failure recording.
+		// doSingleAttempt returns (*Response, nil) for 4xx so the CB records
+		// success; we re-check the status code here to surface HTTPError.
 		if c.cb != nil {
-			if err := c.cb.allow(); err != nil {
-				return nil, err
+			result, err := c.cb.execute(func() (any, error) {
+				return c.doSingleAttempt(ctx, method, fullURL, bodyReader, opts.Headers)
+			})
+			if err != nil {
+				// If circuit is open, stop immediately (no retry).
+				if errors.Is(err, ErrCircuitOpen) {
+					return nil, err
+				}
+				lastErr = err
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					break
+				}
+				continue
 			}
+			resp := result.(*Response)
+			// 4xx was returned as (resp, nil) to CB so it records success,
+			// but we still need to return HTTPError to the caller.
+			if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+				return resp, &HTTPError{StatusCode: resp.StatusCode, Body: resp.Body}
+			}
+			return resp, nil
 		}
 
-		resp, err := c.doRequest(ctx, method, fullURL, bodyReader, opts.Headers)
+		// No circuit breaker — direct attempt.
+		resp, err := c.doSingleAttempt(ctx, method, fullURL, bodyReader, opts.Headers)
 		if err != nil {
-			if c.cb != nil {
-				c.cb.recordFailure()
-			}
 			lastErr = err
-			// Don't retry on context cancellation
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				break
 			}
 			continue
 		}
-
-		// 4xx — real errors, don't retry
+		// 4xx without CB — still need to surface HTTPError.
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			if c.cb != nil {
-				c.cb.recordSuccess() // 4xx is not a server failure
-			}
 			return resp, &HTTPError{StatusCode: resp.StatusCode, Body: resp.Body}
-		}
-
-		// 5xx — transient, retry
-		if resp.StatusCode >= 500 {
-			if c.cb != nil {
-				c.cb.recordFailure()
-			}
-			lastErr = &HTTPError{StatusCode: resp.StatusCode, Body: resp.Body}
-			continue
-		}
-
-		// Success
-		if c.cb != nil {
-			c.cb.recordSuccess()
 		}
 		return resp, nil
 	}
 
 	return nil, lastErr
+}
+
+// doSingleAttempt performs one HTTP request attempt and interprets the response.
+// It returns (*Response, nil) for 2xx and 4xx, and (*nil, error) for 5xx and
+// transport failures. This design ensures the L2 circuit breaker records 4xx
+// as successes (the server responded — it's a client error, not a server fault)
+// while 5xx are recorded as failures. The caller (Request) re-checks the status
+// code to surface HTTPError for 4xx responses.
+func (c *Client) doSingleAttempt(ctx context.Context, method, fullURL string, bodyReader func() (io.Reader, error), extraHeaders map[string]string) (*Response, error) {
+	resp, err := c.doRequest(ctx, method, fullURL, bodyReader, extraHeaders)
+	if err != nil {
+		return nil, err
+	}
+
+	// 4xx — client error, not a server fault.
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		// Return as a special value so the CB records success (no error returned
+		// to the CB). The caller handles the HTTPError.
+		return resp, nil
+	}
+
+	// 5xx — server error, CB should count as failure.
+	if resp.StatusCode >= 500 {
+		return nil, &HTTPError{StatusCode: resp.StatusCode, Body: resp.Body}
+	}
+
+	return resp, nil
 }
 
 // HTTPError represents an HTTP error response.
@@ -431,27 +457,27 @@ func (c *Client) doRequest(ctx context.Context, method, fullURL string, bodyRead
 		return c.httpClient.Do(r)
 	}
 
-	var resp *http.Response
+	var httpResp *http.Response
 	if len(c.middleware) > 0 {
 		chain := c.buildChain(doer)
-		resp, err = chain(req)
+		httpResp, err = chain(req)
 	} else {
-		resp, err = doer(req)
+		httpResp, err = doer(req)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer httpResp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(httpResp.Body)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Response{
-		StatusCode: resp.StatusCode,
+		StatusCode: httpResp.StatusCode,
 		Body:       body,
-		Headers:    resp.Header,
+		Headers:    httpResp.Header,
 	}, nil
 }
 

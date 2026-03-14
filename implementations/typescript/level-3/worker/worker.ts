@@ -6,15 +6,7 @@
 
 import { retry } from '../../level-1/retry/index'
 import { timeout, TimeoutError } from '../../level-1/timeout/index'
-
-// ─── Result types (inline) ─────────────────────────────────────────────────────
-
-type Ok<T> = { ok: true; value: T }
-type Err<E> = { ok: false; error: E }
-type Result<T, E = unknown> = Ok<T> | Err<E>
-
-function ok<T>(value: T): Ok<T> { return { ok: true, value } }
-function err<E>(error: E): Err<E> { return { ok: false, error } }
+import { type Result, ok, err } from '../../level-2/result/index'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 

@@ -29,7 +29,7 @@ async function run() {
       return next()
     })
     const result = await m.run('hello')
-    return result.ok === true && result.value === 'hello'
+    return result.kind === 'ok' && result.value === 'hello'
   })
 
   // 2. Modify input before next
@@ -38,7 +38,7 @@ async function run() {
       return next(input.toUpperCase())
     })
     const result = await m.run('hello')
-    return result.ok === true && result.value === 'HELLO'
+    return result.kind === 'ok' && result.value === 'HELLO'
   })
 
   // 3. Modify output after next
@@ -48,7 +48,7 @@ async function run() {
       return out * 2
     })
     const result = await m.run(5)
-    return result.ok === true && result.value === 10
+    return result.kind === 'ok' && result.value === 10
   })
 
   // 4. Short-circuit: not calling next() stops the chain
@@ -64,7 +64,7 @@ async function run() {
     })
     const chain = composeMiddleware(m1, m2)
     const result = await chain.run('input')
-    return result.ok === true && result.value === 'short-circuited' && log.length === 1 && log[0] === 'm1-short'
+    return result.kind === 'ok' && result.value === 'short-circuited' && log.length === 1 && log[0] === 'm1-short'
   })
 
   // 5. Compose order: m1 wraps m2 (m1 outermost)
@@ -84,7 +84,7 @@ async function run() {
     })
     const chain = composeMiddleware(m1, m2)
     const result = await chain.run('test')
-    return result.ok === true &&
+    return result.kind === 'ok' &&
       order[0] === 1 &&
       order[1] === 2 &&
       order[2] === 3 &&
@@ -118,7 +118,7 @@ async function run() {
       throw new Error('boom')
     })
     const result = await m.run('test')
-    return result.ok === false && result.error instanceof Error && result.error.message === 'boom'
+    return result.kind === 'err' && result.error instanceof Error && result.error.message === 'boom'
   })
 
   // 8. Error propagation through chain
@@ -131,7 +131,7 @@ async function run() {
     })
     const chain = composeMiddleware(outer, inner)
     const result = await chain.run('test')
-    return result.ok === false && result.error instanceof Error && result.error.message === 'inner-boom'
+    return result.kind === 'err' && result.error instanceof Error && result.error.message === 'inner-boom'
   })
 
   // 9. Immutability of .use()
@@ -180,7 +180,7 @@ async function run() {
     const chain = composeMiddleware(add1, mul2, sub3)
     // (5 + 1) * 2 - 3 = 9
     const result = await chain.run(5)
-    return result.ok === true && result.value === 9
+    return result.kind === 'ok' && result.value === 9
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

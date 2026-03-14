@@ -11,20 +11,8 @@
 import { retry } from '../../level-1/retry/index'
 import { timeout } from '../../level-1/timeout/index'
 import { validator, Validator } from '../../level-2/validator/index'
-
-// ─── Result type ──────────────────────────────────────────────────────────────
-
-export type Result<T, E> =
-  | { ok: true; value: T }
-  | { ok: false; error: E }
-
-function Ok<T>(value: T): Result<T, never> {
-  return { ok: true, value }
-}
-
-function Err<E>(error: E): Result<never, E> {
-  return { ok: false, error }
-}
+import { type Result, ok as Ok, err as Err } from '../../level-2/result/index'
+import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
 // ─── Error types ──────────────────────────────────────────────────────────────
 
@@ -63,29 +51,6 @@ type PipelineEvent = keyof PipelineEventMap
 
 type Unsubscribe = () => void
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyHandler = (...args: any[]) => void
-
-class EventEmitter {
-  private listeners = new Map<string, Set<AnyHandler>>()
-
-  on(event: string, handler: AnyHandler): Unsubscribe {
-    if (!this.listeners.has(event)) {
-      this.listeners.set(event, new Set())
-    }
-    this.listeners.get(event)!.add(handler)
-    return () => {
-      this.listeners.get(event)?.delete(handler)
-    }
-  }
-
-  emit(event: string, data?: unknown): void {
-    this.listeners.get(event)?.forEach(handler => {
-      try { handler(data) } catch (_) { /* ignore listener errors */ }
-    })
-  }
-}
-
 // ─── Pipeline ─────────────────────────────────────────────────────────────────
 
 export interface Pipeline<Input, Output> {
@@ -96,19 +61,22 @@ export interface Pipeline<Input, Output> {
 
 // ─── Builder ─────────────────────────────────────────────────────────────────
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyEmitter = ReturnType<typeof createL2Emitter<any>>
+
 class PipelineBuilder<Input, Output> {
   private stages: StageDefinition[]
   private errorHandler: ((err: PipelineError) => void) | undefined
-  private emitter: EventEmitter
+  private emitter: AnyEmitter
 
   constructor(
     stages: StageDefinition[],
     errorHandler?: (err: PipelineError) => void,
-    emitter?: EventEmitter
+    emitter?: AnyEmitter
   ) {
     this.stages = stages
     this.errorHandler = errorHandler
-    this.emitter = emitter ?? new EventEmitter()
+    this.emitter = emitter ?? createL2Emitter()
   }
 
   stage(
@@ -139,7 +107,7 @@ class PipelineBuilder<Input, Output> {
 
     const pipelineObj: Pipeline<Input, Output> = {
       on<E extends PipelineEvent>(event: E, handler: (data: PipelineEventMap[E]) => void): Unsubscribe {
-        return emitter.on(event, handler as AnyHandler)
+        return emitter.on(event, handler as (data: unknown) => void)
       },
 
       runDry(_input: Input): string[] {

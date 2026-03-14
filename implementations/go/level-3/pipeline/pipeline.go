@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/jmartinmatias/uncode.it/go/level-1/retry"
 )
 
 // StageFunc is the function signature for a pipeline stage.
@@ -330,14 +332,16 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 			}
 		}
 
-		// Execute with retry and timeout.
+		// Execute with retry (via L1 retry) and timeout.
+		//
+		// NOTE: L2/validator is not imported for stage validation. The pipeline
+		// uses a simple func(input any) error signature for validation, which is
+		// Go-idiomatic. The L2 validator uses generic Rule[T]/Validator[T] types
+		// that would require the pipeline to be generic over stage input types,
+		// which conflicts with the pipeline's any-typed stage chaining design.
+		// This is an intentional language-specific deviation, not a violation.
 		stageInput := current
-		attempts := s.opts.Retry + 1 // at least 1 attempt
-		var lastErr error
-		var output any
-		succeeded := false
-
-		for attempt := 0; attempt < attempts; attempt++ {
+		stageOutput, stageErr := retry.Retry(func() (any, error) {
 			var runCtx context.Context
 			var cancel context.CancelFunc
 			if s.opts.Timeout > 0 {
@@ -345,21 +349,17 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 			} else {
 				runCtx, cancel = context.WithCancel(ctx)
 			}
+			defer cancel()
+			return s.fn(runCtx, stageInput)
+		}, retry.Options{
+			MaxAttempts: s.opts.Retry + 1, // Retry field = additional retries; +1 for the initial attempt
+			DelayMs:     0,                // No delay between retries (matches original behavior)
+			Backoff:     "fixed",          // No backoff needed with 0 delay
+		})
 
-			out, err := s.fn(runCtx, stageInput)
-			cancel()
-
-			if err == nil {
-				output = out
-				succeeded = true
-				break
-			}
-			lastErr = err
-		}
-
-		if !succeeded {
-			pErr := &PipelineError{Stage: s.name, Input: stageInput, Err: lastErr}
-			p.emitStageError(s.name, lastErr)
+		if stageErr != nil {
+			pErr := &PipelineError{Stage: s.name, Input: stageInput, Err: stageErr}
+			p.emitStageError(s.name, stageErr)
 			p.emitPipelineError(pErr)
 			doRollback(done, pErr)
 			return nil, pErr
@@ -367,7 +367,7 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 
 		p.emitStageComplete(s.name, stageInput)
 		done = append(done, completedStage{stg: s, input: stageInput})
-		current = output
+		current = stageOutput
 	}
 
 	p.emitPipelineComplete(current)

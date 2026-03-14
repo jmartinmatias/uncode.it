@@ -32,7 +32,7 @@ async function run() {
   await test('check() returns Ok with reading value', async () => {
     const mon = monitor(() => 42)
     const result = await mon.check()
-    return result.ok === true && (result as any).value.value === 42
+    return result.kind === 'ok' && (result as any).value.value === 42
   })
 
   // 2. check() — one-shot captures timestamp
@@ -41,7 +41,7 @@ async function run() {
     const mon = monitor(() => 'hello')
     const result = await mon.check()
     const after = Date.now()
-    if (!result.ok) return false
+    if (result.kind === 'err') return false
     const reading = (result as any).value
     return reading.timestamp >= before && reading.timestamp <= after
   })
@@ -172,7 +172,7 @@ async function run() {
     })
     mon.on('error', (e) => errors.push(e))
     const result = await mon.check()
-    return result.ok === false && errors.length === 1 &&
+    return result.kind === 'err' && errors.length === 1 &&
       (result as any).error.message === 'probe-failed'
   })
 

@@ -1,19 +1,15 @@
 /**
  * store — Level 3 Primitive
  * Immutable state container with subscriptions and computed values.
- * Uses inline lens helpers for focused state access.
+ *
+ * Composes from:
+ *   - Level-2 lens (focused state access)
  */
 
-// ─── Lens (inline, minimal) ────────────────────────────────────────────────────
+import { type Lens, lens } from '../../level-2/lens/index'
 
-export interface Lens<S, A> {
-  get(s: S): A
-  set(s: S, a: A): S
-}
-
-export function lens<S, A>(getter: (s: S) => A, setter: (s: S, a: A) => S): Lens<S, A> {
-  return { get: getter, set: setter }
-}
+export type { Lens }
+export { lens }
 
 // ─── Derived stream ────────────────────────────────────────────────────────────
 
@@ -235,4 +231,5 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
 }
 
 export default { store, lens }
+
 export type { StoreOptions as StoreOpts }
