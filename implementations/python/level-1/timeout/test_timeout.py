@@ -333,11 +333,16 @@ class TestRealWorldScenarios:
 
     def test_retry_with_timeout_composition(self):
         """Should compose well with retry operations."""
-        import sys
+        import importlib.util
         import os
-        retry_path = os.path.join(os.path.dirname(__file__), '..', 'retry')
-        sys.path.insert(0, retry_path)
-        from __init__ import retry_with_fixed_delay, RetryOptions
+        _retry_spec = importlib.util.spec_from_file_location(
+            "retry_module",
+            os.path.join(os.path.dirname(__file__), '..', 'retry', '__init__.py'),
+        )
+        _retry_mod = importlib.util.module_from_spec(_retry_spec)
+        _retry_spec.loader.exec_module(_retry_mod)
+        retry_with_fixed_delay = _retry_mod.retry_with_fixed_delay
+        RetryOptions = _retry_mod.RetryOptions
         
         attempts = [0]
         
