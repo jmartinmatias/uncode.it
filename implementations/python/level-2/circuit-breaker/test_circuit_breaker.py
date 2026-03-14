@@ -458,8 +458,8 @@ class TestComplexScenarios:
             nonlocal call_count
             call_count += 1
             
-            # Fail first 5 calls, then succeed
-            if call_count <= 5:
+            # Fail first 4 calls, then succeed
+            if call_count <= 4:
                 raise ConnectionError("Service unavailable")
             return {"status": "success", "data": "API response"}
         

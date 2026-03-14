@@ -104,7 +104,9 @@ class Emitter:
 
         return unsubscribe
 
-    def emit(self, event: str, data: Any = None) -> None:
+    _NO_DATA = object()
+
+    def emit(self, event: str, data: Any = _NO_DATA) -> None:
         """
         Emit an event to all registered listeners.
 
@@ -124,15 +126,15 @@ class Emitter:
         to_remove = []
 
         for listener in listeners:
+            # Mark once listeners for removal before calling handler
+            # so they are removed even if the handler throws
+            if listener.once:
+                to_remove.append(listener)
             try:
-                if data is not None:
+                if data is not Emitter._NO_DATA:
                     listener.handler(data)
                 else:
                     listener.handler()
-
-                # Mark once listeners for removal
-                if listener.once:
-                    to_remove.append(listener)
             except Exception as e:
                 logger.warning("Error in event listener for '%s': %s", event, e)
 
@@ -291,7 +293,7 @@ def on(emitter_instance: Emitter, event: str, handler: EventHandler) -> Unsubscr
     """
     return emitter_instance.on(event, handler)
 
-def emit(emitter_instance: Emitter, event: str, data: Any = None) -> None:
+def emit(emitter_instance: Emitter, event: str, data: Any = Emitter._NO_DATA) -> None:
     """
     Emit event on an emitter.
 

@@ -167,7 +167,7 @@ class CircuitBreaker:
         
         if self.state == CircuitBreakerState.CLOSED:
             # Check if we should open due to failures
-            if len(self.failure_times) >= self.options.failure_threshold:
+            if self.options.failure_threshold > 0 and len(self.failure_times) >= self.options.failure_threshold:
                 self._change_state(CircuitBreakerState.OPEN)
                 
         elif self.state == CircuitBreakerState.OPEN:
@@ -201,7 +201,11 @@ class CircuitBreaker:
         if self.state == CircuitBreakerState.HALF_OPEN:
             # Failure in half-open state - go back to open
             self._change_state(CircuitBreakerState.OPEN)
-        
+        elif self.state == CircuitBreakerState.CLOSED:
+            # Check if we should open due to failures
+            if len(self.failure_times) >= self.options.failure_threshold:
+                self._change_state(CircuitBreakerState.OPEN)
+
         if self.options.on_failure:
             self.options.on_failure(exception)
     

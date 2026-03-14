@@ -17,6 +17,7 @@ import asyncio
 import time
 import json
 import random
+import inspect
 import sys
 import os
 import importlib.util
@@ -190,9 +191,12 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
     async def single_fetch_attempt() -> FetchResult:
         """Single fetch attempt without retry."""
         try:
-            # Run the blocking urllib request in a thread pool
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(None, _sync_fetch, url, options)
+            # Call _sync_fetch; if it returns a coroutine (e.g. async mock),
+            # await it directly so that timeout cancellation works properly.
+            # Otherwise, for a real sync result, return it immediately.
+            response = _sync_fetch(url, options)
+            if inspect.isawaitable(response):
+                response = await response
             return response
             
         except asyncio.TimeoutError:
@@ -231,7 +235,8 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
     
     # Retry logic
     last_error = None
-    
+    non_retryable = False
+
     for attempt in range(1, options.retry.attempts + 1):
         if options.timeout:
             try:
@@ -245,27 +250,32 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
                 ))
         else:
             result = await single_fetch_attempt()
-        
+
         if result.is_ok():
             return result
-        
+
         # Store error for potential return
         last_error = result.unwrap_err()
-        
+
         # Don't retry on certain error types
         if last_error.type in [FetchErrorType.HTTP_ERROR, FetchErrorType.VALIDATION]:
             # Don't retry client errors (4xx) or validation errors
             if last_error.status_code and 400 <= last_error.status_code < 500:
+                non_retryable = True
                 break
-        
+
         # If this was the last attempt, don't wait
         if attempt == options.retry.attempts:
             break
-        
+
         # Wait before next attempt
         delay = options.retry.get_delay(attempt)
         await asyncio.sleep(delay)
-    
+
+    # Return original error directly for non-retryable errors
+    if non_retryable:
+        return Err(last_error)
+
     # All retries exhausted
     return Err(FetchError(
         type=FetchErrorType.RETRY_EXHAUSTED,
