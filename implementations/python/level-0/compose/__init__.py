@@ -10,6 +10,8 @@ from __future__ import annotations
 import functools
 from typing import Any, Callable, TypeVar
 
+__all__ = ["compose", "compose_right", "compose_all"]
+
 T = TypeVar("T")
 U = TypeVar("U")
 V = TypeVar("V")

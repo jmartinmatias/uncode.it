@@ -3,6 +3,7 @@ package clone
 import (
 	"reflect"
 	"time"
+	"unsafe"
 )
 
 // Clone creates a deep copy of val.
@@ -17,6 +18,10 @@ import (
 // map keys/values, and slice elements at runtime. The implementation
 // fast-paths common concrete types (time.Time, primitive kinds) before
 // falling back to the general reflect-based recursive clone.
+//
+// Unexported struct fields are cloned via unsafe.Pointer when possible.
+// If cloning an unexported field panics, the field retains its zero value
+// and the clone continues (graceful degradation over crash).
 func Clone(val any) any {
 	if val == nil {
 		return nil
@@ -31,7 +36,13 @@ func Clone(val any) any {
 		string, bool:
 		return val
 	case time.Time:
-		return time.Unix(v.Unix(), int64(v.Nanosecond())).UTC()
+		// Preserve timezone and sub-second precision. time.Time stores a
+		// monotonic clock offset and a *Location pointer internally. Using
+		// t.In(t.Location()) with the original nanosecond timestamp preserves
+		// the timezone, strips the monotonic reading (which is not meaningful
+		// across copies), and retains full nanosecond precision.
+		return time.Date(v.Year(), v.Month(), v.Day(),
+			v.Hour(), v.Minute(), v.Second(), v.Nanosecond(), v.Location())
 	case []int:
 		cp := make([]int, len(v))
 		copy(cp, v)
@@ -94,10 +105,11 @@ func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 			return existing
 		}
 
-		// Special case: *time.Time
+		// Special case: *time.Time — preserve timezone and full precision.
 		if v.Type() == reflect.TypeOf(&time.Time{}) {
 			t := v.Interface().(*time.Time)
-			cloned := *t
+			cloned := time.Date(t.Year(), t.Month(), t.Day(),
+				t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
 			result := reflect.New(v.Type().Elem())
 			result.Elem().Set(reflect.ValueOf(cloned))
 			seen[ptr] = result
@@ -114,21 +126,35 @@ func deepClone(v reflect.Value, seen map[uintptr]reflect.Value) reflect.Value {
 
 	// Struct — clone field by field
 	case reflect.Struct:
-		// Special case: time.Time
+		// Special case: time.Time — preserve timezone and full precision.
 		if v.Type() == reflect.TypeOf(time.Time{}) {
 			t := v.Interface().(time.Time)
-			return reflect.ValueOf(time.Unix(t.Unix(), int64(t.Nanosecond())).UTC())
+			cloned := time.Date(t.Year(), t.Month(), t.Day(),
+				t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location())
+			return reflect.ValueOf(cloned)
 		}
 		newStruct := reflect.New(v.Type()).Elem()
 		for i := 0; i < v.NumField(); i++ {
 			field := v.Field(i)
 			newField := newStruct.Field(i)
-			if !newField.CanSet() {
-				continue
-			}
-			cloned := deepClone(field, seen)
-			if cloned.IsValid() {
-				newField.Set(cloned)
+			if newField.CanSet() {
+				cloned := deepClone(field, seen)
+				if cloned.IsValid() {
+					newField.Set(cloned)
+				}
+			} else {
+				// Unexported field: use unsafe.Pointer to copy the raw bytes.
+				// Wrapped in recover() so a failure gracefully leaves the zero value.
+				func() {
+					defer func() { recover() }()
+					srcPtr := unsafe.Pointer(field.UnsafeAddr())
+					dstPtr := unsafe.Pointer(newField.UnsafeAddr())
+					size := field.Type().Size()
+					// Copy raw memory for the unexported field
+					src := unsafe.Slice((*byte)(srcPtr), size)
+					dst := unsafe.Slice((*byte)(dstPtr), size)
+					copy(dst, src)
+				}()
 			}
 		}
 		return newStruct

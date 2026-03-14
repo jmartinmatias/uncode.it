@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+__all__ = ["or_", "or_fn", "or_all"]
+
 
 def or_(a: Any, b: Any) -> bool:
     """Return True if either *a* or *b* is truthy.

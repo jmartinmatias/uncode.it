@@ -30,6 +30,14 @@ func (Pair) IsPair() bool { return true }
 
 // IsType returns a string type identifier for the given value.
 // Returns: "number", "string", "boolean", "function", "pair", "list", "nothing", "object"
+//
+// complex64 and complex128 are classified as "number" because Go treats them
+// as built-in numeric types (they support arithmetic operators). This follows
+// Go's own type taxonomy where complex types are in the numeric category.
+//
+// The default path uses reflect.ValueOf().Kind() for func/slice/array detection
+// because Go's type switch cannot match all possible function or slice signatures.
+// This is unavoidable: there is no finite set of concrete function types to enumerate.
 func IsType(val any) string {
 	if val == nil {
 		return "nothing"
@@ -55,6 +63,8 @@ func IsType(val any) string {
 		if _, ok := val.(PairLike); ok {
 			return "pair"
 		}
+		// reflect is unavoidable here: Go's type switch cannot enumerate
+		// all possible function signatures or slice element types.
 		rv := reflect.ValueOf(val)
 		switch rv.Kind() {
 		case reflect.Func:
@@ -92,6 +102,7 @@ func IsBool(val any) bool {
 }
 
 // IsFunction returns true if val is a function.
+// Uses reflect because Go's type switch cannot match all function signatures.
 func IsFunction(val any) bool {
 	if val == nil {
 		return false
@@ -100,6 +111,7 @@ func IsFunction(val any) bool {
 }
 
 // IsList returns true if val is a slice or array.
+// Uses reflect because Go's type switch cannot match all slice/array element types.
 func IsList(val any) bool {
 	if val == nil {
 		return false

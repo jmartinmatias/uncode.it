@@ -104,6 +104,11 @@ func Memoize(fn func(args ...any) any, opts ...Options) func(args ...any) any {
 		if cached, ok := state.get(key); ok {
 			return cached
 		}
+		// fn is called outside the lock to avoid holding the mutex during
+		// potentially slow computation. This means two goroutines may
+		// compute the same key concurrently (benign duplication), but the
+		// cache is always consistent because set() is atomic. This trade-off
+		// avoids deadlock risk from calling user code under a lock.
 		result := fn(args...)
 		state.set(key, result)
 		return result

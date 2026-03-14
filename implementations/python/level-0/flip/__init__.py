@@ -13,6 +13,8 @@ from __future__ import annotations
 from functools import wraps
 from typing import Any, Callable
 
+__all__ = ["flip"]
+
 _MISSING = object()
 
 
@@ -40,9 +42,10 @@ def flip(fn: Callable[..., Any]) -> Callable[..., Any]:
     def flipped(b: Any, a: Any = _MISSING, *args: Any, **kwargs: Any) -> Any:
         if a is _MISSING:
             # Curried usage: flip(fn)(b) returns a function waiting for a.
-            def curried(a_val: Any) -> Any:
-                return fn(a_val, b)
-            return wraps(fn)(curried)
+            @wraps(fn)
+            def curried(a_val: Any, *extra: Any, **kw: Any) -> Any:
+                return fn(a_val, b, *extra, **kw)
+            return curried
         return fn(a, b, *args, **kwargs)
 
     return flipped

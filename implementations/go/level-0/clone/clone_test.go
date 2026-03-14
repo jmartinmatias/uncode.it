@@ -76,6 +76,42 @@ func TestClone(t *testing.T) {
 		_ = c2
 	})
 
+	t.Run("S5b: Date/time — timezone preserved", func(t *testing.T) {
+		loc, _ := time.LoadLocation("America/New_York")
+		d := time.Date(2026, 6, 15, 14, 30, 0, 123456789, loc)
+		c := Clone(d).(time.Time)
+		if c.Location().String() != loc.String() {
+			t.Errorf("Clone timezone = %q, want %q", c.Location(), loc)
+		}
+		if c.Nanosecond() != 123456789 {
+			t.Errorf("Clone nanosecond = %d, want 123456789", c.Nanosecond())
+		}
+		if !c.Equal(d) {
+			t.Errorf("Clone time not equal: got %v, want %v", c, d)
+		}
+	})
+
+	t.Run("S5c: Struct with unexported fields — no panic", func(t *testing.T) {
+		// time.Time has unexported fields; cloning it through reflect
+		// exercises the unexported field path.
+		type wrapper struct {
+			T time.Time
+			N int
+		}
+		w := wrapper{T: time.Now(), N: 42}
+		c := Clone(w)
+		if c == nil {
+			t.Errorf("Clone(wrapper) returned nil")
+		}
+		cw, ok := c.(wrapper)
+		if !ok {
+			t.Errorf("Clone(wrapper) returned wrong type")
+		}
+		if cw.N != 42 {
+			t.Errorf("Clone(wrapper).N = %d, want 42", cw.N)
+		}
+	})
+
 	t.Run("S7: Circular reference — no infinite loop", func(t *testing.T) {
 		a := map[string]any{"x": 1}
 		a["self"] = a

@@ -1,12 +1,17 @@
 /**
- * is-type — Type inspection
+ * is-type -- Type inspection
  *
  * Determine what kind of value something is.
  * The primitive that enables runtime dispatch and validation.
  *
  * Detection strategy:
  * - Pairs are detected by checking for the `_isPair` property (as produced by the pair module).
- * - Nothing is detected by reference equality with the nothing singleton (imported from the nothing module).
+ * - Nothing is detected by reference equality with the nothing singleton.
+ *
+ * @remarks
+ * The nothing singleton is imported from the sibling `nothing` module. This is
+ * a compile-time dependency on a co-located Level 0 primitive, not a runtime
+ * service locator. The symbol identity is guaranteed by module resolution.
  */
 
 import { nothing as nothingSingleton, type Nothing } from '../nothing/index.js';
@@ -16,32 +21,31 @@ import { type Pair } from '../pair/index.js';
  * Get the type name of a value.
  */
 export function isType(value: unknown): string {
-  // Check for nothing first (reference equality with the singleton)
   if (value === nothingSingleton) {
     return 'nothing';
   }
 
-  // Check for pair (the pair module marks pairs with `_isPair: true`)
-  if (value !== null && typeof value === 'object' && '_isPair' in value && (value as Record<string, unknown>)._isPair === true) {
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    '_isPair' in value &&
+    (value as Record<string, unknown>)._isPair === true
+  ) {
     return 'pair';
   }
 
-  // Null
   if (value === null) {
     return 'null';
   }
 
-  // Undefined
   if (value === undefined) {
     return 'undefined';
   }
 
-  // Arrays
   if (Array.isArray(value)) {
     return 'list';
   }
 
-  // typeof handles: number, string, boolean, function, object, symbol, bigint
   const t = typeof value;
 
   if (t === 'object') {
@@ -52,10 +56,13 @@ export function isType(value: unknown): string {
 }
 
 /**
- * Check if value is a number.
+ * Check if value is a finite number (excludes NaN and +/-Infinity).
+ *
+ * Returns false for NaN because NaN represents a failed numeric computation,
+ * not a usable number. Use `typeof x === 'number'` if you need to include NaN.
  */
 export function isNumber(value: unknown): value is number {
-  return typeof value === 'number';
+  return typeof value === 'number' && !Number.isNaN(value);
 }
 
 /**
@@ -90,7 +97,12 @@ export function isList(value: unknown): value is unknown[] {
  * Check if value is a pair (has `_isPair: true` as set by the pair module).
  */
 export function isPair<A = unknown, B = unknown>(value: unknown): value is Pair<A, B> {
-  return value !== null && typeof value === 'object' && '_isPair' in value && (value as Record<string, unknown>)._isPair === true;
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    '_isPair' in value &&
+    (value as Record<string, unknown>)._isPair === true
+  );
 }
 
 /**

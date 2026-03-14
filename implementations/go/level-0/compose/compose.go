@@ -20,6 +20,12 @@ func ComposeRight[A, B, C any](f func(B) C, g func(A) B) func(A) C {
 // ComposeAll(f, g, h)(x) = h(g(f(x)))
 // With no functions, returns the identity function.
 // With one function, returns that function.
+//
+// ComposeAll uses func(any) any because Go generics cannot express a
+// variadic chain of functions where each output type flows into the next
+// input type. The any-typed signature is the only way to compose an
+// arbitrary number of functions at runtime. For type-safe 2- or 3-function
+// composition, use Compose or ComposeRight with concrete type parameters.
 func ComposeAll(fns ...func(any) any) func(any) any {
 	return func(x any) any {
 		result := x

@@ -11,6 +11,8 @@ from __future__ import annotations
 from functools import wraps
 from typing import Any, Callable
 
+__all__ = ["tap"]
+
 
 def tap(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
     """Return a function that calls fn for its side-effect then returns its argument.

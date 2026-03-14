@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Callable, Any, TypeVar, Sequence
 
+__all__ = ["apply", "apply_to", "apply_all", "apply_later"]
+
 T = TypeVar("T")
 R = TypeVar("R")
 

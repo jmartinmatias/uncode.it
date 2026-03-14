@@ -38,6 +38,11 @@ func EqualsTo(val any) func(any) bool {
 // Two objects are deeply equal if all keys match and all values are deeply equal.
 // Handles circular references (detects and avoids infinite loops).
 // NaN == NaN returns true.
+//
+// NOTE: reflect is required because Go has no runtime-polymorphic way to
+// inspect arbitrary struct fields, map entries, and slice elements without it.
+// Circular reference detection uses Pointer() on reference types (maps, pointers)
+// which returns the internal pointer value without requiring addressability.
 func DeepEquals(a, b any) bool {
 	seen := make(map[visit]bool)
 	return deepEqual(reflect.ValueOf(a), reflect.ValueOf(b), seen)
@@ -71,9 +76,13 @@ func deepEqual(a, b reflect.Value, seen map[visit]bool) bool {
 		return af == bf
 	}
 
-	// For pointer types, check circular references
-	if a.Kind() == reflect.Ptr || a.Kind() == reflect.Map || a.Kind() == reflect.Slice {
-		if a.CanAddr() && b.CanAddr() {
+	// For reference types, track circular references via Pointer().
+	// Maps and pointers always support Pointer(). Slices support it when
+	// non-nil and non-empty. CanAddr() is not used here because values
+	// obtained via reflect.ValueOf() are typically not addressable;
+	// Pointer() reads the internal pointer of the reference type directly.
+	if a.Kind() == reflect.Ptr || a.Kind() == reflect.Map {
+		if !a.IsNil() && !b.IsNil() {
 			v := visit{a.Pointer(), b.Pointer(), a.Type()}
 			if seen[v] {
 				return true
@@ -98,12 +107,7 @@ func deepEqual(a, b reflect.Value, seen map[visit]bool) bool {
 		if a.IsNil() || b.IsNil() {
 			return false
 		}
-		// Track pointers for circular reference detection
-		v := visit{a.Pointer(), b.Pointer(), a.Type()}
-		if seen[v] {
-			return true
-		}
-		seen[v] = true
+		// Circular reference tracking for Ptr is handled above.
 		return deepEqual(a.Elem(), b.Elem(), seen)
 	case reflect.Struct:
 		for i := 0; i < a.NumField(); i++ {
@@ -153,12 +157,7 @@ func deepEqual(a, b reflect.Value, seen map[visit]bool) bool {
 		if a.Len() != b.Len() {
 			return false
 		}
-		// Track map pointers for circular reference detection
-		v := visit{a.Pointer(), b.Pointer(), a.Type()}
-		if seen[v] {
-			return true
-		}
-		seen[v] = true
+		// Circular reference tracking for Map is handled above.
 		for _, key := range a.MapKeys() {
 			bVal := b.MapIndex(key)
 			if !bVal.IsValid() {

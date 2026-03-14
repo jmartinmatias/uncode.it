@@ -15,6 +15,11 @@ func ApplyTo[A, B any](val A) func(func(A) B) B {
 
 // ApplyAll calls fn with all values in the vals slice spread as arguments.
 // Uses a variadic function signature.
+//
+// ApplyAll uses func(...any) any because Go generics cannot express a
+// function with an arbitrary number of type-safe parameters. The any-typed
+// variadic signature is the only way to support dynamic argument spreading
+// at runtime. For type-safe usage, prefer Apply or ApplyTo with concrete types.
 func ApplyAll(fn func(...any) any, vals []any) any {
 	return fn(vals...)
 }

@@ -1,7 +1,13 @@
 package partial
 
 // Partial fixes the first N arguments of a variadic function, returning a new function
-// that accepts the remaining arguments. This is the any-typed variant for variadic use.
+// that accepts the remaining arguments.
+//
+// This is the any-typed variant, necessary because Go generics cannot express
+// "fix the first N parameters of an arbitrary-arity function." The any-typed
+// variadic signature is the only way to support partial application with a
+// dynamic number of fixed arguments. For type-safe partial application with
+// known arity, use Partial2 or Partial3.
 func Partial(fn func(args ...any) any, fixedArgs ...any) func(args ...any) any {
 	return func(remainingArgs ...any) any {
 		allArgs := make([]any, 0, len(fixedArgs)+len(remainingArgs))

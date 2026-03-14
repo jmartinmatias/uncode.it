@@ -9,12 +9,19 @@ Three exports:
 
 Spec deviations from IEEE 754 (intentional, per SPEC.md):
   NaN equals NaN → True
+
+Cross-language aliases:
+  equalsTo   → equals_to
+  deepEquals → deep_equals
+  These camelCase aliases exist for cross-language API consistency.
 """
 
 from __future__ import annotations
 
 import math
 from typing import Any, Callable
+
+__all__ = ["equals", "equals_to", "deep_equals", "equalsTo", "deepEquals"]
 
 # Types that are compared by value in equals().
 _PRIMITIVE_TYPES = (bool, int, float, complex, str, bytes, type(None))
@@ -126,30 +133,26 @@ def deep_equals(a: Any, b: Any, _seen: set[tuple[int, int]] | None = None) -> bo
         return True
     _seen.add(pair)
 
-    try:
-        if isinstance(a, dict):
-            if a.keys() != b.keys():
-                return False
-            return all(deep_equals(a[k], b[k], _seen) for k in a)
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return False
+        return all(deep_equals(a[k], b[k], _seen) for k in a)
 
-        if isinstance(a, (list, tuple)):
-            if len(a) != len(b):
-                return False
-            return all(deep_equals(x, y, _seen) for x, y in zip(a, b))
+    if isinstance(a, (list, tuple)):
+        if len(a) != len(b):
+            return False
+        return all(deep_equals(x, y, _seen) for x, y in zip(a, b))
 
-        if isinstance(a, (set, frozenset)):
-            # All elements must be hashable; == gives structural equality.
-            return a == b
-
-        # Generic objects: compare attribute dictionaries.
-        if hasattr(a, "__dict__") and hasattr(b, "__dict__"):
-            return deep_equals(a.__dict__, b.__dict__, _seen)
-
-        # Final fallback (e.g. custom __eq__ objects without __dict__)
+    if isinstance(a, (set, frozenset)):
+        # All elements must be hashable; == gives structural equality.
         return a == b
 
-    finally:
-        _seen.discard(pair)
+    # Generic objects: compare attribute dictionaries.
+    if hasattr(a, "__dict__") and hasattr(b, "__dict__"):
+        return deep_equals(a.__dict__, b.__dict__, _seen)
+
+    # Final fallback (e.g. custom __eq__ objects without __dict__)
+    return a == b
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+__all__ = ["noop"]
+
 
 def noop(*args: Any, **kwargs: Any) -> None:
     """Accept any arguments and do nothing.

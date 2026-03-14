@@ -6,6 +6,8 @@ Ordering comparison: determines the relative order of two values.
 
 from typing import Callable, Literal, TypeVar
 
+__all__ = ["compare", "compare_by", "reverse_compare"]
+
 T = TypeVar("T")
 U = TypeVar("U")
 

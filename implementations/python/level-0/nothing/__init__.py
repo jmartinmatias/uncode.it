@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Optional, TypeVar
 
+__all__ = ["nothing", "is_nothing", "with_default"]
+
 T = TypeVar("T")
 
 # In Python, None is the idiomatic singleton representing "no value".

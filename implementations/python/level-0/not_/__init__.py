@@ -16,6 +16,8 @@ from __future__ import annotations
 from functools import wraps
 from typing import Any, Callable
 
+__all__ = ["not_", "not_fn"]
+
 
 def not_(value: Any) -> bool:
     """Return the boolean negation of *value*.

@@ -13,6 +13,8 @@ import functools
 import inspect
 from typing import Any, Callable
 
+__all__ = ["curry"]
+
 
 def _required_arity(fn: Callable) -> int:
     """Return the number of required positional parameters for *fn*.
@@ -47,16 +49,22 @@ def curry(fn: Callable) -> Callable:
     functions. Arguments may be supplied one at a time or in groups.
 
     Special cases:
-    - arity == 0: returns fn as-is (no currying needed)
-    - arity == 1: returns fn as-is (already unary)
-    - Extra arguments beyond the required arity are ignored
+
+    - **arity == 0**: ``fn()`` is called immediately and its return value is
+      returned.  This follows the spec: a nullary function has no arguments to
+      curry, so the only meaningful action is to invoke it.  Variadic functions
+      (``*args``/``**kwargs``) are also treated as zero-arity because their
+      required parameter count is zero.
+    - **arity == 1**: ``fn`` is returned as-is (already unary).
+    - Extra arguments beyond the required arity are silently ignored.
 
     Args:
         fn: The function to curry. Its required arity determines when
             the original function is called.
 
     Returns:
-        A curried callable (or fn itself if arity is 0 or 1).
+        A curried callable (or ``fn`` itself if arity is 1), or the immediate
+        result of ``fn()`` if arity is 0.
 
     Examples:
         >>> def add(a, b): return a + b
@@ -70,7 +78,8 @@ def curry(fn: Callable) -> Callable:
     """
     arity = _required_arity(fn)
 
-    # Zero-arity: call immediately per spec (no currying needed)
+    # Zero-arity: call immediately per spec (no currying needed).
+    # See docstring above for rationale.
     if arity == 0:
         return fn()
 
@@ -90,10 +99,9 @@ def curry(fn: Callable) -> Callable:
 
         @functools.wraps(fn)
         def _waiting(*more: Any) -> Any:
+            """Partially-applied curried form waiting for more arguments."""
             return _curried(*collected, *more)
 
-        # Expose remaining arity for introspection
-        _waiting.__doc__ = f"Waiting for {remaining} more argument(s)."
         return _waiting
 
     return _curried

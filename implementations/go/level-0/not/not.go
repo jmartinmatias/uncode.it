@@ -6,7 +6,11 @@ func Not(val bool) bool {
 }
 
 // NotFn wraps a predicate to invert its result.
-// notFn(pred)(x) ≡ not(pred(x))
+// notFn(pred)(x) = not(pred(x))
+//
+// The predicate uses func(any) bool because Go generics cannot express
+// higher-order generic function combinators. The any-typed signature
+// allows NotFn to compose with AndFn, OrFn, and filter pipelines.
 func NotFn(pred func(any) bool) func(any) bool {
 	return func(x any) bool {
 		return !pred(x)

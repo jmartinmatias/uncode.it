@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, NamedTuple
 
+__all__ = ["Pair", "pair", "first", "second", "map_pair"]
+
 
 class Pair(NamedTuple):
     """An immutable container holding exactly two values."""

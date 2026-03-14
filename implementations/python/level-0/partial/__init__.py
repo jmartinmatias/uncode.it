@@ -1,6 +1,6 @@
 """partial — Partial application.
 
-partial(fn, *fixed_args) → new callable or immediate result
+partial(fn, *fixed_args) -> new callable or immediate result
 """
 
 from __future__ import annotations
@@ -8,6 +8,8 @@ from __future__ import annotations
 import functools
 import inspect
 from typing import Any, Callable
+
+__all__ = ["partial"]
 
 
 def _required_arity(fn: Callable) -> int | None:

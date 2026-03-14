@@ -6,6 +6,8 @@ Creates a function that always returns the same value, ignoring its input.
 
 from typing import Any, Callable, TypeVar
 
+__all__ = ["constant"]
+
 T = TypeVar("T")
 
 

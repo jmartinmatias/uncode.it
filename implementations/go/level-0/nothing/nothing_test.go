@@ -73,6 +73,28 @@ func TestNothingIdempotent(t *testing.T) {
 	})
 }
 
+func TestWithDefaultTyped(t *testing.T) {
+	t.Run("nil pointer returns fallback", func(t *testing.T) {
+		got := WithDefaultTyped[int](nil, 42)
+		if got != 42 {
+			t.Errorf("WithDefaultTyped(nil, 42) = %d, want 42", got)
+		}
+	})
+	t.Run("non-nil pointer returns value", func(t *testing.T) {
+		v := 5
+		got := WithDefaultTyped(&v, 42)
+		if got != 5 {
+			t.Errorf("WithDefaultTyped(&5, 42) = %d, want 5", got)
+		}
+	})
+	t.Run("string variant", func(t *testing.T) {
+		got := WithDefaultTyped[string](nil, "default")
+		if got != "default" {
+			t.Errorf("WithDefaultTyped(nil, \"default\") = %q, want \"default\"", got)
+		}
+	})
+}
+
 func TestNothingWithPair(t *testing.T) {
 	t.Run("S10: Pair with nothing", func(t *testing.T) {
 		// We simulate pair(1, nothing)

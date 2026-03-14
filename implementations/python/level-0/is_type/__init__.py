@@ -12,11 +12,34 @@ Exports:
   is_list(value)          True if value is a list.
   is_pair(value)          True if value is a Pair (duck-typed via fst/snd attrs).
   is_nothing_type(value)  True if value is None (the "nothing" sentinel).
+
+Cross-language aliases:
+  isType, isNumber, isString, isBool, isFunction, isList, isPair,
+  isNothingType — camelCase aliases for cross-language API consistency.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
+
+__all__ = [
+    "is_type",
+    "is_number",
+    "is_string",
+    "is_bool",
+    "is_function",
+    "is_list",
+    "is_pair",
+    "is_nothing_type",
+    "isType",
+    "isNumber",
+    "isString",
+    "isBool",
+    "isFunction",
+    "isList",
+    "isPair",
+    "isNothingType",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -43,14 +66,14 @@ def is_type(value: Any) -> str:
     Tags are resolved in this priority order so that Python subclassing
     (bool < int) and duck-typing do not produce surprises:
 
-    1. None         → "nothing"
-    2. bool         → "boolean"   (before int; bool is a subclass of int)
-    3. int / float  → "number"
-    4. str          → "string"
-    5. Pair         → "pair"
-    6. list         → "list"
-    7. callable     → "function"
-    8. anything else → "object"
+    1. None         -> "nothing"
+    2. bool         -> "boolean"   (before int; bool is a subclass of int)
+    3. int / float  -> "number"
+    4. str          -> "string"
+    5. Pair         -> "pair"      (duck-typed via fst/snd attributes)
+    6. list         -> "list"
+    7. callable     -> "function"  (checked after list/pair to avoid false positives)
+    8. anything else -> "object"
 
     Args:
         value: Any Python value.
@@ -76,7 +99,7 @@ def is_type(value: Any) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Predicates — specialisations of is_type
+# Predicates — direct checks (no double dispatch through is_type)
 # ---------------------------------------------------------------------------
 
 def is_number(value: Any) -> bool:
@@ -86,9 +109,9 @@ def is_number(value: Any) -> bool:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "number".
+        True for int/float values (excluding bool), False otherwise.
     """
-    return is_type(value) == _TAG_NUMBER
+    return not isinstance(value, bool) and isinstance(value, (int, float))
 
 
 def is_string(value: Any) -> bool:
@@ -98,9 +121,9 @@ def is_string(value: Any) -> bool:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "string".
+        True for str values, False otherwise.
     """
-    return is_type(value) == _TAG_STRING
+    return isinstance(value, str)
 
 
 def is_bool(value: Any) -> bool:
@@ -110,21 +133,29 @@ def is_bool(value: Any) -> bool:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "boolean".
+        True for bool values, False otherwise.
     """
-    return is_type(value) == _TAG_BOOLEAN
+    return isinstance(value, bool)
 
 
 def is_function(value: Any) -> bool:
     """Return True if *value* is callable (function, lambda, class with __call__).
 
+    Values that match a more specific type tag (list, pair) are not considered
+    functions even if they happen to be callable.
+
     Args:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "function".
+        True for callable values that are not None, bool, int, float, str,
+        list, or pair, False otherwise.
     """
-    return is_type(value) == _TAG_FUNCTION
+    if value is None or isinstance(value, (bool, int, float, str, list)):
+        return False
+    if hasattr(value, 'fst') and hasattr(value, 'snd'):
+        return False
+    return callable(value)
 
 
 def is_list(value: Any) -> bool:
@@ -134,21 +165,21 @@ def is_list(value: Any) -> bool:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "list".
+        True for list values, False otherwise.
     """
-    return is_type(value) == _TAG_LIST
+    return isinstance(value, list)
 
 
 def is_pair(value: Any) -> bool:
-    """Return True if *value* is a Pair.
+    """Return True if *value* is a Pair (duck-typed via fst/snd attributes).
 
     Args:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "pair".
+        True for objects with both ``fst`` and ``snd`` attributes, False otherwise.
     """
-    return is_type(value) == _TAG_PAIR
+    return hasattr(value, 'fst') and hasattr(value, 'snd')
 
 
 def is_nothing_type(value: Any) -> bool:
@@ -158,13 +189,13 @@ def is_nothing_type(value: Any) -> bool:
         value: Any Python value.
 
     Returns:
-        True when is_type(value) == "nothing".
+        True when value is None, False otherwise.
     """
-    return is_type(value) == _TAG_NOTHING
+    return value is None
 
 
 # ---------------------------------------------------------------------------
-# camelCase aliases (cross-language consistency)
+# camelCase aliases (cross-language API consistency)
 # ---------------------------------------------------------------------------
 isType = is_type
 isNumber = is_number

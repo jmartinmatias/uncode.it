@@ -1,66 +1,98 @@
 /**
- * memoize — Level 0 Primitive
- * Cache the results of a pure function. Same input → cached output instead of recomputation.
+ * memoize -- Level 0 Primitive
+ *
+ * Cache the results of a pure function. Same input -> cached output
+ * instead of recomputation.
  */
 
 export interface MemoizeOptions<T extends unknown[]> {
+  /** Maximum number of cached entries. Oldest entry is evicted when exceeded. */
   maxSize?: number
+  /** Custom key function. Must return a string that uniquely identifies the arguments. */
   keyFn?: (...args: T) => string
 }
 
+/**
+ * Memoize a function, caching results keyed by arguments.
+ *
+ * LRU eviction (when `maxSize` is set) uses Map insertion order for O(1)
+ * oldest-entry removal: `map.keys().next()` yields the least-recently-inserted key.
+ * On a cache hit the entry is deleted and re-inserted to refresh its position.
+ *
+ * @param fn - The pure function to memoize
+ * @param options - Optional maxSize and keyFn
+ * @returns A memoized version of fn
+ */
 export function memoize<T extends unknown[], R>(
   fn: (...args: T) => R,
-  options: MemoizeOptions<T> = {}
+  options: MemoizeOptions<T> = {},
 ): (...args: T) => R {
   const { maxSize, keyFn } = options
 
-  // Ordered list of keys for LRU eviction
-  const keyOrder: string[] = []
   const cache = new Map<string, R>()
 
-  const defaultKey = (...args: T): string => {
-    if (args.length === 1 && typeof args[0] !== 'object') {
-      return String(args[0])
-    }
-    // For multiple or object args, use JSON (or reference-based via Map instead)
-    return args.map((a) => {
-      if (typeof a === 'object' && a !== null) {
-        // Use a symbol-based id for reference equality
-        return getRefId(a as object)
-      }
-      return String(a)
-    }).join('|')
-  }
-
-  // Reference identity map for object args
+  /**
+   * Reference identity map for object arguments. Uses a WeakMap so that
+   * entries are garbage-collected when the object is no longer reachable,
+   * preventing unbounded growth of the ID counter.
+   */
   const refMap = new WeakMap<object, number>()
   let refCounter = 0
+
   const getRefId = (obj: object): string => {
-    if (!refMap.has(obj)) {
-      refMap.set(obj, refCounter++)
+    let id = refMap.get(obj)
+    if (id === undefined) {
+      id = refCounter++
+      refMap.set(obj, id)
     }
-    return `ref:${refMap.get(obj)}`
+    return `ref:${id}`
+  }
+
+  /**
+   * Default key function. Distinguishes null, undefined, and primitive types
+   * by prefixing with the typeof tag to avoid collisions (e.g. the string
+   * "undefined" vs the value undefined).
+   */
+  const defaultKey = (...args: T): string => {
+    if (args.length === 1) {
+      const a = args[0]
+      if (a !== null && typeof a === 'object') {
+        return getRefId(a as object)
+      }
+      // Prefix with type to distinguish null/"null", undefined/"undefined", etc.
+      return `${typeof a}:${String(a)}`
+    }
+    return args
+      .map((a) => {
+        if (a !== null && typeof a === 'object') {
+          return getRefId(a as object)
+        }
+        return `${typeof a}:${String(a)}`
+      })
+      .join('|')
   }
 
   return (...args: T): R => {
     const key = keyFn ? keyFn(...args) : defaultKey(...args)
 
     if (cache.has(key)) {
-      return cache.get(key) as R
+      // Refresh position for LRU: delete + re-insert is O(1)
+      const value = cache.get(key) as R
+      cache.delete(key)
+      cache.set(key, value)
+      return value
     }
 
-    // Compute (may throw — do not cache errors)
+    // Compute (may throw -- do not cache errors)
     const result = fn(...args)
 
-    // Evict oldest if maxSize exceeded
+    // Evict oldest if maxSize exceeded (Map.keys() yields insertion order)
     if (maxSize !== undefined && cache.size >= maxSize) {
-      const oldest = keyOrder.shift()!
+      const oldest = cache.keys().next().value!
       cache.delete(oldest)
     }
 
     cache.set(key, result)
-    keyOrder.push(key)
-
     return result
   }
 }
