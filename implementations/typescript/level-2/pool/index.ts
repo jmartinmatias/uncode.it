@@ -1,6 +1,15 @@
 /**
  * pool — Level 2 Primitive
  * Resource pool with acquire/release, max size, health checks.
+ *
+ * Design notes (performance):
+ * - `currentTotal` is recomputed as `inUse.size + available.length` on each
+ *   acquire. This avoids stale-counter bugs when resources are destroyed
+ *   (e.g. failing health checks decrement `totalCreated`). The addition is
+ *   O(1) and cheaper than tracking a separate mutable counter.
+ * - `waiters.findIndex()` on timeout is O(n) in the number of waiting
+ *   callers. In practice the waiter queue is small (bounded by concurrent
+ *   callers). A Map<resolve, index> would add complexity for negligible gain.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────

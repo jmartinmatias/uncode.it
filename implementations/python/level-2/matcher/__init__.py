@@ -3,6 +3,16 @@ matcher — Pattern Matching & Case Expressions
 
 Provides readable case expressions for matching on values, types, and predicates
 without complex if/else chains, inspired by functional programming pattern matching.
+
+Pattern resolution order:
+    1. **Type patterns** — ``isinstance(value, pattern)`` when pattern is a ``type``.
+    2. **Compiled regex** — ``pattern.match(str(value))`` for compiled ``re.Pattern``.
+    3. **Callable predicates** — ``bool(pattern(value))``, but built-in types
+       passed as callables (e.g. ``int``, ``str``) are detected via ``builtins``
+       and treated as type patterns to avoid false positives.
+    4. **Literal values** — ``value == pattern`` for everything else.
+
+    If a pattern check raises an exception it is silently treated as a non-match.
 """
 
 from typing import (

@@ -3,6 +3,12 @@ pool — Resource Pooling
 
 Provides resource pooling functionality for managing and reusing expensive resources
 like database connections, file handles, or network connections.
+
+Eager initialization:
+    On construction the ``Pool`` eagerly creates ``min_size`` resources via
+    ``_ensure_min_resources()``.  If ``create_fn`` is expensive (e.g. opening a
+    TCP connection), the constructor will block until all minimum resources are
+    ready.  Set ``min_size=0`` to defer all creation to the first ``acquire()``.
 """
 
 import asyncio

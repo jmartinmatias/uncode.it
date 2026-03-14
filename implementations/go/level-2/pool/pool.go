@@ -1,6 +1,13 @@
 // Package pool provides a generic resource pool with optional acquisition timeout.
 // Resources are pre-created at construction.  Acquire blocks until a resource is
 // available or the timeout elapses.  Release returns a resource for reuse.
+//
+// Limitations:
+//   - The pool has a fixed capacity set at construction. Releasing more resources
+//     than were acquired (or releasing resources that were not acquired from this
+//     pool) is a programming error and is silently dropped to prevent overfilling
+//     the internal channel.
+//   - There is no health-check or eviction mechanism for stale resources.
 package pool
 
 import (
@@ -53,8 +60,14 @@ func (p *Pool[T]) Acquire() (T, error) {
 }
 
 // Release returns a resource to the pool for reuse.
+// If the pool is already at capacity the resource is silently dropped to
+// prevent blocking or overfilling the internal channel.
 func (p *Pool[T]) Release(resource T) {
-	p.resources <- resource
+	select {
+	case p.resources <- resource:
+	default:
+		// Pool is full — drop the resource to prevent blocking / overfill.
+	}
 }
 
 // Size returns the number of resources currently available in the pool.

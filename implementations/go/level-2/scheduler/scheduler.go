@@ -1,8 +1,17 @@
 // Package scheduler provides one-shot, repeating, and delayed task scheduling.
+//
+// Limitations:
+//   - Schedule uses time.After internally; very large delay values are subject
+//     to the same constraints as time.Duration (max ~290 years).
+//   - Await may be called multiple times safely; all calls receive the same result.
+//   - Stop on a RepeatingTask is safe to call multiple times (idempotent).
+//   - There is no error reporting for panics inside scheduled tasks; callers
+//     should recover inside the task function if needed.
 package scheduler
 
 import (
 	"errors"
+	"sync"
 	"time"
 )
 
@@ -14,15 +23,17 @@ var ErrCancelled = errors.New("scheduled task cancelled")
 // schedule — one-shot delayed task
 // ---------------------------------------------------------------------------
 
-type result[T any] struct {
+type outcome[T any] struct {
 	val T
 	err error
 }
 
 // Scheduled holds the outcome of a one-shot scheduled task.
 type Scheduled[T any] struct {
-	out    chan result[T]
+	done   chan struct{}
+	result outcome[T]
 	cancel chan struct{}
+	once   sync.Once // ensures result is written exactly once
 }
 
 // Schedule runs task after delayMs milliseconds.
@@ -30,29 +41,36 @@ type Scheduled[T any] struct {
 // is cancelled.
 func Schedule[T any](task func() T, delayMs int) *Scheduled[T] {
 	s := &Scheduled[T]{
-		out:    make(chan result[T], 1),
+		done:   make(chan struct{}),
 		cancel: make(chan struct{}, 1),
 	}
 	go func() {
 		select {
 		case <-s.cancel:
-			var zero T
-			s.out <- result[T]{zero, ErrCancelled}
+			s.once.Do(func() {
+				var zero T
+				s.result = outcome[T]{zero, ErrCancelled}
+				close(s.done)
+			})
 		case <-time.After(time.Duration(delayMs) * time.Millisecond):
-			s.out <- result[T]{task(), nil}
+			s.once.Do(func() {
+				s.result = outcome[T]{task(), nil}
+				close(s.done)
+			})
 		}
 	}()
 	return s
 }
 
 // Await blocks until the task completes and returns its result and any error.
+// Await may be called multiple times; all calls return the same result.
 func (s *Scheduled[T]) Await() (T, error) {
-	r := <-s.out
-	return r.val, r.err
+	<-s.done
+	return s.result.val, s.result.err
 }
 
 // Cancel cancels the pending task.  If the task has already fired this is a
-// no-op (the value is already in the out channel).
+// no-op (the value is already resolved).
 func (s *Scheduled[T]) Cancel() {
 	select {
 	case s.cancel <- struct{}{}:
@@ -68,6 +86,7 @@ func (s *Scheduled[T]) Cancel() {
 type RepeatingTask struct {
 	ticker *time.Ticker
 	done   chan struct{}
+	stop   sync.Once
 }
 
 // ScheduleRepeating runs task at every intervalMs milliseconds until Stop is
@@ -91,9 +110,12 @@ func ScheduleRepeating(task func(), intervalMs int) *RepeatingTask {
 }
 
 // Stop halts the repeating task.  Subsequent ticks are suppressed.
+// Stop is safe to call multiple times (idempotent).
 func (rt *RepeatingTask) Stop() {
-	rt.ticker.Stop()
-	close(rt.done)
+	rt.stop.Do(func() {
+		rt.ticker.Stop()
+		close(rt.done)
+	})
 }
 
 // ---------------------------------------------------------------------------

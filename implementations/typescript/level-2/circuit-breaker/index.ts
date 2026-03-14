@@ -2,6 +2,15 @@
  * circuit-breaker — Level 2 Primitive
  * Fault tolerance via the circuit breaker pattern.
  * States: closed (normal) → open (fail-fast) → half-open (probe) → closed.
+ *
+ * Design notes:
+ * - The generic constraint `T extends (...args: any[]) => any` uses `any[]`
+ *   intentionally: this is the standard TypeScript idiom for "any callable",
+ *   matching the built-in `Parameters<T>` / `ReturnType<T>` utility types.
+ *   Using `unknown[]` would break call-site type inference.
+ * - `Date.now()` is used directly for simplicity. For testing with controlled
+ *   time, inject a custom clock via the `now` option, or use fake timers
+ *   (e.g. `vi.useFakeTimers()`, `sinon.useFakeTimers()`).
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -17,6 +26,8 @@ export interface CircuitBreakerOptions {
   timeout?: number
   /** Callback on state transitions. */
   onStateChange?: (from: CircuitState, to: CircuitState) => void
+  /** Injectable clock for testability. Default: Date.now. */
+  now?: () => number
 }
 
 export class CircuitBreakerOpenError extends Error {
@@ -50,23 +61,24 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     successThreshold = 1,
     timeout = 60_000,
     onStateChange,
+    now = Date.now,
   } = options
 
   let state: CircuitState = 'closed'
   let failureCount = 0
   let successCount = 0
-  let lastStateChangeTime = Date.now()
+  let lastStateChangeTime = now()
 
   function changeState(next: CircuitState): void {
     const prev = state
     if (prev === next) return
     state = next
-    lastStateChangeTime = Date.now()
+    lastStateChangeTime = now()
     onStateChange?.(prev, next)
   }
 
   function checkState(): void {
-    if (state === 'open' && Date.now() - lastStateChangeTime >= timeout) {
+    if (state === 'open' && now() - lastStateChangeTime >= timeout) {
       changeState('half-open')
       successCount = 0
     }

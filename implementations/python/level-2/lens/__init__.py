@@ -2,6 +2,13 @@
 lens — Functional Optics
 
 Provides composable getter/setter pairs (lenses) for immutable data transformations.
+
+Performance note — attr_lens / key_lens deepcopy cost:
+    ``attr_lens`` and ``key_lens`` use ``copy.deepcopy`` in their setters to
+    guarantee immutability.  For large or deeply-nested objects this can be
+    expensive.  When performance is critical, supply a custom setter that uses
+    shallow copies or structural sharing (e.g. ``dataclasses.replace``,
+    ``namedtuple._replace``, or ``{**d, key: val}``).
 """
 
 from typing import Any, Callable, TypeVar, Generic
@@ -207,19 +214,27 @@ def key_lens(key: Any) -> Lens[dict, Any]:
 
 def index_lens(index: int) -> Lens[list, Any]:
     """Create a lens for list index access.
-    
+
     Args:
         index: The index to access in lists
-        
+
     Returns:
         A lens for getting/setting the specified index
     """
     def getter(obj: list) -> Any:
         return obj[index]
-    
+
     def setter(obj: list, value: Any) -> list:
         new_list = obj.copy()
         new_list[index] = value
         return new_list
-    
+
     return Lens(getter, setter)
+
+
+__all__ = [
+    'Lens',
+    'lens', 'get', 'set', 'modify', 'compose',
+    'attr_lens', 'key_lens', 'index_lens',
+    'Getter', 'Setter', 'Transform',
+]

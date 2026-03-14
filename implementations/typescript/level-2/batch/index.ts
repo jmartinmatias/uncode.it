@@ -40,6 +40,17 @@ export class BatchOverflowError extends Error {
 
 // ─── Batch processor (stateful, auto-flush) ──────────────────────────────────
 
+/**
+ * Creates a stateful batch processor.
+ *
+ * Design notes (performance):
+ * - drop-oldest overflow uses a simple array with shift(). For most real-world
+ *   buffer sizes (< 10 000 items) V8 handles shift() efficiently. For very
+ *   large buffers, consider an index-based circular buffer wrapper externally.
+ * - Auto-flush when the batch size is reached is intentionally fire-and-forget
+ *   inside add() — callers who need back-pressure should await flush() or
+ *   close() explicitly.
+ */
 export function batchProcessor<T, R>(
   options: BatchProcessorOptions<T, R>,
 ): BatchProcessor<T, R> {
@@ -50,7 +61,7 @@ export function batchProcessor<T, R>(
 
   if (flushInterval > 0) {
     timer = setInterval(() => {
-      if (buffer.length > 0) flush()
+      if (buffer.length > 0) void flush()
     }, flushInterval)
   }
 
@@ -71,6 +82,9 @@ export function batchProcessor<T, R>(
           case 'drop-newest':
             return // silently drop the new item
           case 'drop-oldest':
+            // shift() is O(n) but acceptable for typical buffer sizes.
+            // For very large maxBuffer values, an index-based ring buffer
+            // would be more appropriate — see design notes above.
             buffer.shift()
             break
           case 'error':
@@ -80,9 +94,9 @@ export function batchProcessor<T, R>(
 
       buffer.push(item)
 
-      // Auto-flush when batch size reached
+      // Auto-flush when batch size reached (fire-and-forget — see design notes)
       if (buffer.length >= size) {
-        flush()
+        void flush()
       }
     },
 

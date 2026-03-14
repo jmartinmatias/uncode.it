@@ -3,6 +3,11 @@ scheduler — Task Scheduling
 
 Provides task scheduling functionality for delayed and repeating execution,
 supporting both synchronous and asynchronous tasks.
+
+Polling interval:
+    ``CronScheduler._run_scheduler`` polls every **100 ms** (``time.sleep(0.1)``).
+    This means jobs may fire up to 100 ms late.  For sub-millisecond accuracy,
+    use ``schedule()`` / ``schedule_repeating()`` which rely on ``threading.Timer``.
 """
 
 import asyncio

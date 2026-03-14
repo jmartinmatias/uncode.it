@@ -59,6 +59,18 @@ func TestSchedule(t *testing.T) {
 			t.Errorf("expected (42, nil), got (%v, %v)", val, err)
 		}
 	})
+
+	t.Run("S6: Await can be called multiple times", func(t *testing.T) {
+		s := Schedule(func() int { return 99 }, 10)
+		v1, e1 := s.Await()
+		v2, e2 := s.Await()
+		if e1 != nil || e2 != nil {
+			t.Errorf("expected no errors, got e1=%v e2=%v", e1, e2)
+		}
+		if v1 != 99 || v2 != 99 {
+			t.Errorf("expected (99,99), got (%d,%d)", v1, v2)
+		}
+	})
 }
 
 func TestScheduleRepeating(t *testing.T) {
@@ -84,6 +96,17 @@ func TestScheduleRepeating(t *testing.T) {
 		if count.Load() != snapshot {
 			t.Errorf("task fired after Stop(): count went from %d to %d", snapshot, count.Load())
 		}
+	})
+
+	t.Run("S3: double Stop does not panic", func(t *testing.T) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("double Stop panicked: %v", r)
+			}
+		}()
+		rt := ScheduleRepeating(func() {}, 20)
+		rt.Stop()
+		rt.Stop()
 	})
 }
 

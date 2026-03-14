@@ -144,14 +144,14 @@ async function run() {
     return seen.length === 1 && seen[0] === 42
   })
 
-  // S13: MatchError message includes the value
-  await test('S13: MatchError contains the unmatched value', () => {
+  // S13: MatchError message includes the type (value redacted for security)
+  await test('S13: MatchError contains type info (value redacted)', () => {
     const m = matcher<number, string>().when(() => false, () => 'x').build()
     try {
       m(99)
       return false
     } catch (e) {
-      return e instanceof MatchError && (e as MatchError).message.includes('99')
+      return e instanceof MatchError && (e as MatchError).message.includes('number')
     }
   })
 

@@ -9,6 +9,12 @@ Protocol:
 
 All transformation operations (map, filter, take, drop) are lazy —
 they return new iterators that produce values on demand.
+
+List materialization:
+    ``SequenceIterator.__init__`` calls ``list(collection)`` to support
+    ``reset()`` and ``has_next()`` via random access.  This means generators
+    and other single-pass iterables are **fully materialized into memory** on
+    construction.  For very large or infinite sources, use ``Stream`` instead.
 """
 
 from __future__ import annotations

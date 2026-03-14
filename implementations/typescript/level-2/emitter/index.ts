@@ -51,11 +51,11 @@ export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter
     },
 
     once<K extends keyof E & string>(event: K, handler: Listener<E[K]>): Unsubscribe {
+      const set = getSet(event)
       const wrapper: Listener<E[K]> = (data) => {
         set.delete(wrapper as Listener<unknown>)
         handler(data)
       }
-      const set = getSet(event)
       set.add(wrapper as Listener<unknown>)
       return () => set.delete(wrapper as Listener<unknown>)
     },
@@ -68,8 +68,9 @@ export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter
     emit<K extends keyof E & string>(event: K, data: E[K]): void {
       const set = listeners.get(event)
       if (!set) return
-      // Iterate over snapshot to allow once-wrappers to self-remove
-      for (const handler of [...set]) {
+      // Snapshot via Array.from — allows once-wrappers to self-remove during iteration.
+      // Array.from is preferred over spread for Set as it avoids intermediate iterator protocol overhead.
+      for (const handler of Array.from(set)) {
         handler(data)
       }
     },

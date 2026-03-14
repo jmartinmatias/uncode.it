@@ -30,7 +30,7 @@ async function run() {
   await test('S2: one fails', () => {
     const v = validator<number>({ check: x => x > 0, message: 'must be positive' })
     const result = v(-1)
-    return result.isOk() === false && deepEqual(result.errors, ['must be positive'])
+    return result.isOk() === false && deepEqual(result.getErrors(), ['must be positive'])
   })
 
   // S3: Multiple fail — ALL errors collected (no short-circuit)
@@ -40,7 +40,7 @@ async function run() {
       { check: x => x % 2 === 0, message: 'even' },
     )
     const result = v(-3)
-    return result.isOk() === false && deepEqual(result.errors, ['positive', 'even'])
+    return result.isOk() === false && deepEqual(result.getErrors(), ['positive', 'even'])
   })
 
   // S4: Does not short-circuit — both checks run even if first fails
@@ -61,7 +61,7 @@ async function run() {
       message: x => `"${x}" too short`,
     })
     const result = v('ab')
-    return result.isOk() === false && deepEqual(result.errors, ['"ab" too short'])
+    return result.isOk() === false && deepEqual(result.getErrors(), ['"ab" too short'])
   })
 
   // S6: Empty validator — always ok
@@ -77,7 +77,7 @@ async function run() {
     const combined = v1.and(v2)
     const pass = combined(50).isOk() === true
     const fail = combined(-1)
-    return pass && fail.isOk() === false && deepEqual(fail.errors, ['positive'])
+    return pass && fail.isOk() === false && deepEqual(fail.getErrors(), ['positive'])
   })
 
   // S8: Object validation — multiple rules on object fields
@@ -87,7 +87,7 @@ async function run() {
       { check: x => x.age > 0,       message: 'age positive'  },
     )
     const result = v({ name: '', age: -1 })
-    return result.isOk() === false && deepEqual(result.errors, ['name required', 'age positive'])
+    return result.isOk() === false && deepEqual(result.getErrors(), ['name required', 'age positive'])
   })
 
   // S9: Ok returns original input via getOrElse
@@ -113,7 +113,7 @@ async function run() {
       message: 'positive',
     })
     const result = await v(-1)
-    return result.isOk() === false && deepEqual(result.errors, ['positive'])
+    return result.isOk() === false && deepEqual(result.getErrors(), ['positive'])
   })
 
   // S12: .and() chains rules from both validators
@@ -122,7 +122,7 @@ async function run() {
     const v2 = validator<number>({ check: x => x % 2 === 0, message: 'even' })
     const combined = v1.and(v2)
     const result = combined(-3)
-    return deepEqual(result.errors, ['positive', 'even'])
+    return deepEqual(result.getErrors(), ['positive', 'even'])
   })
 
   // S13: .and() does not mutate original validators

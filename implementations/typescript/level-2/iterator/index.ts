@@ -2,15 +2,31 @@
  * iterator — Level 2 Primitive
  * Lazy iterator with map, filter, take, reduce.
  * Unified interface for iterating over any collection or sequence.
+ *
+ * Design notes:
+ * - The `Iter<T>` interface deliberately differs from `globalThis.Iterator`
+ *   (the ES iterator protocol) by providing `hasNext()/next()/reset()` —
+ *   a pull-based cursor pattern common in functional libraries.
+ * - `filter` eagerly primes the first matching element on construction
+ *   so that `hasNext()` returns a correct answer immediately. This is
+ *   inherent to the hasNext/next protocol — the filter must look ahead
+ *   to know whether a next value exists. The eager prime only consumes
+ *   a single matching element, not the whole source.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export interface Iterator<T> {
+export interface Iter<T> {
   hasNext(): boolean
   next(): T
   reset(): void
 }
+
+/**
+ * @deprecated Use `Iter<T>` instead. Kept for backward compatibility.
+ * Shadows `globalThis.Iterator` — prefer the `Iter` alias in new code.
+ */
+export type Iterator<T> = Iter<T>
 
 // ─── Core factory ────────────────────────────────────────────────────────────
 

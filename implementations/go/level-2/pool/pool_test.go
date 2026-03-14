@@ -103,6 +103,24 @@ func TestPool(t *testing.T) {
 		}
 	})
 
+	t.Run("S8a: Release on full pool does not block or panic", func(t *testing.T) {
+		p := NewPool(func() int { return 1 }, 2)
+		// Pool is already full (2/2). Extra release should be silently dropped.
+		done := make(chan struct{})
+		go func() {
+			p.Release(99) // would block forever without the guard
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(200 * time.Millisecond):
+			t.Error("Release blocked on full pool — overfill guard missing")
+		}
+		if p.Size() != 2 {
+			t.Errorf("expected size=2 (capped), got %d", p.Size())
+		}
+	})
+
 	t.Run("S8: pool without timeout blocks and returns when released", func(t *testing.T) {
 		p := NewPool(func() int { return 42 }, 1)
 		r, _ := p.Acquire()

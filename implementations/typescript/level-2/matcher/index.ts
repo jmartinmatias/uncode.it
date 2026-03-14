@@ -3,13 +3,21 @@
  * Readable pattern-matching via an immutable builder.
  * Supports value equality, predicate functions, and a default (otherwise) case.
  * First match wins; throws MatchError when no case matches and no default.
+ *
+ * Design notes (performance):
+ * - Each when()/otherwise() returns a NEW builder (immutable API). The cases
+ *   array is copied per call via spread to maintain immutability. For typical
+ *   matcher chains (< 50 patterns) this is negligible. The final build()
+ *   snapshots once, so the match function itself has zero allocation overhead.
  */
 
 // ─── Error ────────────────────────────────────────────────────────────────────
 
 export class MatchError extends Error {
   constructor(value: unknown) {
-    super(`No match found for value: ${JSON.stringify(value)}`)
+    // Redact the actual value to avoid leaking sensitive data (passwords, tokens, PII)
+    // in error messages / stack traces. Only the type is disclosed.
+    super(`No match found for value of type '${typeof value}'`)
     this.name = 'MatchError'
   }
 }

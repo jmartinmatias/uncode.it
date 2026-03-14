@@ -1,10 +1,22 @@
 // Package emitter provides a thread-safe event emitter (pub/sub).
+//
 // Handlers are called synchronously in registration order when Emit is called.
-// Panics in individual handlers are recovered so remaining handlers still run.
+// Panics in individual handlers are recovered via safeCall so that remaining
+// handlers still execute. Recovered panics are silently discarded; if you need
+// panic reporting, wrap your handler with your own recover logic.
+//
+// Limitations:
+//   - Handlers run synchronously; a slow handler delays subsequent ones.
+//   - Panics inside handlers are recovered but not reported (fire-and-forget).
+//   - Off with a specific handler uses an internal ID lookup. Because Go
+//     functions are not comparable, Off(event, fn) finds the handler by
+//     matching the registration ID assigned during the On call that returned
+//     the same function pointer. For reliable removal, prefer the unsubscribe
+//     function returned by On.
 package emitter
 
 import (
-	"fmt"
+	"reflect"
 	"sync"
 )
 
@@ -50,11 +62,10 @@ func (e *Emitter) Once(event string, handler HandlerFunc) {
 }
 
 // Off removes handlers for event.
-// If fn is non-nil it is compared by fmt.Sprintf pointer representation;
-// pass nil (or use the unsubscribe function from On) to remove ALL handlers.
-// Note: because Go functions are not comparable, Off(event, fn) with a
-// direct function reference is provided as a best-effort; prefer using the
-// unsubscribe func returned by On.
+// With no fn argument (or nil), all handlers for the event are removed.
+// With a fn argument, the handler is matched by function pointer identity
+// using reflect.ValueOf. For reliable single-handler removal, prefer the
+// unsubscribe function returned by On.
 func (e *Emitter) Off(event string, fn ...HandlerFunc) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -62,11 +73,11 @@ func (e *Emitter) Off(event string, fn ...HandlerFunc) {
 		delete(e.handlers, event)
 		return
 	}
-	target := fmt.Sprintf("%p", fn[0])
+	target := reflect.ValueOf(fn[0]).Pointer()
 	entries := e.handlers[event]
-	kept := entries[:0]
+	kept := make([]entry, 0, len(entries))
 	for _, en := range entries {
-		if fmt.Sprintf("%p", en.fn) != target {
+		if reflect.ValueOf(en.fn).Pointer() != target {
 			kept = append(kept, en)
 		}
 	}

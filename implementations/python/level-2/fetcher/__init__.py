@@ -5,7 +5,15 @@ Provides HTTP/data fetching with built-in retry, timeout, and error handling,
 eliminating the need for explicit try/catch patterns.
 
 Note: This implementation uses stdlib only for maximum compatibility.
-In production, you might prefer aiohttp or httpx.
+In production, you might prefer ``aiohttp`` or ``httpx``.
+
+Blocking I/O warning:
+    The underlying ``_sync_fetch`` uses ``urllib.request.urlopen``, which
+    performs **blocking** socket I/O.  When called from an ``async`` context
+    (via ``fetcher()``), the blocking call runs on the event-loop thread,
+    which **will stall** the loop for the duration of the HTTP request.
+    For production async usage, replace ``_sync_fetch`` with an ``aiohttp``
+    or ``httpx`` backend.
 """
 
 from typing import (

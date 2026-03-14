@@ -312,3 +312,10 @@ def batch_iter(items: Sequence[T], batch_size: int) -> Iterator[List[T]]:
 
 # Backwards compatibility alias (keeping the more Pythonic name as primary)
 batchBy = batch_by
+
+__all__ = [
+    'batch', 'batch_by', 'batch_by_sync',
+    'take', 'take_while', 'skip',
+    'chunk_by', 'windowed', 'batch_iter',
+    'BatchProcessor', 'SyncBatchProcessor',
+]

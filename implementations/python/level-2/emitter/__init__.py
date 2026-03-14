@@ -3,6 +3,13 @@ emitter — Event Emission Patterns
 
 Provides event emitter functionality for implementing observer patterns
 and decoupled communication between components.
+
+Error handling:
+    When an event listener raises an exception during ``emit()``, the error
+    is logged via the ``logging`` module at WARNING level and execution
+    continues to the next listener.  The exception is **not** re-raised,
+    so a single misbehaving listener cannot break other listeners or the
+    emitter itself.
 """
 
 import logging

@@ -5,24 +5,27 @@
 
 // ─── Result types ────────────────────────────────────────────────────────────
 
-export type ValidationResult<T> = {
-  isOk(): boolean
-  getOrElse(fallback: T): T
-  errors?: string[]
-}
+export type ValidationResult<T> =
+  | { readonly kind: 'ok'; isOk(): true; getOrElse(fallback: T): T; getErrors(): string[] }
+  | { readonly kind: 'err'; isOk(): false; getOrElse(fallback: T): T; getErrors(): string[] }
 
 function makeOk<T>(value: T): ValidationResult<T> {
   return {
-    isOk: () => true,
+    kind: 'ok' as const,
+    isOk: () => true as const,
     getOrElse: (_: T) => value,
+    getErrors: () => [],
   }
 }
 
-function makeErr<T>(errors: string[]): ValidationResult<T> {
+function makeErr<T>(errors: readonly string[]): ValidationResult<T> {
+  // Freeze the errors array so consumers cannot mutate internal state
+  const frozenErrors = Object.freeze([...errors]) as string[]
   return {
-    isOk: () => false,
-    errors,
+    kind: 'err' as const,
+    isOk: () => false as const,
     getOrElse: (fallback: T) => fallback,
+    getErrors: () => frozenErrors,
   }
 }
 
@@ -44,10 +47,14 @@ function resolveMessage<T>(msg: string | ((v: T) => string), value: T): string {
 
 // ─── Sync Validator ───────────────────────────────────────────────────────────
 
+/** Symbol used to store rules privately — not enumerable, not accessible via string keys. */
+const RULES = Symbol('validator.rules')
+
 export interface Validator<T> {
   (value: T): ValidationResult<T>
   and(other: Validator<T>): Validator<T>
-  _rules: Rule<T>[]
+  /** @internal — symbol-keyed, not part of the public API. */
+  [RULES]: Rule<T>[]
 }
 
 function buildValidator<T>(rules: Rule<T>[]): Validator<T> {
@@ -63,8 +70,8 @@ function buildValidator<T>(rules: Rule<T>[]): Validator<T> {
 
   return Object.assign(fn, {
     and: (other: Validator<T>): Validator<T> =>
-      buildValidator([...rules, ...other._rules]),
-    _rules: rules,
+      buildValidator([...rules, ...other[RULES]]),
+    [RULES]: rules,
   }) as Validator<T>
 }
 

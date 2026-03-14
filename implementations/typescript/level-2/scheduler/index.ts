@@ -29,11 +29,20 @@ export interface RepeatingTask {
  * Schedule a task to run after a delay.
  * Returns a handle with a promise (resolves to Result) and a cancel function.
  */
+/**
+ * Schedule a task to run after a delay.
+ * Returns a handle with a promise (resolves to Result) and a cancel function.
+ *
+ * When cancelled, the promise resolves with Err('cancelled') so that
+ * awaiting callers are never left hanging with an unresolved promise.
+ */
 export function schedule<T>(task: () => T | Promise<T>, delayMs: number): ScheduledTask<T> {
   let timer: ReturnType<typeof setTimeout> | null = null
   let cancelled = false
+  let resolvePromise: ((value: Result<T, unknown>) => void) | null = null
 
   const promise = new Promise<Result<T, unknown>>((resolve) => {
+    resolvePromise = resolve
     timer = setTimeout(async () => {
       timer = null
       if (cancelled) return
@@ -49,11 +58,14 @@ export function schedule<T>(task: () => T | Promise<T>, delayMs: number): Schedu
   return {
     promise,
     cancel(): void {
+      if (cancelled) return
       cancelled = true
       if (timer !== null) {
         clearTimeout(timer)
         timer = null
       }
+      // Resolve with Err so awaiting callers are not left pending forever
+      resolvePromise?.(err('cancelled'))
     },
   }
 }
@@ -98,9 +110,27 @@ export function scheduleRepeating(
 }
 
 /**
- * Pure delay — returns a promise that resolves after ms milliseconds.
+ * A cancellable delay handle. Wraps a Promise with a cancel method.
+ *
+ * Unlike the pattern of augmenting Promise with extra properties (which
+ * mutates the promise instance and can confuse type checkers), this uses
+ * a clean interface with explicit `promise` and `cancel` fields.
+ * The object is also thenable, so it can be awaited directly.
  */
-export function delay(ms: number): Promise<void> & { cancel: CancelFn } {
+export interface DelayHandle {
+  /** The underlying promise — resolves after the delay (or immediately on cancel). */
+  promise: Promise<void>
+  /** Cancel the delay, resolving the promise immediately. */
+  cancel: CancelFn
+  /** Thenable — allows `await delay(ms)` directly. */
+  then: Promise<void>['then']
+}
+
+/**
+ * Pure delay — returns a thenable handle that resolves after ms milliseconds.
+ * Can be cancelled, which resolves the promise immediately.
+ */
+export function delay(ms: number): DelayHandle {
   let timer: ReturnType<typeof setTimeout> | null = null
   let resolveFn: (() => void) | null = null
 
@@ -110,17 +140,19 @@ export function delay(ms: number): Promise<void> & { cancel: CancelFn } {
       timer = null
       resolve()
     }, ms)
-  }) as Promise<void> & { cancel: CancelFn }
+  })
 
-  promise.cancel = () => {
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
-    resolveFn?.()
+  return {
+    promise,
+    cancel(): void {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      resolveFn?.()
+    },
+    then: promise.then.bind(promise),
   }
-
-  return promise
 }
 
 export default { schedule, scheduleRepeating, delay }

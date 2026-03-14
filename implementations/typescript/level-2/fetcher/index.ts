@@ -97,7 +97,13 @@ export function createFetcher(
       return err(e instanceof FetcherError ? e : new FetcherError('Invalid URL', e))
     }
 
-    const opts: FetcherOptions = { ...defaults, ...overrides }
+    // Deep-merge retry options so that per-request overrides don't clobber
+    // default retry fields (e.g., setting `retry: { maxAttempts: 5 }` per-request
+    // preserves the default `delayMs` / `backoff` from `defaults.retry`).
+    const mergedRetry = defaults.retry || overrides.retry
+      ? { ...defaults.retry, ...overrides.retry }
+      : undefined
+    const opts: FetcherOptions = { ...defaults, ...overrides, retry: mergedRetry }
     const method = opts.method ?? 'GET'
     const headers = { ...defaults.headers, ...overrides.headers }
     const bodyStr = opts.body != null

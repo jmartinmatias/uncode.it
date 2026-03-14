@@ -157,17 +157,28 @@ export function fromGenerator<T>(generatorFn: () => globalThis.Iterator<T>): Str
   return createStream(generatorFn)
 }
 
-/** Merge multiple streams by interleaving elements round-robin. */
+/**
+ * Merge multiple streams by interleaving elements round-robin.
+ *
+ * Uses a flag array to mark exhausted generators instead of splice(),
+ * avoiding O(n) array shifts on each exhausted stream. A final-pass
+ * check exits when all generators are done.
+ */
 export function merge<T>(...streams: Stream<T>[]): Stream<T> {
   return createStream(function* () {
     const gens = streams.map((s) => s[Symbol.iterator]())
-    while (gens.length > 0) {
-      for (let i = gens.length - 1; i >= 0; i--) {
-        const { value, done } = gens[i].next()
-        if (done) {
-          gens.splice(i, 1)
+    const done = new Array<boolean>(gens.length).fill(false)
+    let activeCount = gens.length
+
+    while (activeCount > 0) {
+      for (let i = 0; i < gens.length; i++) {
+        if (done[i]) continue
+        const result = gens[i].next()
+        if (result.done) {
+          done[i] = true
+          activeCount--
         } else {
-          yield value
+          yield result.value
         }
       }
     }
