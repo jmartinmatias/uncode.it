@@ -1,11 +1,11 @@
 {
-  "last_updated": "2026-03-14T01:17:01.617159+00:00",
+  "last_updated": "2026-03-14T02:19:45.574024+00:00",
   "summary": {
     "total_primitives": 185,
     "locked": 165,
-    "building": 1,
+    "building": 13,
     "blocked": 2,
-    "queued": 17,
+    "queued": 5,
     "avg_score": 4.91
   },
   "by_language": {
@@ -45,9 +45,9 @@
     "2": {
       "locked": 32,
       "total": 45,
-      "building": 1,
+      "building": 13,
       "blocked": 0,
-      "queued": 12,
+      "queued": 0,
       "avg_score": null
     },
     "3": {
@@ -1042,6 +1042,66 @@
       "timestamp": "2026-03-14T01:15:08.302030+00:00",
       "event": "primitive_locked",
       "target": "go/L2/batch"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/option"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/result"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/list"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/iterator"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/fetcher"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/stream"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/emitter"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/circuit-breaker"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/scheduler"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/pool"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/lens"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:45.573386+00:00",
+      "event": "primitive_building",
+      "target": "typescript/L2/batch"
     }
   ],
   "_primitives": {
@@ -1326,30 +1386,30 @@
       "has_spec": true
     },
     "typescript/L2/option": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/result": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/list": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/iterator": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
@@ -1375,58 +1435,58 @@
       "has_spec": true
     },
     "typescript/L2/fetcher": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/stream": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/emitter": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/circuit-breaker": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/scheduler": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/pool": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/lens": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },
     "typescript/L2/batch": {
-      "status": "queued",
+      "status": "building",
       "score": null,
-      "has_impl": false,
+      "has_impl": true,
       "has_test": false,
       "has_spec": true
     },

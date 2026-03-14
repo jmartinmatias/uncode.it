@@ -1083,52 +1083,52 @@
       "has_spec": true
     },
     "typescript/L2/batch": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/circuit-breaker": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/emitter": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/fetcher": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/iterator": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/lens": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/list": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/matcher": {
@@ -1139,38 +1139,38 @@
       "has_spec": true
     },
     "typescript/L2/option": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/pool": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/result": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/scheduler": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/stream": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L2/transformer": {
@@ -1188,73 +1188,73 @@
       "has_spec": true
     },
     "go/L3/api-client": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/cache": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/middleware": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/monitor": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/pipeline": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/queue": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/router": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/state-machine": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/store": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L3/worker": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L3/api-client": {
@@ -1628,7 +1628,14 @@
       "target": "all",
       "result": "OK",
       "detail": "specs=[0, 1, 2, 3, 4, 5] langs=['go', 'python', 'typescript']"
+    },
+    {
+      "timestamp": "2026-03-14T02:19:52.885910+00:00",
+      "action": "scan",
+      "target": "all",
+      "result": "OK",
+      "detail": "specs=[0, 1, 2, 3, 4, 5] langs=['go', 'python', 'typescript']"
     }
   ],
-  "last_scan": "2026-03-14T01:12:46.957360+00:00"
+  "last_scan": "2026-03-14T02:19:52.885606+00:00"
 }

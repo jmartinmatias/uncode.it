@@ -3,18 +3,32 @@
 import pytest
 import sys
 import os
+import importlib
 from typing import Generator
 import asyncio
 
 
-# Ensure parent directory is in path for imports
-sys.path.insert(0, os.path.dirname(__file__))
+def pytest_collect_file(parent, file_path):
+    """Before collecting each test file, ensure its directory is first on
+    sys.path and clear any cached __init__ module so that
+    ``from __init__ import X`` resolves to the __init__.py in the same
+    directory as the test file, not a previously-cached one."""
+    if file_path.name.startswith("test_") and file_path.suffix == ".py":
+        test_dir = str(file_path.parent)
+        # Put this test's directory at the front of sys.path
+        if test_dir in sys.path:
+            sys.path.remove(test_dir)
+        sys.path.insert(0, test_dir)
+        # Evict any cached __init__ module so the next import picks up
+        # the correct __init__.py from this subdirectory
+        if "__init__" in sys.modules:
+            del sys.modules["__init__"]
 
 
 @pytest.fixture(scope="function")
 def event_loop() -> Generator:
     """Create an instance of the default event loop for each test case.
-    
+
     This fixture ensures that each async test gets its own fresh event loop,
     preventing issues with event loop conflicts and proper cleanup.
     """
