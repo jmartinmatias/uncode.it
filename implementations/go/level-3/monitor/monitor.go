@@ -7,6 +7,7 @@
 package monitor
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -36,8 +37,8 @@ type Reading[T any] struct {
 	Err       error
 }
 
-// Threshold defines a named condition to evaluate against each reading.
-type Threshold[T any] struct {
+// ThresholdConfig defines a named condition to evaluate against each reading.
+type ThresholdConfig[T any] struct {
 	Name     string
 	Check    func(T) bool // returns true when the threshold is breached
 	Severity Severity
@@ -50,18 +51,43 @@ type AlertEvent struct {
 	Timestamp time.Time
 }
 
-// handlerFunc is the type for event handler callbacks.
-type handlerFunc func(any)
+// ReadingFunc is called when a new reading is taken.
+type ReadingFunc[T any] func(value T)
 
-type handlerEntry struct {
+// AlertFunc is called when a threshold is breached.
+type AlertFunc[T any] func(threshold ThresholdConfig[T], value T)
+
+// RecoveryFunc is called when a threshold recovers.
+type RecoveryFunc[T any] func(threshold ThresholdConfig[T], value T)
+
+// ErrorFunc is called when the probe returns an error.
+type ErrorFunc func(err error)
+
+// typed handler entry with stable ID for unsubscription.
+type readingEntry[T any] struct {
 	id int
-	fn handlerFunc
+	fn ReadingFunc[T]
+}
+
+type alertEntry[T any] struct {
+	id int
+	fn AlertFunc[T]
+}
+
+type recoveryEntry[T any] struct {
+	id int
+	fn RecoveryFunc[T]
+}
+
+type errorEntry struct {
+	id int
+	fn ErrorFunc
 }
 
 // Options configures a Monitor.
 type Options[T any] struct {
 	Interval   time.Duration
-	Thresholds []Threshold[T]
+	Thresholds []ThresholdConfig[T]
 	WindowSize int
 	Cooldown   time.Duration
 }
@@ -73,25 +99,27 @@ type Monitor[T any] struct {
 
 	probe      func() (T, error)
 	interval   time.Duration
-	thresholds []Threshold[T]
+	thresholds []ThresholdConfig[T]
 	windowSize int
 	cooldown   time.Duration
 
 	// state
-	history  []Reading[T]
-	breached map[string]bool      // threshold name → currently breached
-	lastAlert map[string]time.Time // threshold name → last alert emission time
-	status   Status
-	running  bool
+	history   []Reading[T]
+	breached  map[string]bool      // threshold name -> currently breached
+	lastAlert map[string]time.Time // threshold name -> last alert emission time
+	status    Status
+	running   bool
 
 	// lifecycle
-	stopCh chan struct{}
-	doneCh chan struct{}
+	ctx    context.Context
+	cancel context.CancelFunc
 
-	// event system (separate lock to avoid deadlock with mu)
-	emu      sync.RWMutex
-	handlers map[string][]handlerEntry
-	nextID   int
+	// typed event handlers (guarded by mu)
+	readingHandlers  []readingEntry[T]
+	alertHandlers    []alertEntry[T]
+	recoveryHandlers []recoveryEntry[T]
+	errorHandlers    []errorEntry
+	nextID           int
 }
 
 // New creates a Monitor that polls probeFn according to opts.
@@ -114,49 +142,151 @@ func New[T any](probeFn func() (T, error), opts Options[T]) *Monitor[T] {
 		breached:   make(map[string]bool),
 		lastAlert:  make(map[string]time.Time),
 		status:     Healthy,
-		handlers:   make(map[string][]handlerEntry),
 	}
 }
 
-// On registers a handler for event and returns an unsubscribe function.
-// Events: "reading", "alert", "recovery", "error".
-func (m *Monitor[T]) On(event string, handler func(any)) func() {
-	m.emu.Lock()
+// OnReading registers a callback for each probe reading and returns an unsubscribe function.
+func (m *Monitor[T]) OnReading(fn ReadingFunc[T]) func() {
+	m.mu.Lock()
 	id := m.nextID
 	m.nextID++
-	m.handlers[event] = append(m.handlers[event], handlerEntry{id, handler})
-	m.emu.Unlock()
+	m.readingHandlers = append(m.readingHandlers, readingEntry[T]{id, fn})
+	m.mu.Unlock()
 	return func() {
-		m.emu.Lock()
-		defer m.emu.Unlock()
-		entries := m.handlers[event]
-		kept := entries[:0]
-		for _, e := range entries {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		kept := m.readingHandlers[:0]
+		for _, e := range m.readingHandlers {
 			if e.id != id {
 				kept = append(kept, e)
 			}
 		}
-		m.handlers[event] = kept
+		m.readingHandlers = kept
 	}
 }
 
-func (m *Monitor[T]) emit(event string, data any) {
-	m.emu.RLock()
-	snapshot := make([]handlerFunc, len(m.handlers[event]))
-	for i, e := range m.handlers[event] {
+// OnAlert registers a callback for threshold breaches and returns an unsubscribe function.
+func (m *Monitor[T]) OnAlert(fn AlertFunc[T]) func() {
+	m.mu.Lock()
+	id := m.nextID
+	m.nextID++
+	m.alertHandlers = append(m.alertHandlers, alertEntry[T]{id, fn})
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		kept := m.alertHandlers[:0]
+		for _, e := range m.alertHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		m.alertHandlers = kept
+	}
+}
+
+// OnRecovery registers a callback for threshold recoveries and returns an unsubscribe function.
+func (m *Monitor[T]) OnRecovery(fn RecoveryFunc[T]) func() {
+	m.mu.Lock()
+	id := m.nextID
+	m.nextID++
+	m.recoveryHandlers = append(m.recoveryHandlers, recoveryEntry[T]{id, fn})
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		kept := m.recoveryHandlers[:0]
+		for _, e := range m.recoveryHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		m.recoveryHandlers = kept
+	}
+}
+
+// OnError registers a callback for probe errors and returns an unsubscribe function.
+func (m *Monitor[T]) OnError(fn ErrorFunc) func() {
+	m.mu.Lock()
+	id := m.nextID
+	m.nextID++
+	m.errorHandlers = append(m.errorHandlers, errorEntry{id, fn})
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		kept := m.errorHandlers[:0]
+		for _, e := range m.errorHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		m.errorHandlers = kept
+	}
+}
+
+func (m *Monitor[T]) emitReading(val T) {
+	m.mu.RLock()
+	snapshot := make([]ReadingFunc[T], len(m.readingHandlers))
+	for i, e := range m.readingHandlers {
 		snapshot[i] = e.fn
 	}
-	m.emu.RUnlock()
+	m.mu.RUnlock()
 	for _, fn := range snapshot {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			fn(val)
+		}()
+	}
+}
+
+func (m *Monitor[T]) emitAlert(th ThresholdConfig[T], val T) {
+	m.mu.RLock()
+	snapshot := make([]AlertFunc[T], len(m.alertHandlers))
+	for i, e := range m.alertHandlers {
+		snapshot[i] = e.fn
+	}
+	m.mu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn(th, val)
+		}()
+	}
+}
+
+func (m *Monitor[T]) emitRecovery(th ThresholdConfig[T], val T) {
+	m.mu.RLock()
+	snapshot := make([]RecoveryFunc[T], len(m.recoveryHandlers))
+	for i, e := range m.recoveryHandlers {
+		snapshot[i] = e.fn
+	}
+	m.mu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn(th, val)
+		}()
+	}
+}
+
+func (m *Monitor[T]) emitError(err error) {
+	m.mu.RLock()
+	snapshot := make([]ErrorFunc, len(m.errorHandlers))
+	for i, e := range m.errorHandlers {
+		snapshot[i] = e.fn
+	}
+	m.mu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn(err)
 		}()
 	}
 }
 
 // Start begins polling in a background goroutine.
-// It is a no-op if already running.
+// It is a no-op if already running. Uses context.Context for lifecycle management.
 func (m *Monitor[T]) Start() {
 	m.mu.Lock()
 	if m.running {
@@ -164,15 +294,13 @@ func (m *Monitor[T]) Start() {
 		return
 	}
 	m.running = true
-	m.stopCh = make(chan struct{})
-	m.doneCh = make(chan struct{})
+	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.mu.Unlock()
 
 	go m.loop()
 }
 
 func (m *Monitor[T]) loop() {
-	defer close(m.doneCh)
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
 
@@ -181,7 +309,7 @@ func (m *Monitor[T]) loop() {
 
 	for {
 		select {
-		case <-m.stopCh:
+		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
 			m.tick()
@@ -202,10 +330,10 @@ func (m *Monitor[T]) tick() {
 	m.history = append(m.history, reading)
 	m.mu.Unlock()
 
-	m.emit("reading", reading)
+	m.emitReading(val)
 
 	if err != nil {
-		m.emit("error", err)
+		m.emitError(err)
 		m.mu.Lock()
 		m.status = CriticalStatus
 		m.mu.Unlock()
@@ -216,14 +344,19 @@ func (m *Monitor[T]) tick() {
 }
 
 func (m *Monitor[T]) evaluate(val T, now time.Time) {
-	type pendingEvent struct {
-		name string
-		data AlertEvent
+	type pendingAlert struct {
+		th  ThresholdConfig[T]
+		val T
+	}
+	type pendingRecovery struct {
+		th  ThresholdConfig[T]
+		val T
 	}
 
 	m.mu.Lock()
 
-	var events []pendingEvent
+	var alerts []pendingAlert
+	var recoveries []pendingRecovery
 
 	for _, th := range m.thresholds {
 		breached := th.Check(val)
@@ -235,19 +368,13 @@ func (m *Monitor[T]) evaluate(val T, now time.Time) {
 			lastTime, hasPrev := m.lastAlert[th.Name]
 			if !wasBreach || !hasPrev || m.cooldown == 0 || now.Sub(lastTime) >= m.cooldown {
 				m.lastAlert[th.Name] = now
-				events = append(events, pendingEvent{
-					name: "alert",
-					data: AlertEvent{Threshold: th.Name, Severity: th.Severity, Timestamp: now},
-				})
+				alerts = append(alerts, pendingAlert{th: th, val: val})
 			}
 		} else if wasBreach {
 			// Recovery.
 			m.breached[th.Name] = false
 			delete(m.lastAlert, th.Name)
-			events = append(events, pendingEvent{
-				name: "recovery",
-				data: AlertEvent{Threshold: th.Name, Severity: th.Severity, Timestamp: now},
-			})
+			recoveries = append(recoveries, pendingRecovery{th: th, val: val})
 		}
 	}
 
@@ -270,8 +397,11 @@ func (m *Monitor[T]) evaluate(val T, now time.Time) {
 	m.mu.Unlock()
 
 	// Emit events outside the lock to avoid deadlocks.
-	for _, e := range events {
-		m.emit(e.name, e.data)
+	for _, a := range alerts {
+		m.emitAlert(a.th, a.val)
+	}
+	for _, r := range recoveries {
+		m.emitRecovery(r.th, r.val)
 	}
 }
 
@@ -288,10 +418,10 @@ func (m *Monitor[T]) Check() Reading[T] {
 	m.history = append(m.history, reading)
 	m.mu.Unlock()
 
-	m.emit("reading", reading)
+	m.emitReading(val)
 
 	if err != nil {
-		m.emit("error", err)
+		m.emitError(err)
 		m.mu.Lock()
 		m.status = CriticalStatus
 		m.mu.Unlock()
@@ -310,10 +440,8 @@ func (m *Monitor[T]) Stop() {
 		return
 	}
 	m.running = false
-	close(m.stopCh)
-	doneCh := m.doneCh
+	m.cancel()
 	m.mu.Unlock()
-	<-doneCh
 }
 
 // Status returns the current health assessment.

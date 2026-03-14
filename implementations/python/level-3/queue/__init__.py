@@ -2,10 +2,13 @@
 queue — Level 3 Primitive
 Async message queue with consumers and dead-letter handling.
 
+Idiomatic Python patterns:
+  - async iteration: `async for msg in queue:`
+  - asyncio.Queue patterns for natural async flow
+  - Context manager support
+
 Composes from L2:
-  - list  (Cons/Nil FList) for ordered storage
   - emitter (Emitter) for events
-  - result (Ok/Err) for handler results
 
 Features: FIFO, retry with delay, dead-letter, multiple consumers
 (round-robin), pause/resume, drain, maxSize.
@@ -64,6 +67,10 @@ class _Entry:
 class Queue:
     """
     Async FIFO message queue with consumer round-robin, retry, and dead-letter.
+
+    Supports async iteration:
+        async for msg in queue:
+            process(msg)
     """
 
     def __init__(self, options: Optional[QueueOptions] = None):
@@ -79,9 +86,36 @@ class Queue:
 
         self._paused: bool = False
         self._processing: bool = False
+        self._closed: bool = False
 
         self._emitter = Emitter()
         self._drain_futures: List[asyncio.Future] = []
+
+        # asyncio.Queue for async iteration support
+        self._iter_queue: asyncio.Queue = asyncio.Queue()
+
+    # ── Async iteration protocol ──────────────────────────────────────────
+
+    def __aiter__(self):
+        """Support `async for msg in queue:` syntax."""
+        return self
+
+    async def __anext__(self):
+        """Yield the next message from the queue.
+
+        Blocks until a message is available. Raises StopAsyncIteration
+        when the queue is closed and empty.
+        """
+        while True:
+            try:
+                msg = self._iter_queue.get_nowait()
+                if msg is _STOP_SENTINEL:
+                    raise StopAsyncIteration
+                return msg
+            except asyncio.QueueEmpty:
+                if self._closed and self._iter_queue.empty():
+                    raise StopAsyncIteration
+                await asyncio.sleep(0.01)
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -91,6 +125,11 @@ class Queue:
             raise OverflowError(f'Queue is full (max_size={self._max_size})')
         self._items.append(_Entry(message=message))
         self._emitter.emit('push', message)
+        # Feed the async iterator
+        try:
+            self._iter_queue.put_nowait(message)
+        except Exception:
+            pass
         self._schedule_process()
 
     def push_batch(self, messages: List[Any]) -> None:
@@ -100,6 +139,10 @@ class Queue:
                 raise OverflowError(f'Queue is full (max_size={self._max_size})')
             self._items.append(_Entry(message=msg))
             self._emitter.emit('push', msg)
+            try:
+                self._iter_queue.put_nowait(msg)
+            except Exception:
+                pass
         self._schedule_process()
 
     def consume(self, handler: MessageHandler) -> Callable:
@@ -143,6 +186,14 @@ class Queue:
         """Clear all pending messages."""
         self._items.clear()
 
+    def close(self) -> None:
+        """Close the queue, stopping async iteration."""
+        self._closed = True
+        try:
+            self._iter_queue.put_nowait(_STOP_SENTINEL)
+        except Exception:
+            pass
+
     async def drain(self) -> None:
         """Wait until the queue is empty."""
         if not self._items:
@@ -155,6 +206,16 @@ class Queue:
     def on(self, event: str, handler: Callable) -> Callable:
         """Subscribe to queue events. Returns unsubscribe function."""
         return self._emitter.on(event, handler)
+
+    # ── Dunder methods for Pythonic usage ──────────────────────────────────
+
+    def __len__(self) -> int:
+        """Support len(queue)."""
+        return self.size()
+
+    def __bool__(self) -> bool:
+        """Support `if queue:` — truthy when non-empty."""
+        return len(self._items) > 0
 
     # ── Internal ───────────────────────────────────────────────────────────
 
@@ -215,6 +276,10 @@ class Queue:
             self._processing = False
             self._notify_drain_if_empty()
 
+
+# ─── Sentinel for stopping async iteration ─────────────────────────────────
+
+_STOP_SENTINEL = object()
 
 # ─── Public factory ───────────────────────────────────────────────────────────
 

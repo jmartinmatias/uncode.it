@@ -20,8 +20,10 @@ function errResult<E>(error: E): Err<E> { return { ok: false, error } }
 
 // ─── Inline event emitter ─────────────────────────────────────────────────────
 
-type Handler = (...args: unknown[]) => void
 type Unsubscribe = () => void
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Handler = (...args: any[]) => void
 
 class EventEmitter {
   private readonly _listeners: Map<string, Set<Handler>> = new Map()
@@ -56,7 +58,7 @@ class EventEmitter {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type Severity = 'warning' | 'critical' | string
+export type Severity = 'warning' | 'critical'
 
 export interface Threshold {
   check: (reading: unknown) => boolean
@@ -75,6 +77,29 @@ export interface Reading {
   timestamp: number
 }
 
+// ─── Typed event payloads ────────────────────────────────────────────────────
+
+export interface AlertPayload {
+  name: string
+  severity: Severity
+  reading: Reading
+}
+
+export interface RecoveryPayload {
+  name: string
+  severity: Severity
+  reading: Reading
+}
+
+export interface MonitorEventMap {
+  reading: Reading
+  alert: AlertPayload
+  recovery: RecoveryPayload
+  error: Error
+}
+
+type MonitorEventName = keyof MonitorEventMap
+
 export type MonitorStatus = 'healthy' | 'degraded' | 'critical'
 
 export interface Monitor {
@@ -83,7 +108,7 @@ export interface Monitor {
   check(): Promise<Result<Reading>>
   status(): MonitorStatus
   history(n?: number): Reading[]
-  on(event: string, fn: (...args: unknown[]) => void): Unsubscribe
+  on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -210,8 +235,8 @@ function createMonitor(
       return _history.slice(-n)
     },
 
-    on(event: string, fn: (...args: unknown[]) => void): Unsubscribe {
-      return emitter.on(event, fn)
+    on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe {
+      return emitter.on(event, fn as Handler)
     },
   }
 }

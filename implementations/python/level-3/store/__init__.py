@@ -3,6 +3,11 @@ store — Level 3 Primitive
 
 Immutable state container with subscriptions and computed values.
 
+Idiomatic Python patterns:
+  - Context manager for transactions: `with store.transaction() as state:`
+  - Dict-like access: store['key'], store['key'] = value
+  - Callable transaction function also supported (backward compat)
+
 Composes from:
   - lens (Lens, get, set, modify) from level-2
   - emitter (Emitter) from level-2
@@ -11,6 +16,7 @@ Composes from:
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import os
 import importlib.util
@@ -71,6 +77,40 @@ def _shallow_equal(a: Any, b: Any) -> bool:
     return a == b
 
 
+# ─── Transaction context manager ──────────────────────────────────────────────
+
+class _TransactionContext:
+    """Context manager for store transactions.
+
+    Usage:
+        with store.transaction() as state:
+            state['count'] = state.get('count', 0) + 1
+            state['name'] = 'Alice'
+    """
+
+    def __init__(self, store_ref: 'Store'):
+        self._store = store_ref
+        self._draft: Any = None
+
+    def __enter__(self) -> Any:
+        current = self._store._state
+        if isinstance(current, dict):
+            self._draft = dict(current)
+        else:
+            self._draft = current
+        return self._draft
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        if exc_type is None:
+            # Commit the transaction
+            self._store._push_history(self._draft)
+            self._store._in_transaction = False
+            self._store._notify()
+        else:
+            self._store._in_transaction = False
+        return None  # don't suppress exceptions
+
+
 # ─── DerivedStream ─────────────────────────────────────────────────────────────
 
 class DerivedStream:
@@ -108,10 +148,14 @@ class DerivedStream:
 
 class Store:
     """
-    Immutable state container.
+    Immutable state container with dict-like access and transaction context manager.
 
     Every set/update creates new state; old state is preserved in history.
     Subscribers are called on every change (except within a transaction).
+
+    Dict-like access (when state is a dict):
+        store['key']          # get value
+        store['key'] = value  # set value (creates new state)
     """
 
     def __init__(self, initial_state: Any):
@@ -119,7 +163,7 @@ class Store:
         self._past: List[Any] = [initial_state]
         self._history_index: int = 0
         self._subscribers: List[Callable] = []
-        self._computed_cache: Dict[str, Tuple[Any, Any]] = {}  # name → (value, state_id)
+        self._computed_cache: Dict[str, Tuple[Any, Any]] = {}  # name -> (value, state_id)
         self._in_transaction: bool = False
 
     # ── Internal helpers ────────────────────────────────────────────────────
@@ -136,6 +180,30 @@ class Store:
         self._state = new_state
         # Invalidate computed cache
         self._computed_cache.clear()
+
+    # ── Dict-like access ────────────────────────────────────────────────────
+
+    def __getitem__(self, key: Any) -> Any:
+        """Dict-like access: store['key'] returns state[key]."""
+        if isinstance(self._state, dict):
+            return self._state[key]
+        raise TypeError(f'State of type {type(self._state).__name__} does not support item access')
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        """Dict-like mutation: store['key'] = value creates new state."""
+        if isinstance(self._state, dict):
+            new_state = {**self._state, key: value}
+            self._push_history(new_state)
+            if not self._in_transaction:
+                self._notify()
+        else:
+            raise TypeError(f'State of type {type(self._state).__name__} does not support item assignment')
+
+    def __contains__(self, key: Any) -> bool:
+        """Support `key in store` for dict states."""
+        if isinstance(self._state, dict):
+            return key in self._state
+        return False
 
     # ── get ─────────────────────────────────────────────────────────────────
 
@@ -157,7 +225,7 @@ class Store:
 
     def update(self, fn_or_lens: Any, fn: Optional[Callable] = None) -> None:
         """
-        update(fn) — transform state with fn: S → S
+        update(fn) — transform state with fn: S -> S
         update(lens, fn) — focused update via a Lens
         """
         if fn is None:
@@ -213,15 +281,32 @@ class Store:
 
     # ── transaction ──────────────────────────────────────────────────────────
 
-    def transaction(self, fn: Callable[[Any], Any]) -> None:
-        """Apply fn to state and emit a single notification."""
-        self._in_transaction = True
-        try:
-            new_state = fn(self._state)
-            self._push_history(new_state)
-        finally:
-            self._in_transaction = False
-        self._notify()
+    def transaction(self, fn: Any = None) -> Any:
+        """Apply a batch update with a single notification.
+
+        Can be used two ways:
+
+        1. As a context manager (Pythonic):
+            with store.transaction() as state:
+                state['count'] = state.get('count', 0) + 1
+
+        2. With a function (backward compatible):
+            store.transaction(lambda state: {**state, 'count': state['count'] + 1})
+        """
+        if fn is not None and callable(fn):
+            # Backward compatible: transaction(fn)
+            self._in_transaction = True
+            try:
+                new_state = fn(self._state)
+                self._push_history(new_state)
+            finally:
+                self._in_transaction = False
+            self._notify()
+            return None
+        else:
+            # Context manager style: with store.transaction() as state:
+            self._in_transaction = True
+            return _TransactionContext(self)
 
     # ── history / undo / redo ────────────────────────────────────────────────
 
@@ -260,7 +345,9 @@ def store(initial_state: Any) -> Store:
 
     Example:
         >>> s = store({'count': 0})
-        >>> s.set({'count': 1})
+        >>> s['count']
+        0
+        >>> s['count'] = 1
         >>> s.get()
         {'count': 1}
     """

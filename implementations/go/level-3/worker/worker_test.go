@@ -241,18 +241,26 @@ func TestEventCallbacks(t *testing.T) {
 	var events []string
 	var mu sync.Mutex
 
-	record := func(name string) func(any) {
-		return func(any) {
-			mu.Lock()
-			events = append(events, name)
-			mu.Unlock()
-		}
-	}
-
-	w.On("worker:start", record("worker:start"))
-	w.On("worker:stop", record("worker:stop"))
-	w.On("task:start", record("task:start"))
-	w.On("task:complete", record("task:complete"))
+	w.OnWorkerStart(func() {
+		mu.Lock()
+		events = append(events, "worker:start")
+		mu.Unlock()
+	})
+	w.OnWorkerStop(func() {
+		mu.Lock()
+		events = append(events, "worker:stop")
+		mu.Unlock()
+	})
+	w.OnTaskStart(func(input int) {
+		mu.Lock()
+		events = append(events, "task:start")
+		mu.Unlock()
+	})
+	w.OnTaskComplete(func(input int, result int, duration time.Duration) {
+		mu.Lock()
+		events = append(events, "task:complete")
+		mu.Unlock()
+	})
 
 	w.Start()
 	rc := w.Submit(1)
@@ -294,7 +302,7 @@ func TestTaskErrorEvent(t *testing.T) {
 	}, Options{Concurrency: 1})
 
 	var errorCount int64
-	w.On("task:error", func(data any) {
+	w.OnTaskError(func(input int, err error) {
 		atomic.AddInt64(&errorCount, 1)
 	})
 
@@ -306,7 +314,7 @@ func TestTaskErrorEvent(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 
 	if atomic.LoadInt64(&errorCount) == 0 {
-		t.Fatal("expected task:error event")
+		t.Fatal("expected task error event")
 	}
 }
 
@@ -373,7 +381,7 @@ func TestUnsubscribeEvent(t *testing.T) {
 	}, Options{Concurrency: 1})
 
 	var count int64
-	unsub := w.On("task:complete", func(data any) {
+	unsub := w.OnTaskComplete(func(input int, result int, duration time.Duration) {
 		atomic.AddInt64(&count, 1)
 	})
 

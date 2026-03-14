@@ -1,7 +1,7 @@
 /**
  * store — Level 3 Primitive
  * Immutable state container with subscriptions and computed values.
- * Composes from level-2/transformer for transformation utilities.
+ * Uses inline lens helpers for focused state access.
  */
 
 // ─── Lens (inline, minimal) ────────────────────────────────────────────────────
@@ -74,7 +74,14 @@ function shallowEqual(a: unknown, b: unknown): boolean {
   return true
 }
 
-export function store<S>(initialState: S): Store<S> {
+export interface StoreOptions {
+  /** Maximum number of history entries to retain. Oldest entries are discarded when exceeded. */
+  maxHistory?: number
+}
+
+export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> {
+  const { maxHistory } = options
+
   // State
   let _state: S = initialState
 
@@ -102,13 +109,20 @@ export function store<S>(initialState: S): Store<S> {
     _past.splice(_historyIndex + 1)
     _past.push(newState)
     _historyIndex = _past.length - 1
+    // Enforce max history size — drop oldest entries
+    if (maxHistory !== undefined && _past.length > maxHistory) {
+      const excess = _past.length - maxHistory
+      _past.splice(0, excess)
+      _historyIndex = _past.length - 1
+    }
     _state = newState
     // Invalidate computed cache
     _computedCache.clear()
   }
 
   const store: Store<S> = {
-    get(l?: Lens<S, unknown>): unknown {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    get(l?: Lens<S, any>): any {
       if (l === undefined) return _state
       return l.get(_state)
     },
@@ -195,7 +209,7 @@ export function store<S>(initialState: S): Store<S> {
     },
 
     history(): S[] {
-      return [..._past]
+      return structuredClone(_past)
     },
 
     undo(): void {
@@ -221,3 +235,4 @@ export function store<S>(initialState: S): Store<S> {
 }
 
 export default { store, lens }
+export type { StoreOptions as StoreOpts }

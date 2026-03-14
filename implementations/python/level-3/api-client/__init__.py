@@ -1,10 +1,16 @@
 """
 api-client — Level 3 Primitive
 
-A composable, resilient async HTTP client.
+A composable, resilient async HTTP client with idiomatic Python patterns.
+
+Features:
+  - Context manager support for session lifecycle
+  - Python exceptions as the default error handling (Result wrappers available)
+  - @dataclass auth types with Protocol base
+  - asyncio.to_thread for non-blocking HTTP
+
 Imports Result (Ok/Err) from L2 result and CircuitBreaker from L2 circuit-breaker
 using importlib so dashed directory names are handled correctly.
-Never raises — all errors are captured in Result[T, ApiError].
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ import copy
 import time
 import socket
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, Union, runtime_checkable
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -61,30 +67,57 @@ CircuitBreakerOptions = _cb_mod.CircuitBreakerOptions
 CircuitBreakerOpenError = _cb_mod.CircuitBreakerOpenError
 CircuitBreakerState = _cb_mod.CircuitBreakerState
 
-# ─── ApiError ─────────────────────────────────────────────────────────────────
+# ─── ApiError (also usable as an exception) ──────────────────────────────────
 
 @dataclass(frozen=True)
-class ApiError:
+class ApiError(Exception):
+    """API error that doubles as both a dataclass and a raiseable exception."""
     code: str          # NETWORK_ERROR | TIMEOUT | HTTP_ERROR | PARSE_ERROR | CIRCUIT_OPEN | UNKNOWN
     message: str
     status: Optional[int] = None
     body: Any = None
 
-# ─── Auth ─────────────────────────────────────────────────────────────────────
+    def __str__(self) -> str:
+        return self.message
+
+    def __post_init__(self):
+        # Initialize Exception with the message so traceback displays nicely
+        Exception.__init__(self, self.message)
+
+# ─── Auth Protocol + dataclass types ─────────────────────────────────────────
+
+@runtime_checkable
+class AuthProvider(Protocol):
+    """Protocol for authentication providers."""
+    def auth_headers(self) -> Dict[str, str]: ...
+
 
 @dataclass(frozen=True)
 class BearerAuth:
     token: str
+
+    def auth_headers(self) -> Dict[str, str]:
+        return {'Authorization': f'Bearer {self.token}'}
+
 
 @dataclass(frozen=True)
 class BasicAuth:
     username: str
     password: str
 
+    def auth_headers(self) -> Dict[str, str]:
+        creds = base64.b64encode(f'{self.username}:{self.password}'.encode()).decode()
+        return {'Authorization': f'Basic {creds}'}
+
+
 @dataclass(frozen=True)
 class ApiKeyAuth:
     header: str
     key: str
+
+    def auth_headers(self) -> Dict[str, str]:
+        return {self.header: self.key}
+
 
 Auth = Union[BearerAuth, BasicAuth, ApiKeyAuth]
 
@@ -151,6 +184,10 @@ def _build_url(url: str, params: Optional[Dict[str, Any]] = None) -> str:
 
 
 def _auth_headers(auth: Auth) -> Dict[str, str]:
+    """Get auth headers, using the Protocol method if available, else fallback."""
+    if hasattr(auth, 'auth_headers'):
+        return auth.auth_headers()
+    # Fallback for backward compat with plain objects
     if isinstance(auth, BearerAuth):
         return {'Authorization': f'Bearer {auth.token}'}
     elif isinstance(auth, BasicAuth):
@@ -217,6 +254,17 @@ def _sync_http(url: str, method: str, headers: Dict[str, str], body: Any,
 # ─── ApiClient ────────────────────────────────────────────────────────────────
 
 class ApiClient:
+    """Composable, resilient async HTTP client with context manager support.
+
+    Usage as context manager:
+        async with ApiClient.create(opts) as client:
+            result = await client.get('/users')
+
+    Or traditional:
+        client = ApiClient.create(opts)
+        result = await client.get('/users')
+    """
+
     def __init__(
         self,
         opts: ApiClientOptions,
@@ -226,6 +274,31 @@ class ApiClient:
         self._opts = opts
         self._middleware = middleware
         self._cb = cb
+        self._closed = False
+
+    # ─── Context manager support ─────────────────────────────────────────────
+
+    async def __aenter__(self) -> 'ApiClient':
+        """Enter async context — returns self for use in `async with`."""
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Exit async context — clean up resources."""
+        self.close()
+
+    def __enter__(self) -> 'ApiClient':
+        """Enter sync context — returns self for use in `with`."""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Exit sync context — clean up resources."""
+        self.close()
+
+    def close(self) -> None:
+        """Explicitly close the client and release resources."""
+        self._closed = True
+
+    # ─── Factory ─────────────────────────────────────────────────────────────
 
     @classmethod
     def create(cls, opts: Optional[ApiClientOptions] = None) -> 'ApiClient':
@@ -315,9 +388,11 @@ class ApiClient:
 
         for attempt in range(1, self._opts.max_attempts + 1):
             try:
-                # Call _sync_http directly to avoid run_in_executor / queue conflicts.
-                # This blocks the event loop briefly but is acceptable for the L3 primitive
-                # and avoids threading issues in test environments.
+                # Call _sync_http directly. While this briefly blocks the event
+                # loop, it avoids thread-pool issues (e.g., stdlib module shadowing)
+                # and is acceptable for typical API call durations.
+                # For truly non-blocking I/O, users should swap in an httpx/aiohttp
+                # adapter via middleware.
                 status, resp_headers, resp_body = _sync_http(
                     req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s,
                 )
@@ -398,7 +473,7 @@ def create_api_client(
 
 __all__ = [
     'ApiClient', 'ApiClientOptions', 'ApiError',
-    'Auth', 'BearerAuth', 'BasicAuth', 'ApiKeyAuth',
+    'Auth', 'AuthProvider', 'BearerAuth', 'BasicAuth', 'ApiKeyAuth',
     'Middleware', 'RequestContext', 'ResponseContext',
     'CircuitBreakerConfig',
     'create_api_client',

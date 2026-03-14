@@ -53,24 +53,24 @@ func TestThresholdAlertAndRecovery(t *testing.T) {
 	m := New(probe, Options[int]{
 		Interval:   10 * time.Millisecond,
 		WindowSize: 20,
-		Thresholds: []Threshold[int]{
+		Thresholds: []ThresholdConfig[int]{
 			{Name: "high_cpu", Check: func(v int) bool { return v > 90 }, Severity: Critical},
 		},
 	})
 
-	var alerts []AlertEvent
-	var recoveries []AlertEvent
+	var alerts []ThresholdConfig[int]
+	var recoveries []ThresholdConfig[int]
 	var alertMu sync.Mutex
 
-	m.On("alert", func(data any) {
+	m.OnAlert(func(threshold ThresholdConfig[int], value int) {
 		alertMu.Lock()
 		defer alertMu.Unlock()
-		alerts = append(alerts, data.(AlertEvent))
+		alerts = append(alerts, threshold)
 	})
-	m.On("recovery", func(data any) {
+	m.OnRecovery(func(threshold ThresholdConfig[int], value int) {
 		alertMu.Lock()
 		defer alertMu.Unlock()
-		recoveries = append(recoveries, data.(AlertEvent))
+		recoveries = append(recoveries, threshold)
 	})
 
 	m.Start()
@@ -83,8 +83,8 @@ func TestThresholdAlertAndRecovery(t *testing.T) {
 	if len(alerts) == 0 {
 		t.Fatal("expected at least one alert")
 	}
-	if alerts[0].Threshold != "high_cpu" {
-		t.Fatalf("expected threshold name 'high_cpu', got %q", alerts[0].Threshold)
+	if alerts[0].Name != "high_cpu" {
+		t.Fatalf("expected threshold name 'high_cpu', got %q", alerts[0].Name)
 	}
 	if len(recoveries) == 0 {
 		t.Fatal("expected at least one recovery event")
@@ -96,7 +96,7 @@ func TestStatusReflectsWorstBreach(t *testing.T) {
 
 	m := New(probe, Options[int]{
 		Interval: 10 * time.Millisecond,
-		Thresholds: []Threshold[int]{
+		Thresholds: []ThresholdConfig[int]{
 			{Name: "warn_level", Check: func(v int) bool { return v > 80 }, Severity: Warn},
 			{Name: "crit_level", Check: func(v int) bool { return v > 90 }, Severity: Critical},
 		},
@@ -120,7 +120,7 @@ func TestDegradedStatus(t *testing.T) {
 
 	m := New(probe, Options[int]{
 		Interval: 10 * time.Millisecond,
-		Thresholds: []Threshold[int]{
+		Thresholds: []ThresholdConfig[int]{
 			{Name: "warn_level", Check: func(v int) bool { return v > 80 }, Severity: Warn},
 			{Name: "crit_level", Check: func(v int) bool { return v > 90 }, Severity: Critical},
 		},
@@ -141,13 +141,13 @@ func TestCooldownSuppressesDuplicateAlerts(t *testing.T) {
 	m := New(probe, Options[int]{
 		Interval: 10 * time.Millisecond,
 		Cooldown: 200 * time.Millisecond,
-		Thresholds: []Threshold[int]{
+		Thresholds: []ThresholdConfig[int]{
 			{Name: "high", Check: func(v int) bool { return v > 90 }, Severity: Warn},
 		},
 	})
 
 	var alertCount int64
-	m.On("alert", func(data any) {
+	m.OnAlert(func(threshold ThresholdConfig[int], value int) {
 		atomic.AddInt64(&alertCount, 1)
 	})
 
@@ -225,7 +225,7 @@ func TestProbeErrorEmitsErrorEvent(t *testing.T) {
 	})
 
 	var errCount int64
-	m.On("error", func(data any) {
+	m.OnError(func(err error) {
 		atomic.AddInt64(&errCount, 1)
 	})
 
@@ -280,9 +280,8 @@ func TestReadingEventEmitted(t *testing.T) {
 	m := New(probe, Options[int]{Interval: 10 * time.Millisecond})
 
 	var readingCount int64
-	m.On("reading", func(data any) {
-		r := data.(Reading[int])
-		if r.Value != 7 {
+	m.OnReading(func(value int) {
+		if value != 7 {
 			return
 		}
 		atomic.AddInt64(&readingCount, 1)
@@ -302,7 +301,7 @@ func TestUnsubscribe(t *testing.T) {
 	m := New(probe, Options[int]{Interval: 10 * time.Millisecond})
 
 	var count int64
-	unsub := m.On("reading", func(data any) {
+	unsub := m.OnReading(func(value int) {
 		atomic.AddInt64(&count, 1)
 	})
 
@@ -324,7 +323,7 @@ func TestConcurrentSafety(t *testing.T) {
 	probe := func() (int, error) { return 1, nil }
 	m := New(probe, Options[int]{
 		Interval: 5 * time.Millisecond,
-		Thresholds: []Threshold[int]{
+		Thresholds: []ThresholdConfig[int]{
 			{Name: "always", Check: func(v int) bool { return true }, Severity: Info},
 		},
 	})

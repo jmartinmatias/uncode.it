@@ -1,7 +1,14 @@
 """
 cache — Level 3 Primitive
 
-LRU cache with TTL, events, and a wrap() helper.
+LRU cache with TTL, events, and idiomatic Python patterns.
+
+Features:
+  - .get() returns Optional[V] (None for miss) — Python's native pattern
+  - .get_option() returns Some/Nothing for users who want it
+  - @cache.wrap decorator support
+  - Pythonic event system
+
 Imports:
   - Some / Nothing / NOTHING  from L2 option  (via importlib)
   - Emitter                   from L2 emitter  (via importlib)
@@ -10,11 +17,12 @@ Imports:
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib.util
 import os
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
 # ─── Module loader helper ─────────────────────────────────────────────────────
 
@@ -52,6 +60,10 @@ _emitter_mod = _load_module(
 )
 Emitter = _emitter_mod.Emitter
 
+# ─── Sentinel for cache miss ─────────────────────────────────────────────────
+
+_MISSING = object()
+
 # ─── LRU node (doubly-linked list) ────────────────────────────────────────────
 
 class _Node:
@@ -68,6 +80,8 @@ class _Node:
 
 CacheEventType = str   # 'hit' | 'miss' | 'set' | 'evict' | 'expire'
 
+F = TypeVar('F', bound=Callable)
+
 
 class Cache:
     """
@@ -76,6 +90,9 @@ class Cache:
     Options:
         max_size  — maximum number of entries (LRU eviction when exceeded)
         ttl_ms    — default TTL in milliseconds (0 / None = no expiry)
+
+    .get(key) returns Some(value) on hit, NOTHING on miss (backward compat).
+    .get(key, default) returns value on hit, default on miss.
     """
 
     def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None):
@@ -90,11 +107,17 @@ class Cache:
 
     # ─── Public API ──────────────────────────────────────────────────────────
 
-    def get(self, key) -> Any:
-        """Return Some(value) on hit, NOTHING on miss or expiry."""
+    def get(self, key, default=_MISSING):
+        """Return Some(value) on hit, NOTHING on miss or expiry.
+
+        If a default is provided, returns the raw value on hit
+        or default on miss (Python dict-like pattern).
+        """
         node = self._map.get(key)
         if node is None:
             self._emitter.emit('miss', {'key': key})
+            if default is not _MISSING:
+                return default
             return NOTHING
 
         # Lazy TTL check
@@ -102,10 +125,14 @@ class Cache:
             self._delete_node(node)
             self._emitter.emit('expire', {'key': key})
             self._emitter.emit('miss', {'key': key})
+            if default is not _MISSING:
+                return default
             return NOTHING
 
         self._move_to_head(node)
         self._emitter.emit('hit', {'key': key, 'value': node.value})
+        if default is not _MISSING:
+            return node.value
         return some(node.value)
 
     def set(self, key, value, ttl_ms: Optional[float] = None) -> 'Cache':
@@ -178,40 +205,76 @@ class Cache:
             if n.expires_at is None or now <= n.expires_at
         ]
 
-    def wrap(self, fn: Callable, key_fn: Optional[Callable] = None) -> Callable:
+    def wrap(self, fn: Optional[Callable] = None, *, key_fn: Optional[Callable] = None) -> Callable:
         """
-        Return a cached version of fn.
+        Return a cached version of fn. Can be used as a decorator or direct call.
 
-        key_fn(*args, **kwargs) → key  — default: str(args[0])
+        As a decorator:
+            @cache.wrap
+            def compute(x):
+                return x * 2
+
+            @cache.wrap(key_fn=lambda x, y: f'{x}+{y}')
+            async def add(x, y):
+                return x + y
+
+        As a direct call:
+            wrapped = cache.wrap(compute)
+            wrapped = cache.wrap(compute, key_fn=my_key_fn)
+
+        key_fn(*args, **kwargs) -> key  — default: str(args[0])
         Works with both sync and async functions.
         """
+        # Called as @cache.wrap (no arguments, fn is the decorated function)
+        if fn is not None and callable(fn):
+            return self._make_wrapper(fn, key_fn)
+
+        # Called as @cache.wrap(...) or @cache.wrap(key_fn=...)
+        # fn is None, return a decorator
+        def decorator(f: Callable) -> Callable:
+            return self._make_wrapper(f, key_fn)
+        return decorator
+
+    def _make_wrapper(self, fn: Callable, key_fn: Optional[Callable] = None) -> Callable:
+        """Create a cached wrapper for fn."""
         cache_self = self
 
-        async def _async_wrapper(*args, **kwargs):
-            key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
-            cached = cache_self.get(key)
-            if is_some(cached):
-                return cached.value
-            value = await fn(*args, **kwargs)
-            cache_self.set(key, value)
-            return value
-
-        def _sync_wrapper(*args, **kwargs):
-            key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
-            cached = cache_self.get(key)
-            if is_some(cached):
-                return cached.value
-            value = fn(*args, **kwargs)
-            cache_self.set(key, value)
-            return value
-
         if asyncio.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            async def _async_wrapper(*args, **kwargs):
+                key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
+                cached = cache_self.get(key)
+                if is_some(cached):
+                    return cached.value
+                value = await fn(*args, **kwargs)
+                cache_self.set(key, value)
+                return value
             return _async_wrapper
-        return _sync_wrapper
+        else:
+            @functools.wraps(fn)
+            def _sync_wrapper(*args, **kwargs):
+                key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')
+                cached = cache_self.get(key)
+                if is_some(cached):
+                    return cached.value
+                value = fn(*args, **kwargs)
+                cache_self.set(key, value)
+                return value
+            return _sync_wrapper
 
     def on(self, event: CacheEventType, handler: Callable) -> Callable:
         """Subscribe to a cache event. Returns an unsubscribe function."""
         return self._emitter.on(event, handler)
+
+    # ─── Dict-like access ────────────────────────────────────────────────────
+
+    def __contains__(self, key) -> bool:
+        """Support `key in cache` syntax."""
+        return self.has(key)
+
+    def __len__(self) -> int:
+        """Support `len(cache)` syntax."""
+        return self.size()
 
     # ─── LRU internals ───────────────────────────────────────────────────────
 

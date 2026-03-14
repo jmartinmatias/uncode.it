@@ -1,6 +1,6 @@
 // Package worker implements a generic concurrent task processor with lifecycle
 // management. It supports configurable concurrency, per-task retries and timeouts,
-// graceful and immediate shutdown, metrics, and event callbacks.
+// graceful and immediate shutdown, metrics, and typed event callbacks.
 //
 // Thread-safe. No external dependencies.
 package worker
@@ -50,12 +50,36 @@ type Metrics struct {
 	AvgDuration time.Duration
 }
 
-// handlerFunc is the type for event callbacks.
-type handlerFunc func(any)
+// TaskStartFunc is called when a task begins processing.
+type TaskStartFunc[T any] func(input T)
 
-type handlerEntry struct {
+// TaskCompleteFunc is called when a task completes successfully.
+type TaskCompleteFunc[T, R any] func(input T, result R, duration time.Duration)
+
+// TaskErrorFunc is called when a task fails.
+type TaskErrorFunc[T any] func(input T, err error)
+
+// WorkerLifecycleFunc is called on worker start/stop.
+type WorkerLifecycleFunc func()
+
+type taskStartEntry[T any] struct {
 	id int
-	fn handlerFunc
+	fn TaskStartFunc[T]
+}
+
+type taskCompleteEntry[T, R any] struct {
+	id int
+	fn TaskCompleteFunc[T, R]
+}
+
+type taskErrorEntry[T any] struct {
+	id int
+	fn TaskErrorFunc[T]
+}
+
+type lifecycleEntry struct {
+	id int
+	fn WorkerLifecycleFunc
 }
 
 // Options configures a Worker.
@@ -78,21 +102,25 @@ type Worker[T, R any] struct {
 	taskQ  chan task[T, R]
 
 	// metrics
-	completed   int64
-	failed      int64
-	pending     int64
-	totalDurNs  int64
+	completed  int64
+	failed     int64
+	pending    int64
+	totalDurNs int64
 
 	// lifecycle
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	killed    atomic.Bool
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	killed atomic.Bool
 
-	// events
-	handlers map[string][]handlerEntry
-	nextID   int
-	emu      sync.RWMutex // separate lock for event handlers
+	// typed event handlers
+	emu               sync.RWMutex // separate lock for event handlers
+	taskStartHandlers    []taskStartEntry[T]
+	taskCompleteHandlers []taskCompleteEntry[T, R]
+	taskErrorHandlers    []taskErrorEntry[T]
+	workerStartHandlers  []lifecycleEntry
+	workerStopHandlers   []lifecycleEntry
+	nextID               int
 }
 
 // New creates a Worker that processes tasks using taskFn.
@@ -108,43 +136,180 @@ func New[T, R any](taskFn func(context.Context, T) (R, error), opts Options) *Wo
 		defTimeout:  opts.Timeout,
 		status:      Idle,
 		taskQ:       make(chan task[T, R], 1024),
-		handlers:    make(map[string][]handlerEntry),
 	}
 }
 
-// On registers a handler for the given event and returns an unsubscribe function.
-// Events: "task:start", "task:complete", "task:error", "worker:start", "worker:stop".
-func (w *Worker[T, R]) On(event string, handler func(any)) func() {
+// OnTaskStart registers a callback for when a task begins and returns an unsubscribe function.
+func (w *Worker[T, R]) OnTaskStart(fn TaskStartFunc[T]) func() {
 	w.emu.Lock()
 	id := w.nextID
 	w.nextID++
-	w.handlers[event] = append(w.handlers[event], handlerEntry{id, handler})
+	w.taskStartHandlers = append(w.taskStartHandlers, taskStartEntry[T]{id, fn})
 	w.emu.Unlock()
 	return func() {
 		w.emu.Lock()
 		defer w.emu.Unlock()
-		entries := w.handlers[event]
-		kept := entries[:0]
-		for _, e := range entries {
+		kept := w.taskStartHandlers[:0]
+		for _, e := range w.taskStartHandlers {
 			if e.id != id {
 				kept = append(kept, e)
 			}
 		}
-		w.handlers[event] = kept
+		w.taskStartHandlers = kept
 	}
 }
 
-func (w *Worker[T, R]) emit(event string, data any) {
+// OnTaskComplete registers a callback for when a task completes successfully and returns an unsubscribe function.
+func (w *Worker[T, R]) OnTaskComplete(fn TaskCompleteFunc[T, R]) func() {
+	w.emu.Lock()
+	id := w.nextID
+	w.nextID++
+	w.taskCompleteHandlers = append(w.taskCompleteHandlers, taskCompleteEntry[T, R]{id, fn})
+	w.emu.Unlock()
+	return func() {
+		w.emu.Lock()
+		defer w.emu.Unlock()
+		kept := w.taskCompleteHandlers[:0]
+		for _, e := range w.taskCompleteHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		w.taskCompleteHandlers = kept
+	}
+}
+
+// OnTaskError registers a callback for when a task fails and returns an unsubscribe function.
+func (w *Worker[T, R]) OnTaskError(fn TaskErrorFunc[T]) func() {
+	w.emu.Lock()
+	id := w.nextID
+	w.nextID++
+	w.taskErrorHandlers = append(w.taskErrorHandlers, taskErrorEntry[T]{id, fn})
+	w.emu.Unlock()
+	return func() {
+		w.emu.Lock()
+		defer w.emu.Unlock()
+		kept := w.taskErrorHandlers[:0]
+		for _, e := range w.taskErrorHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		w.taskErrorHandlers = kept
+	}
+}
+
+// OnWorkerStart registers a callback for when the worker starts and returns an unsubscribe function.
+func (w *Worker[T, R]) OnWorkerStart(fn WorkerLifecycleFunc) func() {
+	w.emu.Lock()
+	id := w.nextID
+	w.nextID++
+	w.workerStartHandlers = append(w.workerStartHandlers, lifecycleEntry{id, fn})
+	w.emu.Unlock()
+	return func() {
+		w.emu.Lock()
+		defer w.emu.Unlock()
+		kept := w.workerStartHandlers[:0]
+		for _, e := range w.workerStartHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		w.workerStartHandlers = kept
+	}
+}
+
+// OnWorkerStop registers a callback for when the worker stops and returns an unsubscribe function.
+func (w *Worker[T, R]) OnWorkerStop(fn WorkerLifecycleFunc) func() {
+	w.emu.Lock()
+	id := w.nextID
+	w.nextID++
+	w.workerStopHandlers = append(w.workerStopHandlers, lifecycleEntry{id, fn})
+	w.emu.Unlock()
+	return func() {
+		w.emu.Lock()
+		defer w.emu.Unlock()
+		kept := w.workerStopHandlers[:0]
+		for _, e := range w.workerStopHandlers {
+			if e.id != id {
+				kept = append(kept, e)
+			}
+		}
+		w.workerStopHandlers = kept
+	}
+}
+
+func (w *Worker[T, R]) emitTaskStart(input T) {
 	w.emu.RLock()
-	snapshot := make([]handlerFunc, len(w.handlers[event]))
-	for i, e := range w.handlers[event] {
+	snapshot := make([]TaskStartFunc[T], len(w.taskStartHandlers))
+	for i, e := range w.taskStartHandlers {
 		snapshot[i] = e.fn
 	}
 	w.emu.RUnlock()
 	for _, fn := range snapshot {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			fn(input)
+		}()
+	}
+}
+
+func (w *Worker[T, R]) emitTaskComplete(input T, result R, dur time.Duration) {
+	w.emu.RLock()
+	snapshot := make([]TaskCompleteFunc[T, R], len(w.taskCompleteHandlers))
+	for i, e := range w.taskCompleteHandlers {
+		snapshot[i] = e.fn
+	}
+	w.emu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn(input, result, dur)
+		}()
+	}
+}
+
+func (w *Worker[T, R]) emitTaskError(input T, err error) {
+	w.emu.RLock()
+	snapshot := make([]TaskErrorFunc[T], len(w.taskErrorHandlers))
+	for i, e := range w.taskErrorHandlers {
+		snapshot[i] = e.fn
+	}
+	w.emu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn(input, err)
+		}()
+	}
+}
+
+func (w *Worker[T, R]) emitWorkerStart() {
+	w.emu.RLock()
+	snapshot := make([]WorkerLifecycleFunc, len(w.workerStartHandlers))
+	for i, e := range w.workerStartHandlers {
+		snapshot[i] = e.fn
+	}
+	w.emu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn()
+		}()
+	}
+}
+
+func (w *Worker[T, R]) emitWorkerStop() {
+	w.emu.RLock()
+	snapshot := make([]WorkerLifecycleFunc, len(w.workerStopHandlers))
+	for i, e := range w.workerStopHandlers {
+		snapshot[i] = e.fn
+	}
+	w.emu.RUnlock()
+	for _, fn := range snapshot {
+		func() {
+			defer func() { recover() }()
+			fn()
 		}()
 	}
 }
@@ -161,7 +326,7 @@ func (w *Worker[T, R]) Start() {
 	w.killed.Store(false)
 	w.mu.Unlock()
 
-	w.emit("worker:start", nil)
+	w.emitWorkerStart()
 
 	// Launch worker goroutines.
 	for i := 0; i < w.concurrency; i++ {
@@ -204,7 +369,7 @@ func (w *Worker[T, R]) processingLoop() {
 }
 
 func (w *Worker[T, R]) processTask(t task[T, R]) {
-	w.emit("task:start", t.input)
+	w.emitTaskStart(t.input)
 
 	retries := t.opts.Retries
 	timeout := t.opts.Timeout
@@ -248,7 +413,7 @@ func (w *Worker[T, R]) processTask(t task[T, R]) {
 		atomic.AddInt64(&w.totalDurNs, int64(dur))
 		t.resultC <- Result[R]{Err: lastErr}
 		close(t.resultC)
-		w.emit("task:error", lastErr)
+		w.emitTaskError(t.input, lastErr)
 		return
 	}
 
@@ -257,7 +422,7 @@ func (w *Worker[T, R]) processTask(t task[T, R]) {
 	atomic.AddInt64(&w.totalDurNs, int64(dur))
 	t.resultC <- Result[R]{Value: value, IsOk: true}
 	close(t.resultC)
-	w.emit("task:complete", value)
+	w.emitTaskComplete(t.input, value, dur)
 }
 
 // Submit queues a task and returns a channel that will receive the result.
@@ -332,7 +497,7 @@ func (w *Worker[T, R]) Stop(ctx context.Context) {
 	w.status = Stopped
 	w.mu.Unlock()
 
-	w.emit("worker:stop", nil)
+	w.emitWorkerStop()
 }
 
 // Kill immediately cancels all in-flight tasks and stops the worker.
@@ -354,7 +519,7 @@ func (w *Worker[T, R]) Kill() {
 	w.status = Stopped
 	w.mu.Unlock()
 
-	w.emit("worker:stop", nil)
+	w.emitWorkerStop()
 }
 
 // Status returns the current lifecycle state.

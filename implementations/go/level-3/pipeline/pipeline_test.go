@@ -245,7 +245,7 @@ func TestDryRun(t *testing.T) {
 }
 
 func TestEvents(t *testing.T) {
-	t.Run("emits stage:start and stage:complete events", func(t *testing.T) {
+	t.Run("emits stage start and stage complete events", func(t *testing.T) {
 		var mu sync.Mutex
 		var starts, completes []string
 
@@ -253,16 +253,14 @@ func TestEvents(t *testing.T) {
 			AddStage("a", func(_ context.Context, in any) (any, error) { return "a-out", nil }, nil).
 			AddStage("b", func(_ context.Context, in any) (any, error) { return "b-out", nil }, nil)
 
-		p.On("stage:start", func(data any) {
-			e := data.(StageEvent)
+		p.OnStageStart(func(stageName string, input any) {
 			mu.Lock()
-			starts = append(starts, e.Name)
+			starts = append(starts, stageName)
 			mu.Unlock()
 		})
-		p.On("stage:complete", func(data any) {
-			e := data.(StageEvent)
+		p.OnStageComplete(func(stageName string, input any) {
 			mu.Lock()
-			completes = append(completes, e.Name)
+			completes = append(completes, stageName)
 			mu.Unlock()
 		})
 
@@ -278,34 +276,33 @@ func TestEvents(t *testing.T) {
 		}
 	})
 
-	t.Run("emits stage:error and pipeline:error on failure", func(t *testing.T) {
+	t.Run("emits stage error and pipeline error on failure", func(t *testing.T) {
 		var stageErr, pipeErr bool
 
 		p := New().AddStage("fail", func(_ context.Context, in any) (any, error) {
 			return nil, errors.New("boom")
 		}, nil)
 
-		p.On("stage:error", func(_ any) { stageErr = true })
-		p.On("pipeline:error", func(_ any) { pipeErr = true })
+		p.OnStageError(func(_ string, _ error) { stageErr = true })
+		p.OnPipelineError(func(_ error) { pipeErr = true })
 
 		_, _ = p.Run(context.Background(), nil)
 
 		if !stageErr {
-			t.Error("expected stage:error event")
+			t.Error("expected stage error event")
 		}
 		if !pipeErr {
-			t.Error("expected pipeline:error event")
+			t.Error("expected pipeline error event")
 		}
 	})
 
-	t.Run("emits pipeline:complete on success", func(t *testing.T) {
+	t.Run("emits pipeline complete on success", func(t *testing.T) {
 		var completed bool
 		p := New().AddStage("ok", func(_ context.Context, in any) (any, error) {
 			return "done", nil
 		}, nil)
-		p.On("pipeline:complete", func(data any) {
-			e := data.(PipelineEvent)
-			if e.Output.(string) == "done" {
+		p.OnPipelineComplete(func(result any) {
+			if result.(string) == "done" {
 				completed = true
 			}
 		})
@@ -313,7 +310,7 @@ func TestEvents(t *testing.T) {
 		_, _ = p.Run(context.Background(), nil)
 
 		if !completed {
-			t.Error("expected pipeline:complete event")
+			t.Error("expected pipeline complete event")
 		}
 	})
 }

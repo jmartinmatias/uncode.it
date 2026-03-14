@@ -8,14 +8,24 @@
 
 // ─── Event system ─────────────────────────────────────────────────────────────
 
-type QueueEvent = 'push' | 'consume' | 'retry' | 'dead-letter' | 'drain'
-type EventHandler = (data: unknown) => void
+export interface QueueEventMap<T> {
+  push: T
+  consume: T
+  retry: { message: T; attempt: number }
+  'dead-letter': T
+  drain: undefined
+}
+
+type QueueEvent = keyof QueueEventMap<unknown>
 type Unsubscribe = () => void
 
-class EventEmitter {
-  private listeners = new Map<string, Set<EventHandler>>()
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyHandler = (...args: any[]) => void
 
-  on(event: string, handler: EventHandler): Unsubscribe {
+class EventEmitter {
+  private listeners = new Map<string, Set<AnyHandler>>()
+
+  on(event: string, handler: AnyHandler): Unsubscribe {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set())
     }
@@ -34,10 +44,14 @@ class EventEmitter {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+export type BackoffStrategy = 'fixed' | 'exponential'
+
 export interface QueueOptions {
   maxSize?: number
   maxRetries?: number
   retryDelayMs?: number
+  /** Backoff strategy for retries. Defaults to 'fixed'. */
+  backoff?: BackoffStrategy
 }
 
 export type MessageHandler<T> = (message: T) => void | Promise<void>
@@ -53,7 +67,7 @@ export interface Queue<T> {
   peek(): T | undefined
   clear(): void
   drain(): Promise<void>
-  on(event: QueueEvent, handler: EventHandler): Unsubscribe
+  on<E extends QueueEvent>(event: E, handler: (data: QueueEventMap<T>[E]) => void): Unsubscribe
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -72,7 +86,15 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
     maxSize,
     maxRetries = 3,
     retryDelayMs = 1000,
+    backoff = 'fixed',
   } = options
+
+  function computeDelay(attempt: number): number {
+    if (backoff === 'exponential') {
+      return retryDelayMs * Math.pow(2, attempt - 1)
+    }
+    return retryDelayMs
+  }
 
   const items: QueueEntry<T>[] = []
   const dead: T[] = []
@@ -113,9 +135,10 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
         entry.attempts++
         if (entry.attempts <= maxRetries) {
           emitter.emit('retry', { message: entry.message, attempt: entry.attempts })
-          // Re-queue at front after delay
-          if (retryDelayMs > 0) {
-            await sleep(retryDelayMs)
+          // Re-queue at front after delay (supports exponential backoff)
+          const delay = computeDelay(entry.attempts)
+          if (delay > 0) {
+            await sleep(delay)
           }
           items.unshift(entry)
         } else {
@@ -196,8 +219,8 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
       })
     },
 
-    on(event: QueueEvent, handler: EventHandler): Unsubscribe {
-      return emitter.on(event, handler)
+    on<E extends QueueEvent>(event: E, handler: (data: QueueEventMap<T>[E]) => void): Unsubscribe {
+      return emitter.on(event, handler as AnyHandler)
     },
   }
 

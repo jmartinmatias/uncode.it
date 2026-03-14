@@ -54,7 +54,8 @@ export interface Router<I = unknown, O = unknown> {
 
 // ─── Path-param extraction helpers ────────────────────────────────────────────
 
-const PARAM_RE = /:([a-zA-Z]+)/g
+/** Matches :param segments in path templates. No /g flag to avoid stateful lastIndex. */
+const PARAM_RE = /:([a-zA-Z]+)/
 
 /**
  * Convert a path template like "/users/:id/posts/:postId" to a regex
@@ -70,7 +71,6 @@ function hasPathParams(template: string): boolean {
   return PARAM_RE.test(template)
 }
 
-// Reset lastIndex after hasPathParams test (RegExp with /g flag is stateful)
 function extractPathParams(template: string, input: string): Params | null {
   const rx = pathToRegex(template)
   const m = rx.exec(input)

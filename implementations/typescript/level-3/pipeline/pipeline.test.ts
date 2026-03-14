@@ -183,7 +183,7 @@ async function run() {
 
   await test('immutable: .stage() returns new pipeline, original unchanged', async () => {
     const base = pipeline<number>().stage('s1', (n) => n)
-    const extended = (base as any).stage('s2', (n) => (n as number) + 100)
+    const extended = (base as any).stage('s2', (n: unknown) => (n as number) + 100)
 
     const baseBuilt = (base as any).build()
     const extBuilt = (extended as any).build()

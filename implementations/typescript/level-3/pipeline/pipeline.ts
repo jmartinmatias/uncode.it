@@ -51,20 +51,25 @@ interface StageDefinition {
 
 // ─── Event system ─────────────────────────────────────────────────────────────
 
-type PipelineEvent =
-  | 'stage:start'
-  | 'stage:complete'
-  | 'stage:error'
-  | 'pipeline:complete'
-  | 'pipeline:error'
+export interface PipelineEventMap {
+  'stage:start': { stage: string; input: unknown }
+  'stage:complete': { stage: string; input: unknown; output: unknown }
+  'stage:error': PipelineError
+  'pipeline:complete': { output: unknown }
+  'pipeline:error': PipelineError
+}
 
-type EventHandler = (data: unknown) => void
+type PipelineEvent = keyof PipelineEventMap
+
 type Unsubscribe = () => void
 
-class EventEmitter {
-  private listeners = new Map<string, Set<EventHandler>>()
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyHandler = (...args: any[]) => void
 
-  on(event: string, handler: EventHandler): Unsubscribe {
+class EventEmitter {
+  private listeners = new Map<string, Set<AnyHandler>>()
+
+  on(event: string, handler: AnyHandler): Unsubscribe {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set())
     }
@@ -86,7 +91,7 @@ class EventEmitter {
 export interface Pipeline<Input, Output> {
   run(input: Input): Promise<Result<Output, PipelineError>>
   runDry(input: Input): string[]
-  on(event: PipelineEvent, handler: EventHandler): Unsubscribe
+  on<E extends PipelineEvent>(event: E, handler: (data: PipelineEventMap[E]) => void): Unsubscribe
 }
 
 // ─── Builder ─────────────────────────────────────────────────────────────────
@@ -133,8 +138,8 @@ class PipelineBuilder<Input, Output> {
     const emitter = this.emitter
 
     const pipelineObj: Pipeline<Input, Output> = {
-      on(event: PipelineEvent, handler: EventHandler): Unsubscribe {
-        return emitter.on(event, handler)
+      on<E extends PipelineEvent>(event: E, handler: (data: PipelineEventMap[E]) => void): Unsubscribe {
+        return emitter.on(event, handler as AnyHandler)
       },
 
       runDry(_input: Input): string[] {

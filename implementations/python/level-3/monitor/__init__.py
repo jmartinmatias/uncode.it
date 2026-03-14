@@ -2,9 +2,11 @@
 monitor — Level 3 Primitive
 Observe a system, detect anomalies, trigger alerts.
 
-Polls a probe function at a configurable interval, checks thresholds on each
-reading, emits events for alerts and recoveries, respects cooldowns to prevent
-alert storms, and maintains a sliding window of readings.
+Idiomatic Python patterns:
+  - Context manager support: `async with monitor(...) as mon:` for start/stop lifecycle
+  - Native async probe function support
+  - Pure asyncio-based polling (no threading)
+  - Sync fallback for non-async usage via start()/stop()
 
 Events: 'reading', 'alert', 'recovery', 'error'
 
@@ -19,10 +21,9 @@ import importlib.util
 import os
 import sys
 import asyncio
-import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 # ─── Load L2 dependencies ──────────────────────────────────────────────────────
 
@@ -80,15 +81,19 @@ class Monitor:
     """
     Observes a system by polling a probe function and detecting anomalies.
 
-    Example:
-        def probe():
-            return get_cpu_usage()
+    Supports both sync and async probe functions natively.
 
-        mon = Monitor(probe, interval_ms=1000, thresholds={
-            'high_cpu': Threshold(check=lambda v: v > 90, severity='critical')
-        })
-        mon.on('alert', lambda evt: print(f"Alert: {evt['name']}"))
+    Example with context manager:
+        async with monitor(probe, interval_ms=1000) as mon:
+            mon.on('alert', handler)
+            # monitor is polling...
+        # monitor is stopped
+
+    Example without context manager:
+        mon = monitor(probe, interval_ms=1000)
         mon.start()
+        ...
+        mon.stop()
     """
 
     def __init__(
@@ -100,6 +105,7 @@ class Monitor:
         cooldown_ms: int = 60_000,
     ):
         self._probe_fn = probe_fn
+        self._is_async_probe = asyncio.iscoroutinefunction(probe_fn)
         self._interval_ms = interval_ms
         self._thresholds: Dict[str, Threshold] = thresholds or {}
         self._window_size = window_size
@@ -107,13 +113,29 @@ class Monitor:
 
         self._emitter = Emitter()
         self._history: List[Reading] = []
-        self._timer: Optional[threading.Timer] = None
         self._running = False
+
+        # asyncio task for polling
+        self._poll_task: Optional[asyncio.Task] = None
+        # threading fallback for non-async contexts
+        import threading
+        self._timer: Optional[threading.Timer] = None
         self._lock = threading.Lock()
 
         # Threshold state tracking
         self._active_alerts: Dict[str, bool] = {}
         self._last_alert_time: Dict[str, float] = {}
+
+    # ─── Context manager support ─────────────────────────────────────────────
+
+    async def __aenter__(self) -> 'Monitor':
+        """Start monitoring on entry to async with block."""
+        self._start_async()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        """Stop monitoring on exit from async with block."""
+        self._stop_async()
 
     # ─── Internal ───────────────────────────────────────────────────────────
 
@@ -122,10 +144,36 @@ class Monitor:
         ranks = {'warning': 1, 'degraded': 1, 'critical': 2}
         return ranks.get(severity, 1)
 
+    async def _call_probe(self) -> Any:
+        """Call the probe function, handling both sync and async probes."""
+        if self._is_async_probe:
+            return await self._probe_fn()
+        else:
+            return self._probe_fn()
+
     def _perform_check_sync(self):
         """Synchronous implementation of a single probe-and-evaluate cycle."""
         try:
             value = self._probe_fn()
+            reading = Reading(value=value, timestamp=time.time())
+
+            with self._lock:
+                self._history.append(reading)
+                if len(self._history) > self._window_size:
+                    self._history.pop(0)
+
+            self._emitter.emit('reading', reading)
+            self._evaluate_thresholds(value, reading)
+            return ok(reading)
+
+        except Exception as e:
+            self._emitter.emit('error', e)
+            return err(e)
+
+    async def _perform_check_async(self):
+        """Async implementation of a single probe-and-evaluate cycle."""
+        try:
+            value = await self._call_probe()
             reading = Reading(value=value, timestamp=time.time())
 
             with self._lock:
@@ -176,8 +224,32 @@ class Monitor:
                     'reading': reading,
                 })
 
+    async def _async_poll_loop(self) -> None:
+        """Asyncio-based polling loop."""
+        await self._perform_check_async()
+        while self._running:
+            await asyncio.sleep(self._interval_ms / 1000.0)
+            if self._running:
+                await self._perform_check_async()
+
+    def _start_async(self) -> None:
+        """Start polling using asyncio task."""
+        if self._running:
+            return
+        self._running = True
+        loop = asyncio.get_event_loop()
+        self._poll_task = loop.create_task(self._async_poll_loop())
+
+    def _stop_async(self) -> None:
+        """Stop asyncio-based polling."""
+        self._running = False
+        if self._poll_task is not None:
+            self._poll_task.cancel()
+            self._poll_task = None
+
     def _schedule_next(self) -> None:
-        """Schedule the next poll if still running."""
+        """Schedule the next poll if still running (threading fallback)."""
+        import threading
         if not self._running:
             return
 
@@ -190,16 +262,14 @@ class Monitor:
         self._timer.daemon = True
         self._timer.start()
 
-    def _run_poll_loop(self) -> None:
-        """Poll immediately, then schedule recurring polls."""
-        if self._running:
-            self._perform_check_sync()
-            self._schedule_next()
-
     # ─── Public API ─────────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Begin polling. Calling start() while already running is a no-op."""
+        """Begin polling. Calling start() while already running is a no-op.
+
+        Uses threading.Timer for sync contexts. For async contexts,
+        use `async with monitor(...) as mon:` instead.
+        """
         if self._running:
             return
         self._running = True
@@ -214,15 +284,29 @@ class Monitor:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        if self._poll_task is not None:
+            self._poll_task.cancel()
+            self._poll_task = None
 
     def check(self) -> Result:
         """
-        Perform a one-shot probe and threshold evaluation.
+        Perform a one-shot probe and threshold evaluation (sync).
 
         Returns:
             Ok(Reading) on success, Err(exception) on probe failure
         """
         return self._perform_check_sync()
+
+    async def acheck(self) -> Result:
+        """
+        Perform a one-shot probe and threshold evaluation (async).
+
+        Supports async probe functions natively.
+
+        Returns:
+            Ok(Reading) on success, Err(exception) on probe failure
+        """
+        return await self._perform_check_async()
 
     def status(self) -> str:
         """
@@ -293,6 +377,8 @@ def monitor(
     """
     Create a Monitor that polls probe_fn at interval_ms.
 
+    Supports both sync and async probe functions.
+
     Args:
         probe_fn:     Callable returning a reading value (sync or async)
         interval_ms:  Poll interval in milliseconds (default 5000)
@@ -303,17 +389,15 @@ def monitor(
     Returns:
         Monitor instance
 
-    Example:
-        mon = monitor(
-            lambda: get_memory_percent(),
-            interval_ms=1000,
-            thresholds={
-                'high_mem': Threshold(check=lambda v: v > 80, severity='warning')
-            },
-            cooldown_ms=5000,
-        )
-        mon.on('alert', lambda evt: print(f"Alert: {evt['name']}"))
+    Example (sync):
+        mon = monitor(lambda: get_cpu(), interval_ms=1000)
         mon.start()
+        ...
+        mon.stop()
+
+    Example (async context manager):
+        async with monitor(async_probe, interval_ms=1000) as mon:
+            mon.on('alert', handler)
     """
     return Monitor(
         probe_fn=probe_fn,

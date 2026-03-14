@@ -271,7 +271,7 @@ func TestDeadLetter(t *testing.T) {
 		defer q.Close()
 
 		var dlEvent atomic.Int32
-		q.On("dead-letter", func(_ any) {
+		q.OnDeadLetter(func(item string) {
 			dlEvent.Add(1)
 		})
 
@@ -420,8 +420,8 @@ func TestEvents(t *testing.T) {
 		defer q.Close()
 
 		var got int
-		q.On("enqueue", func(data any) {
-			got = data.(int)
+		q.OnEnqueue(func(item int) {
+			got = item
 		})
 		q.Push(42)
 
@@ -435,8 +435,8 @@ func TestEvents(t *testing.T) {
 		defer q.Close()
 
 		done := make(chan string, 1)
-		q.On("dequeue", func(data any) {
-			done <- data.(string)
+		q.OnDequeue(func(item string) {
+			done <- item
 		})
 
 		q.Consume(func(item string) error { return nil })
@@ -457,7 +457,7 @@ func TestEvents(t *testing.T) {
 		defer q.Close()
 
 		var retryCount atomic.Int32
-		q.On("retry", func(_ any) {
+		q.OnRetry(func(item int, attempt int) {
 			retryCount.Add(1)
 		})
 

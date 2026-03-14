@@ -19,8 +19,17 @@ type ValidateFunc func(input any) error
 // RollbackFunc undoes the work of a completed stage on failure.
 type RollbackFunc func(input any, err error)
 
-// HandlerFunc is the signature for event callbacks.
-type HandlerFunc func(data any)
+// StageEventFunc is called for stage-level events (start, complete).
+type StageEventFunc func(stageName string, input any)
+
+// StageErrorFunc is called when a stage encounters an error.
+type StageErrorFunc func(stageName string, err error)
+
+// PipelineCompleteFunc is called when the pipeline completes successfully.
+type PipelineCompleteFunc func(result any)
+
+// PipelineErrorFunc is called when the pipeline fails.
+type PipelineErrorFunc func(err error)
 
 // StageOptions configures optional behavior for a pipeline stage.
 type StageOptions struct {
@@ -56,18 +65,43 @@ type completedStage struct {
 	input any
 }
 
+// handlers holds typed callback slices for the pipeline.
+type handlers struct {
+	stageStart       []StageEventFunc
+	stageComplete    []StageEventFunc
+	stageError       []StageErrorFunc
+	pipelineComplete []PipelineCompleteFunc
+	pipelineError    []PipelineErrorFunc
+}
+
+func (h *handlers) clone() handlers {
+	out := handlers{
+		stageStart:       make([]StageEventFunc, len(h.stageStart)),
+		stageComplete:    make([]StageEventFunc, len(h.stageComplete)),
+		stageError:       make([]StageErrorFunc, len(h.stageError)),
+		pipelineComplete: make([]PipelineCompleteFunc, len(h.pipelineComplete)),
+		pipelineError:    make([]PipelineErrorFunc, len(h.pipelineError)),
+	}
+	copy(out.stageStart, h.stageStart)
+	copy(out.stageComplete, h.stageComplete)
+	copy(out.stageError, h.stageError)
+	copy(out.pipelineComplete, h.pipelineComplete)
+	copy(out.pipelineError, h.pipelineError)
+	return out
+}
+
 // Pipeline is an immutable multi-stage processor.
 type Pipeline struct {
-	stages   []stage
-	handlers map[string][]HandlerFunc
-	mu       sync.RWMutex
+	stages stages
+	h      handlers
+	mu     sync.RWMutex
 }
+
+type stages = []stage
 
 // New creates an empty Pipeline.
 func New() *Pipeline {
-	return &Pipeline{
-		handlers: make(map[string][]HandlerFunc),
-	}
+	return &Pipeline{}
 }
 
 // AddStage returns a new Pipeline with the given stage appended.
@@ -83,26 +117,20 @@ func (p *Pipeline) AddStage(name string, fn StageFunc, opts *StageOptions) *Pipe
 	newStages = append(newStages, s)
 
 	p.mu.RLock()
-	newHandlers := make(map[string][]HandlerFunc, len(p.handlers))
-	for k, v := range p.handlers {
-		cp := make([]HandlerFunc, len(v))
-		copy(cp, v)
-		newHandlers[k] = cp
-	}
+	newH := p.h.clone()
 	p.mu.RUnlock()
 
 	return &Pipeline{
-		stages:   newStages,
-		handlers: newHandlers,
+		stages: newStages,
+		h:      newH,
 	}
 }
 
-// On registers an event handler and returns an unsubscribe function.
-// Supported events: stage:start, stage:complete, stage:error, pipeline:complete, pipeline:error.
-func (p *Pipeline) On(event string, fn HandlerFunc) func() {
+// OnStageStart registers a callback for when a stage begins and returns an unsubscribe function.
+func (p *Pipeline) OnStageStart(fn StageEventFunc) func() {
 	p.mu.Lock()
-	p.handlers[event] = append(p.handlers[event], fn)
-	id := len(p.handlers[event]) - 1
+	p.h.stageStart = append(p.h.stageStart, fn)
+	idx := len(p.h.stageStart) - 1
 	p.mu.Unlock()
 
 	var once sync.Once
@@ -110,40 +138,157 @@ func (p *Pipeline) On(event string, fn HandlerFunc) func() {
 		once.Do(func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			hs := p.handlers[event]
-			if id < len(hs) {
-				p.handlers[event] = append(hs[:id], hs[id+1:]...)
+			if idx < len(p.h.stageStart) {
+				p.h.stageStart = append(p.h.stageStart[:idx], p.h.stageStart[idx+1:]...)
 			}
 		})
 	}
 }
 
-func (p *Pipeline) emit(event string, data any) {
+// OnStageComplete registers a callback for when a stage completes successfully and returns an unsubscribe function.
+func (p *Pipeline) OnStageComplete(fn StageEventFunc) func() {
+	p.mu.Lock()
+	p.h.stageComplete = append(p.h.stageComplete, fn)
+	idx := len(p.h.stageComplete) - 1
+	p.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if idx < len(p.h.stageComplete) {
+				p.h.stageComplete = append(p.h.stageComplete[:idx], p.h.stageComplete[idx+1:]...)
+			}
+		})
+	}
+}
+
+// OnStageError registers a callback for when a stage fails and returns an unsubscribe function.
+func (p *Pipeline) OnStageError(fn StageErrorFunc) func() {
+	p.mu.Lock()
+	p.h.stageError = append(p.h.stageError, fn)
+	idx := len(p.h.stageError) - 1
+	p.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if idx < len(p.h.stageError) {
+				p.h.stageError = append(p.h.stageError[:idx], p.h.stageError[idx+1:]...)
+			}
+		})
+	}
+}
+
+// OnPipelineComplete registers a callback for when the pipeline completes successfully and returns an unsubscribe function.
+func (p *Pipeline) OnPipelineComplete(fn PipelineCompleteFunc) func() {
+	p.mu.Lock()
+	p.h.pipelineComplete = append(p.h.pipelineComplete, fn)
+	idx := len(p.h.pipelineComplete) - 1
+	p.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if idx < len(p.h.pipelineComplete) {
+				p.h.pipelineComplete = append(p.h.pipelineComplete[:idx], p.h.pipelineComplete[idx+1:]...)
+			}
+		})
+	}
+}
+
+// OnPipelineError registers a callback for when the pipeline fails and returns an unsubscribe function.
+func (p *Pipeline) OnPipelineError(fn PipelineErrorFunc) func() {
+	p.mu.Lock()
+	p.h.pipelineError = append(p.h.pipelineError, fn)
+	idx := len(p.h.pipelineError) - 1
+	p.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if idx < len(p.h.pipelineError) {
+				p.h.pipelineError = append(p.h.pipelineError[:idx], p.h.pipelineError[idx+1:]...)
+			}
+		})
+	}
+}
+
+func (p *Pipeline) emitStageStart(name string, input any) {
 	p.mu.RLock()
-	hs := make([]HandlerFunc, len(p.handlers[event]))
-	copy(hs, p.handlers[event])
+	hs := make([]StageEventFunc, len(p.h.stageStart))
+	copy(hs, p.h.stageStart)
 	p.mu.RUnlock()
 
 	for _, fn := range hs {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			fn(name, input)
 		}()
 	}
 }
 
-// StageEvent carries data for stage-level events.
-type StageEvent struct {
-	Name   string
-	Input  any
-	Output any
-	Err    error
+func (p *Pipeline) emitStageComplete(name string, input any) {
+	p.mu.RLock()
+	hs := make([]StageEventFunc, len(p.h.stageComplete))
+	copy(hs, p.h.stageComplete)
+	p.mu.RUnlock()
+
+	for _, fn := range hs {
+		func() {
+			defer func() { recover() }()
+			fn(name, input)
+		}()
+	}
 }
 
-// PipelineEvent carries data for pipeline-level events.
-type PipelineEvent struct {
-	Output any
-	Err    error
+func (p *Pipeline) emitStageError(name string, err error) {
+	p.mu.RLock()
+	hs := make([]StageErrorFunc, len(p.h.stageError))
+	copy(hs, p.h.stageError)
+	p.mu.RUnlock()
+
+	for _, fn := range hs {
+		func() {
+			defer func() { recover() }()
+			fn(name, err)
+		}()
+	}
+}
+
+func (p *Pipeline) emitPipelineComplete(result any) {
+	p.mu.RLock()
+	hs := make([]PipelineCompleteFunc, len(p.h.pipelineComplete))
+	copy(hs, p.h.pipelineComplete)
+	p.mu.RUnlock()
+
+	for _, fn := range hs {
+		func() {
+			defer func() { recover() }()
+			fn(result)
+		}()
+	}
+}
+
+func (p *Pipeline) emitPipelineError(err error) {
+	p.mu.RLock()
+	hs := make([]PipelineErrorFunc, len(p.h.pipelineError))
+	copy(hs, p.h.pipelineError)
+	p.mu.RUnlock()
+
+	for _, fn := range hs {
+		func() {
+			defer func() { recover() }()
+			fn(err)
+		}()
+	}
 }
 
 // DryRun returns the stage names in order without executing anything.
@@ -165,20 +310,21 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 		// Check context before each stage.
 		if err := ctx.Err(); err != nil {
 			pErr := &PipelineError{Stage: s.name, Input: current, Err: err}
-			p.emit("stage:error", StageEvent{Name: s.name, Input: current, Err: err})
-			p.emit("pipeline:error", PipelineEvent{Err: pErr})
+			p.emitStageError(s.name, err)
+			p.emitPipelineError(pErr)
 			doRollback(done, pErr)
 			return nil, pErr
 		}
 
-		p.emit("stage:start", StageEvent{Name: s.name, Input: current})
+		p.emitStageStart(s.name, current)
 
 		// Validation.
 		if s.opts.Validate != nil {
 			if err := s.opts.Validate(current); err != nil {
-				pErr := &PipelineError{Stage: s.name, Input: current, Err: fmt.Errorf("validation failed: %w", err)}
-				p.emit("stage:error", StageEvent{Name: s.name, Input: current, Err: pErr.Err})
-				p.emit("pipeline:error", PipelineEvent{Err: pErr})
+				valErr := fmt.Errorf("validation failed: %w", err)
+				pErr := &PipelineError{Stage: s.name, Input: current, Err: valErr}
+				p.emitStageError(s.name, valErr)
+				p.emitPipelineError(pErr)
 				doRollback(done, pErr)
 				return nil, pErr
 			}
@@ -213,18 +359,18 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 
 		if !succeeded {
 			pErr := &PipelineError{Stage: s.name, Input: stageInput, Err: lastErr}
-			p.emit("stage:error", StageEvent{Name: s.name, Input: stageInput, Err: lastErr})
-			p.emit("pipeline:error", PipelineEvent{Err: pErr})
+			p.emitStageError(s.name, lastErr)
+			p.emitPipelineError(pErr)
 			doRollback(done, pErr)
 			return nil, pErr
 		}
 
-		p.emit("stage:complete", StageEvent{Name: s.name, Input: stageInput, Output: output})
+		p.emitStageComplete(s.name, stageInput)
 		done = append(done, completedStage{stg: s, input: stageInput})
 		current = output
 	}
 
-	p.emit("pipeline:complete", PipelineEvent{Output: current})
+	p.emitPipelineComplete(current)
 	return current, nil
 }
 
