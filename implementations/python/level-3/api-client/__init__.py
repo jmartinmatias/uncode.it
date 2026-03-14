@@ -388,12 +388,9 @@ class ApiClient:
 
         for attempt in range(1, self._opts.max_attempts + 1):
             try:
-                # Call _sync_http directly. While this briefly blocks the event
-                # loop, it avoids thread-pool issues (e.g., stdlib module shadowing)
-                # and is acceptable for typical API call durations.
-                # For truly non-blocking I/O, users should swap in an httpx/aiohttp
-                # adapter via middleware.
-                status, resp_headers, resp_body = _sync_http(
+                # Use asyncio.to_thread to avoid blocking the event loop
+                status, resp_headers, resp_body = await asyncio.to_thread(
+                    _sync_http,
                     req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s,
                 )
 
@@ -478,5 +475,4 @@ __all__ = [
     'CircuitBreakerConfig',
     'create_api_client',
     'Ok', 'Err', 'ok', 'err',
-    '_sync_http', '_HttpStatusError', '_NetworkError', '_TimeoutError',
 ]

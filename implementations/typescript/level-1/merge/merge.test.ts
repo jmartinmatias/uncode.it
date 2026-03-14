@@ -1,4 +1,4 @@
-import { merge } from './index'
+import { merge, mergeWith } from './index'
 
 let passed = 0; let failed = 0
 
@@ -82,7 +82,7 @@ async function run() {
 
   // S11: Curried form
   await test('S11: curried form', () => {
-    const mergeWithDefaults = merge({ theme: 'dark', lang: 'en' }) as (b: unknown) => unknown
+    const mergeWithDefaults = mergeWith({ theme: 'dark', lang: 'en' })
     return deepEqual(mergeWithDefaults({ lang: 'fr' }), { theme: 'dark', lang: 'fr' })
   })
 
@@ -131,7 +131,7 @@ async function run() {
 
   // S19: Composable — use curried form in pipeline
   await test('S19: composable in pipeline', () => {
-    const addDefaults = merge({ color: 'blue', size: 'md' }) as (b: unknown) => unknown
+    const addDefaults = mergeWith({ color: 'blue', size: 'md' })
     const result = addDefaults({ size: 'lg', weight: 'bold' })
     return deepEqual(result, { color: 'blue', size: 'lg', weight: 'bold' })
   })

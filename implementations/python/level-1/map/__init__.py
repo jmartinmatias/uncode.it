@@ -7,9 +7,30 @@ The fundamental "transform all" primitive. Preserves collection structure, chang
 
 from typing import TypeVar, Callable, Iterable, List, Union, Awaitable, Optional
 import asyncio
+import inspect
 
 T = TypeVar('T')
 U = TypeVar('U')
+
+
+def _accepts_index(fn: Callable) -> bool:
+    """Check if fn accepts a second positional argument (index)."""
+    try:
+        sig = inspect.signature(fn)
+        params = [
+            p for p in sig.parameters.values()
+            if p.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+            )
+        ]
+        if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
+            return True
+        return len(params) >= 2
+    except (ValueError, TypeError):
+        # Built-in functions may not have inspectable signatures
+        return False
 
 
 def map(fn: Callable[[T, Optional[int]], U]) -> Callable[[Iterable[T]], List[U]]:
@@ -26,11 +47,11 @@ def map(fn: Callable[[T, Optional[int]], U]) -> Callable[[Iterable[T]], List[U]]
         >>> double = map(lambda x, i=None: x * 2)
         >>> double([1, 2, 3, 4])
         [2, 4, 6, 8]
-        >>> 
+        >>>
         >>> with_index = map(lambda x, i: f"{i}:{x}")
         >>> with_index(['a', 'b', 'c'])
         ['0:a', '1:b', '2:c']
-    
+
     Note:
         - fn receives (element, index) where index is optional
         - Preserves collection length - N items in, N items out
@@ -38,25 +59,18 @@ def map(fn: Callable[[T, Optional[int]], U]) -> Callable[[Iterable[T]], List[U]]
         - If fn throws on any element, map throws (no partial results)
         - Empty collection returns empty collection
     """
+    uses_index = _accepts_index(fn)
+
     def mapper(collection: Iterable[T]) -> List[U]:
         result = []
-        
         for index, item in enumerate(collection):
-            try:
-                # Handle functions that don't accept index
-                try:
-                    transformed = fn(item, index)
-                except TypeError:
-                    # Fallback for functions that only accept one argument
-                    transformed = fn(item)
-                
-                result.append(transformed)
-            except Exception:
-                # If fn throws on any element, map throws
-                raise
-        
+            if uses_index:
+                transformed = fn(item, index)
+            else:
+                transformed = fn(item)
+            result.append(transformed)
         return result
-    
+
     return mapper
 
 
@@ -79,32 +93,58 @@ def map_async(fn: Union[Callable[[T, Optional[int]], U], Callable[[T, Optional[i
         >>> print(result)
         [2, 4, 6]
     """
+    uses_index = _accepts_index(fn)
+
     async def async_mapper(collection: Iterable[T]) -> List[U]:
         result = []
-        
         for index, item in enumerate(collection):
-            try:
-                # Handle both sync and async functions
-                try:
-                    if asyncio.iscoroutinefunction(fn):
-                        transformed = await fn(item, index)
-                    else:
-                        transformed = fn(item, index)
-                except TypeError:
-                    # Fallback for functions that only accept one argument
-                    if asyncio.iscoroutinefunction(fn):
-                        transformed = await fn(item)
-                    else:
-                        transformed = fn(item)
-                
-                result.append(transformed)
-            except Exception:
-                # If fn throws, propagate the error
-                raise
-        
+            if asyncio.iscoroutinefunction(fn):
+                if uses_index:
+                    transformed = await fn(item, index)
+                else:
+                    transformed = await fn(item)
+            else:
+                if uses_index:
+                    transformed = fn(item, index)
+                else:
+                    transformed = fn(item)
+            result.append(transformed)
         return result
-    
+
     return async_mapper
+
+
+def map_items(fn: Callable[[T], U]) -> Callable[[Iterable[T]], List[U]]:
+    """
+    Map function that applies fn to each element (no index).
+
+    Args:
+        fn: Function to apply to each element
+
+    Returns:
+        Function that transforms collections using fn
+
+    Example:
+        >>> double = map_items(lambda x: x * 2)
+        >>> double([1, 2, 3])
+        [2, 4, 6]
+    """
+    return map(fn)
+
+
+def map_with_index() -> Callable[[Iterable[T]], List[tuple]]:
+    """
+    Map function that returns tuples of (index, element).
+
+    Returns:
+        Function that creates (index, element) tuples
+
+    Example:
+        >>> add_indices = map_with_index()
+        >>> add_indices(['a', 'b', 'c'])
+        [(0, 'a'), (1, 'b'), (2, 'c')]
+    """
+    return map(lambda x, i: (i, x))
 
 
 # Convenience functions for common transformations
@@ -134,7 +174,7 @@ def map_to_int() -> Callable[[Iterable], List[int]]:
         >>> to_ints = map_to_int()
         >>> to_ints(['1', '2', '3'])
         [1, 2, 3]
-    
+
     Note:
         Will raise ValueError for elements that can't be converted to int
     """
@@ -174,17 +214,9 @@ def map_attribute(attr_name: str) -> Callable[[Iterable], List]:
         >>> get_names = map_attribute('name')
         >>> get_names(users)
         ['Alice', 'Bob']
-        >>> 
-        >>> class User:
-        ...     def __init__(self, name): self.name = name
-        >>> users = [User('Alice'), User('Bob')]
-        >>> get_names = map_attribute('name')
-        >>> get_names(users)
-        ['Alice', 'Bob']
     """
     def attr_mapper(collection: Iterable) -> List:
         result = []
-        
         for item in collection:
             try:
                 if isinstance(item, dict):
@@ -194,9 +226,8 @@ def map_attribute(attr_name: str) -> Callable[[Iterable], List]:
                 result.append(value)
             except (KeyError, AttributeError):
                 raise AttributeError(f"Item does not have attribute '{attr_name}'")
-        
         return result
-    
+
     return attr_mapper
 
 
@@ -217,14 +248,9 @@ def map_method(method_name: str, *args, **kwargs) -> Callable[[Iterable], List]:
         >>> to_upper = map_method('upper')
         >>> to_upper(words)
         ['HELLO', 'WORLD', 'PYTHON']
-        >>> 
-        >>> numbers = ['  1  ', '  2  ', '  3  ']
-        >>> strip_and_zfill = map_method('strip')  # First strip
-        >>> # Then you can chain with another map for zfill
     """
     def method_mapper(collection: Iterable) -> List:
         result = []
-        
         for item in collection:
             try:
                 method = getattr(item, method_name)
@@ -232,25 +258,9 @@ def map_method(method_name: str, *args, **kwargs) -> Callable[[Iterable], List]:
                 result.append(value)
             except AttributeError:
                 raise AttributeError(f"Item does not have method '{method_name}'")
-        
         return result
-    
+
     return method_mapper
-
-
-def map_with_index() -> Callable[[Iterable[T]], List[tuple]]:
-    """
-    Map function that returns tuples of (index, element).
-
-    Returns:
-        Function that creates (index, element) tuples
-
-    Example:
-        >>> add_indices = map_with_index()
-        >>> add_indices(['a', 'b', 'c'])
-        [(0, 'a'), (1, 'b'), (2, 'c')]
-    """
-    return map(lambda x, i: (i, x))
 
 
 def map_enumerate(start: int = 0) -> Callable[[Iterable[T]], List[tuple]]:
@@ -289,16 +299,14 @@ def map_safe(fn: Callable[[T], U], default_value: U = None) -> Callable[[Iterabl
     """
     def safe_mapper(collection: Iterable[T]) -> List[U]:
         result = []
-        
         for item in collection:
             try:
                 transformed = fn(item)
                 result.append(transformed)
             except Exception:
                 result.append(default_value)
-        
         return result
-    
+
     return safe_mapper
 
 
@@ -322,7 +330,7 @@ def map_nested(fn: Callable[[T], U]) -> Callable[[Iterable[Iterable[T]]], List[L
         inner_mapper = map(fn)
         outer_mapper = map(lambda inner_collection, i=None: inner_mapper(inner_collection))
         return outer_mapper(collection)
-    
+
     return nested_mapper
 
 
@@ -341,7 +349,7 @@ def chain_maps(*mappers: Callable[[Iterable], List]) -> Callable[[Iterable], Lis
         >>> double = map(lambda x, i=None: x * 2)
         >>> to_string = map(lambda x, i=None: str(x))
         >>> add_prefix = map(lambda x, i=None: f"value_{x}")
-        >>> 
+        >>>
         >>> chained = chain_maps(double, to_string, add_prefix)
         >>> chained([1, 2, 3])
         ['value_2', 'value_4', 'value_6']
@@ -351,21 +359,13 @@ def chain_maps(*mappers: Callable[[Iterable], List]) -> Callable[[Iterable], Lis
         for mapper in mappers:
             result = mapper(result)
         return result
-    
+
     return chained_mapper
 
 
 __all__ = [
     'map',
     'map_async',
-    'map_to_string',
-    'map_to_int',
-    'map_to_float',
-    'map_attribute',
-    'map_method',
+    'map_items',
     'map_with_index',
-    'map_enumerate',
-    'map_safe',
-    'map_nested',
-    'chain_maps'
 ]

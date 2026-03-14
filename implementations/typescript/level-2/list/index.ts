@@ -77,22 +77,55 @@ export function length<T>(list: List<T>): number {
   return count
 }
 
-// ─── Transformations ─────────────────────────────────────────────────────────
+// ─── Transformations (iterative to avoid stack overflow on large lists) ──────
+
+/**
+ * Helper: collects list elements into an array, applies a transformation,
+ * and rebuilds a list from the result array. O(n) stack-safe.
+ */
+function buildFromArray<T>(arr: readonly T[]): List<T> {
+  let result: List<T> = nil()
+  for (let i = arr.length - 1; i >= 0; i--) {
+    result = cons(arr[i], result)
+  }
+  return result
+}
 
 export function map<T, U>(list: List<T>, fn: (value: T) => U): List<U> {
-  if (list.kind === 'nil') return nil()
-  return cons(fn(list.head), map(list.tail, fn))
+  const items: U[] = []
+  let current: List<T> = list
+  while (current.kind === 'cons') {
+    items.push(fn(current.head))
+    current = current.tail
+  }
+  return buildFromArray(items)
 }
 
 export function filter<T>(list: List<T>, predicate: (value: T) => boolean): List<T> {
-  if (list.kind === 'nil') return nil()
-  if (predicate(list.head)) return cons(list.head, filter(list.tail, predicate))
-  return filter(list.tail, predicate)
+  const items: T[] = []
+  let current: List<T> = list
+  while (current.kind === 'cons') {
+    if (predicate(current.head)) {
+      items.push(current.head)
+    }
+    current = current.tail
+  }
+  return buildFromArray(items)
 }
 
 export function flatMap<T, U>(list: List<T>, fn: (value: T) => List<U>): List<U> {
-  if (list.kind === 'nil') return nil()
-  return append(fn(list.head), flatMap(list.tail, fn))
+  const items: U[] = []
+  let current: List<T> = list
+  while (current.kind === 'cons') {
+    // Collect all elements from the sub-list produced by fn
+    let sub = fn(current.head)
+    while (sub.kind === 'cons') {
+      items.push(sub.head)
+      sub = sub.tail
+    }
+    current = current.tail
+  }
+  return buildFromArray(items)
 }
 
 export function fold<T, R>(list: List<T>, initial: R, fn: (acc: R, value: T) => R): R {
@@ -105,11 +138,22 @@ export function fold<T, R>(list: List<T>, initial: R, fn: (acc: R, value: T) => 
   return acc
 }
 
-// ─── Structural operations ───────────────────────────────────────────────────
+// ─── Structural operations (iterative) ──────────────────────────────────────
 
 export function append<T>(list1: List<T>, list2: List<T>): List<T> {
   if (list1.kind === 'nil') return list2
-  return cons(list1.head, append(list1.tail, list2))
+  // Collect list1 elements, then rebuild with list2 as the tail
+  const items: T[] = []
+  let current: List<T> = list1
+  while (current.kind === 'cons') {
+    items.push(current.head)
+    current = current.tail
+  }
+  let result: List<T> = list2
+  for (let i = items.length - 1; i >= 0; i--) {
+    result = cons(items[i], result)
+  }
+  return result
 }
 
 export function reverse<T>(list: List<T>): List<T> {
@@ -117,8 +161,15 @@ export function reverse<T>(list: List<T>): List<T> {
 }
 
 export function take<T>(list: List<T>, n: number): List<T> {
-  if (n <= 0 || list.kind === 'nil') return nil()
-  return cons(list.head, take(list.tail, n - 1))
+  const items: T[] = []
+  let current: List<T> = list
+  let remaining = n
+  while (remaining > 0 && current.kind === 'cons') {
+    items.push(current.head)
+    current = current.tail
+    remaining--
+  }
+  return buildFromArray(items)
 }
 
 export function drop<T>(list: List<T>, n: number): List<T> {
@@ -132,8 +183,15 @@ export function drop<T>(list: List<T>, n: number): List<T> {
 }
 
 export function zip<A, B>(listA: List<A>, listB: List<B>): List<[A, B]> {
-  if (listA.kind === 'nil' || listB.kind === 'nil') return nil()
-  return cons<[A, B]>([listA.head, listB.head], zip(listA.tail, listB.tail))
+  const items: [A, B][] = []
+  let a: List<A> = listA
+  let b: List<B> = listB
+  while (a.kind === 'cons' && b.kind === 'cons') {
+    items.push([a.head, b.head])
+    a = a.tail
+    b = b.tail
+  }
+  return buildFromArray(items)
 }
 
 // ─── Equality ────────────────────────────────────────────────────────────────

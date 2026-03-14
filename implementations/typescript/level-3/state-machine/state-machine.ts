@@ -8,13 +8,11 @@
  *
  * Composes from:
  *   - Level-2 matcher (event-to-transition routing)
- *   - Level-2 validator (guard validation)
  *   - Inline Result<T,E> type
  *   - Inline event emitter
  */
 
 import { matcher } from '../../level-2/matcher/index'
-import { validator } from '../../level-2/validator/index'
 import { Result, ok, err } from '../../level-2/result/index'
 import { emitter as createEmitter } from '../../level-2/emitter/index'
 
@@ -56,7 +54,7 @@ export interface Machine<C extends Context = Context> {
   send(event: string, payload?: unknown): Result<string, Error>
   /** Current state name. */
   state(): string
-  /** Current context. */
+  /** Current context (returns a defensive copy). */
   context(): C
   /** True if machine is in the given state. */
   matches(state: string): boolean
@@ -105,26 +103,23 @@ export function stateMachine<C extends Context = Context>(
 
   const events = createEmitter()
 
-  // Use L2 matcher to route events to transitions for the current state
-  // (we rebuild the matcher on each send() — state changes between calls)
-  function buildEventMatcher(stateName: string) {
+  // Cache event matchers per state to avoid rebuilding on every send()
+  const matcherCache = new Map<string, ReturnType<ReturnType<typeof matcher<string, TransitionTarget<C>>>['build']>>()
+
+  function getEventMatcher(stateName: string) {
+    let cached = matcherCache.get(stateName)
+    if (cached) return cached
+
     const stateConf = config.states[stateName]
-    const events = stateConf?.on ?? {}
+    const stateEvents = stateConf?.on ?? {}
 
     let m = matcher<string, TransitionTarget<C>>()
-    for (const [eventName, target] of Object.entries(events)) {
+    for (const [eventName, target] of Object.entries(stateEvents)) {
       m = m.when(eventName, () => target)
     }
-    return m.build()
-  }
-
-  // Use L2 validator to check guard conditions
-  function checkGuard(
-    guard: ((ctx: C, payload: unknown) => boolean) | undefined,
-    payload: unknown,
-  ): boolean {
-    if (!guard) return true
-    return guard(currentContext, payload)
+    cached = m.build()
+    matcherCache.set(stateName, cached)
+    return cached
   }
 
   return {
@@ -134,8 +129,8 @@ export function stateMachine<C extends Context = Context>(
         return err(new Error(`State '${currentState}' is not defined`))
       }
 
-      // Look up the transition using L2 matcher
-      const eventMatcher = buildEventMatcher(currentState)
+      // Look up the transition using cached L2 matcher
+      const eventMatcher = getEventMatcher(currentState)
       let raw: TransitionTarget<C>
       try {
         raw = eventMatcher(event)
@@ -150,7 +145,7 @@ export function stateMachine<C extends Context = Context>(
 
       const transition = resolveTransition(raw)
 
-      // Check guard using L2 validator (as a boolean check)
+      // Check guard
       if (transition.guard && !transition.guard(currentContext, payload ?? null)) {
         return err(
           new Error(
@@ -191,7 +186,8 @@ export function stateMachine<C extends Context = Context>(
     },
 
     context(): C {
-      return currentContext
+      // Return a defensive copy so callers cannot mutate internal state
+      return JSON.parse(JSON.stringify(currentContext)) as C
     },
 
     matches(state: string): boolean {
@@ -225,7 +221,7 @@ export function stateMachine<C extends Context = Context>(
     },
 
     toJSON(): { state: string; context: C } {
-      return { state: currentState, context: currentContext }
+      return { state: currentState, context: JSON.parse(JSON.stringify(currentContext)) as C }
     },
   }
 }

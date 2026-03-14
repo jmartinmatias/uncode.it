@@ -7,10 +7,28 @@ The backbone of data flow composition.
 
 from typing import TypeVar, Callable, Any, Union, Awaitable
 import asyncio
-from functools import reduce
+import sys
+import os
+import importlib.util
 
 T = TypeVar('T')
 U = TypeVar('U')
+
+# Import compose_all from L0 compose to avoid reimplementing
+def _load_l0_compose():
+    _root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+    _compose_path = os.path.join(_root, 'implementations', 'python', 'level-0', 'compose', '__init__.py')
+    mod_name = 'compose_l0'
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    spec = importlib.util.spec_from_file_location(mod_name, _compose_path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_compose_mod = _load_l0_compose()
+_compose_all = _compose_mod.compose_all
 
 
 def pipe(*functions: Callable[..., Any]) -> Callable[[Any], Any]:
@@ -40,17 +58,12 @@ def pipe(*functions: Callable[..., Any]) -> Callable[[Any], Any]:
         - Error in any function stops execution and propagates
     """
     if not functions:
-        # Empty pipe returns identity function
         return lambda x: x
-    
+
     if len(functions) == 1:
-        # Single function pipe returns that function
         return functions[0]
-    
-    def piped(input_value: Any) -> Any:
-        return reduce(lambda acc, func: func(acc), functions, input_value)
-    
-    return piped
+
+    return _compose_all(*functions)
 
 
 def pipe_async(*functions: Union[Callable[..., Any], Callable[..., Awaitable[Any]]]) -> Callable[[Any], Awaitable[Any]]:
@@ -81,13 +94,11 @@ def pipe_async(*functions: Union[Callable[..., Any], Callable[..., Awaitable[Any
         '12'
     """
     if not functions:
-        # Empty async pipe returns async identity function
         async def identity(x: Any) -> Any:
             return x
         return identity
-    
+
     if len(functions) == 1:
-        # Single function: wrap in async if needed
         func = functions[0]
         if asyncio.iscoroutinefunction(func):
             return func
@@ -95,18 +106,16 @@ def pipe_async(*functions: Union[Callable[..., Any], Callable[..., Awaitable[Any
             async def wrapped(x: Any) -> Any:
                 return func(x)
             return wrapped
-    
+
     async def piped_async(input_value: Any) -> Any:
         result = input_value
-        
         for func in functions:
             if asyncio.iscoroutinefunction(func):
                 result = await func(result)
             else:
                 result = func(result)
-        
         return result
-    
+
     return piped_async
 
 

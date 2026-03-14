@@ -7,8 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
+
+// DefaultMaxBodySize is the maximum response body size (10 MB).
+const DefaultMaxBodySize int64 = 10 * 1024 * 1024
 
 // FetchError represents an HTTP or fetch-level error.
 type FetchError struct {
@@ -34,6 +39,8 @@ type Options struct {
 	OnRetry func(err error, attempt int)
 	// FallbackFn is called if all retries are exhausted, returns alternative response
 	FallbackFn func(url string) (*FetchResult, error)
+	// MaxBodySize limits the response body size in bytes. 0 uses DefaultMaxBodySize.
+	MaxBodySize int64
 }
 
 // FetchResult holds the HTTP response.
@@ -43,9 +50,30 @@ type FetchResult struct {
 	Headers    http.Header
 }
 
+// validateURL checks that the URL uses http or https scheme.
+func validateURL(rawURL string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return &FetchError{
+			StatusCode: 0,
+			Message:    fmt.Sprintf("unsupported URL scheme %q: only http and https are allowed", parsed.Scheme),
+		}
+	}
+	return nil
+}
+
 // Fetch performs an HTTP GET with resilience options.
 // Retries on any error (network or 5xx), stops on 4xx.
-func Fetch(url string, opts ...Options) (*FetchResult, error) {
+// Rejects URLs that are not http or https.
+func Fetch(rawURL string, opts ...Options) (*FetchResult, error) {
+	if err := validateURL(rawURL); err != nil {
+		return nil, err
+	}
+
 	opt := Options{}
 	if len(opts) > 0 {
 		opt = opts[0]
@@ -73,7 +101,7 @@ func Fetch(url string, opts ...Options) (*FetchResult, error) {
 			time.Sleep(time.Duration(sleepMs) * time.Millisecond)
 		}
 
-		result, err := doFetch(url, opt)
+		result, err := doFetch(rawURL, opt)
 		if err == nil {
 			return result, nil
 		}
@@ -88,14 +116,14 @@ func Fetch(url string, opts ...Options) (*FetchResult, error) {
 
 	// All retries exhausted - try fallback
 	if opt.FallbackFn != nil {
-		return opt.FallbackFn(url)
+		return opt.FallbackFn(rawURL)
 	}
 
 	return nil, lastErr
 }
 
 // doFetch performs a single HTTP GET request.
-func doFetch(url string, opt Options) (*FetchResult, error) {
+func doFetch(rawURL string, opt Options) (*FetchResult, error) {
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -108,7 +136,7 @@ func doFetch(url string, opt Options) (*FetchResult, error) {
 		ctx = context.Background()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -123,9 +151,22 @@ func doFetch(url string, opt Options) (*FetchResult, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	// Apply body size limit to prevent unbounded memory consumption.
+	maxBody := opt.MaxBodySize
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBodySize
+	}
+	limitedReader := io.LimitReader(resp.Body, maxBody+1)
+
+	body, err := io.ReadAll(limitedReader)
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(body)) > maxBody {
+		return nil, &FetchError{
+			StatusCode: 0,
+			Message:    fmt.Sprintf("response body exceeds maximum size of %d bytes", maxBody),
+		}
 	}
 
 	if resp.StatusCode >= 400 {
@@ -143,8 +184,8 @@ func doFetch(url string, opt Options) (*FetchResult, error) {
 }
 
 // FetchJSON fetches a URL and decodes the JSON body into target.
-func FetchJSON(url string, target any, opts ...Options) error {
-	result, err := Fetch(url, opts...)
+func FetchJSON(rawURL string, target any, opts ...Options) error {
+	result, err := Fetch(rawURL, opts...)
 	if err != nil {
 		return err
 	}

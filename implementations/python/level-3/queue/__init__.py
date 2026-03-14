@@ -20,6 +20,7 @@ import asyncio
 import importlib.util
 import os
 import sys
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Coroutine, Generic, List, Optional, TypeVar
 
@@ -79,7 +80,7 @@ class Queue:
         self._max_retries = opts.max_retries
         self._retry_delay_ms = opts.retry_delay_ms
 
-        self._items: List[_Entry] = []
+        self._items: deque[_Entry] = deque()
         self._dead: List[Any] = []
         self._consumers: List[MessageHandler] = []
         self._consumer_index: int = 0
@@ -91,6 +92,8 @@ class Queue:
         self._emitter = Emitter()
         self._drain_futures: List[asyncio.Future] = []
 
+        # asyncio.Event to signal new messages for async iteration
+        self._iter_event: asyncio.Event = asyncio.Event()
         # asyncio.Queue for async iteration support
         self._iter_queue: asyncio.Queue = asyncio.Queue()
 
@@ -115,7 +118,9 @@ class Queue:
             except asyncio.QueueEmpty:
                 if self._closed and self._iter_queue.empty():
                     raise StopAsyncIteration
-                await asyncio.sleep(0.01)
+                # Wait for signal instead of busy-polling
+                self._iter_event.clear()
+                await self._iter_event.wait()
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -128,6 +133,7 @@ class Queue:
         # Feed the async iterator
         try:
             self._iter_queue.put_nowait(message)
+            self._iter_event.set()
         except Exception:
             pass
         self._schedule_process()
@@ -143,6 +149,7 @@ class Queue:
                 self._iter_queue.put_nowait(msg)
             except Exception:
                 pass
+        self._iter_event.set()
         self._schedule_process()
 
     def consume(self, handler: MessageHandler) -> Callable:
@@ -191,6 +198,7 @@ class Queue:
         self._closed = True
         try:
             self._iter_queue.put_nowait(_STOP_SENTINEL)
+            self._iter_event.set()
         except Exception:
             pass
 
@@ -249,7 +257,7 @@ class Queue:
         self._processing = True
         try:
             while not self._paused and self._items and self._consumers:
-                entry = self._items.pop(0)
+                entry = self._items.popleft()
                 handler = self._consumers[self._consumer_index % len(self._consumers)]
                 self._consumer_index += 1
 
@@ -268,7 +276,7 @@ class Queue:
                         if self._retry_delay_ms > 0:
                             await asyncio.sleep(self._retry_delay_ms / 1000.0)
                         # Re-queue at the front for retry
-                        self._items.insert(0, entry)
+                        self._items.appendleft(entry)
                     else:
                         self._dead.append(entry.message)
                         self._emitter.emit('dead-letter', entry.message)

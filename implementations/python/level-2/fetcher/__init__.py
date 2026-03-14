@@ -9,82 +9,67 @@ In production, you might prefer aiohttp or httpx.
 """
 
 from typing import (
-    Callable, TypeVar, Generic, Union, Optional, List, Dict, Any, 
+    Callable, TypeVar, Generic, Union, Optional, List, Dict, Any,
     Awaitable, Tuple, Literal
 )
 from dataclasses import dataclass, field
-from abc import ABC, abstractmethod
 import asyncio
 import time
 import json
 import random
+import sys
+import os
+import importlib.util
 from enum import Enum
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 import socket
-import ssl
 
 T = TypeVar('T')
 E = TypeVar('E')
 
-# Result type for fetch operations (reusing pattern from validator)
-@dataclass(frozen=True)
-class Result(Generic[T, E], ABC):
-    """Base result type for fetch outcomes."""
-    
-    @abstractmethod
-    def is_ok(self) -> bool:
-        """Check if result represents success."""
-        pass
-    
-    @abstractmethod
-    def is_err(self) -> bool:
-        """Check if result represents error."""
-        pass
-    
-    @abstractmethod
-    def unwrap(self) -> T:
-        """Get value, raising exception if error."""
-        pass
-    
-    @abstractmethod
-    def unwrap_err(self) -> E:
-        """Get error, raising exception if success."""
-        pass
+# Import base Result types from L2 result, extending with method interface
+def _load_l2_result():
+    _root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+    _result_path = os.path.join(_root, 'implementations', 'python', 'level-2', 'result', '__init__.py')
+    mod_name = 'result_l2_for_fetcher'
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    spec = importlib.util.spec_from_file_location(mod_name, _result_path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
+_result_mod = _load_l2_result()
+_BaseOk = _result_mod.Ok
+_BaseErr = _result_mod.Err
+Result = _result_mod.Result
+
+# Extend L2 Ok/Err with method-based interface for fetcher compatibility
 @dataclass(frozen=True)
-class Ok(Result[T, E]):
-    """Success result containing a value."""
-    value: T
-    
+class Ok(_BaseOk):
+    """Success result with method interface."""
     def is_ok(self) -> bool:
         return True
-    
     def is_err(self) -> bool:
         return False
-    
-    def unwrap(self) -> T:
+    def unwrap(self):
         return self.value
-    
-    def unwrap_err(self) -> E:
+    def unwrap_err(self):
         raise ValueError("Called unwrap_err on Ok result")
 
 @dataclass(frozen=True)
-class Err(Result[T, E]):
-    """Error result containing an error value."""
-    error: E
-    
+class Err(_BaseErr):
+    """Error result with method interface."""
     def is_ok(self) -> bool:
         return False
-    
     def is_err(self) -> bool:
         return True
-    
-    def unwrap(self) -> T:
+    def unwrap(self):
         raise ValueError(f"Called unwrap on Err result: {self.error}")
-    
-    def unwrap_err(self) -> E:
+    def unwrap_err(self):
         return self.error
 
 class FetchErrorType(Enum):
@@ -675,9 +660,6 @@ class MockFetcher:
     def get_call_count(self, url: str) -> int:
         """Get number of calls made to a URL."""
         return self.call_count.get(url, 0)
-
-# Type aliases for cleaner code
-FetchResult = Result[FetchResponse, FetchError]
 
 __all__ = [
     'Result', 'Ok', 'Err',

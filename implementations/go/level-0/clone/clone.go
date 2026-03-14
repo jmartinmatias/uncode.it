@@ -10,10 +10,50 @@ import (
 // Objects, arrays/slices, maps are recursively copied.
 // Functions are returned as-is (not cloned).
 // Circular references are detected and preserved.
+//
+// NOTE: reflect is required here because Go's type system does not support
+// runtime-polymorphic deep copying without it. There is no generic or
+// interface-based alternative that can inspect arbitrary struct fields,
+// map keys/values, and slice elements at runtime. The implementation
+// fast-paths common concrete types (time.Time, primitive kinds) before
+// falling back to the general reflect-based recursive clone.
 func Clone(val any) any {
 	if val == nil {
 		return nil
 	}
+
+	// Fast-path common concrete types to avoid full reflect traversal.
+	switch v := val.(type) {
+	case int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64, uintptr,
+		float32, float64,
+		complex64, complex128,
+		string, bool:
+		return val
+	case time.Time:
+		return time.Unix(v.Unix(), int64(v.Nanosecond())).UTC()
+	case []int:
+		cp := make([]int, len(v))
+		copy(cp, v)
+		return cp
+	case []string:
+		cp := make([]string, len(v))
+		copy(cp, v)
+		return cp
+	case map[string]string:
+		cp := make(map[string]string, len(v))
+		for k, val := range v {
+			cp[k] = val
+		}
+		return cp
+	case map[string]int:
+		cp := make(map[string]int, len(v))
+		for k, val := range v {
+			cp[k] = val
+		}
+		return cp
+	}
+
 	seen := make(map[uintptr]reflect.Value)
 	result := deepClone(reflect.ValueOf(val), seen)
 	if !result.IsValid() {

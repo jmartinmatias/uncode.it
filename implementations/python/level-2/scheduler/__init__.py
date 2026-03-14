@@ -6,10 +6,13 @@ supporting both synchronous and asynchronous tasks.
 """
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Callable, Any, Awaitable, Union, Optional
 from concurrent.futures import ThreadPoolExecutor
+
+logger = logging.getLogger(__name__)
 
 # Type aliases
 Task = Union[Callable[[], Any], Callable[[], Awaitable[Any]]]
@@ -82,7 +85,7 @@ def schedule(task: Task, delay_ms: float) -> ScheduledTask:
                 task()
         except Exception as e:
             # In a real implementation, you might want proper logging
-            print(f"Error in scheduled task: {e}")
+            logger.warning("Error in scheduled task: %s", e)
     
     # Schedule execution
     timer = threading.Timer(delay_ms / 1000.0, execute_task)
@@ -127,7 +130,7 @@ def schedule_repeating(task: Task, interval_ms: float) -> UnsubscribeFn:
                 # Handle sync task
                 task()
         except Exception as e:
-            print(f"Error in repeating task: {e}")
+            logger.warning("Error in repeating task: %s", e)
         
         # Schedule next execution if not cancelled
         if not cancelled['value']:
@@ -206,7 +209,7 @@ class Scheduler:
                     else:
                         task()
                 except Exception as e:
-                    print(f"Error in scheduled task {task_id}: {e}")
+                    logger.warning("Error in scheduled task %s: %s", task_id, e)
                 finally:
                     # Clean up completed task
                     if task_id in self._tasks:
@@ -248,7 +251,7 @@ class Scheduler:
                 else:
                     task()
             except Exception as e:
-                print(f"Error in repeating task {task_id}: {e}")
+                logger.warning("Error in repeating task %s: %s", task_id, e)
             
             # Schedule next execution
             if task_id in self._tasks and not self._tasks[task_id].cancelled:
@@ -294,7 +297,10 @@ class Scheduler:
         self.cancel_all()
         self._executor.shutdown(wait=True)
 
-# Global scheduler instance for convenience
+# Global scheduler instance for convenience.
+# Provides module-level schedule_with_id/cancel_task/etc. without requiring
+# callers to instantiate their own Scheduler.  Create a local Scheduler()
+# if you need isolated task namespaces.
 _global_scheduler = Scheduler()
 
 def schedule_with_id(task: Task, delay_ms: float, task_id: Optional[str] = None) -> str:
@@ -389,7 +395,7 @@ class CronScheduler:
                         job_info['func']()
                         job_info['last_run'] = current_time
                     except Exception as e:
-                        print(f"Error in cron job {job_id}: {e}")
+                        logger.warning("Error in cron job %s: %s", job_id, e)
             
             time.sleep(0.1)  # Check every 100ms
 

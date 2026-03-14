@@ -5,6 +5,9 @@
 
 type MergeInput = Record<string, unknown> | unknown[] | null | undefined
 
+/** Keys that must never be merged to prevent prototype pollution attacks. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
 }
@@ -30,6 +33,9 @@ function mergeTwo(a: MergeInput, b: MergeInput): Record<string, unknown> | unkno
   if (aIsObj && bIsObj) {
     const result: Record<string, unknown> = { ...(a as Record<string, unknown>) }
     for (const key of Object.keys(b as Record<string, unknown>)) {
+      // Prevent prototype pollution — skip dangerous keys
+      if (UNSAFE_KEYS.has(key)) continue
+
       const bVal = (b as Record<string, unknown>)[key]
       const aVal = result[key]
       if (isPlainObject(aVal) && isPlainObject(bVal)) {
@@ -46,27 +52,35 @@ function mergeTwo(a: MergeInput, b: MergeInput): Record<string, unknown> | unkno
   )
 }
 
+/**
+ * Merge two or more values into one. Objects are deep-merged; arrays are concatenated.
+ * Dangerous keys (__proto__, constructor, prototype) are filtered to prevent prototype pollution.
+ */
 export function merge(
   a: MergeInput,
-  b?: MergeInput,
+  b: MergeInput,
   ...rest: MergeInput[]
-): Record<string, unknown> | unknown[] | ((b: MergeInput, ...rest: MergeInput[]) => Record<string, unknown> | unknown[]) {
-  // Curried form: merge(a) returns a function waiting for b
-  if (b === undefined && rest.length === 0) {
-    return (b2: MergeInput, ...rest2: MergeInput[]) => {
-      let result = mergeTwo(a, b2)
-      for (const r of rest2) {
-        result = mergeTwo(result as MergeInput, r)
-      }
-      return result
-    }
-  }
-
-  let result = mergeTwo(a, b as MergeInput)
+): Record<string, unknown> | unknown[] {
+  let result = mergeTwo(a, b)
   for (const r of rest) {
     result = mergeTwo(result as MergeInput, r)
   }
   return result
 }
 
-export default { merge }
+/**
+ * Curried form: returns a function that merges its argument(s) with `a`.
+ */
+export function mergeWith(
+  a: MergeInput,
+): (b: MergeInput, ...rest: MergeInput[]) => Record<string, unknown> | unknown[] {
+  return (b: MergeInput, ...rest: MergeInput[]) => {
+    let result = mergeTwo(a, b)
+    for (const r of rest) {
+      result = mergeTwo(result as MergeInput, r)
+    }
+    return result
+  }
+}
+
+export default { merge, mergeWith }

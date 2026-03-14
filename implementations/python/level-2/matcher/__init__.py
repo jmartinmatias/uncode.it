@@ -11,6 +11,7 @@ from typing import (
 )
 from functools import wraps
 import re
+import builtins
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -242,31 +243,29 @@ class PatternMatcher:
     def _matches_pattern(self, pattern: Pattern, guard: Optional[Predicate] = None) -> bool:
         """Check if the value matches the given pattern."""
         try:
-            # Handle different pattern types
-            if callable(pattern):
-                # Pattern is a predicate function or type constructor
-                if hasattr(pattern, '__name__') and hasattr(builtins, pattern.__name__):
-                    # It's a built-in type like int, str, list, etc.
-                    matches = isinstance(self._value, pattern)
-                else:
-                    # It's a predicate function
-                    matches = bool(pattern(self._value))
-            elif isinstance(pattern, type):
-                # Pattern is a type
+            if isinstance(pattern, type):
+                # Pattern is a type (covers built-in types like int, str, etc.)
                 matches = isinstance(self._value, pattern)
             elif hasattr(pattern, 'match') and isinstance(pattern, type(re.compile(''))):
                 # Pattern is a compiled regex
                 matches = bool(pattern.match(str(self._value))) if isinstance(self._value, str) else False
+            elif callable(pattern):
+                # Check if it's a built-in type passed as callable
+                if isinstance(pattern, type) or (hasattr(pattern, '__name__') and getattr(builtins, pattern.__name__, None) is pattern):
+                    matches = isinstance(self._value, pattern)
+                else:
+                    # It's a predicate function
+                    matches = bool(pattern(self._value))
             else:
                 # Pattern is a literal value
                 matches = self._value == pattern
-            
+
             # Apply guard condition if present
             if matches and guard:
                 matches = bool(guard(self._value))
-            
+
             return matches
-            
+
         except Exception:
             # If pattern matching fails, consider it a non-match
             return False
@@ -293,7 +292,7 @@ def is_even(x: Union[int, float]) -> bool:
 
 def is_odd(x: Union[int, float]) -> bool:
     """Check if number is odd."""
-    return isinstance(x, (int, float)) and x % 2 == 1
+    return isinstance(x, (int, float)) and x % 2 != 0
 
 def is_positive(x: Union[int, float]) -> bool:
     """Check if number is positive."""
@@ -436,9 +435,6 @@ class Patterns:
     def contains(substring: str) -> Predicate:
         """Create pattern that matches strings containing substring."""
         return lambda x: isinstance(x, str) and substring in x
-
-# Import builtins for type checking
-import builtins
 
 __all__ = [
     'match', 'match_all', 'PatternMatcher', 'MultiValueMatcher',

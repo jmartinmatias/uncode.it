@@ -12,6 +12,7 @@
 package queue
 
 import (
+	"container/list"
 	"context"
 	"sync"
 	"time"
@@ -19,21 +20,6 @@ import (
 
 // HandlerFunc processes a single message. Return an error to trigger retry.
 type HandlerFunc[T any] func(item T) error
-
-// EnqueueFunc is called when a message is enqueued.
-type EnqueueFunc[T any] func(item T)
-
-// DequeueFunc is called when a message is successfully consumed.
-type DequeueFunc[T any] func(item T)
-
-// RetryFunc is called when a message is retried.
-type RetryFunc[T any] func(item T, attempt int)
-
-// DeadLetterFunc is called when a message is moved to the dead-letter queue.
-type DeadLetterFunc[T any] func(item T)
-
-// DrainFunc is called when the queue is drained.
-type DrainFunc func()
 
 // Options configures a Queue.
 type Options struct {
@@ -51,49 +37,66 @@ type consumer[T any] struct {
 	handler HandlerFunc[T]
 }
 
-type enqueueEntry[T any] struct {
+// eventHandler is a generic container for an event callback with an ID for unsubscription.
+type eventHandler[F any] struct {
 	id int
-	fn EnqueueFunc[T]
+	fn F
 }
 
-type dequeueEntry[T any] struct {
-	id int
-	fn DequeueFunc[T]
+// eventRegistry manages a slice of event handlers with thread-safe add/remove/snapshot.
+type eventRegistry[F any] struct {
+	mu       sync.RWMutex
+	handlers []eventHandler[F]
+	nextID   int
 }
 
-type retryEntry[T any] struct {
-	id int
-	fn RetryFunc[T]
+func (r *eventRegistry[F]) add(fn F) (id int) {
+	r.mu.Lock()
+	id = r.nextID
+	r.nextID++
+	r.handlers = append(r.handlers, eventHandler[F]{id, fn})
+	r.mu.Unlock()
+	return id
 }
 
-type deadLetterEntry[T any] struct {
-	id int
-	fn DeadLetterFunc[T]
+func (r *eventRegistry[F]) remove(id int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := r.handlers[:0]
+	for _, e := range r.handlers {
+		if e.id != id {
+			kept = append(kept, e)
+		}
+	}
+	r.handlers = kept
 }
 
-type drainEntry struct {
-	id int
-	fn DrainFunc
+func (r *eventRegistry[F]) snapshot() []F {
+	r.mu.RLock()
+	fns := make([]F, len(r.handlers))
+	for i, e := range r.handlers {
+		fns[i] = e.fn
+	}
+	r.mu.RUnlock()
+	return fns
 }
 
 // Queue is a generic, thread-safe, in-memory message queue.
 type Queue[T any] struct {
 	mu         sync.Mutex
-	items      []message[T]
+	items      *list.List // of *message[T]; front = head, back = tail
 	deadLetter []T
 	consumers  []*consumer[T]
 	nextCon    int // round-robin index
 	paused     bool
 	opts       Options
 
-	// Typed event handlers
-	eventMu          sync.RWMutex
-	enqueueHandlers  []enqueueEntry[T]
-	dequeueHandlers  []dequeueEntry[T]
-	retryHandlers    []retryEntry[T]
-	deadLetterHandlers []deadLetterEntry[T]
-	drainHandlers    []drainEntry
-	nextID           int
+	// Typed event registries
+	onEnqueue    eventRegistry[func(T)]
+	onDequeue    eventRegistry[func(T)]
+	onRetry      eventRegistry[func(T, int)]
+	onDeadLetter eventRegistry[func(T)]
+	onDrain      eventRegistry[func()]
 
 	// Processing coordination
 	processing bool
@@ -124,6 +127,7 @@ func New[T any](opts *Options) *Queue[T] {
 	}
 	q := &Queue[T]{
 		opts:   o,
+		items:  list.New(),
 		notify: make(chan struct{}, 1),
 	}
 	return q
@@ -133,14 +137,14 @@ func New[T any](opts *Options) *Queue[T] {
 // Push returns false (backpressure); otherwise returns true.
 func (q *Queue[T]) Push(item T) bool {
 	q.mu.Lock()
-	if q.opts.MaxSize > 0 && len(q.items) >= q.opts.MaxSize {
+	if q.opts.MaxSize > 0 && q.items.Len() >= q.opts.MaxSize {
 		q.mu.Unlock()
 		return false
 	}
-	q.items = append(q.items, message[T]{item: item})
+	q.items.PushBack(&message[T]{item: item})
 	q.mu.Unlock()
 
-	q.emitEnqueue(item)
+	emitSafe(q.onEnqueue.snapshot(), func(fn func(T)) { fn(item) })
 	q.poke()
 	return true
 }
@@ -148,30 +152,28 @@ func (q *Queue[T]) Push(item T) bool {
 // PushBatch adds multiple messages. Returns false if any are rejected due to MaxSize.
 func (q *Queue[T]) PushBatch(items []T) bool {
 	q.mu.Lock()
-	if q.opts.MaxSize > 0 && len(q.items)+len(items) > q.opts.MaxSize {
+	if q.opts.MaxSize > 0 && q.items.Len()+len(items) > q.opts.MaxSize {
 		q.mu.Unlock()
 		return false
 	}
 	for _, item := range items {
-		q.items = append(q.items, message[T]{item: item})
+		q.items.PushBack(&message[T]{item: item})
 	}
 	q.mu.Unlock()
 
 	for _, item := range items {
-		q.emitEnqueue(item)
+		emitSafe(q.onEnqueue.snapshot(), func(fn func(T)) { fn(item) })
 	}
 	q.poke()
 	return true
 }
 
 // Consume registers a consumer handler and returns an unsubscribe function.
-// The handler is called with one message at a time.
 func (q *Queue[T]) Consume(handler HandlerFunc[T]) func() {
 	q.mu.Lock()
 	c := &consumer[T]{handler: handler}
 	q.consumers = append(q.consumers, c)
 
-	// Start processing loop if not already running.
 	if !q.processing {
 		q.processing = true
 		q.wg.Add(1)
@@ -215,7 +217,7 @@ func (q *Queue[T]) Resume() {
 func (q *Queue[T]) Size() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return len(q.items)
+	return q.items.Len()
 }
 
 // DeadLetters returns a copy of messages that exhausted retries.
@@ -227,31 +229,31 @@ func (q *Queue[T]) DeadLetters() []T {
 	return cp
 }
 
-// Peek returns the next message without consuming it. Returns the zero value
-// and false if the queue is empty.
+// Peek returns the next message without consuming it.
 func (q *Queue[T]) Peek() (T, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.items) == 0 {
+	if q.items.Len() == 0 {
 		var zero T
 		return zero, false
 	}
-	return q.items[0].item, true
+	front := q.items.Front().Value.(*message[T])
+	return front.item, true
 }
 
 // Clear removes all pending messages (does not affect dead-letter queue).
 func (q *Queue[T]) Clear() {
 	q.mu.Lock()
-	q.items = nil
+	q.items.Init()
 	q.mu.Unlock()
 }
 
 // Drain blocks until the queue is empty or the context is cancelled.
 func (q *Queue[T]) Drain(ctx context.Context) error {
 	q.mu.Lock()
-	if len(q.items) == 0 {
+	if q.items.Len() == 0 {
 		q.mu.Unlock()
-		q.emitDrain()
+		emitSafe(q.onDrain.snapshot(), func(fn func()) { fn() })
 		return nil
 	}
 	ch := make(chan struct{})
@@ -271,126 +273,41 @@ func (q *Queue[T]) Drain(ctx context.Context) error {
 }
 
 // OnEnqueue registers a callback for enqueue events and returns an unsubscribe function.
-func (q *Queue[T]) OnEnqueue(fn EnqueueFunc[T]) func() {
-	q.eventMu.Lock()
-	id := q.nextID
-	q.nextID++
-	q.enqueueHandlers = append(q.enqueueHandlers, enqueueEntry[T]{id, fn})
-	q.eventMu.Unlock()
-
+func (q *Queue[T]) OnEnqueue(fn func(T)) func() {
+	id := q.onEnqueue.add(fn)
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			q.eventMu.Lock()
-			defer q.eventMu.Unlock()
-			kept := q.enqueueHandlers[:0]
-			for _, e := range q.enqueueHandlers {
-				if e.id != id {
-					kept = append(kept, e)
-				}
-			}
-			q.enqueueHandlers = kept
-		})
-	}
+	return func() { once.Do(func() { q.onEnqueue.remove(id) }) }
 }
 
 // OnDequeue registers a callback for dequeue events and returns an unsubscribe function.
-func (q *Queue[T]) OnDequeue(fn DequeueFunc[T]) func() {
-	q.eventMu.Lock()
-	id := q.nextID
-	q.nextID++
-	q.dequeueHandlers = append(q.dequeueHandlers, dequeueEntry[T]{id, fn})
-	q.eventMu.Unlock()
-
+func (q *Queue[T]) OnDequeue(fn func(T)) func() {
+	id := q.onDequeue.add(fn)
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			q.eventMu.Lock()
-			defer q.eventMu.Unlock()
-			kept := q.dequeueHandlers[:0]
-			for _, e := range q.dequeueHandlers {
-				if e.id != id {
-					kept = append(kept, e)
-				}
-			}
-			q.dequeueHandlers = kept
-		})
-	}
+	return func() { once.Do(func() { q.onDequeue.remove(id) }) }
 }
 
 // OnRetry registers a callback for retry events and returns an unsubscribe function.
-func (q *Queue[T]) OnRetry(fn RetryFunc[T]) func() {
-	q.eventMu.Lock()
-	id := q.nextID
-	q.nextID++
-	q.retryHandlers = append(q.retryHandlers, retryEntry[T]{id, fn})
-	q.eventMu.Unlock()
-
+func (q *Queue[T]) OnRetry(fn func(T, int)) func() {
+	id := q.onRetry.add(fn)
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			q.eventMu.Lock()
-			defer q.eventMu.Unlock()
-			kept := q.retryHandlers[:0]
-			for _, e := range q.retryHandlers {
-				if e.id != id {
-					kept = append(kept, e)
-				}
-			}
-			q.retryHandlers = kept
-		})
-	}
+	return func() { once.Do(func() { q.onRetry.remove(id) }) }
 }
 
 // OnDeadLetter registers a callback for dead-letter events and returns an unsubscribe function.
-func (q *Queue[T]) OnDeadLetter(fn DeadLetterFunc[T]) func() {
-	q.eventMu.Lock()
-	id := q.nextID
-	q.nextID++
-	q.deadLetterHandlers = append(q.deadLetterHandlers, deadLetterEntry[T]{id, fn})
-	q.eventMu.Unlock()
-
+func (q *Queue[T]) OnDeadLetter(fn func(T)) func() {
+	id := q.onDeadLetter.add(fn)
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			q.eventMu.Lock()
-			defer q.eventMu.Unlock()
-			kept := q.deadLetterHandlers[:0]
-			for _, e := range q.deadLetterHandlers {
-				if e.id != id {
-					kept = append(kept, e)
-				}
-			}
-			q.deadLetterHandlers = kept
-		})
-	}
+	return func() { once.Do(func() { q.onDeadLetter.remove(id) }) }
 }
 
 // OnDrain registers a callback for drain events and returns an unsubscribe function.
-func (q *Queue[T]) OnDrain(fn DrainFunc) func() {
-	q.eventMu.Lock()
-	id := q.nextID
-	q.nextID++
-	q.drainHandlers = append(q.drainHandlers, drainEntry{id, fn})
-	q.eventMu.Unlock()
-
+func (q *Queue[T]) OnDrain(fn func()) func() {
+	id := q.onDrain.add(fn)
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			q.eventMu.Lock()
-			defer q.eventMu.Unlock()
-			kept := q.drainHandlers[:0]
-			for _, e := range q.drainHandlers {
-				if e.id != id {
-					kept = append(kept, e)
-				}
-			}
-			q.drainHandlers = kept
-		})
-	}
+	return func() { once.Do(func() { q.onDrain.remove(id) }) }
 }
 
-// Close stops the processing loop. After Close, no more messages will be consumed.
+// Close stops the processing loop.
 func (q *Queue[T]) Close() {
 	q.mu.Lock()
 	q.closed = true
@@ -399,82 +316,12 @@ func (q *Queue[T]) Close() {
 	q.wg.Wait()
 }
 
-func (q *Queue[T]) emitEnqueue(item T) {
-	q.eventMu.RLock()
-	hs := make([]EnqueueFunc[T], len(q.enqueueHandlers))
-	for i, e := range q.enqueueHandlers {
-		hs[i] = e.fn
-	}
-	q.eventMu.RUnlock()
-
-	for _, fn := range hs {
+// emitSafe calls each function in fns via invoke, recovering from panics.
+func emitSafe[F any](fns []F, invoke func(F)) {
+	for _, fn := range fns {
 		func() {
 			defer func() { recover() }()
-			fn(item)
-		}()
-	}
-}
-
-func (q *Queue[T]) emitDequeue(item T) {
-	q.eventMu.RLock()
-	hs := make([]DequeueFunc[T], len(q.dequeueHandlers))
-	for i, e := range q.dequeueHandlers {
-		hs[i] = e.fn
-	}
-	q.eventMu.RUnlock()
-
-	for _, fn := range hs {
-		func() {
-			defer func() { recover() }()
-			fn(item)
-		}()
-	}
-}
-
-func (q *Queue[T]) emitRetry(item T, attempt int) {
-	q.eventMu.RLock()
-	hs := make([]RetryFunc[T], len(q.retryHandlers))
-	for i, e := range q.retryHandlers {
-		hs[i] = e.fn
-	}
-	q.eventMu.RUnlock()
-
-	for _, fn := range hs {
-		func() {
-			defer func() { recover() }()
-			fn(item, attempt)
-		}()
-	}
-}
-
-func (q *Queue[T]) emitDeadLetter(item T) {
-	q.eventMu.RLock()
-	hs := make([]DeadLetterFunc[T], len(q.deadLetterHandlers))
-	for i, e := range q.deadLetterHandlers {
-		hs[i] = e.fn
-	}
-	q.eventMu.RUnlock()
-
-	for _, fn := range hs {
-		func() {
-			defer func() { recover() }()
-			fn(item)
-		}()
-	}
-}
-
-func (q *Queue[T]) emitDrain() {
-	q.eventMu.RLock()
-	hs := make([]DrainFunc, len(q.drainHandlers))
-	for i, e := range q.drainHandlers {
-		hs[i] = e.fn
-	}
-	q.eventMu.RUnlock()
-
-	for _, fn := range hs {
-		func() {
-			defer func() { recover() }()
-			fn()
+			invoke(fn)
 		}()
 	}
 }
@@ -497,13 +344,16 @@ func (q *Queue[T]) processLoop() {
 				q.mu.Unlock()
 				return
 			}
-			if q.paused || len(q.items) == 0 || len(q.consumers) == 0 {
+			if q.paused || q.items.Len() == 0 || len(q.consumers) == 0 {
 				q.mu.Unlock()
 				break
 			}
 
-			msg := q.items[0]
-			q.items = q.items[1:]
+			// O(1) dequeue from front of list
+			front := q.items.Front()
+			msg := front.Value.(*message[T])
+			q.items.Remove(front)
+
 			idx := q.nextCon % len(q.consumers)
 			c := q.consumers[idx]
 			q.nextCon = (q.nextCon + 1) % len(q.consumers)
@@ -524,25 +374,24 @@ func (q *Queue[T]) processLoop() {
 					q.mu.Lock()
 					q.deadLetter = append(q.deadLetter, msg.item)
 					q.mu.Unlock()
-					q.emitDeadLetter(msg.item)
+					emitSafe(q.onDeadLetter.snapshot(), func(fn func(T)) { fn(msg.item) })
 				} else {
-					q.emitRetry(msg.item, msg.retries)
-					// Schedule retry after delay in a goroutine to not block processing.
-					go func(m message[T]) {
+					emitSafe(q.onRetry.snapshot(), func(fn func(T, int)) { fn(msg.item, msg.retries) })
+					go func(m *message[T]) {
 						time.Sleep(q.opts.RetryDelay)
 						q.mu.Lock()
-						q.items = append(q.items, m)
+						q.items.PushBack(m)
 						q.mu.Unlock()
 						q.poke()
 					}(msg)
 				}
 			} else {
-				q.emitDequeue(msg.item)
+				emitSafe(q.onDequeue.snapshot(), func(fn func(T)) { fn(msg.item) })
 			}
 
 			// Check if queue is empty and notify drain waiters.
 			q.mu.Lock()
-			empty := len(q.items) == 0
+			empty := q.items.Len() == 0
 			q.mu.Unlock()
 			if empty {
 				q.notifyDrain()
@@ -561,7 +410,7 @@ func (q *Queue[T]) notifyDrain() {
 		close(ch)
 	}
 	if len(chs) > 0 {
-		q.emitDrain()
+		emitSafe(q.onDrain.snapshot(), func(fn func()) { fn() })
 	}
 }
 

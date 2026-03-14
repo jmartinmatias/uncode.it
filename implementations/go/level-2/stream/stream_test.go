@@ -195,7 +195,7 @@ func TestLazyNotEvaluated(t *testing.T) {
 	t.Run("stream not consumed until ToArray", func(t *testing.T) {
 		started := false
 		// Create a stream that marks started when consumed
-		s := newStream2(func() (int, bool) {
+		s := newStream(func() (int, bool) {
 			started = true
 			return 0, false
 		})
@@ -205,7 +205,7 @@ func TestLazyNotEvaluated(t *testing.T) {
 		// But the stream exists - test that consuming triggers it
 		_ = started
 		// Now consume
-		s2 := newStream2(func() (int, bool) {
+		s2 := newStream(func() (int, bool) {
 			started = true
 			return 0, false
 		})

@@ -10,6 +10,32 @@ import { ok, err, type Result, map as mapResult } from '../result/index'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** Allowed URL protocols. Requests to other protocols (file://, ftp://, etc.) are rejected. */
+const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
+
+/**
+ * Validates that a URL uses an allowed protocol (http or https only).
+ * Throws FetcherError for invalid or dangerous URLs.
+ */
+function validateUrl(url: string): void {
+  try {
+    const parsed = new URL(url)
+    if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
+      throw new FetcherError(
+        `Disallowed protocol '${parsed.protocol}' — only http: and https: are permitted`,
+      )
+    }
+  } catch (e) {
+    if (e instanceof FetcherError) throw e
+    // If URL constructor fails, it may be a relative URL which is acceptable
+    // (the browser/runtime will resolve it against the page origin).
+    // Only reject if it looks like an absolute URL with a bad scheme.
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith('http:') && !url.startsWith('https:')) {
+      throw new FetcherError(`Disallowed or invalid URL: ${url}`)
+    }
+  }
+}
+
 export interface FetcherOptions {
   /** Retry configuration. */
   retry?: Omit<RetryOptions, 'shouldRetry' | 'onRetry'> & {
@@ -24,6 +50,8 @@ export interface FetcherOptions {
   method?: string
   /** Request body (will be serialized if object). */
   body?: unknown
+  /** Maximum response body size in bytes. 0 or undefined = no limit. */
+  maxResponseBytes?: number
 }
 
 export interface FetcherResponse<T = unknown> {
@@ -62,15 +90,33 @@ export function createFetcher(
     url: string,
     overrides: FetcherOptions = {},
   ): Promise<Result<FetcherResponse<T>, FetcherError>> {
+    // Validate URL protocol before making any request
+    try {
+      validateUrl(url)
+    } catch (e) {
+      return err(e instanceof FetcherError ? e : new FetcherError('Invalid URL', e))
+    }
+
     const opts: FetcherOptions = { ...defaults, ...overrides }
     const method = opts.method ?? 'GET'
     const headers = { ...defaults.headers, ...overrides.headers }
     const bodyStr = opts.body != null
       ? (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body))
       : undefined
+    const maxBytes = opts.maxResponseBytes ?? defaults.maxResponseBytes ?? 0
 
     const operation = async (): Promise<FetcherResponse<T>> => {
       const res = await requestFn(url, { method, headers, body: bodyStr })
+      // Enforce response body size limit if configured
+      if (maxBytes > 0 && res.data != null) {
+        const serialized = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+        const byteLength = new TextEncoder().encode(serialized).length
+        if (byteLength > maxBytes) {
+          throw new FetcherError(
+            `Response body exceeds maximum size (${byteLength} bytes > ${maxBytes} byte limit)`,
+          )
+        }
+      }
       if (!res.ok) {
         throw new FetcherError(`HTTP ${res.status}`, undefined, res.status)
       }

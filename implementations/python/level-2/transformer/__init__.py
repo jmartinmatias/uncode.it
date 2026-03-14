@@ -295,17 +295,19 @@ class ChainableTransformer:
     
     def map(self, fn: Callable[[T], U]) -> 'ChainableTransformer':
         """Apply transformation to each element."""
+        _builtin_map = __builtins__['map'] if isinstance(__builtins__, dict) else getattr(__builtins__, 'map')
         new_transformer = ChainableTransformer(self._data)
         new_transformer._transformations = self._transformations + [
-            lambda iterable: map(fn, iterable)
+            lambda iterable, _fn=fn: _builtin_map(_fn, iterable)
         ]
         return new_transformer
-    
+
     def filter(self, predicate: Callable[[T], bool]) -> 'ChainableTransformer':
         """Filter elements based on predicate."""
+        _builtin_filter = __builtins__['filter'] if isinstance(__builtins__, dict) else getattr(__builtins__, 'filter')
         new_transformer = ChainableTransformer(self._data)
         new_transformer._transformations = self._transformations + [
-            lambda iterable: filter(predicate, iterable)
+            lambda iterable, _pred=predicate: _builtin_filter(_pred, iterable)
         ]
         return new_transformer
     

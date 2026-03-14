@@ -7,8 +7,28 @@ Preserves element values, reduces collection size.
 
 from typing import TypeVar, Callable, Iterable, List, Union, Awaitable, Optional
 import asyncio
+import inspect
 
 T = TypeVar('T')
+
+
+def _accepts_index(fn: Callable) -> bool:
+    """Check if fn accepts a second positional argument (index)."""
+    try:
+        sig = inspect.signature(fn)
+        params = [
+            p for p in sig.parameters.values()
+            if p.kind in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                inspect.Parameter.VAR_POSITIONAL,
+            )
+        ]
+        if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
+            return True
+        return len(params) >= 2
+    except (ValueError, TypeError):
+        return False
 
 
 def filter(predicate: Callable[[T, Optional[int]], bool]) -> Callable[[Iterable[T]], List[T]]:
@@ -25,11 +45,11 @@ def filter(predicate: Callable[[T, Optional[int]], bool]) -> Callable[[Iterable[
         >>> is_even = filter(lambda x, i=None: x % 2 == 0)
         >>> is_even([1, 2, 3, 4, 5, 6])
         [2, 4, 6]
-        >>> 
+        >>>
         >>> first_three = filter(lambda x, i: i < 3 if i is not None else True)
         >>> first_three([10, 20, 30, 40, 50])
         [10, 20, 30]
-    
+
     Note:
         - Predicate receives (element, index) where index is optional
         - Returns truthy, not strict boolean
@@ -37,27 +57,19 @@ def filter(predicate: Callable[[T, Optional[int]], bool]) -> Callable[[Iterable[
         - Empty collection returns empty collection
         - No matches returns empty collection
     """
+    uses_index = _accepts_index(predicate)
+
     def filterer(collection: Iterable[T]) -> List[T]:
         result = []
-        
         for index, item in enumerate(collection):
-            try:
-                # Handle predicates that don't accept index
-                try:
-                    is_match = predicate(item, index)
-                except TypeError:
-                    # Fallback for predicates that only accept one argument
-                    is_match = predicate(item)
-                
-                # Use truthy evaluation, not strict boolean
-                if is_match:
-                    result.append(item)
-            except Exception:
-                # If predicate throws on any element, filter throws
-                raise
-        
+            if uses_index:
+                is_match = predicate(item, index)
+            else:
+                is_match = predicate(item)
+            if is_match:
+                result.append(item)
         return result
-    
+
     return filterer
 
 
@@ -80,33 +92,25 @@ def filter_async(predicate: Union[Callable[[T, Optional[int]], bool], Callable[[
         >>> print(result)
         [2, 4, 5]
     """
+    uses_index = _accepts_index(predicate)
+
     async def async_filterer(collection: Iterable[T]) -> List[T]:
         result = []
-        
         for index, item in enumerate(collection):
-            try:
-                # Handle both sync and async predicates
-                try:
-                    if asyncio.iscoroutinefunction(predicate):
-                        is_match = await predicate(item, index)
-                    else:
-                        is_match = predicate(item, index)
-                except TypeError:
-                    # Fallback for predicates that only accept one argument
-                    if asyncio.iscoroutinefunction(predicate):
-                        is_match = await predicate(item)
-                    else:
-                        is_match = predicate(item)
-                
-                # Use truthy evaluation
-                if is_match:
-                    result.append(item)
-            except Exception:
-                # If predicate throws, propagate the error
-                raise
-        
+            if asyncio.iscoroutinefunction(predicate):
+                if uses_index:
+                    is_match = await predicate(item, index)
+                else:
+                    is_match = await predicate(item)
+            else:
+                if uses_index:
+                    is_match = predicate(item, index)
+                else:
+                    is_match = predicate(item)
+            if is_match:
+                result.append(item)
         return result
-    
+
     return async_filterer
 
 
@@ -155,10 +159,6 @@ def filter_type(target_type: type) -> Callable[[Iterable], List]:
         >>> keep_strings = filter_type(str)
         >>> keep_strings([1, "hello", 3.14, "world", None])
         ['hello', 'world']
-        >>> 
-        >>> keep_numbers = filter_type((int, float))
-        >>> keep_numbers([1, "hello", 3.14, "world", 42])
-        [1, 3.14, 42]
     """
     return filter(lambda x, i=None: isinstance(x, target_type))
 
@@ -178,14 +178,12 @@ def filter_unique() -> Callable[[Iterable[T]], List[T]]:
     def unique_filterer(collection: Iterable[T]) -> List[T]:
         seen = set()
         result = []
-        
         for item in collection:
             if item not in seen:
                 seen.add(item)
                 result.append(item)
-        
         return result
-    
+
     return unique_filterer
 
 
@@ -212,22 +210,18 @@ def filter_by_attribute(attr_name: str, value) -> Callable[[Iterable], List]:
     """
     def attr_filterer(collection: Iterable) -> List:
         result = []
-        
         for item in collection:
             try:
                 if isinstance(item, dict):
                     attr_value = item.get(attr_name)
                 else:
                     attr_value = getattr(item, attr_name, None)
-                
                 if attr_value == value:
                     result.append(item)
             except (AttributeError, KeyError):
-                # Skip items that don't have the attribute
                 continue
-        
         return result
-    
+
     return attr_filterer
 
 
@@ -246,28 +240,20 @@ def filter_range(min_val=None, max_val=None) -> Callable[[Iterable], List]:
         >>> in_range = filter_range(min_val=2, max_val=5)
         >>> in_range([1, 2, 3, 4, 5, 6, 7])
         [2, 3, 4, 5]
-        >>> 
-        >>> at_least_10 = filter_range(min_val=10)
-        >>> at_least_10([5, 10, 15, 8, 20])
-        [10, 15, 20]
     """
     def range_filterer(collection: Iterable) -> List:
         result = []
-        
         for item in collection:
             try:
-                # Check if item is within range
                 if min_val is not None and item < min_val:
                     continue
                 if max_val is not None and item > max_val:
                     continue
                 result.append(item)
             except TypeError:
-                # Skip items that can't be compared
                 continue
-        
         return result
-    
+
     return range_filterer
 
 
@@ -286,7 +272,7 @@ def compose_filters(*filters: Callable[[Iterable[T]], List[T]]) -> Callable[[Ite
         >>> positive = filter(lambda x, i=None: x > 0)
         >>> even = filter(lambda x, i=None: x % 2 == 0)
         >>> small = filter(lambda x, i=None: x < 10)
-        >>> 
+        >>>
         >>> combined = compose_filters(positive, even, small)
         >>> combined([-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12])
         [2, 4, 6, 8]
@@ -296,7 +282,7 @@ def compose_filters(*filters: Callable[[Iterable[T]], List[T]]) -> Callable[[Ite
         for filter_func in filters:
             result = filter_func(result)
         return result
-    
+
     return composed_filter
 
 

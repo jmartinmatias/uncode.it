@@ -6,75 +6,60 @@ declarative validation pipelines with proper error handling.
 """
 
 from typing import (
-    Callable, TypeVar, Generic, Union, Any, Awaitable, 
+    Callable, TypeVar, Generic, Union, Any, Awaitable,
     List, Dict, Optional, Tuple
 )
 from functools import wraps
 import asyncio
+import sys
+import os
+import importlib.util
 from dataclasses import dataclass
-from abc import ABC, abstractmethod
 
 T = TypeVar('T')
 E = TypeVar('E')
 U = TypeVar('U')
 
-# Result type for validation outcomes
-@dataclass(frozen=True)
-class Result(Generic[T, E], ABC):
-    """Base result type for validation outcomes."""
-    
-    @abstractmethod
-    def is_ok(self) -> bool:
-        """Check if result represents success."""
-        pass
-    
-    @abstractmethod
-    def is_err(self) -> bool:
-        """Check if result represents error."""
-        pass
-    
-    @abstractmethod
-    def unwrap(self) -> T:
-        """Get value, raising exception if error."""
-        pass
-    
-    @abstractmethod
-    def unwrap_err(self) -> E:
-        """Get error, raising exception if success."""
-        pass
+# Import base Ok/Err from L2 result, extending with method interface
+def _load_l2_result():
+    _root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
+    _result_path = os.path.join(_root, 'implementations', 'python', 'level-2', 'result', '__init__.py')
+    mod_name = 'result_l2_for_validator'
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    spec = importlib.util.spec_from_file_location(mod_name, _result_path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_result_mod = _load_l2_result()
+_BaseOk = _result_mod.Ok
+_BaseErr = _result_mod.Err
+Result = _result_mod.Result
 
 @dataclass(frozen=True)
-class Ok(Result[T, E]):
-    """Success result containing a value."""
-    value: T
-    
+class Ok(_BaseOk):
+    """Success result with method interface for validation."""
     def is_ok(self) -> bool:
         return True
-    
     def is_err(self) -> bool:
         return False
-    
-    def unwrap(self) -> T:
+    def unwrap(self):
         return self.value
-    
-    def unwrap_err(self) -> E:
+    def unwrap_err(self):
         raise ValueError("Called unwrap_err on Ok result")
 
 @dataclass(frozen=True)
-class Err(Result[T, E]):
-    """Error result containing an error value."""
-    error: E
-    
+class Err(_BaseErr):
+    """Error result with method interface for validation."""
     def is_ok(self) -> bool:
         return False
-    
     def is_err(self) -> bool:
         return True
-    
-    def unwrap(self) -> T:
+    def unwrap(self):
         raise ValueError(f"Called unwrap on Err result: {self.error}")
-    
-    def unwrap_err(self) -> E:
+    def unwrap_err(self):
         return self.error
 
 # Type aliases for cleaner signatures

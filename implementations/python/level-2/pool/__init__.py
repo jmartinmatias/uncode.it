@@ -6,12 +6,15 @@ like database connections, file handles, or network connections.
 """
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Callable, Any, Optional, TypeVar, Generic, Union
 from dataclasses import dataclass, field
 from collections import deque
 import uuid
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar('T')
 
@@ -126,7 +129,7 @@ class Pool(Generic[T]):
             self._total_destroyed += 1
         except Exception as e:
             # Log error but continue
-            print(f"Error destroying resource: {e}")
+            logger.warning("Error destroying resource: %s", e)
     
     def acquire(self, timeout: Optional[float] = None) -> T:
         """

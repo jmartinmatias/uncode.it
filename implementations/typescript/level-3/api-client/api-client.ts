@@ -19,6 +19,25 @@ export { ok, err }
 export type { Result }
 import { circuitBreaker as createCircuitBreaker, type CircuitBreakerHandle, CircuitBreakerOpenError } from '../../level-2/circuit-breaker/index'
 
+// ─── URL validation ──────────────────────────────────────────────────────────
+
+const ALLOWED_PROTOCOLS = new Set(['http:', 'https:'])
+
+function validateUrl(url: string): void {
+  try {
+    const parsed = new URL(url)
+    if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
+      throw new Error(`Disallowed protocol '${parsed.protocol}' — only http: and https: are permitted`)
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Disallowed protocol')) throw e
+    // Relative URLs are acceptable — only reject absolute URLs with bad schemes
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith('http:') && !url.startsWith('https:')) {
+      throw new Error(`Disallowed or invalid URL: ${url}`)
+    }
+  }
+}
+
 // ─── ApiError ─────────────────────────────────────────────────────────────────
 
 export type ApiErrorCode =
@@ -86,8 +105,7 @@ export interface ApiClientOptions {
   }
   circuitBreaker?: CircuitBreakerOptions
   /** Custom fetch implementation (for testing) */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  fetch?: (url: any, init?: any) => Promise<Response>
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
@@ -101,13 +119,13 @@ function joinUrl(base: string | undefined, path: string): string {
 
 function buildUrl(url: string, params?: Record<string, unknown>): string {
   if (!params || Object.keys(params).length === 0) return url
-  const searchParams = new URLSearchParams()
+  const parts: string[] = []
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) {
-      searchParams.append(key, String(value))
+      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
     }
   }
-  const qs = searchParams.toString()
+  const qs = parts.join('&')
   return qs ? `${url}?${qs}` : url
 }
 
@@ -143,22 +161,45 @@ export interface Client {
   put<T>(path: string, body?: unknown): Promise<Result<T, ApiError>>
   delete<T>(path: string): Promise<Result<T, ApiError>>
   request<T>(method: string, path: string, options?: RequestOptions): Promise<Result<T, ApiError>>
+  /** Returns a NEW client with the middleware added (immutable). */
   use(middleware: Middleware): Client
   clone(overrides?: ApiClientOptions): Client
 }
 
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
-export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Client {
+export function apiClient(
+  baseUrl?: string,
+  options: ApiClientOptions = {},
+  existingMiddlewares: readonly Middleware[] = [],
+): Client {
   const opts: ApiClientOptions = { baseUrl, ...options }
   if (baseUrl) opts.baseUrl = baseUrl
 
-  const middlewares: Middleware[] = []
+  const middlewares: readonly Middleware[] = [...existingMiddlewares]
   const fetchImpl = opts.fetch ?? fetch
-  // L2 circuit breaker: wraps a sentinel function; we use .call() to route through it
-  const cbHandle = opts.circuitBreaker
-    ? createCircuitBreaker(
-        async (fn: () => Promise<unknown>) => fn(),
+
+  // L2 circuit breaker: wraps the actual fetch execution.
+  // The wrapped function throws on transient (5xx) responses so the CB
+  // counts them as failures. The original Response is preserved in the error.
+  class TransientHttpError extends Error {
+    constructor(public readonly response: Response) {
+      super(`Transient HTTP ${response.status}`)
+      this.name = 'TransientHttpError'
+    }
+  }
+
+  type FetchFn = (url: string, init: RequestInit) => Promise<Response>
+  const cbHandle: CircuitBreakerHandle<FetchFn> | null = opts.circuitBreaker
+    ? createCircuitBreaker<FetchFn>(
+        async (url: string, init?: RequestInit): Promise<Response> => {
+          const res = await fetchImpl(url, init)
+          // Throw on server errors so the circuit breaker counts them as failures
+          if (res.status >= 500) {
+            throw new TransientHttpError(res)
+          }
+          return res
+        },
         {
           failureThreshold: opts.circuitBreaker.failureThreshold,
           successThreshold: 1,
@@ -172,17 +213,19 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
     path: string,
     reqOptions: RequestOptions = {}
   ): Promise<Result<T, ApiError>> {
-    // Check circuit breaker
-    if (cbHandle && cbHandle.getState() === 'open') {
-      return err<ApiError>({
-        code: 'CIRCUIT_OPEN',
-        message: 'Circuit breaker is open — service unavailable',
-      })
-    }
-
     // Build URL
     const rawUrl = joinUrl(opts.baseUrl, path)
     const url = buildUrl(rawUrl, reqOptions.params)
+
+    // Validate URL
+    try {
+      validateUrl(url)
+    } catch (e) {
+      return err<ApiError>({
+        code: 'NETWORK_ERROR',
+        message: e instanceof Error ? e.message : 'Invalid URL',
+      })
+    }
 
     // Build headers
     let headers: Record<string, string> = {
@@ -207,17 +250,22 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
       }
     }
 
-    // Define the actual fetch operation
-    const doFetch = async (): Promise<Result<T, ApiError>> => {
+    // The core fetch call — this is what the circuit breaker wraps
+    const doSingleFetch = async (): Promise<Result<T, ApiError>> => {
       let fetchResponse: Response
 
       try {
         const fetchBody = reqCtx.body !== undefined ? JSON.stringify(reqCtx.body) : undefined
-        const doFetchCall = () => fetchImpl(reqCtx.url, {
+        const fetchInit: RequestInit = {
           method: reqCtx.method,
           headers: reqCtx.headers,
           body: fetchBody,
-        })
+        }
+
+        // Route through circuit breaker if configured
+        const doFetchCall = cbHandle
+          ? () => cbHandle.call(reqCtx.url, fetchInit)
+          : () => fetchImpl(reqCtx.url, fetchInit)
 
         if (opts.timeoutMs) {
           fetchResponse = await timeout(doFetchCall, opts.timeoutMs)
@@ -225,16 +273,25 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
           fetchResponse = await doFetchCall()
         }
       } catch (e) {
-        if (e instanceof TimeoutError) {
+        // CB throws TransientHttpError for 5xx — recover the Response
+        if (e instanceof TransientHttpError) {
+          fetchResponse = e.response
+        } else if (e instanceof CircuitBreakerOpenError) {
+          return err<ApiError>({
+            code: 'CIRCUIT_OPEN',
+            message: 'Circuit breaker is open — service unavailable',
+          })
+        } else if (e instanceof TimeoutError) {
           return err<ApiError>({
             code: 'TIMEOUT',
             message: `Request timed out after ${opts.timeoutMs}ms`,
           })
+        } else {
+          return err<ApiError>({
+            code: 'NETWORK_ERROR',
+            message: e instanceof Error ? e.message : 'Network error',
+          })
         }
-        return err<ApiError>({
-          code: 'NETWORK_ERROR',
-          message: e instanceof Error ? e.message : 'Network error',
-        })
       }
 
       // Parse response body
@@ -245,14 +302,13 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
           body = await fetchResponse.json()
         } else {
           const text = await fetchResponse.text()
-          // Try to parse as JSON anyway
           try {
             body = JSON.parse(text)
           } catch {
             body = text
           }
         }
-      } catch (e) {
+      } catch {
         return err<ApiError>({
           code: 'PARSE_ERROR',
           message: 'Failed to parse response body',
@@ -292,23 +348,20 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
       return ok<T>(resCtx.body as T)
     }
 
-    // Determine retry behavior
+    // Wrap with retry if configured
     const maxAttempts = opts.retryOptions?.maxAttempts ?? 1
     const delayMs = opts.retryOptions?.delayMs ?? 100
 
-    // Wrap with retry if configured
-    let result: Result<T, ApiError>
-
     if (maxAttempts > 1) {
       try {
-        result = await retry(
+        return await retry(
           async () => {
-            const r = await doFetch()
+            const r = await doSingleFetch()
             // Throw on transient errors to trigger retry
             if (r.kind === 'err' && r.error.code === 'HTTP_ERROR' && r.error.status !== undefined && isTransientError(r.error.status)) {
               throw new Error(`Transient HTTP error: ${r.error.status}`)
             }
-            if (r.kind === 'err' && (r.error.code === 'NETWORK_ERROR')) {
+            if (r.kind === 'err' && r.error.code === 'NETWORK_ERROR') {
               throw new Error(r.error.message)
             }
             return r
@@ -325,36 +378,14 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
           }
         )
       } catch (e) {
-        // If retry exhausted, return the last error
-        result = err<ApiError>({
+        return err<ApiError>({
           code: 'NETWORK_ERROR',
           message: e instanceof Error ? e.message : 'Request failed after retries',
         })
       }
-    } else {
-      result = await doFetch()
     }
 
-    // Update circuit breaker via L2 CB handle
-    // We call through the CB to track success/failure
-    if (cbHandle) {
-      if (result.kind === 'ok') {
-        // Signal success by calling a successful function through the CB
-        try { cbHandle.call(async () => {}) } catch { /* ignore */ }
-      } else if (
-        result.error.code === 'NETWORK_ERROR' ||
-        result.error.code === 'TIMEOUT' ||
-        (result.error.code === 'HTTP_ERROR' && result.error.status !== undefined && isTransientError(result.error.status))
-      ) {
-        // Signal failure by calling a throwing function through the CB
-        try { await cbHandle.call(async () => { throw new Error('cb-failure') }) } catch { /* ignore */ }
-      } else {
-        // 4xx errors don't count as circuit breaker failures
-        try { cbHandle.call(async () => {}) } catch { /* ignore */ }
-      }
-    }
-
-    return result
+    return doSingleFetch()
   }
 
   const client: Client = {
@@ -379,8 +410,8 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
     },
 
     use(middleware: Middleware): Client {
-      middlewares.push(middleware)
-      return client
+      // Immutable: return a new client with the middleware appended
+      return apiClient(opts.baseUrl, opts, [...middlewares, middleware])
     },
 
     clone(overrides: ApiClientOptions = {}): Client {
@@ -392,12 +423,7 @@ export function apiClient(baseUrl?: string, options: ApiClientOptions = {}): Cli
           ...overrides.headers,
         },
       }
-      const newClient = apiClient(mergedOptions.baseUrl, mergedOptions)
-      // Copy middlewares to new client
-      for (const mw of middlewares) {
-        newClient.use(mw)
-      }
-      return newClient
+      return apiClient(mergedOptions.baseUrl, mergedOptions, [...middlewares])
     },
   }
 

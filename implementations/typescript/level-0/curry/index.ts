@@ -7,13 +7,21 @@
  */
 
 /**
- * AnyFunction uses `any` for its parameter types deliberately.
- * TypeScript's type system requires `any` here because curry must accept
- * functions with specific parameter types (e.g., `(a: number) => number`).
+ * AnyFunction uses `any` for its parameter and return types deliberately.
+ *
+ * **Why `any` is required here (intentional trade-off):**
+ * TypeScript's type system requires `any` in this position because curry must
+ * accept functions with specific parameter types (e.g., `(a: number) => number`).
  * Using `unknown` would make those functions incompatible due to contravariance
  * of function parameter types — a function expecting `number` cannot be assigned
- * to one expecting `unknown` in parameter position.
+ * to one expecting `unknown` in parameter position. Similarly, the return type
+ * of a curried function is inherently recursive (it returns either the final
+ * result or another curried function) which TypeScript cannot express precisely.
+ *
+ * This is the standard approach used by libraries like Ramda and lodash/fp.
+ * Callers wanting type safety should cast the result to their expected signature.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyFunction = (...args: any[]) => any;
 
 /**
@@ -24,30 +32,40 @@ type AnyFunction = (...args: any[]) => any;
  * original function `fn` is met. Then, it calls the original function with
  * the collected arguments.
  *
- * Note: The return type is not fully expressible in TypeScript's type system
- * because curried functions have a recursive structure that depends on the
- * number of remaining arguments. Callers should cast the result as needed.
+ * **Type safety note:** The return type uses `any` because TypeScript cannot
+ * express the recursive curried type `(a: A) => (b: B) => ... => R` generically.
+ * This is an inherent limitation of TypeScript's type system, not a design flaw.
+ * Callers should cast the result to their expected curried signature.
  *
  * @param fn The function to curry.
  * @returns A curried version of the function.
+ *
+ * @example
+ * const add = curry((a: number, b: number) => a + b)
+ * const add5 = add(5) as (b: number) => number
+ * add5(3) // 8
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function curry<T extends AnyFunction>(fn: T): (...args: any[]) => any {
   const arity = fn.length;
 
-  // If the function takes 0 or 1 argument, no currying is needed or possible.
   if (arity === 0) {
+    // Zero-arg function: just invoke it
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return fn() as any;
   } else if (arity === 1) {
+    // Single-arg function: no currying needed
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return fn as (...args: any[]) => any;
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function curried(...args: any[]): any {
-    // If enough arguments are collected, call the original function
     if (args.length >= arity) {
       return fn(...args.slice(0, arity));
     }
 
-    // Otherwise, return a new function that collects more arguments
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return (...nextArgs: any[]) => {
       return curried(...args.concat(nextArgs));
     };
