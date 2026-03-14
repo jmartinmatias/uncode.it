@@ -100,16 +100,23 @@ def race_settled(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B
                 return await fn(input_value)
             return fn(input_value)
 
-        # Use asyncio.gather with return_exceptions to collect all results
-        results = await asyncio.gather(*[call(fn) for fn in fns], return_exceptions=True)
-
-        # Return first non-exception result
+        tasks = [asyncio.create_task(call(fn)) for fn in fns]
+        pending = set(tasks)
         last_exc = None
-        for result in results:
-            if isinstance(result, BaseException):
-                last_exc = result
-            else:
-                return result
+
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                exc = task.exception()
+                if exc is not None:
+                    last_exc = exc
+                else:
+                    # Cancel remaining tasks
+                    for p in pending:
+                        p.cancel()
+                    return task.result()
 
         # All failed
         if last_exc is not None:

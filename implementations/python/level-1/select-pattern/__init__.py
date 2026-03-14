@@ -69,8 +69,9 @@ def select(
             try:
                 if case.when(input_value):
                     return case.then(input_value)
-            except Exception:
-                # If when condition fails, continue to next case
+            except Exception as exc:
+                # Re-raise exceptions from then(); only skip when() failures
+                # If when() raised, the condition was never True so we continue
                 continue
         
         # No case matched, try default

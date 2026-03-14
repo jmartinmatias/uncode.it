@@ -29,7 +29,7 @@ class TestGuard:
         
         assert result.ok is True
         assert result.value == 50
-        assert result.errors == []
+        assert result.errors == ()
 
     def test_should_fail_and_collect_multiple_errors(self):
         """Should collect ALL failing error messages, not short-circuit on first failure."""

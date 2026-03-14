@@ -8,6 +8,7 @@ result instead of recomputing. The fundamental "remember" primitive.
 from typing import TypeVar, Callable, Any, Optional, Dict, Union, Awaitable
 import json
 import asyncio
+import threading
 from collections import OrderedDict
 
 A = TypeVar('A')
@@ -43,29 +44,33 @@ class MemoizedFunction:
         self._fn = fn
         self._key_fn = key_fn
         self._max_size = max_size
+        self._lock = threading.Lock()
         self.cache: Dict[str, B] = OrderedDict() if max_size else {}
 
     def __call__(self, input_value: A) -> B:
         key = self._key_fn(input_value)
 
-        if key in self.cache:
-            if self._max_size:
-                # LRU: move to end (most recently used)
-                self.cache.move_to_end(key)
-            return self.cache[key]
+        with self._lock:
+            if key in self.cache:
+                if self._max_size:
+                    # LRU: move to end (most recently used)
+                    self.cache.move_to_end(key)
+                return self.cache[key]
 
         result = self._fn(input_value)
-        self.cache[key] = result
 
-        if self._max_size and len(self.cache) > self._max_size:
-            # LRU eviction: remove least recently used (front of OrderedDict)
-            self.cache.popitem(last=False)
+        with self._lock:
+            self.cache[key] = result
+            if self._max_size and len(self.cache) > self._max_size:
+                # LRU eviction: remove least recently used (front of OrderedDict)
+                self.cache.popitem(last=False)
 
         return result
 
     def clear(self) -> None:
         """Clear the cache."""
-        self.cache.clear()
+        with self._lock:
+            self.cache.clear()
 
 
 def memo(

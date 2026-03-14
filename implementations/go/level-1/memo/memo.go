@@ -17,7 +17,7 @@ type MemoFunc[K comparable, V any] struct {
 	cache   map[K]entry[V]
 	mu      sync.RWMutex
 	maxSize int
-	order   []K // LRU order: oldest at index 0
+	order   []K // LRU order: most recently used at end, least recently used at index 0
 }
 
 // Options for Memo.
@@ -39,11 +39,30 @@ func Memo[K comparable, V any](fn func(K) V, maxSize ...int) *MemoFunc[K, V] {
 	}
 }
 
+// moveToBack moves key to the end of the order slice (most recently used position).
+// Must be called while holding write lock.
+func (m *MemoFunc[K, V]) moveToBack(key K) {
+	for i, k := range m.order {
+		if k == key {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			m.order = append(m.order, key)
+			return
+		}
+	}
+}
+
 // Call returns the cached result for key, or calls fn and caches the result.
+// On a cache hit, the key is promoted to most-recently-used in LRU order.
 func (m *MemoFunc[K, V]) Call(key K) V {
 	m.mu.RLock()
 	if e, ok := m.cache[key]; ok {
 		m.mu.RUnlock()
+		// Promote to most-recently-used under write lock
+		if m.maxSize > 0 {
+			m.mu.Lock()
+			m.moveToBack(key)
+			m.mu.Unlock()
+		}
 		return e.value
 	}
 	m.mu.RUnlock()
@@ -53,6 +72,9 @@ func (m *MemoFunc[K, V]) Call(key K) V {
 
 	// Double-check after acquiring write lock
 	if e, ok := m.cache[key]; ok {
+		if m.maxSize > 0 {
+			m.moveToBack(key)
+		}
 		return e.value
 	}
 
@@ -62,7 +84,7 @@ func (m *MemoFunc[K, V]) Call(key K) V {
 	if m.maxSize > 0 {
 		m.order = append(m.order, key)
 		if len(m.order) > m.maxSize {
-			// Evict oldest
+			// Evict least recently used (index 0)
 			oldest := m.order[0]
 			m.order = m.order[1:]
 			delete(m.cache, oldest)
@@ -125,13 +147,31 @@ func DefaultKeyFn(v any) string {
 	return string(b)
 }
 
+// moveToBack moves key to the end of the order slice (most recently used position).
+// Must be called while holding write lock.
+func (m *MemoWithKey[T, V]) moveToBack(key string) {
+	for i, k := range m.order {
+		if k == key {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			m.order = append(m.order, key)
+			return
+		}
+	}
+}
+
 // Call returns cached result or calls fn.
+// On a cache hit, the key is promoted to most-recently-used in LRU order.
 func (m *MemoWithKey[T, V]) Call(input T) V {
 	key := m.keyFn(input)
 
 	m.mu.RLock()
 	if e, ok := m.cache[key]; ok {
 		m.mu.RUnlock()
+		if m.maxSize > 0 {
+			m.mu.Lock()
+			m.moveToBack(key)
+			m.mu.Unlock()
+		}
 		return e.value
 	}
 	m.mu.RUnlock()
@@ -140,6 +180,9 @@ func (m *MemoWithKey[T, V]) Call(input T) V {
 	defer m.mu.Unlock()
 
 	if e, ok := m.cache[key]; ok {
+		if m.maxSize > 0 {
+			m.moveToBack(key)
+		}
 		return e.value
 	}
 

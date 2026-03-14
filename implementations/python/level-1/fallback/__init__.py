@@ -6,7 +6,7 @@ Try the primary function; if it fails, try alternatives in order. Unlike retry
 one that succeeds wins.
 """
 
-from typing import TypeVar, Callable, Any, Union, Awaitable
+from typing import TypeVar, Callable, Any, Optional, Union, Awaitable
 import asyncio
 
 A = TypeVar('A')
@@ -45,7 +45,7 @@ def fallback(*fns: Callable[[A], B]) -> Callable[[A], B]:
         raise TypeError("fallback() requires at least one function")
 
     def runner(input_value: A) -> B:
-        last_error: Exception = None
+        last_error: Optional[Exception] = None
 
         for fn in fns:
             try:
@@ -86,7 +86,7 @@ def fallback_async(*fns: Callable[[A], Union[B, Awaitable[B]]]) -> Callable[[A],
         raise TypeError("fallback_async() requires at least one function")
 
     async def async_runner(input_value: A) -> B:
-        last_error: Exception = None
+        last_error: Optional[Exception] = None
 
         for fn in fns:
             try:

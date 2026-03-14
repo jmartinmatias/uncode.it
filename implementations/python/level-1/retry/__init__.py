@@ -83,7 +83,8 @@ def retry(
             if options.on_retry is not None:
                 options.on_retry(e, attempt)
             
-            # Calculate delay and wait
+            # Calculate delay and wait.
+            # Note: uses blocking time.sleep(); for async contexts use retry_async.
             delay_seconds = _calculate_delay(options.delay_ms, options.backoff, attempt) / 1000.0
             time.sleep(delay_seconds)
     

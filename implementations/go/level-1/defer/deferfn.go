@@ -65,6 +65,13 @@ func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 }
 
 // Await blocks until the deferred function completes and returns its result.
+//
+// Multiple Await calls: the result is re-sent to the buffered channel after
+// reading so that subsequent Await calls return the same value rather than
+// blocking forever. However, concurrent Await calls from multiple goroutines
+// may race: one goroutine reads while the other blocks until the value is
+// re-sent. For concurrent fan-out, copy the result into a shared variable
+// protected by sync.Once.
 func (d *Deferred[T]) Await() (T, error) {
 	r := <-d.promise
 	// Put it back so multiple Await calls work (or at least don't block)

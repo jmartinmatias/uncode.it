@@ -26,15 +26,15 @@ class GuardCondition(NamedTuple):
 class GuardResult(NamedTuple):
     """
     Result of guard validation.
-    
+
     Attributes:
         ok: True if all conditions passed, False otherwise
         value: Original input value (present when ok=True)
-        errors: List of error messages (present when ok=False)
+        errors: Tuple of error messages (present when ok=False)
     """
     ok: bool
     value: Any = None
-    errors: List[str] = []
+    errors: tuple = ()
 
 
 def guard(conditions: List[Union[GuardCondition, Dict[str, Union[Callable, str]]]]) -> Callable[[T], GuardResult]:
@@ -91,10 +91,10 @@ def guard(conditions: List[Union[GuardCondition, Dict[str, Union[Callable, str]]
                 errors.append(f"{condition.message} (check failed: {str(e)})")
         
         if errors:
-            return GuardResult(ok=False, errors=errors)
+            return GuardResult(ok=False, errors=tuple(errors))
         else:
             return GuardResult(ok=True, value=input_value)
-    
+
     return validator
 
 
@@ -149,10 +149,10 @@ def guard_async(conditions: List[Union[GuardCondition, Dict[str, Union[Callable,
                 errors.append(f"{condition.message} (check failed: {str(e)})")
         
         if errors:
-            return GuardResult(ok=False, errors=errors)
+            return GuardResult(ok=False, errors=tuple(errors))
         else:
             return GuardResult(ok=True, value=input_value)
-    
+
     return validator
 
 

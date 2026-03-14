@@ -150,6 +150,8 @@ def group_by_reducer(key_fn: Callable[[A], str]) -> Callable[[Iterable[A]], dict
         {'odd': [1, 3, 5], 'even': [2, 4]}
     """
     def reducer_fn(acc: dict, item: A, i: int) -> dict:
+        # Note: mutates accumulator dict in place for performance.
+        # The initial value {} is created per-call so mutation is safe.
         key = key_fn(item)
         if key not in acc:
             acc[key] = []

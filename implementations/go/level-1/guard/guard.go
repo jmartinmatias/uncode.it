@@ -1,6 +1,11 @@
 package guard
 
 // Condition is a single check with a failure message.
+//
+// Check uses func(any) bool rather than a generic predicate because Go does not
+// support generic fields in non-generic structs. Callers should type-assert the
+// input inside Check. For compile-time type safety, wrap Guard in a typed helper
+// that performs the assertion once and delegates to strongly-typed predicates.
 type Condition struct {
 	Check   func(any) bool
 	Message string

@@ -12,15 +12,22 @@ type Options struct {
 }
 
 // Throttled is a throttled function handle.
+//
+// The fn callback is always invoked outside the internal mutex to prevent
+// deadlocks if fn itself calls back into the Throttled instance.
+//
+// The function signature uses func(...any) rather than generics because Go does
+// not support generic methods on generic types with variadic type parameters.
+// For type-safe usage, wrap the throttled call in a typed closure.
 type Throttled struct {
-	fn       func(args ...any)
-	interval time.Duration
-	lastRun  time.Time
-	mu       sync.Mutex
-	leading  bool
-	trailing bool
-	timer    *time.Timer
-	lastArgs []any
+	fn         func(args ...any)
+	interval   time.Duration
+	lastRun    time.Time
+	mu         sync.Mutex
+	leading    bool
+	trailing   bool
+	timer      *time.Timer
+	lastArgs   []any
 	hasPending bool
 }
 
@@ -44,9 +51,9 @@ func Throttle(fn func(args ...any), intervalMs int, opts ...Options) *Throttled 
 }
 
 // Call attempts to invoke fn, subject to throttle rules.
+// The fn is called outside the mutex to avoid deadlocks.
 func (t *Throttled) Call(args ...any) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 
 	now := time.Now()
 	elapsed := now.Sub(t.lastRun)
@@ -60,7 +67,11 @@ func (t *Throttled) Call(args ...any) {
 			t.timer.Stop()
 			t.timer = nil
 		}
-		t.fn(args...)
+		fn := t.fn
+		callArgs := make([]any, len(args))
+		copy(callArgs, args)
+		t.mu.Unlock()
+		fn(callArgs...)
 		return
 	}
 
@@ -75,16 +86,24 @@ func (t *Throttled) Call(args ...any) {
 			}
 			t.timer = time.AfterFunc(remaining, func() {
 				t.mu.Lock()
-				defer t.mu.Unlock()
+				var toCall func(args ...any)
+				var callArgs []any
 				if t.hasPending {
 					t.lastRun = time.Now()
 					t.hasPending = false
 					t.timer = nil
-					t.fn(t.lastArgs...)
+					toCall = t.fn
+					callArgs = make([]any, len(t.lastArgs))
+					copy(callArgs, t.lastArgs)
+				}
+				t.mu.Unlock()
+				if toCall != nil {
+					toCall(callArgs...)
 				}
 			})
 		}
 	}
+	t.mu.Unlock()
 }
 
 // Cancel cancels any pending trailing execution.

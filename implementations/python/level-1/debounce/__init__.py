@@ -62,6 +62,8 @@ class DebouncedFunction:
             self._timer.cancel()
 
         def fire():
+            args = None
+            kwargs = {}
             with self._lock:
                 if not reset_only and self._pending_args is not None:
                     args = self._pending_args
@@ -71,7 +73,7 @@ class DebouncedFunction:
                 self._leading_fired = False
                 self._timer = None
 
-            if not reset_only:
+            if not reset_only and args is not None:
                 self._fn(*args, **kwargs)
 
         self._timer = threading.Timer(self._delay_s, fire)

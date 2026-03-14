@@ -7,7 +7,6 @@ Returns the result of the executed branch based on predicate evaluation.
 
 from typing import TypeVar, Callable, Optional, Union, Awaitable
 import asyncio
-from functools import wraps
 
 T = TypeVar('T')
 U = TypeVar('U')

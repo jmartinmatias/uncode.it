@@ -245,7 +245,10 @@ def map_with_filter(
     transform: Callable[[T, int], Optional[U]]
 ) -> Callable[[Iterable[T]], List[U]]:
     """
-    Transform and filter in one pass using None to indicate filtering.
+    Transform and filter in one pass. Return None from transform to filter out an element.
+
+    Note: None is used as the filter sentinel, so legitimate None values cannot
+    be preserved. Use separate map_over + filter_by if None is a valid output.
 
     Args:
         transform: Function that returns transformed value or None to filter out

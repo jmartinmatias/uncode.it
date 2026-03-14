@@ -1,6 +1,18 @@
 /**
  * race — Level 1 Primitive
+ *
  * Run multiple async functions concurrently — first to complete wins.
+ *
+ * **Design decisions:**
+ * - Uses `Promise.race` semantics: losing promises continue to run but their
+ *   results are ignored. This matches the standard JS Promise.race behavior.
+ *   Cancellation of losing operations is the caller's responsibility (e.g.,
+ *   using `AbortController`). This is intentional — cooperative cancellation
+ *   is a separate concern that should compose with race, not be built in.
+ * - `race.settled` ignores rejections and resolves with the first success.
+ *   If all reject, it rejects with a generic "All functions rejected" error.
+ *   Individual error details are intentionally not exposed to avoid leaking
+ *   internal failure information in composed pipelines.
  */
 
 type AsyncFn<A, B> = (input: A) => B | Promise<B>

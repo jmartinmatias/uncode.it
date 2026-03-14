@@ -1,10 +1,28 @@
 /**
  * if-then — Level 1 Primitive
- * Composable conditional execution
+ *
+ * Composable conditional execution. Predicate must return `boolean`
+ * for type safety — use explicit `Boolean(x)` coercion if needed.
  */
 
-export function ifThen<I, T, E = undefined>(
-  predicate: (input: I) => boolean | unknown,
+/**
+ * Conditional execution: if `predicate` returns true, run `thenBranch`;
+ * otherwise run `elseBranch` (if provided).
+ *
+ * When `elseBranch` is provided, the return type is `T | E`.
+ * When omitted, it defaults to returning `undefined`.
+ */
+export function ifThen<I, T, E>(
+  predicate: (input: I) => boolean,
+  thenBranch: (input: I) => T,
+  elseBranch: (input: I) => E
+): (input: I) => T | E
+export function ifThen<I, T>(
+  predicate: (input: I) => boolean,
+  thenBranch: (input: I) => T
+): (input: I) => T | undefined
+export function ifThen<I, T, E>(
+  predicate: (input: I) => boolean,
   thenBranch: (input: I) => T,
   elseBranch?: (input: I) => E
 ): (input: I) => T | E | undefined {
@@ -19,8 +37,20 @@ export function ifThen<I, T, E = undefined>(
   }
 }
 
-export function ifThenAsync<I, T, E = undefined>(
-  predicate: (input: I) => boolean | unknown | Promise<boolean | unknown>,
+/**
+ * Async variant of `ifThen`.
+ */
+export function ifThenAsync<I, T, E>(
+  predicate: (input: I) => boolean | Promise<boolean>,
+  thenBranch: (input: I) => T | Promise<T>,
+  elseBranch: (input: I) => E | Promise<E>
+): (input: I) => Promise<T | E>
+export function ifThenAsync<I, T>(
+  predicate: (input: I) => boolean | Promise<boolean>,
+  thenBranch: (input: I) => T | Promise<T>
+): (input: I) => Promise<T | undefined>
+export function ifThenAsync<I, T, E>(
+  predicate: (input: I) => boolean | Promise<boolean>,
   thenBranch: (input: I) => T | Promise<T>,
   elseBranch?: (input: I) => E | Promise<E>
 ): (input: I) => Promise<T | E | undefined> {

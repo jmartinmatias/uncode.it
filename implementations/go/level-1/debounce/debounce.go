@@ -11,6 +11,13 @@ type Options struct {
 }
 
 // Debounced is a debounced function handle.
+//
+// The fn callback is always invoked outside the internal mutex to prevent
+// deadlocks if fn itself calls back into the Debounced instance.
+//
+// The function signature uses func(...any) rather than generics because Go does
+// not support generic methods on generic types with variadic type parameters.
+// For type-safe usage, wrap the debounced call in a typed closure.
 type Debounced struct {
 	fn      func(args ...any)
 	delay   time.Duration
@@ -39,24 +46,35 @@ func Debounce(fn func(args ...any), delayMs int, opts ...Options) *Debounced {
 // If called again before the delay expires, the timer resets.
 func (d *Debounced) Call(args ...any) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 
 	d.args = args
 
 	if d.leading && !d.fired {
 		// Leading edge: fire immediately on first call
 		d.fired = true
-		d.fn(args...)
+		fn := d.fn
+		callArgs := make([]any, len(args))
+		copy(callArgs, args)
 		// Start a cooldown timer; subsequent calls are blocked
 		d.timer = time.AfterFunc(d.delay, func() {
 			d.mu.Lock()
-			defer d.mu.Unlock()
+			var toCall func(args ...any)
+			var trailingArgs []any
 			if d.pending {
-				d.fn(d.args...)
+				toCall = d.fn
+				trailingArgs = make([]any, len(d.args))
+				copy(trailingArgs, d.args)
 				d.pending = false
 			}
 			d.fired = false
+			d.mu.Unlock()
+			if toCall != nil {
+				toCall(trailingArgs...)
+			}
 		})
+		d.mu.Unlock()
+		// Call fn outside the lock to avoid deadlock
+		fn(callArgs...)
 		return
 	}
 
@@ -66,13 +84,21 @@ func (d *Debounced) Call(args ...any) {
 	}
 	d.timer = time.AfterFunc(d.delay, func() {
 		d.mu.Lock()
-		defer d.mu.Unlock()
+		var toCall func(args ...any)
+		var callArgs []any
 		if d.pending {
-			d.fn(d.args...)
+			toCall = d.fn
+			callArgs = make([]any, len(d.args))
+			copy(callArgs, d.args)
 			d.pending = false
 		}
 		d.fired = false
+		d.mu.Unlock()
+		if toCall != nil {
+			toCall(callArgs...)
+		}
 	})
+	d.mu.Unlock()
 }
 
 // Cancel cancels any pending (not yet fired) debounced execution.
@@ -88,15 +114,23 @@ func (d *Debounced) Cancel() {
 }
 
 // Flush immediately executes fn if there is a pending call, then cancels the timer.
+// The fn is called outside the mutex to avoid deadlocks.
 func (d *Debounced) Flush() {
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	var toCall func(args ...any)
+	var callArgs []any
 	if d.pending {
 		if d.timer != nil {
 			d.timer.Stop()
 			d.timer = nil
 		}
-		d.fn(d.args...)
+		toCall = d.fn
+		callArgs = make([]any, len(d.args))
+		copy(callArgs, d.args)
 		d.pending = false
+	}
+	d.mu.Unlock()
+	if toCall != nil {
+		toCall(callArgs...)
 	}
 }

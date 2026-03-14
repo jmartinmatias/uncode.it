@@ -53,6 +53,8 @@ func MergeAll(maps ...map[string]any) map[string]any {
 // MergeAny merges two values of the same kind (both maps or both slices/arrays).
 // Returns TypeError if types are mismatched or unsupported.
 // Nil values are treated as empty (skipped).
+// When both values are slices, their element types must match; a type mismatch
+// returns a TypeError rather than panicking.
 func MergeAny(a, b any) (any, error) {
 	// Handle nil
 	if a == nil && b == nil {
@@ -79,6 +81,10 @@ func MergeAny(a, b any) (any, error) {
 	if aKind == reflect.Slice && bKind == reflect.Slice {
 		aVal := reflect.ValueOf(a)
 		bVal := reflect.ValueOf(b)
+		// Check element type compatibility before appending
+		if aVal.Type() != bVal.Type() {
+			return nil, fmt.Errorf("TypeError: cannot merge %T with %T (slice element type mismatch)", a, b)
+		}
 		result := reflect.MakeSlice(aVal.Type(), 0, aVal.Len()+bVal.Len())
 		for i := 0; i < aVal.Len(); i++ {
 			result = reflect.Append(result, aVal.Index(i))

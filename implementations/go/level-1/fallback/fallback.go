@@ -26,7 +26,11 @@ func Fallback[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 
 // FallbackAny tries each function in order with the same input.
 // Functions may panic — panics are treated as failures and the next fn is tried.
-// If all panic/fail, the last panic value is re-panicked.
+// If all functions panic, the last panic value is re-panicked. This is
+// intentional: there is no error return in the any-typed signature, and
+// silently returning nil would hide failures. Callers that need to handle
+// all-panic scenarios should wrap the returned function in a recover block
+// or use the generic Fallback variant which returns errors instead.
 func FallbackAny(fns ...func(any) any) func(any) any {
 	return func(input any) (result any) {
 		if len(fns) == 0 {

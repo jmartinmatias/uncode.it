@@ -27,7 +27,8 @@ def _deep_merge(base: dict, override: dict) -> dict:
         ):
             result[key] = _deep_merge(result[key], value)
         else:
-            # Right wins — arrays are REPLACED, not merged
+            # Right wins — arrays are REPLACED, not merged.
+            # deepcopy ensures the merged result shares no references with inputs.
             result[key] = copy.deepcopy(value)
     return result
 

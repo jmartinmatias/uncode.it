@@ -57,17 +57,19 @@ def defer(fn: Callable[[], A], delay_ms: float = 0) -> DeferredResult:
         ... except DeferCancelledError:
         ...     print("Cancelled!")
     """
-    cancelled = [False]
+    cancelled = False
     delay_s = delay_ms / 1000.0
 
     async def promise_coroutine() -> A:
+        nonlocal cancelled
         await asyncio.sleep(delay_s)
-        if cancelled[0]:
+        if cancelled:
             raise DeferCancelledError("Deferred execution was cancelled")
         return fn()
 
     def cancel() -> None:
-        cancelled[0] = True
+        nonlocal cancelled
+        cancelled = True
 
     return DeferredResult(promise=promise_coroutine(), cancel=cancel)
 

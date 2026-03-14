@@ -55,6 +55,11 @@ func computeDelay(base int, attempt int, backoff string) time.Duration {
 
 // Retry executes operation up to MaxAttempts times, sleeping between failures.
 // Returns the first successful result or the last error if all attempts fail.
+//
+// Blocking delay: inter-attempt delays use time.Sleep, which blocks the calling
+// goroutine and cannot be interrupted. For context-aware cancellation during
+// delays, run Retry inside a goroutine and select on ctx.Done(), or use
+// ShouldRetry to check context cancellation before each retry.
 func Retry[T any](operation func() (T, error), opts ...Options) (T, error) {
 	o := Options{}
 	if len(opts) > 0 {

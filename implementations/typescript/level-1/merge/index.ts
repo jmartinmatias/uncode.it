@@ -1,6 +1,15 @@
 /**
  * merge — Level 1 Primitive
- * Combine two or more values into one
+ *
+ * Combine two or more values into one. Objects are deep-merged; arrays
+ * are concatenated. Null/undefined inputs are treated as empty.
+ *
+ * **Security:** Prototype pollution is prevented by filtering dangerous keys
+ * (`__proto__`, `constructor`, `prototype`) during object merges.
+ *
+ * **Return type:** `Record<string, unknown> | unknown[]` — the union reflects
+ * that merge can produce either type depending on inputs. Callers should
+ * narrow with `Array.isArray()` when needed.
  */
 
 type MergeInput = Record<string, unknown> | unknown[] | null | undefined

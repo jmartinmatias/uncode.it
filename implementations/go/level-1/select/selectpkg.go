@@ -1,6 +1,11 @@
 package selectpkg
 
 // Case is a single pattern branch: a predicate and a handler.
+//
+// When and Then use func(any) rather than generics because Go does not support
+// generic fields in non-generic structs, and a slice of Cases with heterogeneous
+// type parameters is not expressible. Callers should type-assert the input
+// inside When/Then. For compile-time type safety, wrap Select in a typed helper.
 type Case struct {
 	When func(any) bool
 	Then func(any) any
