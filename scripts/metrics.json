@@ -1,0 +1,2344 @@
+{
+  "last_updated": "2026-03-14T01:17:01.617159+00:00",
+  "summary": {
+    "total_primitives": 185,
+    "locked": 165,
+    "building": 1,
+    "blocked": 2,
+    "queued": 17,
+    "avg_score": 4.91
+  },
+  "by_language": {
+    "typescript": {
+      "locked": 50,
+      "total": 65,
+      "avg_score": 4.8
+    },
+    "python": {
+      "locked": 60,
+      "total": 65,
+      "avg_score": 4.97
+    },
+    "go": {
+      "locked": 55,
+      "total": 55,
+      "avg_score": 4.98
+    }
+  },
+  "by_level": {
+    "0": {
+      "locked": 54,
+      "total": 57,
+      "building": 0,
+      "blocked": 0,
+      "queued": 3,
+      "avg_score": 4.97
+    },
+    "1": {
+      "locked": 61,
+      "total": 63,
+      "building": 0,
+      "blocked": 0,
+      "queued": 2,
+      "avg_score": 5.0
+    },
+    "2": {
+      "locked": 32,
+      "total": 45,
+      "building": 1,
+      "blocked": 0,
+      "queued": 12,
+      "avg_score": null
+    },
+    "3": {
+      "locked": 18,
+      "total": 20,
+      "building": 0,
+      "blocked": 2,
+      "queued": 0,
+      "avg_score": 3.17
+    }
+  },
+  "history": [
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/identity",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/constant",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/compose",
+      "score": 4.98
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/apply",
+      "score": 4.98
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/partial",
+      "score": 4.86
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/flip",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/tap",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/memoize",
+      "score": 4.94
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/curry",
+      "score": 4.92
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/noop",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/not",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/and",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/or",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/equals",
+      "score": 4.94
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/compare",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/clone",
+      "score": 4.9
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/is-type",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/pair",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L0/nothing",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/if-then"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/pipe"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/guard"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/select"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/loop"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/retry"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/timeout"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/filter"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/map"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/reduce"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/merge"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/split"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L1/tap"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/fallback"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/race"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/join"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/memo"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/debounce"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/throttle"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/defer"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L1/try-catch"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/option"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/result"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/list"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/iterator"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/validator"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/transformer"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/matcher"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/fetcher"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/stream"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/emitter"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/circuit-breaker"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/scheduler"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/pool"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/lens"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "typescript/L2/batch"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_blocked",
+      "target": "typescript/L3/api-client",
+      "score": 3.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_blocked",
+      "target": "typescript/L3/cache",
+      "score": 3.33
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/middleware"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/monitor"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/pipeline"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/queue"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/router"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/state-machine"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/store"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/worker"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/identity",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/constant",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/compose",
+      "score": 4.98
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/apply",
+      "score": 4.98
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/partial",
+      "score": 4.86
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/flip",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/tap",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/memoize",
+      "score": 4.94
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/curry",
+      "score": 4.92
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/noop",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "python/L0/not"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/and",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "python/L0/or"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/equals",
+      "score": 4.94
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/compare",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/clone",
+      "score": 4.9
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "python/L0/is-type"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/pair",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L0/nothing",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/if-then"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/pipe"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/guard"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_queued",
+      "target": "python/L1/select"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/loop"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/retry"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/timeout"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/filter"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/map"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/reduce"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/merge"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/split"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/tap",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/fallback"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/race"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/join"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/memo"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/debounce"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/throttle"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/defer"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L1/try-catch"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/option"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/result"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/list"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/iterator"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/validator"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/transformer"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/matcher"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/fetcher"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/stream"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/emitter"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/circuit-breaker"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/scheduler"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_building",
+      "target": "python/L2/pool"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/lens"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L2/batch"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/api-client"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/cache"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/middleware"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/monitor"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/pipeline"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/queue"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/router"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/state-machine"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/store"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "python/L3/worker"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/identity",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/constant",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/compose",
+      "score": 4.98
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/apply",
+      "score": 4.98
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/partial",
+      "score": 4.86
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/flip",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/tap",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/memoize",
+      "score": 4.94
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/curry",
+      "score": 4.92
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/noop",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/not",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/and",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/or",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/equals",
+      "score": 4.94
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/compare",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/clone",
+      "score": 4.9
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/is-type",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/pair",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L0/nothing",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/if-then"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/pipe"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/guard"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/select"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/loop"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/retry"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/timeout"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/filter"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/map"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/reduce"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/merge"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/split"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/tap",
+      "score": 5.0
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/fallback"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/race"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/join"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/memo"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/debounce"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/throttle"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/defer"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L1/try-catch"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/option"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/result"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/list"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/iterator"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/validator"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/transformer"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/matcher"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/fetcher"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/stream"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/emitter"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/circuit-breaker"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/scheduler"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/pool"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/lens"
+    },
+    {
+      "timestamp": "2026-03-14T01:15:08.302030+00:00",
+      "event": "primitive_locked",
+      "target": "go/L2/batch"
+    }
+  ],
+  "_primitives": {
+    "typescript/L0/identity": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/constant": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/compose": {
+      "status": "locked",
+      "score": 4.98,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/apply": {
+      "status": "locked",
+      "score": 4.98,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/partial": {
+      "status": "locked",
+      "score": 4.86,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/flip": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/tap": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/memoize": {
+      "status": "locked",
+      "score": 4.94,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/curry": {
+      "status": "locked",
+      "score": 4.92,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/noop": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/not": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/and": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/or": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/equals": {
+      "status": "locked",
+      "score": 4.94,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/compare": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/clone": {
+      "status": "locked",
+      "score": 4.9,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/is-type": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/pair": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L0/nothing": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/if-then": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/pipe": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/guard": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/select": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/loop": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/retry": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/timeout": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/filter": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/map": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/reduce": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/merge": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/split": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/tap": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L1/fallback": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/race": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/join": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/memo": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/debounce": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/throttle": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/defer": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L1/try-catch": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L2/option": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/result": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/list": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/iterator": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/validator": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L2/transformer": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L2/matcher": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L2/fetcher": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/stream": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/emitter": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/circuit-breaker": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/scheduler": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/pool": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/lens": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L2/batch": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "typescript/L3/api-client": {
+      "status": "blocked",
+      "score": 3.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/cache": {
+      "status": "blocked",
+      "score": 3.33,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/middleware": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/monitor": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/pipeline": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/queue": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/router": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/state-machine": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/store": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "typescript/L3/worker": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/identity": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/constant": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/compose": {
+      "status": "locked",
+      "score": 4.98,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/apply": {
+      "status": "locked",
+      "score": 4.98,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/partial": {
+      "status": "locked",
+      "score": 4.86,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/flip": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/tap": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/memoize": {
+      "status": "locked",
+      "score": 4.94,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/curry": {
+      "status": "locked",
+      "score": 4.92,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/noop": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/not": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "python/L0/and": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/or": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "python/L0/equals": {
+      "status": "locked",
+      "score": 4.94,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/compare": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/clone": {
+      "status": "locked",
+      "score": 4.9,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/is-type": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "python/L0/pair": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L0/nothing": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/if-then": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/pipe": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/guard": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/select": {
+      "status": "queued",
+      "score": null,
+      "has_impl": false,
+      "has_test": false,
+      "has_spec": true
+    },
+    "python/L1/loop": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/retry": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/timeout": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/filter": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/map": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/reduce": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/merge": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/split": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/tap": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/fallback": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/race": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/join": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/memo": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/debounce": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/throttle": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/defer": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L1/try-catch": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/option": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/result": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/list": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/iterator": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/validator": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/transformer": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/matcher": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/fetcher": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/stream": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/emitter": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/circuit-breaker": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/scheduler": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/pool": {
+      "status": "building",
+      "score": null,
+      "has_impl": true,
+      "has_test": false,
+      "has_spec": true
+    },
+    "python/L2/lens": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L2/batch": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/api-client": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/cache": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/middleware": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/monitor": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/pipeline": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/queue": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/router": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/state-machine": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/store": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "python/L3/worker": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/identity": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/constant": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/compose": {
+      "status": "locked",
+      "score": 4.98,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/apply": {
+      "status": "locked",
+      "score": 4.98,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/partial": {
+      "status": "locked",
+      "score": 4.86,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/flip": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/tap": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/memoize": {
+      "status": "locked",
+      "score": 4.94,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/curry": {
+      "status": "locked",
+      "score": 4.92,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/noop": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/not": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/and": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/or": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/equals": {
+      "status": "locked",
+      "score": 4.94,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/compare": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/clone": {
+      "status": "locked",
+      "score": 4.9,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/is-type": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/pair": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L0/nothing": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/if-then": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/pipe": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/guard": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/select": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/loop": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/retry": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/timeout": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/filter": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/map": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/reduce": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/merge": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/split": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/tap": {
+      "status": "locked",
+      "score": 5.0,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/fallback": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/race": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/join": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/memo": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/debounce": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/throttle": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/defer": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L1/try-catch": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/option": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/result": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/list": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/iterator": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/validator": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/transformer": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/matcher": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/fetcher": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/stream": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/emitter": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/circuit-breaker": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/scheduler": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/pool": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/lens": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    },
+    "go/L2/batch": {
+      "status": "locked",
+      "score": null,
+      "has_impl": true,
+      "has_test": true,
+      "has_spec": true
+    }
+  }
+}

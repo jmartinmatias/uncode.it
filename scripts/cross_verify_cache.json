@@ -1,0 +1,26 @@
+{
+  "typescript:level-0:identity": {
+    "language": "typescript",
+    "primitive": "identity",
+    "level": 0,
+    "status": "PASS",
+    "exit_code": 0,
+    "stdout": "\n\ud83e\uddea HOLDOUT SCENARIOS: identity\n\n  \u2705 S1: Number\n  \u2705 S2: String\n  \u2705 S3: Boolean\n  \u2705 S4: Null\n  \u2705 S5: Object (same ref)\n  \u2705 S6: Array (same ref)\n  \u2705 S7: Function (same ref)\n  \u2705 S8: identity(identity) === identity\n  \u2705 S9: Left-identity\n  \u2705 S10: Right-identity\n\n\ud83d\udcca Results: 10 passed, 0 failed out of 10\n\n",
+    "stderr": "",
+    "duration_s": 1.383,
+    "timestamp": "2026-03-14T01:13:40.745128+00:00",
+    "test_file_hash": "a063f89157b93337"
+  },
+  "python:level-0:identity": {
+    "language": "python",
+    "primitive": "identity",
+    "level": 0,
+    "status": "PASS",
+    "exit_code": 0,
+    "stdout": "============================= test session starts ==============================\nplatform darwin -- Python 3.9.6, pytest-8.4.2, pluggy-1.6.0 -- /Applications/Xcode.app/Contents/Developer/usr/bin/python3\ncachedir: .pytest_cache\nrootdir: /Users/jmm/lab/uncode\nconfigfile: pytest.ini\nplugins: timeout-2.4.0, anyio-4.10.0, typeguard-4.4.4\ncollecting ... collected 24 items\n\nlevel-0/identity/test_identity.py::test_identity_integer PASSED          [  4%]\nlevel-0/identity/test_identity.py::test_identity_zero PASSED             [  8%]\nlevel-0/identity/test_identity.py::test_identity_negative PASSED         [ 12%]\nlevel-0/identity/test_identity.py::test_identity_float PASSED            [ 16%]\nlevel-0/identity/test_identity.py::test_identity_string PASSED           [ 20%]\nlevel-0/identity/test_identity.py::test_identity_empty_string PASSED     [ 25%]\nlevel-0/identity/test_identity.py::test_identity_none PASSED             [ 29%]\nlevel-0/identity/test_identity.py::test_identity_true PASSED             [ 33%]\nlevel-0/identity/test_identity.py::test_identity_false PASSED            [ 37%]\nlevel-0/identity/test_identity.py::test_identity_list PASSED             [ 41%]\nlevel-0/identity/test_identity.py::test_identity_dict PASSED             [ 45%]\nlevel-0/identity/test_identity.py::test_identity_tuple PASSED            [ 50%]\nlevel-0/identity/test_identity.py::test_identity_set PASSED              [ 54%]\nlevel-0/identity/test_identity.py::test_identity_bytes PASSED            [ 58%]\nlevel-0/identity/test_identity.py::test_identity_of_identity PASSED      [ 62%]\nlevel-0/identity/test_identity.py::test_identity_of_lambda PASSED        [ 66%]\nlevel-0/identity/test_identity.py::test_identity_of_callable PASSED      [ 70%]\nlevel-0/identity/test_identity.py::test_left_identity_with_double PASSED [ 75%]\nlevel-0/identity/test_identity.py::test_right_identity_with_double PASSED [ 79%]\nlevel-0/identity/test_identity.py::test_identity_in_pipeline PASSED      [ 83%]\nlevel-0/identity/test_identity.py::test_identity_as_map_noop PASSED      [ 87%]\nlevel-0/identity/test_identity.py::test_identity_as_filter_passes_truthy PASSED [ 91%]\nlevel-0/identity/test_identity.py::test_identity_returns_callable PASSED [ 95%]\nlevel-0/identity/test_identity.py::test_identity_with_complex_object PASSED [100%]\n\n=============================== warnings summary ===============================\n../../../../Library/Python/3.9/lib/python/site-packages/_pytest/config/__init__.py:1474\n  /Users/jmm/Library/Python/3.9/lib/python/site-packages/_pytest/config/__init__.py:1474: PytestConfigWarning: Unknown config option: asyncio_default_fixture_loop_scope\n  \n    self._warn_or_fail_if_strict(f\"Unknown config option: {key}\\n\")\n\n../../../../Library/Python/3.9/lib/python/site-packages/_pytest/config/__init__.py:1474\n  /Users/jmm/Library/Python/3.9/lib/python/site-packages/_pytest/config/__init__.py:1474: PytestConfigWarning: Unknown config option: asyncio_mode\n  \n    self._warn_or_fail_if_strict(f\"Unknown config option: {key}\\n\")\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n======================== 24 passed, 2 warnings in 0.07s ========================\n",
+    "stderr": "",
+    "duration_s": 0.682,
+    "timestamp": "2026-03-14T01:13:41.428488+00:00",
+    "test_file_hash": "e6f70318f6565ace"
+  }
+}

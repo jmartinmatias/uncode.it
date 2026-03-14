@@ -1,0 +1,1634 @@
+{
+  "levels": {
+    "0": {
+      "go": "pending",
+      "python": "pending",
+      "typescript": "pending"
+    },
+    "1": {
+      "go": "pending",
+      "python": "pending",
+      "typescript": "pending"
+    },
+    "2": {
+      "go": "pending",
+      "python": "pending",
+      "typescript": "pending"
+    },
+    "3": {
+      "go": "pending",
+      "python": "pending",
+      "typescript": "pending"
+    },
+    "4": {
+      "go": "pending",
+      "python": "pending",
+      "typescript": "pending"
+    },
+    "5": {
+      "go": "pending",
+      "python": "pending",
+      "typescript": "pending"
+    }
+  },
+  "primitives": {
+    "go/L0/and": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/apply": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/clone": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/compare": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/compose": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/constant": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/curry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/equals": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/flip": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/identity": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/is-type": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/memoize": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/noop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/not": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/nothing": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/or": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/pair": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/partial": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L0/tap": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/and": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/apply": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/clone": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/compare": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/compose": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/constant": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/curry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/equals": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/flip": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/identity": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/is-type": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L0/memoize": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/noop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/not": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L0/nothing": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/or": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L0/pair": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/partial": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L0/tap": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/and": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/apply": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/clone": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/compare": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/compose": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/constant": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/curry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/equals": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/flip": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/identity": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/is-type": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/memoize": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/noop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/not": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/nothing": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/or": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/pair": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/partial": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L0/tap": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/debounce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/defer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/fallback": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/filter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/guard": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/if-then": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/join": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/loop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/map": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/memo": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/merge": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/pipe": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/race": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/reduce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/retry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/select": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/split": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/tap": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/throttle": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/timeout": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L1/try-catch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/debounce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/defer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/fallback": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/filter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/guard": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/if-then": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/join": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/loop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/map": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/memo": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/merge": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/pipe": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/race": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/reduce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/retry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/select": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L1/split": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/tap": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/throttle": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/timeout": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L1/try-catch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/debounce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/defer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/fallback": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/filter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/guard": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/if-then": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/join": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/loop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/map": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/memo": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/merge": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/pipe": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/race": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/reduce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/retry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/select": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/split": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/tap": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L1/throttle": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/timeout": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L1/try-catch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/batch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/circuit-breaker": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/emitter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/fetcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/iterator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/lens": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/list": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/matcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/option": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/pool": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/result": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/scheduler": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/stream": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/transformer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L2/validator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/batch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/circuit-breaker": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/emitter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/fetcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/iterator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/lens": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/list": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/matcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/option": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/pool": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/result": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/scheduler": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/stream": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/transformer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L2/validator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L2/batch": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/circuit-breaker": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/emitter": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/fetcher": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/iterator": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/lens": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/list": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/matcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L2/option": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/pool": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/result": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/scheduler": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/stream": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L2/transformer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L2/validator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L3/api-client": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/cache": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/middleware": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/monitor": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/pipeline": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/queue": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/router": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/state-machine": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/store": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L3/worker": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L3/api-client": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/cache": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/middleware": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/monitor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/pipeline": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/queue": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/router": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/state-machine": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/store": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L3/worker": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/api-client": {
+      "status": "evaluated",
+      "score": 3.0,
+      "rounds": 2,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/cache": {
+      "status": "evaluated",
+      "score": 3.33,
+      "rounds": 1,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/middleware": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/monitor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/pipeline": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/queue": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/router": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/state-machine": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/store": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L3/worker": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L4/api-gateway": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L4/auth-system": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L4/bug-detector": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L4/data-pipeline": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L4/event-bus": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L4/notification-system": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L4/task-engine": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/api-gateway": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/auth-system": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/bug-detector": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/data-pipeline": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/event-bus": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/notification-system": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L4/task-engine": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/api-gateway": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/auth-system": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/bug-detector": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/data-pipeline": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/event-bus": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/notification-system": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L4/task-engine": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L5/agent": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L5/cli-tool": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "go/L5/web-service": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L5/agent": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L5/cli-tool": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "python/L5/web-service": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L5/agent": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L5/cli-tool": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    },
+    "typescript/L5/web-service": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": false,
+      "has_spec": true
+    }
+  },
+  "run_history": [
+    {
+      "timestamp": "2026-03-14T01:11:51.931776+00:00",
+      "action": "scan",
+      "target": "all",
+      "result": "OK",
+      "detail": "specs=[0, 1, 2, 3, 4, 5] langs=['go', 'python', 'typescript']"
+    },
+    {
+      "timestamp": "2026-03-14T01:12:42.761412+00:00",
+      "action": "approve",
+      "target": "go/L0",
+      "result": "APPROVED"
+    },
+    {
+      "timestamp": "2026-03-14T01:12:46.957654+00:00",
+      "action": "scan",
+      "target": "all",
+      "result": "OK",
+      "detail": "specs=[0, 1, 2, 3, 4, 5] langs=['go', 'python', 'typescript']"
+    }
+  ],
+  "last_scan": "2026-03-14T01:12:46.957360+00:00"
+}
