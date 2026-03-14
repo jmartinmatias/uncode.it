@@ -96,6 +96,7 @@ export interface NotificationSystemConfig {
 }
 
 export interface NotificationSystemEventMap {
+  [key: string]: unknown
   sent: DeliveryReport
   failed: DeliveryReport
   bounced: DeliveryReport
@@ -142,6 +143,7 @@ function isInQuietHours(quietHours: QuietHours): boolean {
 
 // ---- Implementation ------------------------------------------------------
 
+/** Create a multi-channel notification system with templates, preferences, and scheduling. */
 export function notificationSystem(config: NotificationSystemConfig): NotificationSystem {
   const { channels, templates, defaults } = config
 
@@ -416,7 +418,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
       for (const notification of notifications) {
         const result = await this.send(notification)
         if (isOk(result)) {
-          allReports.push(result.value)
+          allReports.push(result.value as DeliveryReport)
         } else {
           allReports.push({
             notificationId: generateId(),
@@ -478,7 +480,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     },
 
     on<E extends NotificationSystemEvent>(event: E, fn: (data: NotificationSystemEventMap[E]) => void): Unsubscribe {
-      return events.on(event, fn as (data: NotificationSystemEventMap[typeof event]) => void)
+      return events.on(event as string & E, fn as (data: NotificationSystemEventMap[typeof event]) => void)
     },
   }
 }

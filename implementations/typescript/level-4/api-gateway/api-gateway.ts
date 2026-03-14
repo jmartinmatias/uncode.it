@@ -146,6 +146,7 @@ class RateLimiter {
 
 // ---- Factory ----
 
+/** Create an API gateway with routing, middleware, caching, rate limiting, and CORS. */
 export function apiGateway(config: GatewayConfig = {}): Gateway {
   const events: Emitter<GatewayEventMap> = createEmitter<GatewayEventMap>()
 

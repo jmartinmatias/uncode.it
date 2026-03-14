@@ -17,6 +17,7 @@ import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
 export { Option }
 
+/** Wrap a value in a Some option. */
 export function some<V>(value: V): Option<V> {
   return l2some(value)
 }
@@ -233,6 +234,7 @@ export class Cache<K = string, V = unknown> {
 
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
+/** Create an LRU cache with optional TTL and event emission. */
 export function createCache<K = string, V = unknown>(opts?: CacheOptions): Cache<K, V> {
   return new Cache<K, V>(opts)
 }

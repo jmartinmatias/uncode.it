@@ -170,6 +170,7 @@ function generateId(): string {
   return crypto.randomBytes(16).toString('hex')
 }
 
+/** Create an authentication system with JWT/API-key auth, sessions, and permissions. */
 export function authSystem(config: AuthSystemConfig): AuthSystem {
   const events: Emitter<AuthEventMap> = createEmitter<AuthEventMap>()
 

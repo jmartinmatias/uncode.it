@@ -70,6 +70,7 @@ export interface WorkflowStatus {
 }
 
 export interface TaskEngineEventMap {
+  [key: string]: unknown
   'step:start': { workflowId: string; step: string }
   'step:complete': { workflowId: string; step: string; result: unknown }
   'step:error': { workflowId: string; step: string; error: unknown }
@@ -216,6 +217,7 @@ function createWorkflowMachine(): Machine<Context> {
 
 // ── Implementation ───────────────────────────────────────────────────────────
 
+/** Create a DAG workflow engine with dependencies, parallel execution, and human-in-the-loop. */
 export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
   const {
     concurrency = 4,
@@ -269,7 +271,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
       for (const run of runs.values()) {
         for (const ss of Object.values(run.stepStatus)) {
           total++
-          if (ss.state === 'completed') completed++
+          if ((ss as StepStatus).state === 'completed') completed++
         }
       }
       return total > 0 ? completed / total : 1
@@ -586,7 +588,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
     },
 
     on<E extends EngineEventName>(event: E, fn: (data: TaskEngineEventMap[E]) => void): Unsubscribe {
-      return engineEmitter.on(event, fn as (data: TaskEngineEventMap[typeof event]) => void)
+      return engineEmitter.on(event as string & E, fn as (data: TaskEngineEventMap[typeof event]) => void)
     },
   }
 

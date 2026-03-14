@@ -79,6 +79,7 @@ interface QueueItem<T, R> {
 
 // ─── Implementation ────────────────────────────────────────────────────────────
 
+/** Create a long-running async task processor with concurrency, retries, and timeout. */
 export function worker<T, R>(
   taskFn: (task: T) => R | Promise<R>,
   options: WorkerOptions<T> = {}

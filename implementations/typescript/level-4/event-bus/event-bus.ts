@@ -34,6 +34,7 @@ export interface EventBusOptions {
 }
 
 export interface EventBusEventMap {
+  [key: string]: unknown
   publish: BusEvent
   deliver: { event: BusEvent; handler: string }
   'dead-letter': { event: BusEvent; error: unknown }
@@ -101,6 +102,7 @@ interface EventLogState {
 
 // ── Implementation ───────────────────────────────────────────────────────────
 
+/** Create a pub/sub event bus with topics, persistence, replay, and request-reply. */
 export function eventBus(options: EventBusOptions = {}): EventBus {
   const {
     persistent = false,
@@ -319,7 +321,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
     },
 
     on<E extends BusEventName>(event: E, fn: (data: EventBusEventMap[E]) => void): Unsubscribe {
-      return busEmitter.on(event, fn as (data: EventBusEventMap[typeof event]) => void)
+      return busEmitter.on(event as string & E, fn as (data: EventBusEventMap[typeof event]) => void)
     },
   }
 

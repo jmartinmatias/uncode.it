@@ -168,6 +168,10 @@ export interface Client {
 
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
+/**
+ * Create a composable, resilient HTTP client with retry, circuit breaker,
+ * middleware, and authentication support.
+ */
 export function apiClient(
   baseUrl?: string,
   options: ApiClientOptions = {},

@@ -196,7 +196,8 @@ async function run() {
     }))
     a.on('plan', (data) => { planEvent = data })
     await a.run('my task')
-    return planEvent !== null && planEvent.task === 'my task' && planEvent.steps.length === 1
+    const pe = planEvent as { task: string; steps: PlanStep[] } | null
+    return pe !== null && pe.task === 'my task' && pe.steps.length === 1
   })
 
   // ---- Memory ----

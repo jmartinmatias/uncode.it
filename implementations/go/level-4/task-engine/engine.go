@@ -109,6 +109,7 @@ const (
 	taskFailed    TaskState = "failed"
 )
 
+// TaskEvent represents a lifecycle event emitted by the task engine.
 type TaskEvent string
 
 const (

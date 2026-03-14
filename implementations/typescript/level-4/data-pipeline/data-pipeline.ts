@@ -63,6 +63,7 @@ export interface PipelineStatus {
 }
 
 export interface DataPipelineEventMap {
+  [key: string]: unknown
   'record:processed': { record: unknown; stage: string }
   'record:failed': { record: unknown; stage: string; error: unknown }
   'stage:error': { stage: string; error: unknown; record: unknown }
@@ -83,6 +84,7 @@ export interface DataPipeline {
 
 // ---- Implementation ------------------------------------------------------
 
+/** Create an ETL data pipeline with extract-transform-load stages and error policies. */
 export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPipeline {
   const {
     sources,
@@ -119,7 +121,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
 
   // Build L3 pipeline for stage orchestration
   function buildRecordPipeline() {
-    let builder = createPipeline<unknown, unknown>()
+    let builder = createPipeline<unknown>()
     for (const stage of stages) {
       builder = builder.stage(
         stage.name,
@@ -346,7 +348,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     },
 
     on<E extends DataPipelineEvent>(event: E, fn: (data: DataPipelineEventMap[E]) => void): Unsubscribe {
-      return events.on(event, fn as (data: DataPipelineEventMap[typeof event]) => void)
+      return events.on(event as string & E, fn as (data: DataPipelineEventMap[typeof event]) => void)
     },
   }
 }

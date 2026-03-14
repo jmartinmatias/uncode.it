@@ -129,7 +129,7 @@ class PipelineBuilder<Input, Output> {
               const pipelineErr: PipelineError = {
                 stage: stage.name,
                 input: stageInput,
-                error: new Error((vResult.errors ?? ['Validation failed']).join(', ')),
+                error: new Error((vResult.getErrors().length > 0 ? vResult.getErrors() : ['Validation failed']).join(', ')),
               }
               emitter.emit('stage:error', pipelineErr)
               emitter.emit('pipeline:error', pipelineErr)
@@ -207,6 +207,7 @@ async function rollbackCompleted(
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+/** Create a new pipeline builder for multi-stage data processing with rollback. */
 export function pipeline<Input = unknown>(): PipelineBuilder<Input, Input> {
   return new PipelineBuilder<Input, Input>([])
 }

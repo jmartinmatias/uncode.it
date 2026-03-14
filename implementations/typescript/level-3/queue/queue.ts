@@ -63,6 +63,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** Create an async message queue with consumers, retry, and dead-letter support. */
 export function queue<T>(options: QueueOptions = {}): Queue<T> {
   const {
     maxSize,

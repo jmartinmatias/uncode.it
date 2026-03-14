@@ -66,6 +66,7 @@ export interface BugDetectorOptions {
 }
 
 export interface BugDetectorEventMap {
+  [key: string]: unknown
   probe: ProbeResult
   anomaly: { rule: string; reading: ProbeResult }
   alert: Alert
@@ -104,6 +105,7 @@ function targetIdentifier(target: ProcessTarget): string {
 
 // ---- Implementation ------------------------------------------------------
 
+/** Create a bug detector with probes, detection rules, health states, and alerts. */
 export function bugDetector(
   target: ProcessTarget,
   rules: DetectionRule[],
@@ -519,7 +521,7 @@ export function bugDetector(
     },
 
     on<E extends BugDetectorEvent>(event: E, fn: (payload: BugDetectorEventMap[E]) => void): Unsubscribe {
-      return emitterInst.on(event, fn as (data: BugDetectorEventMap[typeof event]) => void)
+      return emitterInst.on(event as string & E, fn as (data: BugDetectorEventMap[typeof event]) => void)
     },
   }
 }

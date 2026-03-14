@@ -173,6 +173,7 @@ function stableCacheKey(toolName: string, input: Record<string, unknown>): strin
   return `${toolName}|${parts.join('|')}`
 }
 
+/** Create an autonomous agent with planning, tool execution, memory, and safety guardrails. */
 export function agent(config: AgentConfig): Agent {
   const {
     name,

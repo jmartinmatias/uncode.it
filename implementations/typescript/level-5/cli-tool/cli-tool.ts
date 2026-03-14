@@ -242,6 +242,7 @@ function formatOutput(value: unknown, format: string): string {
 
 // ---- Factory ----
 
+/** Create a CLI application with commands, options, middleware, and output formatting. */
 export function cliTool(config: CLIConfig): CLI {
   // L4: Event bus for inter-command communication
   const bus = eventBus()

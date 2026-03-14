@@ -75,6 +75,7 @@ export interface StoreOptions {
   maxHistory?: number
 }
 
+/** Create an immutable state container with subscriptions, computed values, and undo/redo. */
 export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> {
   const { maxHistory } = options
 

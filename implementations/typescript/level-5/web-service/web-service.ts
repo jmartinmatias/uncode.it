@@ -91,6 +91,7 @@ export interface WebService {
 
 // ---- Factory ----
 
+/** Create a web service composing gateway, auth, pipeline, event bus, and task engine. */
 export function webService(config: WebServiceConfig): WebService {
   let state: 'stopped' | 'starting' | 'running' | 'stopping' = 'stopped'
   let startTime = 0

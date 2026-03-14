@@ -80,6 +80,7 @@ function resolveTransition<C extends Context>(
   return raw as { target: string; guard?: (ctx: C, payload: unknown) => boolean; action?: (ctx: C, payload: unknown) => void }
 }
 
+/** Create a finite state machine with guards, actions, and transition events. */
 export function stateMachine<C extends Context = Context>(
   config: MachineConfig<C>,
 ): Machine<C> {
