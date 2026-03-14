@@ -1,0 +1,221 @@
+"""Tests for api-gateway — Level 4"""
+
+import asyncio
+import importlib.util
+import os
+import sys
+import time
+
+import pytest
+
+# ─── Load module via importlib ────────────────────────────────────────────────
+
+_here = os.path.dirname(os.path.abspath(__file__))
+
+def _load_module(name, path):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_mod = _load_module('test_l4_api_gateway', os.path.join(_here, '__init__.py'))
+api_gateway = _mod.api_gateway
+Gateway = _mod.Gateway
+GatewayConfig = _mod.GatewayConfig
+Request = _mod.Request
+Response = _mod.Response
+
+
+# ─── Tests ────────────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_gateway_lifecycle():
+    """Gateway can start and stop."""
+    gw = api_gateway()
+    async with gw:
+        status = gw.status()
+        assert status['state'] == 'running'
+        assert status['requests'] == 0
+    assert gw.status()['state'] == 'stopped'
+
+
+@pytest.mark.asyncio
+async def test_route_and_handle():
+    """Routes match and handlers return responses."""
+    gw = api_gateway()
+    gw.route('GET', '/users', lambda req, params: {'users': []})
+
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/users'))
+        assert resp.status == 200
+        assert resp.body == {'users': []}
+
+
+@pytest.mark.asyncio
+async def test_route_with_params():
+    """Path parameters are extracted and passed to handler."""
+    gw = api_gateway()
+    gw.route('GET', '/users/:id', lambda req, params: {'id': params['id']})
+
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/users/42'))
+        assert resp.status == 200
+        assert resp.body == {'id': '42'}
+
+
+@pytest.mark.asyncio
+async def test_404_no_route():
+    """Returns 404 when no route matches."""
+    gw = api_gateway()
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/nonexistent'))
+        assert resp.status == 404
+
+
+@pytest.mark.asyncio
+async def test_health_endpoint():
+    """Built-in /health endpoint returns status."""
+    gw = api_gateway()
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/health'))
+        assert resp.status == 200
+        assert 'state' in resp.body
+        assert resp.body['state'] == 'running'
+
+
+@pytest.mark.asyncio
+async def test_rate_limiting():
+    """Returns 429 when rate limit is exceeded."""
+    config = GatewayConfig(rate_limit_max=3, rate_limit_window_ms=60000)
+    gw = api_gateway(config)
+    gw.route('GET', '/test', lambda req, params: 'ok')
+
+    async with gw:
+        for _ in range(3):
+            resp = await gw.handle(Request(method='GET', path='/test', headers={'x-client-id': 'c1'}))
+            assert resp.status == 200
+
+        resp = await gw.handle(Request(method='GET', path='/test', headers={'x-client-id': 'c1'}))
+        assert resp.status == 429
+
+
+@pytest.mark.asyncio
+async def test_response_caching():
+    """GET responses are cached."""
+    call_count = 0
+
+    def handler(req, params):
+        nonlocal call_count
+        call_count += 1
+        return {'count': call_count}
+
+    gw = api_gateway()
+    gw.route('GET', '/cached', handler)
+
+    async with gw:
+        r1 = await gw.handle(Request(method='GET', path='/cached'))
+        assert r1.status == 200
+        assert r1.headers.get('X-Cache') == 'MISS'
+
+        r2 = await gw.handle(Request(method='GET', path='/cached'))
+        assert r2.status == 200
+        assert r2.headers.get('X-Cache') == 'HIT'
+        # Handler should only be called once
+        assert call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_middleware_chain():
+    """Middleware functions are called in order."""
+    call_order = []
+
+    async def mw1(input_val, next_fn):
+        call_order.append('mw1:before')
+        result = await next_fn(input_val)
+        call_order.append('mw1:after')
+        return result
+
+    async def mw2(input_val, next_fn):
+        call_order.append('mw2:before')
+        result = await next_fn(input_val)
+        call_order.append('mw2:after')
+        return result
+
+    gw = api_gateway()
+    gw.use(mw1)
+    gw.use(mw2)
+    gw.route('GET', '/mw-test', lambda req, params: 'ok')
+
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/mw-test'))
+        assert resp.status == 200
+        assert call_order == ['mw1:before', 'mw2:before', 'mw2:after', 'mw1:after']
+
+
+@pytest.mark.asyncio
+async def test_cors_preflight():
+    """OPTIONS request returns CORS headers."""
+    config = GatewayConfig(cors_origins=['https://example.com'])
+    gw = api_gateway(config)
+
+    async with gw:
+        resp = await gw.handle(Request(method='OPTIONS', path='/any'))
+        assert resp.status == 204
+        assert 'Access-Control-Allow-Origin' in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_error_handling():
+    """Handler exceptions return 500."""
+    def bad_handler(req, params):
+        raise ValueError('oops')
+
+    gw = api_gateway()
+    gw.route('GET', '/fail', bad_handler)
+
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/fail'))
+        assert resp.status == 500
+        assert gw.status()['errors'] >= 1
+
+
+@pytest.mark.asyncio
+async def test_event_emission():
+    """Gateway emits request/response events."""
+    events = []
+    gw = api_gateway()
+    gw.route('GET', '/events', lambda req, params: 'ok')
+    gw.on('request', lambda e: events.append('request'))
+    gw.on('response', lambda e: events.append('response'))
+
+    async with gw:
+        await gw.handle(Request(method='GET', path='/events'))
+
+    assert 'request' in events
+    assert 'response' in events
+
+
+@pytest.mark.asyncio
+async def test_response_time_header():
+    """Responses include X-Response-Time header."""
+    gw = api_gateway()
+    gw.route('GET', '/timed', lambda req, params: 'ok')
+
+    async with gw:
+        resp = await gw.handle(Request(method='GET', path='/timed'))
+        assert 'X-Response-Time' in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_request_counting():
+    """Gateway tracks request count."""
+    gw = api_gateway()
+    gw.route('GET', '/count', lambda req, params: 'ok')
+
+    async with gw:
+        for _ in range(5):
+            await gw.handle(Request(method='GET', path='/count'))
+        assert gw.status()['requests'] == 5

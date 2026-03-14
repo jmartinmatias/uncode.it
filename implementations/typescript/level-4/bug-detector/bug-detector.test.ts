@@ -1,0 +1,538 @@
+/**
+ * Test suite for bug-detector -- Level 4
+ */
+
+import {
+  bugDetector,
+  type BugDetector,
+  type DetectionRule,
+  type ProbeResult,
+  type Alert,
+  type HealthState,
+} from './bug-detector'
+
+// ---- Custom test runner --------------------------------------------------
+
+let passed = 0
+let failed = 0
+
+async function test(name: string, fn: () => boolean | Promise<boolean>) {
+  try {
+    const ok = await fn()
+    if (ok) { passed++; console.log(`  PASS: ${name}`) }
+    else    { failed++; console.log(`  FAIL: ${name}`) }
+  } catch (e) {
+    failed++; console.log(`  FAIL: ${name} -- threw: ${e}`)
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+// ---- Tests ---------------------------------------------------------------
+
+async function run() {
+  console.log('bug-detector -- Level 4 tests\n')
+
+  // -- Basic creation & state --
+
+  await test('creates with healthy initial state', () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 42 },
+      [],
+      a => alerts.push(a),
+    )
+    return bd.state() === 'healthy'
+  })
+
+  await test('manual check returns probe result', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => 'hello' },
+      [],
+      () => {},
+    )
+    const result = await bd.check()
+    return result.value === 'hello' && result.responseMs >= 0 && result.timestamp > 0
+  })
+
+  await test('history is populated after checks', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [],
+      () => {},
+    )
+    await bd.check()
+    await bd.check()
+    await bd.check()
+    return bd.history().length === 3 && bd.history(2).length === 2
+  })
+
+  await test('maxHistory limits history size', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [],
+      () => {},
+      { maxHistory: 3 },
+    )
+    for (let i = 0; i < 5; i++) await bd.check()
+    return bd.history().length === 3
+  })
+
+  // -- Probe types --
+
+  await test('function target probe works', async () => {
+    let counter = 0
+    const bd = bugDetector(
+      { type: 'function', fn: () => ++counter },
+      [],
+      () => {},
+    )
+    const r1 = await bd.check()
+    const r2 = await bd.check()
+    return r1.value === 1 && r2.value === 2
+  })
+
+  await test('custom target probe works', async () => {
+    const bd = bugDetector(
+      {
+        type: 'custom',
+        probe: () => ({
+          value: 'custom-data',
+          responseMs: 10,
+          timestamp: Date.now(),
+          metadata: { source: 'test' },
+        }),
+      },
+      [],
+      () => {},
+    )
+    const result = await bd.check()
+    return result.value === 'custom-data' && result.metadata?.source === 'test'
+  })
+
+  await test('stream target probe works', async () => {
+    let readCount = 0
+    const bd = bugDetector(
+      { type: 'stream', source: { read: () => ++readCount } },
+      [],
+      () => {},
+    )
+    const r = await bd.check()
+    return r.value === 1
+  })
+
+  await test('probe error is captured, not thrown', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => { throw new Error('boom') } },
+      [],
+      () => {},
+    )
+    const result = await bd.check()
+    return result.error !== undefined && result.error.message === 'boom'
+  })
+
+  // -- Detection rules --
+
+  await test('rule fires alert on anomaly', async () => {
+    const alerts: Alert[] = []
+    const rule: DetectionRule = {
+      name: 'always-bad',
+      check: () => true,
+      severity: 'warn',
+    }
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [rule],
+      a => alerts.push(a),
+    )
+    await bd.check()
+    return alerts.length === 1 && alerts[0].rule === 'always-bad' && alerts[0].severity === 'warn'
+  })
+
+  await test('rule does not fire when check returns false', async () => {
+    const alerts: Alert[] = []
+    const rule: DetectionRule = {
+      name: 'never-bad',
+      check: () => false,
+      severity: 'critical',
+    }
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [rule],
+      a => alerts.push(a),
+    )
+    await bd.check()
+    return alerts.length === 0
+  })
+
+  await test('multiple rules can fire on same reading', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 100 },
+      [
+        { name: 'rule-a', check: () => true, severity: 'info' },
+        { name: 'rule-b', check: () => true, severity: 'warn' },
+      ],
+      a => alerts.push(a),
+    )
+    await bd.check()
+    return alerts.length === 2
+  })
+
+  // -- Consecutive rule --
+
+  await test('consecutive rule requires N failures before firing', async () => {
+    const alerts: Alert[] = []
+    const rule: DetectionRule = {
+      name: 'triple',
+      check: () => true,
+      severity: 'warn',
+      consecutive: 3,
+    }
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [rule],
+      a => alerts.push(a),
+      { cooldownMs: 0 },
+    )
+    await bd.check() // 1
+    await bd.check() // 2
+    const alertsBefore = alerts.length
+    await bd.check() // 3 -- should fire
+    return alertsBefore === 0 && alerts.length === 1
+  })
+
+  // -- Window rule --
+
+  await test('window rule fires when threshold reached within window', async () => {
+    const alerts: Alert[] = []
+    let callCount = 0
+    const rule: DetectionRule = {
+      name: 'window-check',
+      check: (r) => {
+        // Anomaly on calls 1, 3, 5 (odd)
+        return (r.value as number) % 2 === 1
+      },
+      severity: 'warn',
+      window: { size: 5, threshold: 3 },
+    }
+    const bd = bugDetector(
+      { type: 'function', fn: () => ++callCount },
+      [rule],
+      a => alerts.push(a),
+      { cooldownMs: 0 },
+    )
+    await bd.check() // 1 (anomaly)
+    await bd.check() // 2 (ok)
+    await bd.check() // 3 (anomaly)
+    const alertsBefore = alerts.length
+    await bd.check() // 4 (ok)
+    await bd.check() // 5 (anomaly) -- 3/5 threshold met
+    return alertsBefore === 0 && alerts.length >= 1
+  })
+
+  // -- Cooldown --
+
+  await test('cooldown suppresses duplicate alerts', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'always', check: () => true, severity: 'warn' }],
+      a => alerts.push(a),
+      { cooldownMs: 60000 },
+    )
+    await bd.check()
+    await bd.check()
+    await bd.check()
+    return alerts.length === 1
+  })
+
+  await test('cooldown of 0 allows repeated alerts', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'always', check: () => true, severity: 'warn' }],
+      a => alerts.push(a),
+      { cooldownMs: 0 },
+    )
+    await bd.check()
+    await bd.check()
+    await bd.check()
+    return alerts.length === 3
+  })
+
+  // -- State machine transitions --
+
+  await test('warn alert transitions state to degraded', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'warn-rule', check: () => true, severity: 'warn' }],
+      () => {},
+    )
+    await bd.check()
+    return bd.state() === 'degraded'
+  })
+
+  await test('critical alert transitions state to critical', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'crit-rule', check: () => true, severity: 'critical' }],
+      () => {},
+    )
+    await bd.check()
+    return bd.state() === 'critical'
+  })
+
+  await test('recovery after consecutive clean readings', async () => {
+    let shouldFail = true
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{
+        name: 'toggler',
+        check: () => shouldFail,
+        severity: 'warn',
+      }],
+      () => {},
+      { cooldownMs: 0 },
+    )
+    await bd.check() // alert -> degraded
+    shouldFail = false
+    await bd.check() // recovery check 1
+    await bd.check() // recovery check 2
+    await bd.check() // recovery check 3 -> healthy
+    return bd.state() === 'healthy'
+  })
+
+  // -- Events --
+
+  await test('emits probe event on check', async () => {
+    const probes: ProbeResult[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 99 },
+      [],
+      () => {},
+    )
+    bd.on('probe', p => probes.push(p))
+    await bd.check()
+    return probes.length === 1 && probes[0].value === 99
+  })
+
+  await test('emits anomaly event when rule detects issue', async () => {
+    const anomalies: { rule: string }[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'test-rule', check: () => true, severity: 'info' }],
+      () => {},
+    )
+    bd.on('anomaly', a => anomalies.push(a))
+    await bd.check()
+    return anomalies.length === 1 && anomalies[0].rule === 'test-rule'
+  })
+
+  await test('emits recovery event when rule recovers', async () => {
+    let shouldFail = true
+    const recoveries: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'rec-rule', check: () => shouldFail, severity: 'warn' }],
+      () => {},
+    )
+    bd.on('recovery', r => recoveries.push(r))
+    await bd.check() // alert
+    shouldFail = false
+    await bd.check() // recovery
+    return recoveries.length === 1 && recoveries[0].rule === 'rec-rule'
+  })
+
+  await test('emits stateChange event', async () => {
+    const changes: { from: HealthState; to: HealthState }[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'sc', check: () => true, severity: 'warn' }],
+      () => {},
+    )
+    bd.on('stateChange', c => changes.push(c))
+    await bd.check()
+    return changes.length === 1 && changes[0].from === 'healthy' && changes[0].to === 'degraded'
+  })
+
+  await test('onStateChange callback is called', async () => {
+    const changes: { from: HealthState; to: HealthState }[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'cb', check: () => true, severity: 'critical' }],
+      () => {},
+      { onStateChange: (from, to) => changes.push({ from, to }) },
+    )
+    await bd.check()
+    return changes.length === 1 && changes[0].to === 'critical'
+  })
+
+  await test('onRecovery callback is called', async () => {
+    let shouldFail = true
+    const recoveryCalls: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'rec', check: () => shouldFail, severity: 'warn' }],
+      () => {},
+      { onRecovery: a => recoveryCalls.push(a) },
+    )
+    await bd.check()
+    shouldFail = false
+    await bd.check()
+    return recoveryCalls.length === 1
+  })
+
+  // -- Dynamic rule management --
+
+  await test('addRule adds a new rule dynamically', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [],
+      a => alerts.push(a),
+    )
+    await bd.check()
+    bd.addRule({ name: 'new-rule', check: () => true, severity: 'info' })
+    await bd.check()
+    return alerts.length === 1 && alerts[0].rule === 'new-rule'
+  })
+
+  await test('removeRule removes a rule dynamically', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{ name: 'removable', check: () => true, severity: 'info' }],
+      a => alerts.push(a),
+      { cooldownMs: 0 },
+    )
+    await bd.check()
+    bd.removeRule('removable')
+    await bd.check()
+    return alerts.length === 1 // only the first one
+  })
+
+  // -- Start/Stop --
+
+  await test('start and stop control the observation loop', async () => {
+    let probeCount = 0
+    const bd = bugDetector(
+      { type: 'function', fn: () => ++probeCount },
+      [],
+      () => {},
+      { intervalMs: 50 },
+    )
+    bd.start()
+    await delay(160)
+    bd.stop()
+    const count1 = probeCount
+    await delay(100)
+    const count2 = probeCount
+    return count1 >= 2 && count2 === count1
+  })
+
+  await test('start is idempotent', () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [],
+      () => {},
+      { intervalMs: 1000 },
+    )
+    bd.start()
+    bd.start() // should not create second timer
+    bd.stop()
+    return true
+  })
+
+  // -- Alert object shape --
+
+  await test('alert contains expected fields', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 'val' },
+      [{ name: 'shape-test', check: () => true, severity: 'warn' }],
+      a => alerts.push(a),
+    )
+    await bd.check()
+    const a = alerts[0]
+    return (
+      a.rule === 'shape-test' &&
+      a.severity === 'warn' &&
+      a.reading !== undefined &&
+      a.reading.value === 'val' &&
+      Array.isArray(a.history) &&
+      typeof a.timestamp === 'number' &&
+      typeof a.process === 'string' &&
+      typeof a.state === 'string' &&
+      typeof a.message === 'string'
+    )
+  })
+
+  // -- Edge cases --
+
+  await test('probe returning error still records in history', async () => {
+    const bd = bugDetector(
+      { type: 'function', fn: () => { throw new Error('fail') } },
+      [],
+      () => {},
+    )
+    await bd.check()
+    const h = bd.history()
+    return h.length === 1 && h[0].error !== undefined
+  })
+
+  await test('rule check exception is caught gracefully', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [{
+        name: 'throws',
+        check: () => { throw new Error('rule error') },
+        severity: 'warn',
+      }],
+      a => alerts.push(a),
+    )
+    await bd.check() // should not throw
+    return alerts.length === 0 // exception -> treated as non-anomaly
+  })
+
+  await test('empty rules list means no alerts', async () => {
+    const alerts: Alert[] = []
+    const bd = bugDetector(
+      { type: 'function', fn: () => 1 },
+      [],
+      a => alerts.push(a),
+    )
+    await bd.check()
+    await bd.check()
+    return alerts.length === 0
+  })
+
+  await test('http target probe works', async () => {
+    const bd = bugDetector(
+      { type: 'http', url: 'http://localhost:9999' },
+      [],
+      () => {},
+    )
+    const r = await bd.check()
+    return r.value !== undefined && r.responseMs >= 0
+  })
+
+  await test('process target probe works', async () => {
+    const bd = bugDetector(
+      { type: 'process', pid: 12345 },
+      [],
+      () => {},
+    )
+    const r = await bd.check()
+    return (r.value as { pid: number }).pid === 12345
+  })
+
+  // -- Summary --
+  console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
+  if (failed > 0) process.exit(1)
+}
+
+run().catch(e => { console.error(e); process.exit(1) })

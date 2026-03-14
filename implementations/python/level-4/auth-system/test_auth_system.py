@@ -1,0 +1,263 @@
+"""Tests for auth-system — Level 4"""
+
+import asyncio
+import importlib.util
+import os
+import sys
+import time
+
+import pytest
+
+# ─── Load module ──────────────────────────────────────────────────────────────
+
+_here = os.path.dirname(os.path.abspath(__file__))
+
+def _load_module(name, path):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_mod = _load_module('test_l4_auth_system', os.path.join(_here, '__init__.py'))
+auth_system = _mod.auth_system
+AuthSystem = _mod.AuthSystem
+AuthConfig = _mod.AuthConfig
+Session = _mod.Session
+AuthError = _mod.AuthError
+ForbiddenError = _mod.ForbiddenError
+
+
+def is_ok(x):
+    return type(x).__name__ == 'Ok'
+
+def is_err(x):
+    return type(x).__name__ == 'Err'
+
+
+# ─── Tests ────────────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_jwt_authenticate_success():
+    """Valid credentials return Ok(Session)."""
+    auth = auth_system(AuthConfig(
+        permissions={'user': ['read']},
+    ))
+    auth.register_user('alice', 'password123', roles=['user'])
+
+    result = await auth.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'password123'})
+    assert is_ok(result)
+    session = result.value
+    assert isinstance(session, Session)
+    assert session.user_id == 'alice'
+    assert 'user' in session.roles
+    assert session.token
+
+
+@pytest.mark.asyncio
+async def test_jwt_authenticate_wrong_password():
+    """Wrong password returns Err."""
+    auth = auth_system()
+    auth.register_user('bob', 'secret')
+
+    result = await auth.authenticate({'type': 'jwt', 'username': 'bob', 'password': 'wrong'})
+    assert is_err(result)
+
+
+@pytest.mark.asyncio
+async def test_jwt_authenticate_unknown_user():
+    """Unknown user returns Err."""
+    auth = auth_system()
+    result = await auth.authenticate({'type': 'jwt', 'username': 'nobody', 'password': 'x'})
+    assert is_err(result)
+
+
+@pytest.mark.asyncio
+async def test_api_key_auth():
+    """API key authentication works."""
+    auth = auth_system(AuthConfig(
+        api_keys={'key-abc': {'user_id': 'bot', 'roles': ['user']}},
+    ))
+
+    result = await auth.authenticate({'type': 'api-key', 'key': 'key-abc'})
+    assert is_ok(result)
+    assert result.value.user_id == 'bot'
+
+
+@pytest.mark.asyncio
+async def test_api_key_invalid():
+    """Invalid API key returns Err."""
+    auth = auth_system()
+    result = await auth.authenticate({'type': 'api-key', 'key': 'invalid'})
+    assert is_err(result)
+
+
+@pytest.mark.asyncio
+async def test_authorize_permitted():
+    """Authorization passes for permitted actions."""
+    auth = auth_system(AuthConfig(
+        permissions={'admin': ['read', 'write', 'delete'], 'user': ['read']},
+    ))
+    auth.register_user('alice', 'pass', roles=['admin'])
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pass'})
+    session = login.value
+
+    result = auth.authorize(session, 'write')
+    assert is_ok(result)
+
+
+@pytest.mark.asyncio
+async def test_authorize_forbidden():
+    """Authorization fails for unpermitted actions."""
+    auth = auth_system(AuthConfig(
+        permissions={'user': ['read']},
+    ))
+    auth.register_user('bob', 'pass', roles=['user'])
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'bob', 'password': 'pass'})
+    session = login.value
+
+    result = auth.authorize(session, 'delete')
+    assert is_err(result)
+
+
+@pytest.mark.asyncio
+async def test_session_lookup_by_token():
+    """Can look up a session by its token."""
+    auth = auth_system()
+    auth.register_user('charlie', 'pass')
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'charlie', 'password': 'pass'})
+    session = login.value
+
+    found = auth.session(session.token)
+    assert found is not None
+    assert found.session_id == session.session_id
+
+
+@pytest.mark.asyncio
+async def test_session_revoke():
+    """Revoked sessions are no longer valid."""
+    auth = auth_system()
+    auth.register_user('dave', 'pass')
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'dave', 'password': 'pass'})
+    session = login.value
+
+    auth.revoke(session.session_id)
+    found = auth.session(session.token)
+    assert found is None
+
+
+@pytest.mark.asyncio
+async def test_session_refresh():
+    """Refreshing a session returns a new session."""
+    auth = auth_system()
+    auth.register_user('eve', 'pass')
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'eve', 'password': 'pass'})
+    old_session = login.value
+
+    result = await auth.refresh(old_session)
+    assert is_ok(result)
+    new_session = result.value
+    assert new_session.session_id != old_session.session_id
+    assert new_session.user_id == old_session.user_id
+
+
+@pytest.mark.asyncio
+async def test_expired_session():
+    """Expired sessions are rejected."""
+    auth = auth_system(AuthConfig(session_ttl_s=0.01))
+    auth.register_user('frank', 'pass')
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'frank', 'password': 'pass'})
+    session = login.value
+
+    # Wait for expiry
+    await asyncio.sleep(0.02)
+
+    assert session.is_expired
+    result = auth.authorize(session, 'read')
+    assert is_err(result)
+
+
+@pytest.mark.asyncio
+async def test_lockout_after_failed_attempts():
+    """Account is locked after too many failed attempts."""
+    auth = auth_system(AuthConfig(max_failed_attempts=3, lockout_duration_s=1.0))
+    auth.register_user('gina', 'pass')
+
+    for _ in range(3):
+        await auth.authenticate({'type': 'jwt', 'username': 'gina', 'password': 'wrong'})
+
+    # Should be locked
+    result = await auth.authenticate({'type': 'jwt', 'username': 'gina', 'password': 'pass'})
+    assert is_err(result)
+    assert 'locked' in str(result.error).lower() or 'LOCKED' in str(result.error)
+
+
+@pytest.mark.asyncio
+async def test_middleware():
+    """Auth middleware extracts and validates tokens."""
+    auth = auth_system()
+    auth.register_user('handler', 'pass')
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'handler', 'password': 'pass'})
+    session = login.value
+
+    mw_fn = auth.get_middleware()
+
+    async def next_fn(input_val):
+        return input_val
+
+    result = await mw_fn(
+        {'headers': {'Authorization': f'Bearer {session.token}'}},
+        next_fn,
+    )
+    assert 'session' in result
+    assert result['session'].user_id == 'handler'
+
+
+@pytest.mark.asyncio
+async def test_middleware_no_token():
+    """Middleware passes through when no auth header."""
+    auth = auth_system()
+    mw_fn = auth.get_middleware()
+
+    async def next_fn(input_val):
+        return input_val
+
+    result = await mw_fn({'headers': {}}, next_fn)
+    assert 'session' not in result
+
+
+@pytest.mark.asyncio
+async def test_event_emission():
+    """Auth system emits events."""
+    events = []
+    auth = auth_system()
+    auth.register_user('eve', 'pass')
+    auth.on('authenticate', lambda e: events.append('auth'))
+
+    await auth.authenticate({'type': 'jwt', 'username': 'eve', 'password': 'pass'})
+    assert 'auth' in events
+
+
+@pytest.mark.asyncio
+async def test_multiple_roles():
+    """Users can have multiple roles."""
+    auth = auth_system(AuthConfig(
+        permissions={'admin': ['manage'], 'user': ['read']},
+    ))
+    auth.register_user('multi', 'pass', roles=['admin', 'user'])
+
+    login = await auth.authenticate({'type': 'jwt', 'username': 'multi', 'password': 'pass'})
+    session = login.value
+
+    assert is_ok(auth.authorize(session, 'manage'))
+    assert is_ok(auth.authorize(session, 'read'))
+    assert is_err(auth.authorize(session, 'delete'))

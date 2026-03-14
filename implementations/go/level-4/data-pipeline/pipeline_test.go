@@ -1,0 +1,353 @@
+package datapipeline
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestDataPipelineBasic(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 0; i < 5; i++ {
+			select {
+			case out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name: "double",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				r.Data = r.Data.(int) * 2
+				return r, nil
+			},
+		},
+	}
+
+	var mu sync.Mutex
+	var results []Record
+	dest := func(ctx context.Context, r Record) error {
+		mu.Lock()
+		results = append(results, r)
+		mu.Unlock()
+		return nil
+	}
+
+	dp := New(source, stages, dest)
+	ctx := context.Background()
+	if err := dp.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := dp.Stop(stopCtx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(results) != 5 {
+		t.Fatalf("expected 5 results, got %d", len(results))
+	}
+
+	for _, r := range results {
+		v := r.Data.(int)
+		if v%2 != 0 {
+			t.Errorf("expected even value, got %d", v)
+		}
+	}
+}
+
+func TestDataPipelineMultiStage(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 1; i <= 3; i++ {
+			out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name: "add-10",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				r.Data = r.Data.(int) + 10
+				return r, nil
+			},
+		},
+		{
+			Name: "multiply-3",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				r.Data = r.Data.(int) * 3
+				return r, nil
+			},
+		},
+	}
+
+	var mu sync.Mutex
+	var results []int
+	dest := func(ctx context.Context, r Record) error {
+		mu.Lock()
+		results = append(results, r.Data.(int))
+		mu.Unlock()
+		return nil
+	}
+
+	dp := New(source, stages, dest)
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(results) != 3 {
+		t.Fatalf("expected 3 results, got %d", len(results))
+	}
+
+	// Values should be (1+10)*3=33, (2+10)*3=36, (3+10)*3=39
+	expected := map[int]bool{33: true, 36: true, 39: true}
+	for _, v := range results {
+		if !expected[v] {
+			t.Errorf("unexpected value %d", v)
+		}
+	}
+}
+
+func TestDataPipelineParallelWorkers(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 0; i < 10; i++ {
+			out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name:    "process",
+			Workers: 3,
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				return r, nil
+			},
+		},
+	}
+
+	var count int64
+	dest := func(ctx context.Context, r Record) error {
+		atomic.AddInt64(&count, 1)
+		return nil
+	}
+
+	dp := New(source, stages, dest)
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	if atomic.LoadInt64(&count) != 10 {
+		t.Errorf("expected 10 processed, got %d", count)
+	}
+}
+
+func TestDataPipelineErrorPolicySkip(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 0; i < 5; i++ {
+			out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name: "fail-even",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				if r.Data.(int)%2 == 0 {
+					return r, fmt.Errorf("even number")
+				}
+				return r, nil
+			},
+		},
+	}
+
+	var count int64
+	dest := func(ctx context.Context, r Record) error {
+		atomic.AddInt64(&count, 1)
+		return nil
+	}
+
+	dp := New(source, stages, dest, WithErrorPolicy(PolicySkip))
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	// Only odd numbers should pass: 1, 3 = 2
+	if atomic.LoadInt64(&count) != 2 {
+		t.Errorf("expected 2 processed, got %d", count)
+	}
+
+	status := dp.Status()
+	if status.Failed != 3 {
+		t.Errorf("expected 3 failed, got %d", status.Failed)
+	}
+}
+
+func TestDataPipelineErrorPolicyDeadLetter(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 0; i < 5; i++ {
+			out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name: "fail-zero",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				if r.Data.(int) == 0 {
+					return r, fmt.Errorf("zero not allowed")
+				}
+				return r, nil
+			},
+		},
+	}
+
+	dest := func(ctx context.Context, r Record) error { return nil }
+
+	dp := New(source, stages, dest, WithErrorPolicy(PolicyDeadLetter))
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	dl := dp.DeadLetters()
+	if len(dl) != 1 {
+		t.Errorf("expected 1 dead letter, got %d", len(dl))
+	}
+}
+
+func TestDataPipelineDeduplication(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		// Send duplicate records.
+		out <- Record{ID: "dup1", Data: 1}
+		out <- Record{ID: "dup1", Data: 1} // duplicate
+		out <- Record{ID: "dup2", Data: 2}
+		out <- Record{ID: "dup2", Data: 2} // duplicate
+		out <- Record{ID: "dup3", Data: 3}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name: "passthrough",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				return r, nil
+			},
+		},
+	}
+
+	var count int64
+	dest := func(ctx context.Context, r Record) error {
+		atomic.AddInt64(&count, 1)
+		return nil
+	}
+
+	dp := New(source, stages, dest, WithDeduplication(true))
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	if atomic.LoadInt64(&count) != 3 {
+		t.Errorf("expected 3 unique records, got %d", count)
+	}
+}
+
+func TestDataPipelineStatus(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 0; i < 3; i++ {
+			out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{Name: "pass", Fn: func(ctx context.Context, r Record) (Record, error) { return r, nil }},
+	}
+
+	dest := func(ctx context.Context, r Record) error { return nil }
+
+	dp := New(source, stages, dest)
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	status := dp.Status()
+	if status.Processed != 3 {
+		t.Errorf("expected 3 processed, got %d", status.Processed)
+	}
+}
+
+func TestDataPipelineEvents(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		out <- Record{ID: "r1", Data: 1}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{Name: "pass", Fn: func(ctx context.Context, r Record) (Record, error) { return r, nil }},
+	}
+
+	dest := func(ctx context.Context, r Record) error { return nil }
+
+	dp := New(source, stages, dest)
+
+	var processed int64
+	dp.On("record:processed", func(_ any) { atomic.AddInt64(&processed, 1) })
+
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+
+	if atomic.LoadInt64(&processed) != 1 {
+		t.Errorf("expected 1 processed event, got %d", processed)
+	}
+}
+
+func TestDataPipelineErrorPolicyStop(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i := 0; i < 10; i++ {
+			select {
+			case out <- Record{ID: fmt.Sprintf("r%d", i), Data: i}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+
+	stages := []StageConfig{
+		{
+			Name: "fail-on-5",
+			Fn: func(ctx context.Context, r Record) (Record, error) {
+				if r.Data.(int) == 5 {
+					return r, fmt.Errorf("stop here")
+				}
+				return r, nil
+			},
+		},
+	}
+
+	var count int64
+	dest := func(ctx context.Context, r Record) error {
+		atomic.AddInt64(&count, 1)
+		return nil
+	}
+
+	dp := New(source, stages, dest, WithErrorPolicy(PolicyStop))
+	dp.Start(context.Background())
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dp.Stop(stopCtx)
+
+	// Should have processed fewer than 10 due to stop on error.
+	if atomic.LoadInt64(&count) >= 10 {
+		t.Error("expected pipeline to stop before processing all records")
+	}
+}

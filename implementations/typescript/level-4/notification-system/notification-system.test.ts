@@ -1,0 +1,606 @@
+/**
+ * Test suite for notification-system -- Level 4
+ */
+
+import {
+  notificationSystem,
+  type NotificationSystem,
+  type NotificationSystemConfig,
+  type DeliveryReport,
+  type DeliveryResult,
+  type Notification,
+  type UserPreferences,
+} from './notification-system'
+import { type Result, isOk } from '../../level-2/result/index'
+
+// ---- Custom test runner --------------------------------------------------
+
+let passed = 0
+let failed = 0
+
+async function test(name: string, fn: () => boolean | Promise<boolean>) {
+  try {
+    const ok = await fn()
+    if (ok) { passed++; console.log(`  PASS: ${name}`) }
+    else    { failed++; console.log(`  FAIL: ${name}`) }
+  } catch (e) {
+    failed++; console.log(`  FAIL: ${name} -- threw: ${e}`)
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+// ---- Test helpers --------------------------------------------------------
+
+function createTestConfig(overrides: Partial<NotificationSystemConfig> = {}): NotificationSystemConfig {
+  const sent: { to: string; subject: string; body: string }[] = []
+
+  return {
+    channels: {
+      email: {
+        send: async (to, subject, body) => {
+          sent.push({ to, subject, body })
+          return { status: 'sent' as const, messageId: `msg_${Date.now()}` }
+        },
+      },
+      sms: {
+        send: async (to, subject, body) => {
+          sent.push({ to, subject, body })
+          return { status: 'sent' as const, messageId: `sms_${Date.now()}` }
+        },
+      },
+      push: {
+        send: async (to, subject, body) => {
+          sent.push({ to, subject, body })
+          return { status: 'sent' as const, messageId: `push_${Date.now()}` }
+        },
+      },
+      webhook: {
+        send: async (to, subject, body) => {
+          sent.push({ to, subject, body })
+          return { status: 'sent' as const, messageId: `wh_${Date.now()}` }
+        },
+      },
+    },
+    templates: {
+      welcome: {
+        subject: 'Welcome, {{name}}!',
+        body: 'Hello {{name}}, welcome to {{app}}.',
+      },
+      alert: {
+        subject: 'Alert: {{title}}',
+        body: '{{message}}',
+        channel: 'sms',
+      },
+      order: {
+        subject: 'Order #{{orderId}} confirmed',
+        body: 'Your order #{{orderId}} for {{item}} has been confirmed.',
+      },
+    },
+    defaults: { channel: 'email', priority: 'normal' },
+    ...overrides,
+  }
+}
+
+// ---- Tests ---------------------------------------------------------------
+
+async function run() {
+  console.log('notification-system -- Level 4 tests\n')
+
+  // -- Basic send --
+
+  await test('sends a notification via default channel', async () => {
+    const sentMessages: { to: string; subject: string; body: string }[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async (to, subject, body) => {
+            sentMessages.push({ to, subject, body })
+            return { status: 'sent', messageId: 'msg1' }
+          },
+        },
+      },
+    })
+
+    const result = await ns.send({
+      to: 'user@test.com',
+      template: 'welcome',
+      data: { name: 'Alice', app: 'TestApp' },
+    })
+
+    return (
+      isOk(result) &&
+      result.value.status === 'sent' &&
+      sentMessages.length === 1 &&
+      sentMessages[0].subject === 'Welcome, Alice!' &&
+      sentMessages[0].body === 'Hello Alice, welcome to TestApp.'
+    )
+  })
+
+  await test('sends to specific channel override', async () => {
+    const smsMessages: string[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => ({ status: 'sent', messageId: 'e1' }),
+        },
+        sms: {
+          send: async (to) => {
+            smsMessages.push(to)
+            return { status: 'sent', messageId: 's1' }
+          },
+        },
+      },
+    })
+
+    const result = await ns.send({
+      to: 'user1',
+      template: 'welcome',
+      data: { name: 'Bob', app: 'App' },
+      channel: 'sms',
+    })
+
+    return isOk(result) && smsMessages.length === 1 && smsMessages[0] === 'user1'
+  })
+
+  // -- Template interpolation --
+
+  await test('template variables are interpolated', async () => {
+    const captured: { subject: string; body: string }[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async (_, subject, body) => {
+            captured.push({ subject, body })
+            return { status: 'sent', messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    await ns.send({
+      to: 'user@test.com',
+      template: 'order',
+      data: { orderId: '12345', item: 'Widget' },
+    })
+
+    return (
+      captured.length === 1 &&
+      captured[0].subject === 'Order #12345 confirmed' &&
+      captured[0].body === 'Your order #12345 for Widget has been confirmed.'
+    )
+  })
+
+  await test('missing template variables are left as-is', async () => {
+    const captured: { body: string }[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async (_, _s, body) => {
+            captured.push({ body })
+            return { status: 'sent', messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    await ns.send({
+      to: 'user@test.com',
+      template: 'welcome',
+      data: { name: 'Charlie' }, // missing 'app'
+    })
+
+    return captured[0].body === 'Hello Charlie, welcome to {{app}}.'
+  })
+
+  // -- Multiple recipients --
+
+  await test('sends to multiple recipients', async () => {
+    const recipients: string[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async (to) => {
+            recipients.push(to)
+            return { status: 'sent', messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    const result = await ns.send({
+      to: ['user1@test.com', 'user2@test.com', 'user3@test.com'],
+      template: 'welcome',
+      data: { name: 'Team', app: 'App' },
+    })
+
+    return isOk(result) && recipients.length === 3
+  })
+
+  // -- Batch send --
+
+  await test('sendBatch sends multiple notifications', async () => {
+    const recipients: string[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async (to) => {
+            recipients.push(to)
+            return { status: 'sent', messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    const result = await ns.sendBatch([
+      { to: 'user1', template: 'welcome', data: { name: 'A', app: 'X' } },
+      { to: 'user2', template: 'welcome', data: { name: 'B', app: 'Y' } },
+    ])
+
+    return isOk(result) && result.value.length === 2 && recipients.length === 2
+  })
+
+  // -- User preferences --
+
+  await test('user preferences are stored and retrieved', () => {
+    const ns = notificationSystem(createTestConfig())
+
+    ns.setPreferences('user1', {
+      channels: { email: true, sms: false },
+    })
+
+    const prefs = ns.preferences('user1')
+    return prefs !== undefined && prefs.channels.email === true && prefs.channels.sms === false
+  })
+
+  await test('preferences returns undefined for unknown user', () => {
+    const ns = notificationSystem(createTestConfig())
+    return ns.preferences('unknown') === undefined
+  })
+
+  await test('user preferred channel is used when no explicit override', async () => {
+    const channelUsed: string[] = []
+    const ns = notificationSystem({
+      channels: {
+        email: {
+          send: async () => { channelUsed.push('email'); return { status: 'sent' } },
+        },
+        sms: {
+          send: async () => { channelUsed.push('sms'); return { status: 'sent' } },
+        },
+      },
+      templates: {
+        test: { subject: 'Test', body: 'Body' },
+      },
+      defaults: { channel: 'email', priority: 'normal' },
+    })
+
+    ns.setPreferences('user1', {
+      channels: { sms: true, email: false },
+    })
+
+    await ns.send({ to: 'user1', template: 'test', data: {} })
+    return channelUsed.length === 1 && channelUsed[0] === 'sms'
+  })
+
+  await test('disabled channel in preferences causes failure', async () => {
+    const ns = notificationSystem({
+      channels: {
+        email: {
+          send: async () => ({ status: 'sent' as const }),
+        },
+      },
+      templates: {
+        test: { subject: 'Test', body: 'Body' },
+      },
+      defaults: { channel: 'email', priority: 'normal' },
+    })
+
+    ns.setPreferences('user1', {
+      channels: { email: false },
+    })
+
+    // Force channel to email
+    const result = await ns.send({ to: 'user1', template: 'test', data: {}, channel: 'email' })
+    // Should fail because user disabled email
+    return isOk(result) === false || result.value.status === 'failed'
+  })
+
+  // -- Template channel default --
+
+  await test('template default channel is used', async () => {
+    const channelUsed: string[] = []
+    const ns = notificationSystem({
+      channels: {
+        email: {
+          send: async () => { channelUsed.push('email'); return { status: 'sent' } },
+        },
+        sms: {
+          send: async () => { channelUsed.push('sms'); return { status: 'sent' } },
+        },
+      },
+      templates: {
+        alert: { subject: 'Alert', body: 'Alert body', channel: 'sms' },
+      },
+      defaults: { channel: 'email', priority: 'normal' },
+    })
+
+    await ns.send({ to: 'user1', template: 'alert', data: {} })
+    return channelUsed.length === 1 && channelUsed[0] === 'sms'
+  })
+
+  // -- Delivery failure --
+
+  await test('handles delivery failure gracefully', async () => {
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => { throw new Error('SMTP error') },
+        },
+      },
+    })
+
+    const result = await ns.send({
+      to: 'user@test.com',
+      template: 'welcome',
+      data: { name: 'X', app: 'Y' },
+    })
+
+    return !isOk(result)
+  })
+
+  await test('bounced status is reported', async () => {
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => ({ status: 'bounced' as const, error: 'Invalid address' }),
+        },
+      },
+    })
+
+    const bouncedEvents: DeliveryReport[] = []
+    ns.on('bounced', r => bouncedEvents.push(r))
+
+    await ns.send({
+      to: 'bad@test.com',
+      template: 'welcome',
+      data: { name: 'X', app: 'Y' },
+    })
+
+    return bouncedEvents.length === 1 && bouncedEvents[0].status === 'bounced'
+  })
+
+  // -- History --
+
+  await test('notification history is tracked', async () => {
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => ({ status: 'sent' as const, messageId: 'm1' }),
+        },
+      },
+    })
+
+    await ns.send({ to: 'user1', template: 'welcome', data: { name: 'A', app: 'B' } })
+    await ns.send({ to: 'user1', template: 'order', data: { orderId: '1', item: 'X' } })
+    await ns.send({ to: 'user2', template: 'welcome', data: { name: 'C', app: 'D' } })
+
+    const h1 = ns.history('user1')
+    const h2 = ns.history('user2')
+    return h1.length >= 2 && h2.length >= 1
+  })
+
+  await test('history limit works', async () => {
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => ({ status: 'sent' as const, messageId: 'm1' }),
+        },
+      },
+    })
+
+    await ns.send({ to: 'user1', template: 'welcome', data: { name: 'A', app: 'B' } })
+    await ns.send({ to: 'user1', template: 'order', data: { orderId: '1', item: 'X' } })
+    await ns.send({ to: 'user1', template: 'welcome', data: { name: 'A', app: 'C' } })
+
+    const limited = ns.history('user1', 2)
+    return limited.length === 2
+  })
+
+  await test('history returns empty for unknown user', () => {
+    const ns = notificationSystem(createTestConfig())
+    return ns.history('nobody').length === 0
+  })
+
+  // -- Events --
+
+  await test('emits sent event on successful delivery', async () => {
+    const sentEvents: DeliveryReport[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => ({ status: 'sent' as const, messageId: 'm1' }),
+        },
+      },
+    })
+
+    ns.on('sent', r => sentEvents.push(r))
+
+    await ns.send({ to: 'user1', template: 'welcome', data: { name: 'A', app: 'B' } })
+    return sentEvents.length === 1 && sentEvents[0].status === 'sent'
+  })
+
+  await test('emits failed event on delivery failure', async () => {
+    const failedEvents: DeliveryReport[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => { throw new Error('fail') },
+        },
+      },
+    })
+
+    ns.on('failed', r => failedEvents.push(r))
+
+    await ns.send({ to: 'user1', template: 'welcome', data: { name: 'A', app: 'B' } })
+    return failedEvents.length === 1 && failedEvents[0].status === 'failed'
+  })
+
+  // -- Scheduling --
+
+  await test('schedule sends notification at future time', async () => {
+    const sentTimes: number[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => {
+            sentTimes.push(Date.now())
+            return { status: 'sent' as const, messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    const before = Date.now()
+    ns.schedule(
+      { to: 'user1', template: 'welcome', data: { name: 'A', app: 'B' } },
+      Date.now() + 50,
+    )
+
+    await delay(120)
+    return sentTimes.length === 1 && sentTimes[0] - before >= 40
+  })
+
+  await test('cancel prevents scheduled notification', async () => {
+    const sentCount = { value: 0 }
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => {
+            sentCount.value++
+            return { status: 'sent' as const, messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    const id = ns.schedule(
+      { to: 'user1', template: 'welcome', data: { name: 'A', app: 'B' } },
+      Date.now() + 50,
+    )
+
+    ns.cancel(id)
+    await delay(100)
+    return sentCount.value === 0
+  })
+
+  await test('cancel with invalid id is harmless', () => {
+    const ns = notificationSystem(createTestConfig())
+    ns.cancel('nonexistent')
+    return true
+  })
+
+  // -- Unknown channel --
+
+  await test('unknown channel results in failure', async () => {
+    const ns = notificationSystem(createTestConfig())
+
+    const result = await ns.send({
+      to: 'user1',
+      template: 'welcome',
+      data: { name: 'A', app: 'B' },
+      channel: 'carrier-pigeon',
+    })
+
+    return !isOk(result)
+  })
+
+  // -- Unknown template --
+
+  await test('unknown template uses fallback rendering', async () => {
+    const captured: { body: string }[] = []
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async (_, _s, body) => {
+            captured.push({ body })
+            return { status: 'sent' as const, messageId: 'm1' }
+          },
+        },
+      },
+    })
+
+    await ns.send({
+      to: 'user1',
+      template: 'nonexistent',
+      data: { key: 'value' },
+    })
+
+    return captured.length === 1 && captured[0].body.includes('value')
+  })
+
+  // -- DeliveryReport shape --
+
+  await test('delivery report has expected fields', async () => {
+    const ns = notificationSystem({
+      ...createTestConfig(),
+      channels: {
+        email: {
+          send: async () => ({ status: 'sent' as const, messageId: 'abc123' }),
+        },
+      },
+    })
+
+    const result = await ns.send({
+      to: 'user@test.com',
+      template: 'welcome',
+      data: { name: 'X', app: 'Y' },
+    })
+
+    if (!isOk(result)) return false
+    const r = result.value
+    return (
+      typeof r.notificationId === 'string' &&
+      r.to === 'user@test.com' &&
+      r.channel === 'email' &&
+      r.status === 'sent' &&
+      typeof r.timestamp === 'number' &&
+      r.messageId === 'abc123'
+    )
+  })
+
+  // -- Empty recipients --
+
+  await test('empty recipients array returns error', async () => {
+    const ns = notificationSystem(createTestConfig())
+    const result = await ns.send({
+      to: [],
+      template: 'welcome',
+      data: { name: 'A', app: 'B' },
+    })
+    return !isOk(result)
+  })
+
+  // -- Summary --
+  console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
+  if (failed > 0) process.exit(1)
+}
+
+run().catch(e => { console.error(e); process.exit(1) })

@@ -1,0 +1,372 @@
+// Package datapipeline provides an ETL engine with channels between stages,
+// worker goroutines for parallel processing, configurable error policies,
+// and deduplication. It composes L3 primitives: cache (deduplication).
+//
+// DEVIATION: Rather than importing L3 pipeline/queue/worker/monitor directly
+// (whose typed generic APIs don't compose easily for an any-typed ETL flow),
+// the data pipeline uses Go-native channels and goroutines to connect stages.
+// This is more idiomatic for Go's concurrency model. The L3 cache is used
+// directly for deduplication.
+package datapipeline
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/cache"
+)
+
+// ErrorPolicy determines how failed records are handled.
+type ErrorPolicy string
+
+const (
+	PolicyStop       ErrorPolicy = "stop"
+	PolicySkip       ErrorPolicy = "skip"
+	PolicyDeadLetter ErrorPolicy = "dead-letter"
+)
+
+// Record is a single data item flowing through the pipeline.
+type Record struct {
+	ID        string
+	Data      any
+	Metadata  map[string]any
+	Timestamp time.Time
+}
+
+// StageFunc processes a record and returns the transformed record or error.
+type StageFunc func(ctx context.Context, record Record) (Record, error)
+
+// SourceFunc produces records. It should send records to the output channel
+// and close it when done. The context signals cancellation.
+type SourceFunc func(ctx context.Context, out chan<- Record) error
+
+// DestinationFunc consumes processed records.
+type DestinationFunc func(ctx context.Context, record Record) error
+
+// StageConfig configures a processing stage.
+type StageConfig struct {
+	Name    string
+	Fn      StageFunc
+	Workers int // concurrency for this stage (default 1)
+}
+
+// Option configures a DataPipeline.
+type Option func(*DataPipeline)
+
+// WithErrorPolicy sets the error handling policy.
+func WithErrorPolicy(p ErrorPolicy) Option {
+	return func(dp *DataPipeline) { dp.errorPolicy = p }
+}
+
+// WithBufferSize sets the channel buffer size between stages.
+func WithBufferSize(n int) Option {
+	return func(dp *DataPipeline) { dp.bufferSize = n }
+}
+
+// WithDeduplication enables deduplication by record ID using L3 cache.
+func WithDeduplication(enabled bool) Option {
+	return func(dp *DataPipeline) { dp.dedup = enabled }
+}
+
+// PipelineStatus holds runtime statistics.
+type PipelineStatus struct {
+	Running    bool
+	Processed  int64
+	Failed     int64
+	Throughput float64 // records per second
+}
+
+// DataPipeline is an ETL engine with channels between stages.
+type DataPipeline struct {
+	mu          sync.RWMutex
+	source      SourceFunc
+	stages      []StageConfig
+	destination DestinationFunc
+	errorPolicy ErrorPolicy
+	bufferSize  int
+	dedup       bool
+
+	// L3 cache for deduplication
+	dedupCache *cache.Cache[string, struct{}]
+
+	// Runtime state
+	running   bool
+	processed int64
+	failed    int64
+	startTime time.Time
+	deadLetterMu sync.Mutex
+	deadLetters  []Record
+
+	// Lifecycle
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	// Events
+	eventMu   sync.RWMutex
+	listeners map[string][]func(any)
+}
+
+// New creates a DataPipeline.
+func New(source SourceFunc, stages []StageConfig, dest DestinationFunc, opts ...Option) *DataPipeline {
+	dp := &DataPipeline{
+		source:      source,
+		stages:      stages,
+		destination: dest,
+		errorPolicy: PolicySkip,
+		bufferSize:  100,
+		listeners:   make(map[string][]func(any)),
+	}
+	for _, o := range opts {
+		o(dp)
+	}
+
+	if dp.dedup {
+		dp.dedupCache = cache.New(cache.Options[string, struct{}]{
+			MaxSize:      100000,
+			DefaultTTLMs: 3600000, // 1 hour
+		})
+	}
+
+	return dp
+}
+
+// Start begins pipeline processing.
+func (dp *DataPipeline) Start(ctx context.Context) error {
+	dp.mu.Lock()
+	if dp.running {
+		dp.mu.Unlock()
+		return fmt.Errorf("pipeline already running")
+	}
+	dp.running = true
+	dp.startTime = time.Now()
+	dp.ctx, dp.cancel = context.WithCancel(ctx)
+	dp.mu.Unlock()
+
+	dp.wg.Add(1)
+	go dp.run()
+
+	return nil
+}
+
+// Stop gracefully stops the pipeline. It waits for the source to finish producing
+// and all in-flight records to drain through stages. If the provided context
+// expires, it force-cancels the pipeline.
+func (dp *DataPipeline) Stop(ctx context.Context) error {
+	dp.mu.Lock()
+	if !dp.running {
+		dp.mu.Unlock()
+		return nil
+	}
+	pipelineCancel := dp.cancel
+	dp.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		dp.wg.Wait()
+		close(done)
+	}()
+
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		// Force cancel the pipeline if timeout exceeded.
+		pipelineCancel()
+		<-done
+		err = ctx.Err()
+	}
+
+	dp.mu.Lock()
+	dp.running = false
+	dp.mu.Unlock()
+
+	dp.emit("pipeline:complete", nil)
+	return err
+}
+
+// Status returns current pipeline statistics.
+func (dp *DataPipeline) Status() PipelineStatus {
+	dp.mu.RLock()
+	running := dp.running
+	start := dp.startTime
+	dp.mu.RUnlock()
+
+	processed := atomic.LoadInt64(&dp.processed)
+	failed := atomic.LoadInt64(&dp.failed)
+
+	var throughput float64
+	if running && !start.IsZero() {
+		elapsed := time.Since(start).Seconds()
+		if elapsed > 0 {
+			throughput = float64(processed) / elapsed
+		}
+	}
+
+	return PipelineStatus{
+		Running:    running,
+		Processed:  processed,
+		Failed:     failed,
+		Throughput: throughput,
+	}
+}
+
+// DeadLetters returns records that failed processing.
+func (dp *DataPipeline) DeadLetters() []Record {
+	dp.deadLetterMu.Lock()
+	defer dp.deadLetterMu.Unlock()
+	out := make([]Record, len(dp.deadLetters))
+	copy(out, dp.deadLetters)
+	return out
+}
+
+// On registers an event listener. Returns unsubscribe function.
+// Events: "record:processed", "record:failed", "stage:error", "pipeline:complete", "throughput"
+func (dp *DataPipeline) On(event string, fn func(any)) func() {
+	dp.eventMu.Lock()
+	dp.listeners[event] = append(dp.listeners[event], fn)
+	idx := len(dp.listeners[event]) - 1
+	dp.eventMu.Unlock()
+	return func() {
+		dp.eventMu.Lock()
+		defer dp.eventMu.Unlock()
+		ls := dp.listeners[event]
+		if idx < len(ls) {
+			dp.listeners[event] = append(ls[:idx], ls[idx+1:]...)
+		}
+	}
+}
+
+func (dp *DataPipeline) emit(event string, data any) {
+	dp.eventMu.RLock()
+	fns := make([]func(any), len(dp.listeners[event]))
+	copy(fns, dp.listeners[event])
+	dp.eventMu.RUnlock()
+	for _, fn := range fns {
+		func() {
+			defer func() { recover() }()
+			fn(data)
+		}()
+	}
+}
+
+func (dp *DataPipeline) run() {
+	defer dp.wg.Done()
+
+	// Create the channel pipeline: source -> stage1 -> stage2 -> ... -> destination
+	sourceCh := make(chan Record, dp.bufferSize)
+
+	// Start source goroutine.
+	dp.wg.Add(1)
+	go func() {
+		defer dp.wg.Done()
+		defer close(sourceCh)
+		if err := dp.source(dp.ctx, sourceCh); err != nil {
+			if dp.ctx.Err() == nil {
+				dp.emit("stage:error", map[string]any{"stage": "source", "error": err})
+			}
+		}
+	}()
+
+	// Chain stages with channels.
+	input := sourceCh
+	for _, stage := range dp.stages {
+		output := make(chan Record, dp.bufferSize)
+		dp.startStage(stage, input, output)
+		input = output
+	}
+
+	// Consume final output and send to destination.
+	// We drain all records even after context cancellation to avoid data loss.
+	for record := range input {
+		if err := dp.destination(dp.ctx, record); err != nil {
+			dp.handleError("destination", record, err)
+			continue
+		}
+
+		atomic.AddInt64(&dp.processed, 1)
+		dp.emit("record:processed", record)
+	}
+}
+
+func (dp *DataPipeline) startStage(stage StageConfig, input <-chan Record, output chan<- Record) {
+	workers := stage.Workers
+	if workers <= 0 {
+		workers = 1
+	}
+
+	var stageWg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		stageWg.Add(1)
+		dp.wg.Add(1)
+		go func(s StageConfig) {
+			defer dp.wg.Done()
+			defer stageWg.Done()
+
+			for record := range input {
+				// Deduplication check.
+				if dp.dedup && dp.dedupCache != nil && record.ID != "" {
+					if dp.dedupCache.Has(record.ID) {
+						continue // skip duplicate
+					}
+					dp.dedupCache.Set(record.ID, struct{}{})
+				}
+
+				result, err := func() (r Record, e error) {
+					defer func() {
+						if rec := recover(); rec != nil {
+							e = fmt.Errorf("stage %q panic: %v", s.Name, rec)
+						}
+					}()
+					return s.Fn(dp.ctx, record)
+				}()
+
+				if err != nil {
+					shouldStop := dp.handleError(s.Name, record, err)
+					if shouldStop {
+						return
+					}
+					continue
+				}
+
+				select {
+				case output <- result:
+				case <-dp.ctx.Done():
+					return
+				}
+			}
+		}(stage)
+	}
+
+	// Close output when all workers for this stage are done.
+	dp.wg.Add(1)
+	go func() {
+		defer dp.wg.Done()
+		stageWg.Wait()
+		close(output)
+	}()
+}
+
+// handleError processes a stage error according to the error policy.
+// Returns true if the pipeline should stop.
+func (dp *DataPipeline) handleError(stageName string, record Record, err error) bool {
+	atomic.AddInt64(&dp.failed, 1)
+	dp.emit("record:failed", map[string]any{"stage": stageName, "record": record, "error": err})
+	dp.emit("stage:error", map[string]any{"stage": stageName, "error": err})
+
+	switch dp.errorPolicy {
+	case PolicyStop:
+		dp.cancel()
+		return true
+	case PolicyDeadLetter:
+		dp.deadLetterMu.Lock()
+		dp.deadLetters = append(dp.deadLetters, record)
+		dp.deadLetterMu.Unlock()
+		return false
+	default: // PolicySkip
+		return false
+	}
+}

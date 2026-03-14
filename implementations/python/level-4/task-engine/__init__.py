@@ -1,0 +1,440 @@
+"""
+task-engine — Level 4 Primitive
+
+DAG workflow orchestrator with dependencies, parallel steps,
+pause/resume, human-in-the-loop, and retry.
+
+Composes from L3: state-machine, pipeline, queue, worker, store
+Composes from L2: result
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import os
+import sys
+import time
+import uuid
+from collections import deque
+from dataclasses import dataclass, field
+from typing import (
+    Any, Callable, Dict, List, Optional, Set, TypeVar, Union,
+)
+
+# ─── Module loader ────────────────────────────────────────────────────────────
+
+def _load_module(name: str, path: str):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_here = os.path.dirname(os.path.abspath(__file__))
+_l3 = os.path.normpath(os.path.join(_here, '..', '..', 'level-3'))
+_l2 = os.path.normpath(os.path.join(_here, '..', '..', 'level-2'))
+
+# ─── L3 imports ───────────────────────────────────────────────────────────────
+
+_sm_mod = _load_module('l4_te_sm', os.path.join(_l3, 'state-machine', '__init__.py'))
+state_machine = _sm_mod.state_machine
+
+_pipeline_mod = _load_module('l4_te_pipeline', os.path.join(_l3, 'pipeline', '__init__.py'))
+_queue_mod = _load_module('l4_te_queue', os.path.join(_l3, 'queue', '__init__.py'))
+_worker_mod = _load_module('l4_te_worker', os.path.join(_l3, 'worker', '__init__.py'))
+_store_mod = _load_module('l4_te_store', os.path.join(_l3, 'store', '__init__.py'))
+Store = _store_mod.Store
+
+# ─── L2 imports ───────────────────────────────────────────────────────────────
+
+_result_mod = _load_module('l4_te_result', os.path.join(_l2, 'result', '__init__.py'))
+Ok = _result_mod.Ok
+Err = _result_mod.Err
+ok = _result_mod.ok
+err = _result_mod.err
+
+_emitter_mod = _load_module('l4_te_emitter', os.path.join(_l2, 'emitter', '__init__.py'))
+Emitter = _emitter_mod.Emitter
+
+
+def _is_ok(x):
+    return type(x).__name__ == 'Ok'
+
+def _is_err(x):
+    return type(x).__name__ == 'Err'
+
+# ─── Data types ───────────────────────────────────────────────────────────────
+
+@dataclass
+class Step:
+    name: str
+    fn: Optional[Callable] = None  # None for human steps
+    depends_on: List[str] = field(default_factory=list)
+    step_type: str = 'auto'  # 'auto', 'human', 'parallel'
+    retries: int = 0
+
+
+@dataclass
+class WorkflowDef:
+    name: str
+    steps: List[Step]
+
+
+@dataclass
+class StepStatus:
+    name: str
+    status: str = 'pending'  # 'pending', 'running', 'completed', 'failed', 'waiting', 'skipped'
+    output: Any = None
+    error: Optional[str] = None
+    started_at: Optional[float] = None
+    completed_at: Optional[float] = None
+
+
+@dataclass
+class WorkflowStatus:
+    id: str
+    name: str
+    status: str = 'pending'  # 'pending', 'running', 'completed', 'failed', 'paused', 'cancelled'
+    steps: Dict[str, StepStatus] = field(default_factory=dict)
+    input: Any = None
+    output: Any = None
+    created_at: float = field(default_factory=time.time)
+    completed_at: Optional[float] = None
+
+
+@dataclass
+class TaskEngineConfig:
+    concurrency: int = 4
+    retries: int = 0
+    persistence: bool = False
+
+
+# ─── Task Engine ──────────────────────────────────────────────────────────────
+
+class TaskEngine:
+    """
+    DAG workflow orchestrator composing state-machine, pipeline, queue,
+    worker, and store.
+
+    Usage:
+        engine = task_engine(TaskEngineConfig(concurrency=4))
+        engine.define('deploy', [
+            Step(name='build', fn=build_fn),
+            Step(name='test', fn=test_fn, depends_on=['build']),
+            Step(name='deploy', fn=deploy_fn, depends_on=['test']),
+        ])
+        result = await engine.run('deploy', {'branch': 'main'})
+    """
+
+    def __init__(self, config: TaskEngineConfig):
+        self._config = config
+        self._emitter = Emitter()
+        self._workflows: Dict[str, WorkflowDef] = {}
+        self._runs: Dict[str, WorkflowStatus] = {}
+        self._inject_futures: Dict[str, asyncio.Future] = {}  # key: f"{run_id}:{step_name}"
+        self._run_tasks: Dict[str, List[asyncio.Task]] = {}  # run_id -> active tasks
+        self._semaphore = asyncio.Semaphore(config.concurrency)
+
+    def define(self, name: str, steps: List[Step]) -> None:
+        """Register a workflow template."""
+        self._workflows[name] = WorkflowDef(name=name, steps=steps)
+
+    async def run(self, name: str, input_data: Any = None) -> Union[Ok, Err]:
+        """Execute a workflow by name. Returns Ok(output) or Err(error)."""
+        wf_def = self._workflows.get(name)
+        if wf_def is None:
+            return err(Exception(f'Workflow not found: {name}'))
+
+        run_id = str(uuid.uuid4())
+        wf_status = WorkflowStatus(
+            id=run_id,
+            name=name,
+            status='running',
+            input=input_data,
+        )
+
+        # Initialize step statuses
+        for step in wf_def.steps:
+            wf_status.steps[step.name] = StepStatus(name=step.name)
+
+        self._runs[run_id] = wf_status
+
+        try:
+            result = await self._execute_workflow(run_id, wf_def, input_data)
+            if _is_ok(result):
+                wf_status.status = 'completed'
+                wf_status.output = result.value
+                wf_status.completed_at = time.time()
+                self._emitter.emit('workflow:complete', {'id': run_id, 'output': result.value})
+            else:
+                wf_status.status = 'failed'
+                wf_status.completed_at = time.time()
+                self._emitter.emit('workflow:failed', {'id': run_id, 'error': result.error})
+            return result
+        except asyncio.CancelledError:
+            wf_status.status = 'cancelled'
+            return err(Exception('Workflow cancelled'))
+        except Exception as e:
+            wf_status.status = 'failed'
+            wf_status.completed_at = time.time()
+            return err(e)
+
+    def run_id(self, run_id: str) -> Optional[WorkflowStatus]:
+        """Get workflow status by run ID."""
+        return self._runs.get(run_id)
+
+    def pause(self, run_id: str) -> None:
+        """Pause a workflow."""
+        wf = self._runs.get(run_id)
+        if wf and wf.status == 'running':
+            wf.status = 'paused'
+            self._emitter.emit('workflow:paused', {'id': run_id})
+
+    def resume(self, run_id: str) -> None:
+        """Resume a paused workflow."""
+        wf = self._runs.get(run_id)
+        if wf and wf.status == 'paused':
+            wf.status = 'running'
+            self._emitter.emit('workflow:resumed', {'id': run_id})
+
+    def cancel(self, run_id: str) -> None:
+        """Cancel a workflow."""
+        wf = self._runs.get(run_id)
+        if wf and wf.status in ('running', 'paused'):
+            wf.status = 'cancelled'
+            self._emitter.emit('workflow:cancelled', {'id': run_id})
+            # Cancel active tasks
+            for task in self._run_tasks.get(run_id, []):
+                if not task.done():
+                    task.cancel()
+            # Resolve any waiting inject futures
+            for key, fut in list(self._inject_futures.items()):
+                if key.startswith(f'{run_id}:') and not fut.done():
+                    fut.set_exception(Exception('Workflow cancelled'))
+
+    def inject(self, run_id: str, step_name: str, data: Any) -> None:
+        """Provide data for a human-in-the-loop step."""
+        key = f'{run_id}:{step_name}'
+        fut = self._inject_futures.get(key)
+        if fut and not fut.done():
+            fut.set_result(data)
+
+    def list_runs(self, status_filter: Optional[str] = None) -> List[WorkflowStatus]:
+        """List workflow runs, optionally filtered by status."""
+        runs = list(self._runs.values())
+        if status_filter:
+            runs = [r for r in runs if r.status == status_filter]
+        return runs
+
+    def on(self, event: str, fn: Callable) -> Callable:
+        return self._emitter.on(event, fn)
+
+    # ── Internal execution ────────────────────────────────────────────────────
+
+    async def _execute_workflow(self, run_id: str, wf_def: WorkflowDef, input_data: Any) -> Union[Ok, Err]:
+        wf_status = self._runs[run_id]
+        step_outputs: Dict[str, Any] = {'__input__': input_data}
+        completed_steps: Set[str] = set()
+        steps_by_name: Dict[str, Step] = {s.name: s for s in wf_def.steps}
+
+        while len(completed_steps) < len(wf_def.steps):
+            if wf_status.status == 'cancelled':
+                return err(Exception('Workflow cancelled'))
+
+            # Wait while paused
+            while wf_status.status == 'paused':
+                await asyncio.sleep(0.05)
+                if wf_status.status == 'cancelled':
+                    return err(Exception('Workflow cancelled'))
+
+            # Find ready steps (all deps completed successfully)
+            ready: List[Step] = []
+            for step in wf_def.steps:
+                if step.name in completed_steps:
+                    continue
+                step_status = wf_status.steps[step.name]
+                if step_status.status in ('failed', 'skipped'):
+                    completed_steps.add(step.name)
+                    continue
+
+                # Check if any dependency failed
+                has_failed_dep = any(
+                    wf_status.steps.get(d, StepStatus(name=d)).status == 'failed'
+                    for d in step.depends_on
+                )
+                if has_failed_dep:
+                    wf_status.steps[step.name].status = 'skipped'
+                    completed_steps.add(step.name)
+                    continue
+
+                deps_met = all(d in completed_steps for d in step.depends_on)
+                if deps_met and step_status.status == 'pending':
+                    ready.append(step)
+
+            if not ready:
+                # Check for deadlock or all done
+                all_done = all(
+                    wf_status.steps[s.name].status in ('completed', 'failed', 'skipped')
+                    for s in wf_def.steps
+                )
+                if all_done:
+                    break
+                # Possible deadlock - check if remaining steps have unmet deps
+                remaining = [s for s in wf_def.steps if s.name not in completed_steps]
+                if remaining:
+                    # Some steps can never run due to failed deps
+                    for s in remaining:
+                        has_failed_dep = any(
+                            wf_status.steps.get(d, StepStatus(name=d)).status == 'failed'
+                            for d in s.depends_on
+                        )
+                        if has_failed_dep:
+                            wf_status.steps[s.name].status = 'skipped'
+                            completed_steps.add(s.name)
+                    if not any(
+                        s.name not in completed_steps
+                        and all(d in completed_steps for d in s.depends_on)
+                        for s in wf_def.steps
+                    ):
+                        break
+                continue
+
+            # Execute ready steps (potentially in parallel)
+            tasks = []
+            for step in ready:
+                # Gather dependency outputs
+                if step.depends_on:
+                    dep_data = {}
+                    for dep in step.depends_on:
+                        dep_data[dep] = step_outputs.get(dep)
+                    # Single dependency: pass output directly
+                    # Multiple dependencies: pass dict of outputs
+                    if len(step.depends_on) == 1:
+                        step_input = dep_data[step.depends_on[0]]
+                    else:
+                        step_input = dep_data
+                else:
+                    step_input = input_data
+
+                tasks.append(self._execute_step(run_id, step, step_input))
+
+            # Track tasks for cancellation
+            async_tasks = [asyncio.ensure_future(t) for t in tasks]
+            self._run_tasks[run_id] = async_tasks
+            results = await asyncio.gather(*async_tasks, return_exceptions=True)
+            self._run_tasks.pop(run_id, None)
+
+            for step, result in zip(ready, results):
+                if isinstance(result, asyncio.CancelledError):
+                    wf_status.steps[step.name].status = 'failed'
+                    wf_status.steps[step.name].error = 'Cancelled'
+                    completed_steps.add(step.name)
+                    if wf_status.status == 'cancelled':
+                        return err(Exception('Workflow cancelled'))
+                elif isinstance(result, Exception):
+                    wf_status.steps[step.name].status = 'failed'
+                    wf_status.steps[step.name].error = str(result)
+                    completed_steps.add(step.name)
+                elif _is_err(result):
+                    wf_status.steps[step.name].status = 'failed'
+                    wf_status.steps[step.name].error = str(result.error)
+                    completed_steps.add(step.name)
+                elif _is_ok(result):
+                    wf_status.steps[step.name].status = 'completed'
+                    wf_status.steps[step.name].output = result.value
+                    wf_status.steps[step.name].completed_at = time.time()
+                    step_outputs[step.name] = result.value
+                    completed_steps.add(step.name)
+                else:
+                    # Raw value
+                    wf_status.steps[step.name].status = 'completed'
+                    wf_status.steps[step.name].output = result
+                    wf_status.steps[step.name].completed_at = time.time()
+                    step_outputs[step.name] = result
+                    completed_steps.add(step.name)
+
+        # Check final status
+        any_failed = any(
+            s.status == 'failed' for s in wf_status.steps.values()
+        )
+        if any_failed:
+            return err(Exception('One or more steps failed'))
+
+        # Output is the last completed step's output
+        last_output = input_data
+        for step in wf_def.steps:
+            if step.name in step_outputs:
+                last_output = step_outputs[step.name]
+
+        return ok(last_output)
+
+    async def _execute_step(self, run_id: str, step: Step, input_data: Any) -> Union[Ok, Err]:
+        wf_status = self._runs[run_id]
+        step_status = wf_status.steps[step.name]
+        step_status.status = 'running'
+        step_status.started_at = time.time()
+        self._emitter.emit('step:start', {'run_id': run_id, 'step': step.name})
+
+        if step.step_type == 'human':
+            step_status.status = 'waiting'
+            self._emitter.emit('waiting', {'run_id': run_id, 'step': step.name})
+
+            loop = asyncio.get_event_loop()
+            key = f'{run_id}:{step.name}'
+            fut: asyncio.Future = loop.create_future()
+            self._inject_futures[key] = fut
+
+            try:
+                data = await fut
+                step_status.output = data
+                self._emitter.emit('step:complete', {'run_id': run_id, 'step': step.name, 'output': data})
+                return ok(data)
+            except Exception as e:
+                self._emitter.emit('step:error', {'run_id': run_id, 'step': step.name, 'error': e})
+                return err(e)
+            finally:
+                self._inject_futures.pop(key, None)
+
+        # Auto step
+        max_attempts = (step.retries or self._config.retries) + 1
+        last_error = None
+
+        for attempt in range(max_attempts):
+            try:
+                async with self._semaphore:
+                    if asyncio.iscoroutinefunction(step.fn):
+                        result = await step.fn(input_data)
+                    else:
+                        result = step.fn(input_data)
+
+                self._emitter.emit('step:complete', {'run_id': run_id, 'step': step.name, 'output': result})
+                return ok(result)
+
+            except Exception as e:
+                last_error = e
+                if attempt < max_attempts - 1:
+                    continue
+
+        self._emitter.emit('step:error', {'run_id': run_id, 'step': step.name, 'error': last_error})
+        return err(last_error)
+
+
+# ─── Factory ──────────────────────────────────────────────────────────────────
+
+def task_engine(config: Optional[TaskEngineConfig] = None) -> TaskEngine:
+    """Create a task engine."""
+    return TaskEngine(config or TaskEngineConfig())
+
+
+__all__ = [
+    'task_engine',
+    'TaskEngine',
+    'TaskEngineConfig',
+    'Step',
+    'WorkflowDef',
+    'WorkflowStatus',
+    'StepStatus',
+]

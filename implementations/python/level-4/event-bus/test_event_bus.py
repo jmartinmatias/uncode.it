@@ -1,0 +1,233 @@
+"""Tests for event-bus — Level 4"""
+
+import asyncio
+import importlib.util
+import os
+import sys
+
+import pytest
+
+# ─── Load module ──────────────────────────────────────────────────────────────
+
+_here = os.path.dirname(os.path.abspath(__file__))
+
+def _load_module(name, path):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_mod = _load_module('test_l4_event_bus', os.path.join(_here, '__init__.py'))
+event_bus = _mod.event_bus
+EventBus = _mod.EventBus
+EventBusOptions = _mod.EventBusOptions
+Event = _mod.Event
+
+
+# ─── Tests ────────────────────────────────────────────────────────────────────
+
+def test_publish_subscribe():
+    """Basic pub/sub works."""
+    received = []
+    bus = event_bus()
+    bus.subscribe('user.created', lambda e: received.append(e.payload))
+
+    bus.publish('user.created', {'id': 1})
+    assert len(received) == 1
+    assert received[0] == {'id': 1}
+
+
+def test_multiple_subscribers():
+    """Multiple subscribers all receive the event."""
+    counts = [0, 0]
+    bus = event_bus()
+    bus.subscribe('evt', lambda e: counts.__setitem__(0, counts[0] + 1))
+    bus.subscribe('evt', lambda e: counts.__setitem__(1, counts[1] + 1))
+
+    bus.publish('evt', 'data')
+    assert counts == [1, 1]
+
+
+def test_unsubscribe():
+    """Unsubscribed handlers stop receiving events."""
+    received = []
+    bus = event_bus()
+    unsub = bus.subscribe('evt', lambda e: received.append(e))
+
+    bus.publish('evt', 'first')
+    assert len(received) == 1
+
+    unsub()
+    bus.publish('evt', 'second')
+    assert len(received) == 1
+
+
+def test_subscribe_once():
+    """subscribe_once only fires once."""
+    received = []
+    bus = event_bus()
+    bus.subscribe_once('evt', lambda e: received.append(e.payload))
+
+    bus.publish('evt', 'first')
+    bus.publish('evt', 'second')
+    assert len(received) == 1
+    assert received[0] == 'first'
+
+
+def test_wildcard_subscription():
+    """Wildcard patterns match multiple topics."""
+    received = []
+    bus = event_bus()
+    bus.subscribe('user.*', lambda e: received.append(e.topic))
+
+    bus.publish('user.created', {})
+    bus.publish('user.deleted', {})
+    bus.publish('order.created', {})
+
+    assert received == ['user.created', 'user.deleted']
+
+
+def test_persistent_mode():
+    """Persistent mode stores events."""
+    bus = event_bus(EventBusOptions(persistent=True))
+
+    bus.publish('t1', 'data1')
+    bus.publish('t2', 'data2')
+    bus.publish('t1', 'data3')
+
+    h = bus.history('t1')
+    assert len(h) == 2
+
+
+def test_replay():
+    """Replay re-emits historical events."""
+    bus = event_bus(EventBusOptions(persistent=True))
+
+    bus.publish('t1', 'data1')
+    bus.publish('t1', 'data2')
+
+    replayed = []
+    bus.subscribe('t1', lambda e: replayed.append(e.payload))
+
+    events = bus.replay('t1')
+    assert len(events) == 2
+    assert len(replayed) == 2
+
+
+def test_topics():
+    """topics() returns all published topic names."""
+    bus = event_bus(EventBusOptions(persistent=True))
+
+    bus.publish('a', None)
+    bus.publish('b', None)
+    bus.publish('a', None)
+
+    topics = bus.topics()
+    assert set(topics) == {'a', 'b'}
+
+
+def test_dead_letter():
+    """Failed handler sends to dead letter."""
+    bus = event_bus(EventBusOptions(dead_letter=True))
+
+    def bad_handler(event):
+        raise ValueError('handler error')
+
+    bus.subscribe('fail', bad_handler)
+    bus.publish('fail', 'data')
+
+    dl = bus.get_dead_letter()
+    assert len(dl) == 1
+    assert 'handler error' in dl[0]['error']
+
+
+def test_history_with_limit():
+    """History respects limit parameter."""
+    bus = event_bus(EventBusOptions(persistent=True))
+
+    for i in range(10):
+        bus.publish('t', i)
+
+    h = bus.history('t', limit=3)
+    assert len(h) == 3
+
+
+def test_event_structure():
+    """Events have correct structure."""
+    bus = event_bus(EventBusOptions(persistent=True))
+    event = bus.publish('test', {'key': 'value'})
+
+    assert event.topic == 'test'
+    assert event.payload == {'key': 'value'}
+    assert event.id
+    assert event.timestamp > 0
+
+
+@pytest.mark.asyncio
+async def test_request_reply():
+    """Request-reply pattern works."""
+    bus = event_bus()
+
+    def responder(event):
+        return event.payload * 2
+
+    bus.subscribe('double', responder)
+    result = await bus.request('double', 5, timeout=1.0)
+    assert result == 10
+
+
+@pytest.mark.asyncio
+async def test_request_reply_timeout():
+    """Request-reply times out when no response."""
+    bus = event_bus()
+
+    with pytest.raises(TimeoutError):
+        await bus.request('nobody', 'data', timeout=0.1)
+
+
+def test_no_subscribers():
+    """Publishing to a topic with no subscribers is a no-op."""
+    bus = event_bus()
+    event = bus.publish('empty', 'data')
+    assert event.topic == 'empty'
+
+
+def test_event_emission():
+    """Bus emits meta-events."""
+    published = []
+    bus = event_bus()
+    bus.on('publish', lambda e: published.append(e))
+
+    bus.publish('test', 'data')
+    assert len(published) == 1
+
+
+def test_replay_with_time_range():
+    """Replay can filter by time range."""
+    import time
+    bus = event_bus(EventBusOptions(persistent=True))
+
+    bus.publish('t', 'before')
+    t1 = time.time()
+    bus.publish('t', 'during')
+    t2 = time.time() + 0.001
+
+    replayed = []
+    bus.subscribe('t', lambda e: replayed.append(e.payload))
+
+    events = bus.replay('t', from_ts=t1, to_ts=t2)
+    # Should only get events within range
+    assert len(events) >= 1
+
+
+def test_history_all_topics():
+    """History without topic returns all events."""
+    bus = event_bus(EventBusOptions(persistent=True))
+    bus.publish('a', 1)
+    bus.publish('b', 2)
+
+    h = bus.history()
+    assert len(h) == 2

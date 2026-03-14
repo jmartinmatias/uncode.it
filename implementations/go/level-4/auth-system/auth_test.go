@@ -1,0 +1,293 @@
+package authsystem
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func newTestAuth() *AuthSystem {
+	return New(
+		WithSecret("test-secret-key-32bytes-long!!!!"),
+		WithSessionTTL(time.Hour),
+		WithPermissions(map[string][]string{
+			"admin":  {"read", "write", "delete"},
+			"editor": {"read", "write"},
+			"viewer": {"read"},
+		}),
+		WithAPIKeys(map[string]APIKeyInfo{
+			"key-abc-123": {UserID: "user1", Roles: []string{"admin"}},
+			"key-xyz-789": {UserID: "user2", Roles: []string{"viewer"}},
+		}),
+		WithUsers(map[string]UserInfo{
+			"alice": {Secret: "password123", Roles: []string{"admin"}},
+			"bob":   {Secret: "secret456", Roles: []string{"editor"}},
+		}),
+	)
+}
+
+func TestAuthenticateAPIKey(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	session, err := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "key-abc-123",
+	})
+	if err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+	if session.UserID != "user1" {
+		t.Errorf("expected user1, got %s", session.UserID)
+	}
+	if len(session.Roles) != 1 || session.Roles[0] != "admin" {
+		t.Errorf("expected [admin], got %v", session.Roles)
+	}
+	if session.Token == "" {
+		t.Error("expected non-empty token")
+	}
+}
+
+func TestAuthenticateBasic(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	session, err := auth.Authenticate(ctx, Credentials{
+		Type:   "basic",
+		UserID: "alice",
+		Secret: "password123",
+	})
+	if err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+	if session.UserID != "alice" {
+		t.Errorf("expected alice, got %s", session.UserID)
+	}
+}
+
+func TestAuthenticateInvalidCredentials(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	_, err := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "invalid-key",
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid API key")
+	}
+
+	_, err = auth.Authenticate(ctx, Credentials{
+		Type:   "basic",
+		UserID: "alice",
+		Secret: "wrong-password",
+	})
+	if err == nil {
+		t.Fatal("expected error for wrong password")
+	}
+}
+
+func TestAuthenticateJWT(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	// First, authenticate to get a JWT token.
+	session, err := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "key-abc-123",
+	})
+	if err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+
+	// Now use the JWT token to authenticate.
+	session2, err := auth.Authenticate(ctx, Credentials{
+		Type:  "jwt",
+		Token: session.Token,
+	})
+	if err != nil {
+		t.Fatalf("Authenticate with JWT: %v", err)
+	}
+	if session2.UserID != "user1" {
+		t.Errorf("expected user1, got %s", session2.UserID)
+	}
+}
+
+func TestAuthorize(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	// Admin can do everything.
+	session, _ := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "key-abc-123",
+	})
+	if err := auth.Authorize(session, "delete"); err != nil {
+		t.Errorf("admin should be able to delete: %v", err)
+	}
+
+	// Viewer can only read.
+	viewerSession, _ := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "key-xyz-789",
+	})
+	if err := auth.Authorize(viewerSession, "read"); err != nil {
+		t.Errorf("viewer should be able to read: %v", err)
+	}
+	if err := auth.Authorize(viewerSession, "write"); err == nil {
+		t.Error("viewer should not be able to write")
+	}
+	if err := auth.Authorize(viewerSession, "delete"); err == nil {
+		t.Error("viewer should not be able to delete")
+	}
+}
+
+func TestAuthorizeNilSession(t *testing.T) {
+	auth := newTestAuth()
+	if err := auth.Authorize(nil, "read"); err != ErrNoSession {
+		t.Errorf("expected ErrNoSession, got %v", err)
+	}
+}
+
+func TestRevoke(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	session, _ := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "key-abc-123",
+	})
+
+	auth.Revoke(session.ID)
+
+	if err := auth.Authorize(session, "read"); err != ErrSessionRevoked {
+		t.Errorf("expected ErrSessionRevoked, got %v", err)
+	}
+}
+
+func TestRefresh(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	session, _ := auth.Authenticate(ctx, Credentials{
+		Type:   "basic",
+		UserID: "bob",
+		Secret: "secret456",
+	})
+
+	newSession, err := auth.Refresh(ctx, session)
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if newSession.UserID != session.UserID {
+		t.Errorf("expected same user, got %s", newSession.UserID)
+	}
+	if newSession.ID == session.ID {
+		t.Error("expected new session ID")
+	}
+	if newSession.Token == session.Token {
+		t.Error("expected new token")
+	}
+
+	// Old session should be revoked.
+	auth.mu.RLock()
+	revoked := auth.revokedSet[session.ID]
+	auth.mu.RUnlock()
+	if !revoked {
+		t.Error("expected old session to be revoked")
+	}
+}
+
+func TestRefreshRevokedSession(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	session, _ := auth.Authenticate(ctx, Credentials{
+		Type:  "api-key",
+		Token: "key-abc-123",
+	})
+
+	auth.Revoke(session.ID)
+
+	_, err := auth.Refresh(ctx, session)
+	if err != ErrSessionRevoked {
+		t.Errorf("expected ErrSessionRevoked, got %v", err)
+	}
+}
+
+func TestSessionLookup(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	session, _ := auth.Authenticate(ctx, Credentials{
+		Type:   "basic",
+		UserID: "alice",
+		Secret: "password123",
+	})
+
+	found, err := auth.Session(session.Token)
+	if err != nil {
+		t.Fatalf("Session: %v", err)
+	}
+	if found.UserID != "alice" {
+		t.Errorf("expected alice, got %s", found.UserID)
+	}
+}
+
+func TestSessionContext(t *testing.T) {
+	session := &Session{ID: "test", UserID: "alice"}
+	ctx := ContextWithSession(context.Background(), session)
+
+	found, ok := SessionFromContext(ctx)
+	if !ok {
+		t.Fatal("expected session in context")
+	}
+	if found.UserID != "alice" {
+		t.Errorf("expected alice, got %s", found.UserID)
+	}
+}
+
+func TestExpiredSession(t *testing.T) {
+	auth := newTestAuth()
+	auth.sessionTTL = -time.Hour // expired immediately
+
+	ctx := context.Background()
+	session, _ := auth.Authenticate(ctx, Credentials{
+		Type:   "basic",
+		UserID: "alice",
+		Secret: "password123",
+	})
+
+	err := auth.Authorize(session, "read")
+	if err != ErrSessionExpired {
+		t.Errorf("expected ErrSessionExpired, got %v", err)
+	}
+}
+
+func TestMultipleProviders(t *testing.T) {
+	auth := newTestAuth()
+	ctx := context.Background()
+
+	// Authenticate via API key.
+	s1, err := auth.Authenticate(ctx, Credentials{Type: "api-key", Token: "key-abc-123"})
+	if err != nil {
+		t.Fatalf("API key auth: %v", err)
+	}
+
+	// Authenticate via basic auth.
+	s2, err := auth.Authenticate(ctx, Credentials{Type: "basic", UserID: "bob", Secret: "secret456"})
+	if err != nil {
+		t.Fatalf("basic auth: %v", err)
+	}
+
+	// Both should work simultaneously.
+	if s1.UserID == s2.UserID {
+		t.Error("expected different users")
+	}
+	if err := auth.Authorize(s1, "delete"); err != nil {
+		t.Error("admin should delete")
+	}
+	if err := auth.Authorize(s2, "delete"); err == nil {
+		t.Error("editor should not delete")
+	}
+}

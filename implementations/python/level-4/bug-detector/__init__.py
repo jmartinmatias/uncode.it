@@ -1,0 +1,429 @@
+"""
+bug-detector — Level 4 Primitive
+
+Anomaly detection with probes, rules, health states, and alerts.
+The "immune system" organ.
+
+Composes from L3: monitor, pipeline, state-machine
+Composes from L2: result, validator, emitter
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import os
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import (
+    Any, Callable, Deque, Dict, List, Optional, TypeVar, Union,
+)
+
+# ─── Module loader ────────────────────────────────────────────────────────────
+
+def _load_module(name: str, path: str):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_here = os.path.dirname(os.path.abspath(__file__))
+_l3 = os.path.normpath(os.path.join(_here, '..', '..', 'level-3'))
+_l2 = os.path.normpath(os.path.join(_here, '..', '..', 'level-2'))
+
+# ─── L3 imports ───────────────────────────────────────────────────────────────
+
+_monitor_mod = _load_module('l4_bd_monitor', os.path.join(_l3, 'monitor', '__init__.py'))
+Monitor = _monitor_mod.Monitor
+
+_sm_mod = _load_module('l4_bd_sm', os.path.join(_l3, 'state-machine', '__init__.py'))
+state_machine = _sm_mod.state_machine
+
+_pipeline_mod = _load_module('l4_bd_pipeline', os.path.join(_l3, 'pipeline', '__init__.py'))
+
+# ─── L2 imports ───────────────────────────────────────────────────────────────
+
+_result_mod = _load_module('l4_bd_result', os.path.join(_l2, 'result', '__init__.py'))
+Ok = _result_mod.Ok
+Err = _result_mod.Err
+ok = _result_mod.ok
+err = _result_mod.err
+
+_emitter_mod = _load_module('l4_bd_emitter', os.path.join(_l2, 'emitter', '__init__.py'))
+Emitter = _emitter_mod.Emitter
+
+
+def _is_ok(x):
+    return type(x).__name__ == 'Ok'
+
+# ─── Data types ───────────────────────────────────────────────────────────────
+
+@dataclass
+class ProbeResult:
+    value: Any
+    response_ms: float
+    error: Optional[Exception] = None
+    timestamp: float = field(default_factory=time.time)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DetectionRule:
+    name: str
+    check: Callable[[ProbeResult], bool]  # True = anomaly
+    severity: str = 'warn'  # 'info', 'warn', 'critical'
+    consecutive: int = 1
+    window: Optional[Dict[str, int]] = None  # {'size': N, 'threshold': M}
+
+
+@dataclass
+class Alert:
+    rule: str
+    severity: str
+    reading: ProbeResult
+    history: List[ProbeResult]
+    timestamp: float
+    process: str
+    state: str
+    message: str
+
+
+@dataclass
+class BugDetectorOptions:
+    interval_ms: float = 5000
+    cooldown_ms: float = 60_000
+    max_history: int = 100
+    cb_threshold: int = 10
+    cb_reset_ms: float = 300_000
+
+
+HealthState = str  # 'healthy', 'degraded', 'critical', 'dead'
+
+
+# ─── Bug Detector ─────────────────────────────────────────────────────────────
+
+class BugDetector:
+    """
+    Observe a target, detect anomalies via rules, manage health state.
+
+    Usage:
+        detector = bug_detector(
+            target={'type': 'function', 'fn': my_probe},
+            rules=[DetectionRule(name='slow', check=lambda r: r.response_ms > 1000, severity='warn')],
+            alert_fn=lambda alert: print(alert),
+        )
+        detector.start()
+        ...
+        detector.stop()
+    """
+
+    def __init__(
+        self,
+        target: Dict[str, Any],
+        rules: List[DetectionRule],
+        alert_fn: Callable[[Alert], None],
+        options: Optional[BugDetectorOptions] = None,
+    ):
+        opts = options or BugDetectorOptions()
+        self._target = target
+        self._rules = list(rules)
+        self._alert_fn = alert_fn
+        self._interval_ms = opts.interval_ms
+        self._cooldown_ms = opts.cooldown_ms
+        self._max_history = opts.max_history
+        self._cb_threshold = opts.cb_threshold
+        self._cb_reset_ms = opts.cb_reset_ms
+
+        self._emitter = Emitter()
+        self._history: Deque[ProbeResult] = deque(maxlen=opts.max_history)
+        self._running = False
+        self._poll_task: Optional[asyncio.Task] = None
+        self._process_name = self._resolve_process_name()
+
+        # Rule state tracking
+        self._consecutive_counts: Dict[str, int] = {}  # rule_name -> consecutive anomaly count
+        self._window_history: Dict[str, Deque[bool]] = {}  # rule_name -> deque of bools
+        self._active_rules: Dict[str, bool] = {}  # rule_name -> currently anomalous
+        self._last_alert_time: Dict[str, float] = {}
+
+        # Circuit breaker state
+        self._consecutive_failures = 0
+        self._cb_open = False
+        self._cb_reset_at: Optional[float] = None
+
+        # State machine for health
+        self._sm = state_machine(
+            initial='healthy',
+            states={
+                'healthy': {'on': {
+                    'WARN': 'degraded',
+                    'CRITICAL': 'critical',
+                    'DEAD': 'dead',
+                }},
+                'degraded': {'on': {
+                    'CRITICAL': 'critical',
+                    'RECOVER': 'healthy',
+                    'DEAD': 'dead',
+                }},
+                'critical': {'on': {
+                    'DEGRADE': 'degraded',
+                    'RECOVER': 'healthy',
+                    'DEAD': 'dead',
+                }},
+                'dead': {'on': {
+                    'REVIVE': 'healthy',
+                }},
+            },
+        )
+
+    def _resolve_process_name(self) -> str:
+        t = self._target.get('type', 'unknown')
+        if t == 'function':
+            fn = self._target.get('fn')
+            return getattr(fn, '__name__', 'function')
+        elif t == 'http':
+            return self._target.get('url', 'http')
+        elif t == 'process':
+            return f'pid:{self._target.get("pid", "?")}'
+        elif t == 'custom':
+            return 'custom'
+        return t
+
+    # ── Context manager ──────────────────────────────────────────────────────
+
+    async def __aenter__(self) -> 'BugDetector':
+        self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.stop()
+
+    # ── Probe execution ──────────────────────────────────────────────────────
+
+    async def _probe(self) -> ProbeResult:
+        t = self._target.get('type', 'custom')
+        start = time.monotonic()
+        try:
+            if t == 'function':
+                fn = self._target['fn']
+                if asyncio.iscoroutinefunction(fn):
+                    value = await asyncio.wait_for(fn(), timeout=self._interval_ms * 2 / 1000)
+                else:
+                    value = fn()
+            elif t == 'custom':
+                probe_fn = self._target['probe']
+                if asyncio.iscoroutinefunction(probe_fn):
+                    value = await asyncio.wait_for(probe_fn(), timeout=self._interval_ms * 2 / 1000)
+                else:
+                    value = probe_fn()
+            else:
+                value = None
+
+            elapsed = (time.monotonic() - start) * 1000
+            result = ProbeResult(value=value, response_ms=elapsed)
+            self._consecutive_failures = 0
+            return result
+
+        except Exception as e:
+            elapsed = (time.monotonic() - start) * 1000
+            self._consecutive_failures += 1
+            return ProbeResult(value=None, response_ms=elapsed, error=e)
+
+    # ── Detection pipeline ───────────────────────────────────────────────────
+
+    def _evaluate_rules(self, reading: ProbeResult) -> None:
+        any_active_warn = False
+        any_active_critical = False
+
+        for rule in self._rules:
+            try:
+                is_anomaly = rule.check(reading)
+            except Exception:
+                is_anomaly = False
+
+            was_active = self._active_rules.get(rule.name, False)
+
+            # Window mode
+            if rule.window is not None:
+                win = self._window_history.setdefault(rule.name, deque(maxlen=rule.window['size']))
+                win.append(is_anomaly)
+                anomaly_count = sum(1 for x in win if x)
+                triggered = anomaly_count >= rule.window['threshold']
+            # Consecutive mode
+            elif rule.consecutive > 1:
+                if is_anomaly:
+                    self._consecutive_counts[rule.name] = self._consecutive_counts.get(rule.name, 0) + 1
+                else:
+                    self._consecutive_counts[rule.name] = 0
+                triggered = self._consecutive_counts[rule.name] >= rule.consecutive
+            else:
+                triggered = is_anomaly
+
+            if triggered and not was_active:
+                self._active_rules[rule.name] = True
+                now_ms = time.time() * 1000
+                last = self._last_alert_time.get(rule.name, 0)
+                if (now_ms - last) >= self._cooldown_ms:
+                    self._last_alert_time[rule.name] = now_ms
+                    alert = Alert(
+                        rule=rule.name,
+                        severity=rule.severity,
+                        reading=reading,
+                        history=list(self._history),
+                        timestamp=time.time(),
+                        process=self._process_name,
+                        state=self._sm.state(),
+                        message=f'Anomaly detected by rule "{rule.name}"',
+                    )
+                    self._alert_fn(alert)
+                    self._emitter.emit('alert', alert)
+
+            elif not triggered and was_active:
+                self._active_rules[rule.name] = False
+                self._emitter.emit('recovery', {
+                    'rule': rule.name,
+                    'reading': reading,
+                })
+
+            if self._active_rules.get(rule.name, False):
+                if rule.severity == 'critical':
+                    any_active_critical = True
+                elif rule.severity in ('warn', 'info'):
+                    any_active_warn = True
+
+        # Update state machine
+        current = self._sm.state()
+        if current == 'dead':
+            return
+
+        if any_active_critical:
+            if current in ('healthy', 'degraded'):
+                event = 'CRITICAL'
+                result = self._sm.send(event)
+                if _is_ok(result):
+                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+        elif any_active_warn:
+            if current == 'healthy':
+                result = self._sm.send('WARN')
+                if _is_ok(result):
+                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+            elif current == 'critical':
+                result = self._sm.send('DEGRADE')
+                if _is_ok(result):
+                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+        else:
+            if current in ('degraded', 'critical'):
+                result = self._sm.send('RECOVER')
+                if _is_ok(result):
+                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+
+    # ── Poll loop ─────────────────────────────────────────────────────────────
+
+    async def _poll_loop(self) -> None:
+        while self._running:
+            # Circuit breaker check
+            if self._cb_open:
+                if self._cb_reset_at and time.monotonic() >= self._cb_reset_at:
+                    # Half-open: try one probe
+                    reading = await self._probe()
+                    self._emitter.emit('probe', reading)
+                    if reading.error is None:
+                        self._cb_open = False
+                        self._consecutive_failures = 0
+                        old = self._sm.state()
+                        self._sm.send('REVIVE')
+                        self._emitter.emit('stateChange', {'from': old, 'to': 'healthy'})
+                    else:
+                        self._cb_reset_at = time.monotonic() + self._cb_reset_ms / 1000
+                else:
+                    await asyncio.sleep(self._interval_ms / 1000)
+                    continue
+            else:
+                reading = await self._probe()
+                self._emitter.emit('probe', reading)
+                self._history.append(reading)
+
+                # Check circuit breaker
+                if self._consecutive_failures >= self._cb_threshold:
+                    self._cb_open = True
+                    self._cb_reset_at = time.monotonic() + self._cb_reset_ms / 1000
+                    old = self._sm.state()
+                    self._sm.send('DEAD')
+                    self._emitter.emit('circuitOpen', {'failures': self._consecutive_failures})
+                    self._emitter.emit('stateChange', {'from': old, 'to': 'dead'})
+                else:
+                    self._evaluate_rules(reading)
+
+            await asyncio.sleep(self._interval_ms / 1000)
+
+    # ── Public API ────────────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        loop = asyncio.get_event_loop()
+        self._poll_task = loop.create_task(self._poll_loop())
+
+    def stop(self) -> None:
+        self._running = False
+        if self._poll_task:
+            self._poll_task.cancel()
+            self._poll_task = None
+
+    async def check(self) -> ProbeResult:
+        """Manual one-shot probe."""
+        reading = await self._probe()
+        self._history.append(reading)
+        self._emitter.emit('probe', reading)
+        self._evaluate_rules(reading)
+        return reading
+
+    def state(self) -> HealthState:
+        return self._sm.state()
+
+    def history(self, n: Optional[int] = None) -> List[ProbeResult]:
+        h = list(self._history)
+        if n is not None:
+            return h[-n:]
+        return h
+
+    def add_rule(self, rule: DetectionRule) -> None:
+        self._rules.append(rule)
+
+    def remove_rule(self, name: str) -> None:
+        self._rules = [r for r in self._rules if r.name != name]
+        self._active_rules.pop(name, None)
+        self._consecutive_counts.pop(name, None)
+        self._window_history.pop(name, None)
+
+    def on(self, event: str, fn: Callable) -> Callable:
+        return self._emitter.on(event, fn)
+
+
+# ─── Factory ──────────────────────────────────────────────────────────────────
+
+def bug_detector(
+    target: Dict[str, Any],
+    rules: List[DetectionRule],
+    alert_fn: Callable[[Alert], None],
+    options: Optional[BugDetectorOptions] = None,
+) -> BugDetector:
+    """Create a bug detector."""
+    return BugDetector(target, rules, alert_fn, options)
+
+
+__all__ = [
+    'bug_detector',
+    'BugDetector',
+    'BugDetectorOptions',
+    'DetectionRule',
+    'ProbeResult',
+    'Alert',
+    'HealthState',
+]

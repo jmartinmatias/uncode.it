@@ -1,0 +1,499 @@
+/**
+ * api-gateway --- Level 4
+ *
+ * External-facing HTTP service layer. Routes requests, applies middleware
+ * (auth, CORS, rate-limit), caches responses, and supports graceful shutdown.
+ *
+ * Composes from:
+ *   - Level-3 router     (request routing with path params)
+ *   - Level-3 middleware  (interceptor chain)
+ *   - Level-3 cache       (response caching)
+ *   - Level-3 monitor     (request metrics and health)
+ *   - Level-3 state-machine (gateway lifecycle)
+ *   - Level-2 result      (Result type)
+ *   - Level-2 emitter     (event system)
+ */
+
+import { router, type Router, type RouterBuilder, type Params } from '../../level-3/router/router'
+import { middleware as createMiddleware, composeMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
+import { Cache, createCache } from '../../level-3/cache/cache'
+import { monitor as createMonitor, type Monitor } from '../../level-3/monitor/monitor'
+import { stateMachine, type Machine } from '../../level-3/state-machine/state-machine'
+import { type Result, ok, err, isOk } from '../../level-2/result/index'
+import { emitter as createEmitter, type Emitter } from '../../level-2/emitter/index'
+
+// ---- Types ----
+
+export interface CorsConfig {
+  allowOrigins: string[]
+  allowMethods?: string[]
+  allowHeaders?: string[]
+  maxAge?: number
+}
+
+export interface RateLimitConfig {
+  windowMs: number
+  max: number
+}
+
+export interface AuthConfig {
+  /** Async function that validates a request and returns true/false */
+  validate: (req: GatewayRequest) => Promise<boolean> | boolean
+}
+
+export interface RouteConfig {
+  method: string
+  path: string
+  handler: RouteHandler
+}
+
+export interface MiddlewareConfig {
+  name: string
+  fn: MiddlewareFn<GatewayRequest, GatewayResponse>
+}
+
+export interface GatewayConfig {
+  port?: number
+  routes?: RouteConfig[]
+  middleware?: MiddlewareConfig[]
+  rateLimit?: RateLimitConfig
+  cors?: CorsConfig
+  auth?: AuthConfig
+  cacheTtlMs?: number
+}
+
+export interface GatewayRequest {
+  method: string
+  path: string
+  headers: Record<string, string>
+  body?: unknown
+  params?: Params
+  clientId?: string
+  /** Attached by auth middleware */
+  authenticated?: boolean
+}
+
+export interface GatewayResponse {
+  status: number
+  headers: Record<string, string>
+  body: unknown
+}
+
+export type RouteHandler = (req: GatewayRequest) => GatewayResponse | Promise<GatewayResponse>
+
+export type GatewayEventMap = {
+  request: GatewayRequest
+  response: { request: GatewayRequest; response: GatewayResponse; durationMs: number }
+  error: { request: GatewayRequest; error: Error }
+  start: void
+  stop: void
+}
+
+export type GatewayEventName = keyof GatewayEventMap
+
+export interface GatewayStatus {
+  state: string
+  uptime: number
+  requests: number
+  errors: number
+  activeConnections: number
+  cacheSize: number
+}
+
+export interface Gateway {
+  start(): Promise<void>
+  stop(): Promise<void>
+  route(method: string, path: string, handler: RouteHandler): void
+  use(mw: MiddlewareFn<GatewayRequest, GatewayResponse>): void
+  status(): GatewayStatus
+  handleRequest(req: GatewayRequest): Promise<GatewayResponse>
+  on<E extends GatewayEventName>(event: E, fn: (data: GatewayEventMap[E]) => void): () => void
+}
+
+// ---- Rate limiter (sliding window per-client) ----
+
+interface RateLimitEntry {
+  timestamps: number[]
+}
+
+class RateLimiter {
+  private readonly windowMs: number
+  private readonly max: number
+  private readonly clients = new Map<string, RateLimitEntry>()
+
+  constructor(config: RateLimitConfig) {
+    this.windowMs = config.windowMs
+    this.max = config.max
+  }
+
+  check(clientId: string): boolean {
+    const now = Date.now()
+    const cutoff = now - this.windowMs
+    let entry = this.clients.get(clientId)
+    if (!entry) {
+      entry = { timestamps: [] }
+      this.clients.set(clientId, entry)
+    }
+    // Remove timestamps outside the window
+    entry.timestamps = entry.timestamps.filter(t => t > cutoff)
+    if (entry.timestamps.length >= this.max) {
+      return false // rate limited
+    }
+    entry.timestamps.push(now)
+    return true
+  }
+}
+
+// ---- Factory ----
+
+export function apiGateway(config: GatewayConfig = {}): Gateway {
+  const events = createEmitter<GatewayEventMap>()
+
+  // ---- State machine: starting -> running -> draining -> stopped ----
+  const lifecycle = stateMachine({
+    initial: 'stopped',
+    states: {
+      stopped: { on: { START: 'starting' } },
+      starting: { on: { STARTED: 'running' } },
+      running: { on: { STOP: 'draining' } },
+      draining: { on: { DRAINED: 'stopped' } },
+    },
+  })
+
+  // ---- Route registry ----
+  type RouteKey = string // "METHOD:path"
+  const routeHandlers = new Map<string, { path: string; handler: RouteHandler }>()
+  let routerInstance: Router<string, { method: string; handler: RouteHandler }> | null = null
+
+  function rebuildRouter(): void {
+    let builder = router<string, { method: string; handler: RouteHandler }>()
+    for (const [key, entry] of routeHandlers) {
+      const method = key.split(':')[0]
+      builder = builder.route(entry.path, (_input: string, params: Params) => ({
+        method,
+        handler: entry.handler,
+      }))
+    }
+    routerInstance = builder.build()
+  }
+
+  // Register initial routes
+  if (config.routes) {
+    for (const r of config.routes) {
+      const key = `${r.method.toUpperCase()}:${r.path}`
+      routeHandlers.set(key, { path: r.path, handler: r.handler })
+    }
+  }
+
+  // ---- Response cache ----
+  const responseCache = createCache<string, GatewayResponse>({
+    maxSize: 1000,
+    ttlMs: config.cacheTtlMs ?? 0,
+  })
+
+  // ---- Rate limiter ----
+  const rateLimiter = config.rateLimit ? new RateLimiter(config.rateLimit) : null
+
+  // ---- Metrics ----
+  let startTime = 0
+  let requestCount = 0
+  let errorCount = 0
+  let activeConnections = 0
+
+  // ---- Monitor for health ----
+  const healthMonitor = createMonitor(
+    () => ({
+      uptime: startTime > 0 ? Date.now() - startTime : 0,
+      requests: requestCount,
+      errors: errorCount,
+      activeConnections,
+    }),
+    { intervalMs: 10000 },
+  )
+
+  // ---- Custom middleware stack ----
+  const customMiddlewares: Array<MiddlewareFn<GatewayRequest, GatewayResponse>> = []
+  if (config.middleware) {
+    for (const m of config.middleware) {
+      customMiddlewares.push(m.fn)
+    }
+  }
+
+  // ---- Build CORS headers ----
+  function corsHeaders(req: GatewayRequest): Record<string, string> {
+    if (!config.cors) return {}
+    const origin = req.headers['origin'] || req.headers['Origin'] || ''
+    const allowed = config.cors.allowOrigins.includes('*') || config.cors.allowOrigins.includes(origin)
+    if (!allowed) return {}
+    const headers: Record<string, string> = {
+      'Access-Control-Allow-Origin': config.cors.allowOrigins.includes('*') ? '*' : origin,
+    }
+    if (config.cors.allowMethods) {
+      headers['Access-Control-Allow-Methods'] = config.cors.allowMethods.join(', ')
+    }
+    if (config.cors.allowHeaders) {
+      headers['Access-Control-Allow-Headers'] = config.cors.allowHeaders.join(', ')
+    }
+    if (config.cors.maxAge !== undefined) {
+      headers['Access-Control-Max-Age'] = String(config.cors.maxAge)
+    }
+    return headers
+  }
+
+  // ---- Request handler ----
+  async function handleRequest(req: GatewayRequest): Promise<GatewayResponse> {
+    const start = Date.now()
+    requestCount++
+    activeConnections++
+
+    try {
+      // Emit request event
+      events.emit('request', req)
+
+      // Check lifecycle state
+      const currentState = lifecycle.state()
+      if (currentState !== 'running') {
+        const response: GatewayResponse = {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+          body: { error: 'Service unavailable', state: currentState },
+        }
+        return response
+      }
+
+      // CORS preflight
+      if (req.method === 'OPTIONS' && config.cors) {
+        const response: GatewayResponse = {
+          status: 204,
+          headers: { ...corsHeaders(req) },
+          body: null,
+        }
+        return response
+      }
+
+      // Build the middleware chain for this request
+      let chain = createMiddleware<GatewayRequest, GatewayResponse>(
+        // Logging middleware (outermost)
+        async (input, next) => {
+          const resp = await next(input)
+          return resp
+        },
+      )
+
+      // CORS middleware
+      if (config.cors) {
+        chain = chain.use(async (input, next) => {
+          const resp = await next(input)
+          const cors = corsHeaders(input)
+          return { ...resp, headers: { ...resp.headers, ...cors } }
+        })
+      }
+
+      // Auth middleware
+      if (config.auth) {
+        chain = chain.use(async (input, next) => {
+          // Skip auth for health endpoint
+          if (input.path === '/health') {
+            return next(input)
+          }
+          const valid = await config.auth!.validate(input)
+          if (!valid) {
+            return {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' },
+              body: { error: 'Unauthorized' },
+            }
+          }
+          return next({ ...input, authenticated: true })
+        })
+      }
+
+      // Rate limiting middleware
+      if (rateLimiter) {
+        chain = chain.use(async (input, next) => {
+          const clientId = input.clientId || input.headers['x-client-id'] || 'anonymous'
+          if (!rateLimiter.check(clientId)) {
+            return {
+              status: 429,
+              headers: {
+                'Content-Type': 'application/json',
+                'Retry-After': String(Math.ceil((config.rateLimit!.windowMs) / 1000)),
+              },
+              body: { error: 'Too many requests' },
+            }
+          }
+          return next(input)
+        })
+      }
+
+      // Custom middlewares
+      for (const mw of customMiddlewares) {
+        chain = chain.use(mw)
+      }
+
+      // Terminal handler middleware: route dispatch + caching
+      chain = chain.use(async (input, _next) => {
+        // Health endpoint
+        if (input.path === '/health') {
+          return {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+            body: {
+              status: 'ok',
+              uptime: startTime > 0 ? Date.now() - startTime : 0,
+              requests: requestCount,
+              errors: errorCount,
+              activeConnections,
+            },
+          }
+        }
+
+        // Check response cache for GET requests
+        if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
+          const cacheKey = `${input.method}:${input.path}`
+          const cached = responseCache.get(cacheKey)
+          if (cached.kind === 'some') {
+            return cached.value
+          }
+        }
+
+        // Route matching: rebuild router if needed
+        if (!routerInstance) {
+          rebuildRouter()
+        }
+
+        // Find matching route by trying METHOD:path pattern
+        let matchedHandler: RouteHandler | null = null
+        let matchedParams: Params = {}
+
+        // Try exact method:path match first
+        for (const [key, entry] of routeHandlers) {
+          const method = key.split(':')[0]
+          if (method !== input.method.toUpperCase()) continue
+
+          // Build a single-route router to test path params
+          const singleRouter = router<string, boolean>()
+            .route(entry.path, () => true)
+            .build()
+
+          const matchResult = singleRouter.match(input.path)
+          if (matchResult.kind === 'ok') {
+            matchedHandler = entry.handler
+            matchedParams = matchResult.value.params
+            break
+          }
+        }
+
+        if (!matchedHandler) {
+          return {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+            body: { error: 'Not found' },
+          }
+        }
+
+        try {
+          const response = await matchedHandler({ ...input, params: matchedParams })
+
+          // Cache GET responses
+          if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
+            const cacheKey = `${input.method}:${input.path}`
+            responseCache.set(cacheKey, response)
+          }
+
+          return response
+        } catch (handlerError) {
+          errorCount++
+          const error = handlerError instanceof Error ? handlerError : new Error(String(handlerError))
+          events.emit('error', { request: input, error })
+          return {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+            body: { error: 'Internal server error' },
+          }
+        }
+      })
+
+      // Run the middleware chain
+      const result = await chain.run(req)
+      let response: GatewayResponse
+
+      if (result.kind === 'ok') {
+        response = result.value
+      } else {
+        errorCount++
+        events.emit('error', { request: req, error: result.error })
+        response = {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+          body: { error: 'Internal server error' },
+        }
+      }
+
+      const durationMs = Date.now() - start
+      events.emit('response', { request: req, response, durationMs })
+      return response
+    } finally {
+      activeConnections--
+    }
+  }
+
+  // ---- Gateway object ----
+  const gateway: Gateway = {
+    async start(): Promise<void> {
+      lifecycle.send('START')
+      startTime = Date.now()
+      rebuildRouter()
+      healthMonitor.start()
+      lifecycle.send('STARTED')
+      events.emit('start', undefined as unknown as void)
+    },
+
+    async stop(): Promise<void> {
+      lifecycle.send('STOP')
+      healthMonitor.stop()
+
+      // Wait for active connections to drain (with timeout)
+      const drainStart = Date.now()
+      const drainTimeout = 5000
+      while (activeConnections > 0 && Date.now() - drainStart < drainTimeout) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+
+      responseCache.clear()
+      lifecycle.send('DRAINED')
+      events.emit('stop', undefined as unknown as void)
+    },
+
+    route(method: string, path: string, handler: RouteHandler): void {
+      const key = `${method.toUpperCase()}:${path}`
+      routeHandlers.set(key, { path, handler })
+      routerInstance = null // invalidate
+    },
+
+    use(mw: MiddlewareFn<GatewayRequest, GatewayResponse>): void {
+      customMiddlewares.push(mw)
+    },
+
+    status(): GatewayStatus {
+      return {
+        state: lifecycle.state(),
+        uptime: startTime > 0 ? Date.now() - startTime : 0,
+        requests: requestCount,
+        errors: errorCount,
+        activeConnections,
+        cacheSize: responseCache.size(),
+      }
+    },
+
+    handleRequest,
+
+    on<E extends GatewayEventName>(event: E, fn: (data: GatewayEventMap[E]) => void): () => void {
+      return events.on(event, fn)
+    },
+  }
+
+  return gateway
+}
+
+export default { apiGateway }
