@@ -2,7 +2,7 @@
 
 *Strip code down to its universal essence.*
 
-Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to autonomous agents, through six locked and tested layers.
+Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to a self-building factory, through seven locked and tested layers.
 
 ## What Is This?
 
@@ -14,6 +14,7 @@ An AI-driven software factory that builds software from the absolute bottom up:
 4. **Cells (L3)** — 10 functional units built from proteins (api-client, router, state-machine...)
 5. **Organs (L4)** — 7 system components built from cells (api-gateway, auth-system, event-bus...)
 6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent)
+7. **Factory (L6)** — 3 meta-primitives that build all other levels (factory, council, evolver)
 
 Every primitive is:
 - **Specified** in language-agnostic pseudocode
@@ -45,7 +46,11 @@ Level 4: Organs (7)               api-gateway, auth-system, bug-detector, data-p
          |  5.0/5.0 LOCKED (TS + Python + Go)
 Level 5: Organisms (3)            web-service, cli-tool, agent
          |  5.0/5.0 LOCKED (TS + Python + Go)
+Level 6: Factory (3)              factory, council, evolver
+         |  5.0/5.0 LOCKED (TS + Python + Go)
 ```
+
+The ouroboros: Level 6 composes all lower levels to *build* all lower levels. The factory is itself a primitive.
 
 Each level inherits from the one below. Never rewrites. Optimization at Level 0 cascades upward through everything.
 
@@ -53,24 +58,24 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 75 |
+| **Unique primitives** | 78 |
 | **Languages** | 3 (TypeScript, Python, Go) |
-| **Total implementations** | 225 |
-| **Total tests** | 3,500+ |
+| **Total implementations** | 234 |
+| **Total tests** | 3,600+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 all dimensions |
-| **Levels** | 6 (L0-L5) |
+| **Levels** | 7 (L0-L6) |
 
 ## Languages
 
 One spec. Three idiomatic implementations. Each language on its own terms:
 
-| Language | L0 | L1 | L2 | L3 | L4 | L5 | Total |
-|----------|----|----|----|----|----|----|-------|
-| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | **75** |
-| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | **75** |
-| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | **75** |
-| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | **225** |
+| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | Total |
+|----------|----|----|----|----|----|----|-----|-------|
+| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | **78** |
+| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | **78** |
+| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | **78** |
+| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | 9 | **234** |
 
 ### Language-Native Patterns
 
@@ -122,6 +127,18 @@ find implementations/go -name "go.mod" -execdir go test ./... \;
 # Cross-language verification
 python3 scripts/cross_verify.py --all
 ```
+
+## L6: The Self-Building Factory
+
+Level 6 is the ouroboros — three meta-primitives that build everything below:
+
+| Primitive | Purpose | Composes |
+|-----------|---------|----------|
+| **factory** | Autonomous build runtime: spec → code → evaluate → lock | L5 agent, L4 task-engine, event-bus, data-pipeline |
+| **council** | 5-agent evaluation engine as a composable primitive | L5 agent (×5 specialized lenses), L4 task-engine |
+| **evolver** | Self-improvement via A/B testing build strategies | L5 agent, L4 data-pipeline, bug-detector |
+
+The factory reads a spec, invokes a builder agent, evaluates the output via council, retries on failure, locks on success, and progresses to the next level. The evolver optimizes the factory's own strategies by running controlled experiments and selecting winners.
 
 ## Repository Structure
 
