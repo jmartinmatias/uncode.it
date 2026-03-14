@@ -1,18 +1,18 @@
 {
-  "last_updated": "2026-03-14T02:19:45.574024+00:00",
+  "last_updated": "2026-03-14T02:49:11.217172+00:00",
   "summary": {
     "total_primitives": 185,
-    "locked": 165,
-    "building": 13,
-    "blocked": 2,
+    "locked": 179,
+    "building": 1,
+    "blocked": 0,
     "queued": 5,
-    "avg_score": 4.91
+    "avg_score": 4.97
   },
   "by_language": {
     "typescript": {
-      "locked": 50,
+      "locked": 64,
       "total": 65,
-      "avg_score": 4.8
+      "avg_score": 4.97
     },
     "python": {
       "locked": 60,
@@ -43,20 +43,20 @@
       "avg_score": 5.0
     },
     "2": {
-      "locked": 32,
+      "locked": 44,
       "total": 45,
-      "building": 13,
+      "building": 1,
       "blocked": 0,
       "queued": 0,
       "avg_score": null
     },
     "3": {
-      "locked": 18,
+      "locked": 20,
       "total": 20,
       "building": 0,
-      "blocked": 2,
+      "blocked": 0,
       "queued": 0,
-      "avg_score": 3.17
+      "avg_score": null
     }
   },
   "history": [
@@ -1102,6 +1102,76 @@
       "timestamp": "2026-03-14T02:19:45.573386+00:00",
       "event": "primitive_building",
       "target": "typescript/L2/batch"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/option"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/result"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/list"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/iterator"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/fetcher"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/stream"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/emitter"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/circuit-breaker"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/scheduler"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/pool"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/lens"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L2/batch"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/api-client"
+    },
+    {
+      "timestamp": "2026-03-14T02:49:11.216575+00:00",
+      "event": "primitive_locked",
+      "target": "typescript/L3/cache"
     }
   ],
   "_primitives": {
@@ -1386,31 +1456,31 @@
       "has_spec": true
     },
     "typescript/L2/option": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/result": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/list": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/iterator": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/validator": {
@@ -1435,71 +1505,71 @@
       "has_spec": true
     },
     "typescript/L2/fetcher": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/stream": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/emitter": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/circuit-breaker": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/scheduler": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/pool": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/lens": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L2/batch": {
-      "status": "building",
+      "status": "locked",
       "score": null,
       "has_impl": true,
-      "has_test": false,
+      "has_test": true,
       "has_spec": true
     },
     "typescript/L3/api-client": {
-      "status": "blocked",
-      "score": 3.0,
+      "status": "locked",
+      "score": null,
       "has_impl": true,
       "has_test": true,
       "has_spec": true
     },
     "typescript/L3/cache": {
-      "status": "blocked",
-      "score": 3.33,
+      "status": "locked",
+      "score": null,
       "has_impl": true,
       "has_test": true,
       "has_spec": true
