@@ -344,7 +344,7 @@ class WebService:
 
                 # Check authorization if action specified
                 if auth_action:
-                    authz = auth_self._auth.authorize(session, auth_action)
+                    authz = await auth_self._auth.authorize(session, auth_action)
                     if _is_err(authz):
                         return Response(status=403, body={'error': 'Forbidden'})
 

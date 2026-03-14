@@ -5,8 +5,7 @@ An autonomous AI agent with planning, tool execution, memory, and safety.
 The most complex organism -- and the one that builds all the others.
 Zero new primitives -- pure composition.
 
-Composes from L4: task-engine, event-bus, data-pipeline, api-gateway,
-                  notification-system
+Composes from L4: task-engine, event-bus, notification-system
 """
 
 from __future__ import annotations
@@ -52,21 +51,13 @@ EventBus = _eb_mod.EventBus
 EventBusOptions = _eb_mod.EventBusOptions
 event_bus = _eb_mod.event_bus
 
-_dp_mod = _load_module('l5_ag_dp', os.path.join(_l4, 'data-pipeline', '__init__.py'))
-DataPipeline = _dp_mod.DataPipeline
-DataPipelineConfig = _dp_mod.DataPipelineConfig
-StageConfig = _dp_mod.StageConfig
-data_pipeline = _dp_mod.data_pipeline
-
-_gw_mod = _load_module('l5_ag_gw', os.path.join(_l4, 'api-gateway', '__init__.py'))
-Gateway = _gw_mod.Gateway
-GatewayConfig = _gw_mod.GatewayConfig
-api_gateway = _gw_mod.api_gateway
-
 _ns_mod = _load_module('l5_ag_ns', os.path.join(_l4, 'notification-system', '__init__.py'))
 NotificationSystem = _ns_mod.NotificationSystem
 NotificationConfig = _ns_mod.NotificationConfig
 notification_system = _ns_mod.notification_system
+
+_l2 = os.path.normpath(os.path.join(_here, '..', '..', 'level-2'))
+_result_mod = _load_module('l5_ag_result', os.path.join(_l2, 'result', '__init__.py'))
 
 
 def _is_ok(x: Any) -> bool:
@@ -252,14 +243,6 @@ class Agent:
                         })
                         self._status.state = 'idle'
                         self._status.current_task = None
-                        # Return Err-like via task engine's err
-                        _result_mod = _load_module(
-                            'l5_ag_result_err',
-                            os.path.join(
-                                os.path.normpath(os.path.join(_here, '..', '..', 'level-2')),
-                                'result', '__init__.py',
-                            ),
-                        )
                         return _result_mod.err(Exception('Output validation failed'))
 
                 self._event_bus.publish('complete', {'output': output})
@@ -279,13 +262,6 @@ class Agent:
             self._status.state = 'idle'
             self._status.current_task = None
             self._event_bus.publish('error', {'error': str(e)})
-            _result_mod = _load_module(
-                'l5_ag_result_err2',
-                os.path.join(
-                    os.path.normpath(os.path.join(_here, '..', '..', 'level-2')),
-                    'result', '__init__.py',
-                ),
-            )
             return _result_mod.err(e)
 
     def status(self) -> AgentStatus:
@@ -374,13 +350,6 @@ class Agent:
     async def _execute_plan(self, plan: List[PlanStep], original_task: str) -> Any:
         """Execute plan steps via the task engine (ReAct pattern)."""
         if not plan:
-            _result_mod = _load_module(
-                'l5_ag_result_ok',
-                os.path.join(
-                    os.path.normpath(os.path.join(_here, '..', '..', 'level-2')),
-                    'result', '__init__.py',
-                ),
-            )
             return _result_mod.ok(None)
 
         # Convert plan steps to task-engine steps
@@ -478,7 +447,7 @@ class Agent:
 
     # -- Memory internal -----------------------------------------------------
 
-    def _store_memory(self, key: str, value: Any, tags: List[str] = None) -> None:
+    def _store_memory(self, key: str, value: Any, tags: Optional[List[str]] = None) -> None:
         if len(self._memory) >= self._config.memory.max_entries:
             # Evict oldest
             oldest_key = min(self._memory, key=lambda k: self._memory[k].timestamp)

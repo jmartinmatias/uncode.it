@@ -14,12 +14,8 @@
  *   - Level-3 middleware            (pre/post command hooks)
  */
 
-import { taskEngine, type TaskEngine } from '../../level-4/task-engine/task-engine'
-import { dataPipeline, type DataPipeline } from '../../level-4/data-pipeline/data-pipeline'
-import { eventBus, type EventBus } from '../../level-4/event-bus/event-bus'
-import { notificationSystem, type NotificationSystem } from '../../level-4/notification-system/notification-system'
-import { router, type Router } from '../../level-3/router/router'
-import { store, type Store } from '../../level-3/store/store'
+import { eventBus } from '../../level-4/event-bus/event-bus'
+import { store } from '../../level-3/store/store'
 import { middleware as createMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
 
 // ---- Types ----
@@ -250,9 +246,6 @@ export function cliTool(config: CLIConfig): CLI {
   // L4: Event bus for inter-command communication
   const bus = eventBus()
 
-  // L4: Task engine for command execution
-  const engine = taskEngine()
-
   // L3: Store for configuration state
   const configStore = store<Record<string, unknown>>({})
 
@@ -264,24 +257,6 @@ export function cliTool(config: CLIConfig): CLI {
     { name: 'version', alias: 'V', description: 'Show version', type: 'boolean' },
     { name: 'format', alias: 'f', description: 'Output format: json, plain, table', type: 'string', default: 'plain' },
   ]
-
-  // L4: Notification system for output delivery
-  let outputBuffer: string[] = []
-  const notifications = notificationSystem({
-    channels: {
-      stdout: {
-        send: async (_to, _subject, body) => {
-          outputBuffer.push(body)
-          return { status: 'sent' }
-        },
-      },
-    },
-    templates: {
-      output: { subject: 'CLI Output', body: '{{message}}' },
-      error: { subject: 'CLI Error', body: 'Error: {{message}}' },
-    },
-    defaults: { channel: 'stdout', priority: 'normal' },
-  })
 
   // Build middleware chain from config
   function buildMiddleware(): Middleware<CommandContext, CommandResult> {
@@ -361,7 +336,6 @@ export function cliTool(config: CLIConfig): CLI {
 
   const cli: CLI = {
     async run(argv: string[]): Promise<CommandResult> {
-      outputBuffer = []
       const allCmdOpts = collectAllCommandOpts(commands)
       const parsed = parseArgv(argv, allGlobalOpts, allCmdOpts)
 

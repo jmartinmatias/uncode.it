@@ -18,7 +18,6 @@
 
 import { taskEngine, type TaskEngine, type StepDefinition } from '../../level-4/task-engine/task-engine'
 import { eventBus, type EventBus } from '../../level-4/event-bus/event-bus'
-import { dataPipeline, type DataPipeline } from '../../level-4/data-pipeline/data-pipeline'
 import { notificationSystem, type NotificationSystem } from '../../level-4/notification-system/notification-system'
 import { stateMachine, type Machine } from '../../level-3/state-machine/state-machine'
 import { store, type Store } from '../../level-3/store/store'
@@ -159,7 +158,20 @@ function defaultPlanner(task: string, tools: ToolConfig[], _memory: MemorySnapsh
   return steps
 }
 
+const AGENT_STATES: ReadonlySet<string> = new Set<AgentState>(['idle', 'planning', 'executing', 'reporting', 'error', 'stopped'])
+
+function isAgentState(s: string): s is AgentState {
+  return AGENT_STATES.has(s)
+}
+
 // ---- Factory ----
+
+// Stable cache key: sorts object keys to produce consistent output regardless of insertion order
+function stableCacheKey(toolName: string, input: Record<string, unknown>): string {
+  const sortedKeys = Object.keys(input).sort()
+  const parts = sortedKeys.map(k => `${k}:${typeof input[k] === 'object' ? JSON.stringify(input[k], Object.keys(input[k] as object).sort()) : String(input[k])}`)
+  return `${toolName}|${parts.join('|')}`
+}
 
 export function agent(config: AgentConfig): Agent {
   const {
@@ -214,8 +226,8 @@ export function agent(config: AgentConfig): Agent {
       })
     : null
 
-  // L3: Middleware for safety checks
-  const safetyMiddleware = createMiddleware<{ tool: string; input: Record<string, unknown> }, unknown>(
+  // L3: Safety middleware chain (built once, reused for every tool call)
+  const safetyPipeline = createMiddleware<{ tool: string; input: Record<string, unknown>; execute: (input: Record<string, unknown>) => unknown | Promise<unknown> }, unknown>(
     async (req, next) => {
       // Check tool allowlist
       if (allowedTools && !allowedTools.includes(req.tool)) {
@@ -223,13 +235,19 @@ export function agent(config: AgentConfig): Agent {
       }
       return next(req)
     },
-  )
+  ).use(async (req, _next) => {
+    // Terminal handler: execute the tool
+    return req.execute(req.input)
+  })
 
   // Tool registry
   const toolMap = new Map<string, ToolConfig>()
   for (const tool of tools) {
     toolMap.set(tool.name, tool)
   }
+
+  // Concurrency guard: prevent concurrent run() calls sharing mutable state
+  let running = false
 
   // Metrics
   let totalCost = 0
@@ -281,18 +299,20 @@ export function agent(config: AgentConfig): Agent {
 
     emit('tool:call', { tool: toolName, input })
 
-    // Check cache
-    const cacheKey = `${toolName}:${JSON.stringify(input)}`
+    // Check cache (stable key: sorted object keys to avoid ordering differences)
+    const cacheKey = stableCacheKey(toolName, input)
     const cached = toolCache.get(cacheKey)
     if (cached.kind === 'some') {
       emit('tool:result', { tool: toolName, result: cached.value, durationMs: 0, cost: 0 })
       return cached.value
     }
 
-    // Safety: run through middleware
-    const safetyResult = await safetyMiddleware.use(async (req, _next) => {
-      const start = Date.now()
-      const result = await tool.execute(req.input)
+    // Safety: run through pre-built middleware chain (no per-call rebuild)
+    const start = Date.now()
+    const safetyResult = await safetyPipeline.run({ tool: toolName, input, execute: tool.execute })
+
+    if (safetyResult.kind === 'ok') {
+      const result = safetyResult.value
       const durationMs = Date.now() - start
       const cost = tool.cost ?? 0
 
@@ -323,18 +343,14 @@ export function agent(config: AgentConfig): Agent {
       })
 
       return result
-    }).run({ tool: toolName, input })
-
-    if (safetyResult.kind === 'ok') {
-      return safetyResult.value
-    } else {
-      addMemory({
-        key: `error:${toolName}`,
-        value: safetyResult.error.message,
-        type: 'error',
-      })
-      throw safetyResult.error
     }
+
+    addMemory({
+      key: `error:${toolName}`,
+      value: safetyResult.error.message,
+      type: 'error',
+    })
+    throw safetyResult.error
   }
 
   const agentInstance: Agent = {
@@ -342,6 +358,11 @@ export function agent(config: AgentConfig): Agent {
       if (lifecycle.state() === 'stopped') {
         return { ok: false, error: 'Agent is stopped' }
       }
+
+      if (running) {
+        return { ok: false, error: 'Agent is already executing a task. Concurrent run() calls are not supported.' }
+      }
+      running = true
 
       currentTask = task
       startTime = Date.now()
@@ -405,7 +426,9 @@ export function agent(config: AgentConfig): Agent {
               to: 'system',
               template: 'agent-result',
               data: { task, result: JSON.stringify(result.value) },
-            }).catch(() => {})
+            }).catch((e) => {
+              bus.publish('notification:error', { error: e instanceof Error ? e.message : String(e) })
+            })
           }
 
           lifecycle.send('DONE')
@@ -430,13 +453,15 @@ export function agent(config: AgentConfig): Agent {
 
         currentTask = undefined
         return { ok: false, error: errorMsg }
+      } finally {
+        running = false
       }
     },
 
     status(): AgentStatus {
       return {
         name,
-        state: lifecycle.state() as AgentState,
+        state: isAgentState(lifecycle.state()) ? lifecycle.state() as AgentState : 'error',
         currentTask,
         stepsCompleted,
         totalCost,

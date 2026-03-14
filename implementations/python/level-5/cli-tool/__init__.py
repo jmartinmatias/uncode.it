@@ -5,7 +5,7 @@ A complete command-line application composing L4 organs. Parses arguments,
 routes to commands, executes workflows, and reports results.
 Zero new primitives -- pure composition.
 
-Composes from L4: task-engine, data-pipeline, event-bus, notification-system
+Composes from L4: task-engine, event-bus, notification-system
 """
 
 from __future__ import annotations
@@ -44,11 +44,6 @@ TaskEngine = _te_mod.TaskEngine
 TaskEngineConfig = _te_mod.TaskEngineConfig
 task_engine = _te_mod.task_engine
 Step = _te_mod.Step
-
-_dp_mod = _load_module('l5_cli_dp', os.path.join(_l4, 'data-pipeline', '__init__.py'))
-DataPipeline = _dp_mod.DataPipeline
-DataPipelineConfig = _dp_mod.DataPipelineConfig
-data_pipeline = _dp_mod.data_pipeline
 
 _eb_mod = _load_module('l5_cli_eb', os.path.join(_l4, 'event-bus', '__init__.py'))
 EventBus = _eb_mod.EventBus

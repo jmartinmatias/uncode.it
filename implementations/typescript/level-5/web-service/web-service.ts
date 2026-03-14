@@ -101,6 +101,13 @@ export function webService(config: WebServiceConfig): WebService {
   // 2. Auth system
   const auth = config.auth ? authSystem(config.auth) : null
 
+  // Helper: extract auth token from request (single source of truth)
+  function extractToken(req: GatewayRequest): string | undefined {
+    return req.headers['authorization']?.replace(/^Bearer\s+/i, '')
+      || req.headers['Authorization']?.replace(/^Bearer\s+/i, '')
+      || undefined
+  }
+
   // 3. API gateway
   const gatewayConfig: GatewayConfig = {
     port: config.port,
@@ -111,8 +118,7 @@ export function webService(config: WebServiceConfig): WebService {
   if (auth) {
     gatewayConfig.auth = {
       validate: (req: GatewayRequest) => {
-        const token = req.headers['authorization']?.replace(/^Bearer\s+/i, '')
-          || req.headers['Authorization']?.replace(/^Bearer\s+/i, '')
+        const token = extractToken(req)
         if (!token) return false
         const session = auth.session(token)
         return session !== null
@@ -129,8 +135,7 @@ export function webService(config: WebServiceConfig): WebService {
       const handler = async (req: GatewayRequest): Promise<GatewayResponse> => {
         // Per-route role checking
         if (route.roles && route.roles.length > 0 && auth) {
-          const token = req.headers['authorization']?.replace(/^Bearer\s+/i, '')
-            || req.headers['Authorization']?.replace(/^Bearer\s+/i, '')
+          const token = extractToken(req)
           if (token) {
             const session = auth.session(token)
             if (session) {
@@ -187,15 +192,44 @@ export function webService(config: WebServiceConfig): WebService {
         to: 'system',
         template: 'workflow-complete',
         data: { workflowId: data.workflowId },
-      }).catch(() => {})
+      }).catch((e) => {
+        bus.publish('notification:error', { error: e instanceof Error ? e.message : String(e) })
+      })
     }
   })
   engine.on('workflow:failed', (data) => {
     bus.publish('workflow:failed', data)
   })
 
-  // Health check route -- built-in
+  // Rate limiter for built-in diagnostic routes
+  const rateLimiter = (() => {
+    const windowMs = 60_000
+    const maxRequests = 60
+    const hits = new Map<string, { count: number; resetAt: number }>()
+
+    return (routeKey: string): GatewayResponse | null => {
+      const now = Date.now()
+      let entry = hits.get(routeKey)
+      if (!entry || now >= entry.resetAt) {
+        entry = { count: 0, resetAt: now + windowMs }
+        hits.set(routeKey, entry)
+      }
+      entry.count++
+      if (entry.count > maxRequests) {
+        return {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': String(Math.ceil((entry.resetAt - now) / 1000)) },
+          body: { error: 'Too Many Requests' },
+        }
+      }
+      return null
+    }
+  })()
+
+  // Health check route -- built-in (rate-limited)
   gw.route('GET', '/health', () => {
+    const limited = rateLimiter('/health')
+    if (limited) return limited
     const report = service.health()
     return {
       status: report.status === 'unhealthy' ? 503 : 200,
@@ -204,8 +238,10 @@ export function webService(config: WebServiceConfig): WebService {
     }
   })
 
-  // Status route -- built-in
+  // Status route -- built-in (rate-limited)
   gw.route('GET', '/status', () => {
+    const limited = rateLimiter('/status')
+    if (limited) return limited
     return {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
