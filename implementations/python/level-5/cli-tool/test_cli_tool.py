@@ -1,0 +1,319 @@
+"""Tests for cli-tool -- Level 5 Organism."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import os
+import sys
+
+import pytest
+
+# -- Load module under test --------------------------------------------------
+
+def _load_module(name: str, path: str):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+_here = os.path.dirname(os.path.abspath(__file__))
+_mod = _load_module('test_l5_cli', os.path.join(_here, '__init__.py'))
+
+CLI = _mod.CLI
+CLIConfig = _mod.CLIConfig
+CommandConfig = _mod.CommandConfig
+OptionConfig = _mod.OptionConfig
+MiddlewareConfig = _mod.MiddlewareConfig
+CLIContext = _mod.CLIContext
+cli_tool = _mod.cli_tool
+EXIT_SUCCESS = _mod.EXIT_SUCCESS
+EXIT_ERROR = _mod.EXIT_ERROR
+EXIT_USAGE = _mod.EXIT_USAGE
+
+
+# -- Tests -------------------------------------------------------------------
+
+class TestCLIBasic:
+    """Basic CLI creation and metadata."""
+
+    def test_factory(self):
+        cli = cli_tool(CLIConfig(name='test', version='1.0.0'))
+        assert cli.version() == 'test 1.0.0'
+
+    def test_help(self):
+        cli = cli_tool(CLIConfig(name='myapp', description='My cool app'))
+        h = cli.help()
+        assert 'myapp' in h
+        assert 'My cool app' in h
+
+    @pytest.mark.asyncio
+    async def test_no_command_returns_usage(self):
+        cli = cli_tool(CLIConfig(name='app'))
+        result = await cli.run([])
+        assert result['exit_code'] == EXIT_USAGE
+
+
+class TestCLICommands:
+    """Command registration and routing."""
+
+    @pytest.mark.asyncio
+    async def test_simple_command(self):
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='greet',
+                handler=lambda args, ctx: 'Hello!',
+                help='Greet the user',
+            )],
+        ))
+        result = await cli.run(['greet'])
+        assert result['exit_code'] == EXIT_SUCCESS
+        assert result['data'] == 'Hello!'
+
+    @pytest.mark.asyncio
+    async def test_command_with_options(self):
+        def greet_handler(args, ctx):
+            name = getattr(args, 'name', 'World')
+            return f'Hello, {name}!'
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='greet',
+                handler=greet_handler,
+                options=[OptionConfig(
+                    name='--name', short='-n',
+                    help='Name to greet', default='World',
+                )],
+            )],
+        ))
+        result = await cli.run(['greet', '--name', 'Alice'])
+        assert result['data'] == 'Hello, Alice!'
+
+    @pytest.mark.asyncio
+    async def test_async_command(self):
+        async def async_handler(args, ctx):
+            await asyncio.sleep(0)
+            return {'status': 'done'}
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='work', handler=async_handler,
+            )],
+        ))
+        result = await cli.run(['work'])
+        assert result['exit_code'] == EXIT_SUCCESS
+        assert result['data'] == {'status': 'done'}
+
+    @pytest.mark.asyncio
+    async def test_command_error(self):
+        def bad_handler(args, ctx):
+            raise ValueError('something broke')
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(name='fail', handler=bad_handler)],
+        ))
+        result = await cli.run(['fail'])
+        assert result['exit_code'] == EXIT_ERROR
+        assert 'something broke' in result['output']
+
+
+class TestCLIDecorator:
+    """Decorator-based command registration."""
+
+    @pytest.mark.asyncio
+    async def test_command_decorator(self):
+        cli = cli_tool(CLIConfig(name='app'))
+
+        @cli.command('hello', help='Say hello')
+        def hello(args, ctx):
+            return 'hi there'
+
+        result = await cli.run(['hello'])
+        assert result['data'] == 'hi there'
+
+
+class TestCLISubcommands:
+    """Nested subcommand support."""
+
+    @pytest.mark.asyncio
+    async def test_nested_subcommand(self):
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='users',
+                handler=lambda args, ctx: 'users root',
+                subcommands=[CommandConfig(
+                    name='list',
+                    handler=lambda args, ctx: [
+                        {'name': 'Alice'}, {'name': 'Bob'},
+                    ],
+                    help='List users',
+                )],
+            )],
+        ))
+        result = await cli.run(['users', 'list'])
+        assert result['exit_code'] == EXIT_SUCCESS
+        assert len(result['data']) == 2
+
+
+class TestCLIMiddleware:
+    """Middleware hook execution."""
+
+    @pytest.mark.asyncio
+    async def test_middleware_runs_before_command(self):
+        calls = []
+
+        def log_mw(args, ctx, next_fn):
+            calls.append('before')
+            result = asyncio.get_event_loop().run_until_complete(next_fn(args, ctx))
+            calls.append('after')
+            return result
+
+        # Use async middleware to avoid nested event loops
+        async def async_log_mw(args, ctx, next_fn):
+            calls.append('before')
+            result = await next_fn(args, ctx)
+            calls.append('after')
+            return result
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='work', handler=lambda args, ctx: 'done',
+            )],
+            middleware=[MiddlewareConfig(name='logger', fn=async_log_mw)],
+        ))
+        result = await cli.run(['work'])
+        assert result['exit_code'] == EXIT_SUCCESS
+        assert calls == ['before', 'after']
+
+    @pytest.mark.asyncio
+    async def test_middleware_can_modify_context(self):
+        async def timing_mw(args, ctx, next_fn):
+            ctx.data['start'] = 'now'
+            result = await next_fn(args, ctx)
+            ctx.data['end'] = 'later'
+            return result
+
+        def handler(args, ctx):
+            return {'started': ctx.data.get('start')}
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(name='timed', handler=handler)],
+            middleware=[MiddlewareConfig(name='timing', fn=timing_mw)],
+        ))
+        result = await cli.run(['timed'])
+        assert result['data'] == {'started': 'now'}
+
+    @pytest.mark.asyncio
+    async def test_use_adds_middleware(self):
+        calls = []
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='go', handler=lambda a, c: 'ok',
+            )],
+        ))
+
+        async def mw(args, ctx, next_fn):
+            calls.append('mw')
+            return await next_fn(args, ctx)
+
+        cli.use('tracker', mw)
+        await cli.run(['go'])
+        assert 'mw' in calls
+
+
+class TestCLIOutputFormats:
+    """Output formatting (plain, json, table)."""
+
+    @pytest.mark.asyncio
+    async def test_json_format(self):
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='data',
+                handler=lambda a, c: {'key': 'value'},
+            )],
+        ))
+        result = await cli.run(['--format', 'json', 'data'])
+        assert '"key"' in result['output']
+        assert '"value"' in result['output']
+
+    @pytest.mark.asyncio
+    async def test_table_format(self):
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='list',
+                handler=lambda a, c: [
+                    {'name': 'Alice', 'age': '30'},
+                    {'name': 'Bob', 'age': '25'},
+                ],
+            )],
+        ))
+        result = await cli.run(['--format', 'table', 'list'])
+        assert 'name' in result['output']
+        assert 'Alice' in result['output']
+        assert 'Bob' in result['output']
+
+    @pytest.mark.asyncio
+    async def test_plain_format(self):
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='info',
+                handler=lambda a, c: {'status': 'ok'},
+            )],
+        ))
+        result = await cli.run(['--format', 'plain', 'info'])
+        assert 'status: ok' in result['output']
+
+
+class TestCLIEventBus:
+    """Event bus integration."""
+
+    @pytest.mark.asyncio
+    async def test_events_emitted(self):
+        events = []
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(
+                name='ping', handler=lambda a, c: 'pong',
+            )],
+        ))
+        cli.bus.subscribe('cli.run', lambda e: events.append('run'))
+        cli.bus.subscribe('cli.complete', lambda e: events.append('complete'))
+        await cli.run(['ping'])
+        assert 'run' in events
+        assert 'complete' in events
+
+
+class TestCLIGlobalOptions:
+    """Global option handling."""
+
+    @pytest.mark.asyncio
+    async def test_global_option_available(self):
+        def handler(args, ctx):
+            return {'verbose': getattr(args, 'verbose', False)}
+
+        cli = cli_tool(CLIConfig(
+            name='app',
+            commands=[CommandConfig(name='run', handler=handler)],
+            global_options=[OptionConfig(
+                name='--verbose', short='-v',
+                help='Verbose output', action='store_true',
+                default=False,
+            )],
+        ))
+        result = await cli.run(['-v', 'run'])
+        assert result['data'] == {'verbose': True}
