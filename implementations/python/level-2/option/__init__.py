@@ -4,8 +4,7 @@ option — Null-safe Optional Values
 Eliminates null pointer exceptions by encoding "nothing" as a first-class value type.
 An option is either Some(value) or Nothing (represents absence).
 
-Uses Python's structural pattern matching (3.10+) with dataclasses for an idiomatic
-implementation that feels natural in Python while encoding the option monad.
+Uses isinstance checks for Python 3.9+ compatibility.
 """
 
 from __future__ import annotations
@@ -141,11 +140,9 @@ def unwrap(opt: Option[T]) -> T:
         42
         >>> unwrap(nothing())  # raises ValueError
     """
-    match opt:
-        case Some(value=v):
-            return v
-        case Nothing():
-            raise ValueError("Called unwrap on Nothing")
+    if isinstance(opt, Some):
+        return opt.value
+    raise ValueError("Called unwrap on Nothing")
 
 
 def unwrap_or(opt: Option[T], default: T) -> T:
@@ -165,11 +162,9 @@ def unwrap_or(opt: Option[T], default: T) -> T:
         >>> unwrap_or(nothing(), 0)
         0
     """
-    match opt:
-        case Some(value=v):
-            return v
-        case Nothing():
-            return default
+    if isinstance(opt, Some):
+        return opt.value
+    return default
 
 
 def map(opt: Option[T], fn: Callable[[T], U]) -> Option[U]:
@@ -189,11 +184,9 @@ def map(opt: Option[T], fn: Callable[[T], U]) -> Option[U]:
         >>> map(nothing(), lambda x: x * 2)
         Nothing
     """
-    match opt:
-        case Some(value=v):
-            return Some(fn(v))
-        case Nothing():
-            return NOTHING
+    if isinstance(opt, Some):
+        return Some(fn(opt.value))
+    return NOTHING
 
 
 def flat_map(opt: Option[T], fn: Callable[[T], Option[U]]) -> Option[U]:
@@ -215,11 +208,9 @@ def flat_map(opt: Option[T], fn: Callable[[T], Option[U]]) -> Option[U]:
         >>> flat_map(nothing(), lambda x: some(x))
         Nothing
     """
-    match opt:
-        case Some(value=v):
-            return fn(v)
-        case Nothing():
-            return NOTHING
+    if isinstance(opt, Some):
+        return fn(opt.value)
+    return NOTHING
 
 
 # Alias
@@ -245,11 +236,9 @@ def filter(opt: Option[T], predicate: Callable[[T], bool]) -> Option[T]:
         >>> filter(nothing(), lambda x: x > 3)
         Nothing
     """
-    match opt:
-        case Some(value=v):
-            return opt if predicate(v) else NOTHING
-        case Nothing():
-            return NOTHING
+    if isinstance(opt, Some):
+        return opt if predicate(opt.value) else NOTHING
+    return NOTHING
 
 
 def fold(opt: Option[T], when_nothing: Callable[[], R], when_some: Callable[[T], R]) -> R:
@@ -270,11 +259,9 @@ def fold(opt: Option[T], when_nothing: Callable[[], R], when_some: Callable[[T],
         >>> fold(nothing(), lambda: "empty", lambda x: f"value: {x}")
         'empty'
     """
-    match opt:
-        case Some(value=v):
-            return when_some(v)
-        case Nothing():
-            return when_nothing()
+    if isinstance(opt, Some):
+        return when_some(opt.value)
+    return when_nothing()
 
 
 def equals(
@@ -305,13 +292,11 @@ def equals(
     """
     compare = eq_fn or (lambda a, b: a == b)
 
-    match (opt1, opt2):
-        case (Nothing(), Nothing()):
-            return True
-        case (Some(value=a), Some(value=b)):
-            return compare(a, b)
-        case _:
-            return False
+    if isinstance(opt1, Nothing) and isinstance(opt2, Nothing):
+        return True
+    if isinstance(opt1, Some) and isinstance(opt2, Some):
+        return compare(opt1.value, opt2.value)
+    return False
 
 
 def from_nullable(value: Optional[T]) -> Option[T]:
@@ -349,11 +334,9 @@ def to_nullable(opt: Option[T]) -> Optional[T]:
         >>> to_nullable(nothing())
         None
     """
-    match opt:
-        case Some(value=v):
-            return v
-        case Nothing():
-            return None
+    if isinstance(opt, Some):
+        return opt.value
+    return None
 
 
 __all__ = [

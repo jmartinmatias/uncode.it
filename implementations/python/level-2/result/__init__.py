@@ -132,11 +132,10 @@ def unwrap(result: Result[T, E]) -> T:
         42
         >>> unwrap(err("failed"))  # raises ValueError
     """
-    match result:
-        case Ok(value=v):
-            return v
-        case Err(error=e):
-            raise ValueError(str(e))
+    if isinstance(result, Ok):
+        return result.value
+    elif isinstance(result, Err):
+        raise ValueError(str(result.error))
 
 
 def unwrap_or(result: Result[T, E], default: T) -> T:
@@ -156,11 +155,9 @@ def unwrap_or(result: Result[T, E], default: T) -> T:
         >>> unwrap_or(err("failed"), 0)
         0
     """
-    match result:
-        case Ok(value=v):
-            return v
-        case Err():
-            return default
+    if isinstance(result, Ok):
+        return result.value
+    return default
 
 
 def unwrap_err(result: Result[T, E]) -> E:
@@ -181,11 +178,9 @@ def unwrap_err(result: Result[T, E]) -> E:
         'failed'
         >>> unwrap_err(ok(42))  # raises ValueError
     """
-    match result:
-        case Err(error=e):
-            return e
-        case Ok():
-            raise ValueError("Called unwrapErr on Ok")
+    if isinstance(result, Err):
+        return result.error
+    raise ValueError("Called unwrapErr on Ok")
 
 
 def map(result: Result[T, E], fn: Callable[[T], U]) -> Result[U, E]:
@@ -205,11 +200,9 @@ def map(result: Result[T, E], fn: Callable[[T], U]) -> Result[U, E]:
         >>> map(err("failed"), lambda x: x * 2)
         Err('failed')
     """
-    match result:
-        case Ok(value=v):
-            return Ok(fn(v))
-        case Err():
-            return result
+    if isinstance(result, Ok):
+        return Ok(fn(result.value))
+    return result
 
 
 def map_err(result: Result[T, E], fn: Callable[[E], F]) -> Result[T, F]:
@@ -229,11 +222,9 @@ def map_err(result: Result[T, E], fn: Callable[[E], F]) -> Result[T, F]:
         >>> map_err(ok(5), lambda e: f"Error: {e}")
         Ok(5)
     """
-    match result:
-        case Ok():
-            return result
-        case Err(error=e):
-            return Err(fn(e))
+    if isinstance(result, Ok):
+        return result
+    return Err(fn(result.error))
 
 
 def flat_map(result: Result[T, E], fn: Callable[[T], Result[U, E]]) -> Result[U, E]:
@@ -255,11 +246,9 @@ def flat_map(result: Result[T, E], fn: Callable[[T], Result[U, E]]) -> Result[U,
         >>> flat_map(err("failed"), lambda x: ok(x))
         Err('failed')
     """
-    match result:
-        case Ok(value=v):
-            return fn(v)
-        case Err():
-            return result
+    if isinstance(result, Ok):
+        return fn(result.value)
+    return result
 
 
 # Aliases per spec
@@ -283,11 +272,9 @@ def flat_map_err(result: Result[T, E], fn: Callable[[E], Result[T, F]]) -> Resul
         >>> flat_map_err(ok(5), lambda e: ok(0))
         Ok(5)
     """
-    match result:
-        case Ok():
-            return result
-        case Err(error=e):
-            return fn(e)
+    if isinstance(result, Ok):
+        return result
+    return fn(result.error)
 
 
 def or_else(result: Result[T, E], fn: Callable[[E], Result[T, F]]) -> Result[T, F]:
@@ -327,11 +314,9 @@ def fold(result: Result[T, E], when_err: Callable[[E], R], when_ok: Callable[[T]
         >>> fold(err("failed"), lambda e: f"error: {e}", lambda x: "ok")
         'error: failed'
     """
-    match result:
-        case Ok(value=v):
-            return when_ok(v)
-        case Err(error=e):
-            return when_err(e)
+    if isinstance(result, Ok):
+        return when_ok(result.value)
+    return when_err(result.error)
 
 
 def try_catch(fn: Callable[[], T]) -> Result[T, Exception]:
@@ -376,11 +361,10 @@ def all_ok(results: Iterable[Result[T, E]]) -> Result[List[T], E]:
     """
     values = []
     for r in results:
-        match r:
-            case Ok(value=v):
-                values.append(v)
-            case Err():
-                return r
+        if isinstance(r, Ok):
+            values.append(r.value)
+        else:
+            return r
     return Ok(values)
 
 
@@ -410,13 +394,11 @@ def equals(
     """
     compare = eq_fn or (lambda a, b: a == b)
 
-    match (res1, res2):
-        case (Ok(value=a), Ok(value=b)):
-            return compare(a, b)
-        case (Err(error=a), Err(error=b)):
-            return a == b
-        case _:
-            return False
+    if isinstance(res1, Ok) and isinstance(res2, Ok):
+        return compare(res1.value, res2.value)
+    elif isinstance(res1, Err) and isinstance(res2, Err):
+        return res1.error == res2.error
+    return False
 
 
 __all__ = [
