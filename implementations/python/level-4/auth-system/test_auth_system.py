@@ -105,7 +105,7 @@ async def test_authorize_permitted():
     login = await auth.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pass'})
     session = login.value
 
-    result = auth.authorize(session, 'write')
+    result = await auth.authorize(session, 'write')
     assert is_ok(result)
 
 
@@ -120,7 +120,7 @@ async def test_authorize_forbidden():
     login = await auth.authenticate({'type': 'jwt', 'username': 'bob', 'password': 'pass'})
     session = login.value
 
-    result = auth.authorize(session, 'delete')
+    result = await auth.authorize(session, 'delete')
     assert is_err(result)
 
 
@@ -181,7 +181,7 @@ async def test_expired_session():
     await asyncio.sleep(0.02)
 
     assert session.is_expired
-    result = auth.authorize(session, 'read')
+    result = await auth.authorize(session, 'read')
     assert is_err(result)
 
 
@@ -258,6 +258,6 @@ async def test_multiple_roles():
     login = await auth.authenticate({'type': 'jwt', 'username': 'multi', 'password': 'pass'})
     session = login.value
 
-    assert is_ok(auth.authorize(session, 'manage'))
-    assert is_ok(auth.authorize(session, 'read'))
-    assert is_err(auth.authorize(session, 'delete'))
+    assert is_ok(await auth.authorize(session, 'manage'))
+    assert is_ok(await auth.authorize(session, 'read'))
+    assert is_err(await auth.authorize(session, 'delete'))

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"text/template"
+	"html/template"
 	"time"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/cache"
@@ -122,10 +122,16 @@ type NotificationSystem struct {
 
 	// Events
 	eventMu   sync.RWMutex
-	listeners map[string][]func(any)
+	listeners map[string][]nsListenerEntry
+	nextListenerID int
 
 	// Time source (for testing)
 	now func() time.Time
+}
+
+type nsListenerEntry struct {
+	id int
+	fn func(any)
 }
 
 type scheduledNotification struct {
@@ -146,7 +152,7 @@ func New(opts ...Option) *NotificationSystem {
 		templateCache:   cache.New(cache.Options[string, *template.Template]{MaxSize: 1000}),
 		scheduled:       make(map[string]*scheduledNotification),
 		cancelFns:       make(map[string]context.CancelFunc),
-		listeners:       make(map[string][]func(any)),
+		listeners:       make(map[string][]nsListenerEntry),
 		now:             time.Now,
 	}
 	for _, o := range opts {
@@ -247,6 +253,15 @@ func (ns *NotificationSystem) Schedule(n Notification, at time.Time) string {
 	ns.scheduleMu.Unlock()
 
 	go func() {
+		defer func() {
+			// Always clean up to avoid goroutine leak.
+			cancel()
+			ns.scheduleMu.Lock()
+			delete(ns.scheduled, id)
+			delete(ns.cancelFns, id)
+			ns.scheduleMu.Unlock()
+		}()
+
 		delay := time.Until(at)
 		if delay <= 0 {
 			ns.Send(ctx, n)
@@ -262,11 +277,6 @@ func (ns *NotificationSystem) Schedule(n Notification, at time.Time) string {
 		case <-ctx.Done():
 			// Cancelled.
 		}
-
-		ns.scheduleMu.Lock()
-		delete(ns.scheduled, id)
-		delete(ns.cancelFns, id)
-		ns.scheduleMu.Unlock()
 	}()
 
 	return id
@@ -322,28 +332,32 @@ func (ns *NotificationSystem) SetPreferences(userID string, prefs UserPreference
 // Events: "sent", "failed", "bounced", "opened", "clicked"
 func (ns *NotificationSystem) On(event string, fn func(any)) func() {
 	ns.eventMu.Lock()
-	ns.listeners[event] = append(ns.listeners[event], fn)
-	idx := len(ns.listeners[event]) - 1
+	id := ns.nextListenerID
+	ns.nextListenerID++
+	ns.listeners[event] = append(ns.listeners[event], nsListenerEntry{id: id, fn: fn})
 	ns.eventMu.Unlock()
 	return func() {
 		ns.eventMu.Lock()
 		defer ns.eventMu.Unlock()
 		ls := ns.listeners[event]
-		if idx < len(ls) {
-			ns.listeners[event] = append(ls[:idx], ls[idx+1:]...)
+		for i, entry := range ls {
+			if entry.id == id {
+				ns.listeners[event] = append(ls[:i], ls[i+1:]...)
+				break
+			}
 		}
 	}
 }
 
 func (ns *NotificationSystem) emit(event string, data any) {
 	ns.eventMu.RLock()
-	fns := make([]func(any), len(ns.listeners[event]))
-	copy(fns, ns.listeners[event])
+	entries := make([]nsListenerEntry, len(ns.listeners[event]))
+	copy(entries, ns.listeners[event])
 	ns.eventMu.RUnlock()
-	for _, fn := range fns {
+	for _, entry := range entries {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			entry.fn(data)
 		}()
 	}
 }

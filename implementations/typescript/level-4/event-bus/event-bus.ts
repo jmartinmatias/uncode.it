@@ -16,9 +16,7 @@
 import { queue, type Queue } from '../../level-3/queue/queue'
 import { store, type Store } from '../../level-3/store/store'
 import { worker, type Worker } from '../../level-3/worker/worker'
-import { router, type RouterBuilder } from '../../level-3/router/router'
 import { emitter, type Emitter } from '../../level-2/emitter/index'
-import { type Result, ok, err } from '../../level-2/result/index'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -68,10 +66,7 @@ export interface EventBus {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-let _idCounter = 0
-function generateId(): string {
-  return `evt_${Date.now()}_${++_idCounter}_${Math.random().toString(36).slice(2, 8)}`
-}
+// ID counter moved to instance level (see eventBus function)
 
 /**
  * Convert a wildcard pattern like "user.*" into a matcher function.
@@ -113,8 +108,14 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
     deadLetter: deadLetterEnabled = false,
   } = options
 
+  // Instance-level ID counter (not module-level)
+  let _idCounter = 0
+  function generateId(): string {
+    return `evt_${Date.now()}_${++_idCounter}_${Math.random().toString(36).slice(2, 8)}`
+  }
+
   // Internal emitter for bus-level events (publish, deliver, dead-letter, error)
-  const busEmitter = emitter<Record<string, unknown>>()
+  const busEmitter: Emitter<EventBusEventMap> = emitter<EventBusEventMap>()
 
   // Persistent event log (store from L3)
   const eventLog: Store<EventLogState> = store<EventLogState>({ events: [] })
@@ -318,7 +319,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
     },
 
     on<E extends BusEventName>(event: E, fn: (data: EventBusEventMap[E]) => void): Unsubscribe {
-      return busEmitter.on(event as string, fn as (data: unknown) => void)
+      return busEmitter.on(event, fn as (data: EventBusEventMap[typeof event]) => void)
     },
   }
 

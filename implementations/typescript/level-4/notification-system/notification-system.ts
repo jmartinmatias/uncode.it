@@ -8,13 +8,11 @@
  *   L2: result, emitter
  */
 
-import { router as createRouter, type Router } from '../../level-3/router/router'
-import { queue as createQueue, type Queue } from '../../level-3/queue/queue'
-import { Cache, createCache } from '../../level-3/cache/cache'
-import { worker as createWorker, type Worker } from '../../level-3/worker/worker'
-import { store as createStore, type Store } from '../../level-3/store/store'
+import { queue as createQueue } from '../../level-3/queue/queue'
+import { createCache } from '../../level-3/cache/cache'
+import { store as createStore } from '../../level-3/store/store'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
-import { emitter as createEmitter } from '../../level-2/emitter/index'
+import { emitter as createEmitter, type Emitter } from '../../level-2/emitter/index'
 
 // ---- Types ---------------------------------------------------------------
 
@@ -121,10 +119,7 @@ export interface NotificationSystem {
 
 // ---- Helpers -------------------------------------------------------------
 
-let _idCounter = 0
-function generateId(): string {
-  return `notif_${Date.now()}_${++_idCounter}`
-}
+// ID counter moved to instance level (see notificationSystem function)
 
 function interpolate(template: string, data: Record<string, unknown>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
@@ -150,7 +145,13 @@ function isInQuietHours(quietHours: QuietHours): boolean {
 export function notificationSystem(config: NotificationSystemConfig): NotificationSystem {
   const { channels, templates, defaults } = config
 
-  const events = createEmitter<Record<string, unknown>>()
+  // Instance-level ID counter
+  let _idCounter = 0
+  function generateId(): string {
+    return `notif_${Date.now()}_${++_idCounter}`
+  }
+
+  const events: Emitter<NotificationSystemEventMap> = createEmitter<NotificationSystemEventMap>()
 
   // Preferences store (L3 store)
   const prefsStore = createStore<Record<string, UserPreferences>>({})
@@ -285,10 +286,23 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
       return report
     }
 
-    // Check quiet hours (non-urgent only)
+    // Check quiet hours (non-urgent only) -- suppress delivery during quiet hours
     if (shouldDelay(recipient, priority)) {
-      // In a full implementation, we'd schedule for later
-      // For now, we still send but note it
+      const report: DeliveryReport = {
+        notificationId: id,
+        to: recipient,
+        channel: channelName,
+        status: 'pending',
+        timestamp: Date.now(),
+        error: 'Suppressed by quiet hours',
+      }
+      addToHistory({
+        id, to: recipient, template: notification.template,
+        channel: channelName, data: notification.data,
+        status: 'pending', timestamp: Date.now(),
+        error: report.error,
+      })
+      return report
     }
 
     const { subject, body } = renderTemplate(notification.template, notification.data)
@@ -369,7 +383,6 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         return err(new Error('No recipients specified'))
       }
 
-      // For single recipient, return directly; for multiple, return first result
       try {
         const reports: DeliveryReport[] = []
         for (const recipient of recipients) {
@@ -377,10 +390,20 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
           reports.push(report)
         }
 
+        // Check all reports: if any succeeded, return the first success.
+        // If all failed, return error for the first failure.
+        const successReport = reports.find(r => r.status === 'sent')
+        if (successReport) {
+          return ok(successReport)
+        }
+
+        // All failed or bounced
         const firstReport = reports[0]
-        if (firstReport.status === 'failed') {
+        if (firstReport.status === 'failed' || firstReport.status === 'bounced') {
           return err(new Error(firstReport.error ?? 'Delivery failed'))
         }
+
+        // Pending (e.g., suppressed by quiet hours)
         return ok(firstReport)
       } catch (e) {
         return err(e instanceof Error ? e : new Error(String(e)))
@@ -455,7 +478,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     },
 
     on<E extends NotificationSystemEvent>(event: E, fn: (data: NotificationSystemEventMap[E]) => void): Unsubscribe {
-      return events.on(event as string, fn as (data: unknown) => void)
+      return events.on(event, fn as (data: NotificationSystemEventMap[typeof event]) => void)
     },
   }
 }

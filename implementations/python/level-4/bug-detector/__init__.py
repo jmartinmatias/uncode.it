@@ -44,8 +44,6 @@ Monitor = _monitor_mod.Monitor
 _sm_mod = _load_module('l4_bd_sm', os.path.join(_l3, 'state-machine', '__init__.py'))
 state_machine = _sm_mod.state_machine
 
-_pipeline_mod = _load_module('l4_bd_pipeline', os.path.join(_l3, 'pipeline', '__init__.py'))
-
 # ─── L2 imports ───────────────────────────────────────────────────────────────
 
 _result_mod = _load_module('l4_bd_result', os.path.join(_l2, 'result', '__init__.py'))
@@ -306,21 +304,21 @@ class BugDetector:
                 event = 'CRITICAL'
                 result = self._sm.send(event)
                 if _is_ok(result):
-                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
         elif any_active_warn:
             if current == 'healthy':
                 result = self._sm.send('WARN')
                 if _is_ok(result):
-                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
             elif current == 'critical':
                 result = self._sm.send('DEGRADE')
                 if _is_ok(result):
-                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
         else:
             if current in ('degraded', 'critical'):
                 result = self._sm.send('RECOVER')
                 if _is_ok(result):
-                    self._emitter.emit('stateChange', {'from': current, 'to': self._sm.state()})
+                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
 
     # ── Poll loop ─────────────────────────────────────────────────────────────
 
@@ -337,7 +335,7 @@ class BugDetector:
                         self._consecutive_failures = 0
                         old = self._sm.state()
                         self._sm.send('REVIVE')
-                        self._emitter.emit('stateChange', {'from': old, 'to': 'healthy'})
+                        self._emitter.emit('state_change', {'from': old, 'to': 'healthy'})
                     else:
                         self._cb_reset_at = time.monotonic() + self._cb_reset_ms / 1000
                 else:
@@ -354,8 +352,8 @@ class BugDetector:
                     self._cb_reset_at = time.monotonic() + self._cb_reset_ms / 1000
                     old = self._sm.state()
                     self._sm.send('DEAD')
-                    self._emitter.emit('circuitOpen', {'failures': self._consecutive_failures})
-                    self._emitter.emit('stateChange', {'from': old, 'to': 'dead'})
+                    self._emitter.emit('circuit_open', {'failures': self._consecutive_failures})
+                    self._emitter.emit('state_change', {'from': old, 'to': 'dead'})
                 else:
                     self._evaluate_rules(reading)
 
@@ -367,7 +365,7 @@ class BugDetector:
         if self._running:
             return
         self._running = True
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         self._poll_task = loop.create_task(self._poll_loop())
 
     def stop(self) -> None:

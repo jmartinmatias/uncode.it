@@ -15,6 +15,7 @@ import importlib.util
 import os
 import sys
 import time
+import hashlib
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
@@ -122,6 +123,7 @@ class DataPipeline:
         self._task: Optional[asyncio.Task] = None
         self._start_time: Optional[float] = None
         self._dedup_cache = Cache(max_size=10000) if config.dedup else None
+        self._semaphore = asyncio.Semaphore(max(s.concurrency for s in config.stages) if config.stages else 1)
 
     async def __aenter__(self) -> 'DataPipeline':
         await self.start()
@@ -136,7 +138,7 @@ class DataPipeline:
         self._running = True
         self._stats.running = True
         self._start_time = time.monotonic()
-        self._task = asyncio.get_event_loop().create_task(self._run())
+        self._task = asyncio.get_running_loop().create_task(self._run())
 
     async def stop(self) -> None:
         self._running = False
@@ -165,7 +167,7 @@ class DataPipeline:
         """Process a single record through all stages and destinations."""
         # Dedup check
         if self._dedup_cache is not None:
-            record_key = str(record)
+            record_key = hashlib.sha256(repr(record).encode()).hexdigest()
             if self._dedup_cache.has(record_key):
                 self._stats.skipped += 1
                 return ok({'skipped': True, 'reason': 'duplicate'})
@@ -184,12 +186,13 @@ class DataPipeline:
                 except Exception:
                     pass
 
-            # Transform
+            # Transform (respects concurrency via semaphore)
             try:
-                result = stage.fn(current)
-                if asyncio.iscoroutine(result):
-                    result = await result
-                current = result
+                async with self._semaphore:
+                    result = stage.fn(current)
+                    if asyncio.iscoroutine(result):
+                        result = await result
+                    current = result
             except Exception as e:
                 self._stats.failed += 1
                 self._emitter.emit('stage:error', {'stage': stage.name, 'error': e, 'record': record})
@@ -220,14 +223,20 @@ class DataPipeline:
         return ok(current)
 
     async def process_batch(self, records: List[Any]) -> List[Union[Ok, Err]]:
-        """Process a batch of records."""
-        results = []
-        for record in records:
-            result = await self.process_record(record)
-            results.append(result)
-            if self._config.error_policy == 'stop' and isinstance(result, Err):
-                break
-        return results
+        """Process a batch of records, parallelized with semaphore-limited concurrency."""
+        if self._config.error_policy == 'stop':
+            # Sequential for stop policy — must halt on first error
+            results = []
+            for record in records:
+                result = await self.process_record(record)
+                results.append(result)
+                if isinstance(result, Err):
+                    break
+            return results
+
+        # Parallel for skip / dead-letter policies
+        tasks = [self.process_record(record) for record in records]
+        return list(await asyncio.gather(*tasks))
 
     async def replay(self, records: List[Any]) -> List[Union[Ok, Err]]:
         """Reprocess records (bypasses dedup)."""

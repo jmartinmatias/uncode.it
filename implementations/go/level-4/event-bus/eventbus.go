@@ -16,7 +16,10 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/store"
 )
 
 // Event is an immutable event record.
@@ -57,9 +60,8 @@ type EventBus struct {
 	maxRetries    int
 	deadLetterEnabled bool
 
-	// Event log (for persistence/replay)
-	eventLog   []Event
-	eventLogMu sync.RWMutex
+	// Event log persistence using L3 store.
+	eventStore *store.Store[[]Event]
 
 	// Dead letter queue
 	deadLetterMu sync.Mutex
@@ -67,9 +69,15 @@ type EventBus struct {
 
 	// Meta-event listeners
 	metaMu    sync.RWMutex
-	metaListeners map[string][]func(any)
+	metaListeners map[string][]metaListenerEntry
+	nextMetaID int
 
 	nextSubID int
+}
+
+type metaListenerEntry struct {
+	id int
+	fn func(any)
 }
 
 type subscription struct {
@@ -77,7 +85,7 @@ type subscription struct {
 	pattern string // original pattern (may contain wildcards)
 	handler HandlerFunc
 	once    bool
-	fired   bool
+	fired   int32 // atomic: 0 = not fired, 1 = fired
 }
 
 // New creates an EventBus with the given options.
@@ -85,11 +93,17 @@ func New(opts ...Option) *EventBus {
 	b := &EventBus{
 		subscriptions: make(map[string][]*subscription),
 		maxRetries:    3,
-		metaListeners: make(map[string][]func(any)),
+		metaListeners: make(map[string][]metaListenerEntry),
 	}
 	for _, o := range opts {
 		o(b)
 	}
+
+	// Initialize L3 store for event log persistence.
+	if b.persistent {
+		b.eventStore = store.New([]Event(nil))
+	}
+
 	return b
 }
 
@@ -102,11 +116,11 @@ func (b *EventBus) Publish(topic string, payload any) {
 		Timestamp: time.Now(),
 	}
 
-	// Persist event.
-	if b.persistent {
-		b.eventLogMu.Lock()
-		b.eventLog = append(b.eventLog, event)
-		b.eventLogMu.Unlock()
+	// Persist event using L3 store.
+	if b.persistent && b.eventStore != nil {
+		b.eventStore.Update(func(log []Event) []Event {
+			return append(log, event)
+		})
 	}
 
 	b.emitMeta("publish", event)
@@ -117,7 +131,7 @@ func (b *EventBus) Publish(topic string, payload any) {
 	for pattern, subs := range b.subscriptions {
 		if matchTopic(pattern, topic) {
 			for _, s := range subs {
-				if s.once && s.fired {
+				if s.once && atomic.LoadInt32(&s.fired) == 1 {
 					continue
 				}
 				handlers = append(handlers, s)
@@ -137,7 +151,7 @@ func (b *EventBus) Publish(topic string, payload any) {
 		}()
 	}
 
-	// Wait for all handlers to complete (ordering within topic).
+	// Wait for all handlers to complete.
 	wg.Wait()
 }
 
@@ -221,13 +235,13 @@ func (b *EventBus) Reply(replyTopic string, payload any) {
 
 // Replay re-emits historical events to current subscribers.
 func (b *EventBus) Replay(topic string, from, to time.Time) {
-	if !b.persistent {
+	if !b.persistent || b.eventStore == nil {
 		return
 	}
 
-	b.eventLogMu.RLock()
+	eventLog := b.eventStore.Get()
 	var events []Event
-	for _, e := range b.eventLog {
+	for _, e := range eventLog {
 		if !matchTopic(topic, e.Topic) {
 			continue
 		}
@@ -239,7 +253,6 @@ func (b *EventBus) Replay(topic string, from, to time.Time) {
 		}
 		events = append(events, e)
 	}
-	b.eventLogMu.RUnlock()
 
 	for _, e := range events {
 		b.mu.RLock()
@@ -259,15 +272,14 @@ func (b *EventBus) Replay(topic string, from, to time.Time) {
 
 // History returns the last N events for a topic (or all if limit <= 0).
 func (b *EventBus) History(topic string, limit int) []Event {
-	if !b.persistent {
+	if !b.persistent || b.eventStore == nil {
 		return nil
 	}
 
-	b.eventLogMu.RLock()
-	defer b.eventLogMu.RUnlock()
+	eventLog := b.eventStore.Get()
 
 	var events []Event
-	for _, e := range b.eventLog {
+	for _, e := range eventLog {
 		if matchTopic(topic, e.Topic) {
 			events = append(events, e)
 		}
@@ -281,12 +293,13 @@ func (b *EventBus) History(topic string, limit int) []Event {
 
 // Topics returns all known topics.
 func (b *EventBus) Topics() []string {
-	b.eventLogMu.RLock()
-	defer b.eventLogMu.RUnlock()
-
 	seen := make(map[string]bool)
-	for _, e := range b.eventLog {
-		seen[e.Topic] = true
+
+	if b.persistent && b.eventStore != nil {
+		eventLog := b.eventStore.Get()
+		for _, e := range eventLog {
+			seen[e.Topic] = true
+		}
 	}
 
 	b.mu.RLock()
@@ -315,28 +328,32 @@ func (b *EventBus) DeadLetters() []Event {
 // Meta-events: "publish", "deliver", "dead-letter", "error"
 func (b *EventBus) On(event string, fn func(any)) func() {
 	b.metaMu.Lock()
-	b.metaListeners[event] = append(b.metaListeners[event], fn)
-	idx := len(b.metaListeners[event]) - 1
+	id := b.nextMetaID
+	b.nextMetaID++
+	b.metaListeners[event] = append(b.metaListeners[event], metaListenerEntry{id: id, fn: fn})
 	b.metaMu.Unlock()
 	return func() {
 		b.metaMu.Lock()
 		defer b.metaMu.Unlock()
 		ls := b.metaListeners[event]
-		if idx < len(ls) {
-			b.metaListeners[event] = append(ls[:idx], ls[idx+1:]...)
+		for i, entry := range ls {
+			if entry.id == id {
+				b.metaListeners[event] = append(ls[:i], ls[i+1:]...)
+				break
+			}
 		}
 	}
 }
 
 func (b *EventBus) emitMeta(event string, data any) {
 	b.metaMu.RLock()
-	fns := make([]func(any), len(b.metaListeners[event]))
-	copy(fns, b.metaListeners[event])
+	entries := make([]metaListenerEntry, len(b.metaListeners[event]))
+	copy(entries, b.metaListeners[event])
 	b.metaMu.RUnlock()
-	for _, fn := range fns {
+	for _, entry := range entries {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			entry.fn(data)
 		}()
 	}
 }
@@ -357,7 +374,7 @@ func (b *EventBus) executeHandler(s *subscription, event Event) {
 
 		if err == nil {
 			if s.once {
-				s.fired = true
+				atomic.StoreInt32(&s.fired, 1)
 			}
 			b.emitMeta("deliver", event)
 			return

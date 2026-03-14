@@ -9,13 +9,9 @@
  */
 
 import { pipeline as createPipeline } from '../../level-3/pipeline/pipeline'
-import { queue as createQueue, type Queue } from '../../level-3/queue/queue'
-import { worker as createWorker, type Worker } from '../../level-3/worker/worker'
-import { monitor as createMonitor } from '../../level-3/monitor/monitor'
-import { Cache, createCache } from '../../level-3/cache/cache'
+import { createCache } from '../../level-3/cache/cache'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
-import { validator as createValidator } from '../../level-2/validator/index'
-import { emitter as createEmitter } from '../../level-2/emitter/index'
+import { emitter as createEmitter, type Emitter } from '../../level-2/emitter/index'
 
 // ---- Types ---------------------------------------------------------------
 
@@ -36,10 +32,6 @@ export interface StageConfig<I = unknown, O = unknown> {
   transform: (record: I) => O | undefined | null | Promise<O | undefined | null>
   /** Optional validation before processing. */
   validate?: (record: I) => boolean
-  /** Number of parallel workers for this stage. Default 1. */
-  concurrency?: number
-  /** Buffer size between this stage and the next. Default unbounded. */
-  bufferSize?: number
 }
 
 export interface DestinationConfig<T = unknown> {
@@ -101,7 +93,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     maxRecords,
   } = config
 
-  const events = createEmitter<Record<string, unknown>>()
+  const events: Emitter<DataPipelineEventMap> = createEmitter<DataPipelineEventMap>()
 
   // Dedup cache (L3 cache)
   const dedupCache = dedupKey ? createCache<string, boolean>({ maxSize: 10_000 }) : null
@@ -125,45 +117,69 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
   // Throughput monitor (L3 monitor)
   let _throughputInterval: ReturnType<typeof setInterval> | null = null
 
-  async function processRecord(record: unknown): Promise<Result<unknown, { stage: string; error: unknown }>> {
-    let current: unknown = record
-
+  // Build L3 pipeline for stage orchestration
+  function buildRecordPipeline() {
+    let builder = createPipeline<unknown, unknown>()
     for (const stage of stages) {
-      if (_stopRequested) {
-        return err({ stage: stage.name, error: new Error('Pipeline stopped') })
-      }
+      builder = builder.stage(
+        stage.name,
+        async (input: unknown) => {
+          // Validate if validator is provided
+          if (stage.validate && !stage.validate(input as never)) {
+            throw new Error(`Validation failed at stage "${stage.name}"`)
+          }
 
-      // Validate if validator is provided
-      if (stage.validate && !stage.validate(current as never)) {
-        const error = new Error(`Validation failed at stage "${stage.name}"`)
-        _stageMetrics[stage.name].failed++
-        events.emit('stage:error', { stage: stage.name, error, record: current })
-        return err({ stage: stage.name, error })
-      }
+          const result = await (stage.transform as (r: unknown) => unknown | Promise<unknown>)(input)
 
-      const stageStart = Date.now()
-      try {
-        const result = await (stage.transform as (r: unknown) => unknown | Promise<unknown>)(current)
+          // If transform returns null/undefined, signal filtering via sentinel
+          if (result === null || result === undefined) {
+            return { __filtered: true }
+          }
 
-        // If transform returns null/undefined, filter out the record
-        if (result === null || result === undefined) {
-          return ok(null) // filtered out, not an error
-        }
+          return result
+        },
+      )
+    }
+    return builder.build()
+  }
 
-        _stageMetrics[stage.name].processed++
-        _stageMetrics[stage.name].totalMs += Date.now() - stageStart
-        events.emit('record:processed', { record: current, stage: stage.name })
-        current = result
-      } catch (e) {
-        _stageMetrics[stage.name].failed++
-        _stageMetrics[stage.name].totalMs += Date.now() - stageStart
-        events.emit('stage:error', { stage: stage.name, error: e, record: current })
-        events.emit('record:failed', { record: current, stage: stage.name, error: e })
-        return err({ stage: stage.name, error: e })
-      }
+  const recordPipeline = buildRecordPipeline()
+
+  async function processRecord(record: unknown): Promise<Result<unknown, { stage: string; error: unknown }>> {
+    if (_stopRequested) {
+      return err({ stage: stages[0]?.name ?? 'unknown', error: new Error('Pipeline stopped') })
     }
 
-    return ok(current)
+    const pipelineResult = await recordPipeline.run(record)
+
+    if (pipelineResult.kind === 'ok') {
+      const output = pipelineResult.value
+      // Check for filtered sentinel
+      if (output && typeof output === 'object' && '__filtered' in output) {
+        // Update stage metrics for the filtering stage
+        for (const stage of stages) {
+          _stageMetrics[stage.name].processed++
+        }
+        return ok(null)
+      }
+      // Update stage metrics
+      for (const stage of stages) {
+        _stageMetrics[stage.name].processed++
+      }
+      // Emit record:processed for each stage
+      for (const stage of stages) {
+        events.emit('record:processed', { record, stage: stage.name })
+      }
+      return ok(output)
+    } else {
+      // Pipeline error
+      const { stage: stageName, error } = pipelineResult.error
+      _stageMetrics[stageName] = _stageMetrics[stageName] ?? { processed: 0, failed: 0, totalMs: 0 }
+      _stageMetrics[stageName].failed++
+      events.emit('stage:error', { stage: stageName, error, record })
+      events.emit('record:failed', { record, stage: stageName, error })
+      return err({ stage: stageName, error })
+    }
   }
 
   async function runPipeline(): Promise<void> {
@@ -330,7 +346,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     },
 
     on<E extends DataPipelineEvent>(event: E, fn: (data: DataPipelineEventMap[E]) => void): Unsubscribe {
-      return events.on(event as string, fn as (data: unknown) => void)
+      return events.on(event, fn as (data: DataPipelineEventMap[typeof event]) => void)
     },
   }
 }

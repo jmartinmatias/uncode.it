@@ -11,6 +11,7 @@ Composes from L2: result, emitter
 from __future__ import annotations
 
 import asyncio
+import datetime
 import importlib.util
 import os
 import re
@@ -144,6 +145,8 @@ class NotificationSystem:
         self._preferences: Dict[str, UserPreferences] = {}
         self._scheduled: Dict[str, Dict[str, Any]] = {}
         self._template_cache = Cache(max_size=100)
+        self._scheduler_task: Optional[asyncio.Task] = None
+        self._scheduler_running = False
 
     async def send(self, notification: Notification) -> Union[Ok, Err]:
         """Send a single notification."""
@@ -173,15 +176,24 @@ class NotificationSystem:
             return err(e)
 
     async def send_batch(self, notifications: List[Notification]) -> Union[Ok, Err]:
-        """Send multiple notifications."""
-        all_reports: List[List[DeliveryReport]] = []
+        """Send multiple notifications. Returns Ok with list of per-notification results."""
+        all_results: List[Union[Ok, Err]] = []
         for n in notifications:
             result = await self.send(n)
+            all_results.append(result)
+
+        reports = []
+        errors = []
+        for result in all_results:
             if isinstance(result, Ok):
-                all_reports.append(result.value)
+                reports.append(result.value)
             else:
-                all_reports.append([])
-        return ok(all_reports)
+                reports.append([])
+                errors.append(result.error)
+
+        if errors and not any(isinstance(r, Ok) for r in all_results):
+            return err(Exception(f'All notifications failed: {errors}'))
+        return ok(reports)
 
     def schedule(self, notification: Notification, at: float) -> str:
         """Schedule a notification for future delivery. Returns scheduled ID."""
@@ -211,6 +223,30 @@ class NotificationSystem:
             self._scheduled.pop(sid, None)
         return results
 
+    def start_scheduler(self, interval_s: float = 10.0) -> None:
+        """Start background timer to process scheduled notifications."""
+        if self._scheduler_running:
+            return
+        self._scheduler_running = True
+
+        async def _scheduler_loop():
+            while self._scheduler_running:
+                await asyncio.sleep(interval_s)
+                try:
+                    await self.process_scheduled()
+                except Exception:
+                    pass
+
+        loop = asyncio.get_running_loop()
+        self._scheduler_task = loop.create_task(_scheduler_loop())
+
+    def stop_scheduler(self) -> None:
+        """Stop background scheduled notification processing."""
+        self._scheduler_running = False
+        if self._scheduler_task:
+            self._scheduler_task.cancel()
+            self._scheduler_task = None
+
     def history(self, user_id: Optional[str] = None, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Return notification history."""
         h = self._history
@@ -221,7 +257,7 @@ class NotificationSystem:
                     r.recipient == user_id for r in entry.get('reports', [])
                 )
             ]
-        if limit:
+        if limit is not None:
             h = h[-limit:]
         return h
 
@@ -258,7 +294,6 @@ class NotificationSystem:
         if notification.priority != 'urgent':
             prefs = self._preferences.get(recipient)
             if prefs and prefs.quiet_hours:
-                import datetime
                 hour = datetime.datetime.now().hour
                 start = prefs.quiet_hours.get('start', 22)
                 end = prefs.quiet_hours.get('end', 7)

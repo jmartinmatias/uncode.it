@@ -14,8 +14,8 @@
  *   - Level-2 emitter     (event system)
  */
 
-import { router, type Router, type RouterBuilder, type Params } from '../../level-3/router/router'
-import { middleware as createMiddleware, composeMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
+import { router, type Router, type Params } from '../../level-3/router/router'
+import { middleware as createMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
 import { Cache, createCache } from '../../level-3/cache/cache'
 import { monitor as createMonitor, type Monitor } from '../../level-3/monitor/monitor'
 import { stateMachine, type Machine } from '../../level-3/state-machine/state-machine'
@@ -147,7 +147,7 @@ class RateLimiter {
 // ---- Factory ----
 
 export function apiGateway(config: GatewayConfig = {}): Gateway {
-  const events = createEmitter<GatewayEventMap>()
+  const events: Emitter<GatewayEventMap> = createEmitter<GatewayEventMap>()
 
   // ---- State machine: starting -> running -> draining -> stopped ----
   const lifecycle = stateMachine({
@@ -163,18 +163,25 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
   // ---- Route registry ----
   type RouteKey = string // "METHOD:path"
   const routeHandlers = new Map<string, { path: string; handler: RouteHandler }>()
-  let routerInstance: Router<string, { method: string; handler: RouteHandler }> | null = null
+  // Per-method routers for efficient path matching without rebuilding per-request
+  const methodRouters = new Map<string, Router<string, RouteHandler>>()
 
   function rebuildRouter(): void {
-    let builder = router<string, { method: string; handler: RouteHandler }>()
+    // Group routes by method, then build one router per method
+    const byMethod = new Map<string, { path: string; handler: RouteHandler }[]>()
     for (const [key, entry] of routeHandlers) {
       const method = key.split(':')[0]
-      builder = builder.route(entry.path, (_input: string, params: Params) => ({
-        method,
-        handler: entry.handler,
-      }))
+      if (!byMethod.has(method)) byMethod.set(method, [])
+      byMethod.get(method)!.push(entry)
     }
-    routerInstance = builder.build()
+    methodRouters.clear()
+    for (const [method, routes] of byMethod) {
+      let builder = router<string, RouteHandler>()
+      for (const route of routes) {
+        builder = builder.route(route.path, (_input: string, _params: Params) => route.handler)
+      }
+      methodRouters.set(method, builder.build())
+    }
   }
 
   // Register initial routes
@@ -219,6 +226,9 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
     }
   }
 
+  // Cached middleware chain -- rebuilt when use() adds middleware
+  let cachedChain: Middleware<GatewayRequest, GatewayResponse> | null = null
+
   // ---- Build CORS headers ----
   function corsHeaders(req: GatewayRequest): Record<string, string> {
     if (!config.cors) return {}
@@ -238,6 +248,146 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
       headers['Access-Control-Max-Age'] = String(config.cors.maxAge)
     }
     return headers
+  }
+
+  // ---- Build middleware chain (cached) ----
+  function buildMiddlewareChain(): Middleware<GatewayRequest, GatewayResponse> {
+    // Start with CORS middleware if configured (outermost)
+    let chain: Middleware<GatewayRequest, GatewayResponse>
+
+    if (config.cors) {
+      chain = createMiddleware<GatewayRequest, GatewayResponse>(
+        async (input, next) => {
+          const resp = await next(input)
+          const cors = corsHeaders(input)
+          return { ...resp, headers: { ...resp.headers, ...cors } }
+        },
+      )
+    } else {
+      // Identity middleware to start the chain
+      chain = createMiddleware<GatewayRequest, GatewayResponse>(
+        async (input, next) => next(input),
+      )
+    }
+
+    // Auth middleware
+    if (config.auth) {
+      chain = chain.use(async (input, next) => {
+        // Skip auth for health endpoint
+        if (input.path === '/health') {
+          return next(input)
+        }
+        const valid = await config.auth!.validate(input)
+        if (!valid) {
+          return {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+            body: { error: 'Unauthorized' },
+          }
+        }
+        return next({ ...input, authenticated: true })
+      })
+    }
+
+    // Rate limiting middleware
+    if (rateLimiter) {
+      chain = chain.use(async (input, next) => {
+        const clientId = input.clientId || input.headers['x-client-id'] || 'anonymous'
+        if (!rateLimiter.check(clientId)) {
+          return {
+            status: 429,
+            headers: {
+              'Content-Type': 'application/json',
+              'Retry-After': String(Math.ceil((config.rateLimit!.windowMs) / 1000)),
+            },
+            body: { error: 'Too many requests' },
+          }
+        }
+        return next(input)
+      })
+    }
+
+    // Custom middlewares
+    for (const mw of customMiddlewares) {
+      chain = chain.use(mw)
+    }
+
+    // Terminal handler middleware: route dispatch + caching
+    chain = chain.use(async (input, _next) => {
+      // Health endpoint
+      if (input.path === '/health') {
+        return {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+          body: {
+            status: 'ok',
+            uptime: startTime > 0 ? Date.now() - startTime : 0,
+            requests: requestCount,
+            errors: errorCount,
+            activeConnections,
+          },
+        }
+      }
+
+      // Check response cache for GET requests
+      if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
+        const cacheKey = `${input.method}:${input.path}`
+        const cached = responseCache.get(cacheKey)
+        if (cached.kind === 'some') {
+          return cached.value
+        }
+      }
+
+      // Route matching: rebuild routers if needed
+      if (methodRouters.size === 0) {
+        rebuildRouter()
+      }
+
+      // Use the per-method router to match the path
+      let matchedHandler: RouteHandler | null = null
+      let matchedParams: Params = {}
+
+      const methodRouter = methodRouters.get(input.method.toUpperCase())
+      if (methodRouter) {
+        const matchResult = methodRouter.match(input.path)
+        if (matchResult.kind === 'ok') {
+          const resolved = matchResult.value.handler(input.path, matchResult.value.params)
+          matchedHandler = resolved as RouteHandler
+          matchedParams = matchResult.value.params
+        }
+      }
+
+      if (!matchedHandler) {
+        return {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+          body: { error: 'Not found' },
+        }
+      }
+
+      try {
+        const response = await matchedHandler({ ...input, params: matchedParams })
+
+        // Cache GET responses
+        if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
+          const cacheKey = `${input.method}:${input.path}`
+          responseCache.set(cacheKey, response)
+        }
+
+        return response
+      } catch (handlerError) {
+        errorCount++
+        const error = handlerError instanceof Error ? handlerError : new Error(String(handlerError))
+        events.emit('error', { request: input, error })
+        return {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+          body: { error: 'Internal server error' },
+        }
+      }
+    })
+
+    return chain
   }
 
   // ---- Request handler ----
@@ -271,148 +421,11 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
         return response
       }
 
-      // Build the middleware chain for this request
-      let chain = createMiddleware<GatewayRequest, GatewayResponse>(
-        // Logging middleware (outermost)
-        async (input, next) => {
-          const resp = await next(input)
-          return resp
-        },
-      )
-
-      // CORS middleware
-      if (config.cors) {
-        chain = chain.use(async (input, next) => {
-          const resp = await next(input)
-          const cors = corsHeaders(input)
-          return { ...resp, headers: { ...resp.headers, ...cors } }
-        })
+      // Use cached middleware chain (rebuilt when use() adds middleware)
+      if (!cachedChain) {
+        cachedChain = buildMiddlewareChain()
       }
-
-      // Auth middleware
-      if (config.auth) {
-        chain = chain.use(async (input, next) => {
-          // Skip auth for health endpoint
-          if (input.path === '/health') {
-            return next(input)
-          }
-          const valid = await config.auth!.validate(input)
-          if (!valid) {
-            return {
-              status: 401,
-              headers: { 'Content-Type': 'application/json' },
-              body: { error: 'Unauthorized' },
-            }
-          }
-          return next({ ...input, authenticated: true })
-        })
-      }
-
-      // Rate limiting middleware
-      if (rateLimiter) {
-        chain = chain.use(async (input, next) => {
-          const clientId = input.clientId || input.headers['x-client-id'] || 'anonymous'
-          if (!rateLimiter.check(clientId)) {
-            return {
-              status: 429,
-              headers: {
-                'Content-Type': 'application/json',
-                'Retry-After': String(Math.ceil((config.rateLimit!.windowMs) / 1000)),
-              },
-              body: { error: 'Too many requests' },
-            }
-          }
-          return next(input)
-        })
-      }
-
-      // Custom middlewares
-      for (const mw of customMiddlewares) {
-        chain = chain.use(mw)
-      }
-
-      // Terminal handler middleware: route dispatch + caching
-      chain = chain.use(async (input, _next) => {
-        // Health endpoint
-        if (input.path === '/health') {
-          return {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-            body: {
-              status: 'ok',
-              uptime: startTime > 0 ? Date.now() - startTime : 0,
-              requests: requestCount,
-              errors: errorCount,
-              activeConnections,
-            },
-          }
-        }
-
-        // Check response cache for GET requests
-        if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
-          const cacheKey = `${input.method}:${input.path}`
-          const cached = responseCache.get(cacheKey)
-          if (cached.kind === 'some') {
-            return cached.value
-          }
-        }
-
-        // Route matching: rebuild router if needed
-        if (!routerInstance) {
-          rebuildRouter()
-        }
-
-        // Find matching route by trying METHOD:path pattern
-        let matchedHandler: RouteHandler | null = null
-        let matchedParams: Params = {}
-
-        // Try exact method:path match first
-        for (const [key, entry] of routeHandlers) {
-          const method = key.split(':')[0]
-          if (method !== input.method.toUpperCase()) continue
-
-          // Build a single-route router to test path params
-          const singleRouter = router<string, boolean>()
-            .route(entry.path, () => true)
-            .build()
-
-          const matchResult = singleRouter.match(input.path)
-          if (matchResult.kind === 'ok') {
-            matchedHandler = entry.handler
-            matchedParams = matchResult.value.params
-            break
-          }
-        }
-
-        if (!matchedHandler) {
-          return {
-            status: 404,
-            headers: { 'Content-Type': 'application/json' },
-            body: { error: 'Not found' },
-          }
-        }
-
-        try {
-          const response = await matchedHandler({ ...input, params: matchedParams })
-
-          // Cache GET responses
-          if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
-            const cacheKey = `${input.method}:${input.path}`
-            responseCache.set(cacheKey, response)
-          }
-
-          return response
-        } catch (handlerError) {
-          errorCount++
-          const error = handlerError instanceof Error ? handlerError : new Error(String(handlerError))
-          events.emit('error', { request: input, error })
-          return {
-            status: 500,
-            headers: { 'Content-Type': 'application/json' },
-            body: { error: 'Internal server error' },
-          }
-        }
-      })
+      const chain = cachedChain
 
       // Run the middleware chain
       const result = await chain.run(req)
@@ -468,11 +481,12 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
     route(method: string, path: string, handler: RouteHandler): void {
       const key = `${method.toUpperCase()}:${path}`
       routeHandlers.set(key, { path, handler })
-      routerInstance = null // invalidate
+      methodRouters.clear() // invalidate cached routers
     },
 
     use(mw: MiddlewareFn<GatewayRequest, GatewayResponse>): void {
       customMiddlewares.push(mw)
+      cachedChain = null // invalidate cached chain
     },
 
     status(): GatewayStatus {

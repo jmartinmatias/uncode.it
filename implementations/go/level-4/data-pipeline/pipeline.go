@@ -107,7 +107,13 @@ type DataPipeline struct {
 
 	// Events
 	eventMu   sync.RWMutex
-	listeners map[string][]func(any)
+	listeners map[string][]dpListenerEntry
+	nextListenerID int
+}
+
+type dpListenerEntry struct {
+	id int
+	fn func(any)
 }
 
 // New creates a DataPipeline.
@@ -118,7 +124,7 @@ func New(source SourceFunc, stages []StageConfig, dest DestinationFunc, opts ...
 		destination: dest,
 		errorPolicy: PolicySkip,
 		bufferSize:  100,
-		listeners:   make(map[string][]func(any)),
+		listeners:   make(map[string][]dpListenerEntry),
 	}
 	for _, o := range opts {
 		o(dp)
@@ -227,28 +233,32 @@ func (dp *DataPipeline) DeadLetters() []Record {
 // Events: "record:processed", "record:failed", "stage:error", "pipeline:complete", "throughput"
 func (dp *DataPipeline) On(event string, fn func(any)) func() {
 	dp.eventMu.Lock()
-	dp.listeners[event] = append(dp.listeners[event], fn)
-	idx := len(dp.listeners[event]) - 1
+	id := dp.nextListenerID
+	dp.nextListenerID++
+	dp.listeners[event] = append(dp.listeners[event], dpListenerEntry{id: id, fn: fn})
 	dp.eventMu.Unlock()
 	return func() {
 		dp.eventMu.Lock()
 		defer dp.eventMu.Unlock()
 		ls := dp.listeners[event]
-		if idx < len(ls) {
-			dp.listeners[event] = append(ls[:idx], ls[idx+1:]...)
+		for i, entry := range ls {
+			if entry.id == id {
+				dp.listeners[event] = append(ls[:i], ls[i+1:]...)
+				break
+			}
 		}
 	}
 }
 
 func (dp *DataPipeline) emit(event string, data any) {
 	dp.eventMu.RLock()
-	fns := make([]func(any), len(dp.listeners[event]))
-	copy(fns, dp.listeners[event])
+	entries := make([]dpListenerEntry, len(dp.listeners[event]))
+	copy(entries, dp.listeners[event])
 	dp.eventMu.RUnlock()
-	for _, fn := range fns {
+	for _, entry := range entries {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			entry.fn(data)
 		}()
 	}
 }

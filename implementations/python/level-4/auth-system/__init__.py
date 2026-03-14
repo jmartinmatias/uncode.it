@@ -164,9 +164,11 @@ class AuthSystem:
 
     def register_user(self, user_id: str, password: str, roles: Optional[List[str]] = None) -> None:
         """Register a user for JWT authentication."""
-        pw_hash = hashlib.sha256(password.encode()).hexdigest()
+        salt = secrets.token_bytes(16)
+        pw_hash = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 100_000)
         self._users[user_id] = {
             'password_hash': pw_hash,
+            'salt': salt,
             'roles': roles or ['user'],
         }
 
@@ -202,8 +204,8 @@ class AuthSystem:
             self._track_failure(user_id)
             return err(AuthError('Invalid credentials', 'INVALID_CREDENTIALS'))
 
-        pw_hash = hashlib.sha256(credentials.get('password', '').encode()).hexdigest()
-        if pw_hash != user['password_hash']:
+        pw_hash = hashlib.pbkdf2_hmac('sha256', credentials.get('password', '').encode(), user['salt'], 100_000)
+        if not hmac.compare_digest(pw_hash, user['password_hash']):
             self._track_failure(user_id)
             return err(AuthError('Invalid credentials', 'INVALID_CREDENTIALS'))
 
@@ -242,7 +244,7 @@ class AuthSystem:
 
         return ok(session)
 
-    def authorize(self, session: Session, action: str) -> Union[Ok, Err]:
+    async def authorize(self, session: Session, action: str) -> Union[Ok, Err]:
         """Check if session's roles permit the requested action."""
         if session.is_expired:
             return err(AuthError('Session expired', 'EXPIRED'))
@@ -355,10 +357,21 @@ class AuthSystem:
         return session
 
     def _track_failure(self, user_id: str) -> None:
+        # Periodically purge expired lockout entries to prevent unbounded growth
+        if len(self._failed_attempts) > self._config.max_failed_attempts * 10:
+            self._purge_expired_lockouts()
         self._failed_attempts[user_id] = self._failed_attempts.get(user_id, 0) + 1
         if self._failed_attempts[user_id] >= self._config.max_failed_attempts:
             self._lockout_until[user_id] = time.time() + self._config.lockout_duration_s
             self._emitter.emit('lockout', {'user_id': user_id})
+
+    def _purge_expired_lockouts(self) -> None:
+        """Remove expired lockout entries to bound memory usage."""
+        now = time.time()
+        expired = [uid for uid, until in self._lockout_until.items() if now >= until]
+        for uid in expired:
+            self._lockout_until.pop(uid, None)
+            self._failed_attempts.pop(uid, None)
 
 
 # ─── Factory ──────────────────────────────────────────────────────────────────

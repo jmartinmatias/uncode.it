@@ -14,10 +14,7 @@
  *   - Level-2 result         (Result type)
  */
 
-import { stateMachine, type Machine, type MachineConfig, type Context } from '../../level-3/state-machine/state-machine'
-import { pipeline } from '../../level-3/pipeline/pipeline'
-import { queue, type Queue } from '../../level-3/queue/queue'
-import { worker, type Worker } from '../../level-3/worker/worker'
+import { stateMachine, type Machine, type Context } from '../../level-3/state-machine/state-machine'
 import { store, type Store } from '../../level-3/store/store'
 import { monitor, type Monitor } from '../../level-3/monitor/monitor'
 import { type Result, ok, err } from '../../level-2/result/index'
@@ -98,10 +95,7 @@ export interface TaskEngine {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-let _idCounter = 0
-function generateId(): string {
-  return `wf_${Date.now()}_${++_idCounter}_${Math.random().toString(36).slice(2, 8)}`
-}
+// ID counter moved to instance level (see taskEngine function)
 
 /**
  * Validate that steps form a valid DAG (no cycles, all dependencies exist).
@@ -229,6 +223,12 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
     persistence = false,
   } = config
 
+  // Instance-level ID counter
+  let _idCounter = 0
+  function generateId(): string {
+    return `wf_${Date.now()}_${++_idCounter}_${Math.random().toString(36).slice(2, 8)}`
+  }
+
   // Registry of workflow templates
   const templates = new Map<string, StepDefinition[]>()
 
@@ -249,6 +249,8 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
     injectionWaiters: Map<string, (data: unknown) => void>
     // Whether the run loop is active
     executing: boolean
+    // Guard against double-resolve
+    resolved: boolean
   }
 
   const runs = new Map<string, WorkflowRun>()
@@ -257,7 +259,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
   const workflowStore: Store<Record<string, WorkflowStatus>> = store<Record<string, WorkflowStatus>>({})
 
   // Event emitter
-  const engineEmitter = emitter<Record<string, unknown>>()
+  const engineEmitter: Emitter<TaskEngineEventMap> = emitter<TaskEngineEventMap>()
 
   // Progress monitor
   const progressMonitor: Monitor = monitor(
@@ -274,6 +276,13 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
     },
     { intervalMs: 1000, windowSize: 50 },
   )
+
+  /** Safely resolve a workflow run, preventing double-resolve */
+  function safeResolve(run: WorkflowRun, result: Result<unknown, Error>): void {
+    if (run.resolved) return
+    run.resolved = true
+    run.resolve(result)
+  }
 
   function getStatus(run: WorkflowRun): WorkflowStatus {
     return {
@@ -447,7 +456,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
         run.updatedAt = Date.now()
         persistRun(run)
         engineEmitter.emit('workflow:complete', { workflowId: run.id, output })
-        run.resolve(ok(output))
+        safeResolve(run, ok(output))
       }
     } catch (e) {
       if (run.machine.state() !== 'cancelled') {
@@ -456,7 +465,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
         run.updatedAt = Date.now()
         persistRun(run)
         engineEmitter.emit('workflow:failed', { workflowId: run.id, error: e })
-        run.resolve(err(e instanceof Error ? e : new Error(String(e))))
+        safeResolve(run, err(e instanceof Error ? e : new Error(String(e))))
       }
     } finally {
       run.executing = false
@@ -500,6 +509,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
           resolve,
           injectionWaiters: new Map(),
           executing: false,
+          resolved: false,
         }
 
         runs.set(id, run)
@@ -545,8 +555,8 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
       run.machine.send('CANCEL')
       run.updatedAt = Date.now()
       persistRun(run)
-      // Resolve with error
-      run.resolve(err(new Error('Workflow cancelled')))
+      // Resolve with error (safe against double-resolve from executeWorkflow)
+      safeResolve(run, err(new Error('Workflow cancelled')))
     },
 
     inject(id: string, stepName: string, data: unknown): void {
@@ -576,7 +586,7 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
     },
 
     on<E extends EngineEventName>(event: E, fn: (data: TaskEngineEventMap[E]) => void): Unsubscribe {
-      return engineEmitter.on(event as string, fn as (data: unknown) => void)
+      return engineEmitter.on(event, fn as (data: TaskEngineEventMap[typeof event]) => void)
     },
   }
 

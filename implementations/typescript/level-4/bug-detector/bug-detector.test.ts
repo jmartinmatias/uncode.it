@@ -510,9 +510,17 @@ async function run() {
     return alerts.length === 0
   })
 
-  await test('http target probe works', async () => {
+  await test('http target probe works with custom probe function', async () => {
     const bd = bugDetector(
-      { type: 'http', url: 'http://localhost:9999' },
+      {
+        type: 'http',
+        url: 'http://localhost:9999',
+        probe: () => ({
+          value: { url: 'http://localhost:9999', status: 200 },
+          responseMs: 1,
+          timestamp: Date.now(),
+        }),
+      },
       [],
       () => {},
     )
@@ -520,14 +528,42 @@ async function run() {
     return r.value !== undefined && r.responseMs >= 0
   })
 
-  await test('process target probe works', async () => {
+  await test('http target probe throws without probe function', async () => {
+    const bd = bugDetector(
+      { type: 'http', url: 'http://localhost:9999' },
+      [],
+      () => {},
+    )
+    const r = await bd.check()
+    return r.error !== undefined && r.error.message.includes('not implemented')
+  })
+
+  await test('process target probe works with custom probe function', async () => {
+    const bd = bugDetector(
+      {
+        type: 'process',
+        pid: 12345,
+        probe: () => ({
+          value: { pid: 12345, alive: true },
+          responseMs: 0,
+          timestamp: Date.now(),
+        }),
+      },
+      [],
+      () => {},
+    )
+    const r = await bd.check()
+    return (r.value as { pid: number }).pid === 12345
+  })
+
+  await test('process target probe throws without probe function', async () => {
     const bd = bugDetector(
       { type: 'process', pid: 12345 },
       [],
       () => {},
     )
     const r = await bd.check()
-    return (r.value as { pid: number }).pid === 12345
+    return r.error !== undefined && r.error.message.includes('not implemented')
   })
 
   // -- Summary --

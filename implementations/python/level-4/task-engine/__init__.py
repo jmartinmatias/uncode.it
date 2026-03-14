@@ -16,10 +16,9 @@ import os
 import sys
 import time
 import uuid
-from collections import deque
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Dict, List, Optional, Set, TypeVar, Union,
+    Any, Callable, Dict, List, Optional, Set, Union,
 )
 
 # ─── Module loader ────────────────────────────────────────────────────────────
@@ -234,133 +233,138 @@ class TaskEngine:
 
     # ── Internal execution ────────────────────────────────────────────────────
 
+    def _find_ready_steps(
+        self, wf_def: WorkflowDef, wf_status: WorkflowStatus, completed_steps: Set[str],
+    ) -> List[Step]:
+        """Identify steps whose dependencies are all satisfied."""
+        ready: List[Step] = []
+        for step in wf_def.steps:
+            if step.name in completed_steps:
+                continue
+            ss = wf_status.steps[step.name]
+            if ss.status in ('failed', 'skipped'):
+                completed_steps.add(step.name)
+                continue
+            has_failed_dep = any(
+                wf_status.steps.get(d, StepStatus(name=d)).status == 'failed'
+                for d in step.depends_on
+            )
+            if has_failed_dep:
+                wf_status.steps[step.name].status = 'skipped'
+                completed_steps.add(step.name)
+                continue
+            if all(d in completed_steps for d in step.depends_on) and ss.status == 'pending':
+                ready.append(step)
+        return ready
+
+    def _resolve_step_input(self, step: Step, input_data: Any, step_outputs: Dict[str, Any]) -> Any:
+        """Build the input value for a step from its dependency outputs."""
+        if step.depends_on:
+            dep_data = {dep: step_outputs.get(dep) for dep in step.depends_on}
+            if len(step.depends_on) == 1:
+                return dep_data[step.depends_on[0]]
+            return dep_data
+        return input_data
+
+    def _handle_step_result(
+        self, step: Step, result: Any, wf_status: WorkflowStatus,
+        completed_steps: Set[str], step_outputs: Dict[str, Any],
+    ) -> Optional[Union[Ok, Err]]:
+        """Process a single step's result, updating status. Returns Err on cancellation."""
+        if isinstance(result, asyncio.CancelledError):
+            wf_status.steps[step.name].status = 'failed'
+            wf_status.steps[step.name].error = 'Cancelled'
+            completed_steps.add(step.name)
+            if wf_status.status == 'cancelled':
+                return err(Exception('Workflow cancelled'))
+        elif isinstance(result, Exception):
+            wf_status.steps[step.name].status = 'failed'
+            wf_status.steps[step.name].error = str(result)
+            completed_steps.add(step.name)
+        elif _is_err(result):
+            wf_status.steps[step.name].status = 'failed'
+            wf_status.steps[step.name].error = str(result.error)
+            completed_steps.add(step.name)
+        elif _is_ok(result):
+            wf_status.steps[step.name].status = 'completed'
+            wf_status.steps[step.name].output = result.value
+            wf_status.steps[step.name].completed_at = time.time()
+            step_outputs[step.name] = result.value
+            completed_steps.add(step.name)
+        else:
+            wf_status.steps[step.name].status = 'completed'
+            wf_status.steps[step.name].output = result
+            wf_status.steps[step.name].completed_at = time.time()
+            step_outputs[step.name] = result
+            completed_steps.add(step.name)
+        return None
+
+    def _resolve_deadlock(
+        self, wf_def: WorkflowDef, wf_status: WorkflowStatus, completed_steps: Set[str],
+    ) -> bool:
+        """Handle stalled workflows. Returns True if workflow should break."""
+        all_done = all(
+            wf_status.steps[s.name].status in ('completed', 'failed', 'skipped')
+            for s in wf_def.steps
+        )
+        if all_done:
+            return True
+        remaining = [s for s in wf_def.steps if s.name not in completed_steps]
+        if remaining:
+            for s in remaining:
+                has_failed_dep = any(
+                    wf_status.steps.get(d, StepStatus(name=d)).status == 'failed'
+                    for d in s.depends_on
+                )
+                if has_failed_dep:
+                    wf_status.steps[s.name].status = 'skipped'
+                    completed_steps.add(s.name)
+            if not any(
+                s.name not in completed_steps
+                and all(d in completed_steps for d in s.depends_on)
+                for s in wf_def.steps
+            ):
+                return True
+        return False
+
     async def _execute_workflow(self, run_id: str, wf_def: WorkflowDef, input_data: Any) -> Union[Ok, Err]:
         wf_status = self._runs[run_id]
         step_outputs: Dict[str, Any] = {'__input__': input_data}
         completed_steps: Set[str] = set()
-        steps_by_name: Dict[str, Step] = {s.name: s for s in wf_def.steps}
 
         while len(completed_steps) < len(wf_def.steps):
             if wf_status.status == 'cancelled':
                 return err(Exception('Workflow cancelled'))
 
-            # Wait while paused
             while wf_status.status == 'paused':
                 await asyncio.sleep(0.05)
                 if wf_status.status == 'cancelled':
                     return err(Exception('Workflow cancelled'))
 
-            # Find ready steps (all deps completed successfully)
-            ready: List[Step] = []
-            for step in wf_def.steps:
-                if step.name in completed_steps:
-                    continue
-                step_status = wf_status.steps[step.name]
-                if step_status.status in ('failed', 'skipped'):
-                    completed_steps.add(step.name)
-                    continue
-
-                # Check if any dependency failed
-                has_failed_dep = any(
-                    wf_status.steps.get(d, StepStatus(name=d)).status == 'failed'
-                    for d in step.depends_on
-                )
-                if has_failed_dep:
-                    wf_status.steps[step.name].status = 'skipped'
-                    completed_steps.add(step.name)
-                    continue
-
-                deps_met = all(d in completed_steps for d in step.depends_on)
-                if deps_met and step_status.status == 'pending':
-                    ready.append(step)
+            ready = self._find_ready_steps(wf_def, wf_status, completed_steps)
 
             if not ready:
-                # Check for deadlock or all done
-                all_done = all(
-                    wf_status.steps[s.name].status in ('completed', 'failed', 'skipped')
-                    for s in wf_def.steps
-                )
-                if all_done:
+                if self._resolve_deadlock(wf_def, wf_status, completed_steps):
                     break
-                # Possible deadlock - check if remaining steps have unmet deps
-                remaining = [s for s in wf_def.steps if s.name not in completed_steps]
-                if remaining:
-                    # Some steps can never run due to failed deps
-                    for s in remaining:
-                        has_failed_dep = any(
-                            wf_status.steps.get(d, StepStatus(name=d)).status == 'failed'
-                            for d in s.depends_on
-                        )
-                        if has_failed_dep:
-                            wf_status.steps[s.name].status = 'skipped'
-                            completed_steps.add(s.name)
-                    if not any(
-                        s.name not in completed_steps
-                        and all(d in completed_steps for d in s.depends_on)
-                        for s in wf_def.steps
-                    ):
-                        break
                 continue
 
-            # Execute ready steps (potentially in parallel)
-            tasks = []
-            for step in ready:
-                # Gather dependency outputs
-                if step.depends_on:
-                    dep_data = {}
-                    for dep in step.depends_on:
-                        dep_data[dep] = step_outputs.get(dep)
-                    # Single dependency: pass output directly
-                    # Multiple dependencies: pass dict of outputs
-                    if len(step.depends_on) == 1:
-                        step_input = dep_data[step.depends_on[0]]
-                    else:
-                        step_input = dep_data
-                else:
-                    step_input = input_data
-
-                tasks.append(self._execute_step(run_id, step, step_input))
-
-            # Track tasks for cancellation
+            # Execute ready steps in parallel
+            tasks = [
+                self._execute_step(run_id, step, self._resolve_step_input(step, input_data, step_outputs))
+                for step in ready
+            ]
             async_tasks = [asyncio.ensure_future(t) for t in tasks]
             self._run_tasks[run_id] = async_tasks
             results = await asyncio.gather(*async_tasks, return_exceptions=True)
             self._run_tasks.pop(run_id, None)
 
             for step, result in zip(ready, results):
-                if isinstance(result, asyncio.CancelledError):
-                    wf_status.steps[step.name].status = 'failed'
-                    wf_status.steps[step.name].error = 'Cancelled'
-                    completed_steps.add(step.name)
-                    if wf_status.status == 'cancelled':
-                        return err(Exception('Workflow cancelled'))
-                elif isinstance(result, Exception):
-                    wf_status.steps[step.name].status = 'failed'
-                    wf_status.steps[step.name].error = str(result)
-                    completed_steps.add(step.name)
-                elif _is_err(result):
-                    wf_status.steps[step.name].status = 'failed'
-                    wf_status.steps[step.name].error = str(result.error)
-                    completed_steps.add(step.name)
-                elif _is_ok(result):
-                    wf_status.steps[step.name].status = 'completed'
-                    wf_status.steps[step.name].output = result.value
-                    wf_status.steps[step.name].completed_at = time.time()
-                    step_outputs[step.name] = result.value
-                    completed_steps.add(step.name)
-                else:
-                    # Raw value
-                    wf_status.steps[step.name].status = 'completed'
-                    wf_status.steps[step.name].output = result
-                    wf_status.steps[step.name].completed_at = time.time()
-                    step_outputs[step.name] = result
-                    completed_steps.add(step.name)
+                early_return = self._handle_step_result(step, result, wf_status, completed_steps, step_outputs)
+                if early_return is not None:
+                    return early_return
 
         # Check final status
-        any_failed = any(
-            s.status == 'failed' for s in wf_status.steps.values()
-        )
-        if any_failed:
+        if any(s.status == 'failed' for s in wf_status.steps.values()):
             return err(Exception('One or more steps failed'))
 
         # Output is the last completed step's output
@@ -368,7 +372,6 @@ class TaskEngine:
         for step in wf_def.steps:
             if step.name in step_outputs:
                 last_output = step_outputs[step.name]
-
         return ok(last_output)
 
     async def _execute_step(self, run_id: str, step: Step, input_data: Any) -> Union[Ok, Err]:
@@ -382,7 +385,7 @@ class TaskEngine:
             step_status.status = 'waiting'
             self._emitter.emit('waiting', {'run_id': run_id, 'step': step.name})
 
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             key = f'{run_id}:{step.name}'
             fut: asyncio.Future = loop.create_future()
             self._inject_futures[key] = fut

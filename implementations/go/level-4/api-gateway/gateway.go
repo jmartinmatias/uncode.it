@@ -129,8 +129,13 @@ type Gateway struct {
 
 	// Event system
 	eventMu   sync.RWMutex
-	listeners map[string][]func(any)
+	listeners map[string][]gwListenerEntry
 	nextID    int
+}
+
+type gwListenerEntry struct {
+	id int
+	fn func(any)
 }
 
 type cachedResponse struct {
@@ -149,7 +154,7 @@ func New(opts ...Option) *Gateway {
 	g := &Gateway{
 		port:        8080,
 		rateClients: make(map[string]*rateBucket),
-		listeners:   make(map[string][]func(any)),
+		listeners:   make(map[string][]gwListenerEntry),
 	}
 	for _, o := range opts {
 		o(g)
@@ -217,31 +222,32 @@ func (g *Gateway) On(event string, fn func(any)) func() {
 	g.eventMu.Lock()
 	id := g.nextID
 	g.nextID++
-	g.listeners[event] = append(g.listeners[event], fn)
-	idx := len(g.listeners[event]) - 1
+	g.listeners[event] = append(g.listeners[event], gwListenerEntry{id: id, fn: fn})
 	g.eventMu.Unlock()
 
 	return func() {
 		g.eventMu.Lock()
 		defer g.eventMu.Unlock()
 		ls := g.listeners[event]
-		if idx < len(ls) {
-			g.listeners[event] = append(ls[:idx], ls[idx+1:]...)
+		for i, entry := range ls {
+			if entry.id == id {
+				g.listeners[event] = append(ls[:i], ls[i+1:]...)
+				break
+			}
 		}
-		_ = id
 	}
 }
 
 func (g *Gateway) emit(event string, data any) {
 	g.eventMu.RLock()
-	fns := make([]func(any), len(g.listeners[event]))
-	copy(fns, g.listeners[event])
+	entries := make([]gwListenerEntry, len(g.listeners[event]))
+	copy(entries, g.listeners[event])
 	g.eventMu.RUnlock()
 
-	for _, fn := range fns {
+	for _, entry := range entries {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			entry.fn(data)
 		}()
 	}
 }

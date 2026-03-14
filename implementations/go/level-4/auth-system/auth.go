@@ -18,6 +18,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -431,7 +432,7 @@ func (a *AuthSystem) validateBasic(userID, secret string) (string, []string, err
 	defer a.mu.RUnlock()
 
 	user, ok := a.users[userID]
-	if !ok || user.Secret != secret {
+	if !ok || subtle.ConstantTimeCompare([]byte(user.Secret), []byte(secret)) != 1 {
 		return "", nil, ErrInvalidCredentials
 	}
 	return userID, user.Roles, nil

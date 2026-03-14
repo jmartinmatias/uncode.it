@@ -364,7 +364,7 @@ async def test_state_change_events():
         alert_fn=lambda a: None,
         options=BugDetectorOptions(cooldown_ms=0),
     )
-    detector.on('stateChange', lambda e: changes.append(e))
+    detector.on('state_change', lambda e: changes.append(e))
 
     await detector.check()  # healthy -> degraded
     await detector.check()  # degraded -> healthy

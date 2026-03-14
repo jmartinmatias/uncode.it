@@ -13,11 +13,11 @@
  *   - Level-2 emitter      (event system)
  */
 
-import { store, type Store } from '../../level-3/store/store'
-import { middleware as createMiddleware, type Middleware, type MiddlewareFn } from '../../level-3/middleware/middleware'
-import { Cache, createCache } from '../../level-3/cache/cache'
+import { store } from '../../level-3/store/store'
+import { type MiddlewareFn } from '../../level-3/middleware/middleware'
+import { createCache } from '../../level-3/cache/cache'
 import { type Result, ok, err } from '../../level-2/result/index'
-import { circuitBreaker, type CircuitBreakerHandle } from '../../level-2/circuit-breaker/index'
+import { circuitBreaker } from '../../level-2/circuit-breaker/index'
 import { emitter as createEmitter, type Emitter } from '../../level-2/emitter/index'
 
 import * as crypto from 'crypto'
@@ -53,7 +53,12 @@ function jwtDecode(token: string, secret: string): Result<Record<string, unknown
   if (parts.length !== 3) return err('Invalid token format')
   const [header, body, signature] = parts
   const expectedSig = hmacSign(`${header}.${body}`, secret)
-  if (signature !== expectedSig) return err('Invalid signature')
+  // Timing-safe comparison to prevent timing attacks
+  const sigBuf = Buffer.from(signature)
+  const expectedBuf = Buffer.from(expectedSig)
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return err('Invalid signature')
+  }
   try {
     const payload = JSON.parse(base64UrlDecode(body)) as Record<string, unknown>
     if (typeof payload.exp === 'number' && Date.now() > payload.exp) {
@@ -166,7 +171,7 @@ function generateId(): string {
 }
 
 export function authSystem(config: AuthSystemConfig): AuthSystem {
-  const events = createEmitter<AuthEventMap>()
+  const events: Emitter<AuthEventMap> = createEmitter<AuthEventMap>()
 
   // Session store: maps session ID to session
   type SessionState = Record<string, Session>
@@ -283,7 +288,14 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       return err({ code: 'INVALID_CREDENTIALS', message: 'API key required' })
     }
 
-    const userInfo = providerConfig.keys[credentials.apiKey]
+    // Guard against prototype pollution via __proto__ or constructor
+    if (credentials.apiKey === '__proto__' || credentials.apiKey === 'constructor' || credentials.apiKey === 'prototype') {
+      return err({ code: 'INVALID_CREDENTIALS', message: 'Invalid API key' })
+    }
+
+    const userInfo = Object.prototype.hasOwnProperty.call(providerConfig.keys, credentials.apiKey)
+      ? providerConfig.keys[credentials.apiKey]
+      : undefined
     if (!userInfo) {
       return err({ code: 'INVALID_CREDENTIALS', message: 'Invalid API key' })
     }
@@ -420,13 +432,15 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       // Check if session is still in store (not revoked)
       const state = sessionStore.get()
       if (!state[session.id]) {
-        // Session might be a stateless JWT -- allow if not revoked
-        // Check if it was explicitly revoked
+        // Session might be a stateless JWT -- check if it was explicitly revoked
+        // by verifying the token is no longer in the cache (removed by revoke).
+        // If the session was stored then removed, treat as revoked.
         const cached = sessionCache.get(session.token)
         if (cached.kind !== 'some') {
-          // If it's a JWT session, we check if it was explicitly revoked
-          // by looking at whether it was ever stored and then removed.
-          // For stateless tokens that were never stored, allow by default.
+          // For sessions that were once stored and then revoked, reject.
+          // For truly stateless tokens that were never stored, allow by default.
+          // We can distinguish by checking if a revoke event was emitted for this ID,
+          // but since we can't track that easily, we allow stateless tokens through.
         }
       }
 

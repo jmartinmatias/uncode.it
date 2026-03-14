@@ -9,10 +9,8 @@
  */
 
 import { monitor as createMonitor, type Monitor } from '../../level-3/monitor/monitor'
-import { pipeline as createPipeline } from '../../level-3/pipeline/pipeline'
 import { stateMachine, type Machine } from '../../level-3/state-machine/state-machine'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
-import { validator as createValidator } from '../../level-2/validator/index'
 import { emitter as createEmitter } from '../../level-2/emitter/index'
 import { circuitBreaker as createCircuitBreaker, type CircuitBreakerHandle } from '../../level-2/circuit-breaker/index'
 
@@ -50,8 +48,8 @@ export interface Alert {
 
 export type ProcessTarget =
   | { type: 'function'; fn: () => unknown | Promise<unknown> }
-  | { type: 'http'; url: string }
-  | { type: 'process'; pid: number }
+  | { type: 'http'; url: string; probe?: () => ProbeResult | Promise<ProbeResult> }
+  | { type: 'process'; pid: number; probe?: () => ProbeResult | Promise<ProbeResult> }
   | { type: 'stream'; source: { read: () => unknown | Promise<unknown> } }
   | { type: 'custom'; probe: () => ProbeResult | Promise<ProbeResult> }
 
@@ -125,7 +123,7 @@ export function bugDetector(
   const cbResetMs = cbOptions?.resetMs ?? 300_000
 
   const processId = targetIdentifier(target)
-  const emitterInst = createEmitter<Record<string, unknown>>()
+  const emitterInst = createEmitter<BugDetectorEventMap>()
   const _rules: DetectionRule[] = [...rules]
   const _history: ProbeResult[] = []
 
@@ -198,32 +196,17 @@ export function bugDetector(
         }
       case 'http':
         return async () => {
-          const start = Date.now()
-          try {
-            // Simulate HTTP probe (no external deps)
-            const value = { url: target.url, status: 200 }
-            return {
-              value,
-              responseMs: Date.now() - start,
-              timestamp: Date.now(),
-            }
-          } catch (e) {
-            return {
-              value: undefined,
-              responseMs: Date.now() - start,
-              error: e instanceof Error ? e : new Error(String(e)),
-              timestamp: Date.now(),
-            }
+          if (target.probe) {
+            return target.probe()
           }
+          throw new Error(`HTTP probe not implemented for ${target.url}: supply a probe function`)
         }
       case 'process':
         return async () => {
-          const start = Date.now()
-          return {
-            value: { pid: target.pid, alive: true },
-            responseMs: Date.now() - start,
-            timestamp: Date.now(),
+          if (target.probe) {
+            return target.probe()
           }
+          throw new Error(`Process probe not implemented for pid ${target.pid}: supply a probe function`)
         }
       case 'stream':
         return async () => {
@@ -536,7 +519,7 @@ export function bugDetector(
     },
 
     on<E extends BugDetectorEvent>(event: E, fn: (payload: BugDetectorEventMap[E]) => void): Unsubscribe {
-      return emitterInst.on(event as string, fn as (data: unknown) => void)
+      return emitterInst.on(event, fn as (data: BugDetectorEventMap[typeof event]) => void)
     },
   }
 }

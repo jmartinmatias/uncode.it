@@ -157,7 +157,13 @@ type BugDetector struct {
 
 	// event system
 	eventMu   sync.RWMutex
-	listeners map[string][]func(any)
+	listeners map[string][]listenerEntry
+	nextListenerID int
+}
+
+type listenerEntry struct {
+	id int
+	fn func(any)
 }
 
 // New creates a BugDetector that monitors the target using probeFn.
@@ -176,7 +182,7 @@ func New(target string, probeFn func(context.Context) ProbeResult, rules []Detec
 		windowMap:      make(map[string][]bool),
 		lastAlertTime:  make(map[string]time.Time),
 		activeAlerts:   make(map[string]*Alert),
-		listeners:      make(map[string][]func(any)),
+		listeners:      make(map[string][]listenerEntry),
 	}
 	for _, o := range opts {
 		o(b)
@@ -299,28 +305,32 @@ func (b *BugDetector) RemoveRule(name string) {
 // Events: "probe", "anomaly", "alert", "recovery", "stateChange", "circuitOpen", "error"
 func (b *BugDetector) On(event string, fn func(any)) func() {
 	b.eventMu.Lock()
-	b.listeners[event] = append(b.listeners[event], fn)
-	idx := len(b.listeners[event]) - 1
+	id := b.nextListenerID
+	b.nextListenerID++
+	b.listeners[event] = append(b.listeners[event], listenerEntry{id: id, fn: fn})
 	b.eventMu.Unlock()
 	return func() {
 		b.eventMu.Lock()
 		defer b.eventMu.Unlock()
 		ls := b.listeners[event]
-		if idx < len(ls) {
-			b.listeners[event] = append(ls[:idx], ls[idx+1:]...)
+		for i, entry := range ls {
+			if entry.id == id {
+				b.listeners[event] = append(ls[:i], ls[i+1:]...)
+				break
+			}
 		}
 	}
 }
 
 func (b *BugDetector) emit(event string, data any) {
 	b.eventMu.RLock()
-	fns := make([]func(any), len(b.listeners[event]))
-	copy(fns, b.listeners[event])
+	entries := make([]listenerEntry, len(b.listeners[event]))
+	copy(entries, b.listeners[event])
 	b.eventMu.RUnlock()
-	for _, fn := range fns {
+	for _, entry := range entries {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			entry.fn(data)
 		}()
 	}
 }
@@ -377,38 +387,36 @@ func (b *BugDetector) safeProbe(ctx context.Context) ProbeResult {
 	defer cancel()
 
 	start := time.Now()
-	var result ProbeResult
 
-	done := make(chan struct{})
+	resultCh := make(chan ProbeResult, 1)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				result = ProbeResult{
+				resultCh <- ProbeResult{
 					Err:        fmt.Errorf("probe panic: %v", r),
 					ResponseMs: time.Since(start).Milliseconds(),
 					Timestamp:  time.Now(),
 				}
 			}
-			close(done)
 		}()
-		result = b.probeFn(probeCtx)
-		result.ResponseMs = time.Since(start).Milliseconds()
-		if result.Timestamp.IsZero() {
-			result.Timestamp = time.Now()
+		res := b.probeFn(probeCtx)
+		res.ResponseMs = time.Since(start).Milliseconds()
+		if res.Timestamp.IsZero() {
+			res.Timestamp = time.Now()
 		}
+		resultCh <- res
 	}()
 
 	select {
-	case <-done:
+	case result := <-resultCh:
+		return result
 	case <-probeCtx.Done():
-		result = ProbeResult{
+		return ProbeResult{
 			Err:        fmt.Errorf("probe timeout"),
 			ResponseMs: time.Since(start).Milliseconds(),
 			Timestamp:  time.Now(),
 		}
 	}
-
-	return result
 }
 
 func (b *BugDetector) processResult(result ProbeResult) {
@@ -440,8 +448,6 @@ func (b *BugDetector) processResult(result ProbeResult) {
 	} else {
 		b.cbFailures = 0
 	}
-
-	b.emit("probe", result)
 
 	// Evaluate rules.
 	now := time.Now()
@@ -552,6 +558,9 @@ func (b *BugDetector) processResult(result ProbeResult) {
 	}
 
 	b.mu.Unlock()
+
+	// Emit probe event after releasing mu to avoid potential deadlock.
+	b.emit("probe", result)
 
 	// Update state machine based on worst severity.
 	oldState := b.sm.State()

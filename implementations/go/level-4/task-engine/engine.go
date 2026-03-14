@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	statemachine "github.com/jmartinmatias/uncode.it/implementations/go/level-3/state-machine"
 )
 
 // WorkflowStatus describes the current state of a workflow run.
@@ -93,7 +95,31 @@ type TaskEngine struct {
 
 	// Events
 	eventMu   sync.RWMutex
-	listeners map[string][]func(any)
+	listeners map[string][]teListenerEntry
+	nextListenerID int
+}
+
+// TaskEvent and TaskState for L3 state-machine integration.
+type TaskState string
+
+const (
+	taskPending   TaskState = "pending"
+	taskRunning   TaskState = "running"
+	taskCompleted TaskState = "completed"
+	taskFailed    TaskState = "failed"
+)
+
+type TaskEvent string
+
+const (
+	taskStart    TaskEvent = "start"
+	taskComplete TaskEvent = "complete"
+	taskFail     TaskEvent = "fail"
+)
+
+type teListenerEntry struct {
+	id int
+	fn func(any)
 }
 
 type workflowState struct {
@@ -117,7 +143,7 @@ func New(opts ...Option) *TaskEngine {
 		runs:        make(map[string]*workflowState),
 		concurrency: 4,
 		retries:     0,
-		listeners:   make(map[string][]func(any)),
+		listeners:   make(map[string][]teListenerEntry),
 	}
 	for _, o := range opts {
 		o(e)
@@ -125,11 +151,74 @@ func New(opts ...Option) *TaskEngine {
 	return e
 }
 
-// Define registers a workflow template.
-func (e *TaskEngine) Define(name string, steps []Step) {
+// Define registers a workflow template. Returns an error if the DAG contains a cycle.
+func (e *TaskEngine) Define(name string, steps []Step) error {
+	// Cycle detection via topological sort (Kahn's algorithm).
+	inDegree := make(map[string]int)
+	dependents := make(map[string][]string)
+	stepNames := make(map[string]bool)
+
+	for _, s := range steps {
+		stepNames[s.Name] = true
+		if _, ok := inDegree[s.Name]; !ok {
+			inDegree[s.Name] = 0
+		}
+		for _, dep := range s.DependsOn {
+			dependents[dep] = append(dependents[dep], s.Name)
+			inDegree[s.Name]++
+		}
+	}
+
+	var queue []string
+	for name, deg := range inDegree {
+		if deg == 0 {
+			queue = append(queue, name)
+		}
+	}
+
+	visited := 0
+	for len(queue) > 0 {
+		node := queue[0]
+		queue = queue[1:]
+		visited++
+		for _, dep := range dependents[node] {
+			inDegree[dep]--
+			if inDegree[dep] == 0 {
+				queue = append(queue, dep)
+			}
+		}
+	}
+
+	if visited != len(stepNames) {
+		return fmt.Errorf("workflow %q contains a cycle in its DAG", name)
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.workflows[name] = steps
+	return nil
+}
+
+// newTaskStateMachine creates an L3 state-machine for per-step lifecycle tracking.
+func newTaskStateMachine() *statemachine.Machine[TaskState, TaskEvent, struct{}] {
+	return statemachine.New(statemachine.Config[TaskState, TaskEvent, struct{}]{
+		Initial: taskPending,
+		States: map[TaskState]statemachine.StateConfig[TaskState, TaskEvent, struct{}]{
+			taskPending: {
+				On: map[TaskEvent]statemachine.Transition[TaskState, TaskEvent, struct{}]{
+					taskStart: {Target: taskRunning},
+				},
+			},
+			taskRunning: {
+				On: map[TaskEvent]statemachine.Transition[TaskState, TaskEvent, struct{}]{
+					taskComplete: {Target: taskCompleted},
+					taskFail:     {Target: taskFailed},
+				},
+			},
+			taskCompleted: {},
+			taskFailed:    {},
+		},
+	})
 }
 
 // Run starts a workflow and returns when it completes.
@@ -200,6 +289,9 @@ func (e *TaskEngine) Run(ctx context.Context, name string, input map[string]any)
 	} else if status == StatusFailed {
 		e.emit("workflow:failed", ws.run)
 	}
+
+	// Clean up completed/failed workflow runs to avoid unbounded growth.
+	e.cleanupRuns()
 
 	return resultsCopy, err
 }
@@ -331,28 +423,32 @@ func (e *TaskEngine) List(status WorkflowStatus) []*WorkflowRun {
 // Events: "step:start", "step:complete", "step:error", "workflow:complete", "workflow:failed", "waiting"
 func (e *TaskEngine) On(event string, fn func(any)) func() {
 	e.eventMu.Lock()
-	e.listeners[event] = append(e.listeners[event], fn)
-	idx := len(e.listeners[event]) - 1
+	id := e.nextListenerID
+	e.nextListenerID++
+	e.listeners[event] = append(e.listeners[event], teListenerEntry{id: id, fn: fn})
 	e.eventMu.Unlock()
 	return func() {
 		e.eventMu.Lock()
 		defer e.eventMu.Unlock()
 		ls := e.listeners[event]
-		if idx < len(ls) {
-			e.listeners[event] = append(ls[:idx], ls[idx+1:]...)
+		for i, entry := range ls {
+			if entry.id == id {
+				e.listeners[event] = append(ls[:i], ls[i+1:]...)
+				break
+			}
 		}
 	}
 }
 
 func (e *TaskEngine) emit(event string, data any) {
 	e.eventMu.RLock()
-	fns := make([]func(any), len(e.listeners[event]))
-	copy(fns, e.listeners[event])
+	entries := make([]teListenerEntry, len(e.listeners[event]))
+	copy(entries, e.listeners[event])
 	e.eventMu.RUnlock()
-	for _, fn := range fns {
+	for _, entry := range entries {
 		func() {
 			defer func() { recover() }()
-			fn(data)
+			entry.fn(data)
 		}()
 	}
 }
@@ -386,7 +482,6 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 	}
 	doneCh := make(chan stepDone, len(ws.steps))
 	sem := make(chan struct{}, e.concurrency)
-	var mu sync.Mutex
 
 	// Launch a step in a goroutine.
 	launchStep := func(name string) {
@@ -413,11 +508,8 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 
 			result := e.executeStep(ws, s)
 
-			mu.Lock()
-			ws.results[s.Name] = result
-			mu.Unlock()
-
 			ws.mu.Lock()
+			ws.results[s.Name] = result
 			ws.run.Results[s.Name] = result
 			ws.mu.Unlock()
 
@@ -476,6 +568,10 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 
 func (e *TaskEngine) executeStep(ws *workflowState, step Step) *StepResult {
 	start := time.Now()
+	// Use L3 state-machine for per-step lifecycle tracking.
+	sm := newTaskStateMachine()
+	sm.Send(taskStart)
+
 	e.emit("step:start", map[string]any{"step": step.Name, "run": ws.run.ID})
 
 	// Handle human steps.
@@ -549,6 +645,7 @@ func (e *TaskEngine) executeStep(ws *workflowState, step Step) *StepResult {
 		}()
 
 		if err == nil {
+			sm.Send(taskComplete)
 			result := &StepResult{
 				Name:     step.Name,
 				Output:   output,
@@ -561,6 +658,7 @@ func (e *TaskEngine) executeStep(ws *workflowState, step Step) *StepResult {
 		lastErr = err
 	}
 
+	sm.Send(taskFail)
 	result := &StepResult{
 		Name:     step.Name,
 		Error:    lastErr,
@@ -569,6 +667,30 @@ func (e *TaskEngine) executeStep(ws *workflowState, step Step) *StepResult {
 	}
 	e.emit("step:error", map[string]any{"step": step.Name, "error": lastErr})
 	return result
+}
+
+// cleanupRuns removes completed and failed runs that are older than the most
+// recent 100 to prevent unbounded memory growth.
+func (e *TaskEngine) cleanupRuns() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	const maxRetained = 100
+	if len(e.runs) <= maxRetained {
+		return
+	}
+
+	for id, ws := range e.runs {
+		ws.mu.Lock()
+		status := ws.run.Status
+		ws.mu.Unlock()
+		if status == StatusCompleted || status == StatusFailed || status == StatusCancelled {
+			delete(e.runs, id)
+		}
+		if len(e.runs) <= maxRetained {
+			break
+		}
+	}
 }
 
 func generateRunID() string {
