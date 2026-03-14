@@ -15,6 +15,7 @@ An AI-driven software factory that builds software from the absolute bottom up:
 5. **Organs (L4)** — 7 system components built from cells (api-gateway, auth-system, event-bus...)
 6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent)
 7. **Factory (L6)** — 3 meta-primitives that build all other levels (factory, council, evolver)
+8. **Ecosystem (L7)** — 3 ecosystem primitives for multi-factory coordination (federation, registry, genesis)
 
 Every primitive is:
 - **Specified** in language-agnostic pseudocode
@@ -48,9 +49,11 @@ Level 5: Organisms (3)            web-service, cli-tool, agent
          |  5.0/5.0 LOCKED (TS + Python + Go)
 Level 6: Factory (3)              factory, council, evolver
          |  5.0/5.0 LOCKED (TS + Python + Go)
+Level 7: Ecosystem (3)            federation, registry, genesis
+         |  5.0/5.0 LOCKED (TS + Python + Go)
 ```
 
-The ouroboros: Level 6 composes all lower levels to *build* all lower levels. The factory is itself a primitive.
+The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Level 7 goes horizontal: an ecosystem of cooperating factories.
 
 Each level inherits from the one below. Never rewrites. Optimization at Level 0 cascades upward through everything.
 
@@ -58,24 +61,24 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 78 |
+| **Unique primitives** | 81 |
 | **Languages** | 3 (TypeScript, Python, Go) |
-| **Total implementations** | 234 |
-| **Total tests** | 3,600+ |
+| **Total implementations** | 243 |
+| **Total tests** | 3,700+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 all dimensions |
-| **Levels** | 7 (L0-L6) |
+| **Levels** | 8 (L0-L7) |
 
 ## Languages
 
 One spec. Three idiomatic implementations. Each language on its own terms:
 
-| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | Total |
-|----------|----|----|----|----|----|----|-----|-------|
-| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | **78** |
-| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | **78** |
-| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | **78** |
-| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | 9 | **234** |
+| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | Total |
+|----------|----|----|----|----|----|----|-----|-----|-------|
+| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | **81** |
+| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | **81** |
+| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | **81** |
+| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | 9 | 9 | **243** |
 
 ### Language-Native Patterns
 
@@ -140,16 +143,28 @@ Level 6 is the ouroboros — three meta-primitives that build everything below:
 
 The factory reads a spec, invokes a builder agent, evaluates the output via council, retries on failure, locks on success, and progresses to the next level. The evolver optimizes the factory's own strategies by running controlled experiments and selecting winners.
 
+## L7: The Ecosystem
+
+Level 7 is the horizontal composition layer — from one factory to a network of cooperating factories:
+
+| Primitive | Purpose | Composes |
+|-----------|---------|----------|
+| **federation** | Multi-factory coordinator: routes builds, cascades updates | L6 factory (×N), L5 agent, L4 event-bus, task-engine |
+| **registry** | Semantic primitive marketplace: search, lineage, breaking changes | L5 web-service, L4 data-pipeline, L3 store, cache, L2 matcher |
+| **genesis** | Factory-of-factories: domain spec → specialized factory | L6 factory + council + evolver, L5 agent, L4 task-engine |
+
+The federation manages a pool of factories with capability-based routing. The registry tracks all locked primitives with composition graphs and semantic search. Genesis takes a domain spec, decomposes it into subsystems, maps to existing primitives, and spawns a new factory to fill the gaps.
+
 ## Repository Structure
 
 ```
 specs/                          Universal truth (language-agnostic)
-  level-{0-5}/{primitive}/      SPEC.md + SCENARIOS.md per primitive
+  level-{0-7}/{primitive}/      SPEC.md + SCENARIOS.md per primitive
 
 implementations/                Idiomatic projections
-  typescript/level-{0-5}/       TypeScript implementations
-  python/level-{0-5}/           Python implementations
-  go/level-{0-5}/               Go implementations
+  typescript/level-{0-7}/       TypeScript implementations
+  python/level-{0-7}/           Python implementations
+  go/level-{0-7}/               Go implementations
 
 council/                        Evaluation criteria
   {typescript,python,go}/       Language-specific council rules

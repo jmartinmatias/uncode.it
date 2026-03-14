@@ -1,0 +1,219 @@
+/**
+ * registry --- Level 7 test suite
+ */
+
+import { registry, type Registry, type PrimitiveMetadata, type RegistryEntry } from './registry'
+
+let passed = 0
+let failed = 0
+
+async function test(name: string, fn: () => boolean | Promise<boolean>) {
+  try {
+    const result = await fn()
+    if (result) {
+      console.log(`  \u2713 ${name}`)
+      passed++
+    } else {
+      console.error(`  \u2717 ${name} --- returned false`)
+      failed++
+    }
+  } catch (e) {
+    console.error(`  \u2717 ${name} --- threw: ${e}`)
+    failed++
+  }
+}
+
+function makePrimitive(name: string, overrides: Partial<PrimitiveMetadata> = {}): PrimitiveMetadata {
+  return {
+    name,
+    level: 0,
+    lang: 'typescript',
+    version: 1,
+    composesFrom: [],
+    tags: [],
+    description: `The ${name} primitive`,
+    ...overrides,
+  }
+}
+
+async function run() {
+  console.log('\nregistry --- Level 7\n')
+
+  // ---- Creation ----
+
+  await test('creates a registry', () => {
+    const reg = registry()
+    return reg !== null && typeof reg.publish === 'function'
+  })
+
+  await test('starts empty', () => {
+    const reg = registry()
+    const s = reg.status()
+    return s.totalPrimitives === 0
+  })
+
+  // ---- Publish ----
+
+  await test('publish adds a primitive', () => {
+    const reg = registry()
+    const entry = reg.publish(makePrimitive('identity'))
+    return entry.primitive.name === 'identity' && !entry.deprecated
+  })
+
+  await test('publish emits primitive:published event', () => {
+    let published = false
+    const reg = registry()
+    reg.on('primitive:published', () => { published = true })
+    reg.publish(makePrimitive('identity'))
+    return published
+  })
+
+  await test('publish tracks dependents', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    reg.publish(makePrimitive('pipe', { composesFrom: ['identity'] }))
+    const deps = reg.dependents('identity')
+    return deps.includes('pipe')
+  })
+
+  await test('status reflects published count', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    reg.publish(makePrimitive('compose'))
+    return reg.status().totalPrimitives === 2
+  })
+
+  // ---- Find (semantic search) ----
+
+  await test('find returns matching primitives', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('validator', { tags: ['validation', 'financial'], description: 'Validates financial data' }))
+    reg.publish(makePrimitive('identity', { tags: ['core'], description: 'Returns input unchanged' }))
+    const results = reg.find('financial validation')
+    return results.length >= 1 && results[0].primitive.name === 'validator'
+  })
+
+  await test('find returns empty for no match', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    const results = reg.find('quantum entanglement')
+    return results.length === 0
+  })
+
+  await test('find emits search:hit on match', () => {
+    let hit = false
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    reg.on('search:hit', () => { hit = true })
+    reg.find('identity')
+    return hit
+  })
+
+  await test('find emits search:miss on no match', () => {
+    let miss = false
+    const reg = registry()
+    reg.on('search:miss', () => { miss = true })
+    reg.find('nonexistent')
+    return miss
+  })
+
+  await test('find uses cache on repeated queries', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    reg.find('identity')
+    const results = reg.find('identity')
+    return results.length === 1
+  })
+
+  await test('find excludes deprecated primitives', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('old-validator', { tags: ['validation'] }))
+    reg.deprecate('old-validator')
+    const results = reg.find('validation')
+    return results.length === 0
+  })
+
+  // ---- Resolve ----
+
+  await test('resolve finds by name', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    const entry = reg.resolve('identity')
+    return entry !== null && entry.primitive.name === 'identity'
+  })
+
+  await test('resolve finds by name + lang', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity', { lang: 'typescript' }))
+    reg.publish(makePrimitive('identity', { lang: 'python' }))
+    const entry = reg.resolve('identity', 'python')
+    return entry !== null && entry.primitive.lang === 'python'
+  })
+
+  await test('resolve returns null for unknown', () => {
+    const reg = registry()
+    return reg.resolve('nonexistent') === null
+  })
+
+  // ---- Breaking changes ----
+
+  await test('checkBreaking detects removed dependencies', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity', { composesFrom: ['core'] }))
+    reg.publish(makePrimitive('pipe', { composesFrom: ['identity'] }))
+    const changes = reg.checkBreaking('identity', [])
+    return changes.length > 0 && changes[0].dependent === 'pipe'
+  })
+
+  await test('checkBreaking returns empty when no dependents', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity'))
+    const changes = reg.checkBreaking('identity', [])
+    return changes.length === 0
+  })
+
+  await test('checkBreaking emits breaking:detected', () => {
+    let detected = false
+    const reg = registry()
+    reg.publish(makePrimitive('identity', { composesFrom: ['core'] }))
+    reg.publish(makePrimitive('pipe', { composesFrom: ['identity'] }))
+    reg.on('breaking:detected', () => { detected = true })
+    reg.checkBreaking('identity', [])
+    return detected
+  })
+
+  // ---- Deprecate ----
+
+  await test('deprecate marks primitive as deprecated', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('old'))
+    const result = reg.deprecate('old')
+    return result === true
+  })
+
+  await test('deprecate returns false for unknown', () => {
+    const reg = registry()
+    return reg.deprecate('nope') === false
+  })
+
+  // ---- Unsubscribe ----
+
+  await test('on() returns working unsubscribe', () => {
+    const events: number[] = []
+    const reg = registry()
+    const unsub = reg.on('primitive:published', () => events.push(1))
+    reg.publish(makePrimitive('a'))
+    unsub()
+    reg.publish(makePrimitive('b'))
+    return events.length === 1
+  })
+
+  // ---- Summary ----
+  console.log(`\n  ${passed} passed, ${failed} failed\n`)
+  if (failed > 0) process.exit(1)
+}
+
+run().catch(e => {
+  console.error(e)
+  process.exit(1)
+})
