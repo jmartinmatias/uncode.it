@@ -50,7 +50,7 @@ func (c *Chain[I, O]) RunWithContext(ctx context.Context, input I) (O, error) {
 	// Build the handler chain from inside out.
 	// The innermost handler is c.handler.
 	// We wrap it with middleware in reverse order so that
-	// middlewares[0] is outermost.
+	// middlewares[0] (first Use()) is outermost.
 	current := c.handler
 	for i := len(c.middlewares) - 1; i >= 0; i-- {
 		mw := c.middlewares[i]

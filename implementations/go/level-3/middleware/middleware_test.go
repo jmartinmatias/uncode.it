@@ -177,15 +177,15 @@ func TestErrorPropagation(t *testing.T) {
 			return input, nil
 		})
 
+		// Outer middleware (mw1, first Use = outermost) — errors without calling next
+		chain = chain.Use(func(ctx context.Context, input int, next Handler[int, int]) (int, error) {
+			return 0, errors.New("mw1 error")
+		})
+
 		// Inner middleware (mw2) — should not be reached
 		chain = chain.Use(func(ctx context.Context, input int, next Handler[int, int]) (int, error) {
 			innerCalled = true
 			return next(ctx, input)
-		})
-
-		// Outer middleware (mw1) — errors
-		chain = chain.Use(func(ctx context.Context, input int, next Handler[int, int]) (int, error) {
-			return 0, errors.New("mw1 error")
 		})
 
 		_, err := chain.Run(5)
