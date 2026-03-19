@@ -53,7 +53,7 @@ LEVELS = {
     6: ["factory","council","evolver"],
     7: ["federation","registry","genesis"],
 }
-LANGUAGES = {"typescript":[0,1,2,3,4,5,6,7], "python":[0,1,2,3,4,5,6,7], "go":[0,1,2,3,4,5,6,7]}
+LANGUAGES = {"typescript":[0,1,2,3,4,5,6,7,8], "python":[0,1,2,3,4,5,6,7,8], "go":[0,1,2,3,4,5,6,7,8]}
 DIMS = ["correctness","performance","security","elegance","composability"]
 
 # ── File helpers ──────────────────────────────────────────────────────────────

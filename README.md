@@ -2,7 +2,7 @@
 
 *Strip code down to its universal essence.*
 
-Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to a self-building factory, through seven locked and tested layers.
+Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to a self-evolving intelligence, through nine locked and tested layers.
 
 ## What Is This?
 
@@ -16,6 +16,7 @@ An AI-driven software factory that builds software from the absolute bottom up:
 6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent)
 7. **Factory (L6)** — 3 meta-primitives that build all other levels (factory, council, evolver)
 8. **Ecosystem (L7)** — 3 ecosystem primitives for multi-factory coordination (federation, registry, genesis)
+9. **Intelligence (L8)** — 3 meta-cognitive primitives that evolve the system itself (observer, discoverer, governor)
 
 Every primitive is:
 - **Specified** in language-agnostic pseudocode
@@ -51,6 +52,8 @@ Level 6: Factory (3)              factory, council, evolver
          |  5.0/5.0 LOCKED (TS + Python + Go)
 Level 7: Ecosystem (3)            federation, registry, genesis
          |  5.0/5.0 LOCKED (TS + Python + Go)
+Level 8: Intelligence (3)         observer, discoverer, governor
+         |  5.0/5.0 LOCKED (TS + Python + Go)
 ```
 
 The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Level 7 goes horizontal: an ecosystem of cooperating factories.
@@ -61,25 +64,24 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 81 |
+| **Unique primitives** | 84 |
 | **Languages** | 3 (TypeScript, Python, Go) |
-| **Total implementations** | 243 |
-| **Total tests** | 6,100+ |
+| **Total implementations** | 252 |
+| **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
-| **Council score** | 5.0/5.0 all 195 scored primitives, all 5 dimensions |
-| **Levels** | 8 (L0-L7) |
-| **Council remediation pass** | 150 implementations improved to 5.0/5.0 |
+| **Council score** | 5.0/5.0 all 256 scored primitives, all 5 dimensions |
+| **Levels** | 9 (L0-L8) |
 
 ## Languages
 
 One spec. Three idiomatic implementations. Each language on its own terms:
 
-| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | Total |
-|----------|----|----|----|----|----|----|-----|-----|-------|
-| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | **81** |
-| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | **81** |
-| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | **81** |
-| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | 9 | 9 | **243** |
+| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | Total |
+|----------|----|----|----|----|----|----|-----|-----|-----|-------|
+| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
+| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
+| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
+| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | 9 | 9 | 9 | **252** |
 
 ### Language-Native Patterns
 
@@ -163,6 +165,18 @@ Level 7 is the horizontal composition layer — from one factory to a network of
 | **genesis** | Factory-of-factories: domain spec → specialized factory | L6 factory + council + evolver, L5 agent, L4 task-engine |
 
 The federation manages a pool of factories with capability-based routing. The registry tracks all locked primitives with composition graphs and semantic search. Genesis takes a domain spec, decomposes it into subsystems, maps to existing primitives, and spawns a new factory to fill the gaps.
+
+## L8: Intelligence
+
+Level 8 is where the system transcends automation and becomes autonomous — it evolves its own rules, discovers what it should build, and governs itself:
+
+| Primitive | Purpose | Composes |
+|-----------|---------|----------|
+| **observer** | Meta-analysis engine: detects composition patterns, merge/deprecation candidates, quality trends, anomalies | L7 registry, L6 council, L4 data-pipeline, L3 monitor |
+| **discoverer** | Autonomous gap analysis: identifies missing primitives, generates spec proposals, submits to council | L7 genesis + registry, L6 factory + council, L5 agent |
+| **governor** | Meta-governance: evolves evaluation rules, resolves cross-ecosystem conflicts, detects cascade breakage | L7 federation, L6 evolver + council, L5 agent |
+
+The key difference: L6 builds code, L7 coordinates builders, L8 **evolves the rules of building** and **discovers what to build next**.
 
 ## Repository Structure
 

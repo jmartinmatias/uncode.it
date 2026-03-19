@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(os.environ.get("REPO", Path(__file__).parent.parent)).resolve()
 SPECS_DIR = REPO / "specs"
-MAX_LEVEL = 7
+MAX_LEVEL = 8
 
 LEVELS = {
     0: ["identity", "constant", "compose", "apply", "partial", "flip", "tap",
@@ -45,6 +45,7 @@ LEVELS = {
     5: ["web-service", "cli-tool", "agent"],
     6: ["factory", "council", "evolver"],
     7: ["federation", "registry", "genesis"],
+    8: ["observer", "discoverer", "governor"],
 }
 
 LEVEL_NAMES = {

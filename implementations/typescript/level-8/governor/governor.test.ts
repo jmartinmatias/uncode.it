@@ -1,0 +1,321 @@
+/**
+ * Tests for governor --- Level 8 Primitive
+ *
+ * Self-contained test runner with passed/failed counters.
+ * Run: npx tsx governor.test.ts
+ */
+
+import {
+  governor,
+  type Governor,
+  type GovernedFactory,
+  type GovernedEcosystem,
+  type GovernedPrimitive,
+  type EvaluationRule,
+  type RuleOutcome,
+  type Conflict,
+  type AuditReport,
+  type CascadeBreakage,
+} from './governor'
+
+// ---- Test harness ---------------------------------------------------------
+
+let passed = 0
+let failed = 0
+
+const assert = (condition: boolean, msg: string): void => {
+  if (condition) {
+    passed++
+    console.log(`  PASS: ${msg}`)
+  } else {
+    failed++
+    console.error(`  FAIL: ${msg}`)
+  }
+}
+
+const assertThrows = (fn: () => void, msg: string): void => {
+  try {
+    fn()
+    failed++
+    console.error(`  FAIL: ${msg} (did not throw)`)
+  } catch {
+    passed++
+    console.log(`  PASS: ${msg}`)
+  }
+}
+
+// ---- Helpers --------------------------------------------------------------
+
+const makeFactory = (overrides: Partial<GovernedFactory> = {}): GovernedFactory => ({
+  id: 'fac-1',
+  name: 'Test Factory',
+  ecosystemId: 'eco-1',
+  languages: ['typescript'],
+  levels: [0, 1, 2],
+  ...overrides,
+})
+
+const makePrimitive = (overrides: Partial<GovernedPrimitive> = {}): GovernedPrimitive => ({
+  name: 'identity',
+  level: 0,
+  lang: 'typescript',
+  composesFrom: [],
+  score: 0.9,
+  ecosystemId: 'eco-1',
+  ...overrides,
+})
+
+const makeEcosystem = (id: string, primitives: GovernedPrimitive[]): GovernedEcosystem => ({
+  id,
+  name: `Ecosystem ${id}`,
+  list: () => [...primitives],
+})
+
+const makeRule = (overrides: Partial<EvaluationRule> = {}): EvaluationRule => ({
+  id: 'rule-1',
+  name: 'correctness',
+  description: 'Code correctness check',
+  weight: 0.5,
+  minWeight: 0.1,
+  maxWeight: 1.0,
+  dimension: 'correctness',
+  successCount: 0,
+  failureCount: 0,
+  createdAt: Date.now(),
+  evolvedAt: Date.now(),
+  ...overrides,
+})
+
+// ---- Tests ----------------------------------------------------------------
+
+console.log('governor --- Level 8 Primitive Tests\n')
+
+// 1. Factory function returns valid governor
+console.log('--- Creation ---')
+const g1 = governor()
+assert(typeof g1.audit === 'function', 'factory returns governor with audit()')
+assert(typeof g1.evolveRules === 'function', 'factory returns governor with evolveRules()')
+g1.destroy()
+
+// 2. Initial status
+const g2 = governor()
+const s2 = g2.status()
+assert(s2.factories === 0, 'initial status: zero factories')
+assert(s2.ecosystems === 0, 'initial status: zero ecosystems')
+assert(s2.rules === 0, 'initial status: zero rules')
+assert(s2.conflicts === 0, 'initial status: zero conflicts')
+g2.destroy()
+
+// 3. Register factory
+console.log('\n--- Factory management ---')
+const g3 = governor()
+g3.registerFactory(makeFactory())
+assert(g3.status().factories === 1, 'factory registered')
+g3.destroy()
+
+// 4. Duplicate factory throws
+const g4 = governor()
+g4.registerFactory(makeFactory({ id: 'fac-dup' }))
+assertThrows(() => g4.registerFactory(makeFactory({ id: 'fac-dup' })), 'duplicate factory throws')
+g4.destroy()
+
+// 5. Remove factory
+const g5 = governor()
+g5.registerFactory(makeFactory({ id: 'fac-rm' }))
+assert(g5.removeFactory('fac-rm') === true, 'remove existing factory returns true')
+assert(g5.removeFactory('fac-rm') === false, 'remove missing factory returns false')
+g5.destroy()
+
+// 6. Add/remove ecosystem
+console.log('\n--- Ecosystem management ---')
+const g6 = governor()
+g6.addEcosystem(makeEcosystem('eco-1', []))
+assert(g6.status().ecosystems === 1, 'ecosystem added')
+g6.removeEcosystem('eco-1')
+assert(g6.status().ecosystems === 0, 'ecosystem removed')
+g6.destroy()
+
+// 7. Rule management
+console.log('\n--- Rule management ---')
+const g7 = governor()
+g7.addRule(makeRule({ id: 'r1' }))
+g7.addRule(makeRule({ id: 'r2', name: 'elegance' }))
+assert(g7.rules().length === 2, 'rules added')
+assertThrows(() => g7.addRule(makeRule({ id: 'r1' })), 'duplicate rule throws')
+g7.destroy()
+
+// 8. Rule evolution -- success increases weight
+console.log('\n--- Rule evolution ---')
+const g8 = governor({ learningRate: 0.1 })
+g8.addRule(makeRule({ id: 'evolve-1', weight: 0.5, minWeight: 0.0, maxWeight: 1.0 }))
+const evolved8 = g8.evolveRules([{ ruleId: 'evolve-1', success: true }])
+assert(evolved8.length === 1, 'one rule evolved')
+assert(evolved8[0].weight > 0.5, 'success increases weight')
+assert(evolved8[0].successCount === 1, 'success count incremented')
+g8.destroy()
+
+// 9. Rule evolution -- failure decreases weight
+const g9 = governor({ learningRate: 0.1 })
+g9.addRule(makeRule({ id: 'evolve-2', weight: 0.5, minWeight: 0.0, maxWeight: 1.0 }))
+g9.evolveRules([{ ruleId: 'evolve-2', success: false }])
+const rules9 = g9.rules()
+assert(rules9[0].weight < 0.5, 'failure decreases weight')
+assert(rules9[0].failureCount === 1, 'failure count incremented')
+g9.destroy()
+
+// 10. Rule evolution respects bounds
+const g10 = governor({ learningRate: 1.0 })
+g10.addRule(makeRule({ id: 'bound', weight: 0.9, minWeight: 0.2, maxWeight: 1.0 }))
+g10.evolveRules([{ ruleId: 'bound', success: true }])
+assert(g10.rules()[0].weight <= 1.0, 'weight does not exceed maxWeight')
+g10.destroy()
+
+// 11. Conflict detection -- level mismatch
+console.log('\n--- Conflict detection ---')
+const g11 = governor()
+g11.addEcosystem(makeEcosystem('eco-a', [
+  makePrimitive({ name: 'pipe', level: 1, ecosystemId: 'eco-a' }),
+]))
+g11.addEcosystem(makeEcosystem('eco-b', [
+  makePrimitive({ name: 'pipe', level: 3, ecosystemId: 'eco-b' }),
+]))
+const conflicts11 = g11.detectConflicts()
+assert(conflicts11.length > 0, 'level-assignment conflict detected')
+const levelConflict = conflicts11.find(c => c.type === 'level-assignment')
+assert(levelConflict !== undefined, 'conflict type is level-assignment')
+g11.destroy()
+
+// 12. Conflict detection -- composition overlap
+const g12 = governor()
+g12.addEcosystem(makeEcosystem('eco-x', [
+  makePrimitive({ name: 'guard', level: 1, composesFrom: ['identity', 'compose'], ecosystemId: 'eco-x' }),
+]))
+g12.addEcosystem(makeEcosystem('eco-y', [
+  makePrimitive({ name: 'guard', level: 1, composesFrom: ['filter', 'map'], ecosystemId: 'eco-y' }),
+]))
+const conflicts12 = g12.detectConflicts()
+const overlapConflict = conflicts12.find(c => c.type === 'composition-overlap')
+assert(overlapConflict !== undefined, 'composition-overlap conflict detected')
+g12.destroy()
+
+// 13. Resolve conflict
+const g13 = governor()
+g13.addEcosystem(makeEcosystem('eco-c1', [
+  makePrimitive({ name: 'store', level: 2, ecosystemId: 'eco-c1' }),
+]))
+g13.addEcosystem(makeEcosystem('eco-c2', [
+  makePrimitive({ name: 'store', level: 4, ecosystemId: 'eco-c2' }),
+]))
+const conflicts13 = g13.detectConflicts()
+const resolved13 = g13.resolveConflict(conflicts13[0].id, 'Standardize to L3')
+assert(resolved13.resolved === true, 'conflict marked as resolved')
+assert(resolved13.resolution === 'Standardize to L3', 'resolution description stored')
+g13.destroy()
+
+// 14. Resolve unknown conflict throws
+const g14 = governor()
+assertThrows(() => g14.resolveConflict('nonexistent', 'fix'), 'resolve unknown conflict throws')
+g14.destroy()
+
+// 15. Audit detects quality issues
+console.log('\n--- Auditing ---')
+const g15 = governor()
+g15.addEcosystem(makeEcosystem('eco-audit', [
+  makePrimitive({ name: 'bad', score: 0.1, ecosystemId: 'eco-audit' }),
+  makePrimitive({ name: 'self-ref', composesFrom: ['self-ref'], ecosystemId: 'eco-audit' }),
+  makePrimitive({ name: 'no-compose', level: 3, composesFrom: [], ecosystemId: 'eco-audit' }),
+]))
+const report15 = g15.audit()
+assert(report15.findings.length > 0, 'audit produces findings')
+const qualityFinding = report15.findings.find(f => f.category === 'quality')
+assert(qualityFinding !== undefined, 'low-score finding detected')
+const selfRefFinding = report15.findings.find(f => f.description.includes('composes from itself'))
+assert(selfRefFinding !== undefined, 'self-composition finding detected')
+assert(report15.score < 1.0, 'audit score reduced by findings')
+g15.destroy()
+
+// 16. Audit detects missing dependency references
+const g16 = governor()
+g16.addEcosystem(makeEcosystem('eco-dep', [
+  makePrimitive({ name: 'consumer', composesFrom: ['nonexistent-dep'], ecosystemId: 'eco-dep' }),
+]))
+const report16 = g16.audit()
+const depFinding = report16.findings.find(f => f.category === 'dependency')
+assert(depFinding !== undefined, 'missing dependency reference detected')
+g16.destroy()
+
+// 17. Cascade detection
+console.log('\n--- Cascade detection ---')
+const g17 = governor()
+g17.addEcosystem(makeEcosystem('eco-cascade', [
+  makePrimitive({ name: 'identity', level: 0, ecosystemId: 'eco-cascade' }),
+  makePrimitive({ name: 'pipe', level: 1, composesFrom: ['identity'], ecosystemId: 'eco-cascade' }),
+  makePrimitive({ name: 'pipeline', level: 3, composesFrom: ['pipe'], ecosystemId: 'eco-cascade' }),
+  makePrimitive({ name: 'factory', level: 6, composesFrom: ['pipeline'], ecosystemId: 'eco-cascade' }),
+]))
+const cascade17 = g17.detectCascade('identity')
+assert(cascade17.source === 'identity', 'cascade source is correct')
+assert(cascade17.totalImpact === 3, 'cascade impacts 3 primitives')
+assert(cascade17.affected.some(a => a.name === 'pipe' && a.distance === 1), 'pipe affected at distance 1')
+assert(cascade17.affected.some(a => a.name === 'factory' && a.distance === 3), 'factory affected at distance 3')
+g17.destroy()
+
+// 18. Cascade with no impact
+const g18 = governor()
+g18.addEcosystem(makeEcosystem('eco-no-cascade', [
+  makePrimitive({ name: 'leaf', level: 5, ecosystemId: 'eco-no-cascade' }),
+]))
+const cascade18 = g18.detectCascade('leaf')
+assert(cascade18.totalImpact === 0, 'leaf primitive has no cascade impact')
+g18.destroy()
+
+// 19. Event emission
+console.log('\n--- Events ---')
+const g19 = governor()
+const ruleEvents: Array<{ oldWeight: number; newWeight: number }> = []
+const auditEvents: AuditReport[] = []
+const cascadeEvents: CascadeBreakage[] = []
+g19.on('rule:evolved', (data) => { ruleEvents.push(data) })
+g19.on('audit:complete', ({ report }) => { auditEvents.push(report) })
+g19.on('cascade:detected', ({ breakage }) => { cascadeEvents.push(breakage) })
+
+g19.addRule(makeRule({ id: 'ev-rule', weight: 0.5 }))
+g19.evolveRules([{ ruleId: 'ev-rule', success: true }])
+assert(ruleEvents.length === 1, 'rule:evolved event emitted')
+
+g19.addEcosystem(makeEcosystem('eco-ev', [
+  makePrimitive({ name: 'a', level: 0, ecosystemId: 'eco-ev' }),
+  makePrimitive({ name: 'b', level: 1, composesFrom: ['a'], ecosystemId: 'eco-ev' }),
+]))
+g19.audit()
+assert(auditEvents.length === 1, 'audit:complete event emitted')
+
+g19.detectCascade('a')
+assert(cascadeEvents.length === 1, 'cascade:detected event emitted')
+g19.destroy()
+
+// 20. Unsubscribe and destroy
+console.log('\n--- Lifecycle ---')
+const g20 = governor()
+let evCount = 0
+const unsub = g20.on('audit:complete', () => { evCount++ })
+g20.addEcosystem(makeEcosystem('eco-lc', []))
+g20.audit()
+assert(evCount === 1, 'event received before unsubscribe')
+unsub()
+g20.audit()
+assert(evCount === 1, 'no event after unsubscribe')
+
+g20.addRule(makeRule({ id: 'lc-rule' }))
+g20.destroy()
+assert(g20.status().factories === 0, 'destroy clears factories')
+assert(g20.status().ecosystems === 0, 'destroy clears ecosystems')
+assert(g20.status().rules === 0, 'destroy clears rules')
+
+// ---- Summary --------------------------------------------------------------
+
+console.log(`\n${'='.repeat(50)}`)
+console.log(`governor tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
+console.log('='.repeat(50))
+
+if (failed > 0) process.exit(1)

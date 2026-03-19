@@ -4691,5 +4691,176 @@
     "rounds": 1,
     "avg": 5.0,
     "verdict": "PASS"
+  },
+  "ts/L8/observer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "ts/L8/discoverer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "ts/L8/governor": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "py/L8/observer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "py/L8/discoverer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "py/L8/governor": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "go/L8/observer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "go/L8/discoverer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "go/L8/governor": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
   }
 }

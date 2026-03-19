@@ -46,6 +46,7 @@ LEVELS = {
     5: ["web-service", "cli-tool", "agent"],
     6: ["factory", "council", "evolver"],
     7: ["federation", "registry", "genesis"],
+    8: ["observer", "discoverer", "governor"],
 }
 
 LANGUAGES = ["typescript", "python", "go"]
