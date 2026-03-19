@@ -47,6 +47,7 @@ LEVELS = {
     6: ["factory", "council", "evolver"],
     7: ["federation", "registry", "genesis"],
     8: ["observer", "discoverer", "governor"],
+    9: ["synthesizer", "philosopher", "transcender"],
 }
 
 LANGUAGES = ["typescript", "python", "go"]
