@@ -52,8 +52,11 @@ LEVELS = {
     5: ["web-service","cli-tool","agent"],
     6: ["factory","council","evolver"],
     7: ["federation","registry","genesis"],
+    8: ["observer","discoverer","governor"],
+    9: ["synthesizer","philosopher","transcender"],
+    10: ["mirror","empathy","narrative"],
 }
-LANGUAGES = {"typescript":[0,1,2,3,4,5,6,7,8], "python":[0,1,2,3,4,5,6,7,8], "go":[0,1,2,3,4,5,6,7,8]}
+LANGUAGES = {"typescript":[0,1,2,3,4,5,6,7,8,9,10], "python":[0,1,2,3,4,5,6,7,8,9,10], "go":[0,1,2,3,4,5,6,7,8,9,10]}
 DIMS = ["correctness","performance","security","elegance","composability"]
 
 # ── File helpers ──────────────────────────────────────────────────────────────
