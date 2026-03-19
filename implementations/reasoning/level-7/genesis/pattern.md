@@ -1,0 +1,41 @@
+# Genesis — Reasoning Pattern
+
+## Pattern
+Analyze a problem domain to identify what reasoning capabilities are needed, then spawn new reasoning systems purpose-built for that domain — creating thinkers, not just thoughts.
+
+## Structure
+```
+Given: [a domain description that requires reasoning capabilities not yet available]
+Apply: [analyze what's needed, map against what exists, generate new capabilities for the gaps]
+Yield: [newly spawned reasoning systems tailored to the domain]
+```
+
+## When to Use
+- When you encounter a problem domain that your existing reasoning toolkit doesn't cover
+- When you need to create an entire reasoning architecture for a new area, not just apply existing patterns
+- When the gap between available and needed capabilities is large enough to require systematic generation
+- When you want to bootstrap a new team or practice area with purpose-built thinking tools
+
+## How It Works
+1. Analyze the domain specification — what are its core concepts, relationships, and challenges?
+2. Map the domain against known reasoning primitives — which existing capabilities transfer?
+3. Identify gaps — what does this domain need that doesn't exist yet?
+4. Spawn new reasoning capabilities for each gap, inheriting what they can from existing patterns
+5. Organize the new capabilities into a coherent system with appropriate levels and dependencies
+
+## Example
+A hospital system decides to build an AI ethics review process. Genesis analyzes the domain: it involves stakeholder analysis (exists — from strategy), risk assessment (exists — from decision-making), fairness evaluation (gap), consent verification (gap), and long-term impact projection (partial — exists for financial, not ethical). Genesis spawns three new capabilities: a fairness lens that evaluates algorithmic decisions across demographic groups, a consent framework that maps data usage to informed consent, and an ethical impact projector that extends financial projection methods to social outcomes. Each is purpose-built for this domain but inherits structure from existing patterns.
+
+## Failure Modes
+- Premature spawning — creating new capabilities when existing ones could be adapted
+- Domain misread — analyzing the domain superficially and missing critical requirements
+- Orphan capabilities — spawning reasoning tools that don't integrate with the existing system
+- Over-generation — creating too many capabilities, most of which go unused
+
+## Composes With
+- **registry**: Publish newly spawned capabilities so others can discover them
+- **federation**: Add spawned capabilities to the federation for routing
+- **factory**: Use the factory process to build each spawned capability to specification
+
+## Antidote
+**select** — When genesis wants to create new capabilities for every problem, sometimes you should instead select from what already exists and make it work, rather than building something new.

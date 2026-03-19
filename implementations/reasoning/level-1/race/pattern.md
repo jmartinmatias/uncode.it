@@ -1,0 +1,42 @@
+# Race — Reasoning Pattern
+
+## Pattern
+Pursue multiple approaches simultaneously and commit to whichever produces a usable result first.
+
+## Structure
+```
+Given: [an input + multiple approaches that can run concurrently]
+Apply: [start all approaches at once]
+Yield: [the result of whichever approach finishes first]
+```
+
+## When to Use
+- When speed matters more than optimality
+- When you don't know which approach will work and experimentation is cheap
+- When multiple team members can independently tackle the same problem
+- When hedging: start two strategies and go with the first to show promise
+
+## How It Works
+1. Launch all approaches simultaneously with the same input
+2. As soon as one produces a result, accept it
+3. The other approaches may still be running — their results are discarded
+4. If the first to finish is a failure, the race fails (unless using the "first success" variant)
+5. Resources invested in losing approaches are the cost of speed
+
+## Example
+Your API is slow. You assign three developers different optimization strategies: caching, query optimization, and architecture redesign. Whichever produces a measurable improvement first gets adopted. Developer B finishes query optimization in two days with a 40% speedup. Race over. The caching and redesign work is abandoned — it wasn't wasted (it was insurance), but it's no longer needed.
+
+## Failure Modes
+- Racing when the cost of parallel exploration is too high (three developers for a one-person problem)
+- The first result isn't always the best — speed bias over quality
+- Not cancelling losers: continuing to invest in losing approaches after the race is decided
+- Racing approaches that interfere with each other (they must be independent)
+
+## Composes With
+- **timeout**: Race between the actual approach and a timeout, creating bounded execution
+- **fallback**: Race picks the fastest; fallback picks the first that succeeds
+- **split**: Split fans out for analysis; race fans out for speed
+- **retry**: Race multiple parallel retries of the same approach
+
+## Antidote
+**reduce** — When racing prizes speed over quality, reduce forces you to carefully consider all results rather than taking the first one.

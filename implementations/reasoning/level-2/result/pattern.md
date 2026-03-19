@@ -1,0 +1,48 @@
+# Result — Reasoning Pattern
+
+## Pattern
+Success-or-failure reasoning: every conclusion is either valid with a value or invalid with a specific reason.
+
+## Structure
+```
+Given: An attempt to derive, validate, or compute something that can fail
+Apply: Represent the outcome as either Ok(conclusion) or Err(reason) — never silently drop the failure
+Yield: A conclusion that carries either the answer or an explicit explanation of what went wrong
+```
+
+## When to Use
+- When a reasoning step can fail and you need to know why
+- When you want to chain operations where each can go wrong in different ways
+- When "it didn't work" isn't informative enough — you need the specific error
+- When downstream reasoning depends on whether the previous step succeeded
+
+## How It Works
+1. Attempt the operation or derivation
+2. If it succeeds, wrap the outcome as Ok(value)
+3. If it fails, wrap the reason as Err(specific-reason) — not just "error"
+4. When chaining: Ok values flow forward; Err values short-circuit the chain
+5. At the end, fold the Result into a final action — handle both cases explicitly
+
+## Example
+You're evaluating whether a startup idea is viable:
+
+1. **Market size check:** Is the market large enough? Ok("$2B TAM") or Err("market too small — estimated $5M TAM")
+2. **Competition check:** flatMap from step 1 — Are there beatable competitors? Ok("3 incumbents, all have poor UX") or Err("dominated by Google, no angle of attack")
+3. **Team check:** flatMap from step 2 — Does the team have relevant expertise? Ok("CTO built similar system at Scale") or Err("no one on team has domain experience")
+
+If step 2 returns Err, you skip step 3 entirely and carry forward: Err("dominated by Google, no angle of attack"). The final assessment knows exactly which check failed and why.
+
+## Failure Modes
+- Losing the error: converting Err into a generic "something went wrong" instead of preserving the reason
+- Not short-circuiting: continuing to reason on the Ok path when an Err already occurred
+- Confusing absence with failure: using Err when Option/None is more appropriate (nothing went wrong, the thing just doesn't exist)
+- Error accumulation blindness: short-circuiting on first error when you actually need to collect all errors (use validator pattern instead)
+
+## Composes With
+- **Option** — Result says "it worked or here's why it failed"; Option says "it exists or it doesn't." Use Result when the reason for failure matters.
+- **Pipe** — Chain results through a pipeline where each step can fail
+- **Try-catch** — Convert exception-throwing operations into Result values
+- **Validator** — Validators produce Results; combine them with all() to check everything
+
+## Antidote
+When error handling becomes the majority of your reasoning, step back and ask whether you're solving the right problem. Excessive Err paths may indicate that the approach itself is flawed rather than the individual steps — sometimes you need to re-frame, not just handle errors better.
