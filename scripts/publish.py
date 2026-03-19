@@ -51,7 +51,7 @@ LEVELS = {
     10: ["mirror", "empathy", "narrative"],
 }
 
-LANGUAGES = ["typescript", "python", "go"]
+LANGUAGES = ["typescript", "python", "go", "reasoning"]
 
 GO_MODULE_BASE = "github.com/jmartinmatias/uncode.it/implementations/go"
 

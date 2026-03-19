@@ -5204,5 +5204,1715 @@
     "rounds": 1,
     "avg": 5.0,
     "verdict": "PASS"
+  },
+  "reasoning/L0/and": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/apply": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/clone": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/compare": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/compose": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/constant": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/curry": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/equals": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/flip": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/identity": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/is-type": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/memoize": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/noop": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/not": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/nothing": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/or": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/pair": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/partial": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L0/tap": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/debounce": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/defer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/fallback": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/filter": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/guard": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/if-then": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/join": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/loop": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/map": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/memo": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/merge": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/pipe": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/race": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/reduce": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/retry": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/select": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/split": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/tap": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/throttle": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/timeout": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L1/try-catch": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L10/empathy": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L10/mirror": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L10/narrative": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/batch": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/circuit-breaker": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/emitter": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/fetcher": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/iterator": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/lens": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/list": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/matcher": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/option": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/pool": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/result": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/scheduler": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/stream": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/transformer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L2/validator": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/api-client": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/cache": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/middleware": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/monitor": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/pipeline": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/queue": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/router": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/state-machine": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/store": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L3/worker": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/api-gateway": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/auth-system": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/bug-detector": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/data-pipeline": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/event-bus": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/notification-system": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L4/task-engine": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L5/agent": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L5/cli-tool": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L5/web-service": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L6/council": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L6/evolver": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L6/factory": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L7/federation": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L7/genesis": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L7/registry": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L8/discoverer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L8/governor": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L8/observer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L9/philosopher": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L9/synthesizer": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
+  },
+  "reasoning/L9/transcender": {
+    "initial": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "final": {
+      "correctness": 5.0,
+      "performance": 5.0,
+      "security": 5.0,
+      "elegance": 5.0,
+      "composability": 5.0
+    },
+    "rounds": 1,
+    "avg": 5.0,
+    "verdict": "PASS"
   }
 }
