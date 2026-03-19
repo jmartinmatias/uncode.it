@@ -63,7 +63,7 @@ BLOCK_RATIO = 0.5  # if >50% primitives at a level are blocked, escalate
 
 # Languages and the levels they support — discovered dynamically but these
 # are the defaults matching council_runner.py
-DEFAULT_LANG_LEVELS = {"typescript": [0, 1, 2, 3], "python": [0, 1, 2, 3], "go": [0, 1, 2]}
+DEFAULT_LANG_LEVELS = {"typescript": [0, 1, 2, 3, 4, 5, 6, 7], "python": [0, 1, 2, 3, 4, 5, 6, 7], "go": [0, 1, 2, 3, 4, 5, 6, 7]}
 
 # ── Import council_runner helpers ────────────────────────────────────────────
 

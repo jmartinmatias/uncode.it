@@ -43,8 +43,13 @@ LEVELS = {
         "scheduler", "pool", "lens", "batch"],
     3: ["api-client", "cache", "middleware", "monitor", "pipeline", "queue",
         "router", "state-machine", "store", "worker"],
+    4: ["api-gateway", "auth-system", "bug-detector", "data-pipeline",
+        "event-bus", "notification-system", "task-engine"],
+    5: ["web-service", "cli-tool", "agent"],
+    6: ["factory", "council", "evolver"],
+    7: ["federation", "registry", "genesis"],
 }
-LANGUAGES = {"typescript": [0, 1, 2, 3], "python": [0, 1, 2, 3], "go": [0, 1, 2]}
+LANGUAGES = {"typescript": [0, 1, 2, 3, 4, 5, 6, 7], "python": [0, 1, 2, 3, 4, 5, 6, 7], "go": [0, 1, 2, 3, 4, 5, 6, 7]}
 DIMS = ["correctness", "performance", "security", "elegance", "composability"]
 
 logging.basicConfig(

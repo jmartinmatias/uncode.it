@@ -1,0 +1,30 @@
+name: Council Evaluation
+on:
+  workflow_dispatch:
+    inputs:
+      lang:
+        description: 'Language (typescript/python/go or all)'
+        default: 'all'
+      level:
+        description: 'Level (0-7 or all)'
+        default: 'all'
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install anthropic
+      - run: |
+          ARGS=""
+          if [ "${{ inputs.lang }}" != "all" ]; then
+            ARGS="$ARGS --lang ${{ inputs.lang }}"
+          fi
+          python scripts/council_runner.py $ARGS
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "council: automated evaluation"

@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(os.environ.get("REPO", Path(__file__).parent.parent)).resolve()
 SPECS_DIR = REPO / "specs"
-MAX_LEVEL = 5
+MAX_LEVEL = 7
 
 LEVELS = {
     0: ["identity", "constant", "compose", "apply", "partial", "flip", "tap",
@@ -40,8 +40,11 @@ LEVELS = {
         "scheduler", "pool", "lens", "batch"],
     3: ["api-client", "cache", "middleware", "monitor", "pipeline", "queue",
         "router", "state-machine", "store", "worker"],
-    4: ["auth-system", "data-pipeline", "event-bus", "api-gateway"],
-    5: [],
+    4: ["api-gateway", "auth-system", "bug-detector", "data-pipeline",
+        "event-bus", "notification-system", "task-engine"],
+    5: ["web-service", "cli-tool", "agent"],
+    6: ["factory", "council", "evolver"],
+    7: ["federation", "registry", "genesis"],
 }
 
 LEVEL_NAMES = {
@@ -51,6 +54,8 @@ LEVEL_NAMES = {
     3: "Cells (combine 2-3 proteins)",
     4: "Organs (combine cells into systems)",
     5: "Organisms (full applications)",
+    6: "Ecosystems (self-managing systems)",
+    7: "Universes (federated meta-systems)",
 }
 
 # ── Logging ──────────────────────────────────────────────────────────────────
@@ -575,7 +580,7 @@ Examples:
         "generate", help="Generate SPEC.md and SCENARIOS.md for a primitive"
     )
     gen_parser.add_argument(
-        "--level", "-l", type=int, required=True, help="Level number (0-5)"
+        "--level", "-l", type=int, required=True, help="Level number (0-7)"
     )
     gen_parser.add_argument(
         "--primitive", "-p", type=str, required=True, help="Primitive name (e.g. stream)"
@@ -589,7 +594,7 @@ Examples:
         "validate", help="Validate an existing SPEC.md"
     )
     val_parser.add_argument(
-        "--level", "-l", type=int, required=True, help="Level number (0-5)"
+        "--level", "-l", type=int, required=True, help="Level number (0-7)"
     )
     val_parser.add_argument(
         "--primitive", "-p", type=str, required=True, help="Primitive name"
@@ -600,7 +605,7 @@ Examples:
         "list", help="List primitives at a level with spec status"
     )
     list_parser.add_argument(
-        "--level", "-l", type=int, required=True, help="Level number (0-5)"
+        "--level", "-l", type=int, required=True, help="Level number (0-7)"
     )
 
     args = parser.parse_args()

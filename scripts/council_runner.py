@@ -47,8 +47,13 @@ LEVELS = {
         "stream","emitter","circuit-breaker","scheduler","pool","lens","batch"],
     3: ["api-client","cache","middleware","monitor","pipeline","queue","router",
         "state-machine","store","worker"],
+    4: ["api-gateway","auth-system","bug-detector","data-pipeline","event-bus",
+        "notification-system","task-engine"],
+    5: ["web-service","cli-tool","agent"],
+    6: ["factory","council","evolver"],
+    7: ["federation","registry","genesis"],
 }
-LANGUAGES = {"typescript":[0,1,2,3], "python":[0,1,2,3], "go":[0,1,2]}
+LANGUAGES = {"typescript":[0,1,2,3,4,5,6,7], "python":[0,1,2,3,4,5,6,7], "go":[0,1,2,3,4,5,6,7]}
 DIMS = ["correctness","performance","security","elegance","composability"]
 
 # ── File helpers ──────────────────────────────────────────────────────────────
@@ -260,9 +265,9 @@ def main():
     total = passed = fixed_count = 0
     score_sum = 0.0
 
-    # L3 first, then L0→L2
+    # L3 first, then L0→L2, then L4→L7
     run_order = []
-    for level in [3, 0, 1, 2]:
+    for level in [3, 0, 1, 2, 4, 5, 6, 7]:
         for lang, levels in LANGUAGES.items():
             if lang_filter and lang != lang_filter: continue
             if level in levels:
