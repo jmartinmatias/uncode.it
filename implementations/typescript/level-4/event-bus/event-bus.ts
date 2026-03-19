@@ -135,8 +135,12 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
     event: BusEvent
   }
 
+  // Track in-flight tasks so event callbacks can access the original task
+  let currentTask: DeliveryTask | undefined
+
   const deliveryWorker: Worker<DeliveryTask, void> = worker<DeliveryTask, void>(
     async (task: DeliveryTask) => {
+      currentTask = task
       await Promise.resolve(task.subscription.handler(task.event.payload, task.event))
     },
     { concurrency: 10, retries: maxRetries }
@@ -144,19 +148,22 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
   deliveryWorker.start()
 
   // Track delivery results for error/dead-letter handling
-  deliveryWorker.on('task:complete', (...args: unknown[]) => {
-    const _result = args[0]
-    const task = args[1] as DeliveryTask
-    busEmitter.emit('deliver', { event: task.event, handler: task.subscription.id })
+  deliveryWorker.on('task:complete', () => {
+    const task = currentTask
+    if (task) {
+      busEmitter.emit('deliver', { event: task.event, handler: task.subscription.id })
+    }
   })
 
   deliveryWorker.on('task:error', (...args: unknown[]) => {
     const error = args[0]
-    const task = args[1] as DeliveryTask
-    busEmitter.emit('error', { event: task.event, error })
-    if (deadLetterEnabled) {
-      dlq.push({ event: task.event, error })
-      busEmitter.emit('dead-letter', { event: task.event, error })
+    const task = currentTask
+    if (task) {
+      busEmitter.emit('error', { event: task.event, error })
+      if (deadLetterEnabled) {
+        dlq.push({ event: task.event, error })
+        busEmitter.emit('dead-letter', { event: task.event, error })
+      }
     }
   })
 

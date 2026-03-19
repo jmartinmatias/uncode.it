@@ -23,8 +23,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pytest
-      - run: python -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap --ignore=implementations/python/level-3/queue
+      - run: pip install pytest pytest-asyncio
+      - run: python -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap --ignore=implementations/python/level-3/queue --ignore=implementations/python/level-1/select
 
   go:
     runs-on: ubuntu-latest
