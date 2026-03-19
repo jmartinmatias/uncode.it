@@ -1,9 +1,9 @@
 /**
  * queue — Level 3 Primitive
- * Async message queue with consumers and dead-letter handling.
+ * Async message queue with consumers, retry, and dead-letter handling.
  *
- * Features: FIFO, retry with delay, dead-letter, multiple consumers
- * (round-robin), pause/resume, drain, maxSize.
+ * Features: FIFO, configurable retry with backoff, dead-letter queue,
+ * multiple consumers (round-robin), pause/resume, drain, maxSize.
  *
  * Composes from:
  *   - Level-2 emitter (event system)
@@ -13,6 +13,7 @@ import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
 // ─── Event system ─────────────────────────────────────────────────────────────
 
+/** Queue event map. */
 export interface QueueEventMap<T> {
   push: T
   consume: T
@@ -26,44 +27,64 @@ type Unsubscribe = () => void
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/** Backoff strategy for retries. */
 export type BackoffStrategy = 'fixed' | 'exponential'
 
+/** Configuration for queue creation. */
 export interface QueueOptions {
-  maxSize?: number
-  maxRetries?: number
-  retryDelayMs?: number
-  /** Backoff strategy for retries. Defaults to 'fixed'. */
-  backoff?: BackoffStrategy
+  readonly maxSize?: number
+  readonly maxRetries?: number
+  readonly retryDelayMs?: number
+  readonly backoff?: BackoffStrategy
 }
 
+/** Message handler function. */
 export type MessageHandler<T> = (message: T) => void | Promise<void>
 
+/** The queue handle. */
 export interface Queue<T> {
+  /** Push a single message. */
   push(message: T): void
+  /** Push multiple messages at once. */
   pushBatch(messages: T[]): void
+  /** Register a consumer. Returns unsubscribe. */
   consume(handler: MessageHandler<T>): Unsubscribe
+  /** Pause consumption. Messages accumulate. */
   pause(): void
+  /** Resume consumption. */
   resume(): void
+  /** Number of pending messages. */
   size(): number
+  /** Messages that failed after max retries. */
   deadLetter(): T[]
+  /** Peek at the next message without consuming. */
   peek(): T | undefined
+  /** Remove all pending messages. */
   clear(): void
+  /** Wait until all current messages are consumed. */
   drain(): Promise<void>
+  /** Subscribe to queue events. */
   on<E extends QueueEvent>(event: E, handler: (data: QueueEventMap<T>[E]) => void): Unsubscribe
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
 interface QueueEntry<T> {
-  message: T
+  readonly message: T
   attempts: number
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
-}
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Create an async message queue with consumers, retry, and dead-letter support. */
+/**
+ * Create an async message queue with consumers, retry, and dead-letter support.
+ *
+ * @example
+ * const q = queue<string>({ maxRetries: 2, retryDelayMs: 500 })
+ * q.consume(msg => console.log(msg))
+ * q.push('hello')
+ */
 export function queue<T>(options: QueueOptions = {}): Queue<T> {
   const {
     maxSize,
@@ -72,37 +93,32 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
     backoff = 'fixed',
   } = options
 
-  function computeDelay(attempt: number): number {
-    if (backoff === 'exponential') {
-      return retryDelayMs * Math.pow(2, attempt - 1)
-    }
-    return retryDelayMs
-  }
+  const computeDelay = (attempt: number): number =>
+    backoff === 'exponential'
+      ? retryDelayMs * Math.pow(2, attempt - 1)
+      : retryDelayMs
 
   const items: QueueEntry<T>[] = []
   const dead: T[] = []
   const consumers: MessageHandler<T>[] = []
-  const emitter = createL2Emitter<Record<string, unknown>>()
+  const emitterInstance = createL2Emitter<Record<string, unknown>>()
 
   let paused = false
   let processing = false
   let consumerIndex = 0
-
-  // Drain waiters
   let drainResolvers: Array<() => void> = []
 
-  function notifyDrainIfEmpty(): void {
+  const notifyDrainIfEmpty = (): void => {
     if (items.length === 0) {
-      emitter.emit('drain', undefined)
-      drainResolvers.forEach(resolve => resolve())
+      emitterInstance.emit('drain', undefined)
+      const resolvers = drainResolvers
       drainResolvers = []
+      for (const resolve of resolvers) resolve()
     }
   }
 
-  async function processNext(): Promise<void> {
-    if (processing || paused || items.length === 0 || consumers.length === 0) {
-      return
-    }
+  const processNext = async (): Promise<void> => {
+    if (processing || paused || items.length === 0 || consumers.length === 0) return
 
     processing = true
 
@@ -113,20 +129,17 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
 
       try {
         await Promise.resolve(handler(entry.message))
-        emitter.emit('consume', entry.message)
-      } catch (err) {
+        emitterInstance.emit('consume', entry.message)
+      } catch {
         entry.attempts++
         if (entry.attempts <= maxRetries) {
-          emitter.emit('retry', { message: entry.message, attempt: entry.attempts })
-          // Re-queue at front after delay (supports exponential backoff)
+          emitterInstance.emit('retry', { message: entry.message, attempt: entry.attempts })
           const delay = computeDelay(entry.attempts)
-          if (delay > 0) {
-            await sleep(delay)
-          }
+          if (delay > 0) await sleep(delay)
           items.unshift(entry)
         } else {
           dead.push(entry.message)
-          emitter.emit('dead-letter', entry.message)
+          emitterInstance.emit('dead-letter', entry.message)
         }
       }
     }
@@ -135,18 +148,17 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
     notifyDrainIfEmpty()
   }
 
-  function scheduleProcess(): void {
-    // Use setImmediate-like scheduling to allow synchronous code to finish
-    Promise.resolve().then(() => processNext())
+  const scheduleProcess = (): void => {
+    void Promise.resolve().then(processNext)
   }
 
-  const q: Queue<T> = {
+  return {
     push(message: T): void {
       if (maxSize !== undefined && items.length >= maxSize) {
         throw new Error(`Queue is full (maxSize=${maxSize})`)
       }
       items.push({ message, attempts: 0 })
-      emitter.emit('push', message)
+      emitterInstance.emit('push', message)
       scheduleProcess()
     },
 
@@ -156,7 +168,7 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
           throw new Error(`Queue is full (maxSize=${maxSize})`)
         }
         items.push({ message: msg, attempts: 0 })
-        emitter.emit('push', msg)
+        emitterInstance.emit('push', msg)
       }
       scheduleProcess()
     },
@@ -170,44 +182,32 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
       }
     },
 
-    pause(): void {
-      paused = true
-    },
+    pause(): void { paused = true },
 
     resume(): void {
       paused = false
       scheduleProcess()
     },
 
-    size(): number {
-      return items.length
-    },
+    size: () => items.length,
 
-    deadLetter(): T[] {
-      return [...dead]
-    },
+    deadLetter: () => [...dead],
 
-    peek(): T | undefined {
-      return items[0]?.message
-    },
+    peek: () => items[0]?.message,
 
-    clear(): void {
-      items.length = 0
-    },
+    clear(): void { items.length = 0 },
 
     async drain(): Promise<void> {
       if (items.length === 0) return
-      return new Promise<void>(resolve => {
+      return new Promise<void>((resolve) => {
         drainResolvers.push(resolve)
       })
     },
 
     on<E extends QueueEvent>(event: E, handler: (data: QueueEventMap<T>[E]) => void): Unsubscribe {
-      return emitter.on(event as string, handler as (data: unknown) => void)
+      return emitterInstance.on(event as string, handler as (data: unknown) => void)
     },
   }
-
-  return q
 }
 
 export default queue

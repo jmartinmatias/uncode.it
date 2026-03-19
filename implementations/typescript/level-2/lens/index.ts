@@ -6,6 +6,7 @@
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** A lens focusing on a value of type A within a structure of type S. */
 export interface Lens<S, A> {
   /** Get the focused value from the source. */
   get(source: S): A
@@ -43,12 +44,17 @@ export function set<S, A>(l: Lens<S, A>, source: S, value: A): S {
   return l.set(source, value)
 }
 
-/** Modify the focused value via a function (immutable). */
+/**
+ * Modify the focused value via a function (immutable).
+ *
+ * @example
+ * modify(ageLens, user, age => age + 1)
+ */
 export function modify<S, A>(l: Lens<S, A>, source: S, fn: (value: A) => A): S {
   return l.set(source, fn(l.get(source)))
 }
 
-/** Alias for modify — functional "over". */
+/** Alias for modify -- functional "over". */
 export const over = modify
 
 // ─── Composition ─────────────────────────────────────────────────────────────
@@ -61,8 +67,6 @@ export const over = modify
  * const addressLens = lens(u => u.address, (u, a) => ({ ...u, address: a }))
  * const cityLens   = lens(a => a.city, (a, c) => ({ ...a, city: c }))
  * const userCity   = composeLens(addressLens, cityLens)
- * get(userCity, user)          // user.address.city
- * set(userCity, user, 'NYC')   // { ...user, address: { ...user.address, city: 'NYC' } }
  */
 export function composeLens<S, A, B>(outer: Lens<S, A>, inner: Lens<A, B>): Lens<S, B> {
   return lens<S, B>(
@@ -82,17 +86,25 @@ export function composeLens<S, A, B>(outer: Lens<S, A>, inner: Lens<A, B>): Lens
 export function prop<S, K extends keyof S>(key: K): Lens<S, S[K]> {
   return lens(
     (source: S) => source[key],
-    (source: S, value: S[K]) => ({ ...source, [key]: value } as S),
+    (source: S, value: S[K]) => {
+      if (source[key] === value) return source
+      return { ...source, [key]: value } as S
+    },
   )
 }
 
 /**
- * Create a lens that focuses on an array index.
+ * Create a lens that focuses on an array element at a given index.
+ *
+ * @example
+ * const second = index<number>(1)
+ * get(second, [10, 20, 30]) // 20
  */
-export function index<T>(i: number): Lens<T[], T> {
+export function index<T>(i: number): Lens<readonly T[], T> {
   return lens(
-    (arr: T[]) => arr[i],
-    (arr: T[], value: T) => {
+    (arr: readonly T[]) => arr[i],
+    (arr: readonly T[], value: T) => {
+      if (arr[i] === value) return arr
       const copy = [...arr]
       copy[i] = value
       return copy

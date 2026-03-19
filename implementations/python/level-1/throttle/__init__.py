@@ -1,32 +1,45 @@
-"""
-Throttle primitive.
+"""throttle -- Limit execution frequency.
 
-Limit execution frequency. Guarantees fn runs at most once per interval,
-no matter how often called. The "rate limiter" primitive.
+Guarantees *fn* runs at most once per interval.  Leading-edge fires
+immediately on first call; optional trailing-edge fires at end of interval.
+
+Exports:
+    throttle(fn, interval_ms, trailing=False)
+    ThrottledFunction
 """
 
-from typing import TypeVar, Callable, Any, Optional
-import time
+from __future__ import annotations
+
 import threading
+import time
+from typing import Any, Callable, Optional
 
-A = TypeVar('A')
+__all__ = ["throttle", "ThrottledFunction"]
 
 
 class ThrottledFunction:
-    """
-    A throttled wrapper around a function.
+    """Rate-limited wrapper around a callable.
 
-    Guarantees fn runs at most once per interval.
-    Leading edge fires on first call; trailing edge (optional) fires at end of interval.
-
-    Methods:
-        __call__(*args): Attempt to call fn (may be throttled).
-        cancel(): Cancel any pending trailing execution.
+    Args:
+        fn: Function to throttle (fire-and-forget).
+        interval_ms: Minimum milliseconds between executions.
+        trailing: Also fire at end of interval with last-called args.
     """
+
+    __slots__ = (
+        "_fn",
+        "_interval_s",
+        "_trailing",
+        "_last_call_time",
+        "_trailing_timer",
+        "_pending_args",
+        "_pending_kwargs",
+        "_lock",
+    )
 
     def __init__(
         self,
-        fn: Callable,
+        fn: Callable[..., Any],
         interval_ms: float,
         trailing: bool = False,
     ) -> None:
@@ -35,46 +48,48 @@ class ThrottledFunction:
         self._trailing = trailing
         self._last_call_time: float = 0.0
         self._trailing_timer: Optional[threading.Timer] = None
-        self._pending_args: Optional[tuple] = None
-        self._pending_kwargs: Optional[dict] = None
+        self._pending_args: Optional[tuple[Any, ...]] = None
+        self._pending_kwargs: Optional[dict[str, Any]] = None
         self._lock = threading.Lock()
+
+    # -- public interface ----------------------------------------------------
 
     def __call__(self, *args: Any, **kwargs: Any) -> None:
         now = time.monotonic()
 
         with self._lock:
             elapsed = now - self._last_call_time
-            remaining = self._interval_s - elapsed
 
-            if remaining <= 0:
-                # Interval has passed — fire immediately (leading edge)
+            if elapsed >= self._interval_s:
+                # Interval passed -- fire immediately (leading edge).
                 self._last_call_time = now
                 self._pending_args = None
                 self._pending_kwargs = None
-
-                # Cancel any pending trailing timer (superseded by this call)
-                if self._trailing_timer is not None:
-                    self._trailing_timer.cancel()
-                    self._trailing_timer = None
+                self._cancel_trailing()
             else:
-                # Within interval — throttled
+                # Within interval -- throttled.
                 if self._trailing:
-                    # Queue for trailing edge
                     self._pending_args = args
                     self._pending_kwargs = kwargs
-                    self._schedule_trailing(remaining)
-                # Leading-only: just ignore this call
+                    self._schedule_trailing(self._interval_s - elapsed)
                 return
 
-        # Execute outside lock
         self._fn(*args, **kwargs)
 
-    def _schedule_trailing(self, delay_s: float) -> None:
-        """Schedule a trailing execution (must be called within lock)."""
-        if self._trailing_timer is not None:
-            self._trailing_timer.cancel()
+    def cancel(self) -> None:
+        """Cancel any pending trailing execution."""
+        with self._lock:
+            self._cancel_trailing()
+            self._pending_args = None
+            self._pending_kwargs = None
 
-        def fire_trailing():
+    # -- internals -----------------------------------------------------------
+
+    def _schedule_trailing(self, delay_s: float) -> None:
+        """Schedule a trailing-edge fire (caller holds lock)."""
+        self._cancel_trailing()
+
+        def _fire() -> None:
             with self._lock:
                 args = self._pending_args
                 kwargs = self._pending_kwargs or {}
@@ -86,52 +101,31 @@ class ThrottledFunction:
             if args is not None:
                 self._fn(*args, **kwargs)
 
-        self._trailing_timer = threading.Timer(delay_s, fire_trailing)
-        self._trailing_timer.daemon = True
-        self._trailing_timer.start()
+        timer = threading.Timer(delay_s, _fire)
+        timer.daemon = True
+        timer.start()
+        self._trailing_timer = timer
 
-    def cancel(self) -> None:
-        """Cancel any pending trailing execution."""
-        with self._lock:
-            if self._trailing_timer is not None:
-                self._trailing_timer.cancel()
-                self._trailing_timer = None
-            self._pending_args = None
-            self._pending_kwargs = None
+    def _cancel_trailing(self) -> None:
+        """Cancel the active trailing timer (caller holds lock)."""
+        if self._trailing_timer is not None:
+            self._trailing_timer.cancel()
+            self._trailing_timer = None
 
 
 def throttle(
-    fn: Callable,
+    fn: Callable[..., Any],
     interval_ms: float,
     trailing: bool = False,
 ) -> ThrottledFunction:
-    """
-    Create a throttled version of fn that fires at most once per interval.
+    """Create a throttled version of *fn*.
 
     Args:
-        fn: Function to throttle. Return value is ignored (fire-and-forget).
+        fn: Function to throttle (return value is ignored).
         interval_ms: Minimum milliseconds between executions.
-        trailing: If True, also fires at end of interval with last-called args.
-                  Default is leading-only (fires on first call per interval).
+        trailing: Also fire at end of interval with last args.
 
     Returns:
-        ThrottledFunction with .cancel() method.
-
-    Example:
-        >>> calls = []
-        >>> t = throttle(calls.append, interval_ms=100)
-        >>> t(1)  # fires immediately
-        >>> t(2)  # ignored (within 100ms)
-        >>> t(3)  # ignored (within 100ms)
-        >>> time.sleep(0.15)
-        >>> t(4)  # fires (interval passed)
-        >>> calls
-        [1, 4]
+        A ``ThrottledFunction`` with a ``.cancel()`` method.
     """
     return ThrottledFunction(fn, interval_ms=interval_ms, trailing=trailing)
-
-
-__all__ = [
-    'throttle',
-    'ThrottledFunction',
-]

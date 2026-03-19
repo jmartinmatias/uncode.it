@@ -48,7 +48,13 @@ Err = _validator_mod.Err
 
 @dataclass
 class PipelineError:
-    """Represents a pipeline stage failure."""
+    """Detailed information about a pipeline stage failure.
+
+    Attributes:
+        stage: Name of the stage that failed.
+        input: The input that was passed to the failing stage.
+        error: The exception raised by the stage.
+    """
     stage: str
     input: Any
     error: Exception
@@ -61,10 +67,18 @@ class PipelineError:
 
 @dataclass
 class StageOptions:
-    validate: Optional[Any] = None      # validator function (sync)
-    retry: int = 0                       # number of extra retries
-    timeout: Optional[float] = None     # seconds
-    rollback: Optional[Callable] = None  # (input, output) -> None or coroutine
+    """Per-stage configuration.
+
+    Attributes:
+        validate: Optional validator ``fn(input) -> Result``.
+        retry: Number of extra retry attempts on failure.
+        timeout: Per-stage timeout in seconds.
+        rollback: Undo function ``(input, output) -> None`` (may be async).
+    """
+    validate: Optional[Any] = None
+    retry: int = 0
+    timeout: Optional[float] = None
+    rollback: Optional[Callable] = None
 
 
 @dataclass

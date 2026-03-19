@@ -1,3 +1,5 @@
+// Package memoize caches the results of a pure function so that repeated
+// calls with the same arguments return the cached value.
 package memoize
 
 import (
@@ -10,79 +12,74 @@ import (
 type Options struct {
 	// MaxSize is the maximum number of cache entries. 0 means unlimited.
 	MaxSize int
-	// KeyFn generates a cache key from the arguments. If nil, uses fmt.Sprintf.
+
+	// KeyFn generates a cache key from arguments. Defaults to fmt.Sprintf("%v", args).
 	//
-	// NOTE: the default key function (fmt.Sprintf("%v", args)) has limitations:
-	// - Distinct pointer values that print identically will collide.
-	// - Types without a meaningful %v representation (e.g., channels, funcs)
-	//   may produce unstable or colliding keys.
-	// - For composite arguments (structs, maps), key stability depends on the
-	//   fmt output, which may vary for maps with different iteration order.
+	// The default has limitations: distinct pointer values may collide,
+	// and map iteration order may produce unstable keys.
 	// Provide a custom KeyFn for deterministic, collision-free caching.
 	KeyFn func(args ...any) string
 }
 
-// cacheEntry holds a cached value and its position in the eviction list.
-type cacheEntry struct {
-	value   any
-	key     string
-	element *list.Element // position in the LRU eviction list
-}
-
-// memoizedState holds the cache for a memoized function.
-type memoizedState struct {
+// state holds the internal cache for a memoized function.
+type state struct {
 	mu      sync.Mutex
-	cache   map[string]*cacheEntry
-	order   *list.List // front = newest, back = oldest (evict from back)
+	cache   map[string]*list.Element
+	order   *list.List // front = most recent, back = least recent
 	maxSize int
 	keyFn   func(args ...any) string
+}
+
+type entry struct {
+	key   string
+	value any
 }
 
 func defaultKeyFn(args ...any) string {
 	return fmt.Sprintf("%v", args)
 }
 
-func (s *memoizedState) get(key string) (any, bool) {
+func (s *state) get(key string) (any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry, ok := s.cache[key]
+	el, ok := s.cache[key]
 	if !ok {
 		return nil, false
 	}
-	// Move to front (most recently used)
-	s.order.MoveToFront(entry.element)
-	return entry.value, true
+	s.order.MoveToFront(el)
+	return el.Value.(*entry).value, true
 }
 
-func (s *memoizedState) set(key string, value any) {
+func (s *state) set(key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// If already present, update in place
-	if entry, ok := s.cache[key]; ok {
-		entry.value = value
-		s.order.MoveToFront(entry.element)
+
+	if el, ok := s.cache[key]; ok {
+		el.Value.(*entry).value = value
+		s.order.MoveToFront(el)
 		return
 	}
-	// Evict oldest if at capacity — O(1) via list.Back()
-	if s.maxSize > 0 && len(s.cache) >= s.maxSize {
-		back := s.order.Back()
-		if back != nil {
-			evicted := back.Value.(*cacheEntry)
-			delete(s.cache, evicted.key)
+
+	// Evict LRU entry if at capacity.
+	if s.maxSize > 0 && s.order.Len() >= s.maxSize {
+		if back := s.order.Back(); back != nil {
+			delete(s.cache, back.Value.(*entry).key)
 			s.order.Remove(back)
 		}
 	}
-	entry := &cacheEntry{value: value, key: key}
-	entry.element = s.order.PushFront(entry)
-	s.cache[key] = entry
+
+	e := &entry{key: key, value: value}
+	el := s.order.PushFront(e)
+	s.cache[key] = el
 }
 
-// Memoize returns a memoized version of fn with optional configuration.
-// The default key function uses fmt.Sprintf on all arguments (see Options.KeyFn
-// for limitations). Panics from fn are propagated and NOT cached so the call
-// can be retried.
+// Memoize returns a memoized version of fn.
+//
+// The function is called outside the lock to avoid holding the mutex during
+// potentially slow computation. Panics from fn propagate and are NOT cached,
+// so the call can be retried.
 func Memoize(fn func(args ...any) any, opts ...Options) func(args ...any) any {
-	opt := Options{}
+	var opt Options
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
@@ -92,8 +89,8 @@ func Memoize(fn func(args ...any) any, opts ...Options) func(args ...any) any {
 		keyFn = defaultKeyFn
 	}
 
-	state := &memoizedState{
-		cache:   make(map[string]*cacheEntry),
+	s := &state{
+		cache:   make(map[string]*list.Element),
 		order:   list.New(),
 		maxSize: opt.MaxSize,
 		keyFn:   keyFn,
@@ -101,16 +98,11 @@ func Memoize(fn func(args ...any) any, opts ...Options) func(args ...any) any {
 
 	return func(args ...any) any {
 		key := keyFn(args...)
-		if cached, ok := state.get(key); ok {
-			return cached
+		if v, ok := s.get(key); ok {
+			return v
 		}
-		// fn is called outside the lock to avoid holding the mutex during
-		// potentially slow computation. This means two goroutines may
-		// compute the same key concurrently (benign duplication), but the
-		// cache is always consistent because set() is atomic. This trade-off
-		// avoids deadlock risk from calling user code under a lock.
 		result := fn(args...)
-		state.set(key, result)
+		s.set(key, result)
 		return result
 	}
 }

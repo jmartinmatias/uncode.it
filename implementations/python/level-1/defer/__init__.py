@@ -1,103 +1,84 @@
-"""
-Defer primitive.
+"""defer -- Schedule a function for later execution.
 
-Schedule a function for later execution. The "do this next" primitive — defers work
-to the next tick, a specific delay, or an idle period.
+Returns an awaitable promise and a cancel handle.  If cancelled before
+execution, the promise raises ``DeferCancelledError``.
+
+Exports:
+    defer(fn, delay_ms=0)
+    defer_with_value(fn, value, delay_ms=0)
+    DeferredResult
+    DeferCancelledError
 """
 
-from typing import TypeVar, Callable, Any, NamedTuple, Coroutine
+from __future__ import annotations
+
 import asyncio
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Generic, TypeVar
 
-A = TypeVar('A')
+__all__ = ["defer", "defer_with_value", "DeferredResult", "DeferCancelledError"]
+
+A = TypeVar("A")
 
 
 class DeferCancelledError(Exception):
     """Raised when a deferred execution is cancelled before it runs."""
-    pass
 
 
-class DeferredResult(NamedTuple):
-    """
-    Result of defer() containing the scheduled promise and a cancel function.
+@dataclass(frozen=True, slots=True)
+class DeferredResult:
+    """Result of ``defer()`` containing the scheduled promise and a cancel handle.
 
     Attributes:
-        promise: Coroutine that resolves with fn's return value,
-                 or raises DeferCancelledError if cancelled.
-        cancel:  Callable that prevents fn from executing if not yet run.
+        promise: Awaitable that resolves with *fn*'s return value, or
+                 raises ``DeferCancelledError`` if cancelled.
+        cancel: Callable that prevents *fn* from executing if not yet run.
     """
-    promise: Coroutine
+
+    promise: Awaitable[Any]
     cancel: Callable[[], None]
 
 
 def defer(fn: Callable[[], A], delay_ms: float = 0) -> DeferredResult:
-    """
-    Schedule fn for execution after delay_ms milliseconds.
+    """Schedule *fn* for execution after *delay_ms* milliseconds.
 
     Args:
-        fn: Function to execute. Called with no arguments.
-        delay_ms: Delay in milliseconds before execution. Default 0 (next tick).
+        fn: Zero-argument function to execute.
+        delay_ms: Delay before execution (default 0 -- next tick).
 
     Returns:
-        DeferredResult(promise, cancel) where:
-            - promise: awaitable coroutine that returns fn's result
-            - cancel: callable that cancels execution (rejects promise with DeferCancelledError)
-
-    Example:
-        >>> async def example():
-        ...     result_holder = []
-        ...     deferred = defer(lambda: 42, delay_ms=10)
-        ...     result = await deferred.promise
-        ...     print(result)  # 42
-        ...
-        >>> # Cancelling:
-        >>> deferred = defer(lambda: 42, delay_ms=1000)
-        >>> deferred.cancel()
-        >>> try:
-        ...     await deferred.promise  # raises DeferCancelledError
-        ... except DeferCancelledError:
-        ...     print("Cancelled!")
+        A ``DeferredResult`` with an awaitable ``promise`` and a ``cancel``
+        callable.
     """
     cancelled = False
-    delay_s = delay_ms / 1000.0
 
-    async def promise_coroutine() -> A:
+    async def _promise() -> A:
         nonlocal cancelled
-        await asyncio.sleep(delay_s)
+        await asyncio.sleep(delay_ms / 1000.0)
         if cancelled:
             raise DeferCancelledError("Deferred execution was cancelled")
         return fn()
 
-    def cancel() -> None:
+    def _cancel() -> None:
         nonlocal cancelled
         cancelled = True
 
-    return DeferredResult(promise=promise_coroutine(), cancel=cancel)
+    return DeferredResult(promise=_promise(), cancel=_cancel)
 
 
-def defer_with_value(fn: Callable[[A], Any], value: A, delay_ms: float = 0) -> DeferredResult:
-    """
-    Convenience: defer fn called with a specific input value.
+def defer_with_value(
+    fn: Callable[[A], Any],
+    value: A,
+    delay_ms: float = 0,
+) -> DeferredResult:
+    """Convenience: defer *fn* called with a specific *value*.
 
     Args:
-        fn: Function to call with value.
-        value: Argument to pass to fn.
+        fn: Single-argument function.
+        value: Argument to pass to *fn*.
         delay_ms: Delay in milliseconds.
 
     Returns:
-        DeferredResult(promise, cancel).
-
-    Example:
-        >>> deferred = defer_with_value(lambda x: x * 2, 21, delay_ms=10)
-        >>> result = await deferred.promise
-        >>> result
-        42
+        A ``DeferredResult``.
     """
     return defer(lambda: fn(value), delay_ms=delay_ms)
-
-
-__all__ = [
-    'defer',
-    'defer_with_value',
-    'DeferredResult',
-    'DeferCancelledError',
-]

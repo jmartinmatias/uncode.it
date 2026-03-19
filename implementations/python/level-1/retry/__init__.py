@@ -1,29 +1,55 @@
-"""
-Retry fault-tolerant execution primitive.
+"""retry -- Fault-tolerant execution with configurable backoff.
 
-Wraps operations and retries on failure with configurable strategy.
-Supports different backoff strategies and custom retry conditions.
+Wraps an operation and retries on failure.  Supports fixed, linear, and
+exponential backoff strategies plus custom retry predicates.
+
+Exports:
+    retry(operation, options=None)
+    retry_async(operation, options=None)
+    RetryOptions
+    BackoffStrategy
 """
 
-import time
 import asyncio
-from typing import TypeVar, Callable, Optional, Any, Union, Awaitable
-from enum import Enum
+import time
 from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
 
-T = TypeVar('T')
+__all__ = [
+    "retry",
+    "retry_async",
+    "RetryOptions",
+    "BackoffStrategy",
+    "retry_with_exponential_backoff",
+    "retry_with_fixed_delay",
+    "retry_on_specific_errors",
+    "retry_with_logging",
+]
+
+T = TypeVar("T")
 
 
 class BackoffStrategy(Enum):
     """Backoff strategy for retry delays."""
+
     FIXED = "fixed"
-    EXPONENTIAL = "exponential"  
+    EXPONENTIAL = "exponential"
     LINEAR = "linear"
 
 
 @dataclass
 class RetryOptions:
-    """Configuration options for retry behavior."""
+    """Configuration for retry behaviour.
+
+    Attributes:
+        max_attempts: Total attempts (including first try).
+        delay_ms: Base delay in milliseconds.
+        backoff: Delay scaling strategy.
+        should_retry: Predicate ``(error, attempt) -> bool``.
+        on_retry: Callback ``(error, attempt) -> None`` fired before each retry.
+    """
+
     max_attempts: int = 3
     delay_ms: int = 1000
     backoff: BackoffStrategy = BackoffStrategy.EXPONENTIAL
@@ -31,276 +57,151 @@ class RetryOptions:
     on_retry: Optional[Callable[[Exception, int], None]] = None
 
 
+# -- delay calculation -------------------------------------------------------
+
+def _delay_seconds(base_ms: int, strategy: BackoffStrategy, attempt: int) -> float:
+    """Compute the delay in seconds for a given attempt (1-indexed)."""
+    if strategy is BackoffStrategy.FIXED:
+        ms = base_ms
+    elif strategy is BackoffStrategy.LINEAR:
+        ms = base_ms * attempt
+    else:  # EXPONENTIAL
+        ms = base_ms * (2 ** (attempt - 1))
+    return ms / 1000.0
+
+
+# -- sync retry --------------------------------------------------------------
+
 def retry(
     operation: Callable[[], T],
-    options: Optional[RetryOptions] = None
+    options: Optional[RetryOptions] = None,
 ) -> T:
-    """
-    Execute operation with retry logic on failure.
+    """Execute *operation* with retry logic on failure.
 
     Args:
-        operation: Function to execute (takes no arguments)
-        options: Retry configuration options
+        operation: Zero-argument callable.
+        options: Retry configuration (defaults to 3 attempts, exponential).
 
     Returns:
-        Result of successful operation execution
+        The result of the first successful invocation.
 
     Raises:
-        Exception: The last exception if all retry attempts are exhausted
-
-    Example:
-        >>> def flaky_operation():
-        ...     import random
-        ...     if random.random() < 0.7:  # 70% chance of failure
-        ...         raise ValueError("Random failure")
-        ...     return "Success!"
-        >>> 
-        >>> options = RetryOptions(max_attempts=5, delay_ms=100)
-        >>> result = retry(flaky_operation, options)
-        >>> print(result)
-        'Success!'
+        Exception: The **last** exception if all attempts are exhausted.
     """
-    if options is None:
-        options = RetryOptions()
-    
-    last_exception = None
-    
-    for attempt in range(1, options.max_attempts + 1):
+    opts = options or RetryOptions()
+    last_error: Optional[Exception] = None
+
+    for attempt in range(1, opts.max_attempts + 1):
         try:
             return operation()
-        except Exception as e:
-            last_exception = e
-            
-            # Check if we should retry this exception
-            if options.should_retry is not None and not options.should_retry(e, attempt):
-                raise e
-            
-            # If this was the last attempt, don't wait or call retry callback
-            if attempt == options.max_attempts:
+        except Exception as exc:
+            last_error = exc
+            if opts.should_retry is not None and not opts.should_retry(exc, attempt):
+                raise
+            if attempt == opts.max_attempts:
                 break
-            
-            # Call retry callback if provided
-            if options.on_retry is not None:
-                options.on_retry(e, attempt)
-            
-            # Calculate delay and wait.
-            # Note: uses blocking time.sleep(); for async contexts use retry_async.
-            delay_seconds = _calculate_delay(options.delay_ms, options.backoff, attempt) / 1000.0
-            time.sleep(delay_seconds)
-    
-    # All attempts exhausted, raise the last exception
-    if last_exception is not None:
-        raise last_exception
-    else:
-        # This shouldn't happen, but just in case
-        raise RuntimeError("Retry failed with no exception recorded")
+            if opts.on_retry is not None:
+                opts.on_retry(exc, attempt)
+            time.sleep(_delay_seconds(opts.delay_ms, opts.backoff, attempt))
 
+    raise last_error  # type: ignore[misc]
+
+
+# -- async retry -------------------------------------------------------------
 
 async def retry_async(
     operation: Union[Callable[[], T], Callable[[], Awaitable[T]]],
-    options: Optional[RetryOptions] = None
+    options: Optional[RetryOptions] = None,
 ) -> T:
-    """
-    Async version of retry for async operations.
+    """Async variant of ``retry``.
 
     Args:
-        operation: Sync or async function to execute
-        options: Retry configuration options
+        operation: Sync or async zero-argument callable.
+        options: Retry configuration.
 
     Returns:
-        Result of successful operation execution
+        The result of the first successful invocation.
 
     Raises:
-        Exception: The last exception if all retry attempts are exhausted
-
-    Example:
-        >>> async def flaky_async_operation():
-        ...     import random
-        ...     if random.random() < 0.7:
-        ...         raise ValueError("Async failure")
-        ...     return "Async Success!"
-        >>> 
-        >>> options = RetryOptions(max_attempts=3, delay_ms=50)
-        >>> result = await retry_async(flaky_async_operation, options)
-        >>> print(result)
-        'Async Success!'
+        Exception: The **last** exception if all attempts are exhausted.
     """
-    if options is None:
-        options = RetryOptions()
-    
-    last_exception = None
-    
-    for attempt in range(1, options.max_attempts + 1):
+    opts = options or RetryOptions()
+    last_error: Optional[Exception] = None
+
+    for attempt in range(1, opts.max_attempts + 1):
         try:
-            if asyncio.iscoroutinefunction(operation):
-                return await operation()
-            else:
-                return operation()
-        except Exception as e:
-            last_exception = e
-            
-            # Check if we should retry this exception
-            if options.should_retry is not None and not options.should_retry(e, attempt):
-                raise e
-            
-            # If this was the last attempt, don't wait or call retry callback
-            if attempt == options.max_attempts:
+            return await operation() if asyncio.iscoroutinefunction(operation) else operation()
+        except Exception as exc:
+            last_error = exc
+            if opts.should_retry is not None and not opts.should_retry(exc, attempt):
+                raise
+            if attempt == opts.max_attempts:
                 break
-            
-            # Call retry callback if provided
-            if options.on_retry is not None:
-                options.on_retry(e, attempt)
-            
-            # Calculate delay and wait (async)
-            delay_seconds = _calculate_delay(options.delay_ms, options.backoff, attempt) / 1000.0
-            await asyncio.sleep(delay_seconds)
-    
-    # All attempts exhausted, raise the last exception
-    if last_exception is not None:
-        raise last_exception
-    else:
-        raise RuntimeError("Async retry failed with no exception recorded")
+            if opts.on_retry is not None:
+                opts.on_retry(exc, attempt)
+            await asyncio.sleep(_delay_seconds(opts.delay_ms, opts.backoff, attempt))
+
+    raise last_error  # type: ignore[misc]
 
 
-def _calculate_delay(base_delay_ms: int, strategy: BackoffStrategy, attempt: int) -> int:
-    """
-    Calculate delay in milliseconds based on backoff strategy.
-    
-    Args:
-        base_delay_ms: Base delay in milliseconds
-        strategy: Backoff strategy to use
-        attempt: Current attempt number (1-indexed)
-    
-    Returns:
-        Delay in milliseconds for this attempt
-    """
-    if strategy == BackoffStrategy.FIXED:
-        return base_delay_ms
-    elif strategy == BackoffStrategy.LINEAR:
-        return base_delay_ms * attempt
-    elif strategy == BackoffStrategy.EXPONENTIAL:
-        return base_delay_ms * (2 ** (attempt - 1))
-    else:
-        return base_delay_ms
+# -- convenience wrappers ----------------------------------------------------
 
-
-# Convenience functions for common retry patterns
 def retry_with_exponential_backoff(
     operation: Callable[[], T],
     max_attempts: int = 3,
-    initial_delay_ms: int = 1000
+    initial_delay_ms: int = 1000,
 ) -> T:
-    """
-    Retry with exponential backoff (doubling delay each time).
-    
-    Args:
-        operation: Function to retry
-        max_attempts: Maximum number of attempts
-        initial_delay_ms: Initial delay in milliseconds
-    
-    Returns:
-        Result of successful operation
-    """
-    options = RetryOptions(
-        max_attempts=max_attempts,
-        delay_ms=initial_delay_ms,
-        backoff=BackoffStrategy.EXPONENTIAL
+    """Retry with exponential backoff."""
+    return retry(
+        operation,
+        RetryOptions(max_attempts=max_attempts, delay_ms=initial_delay_ms, backoff=BackoffStrategy.EXPONENTIAL),
     )
-    return retry(operation, options)
 
 
 def retry_with_fixed_delay(
     operation: Callable[[], T],
     max_attempts: int = 3,
-    delay_ms: int = 1000
+    delay_ms: int = 1000,
 ) -> T:
-    """
-    Retry with fixed delay between attempts.
-    
-    Args:
-        operation: Function to retry
-        max_attempts: Maximum number of attempts
-        delay_ms: Fixed delay in milliseconds
-    
-    Returns:
-        Result of successful operation
-    """
-    options = RetryOptions(
-        max_attempts=max_attempts,
-        delay_ms=delay_ms,
-        backoff=BackoffStrategy.FIXED
+    """Retry with fixed delay between attempts."""
+    return retry(
+        operation,
+        RetryOptions(max_attempts=max_attempts, delay_ms=delay_ms, backoff=BackoffStrategy.FIXED),
     )
-    return retry(operation, options)
 
 
 def retry_on_specific_errors(
     operation: Callable[[], T],
     error_types: tuple,
     max_attempts: int = 3,
-    delay_ms: int = 1000
+    delay_ms: int = 1000,
 ) -> T:
-    """
-    Retry only on specific types of errors.
-    
-    Args:
-        operation: Function to retry
-        error_types: Tuple of exception types to retry on
-        max_attempts: Maximum number of attempts
-        delay_ms: Delay in milliseconds
-    
-    Returns:
-        Result of successful operation
-    """
-    def should_retry_error(error: Exception, attempt: int) -> bool:
-        return isinstance(error, error_types)
-    
-    options = RetryOptions(
-        max_attempts=max_attempts,
-        delay_ms=delay_ms,
-        should_retry=should_retry_error
+    """Retry only on specific exception types."""
+    return retry(
+        operation,
+        RetryOptions(
+            max_attempts=max_attempts,
+            delay_ms=delay_ms,
+            should_retry=lambda err, _attempt: isinstance(err, error_types),
+        ),
     )
-    return retry(operation, options)
 
 
 def retry_with_logging(
     operation: Callable[[], T],
     max_attempts: int = 3,
     delay_ms: int = 1000,
-    logger: Optional[Callable[[str], None]] = None
+    logger: Optional[Callable[[str], None]] = None,
 ) -> T:
-    """
-    Retry with logging of retry attempts.
-    
-    Args:
-        operation: Function to retry
-        max_attempts: Maximum number of attempts
-        delay_ms: Delay in milliseconds
-        logger: Optional logging function (defaults to print)
-    
-    Returns:
-        Result of successful operation
-    """
-    if logger is None:
-        logger = print
-    
-    def on_retry_callback(error: Exception, attempt: int):
-        logger(f"Retry attempt {attempt} failed with {type(error).__name__}: {error}")
-    
-    options = RetryOptions(
-        max_attempts=max_attempts,
-        delay_ms=delay_ms,
-        on_retry=on_retry_callback
+    """Retry with logging of each retry attempt."""
+    log = logger or print
+    return retry(
+        operation,
+        RetryOptions(
+            max_attempts=max_attempts,
+            delay_ms=delay_ms,
+            on_retry=lambda err, attempt: log(
+                f"Retry attempt {attempt} failed with {type(err).__name__}: {err}"
+            ),
+        ),
     )
-    return retry(operation, options)
-
-
-__all__ = [
-    'retry',
-    'retry_async', 
-    'RetryOptions',
-    'BackoffStrategy',
-    'retry_with_exponential_backoff',
-    'retry_with_fixed_delay',
-    'retry_on_specific_errors',
-    'retry_with_logging'
-]

@@ -1,6 +1,6 @@
 // Package cache provides a thread-safe, generic in-memory key-value store
 // with TTL expiration, LRU eviction, event callbacks, and transparent caching
-// via Wrap().
+// via Wrap.
 package cache
 
 import (
@@ -290,13 +290,17 @@ func (c *Cache[K, V]) On(event string, handler HandlerFunc[K, V]) func() {
 		c.subMu.Lock()
 		defer c.subMu.Unlock()
 		entries := c.subs[event]
-		kept := entries[:0]
+		kept := make([]subscription[K, V], 0, len(entries))
 		for _, s := range entries {
 			if s.id != id {
 				kept = append(kept, s)
 			}
 		}
-		c.subs[event] = kept
+		if len(kept) == 0 {
+			delete(c.subs, event)
+		} else {
+			c.subs[event] = kept
+		}
 	}
 }
 

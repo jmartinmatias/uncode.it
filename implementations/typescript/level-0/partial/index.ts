@@ -1,33 +1,41 @@
 /**
  * partial -- Level 0 Primitive
  *
- * Partial application. Fix some arguments of a function, return a new function
- * that takes the rest. The mechanism that makes all curried APIs possible.
+ * Partial application. Fix some leading arguments of a function, returning
+ * a new function that accepts the rest. The mechanism that makes curried
+ * APIs possible.
  */
 
 /**
- * Fix the leading arguments of a function, returning a new function for the rest.
+ * Fix the leading arguments of a function.
  *
- * @remarks
- * TypeScript cannot express the exact relationship between `fixedArgs` and
- * `remainingArgs` in a fully type-safe way without variadic tuple manipulation
- * at the call site. The internal cast through `unknown` bridges the collected
- * args array to the original function's parameter tuple. Callers should
- * constrain the returned function's type at the call site when precision is
- * needed.
+ * partial(fn, a, b)(c, d) === fn(a, b, c, d)
+ *
+ * The returned function's `.length` reflects the remaining arity, making
+ * it composable with curry and other arity-aware combinators.
  *
  * @param fn - The function to partially apply
  * @param fixedArgs - The leading arguments to fix
  * @returns A function accepting the remaining arguments
+ *
+ * @example
+ * const add5 = partial((a, b) => a + b, 5);
+ * add5(3); // 8
  */
 export function partial<T extends unknown[], R>(
   fn: (...args: T) => R,
-  ...fixedArgs: T[number][]
+  ...fixedArgs: Partial<T>
 ): (...remainingArgs: unknown[]) => R {
-  return (...remainingArgs: unknown[]): R => {
+  const result = (...remainingArgs: unknown[]): R => {
     const allArgs = [...fixedArgs, ...remainingArgs] as unknown as T;
     return fn(...allArgs);
   };
+
+  // Expose remaining arity for composability with curry and other combinators
+  const remaining = Math.max(0, fn.length - fixedArgs.length);
+  Object.defineProperty(result, 'length', { value: remaining });
+
+  return result;
 }
 
 export { partial as default };

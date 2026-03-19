@@ -1,67 +1,73 @@
 /**
  * cache — Level 3 Primitive
  *
- * LRU cache with TTL, event emission, and a wrap() helper.
+ * LRU cache with TTL, event emission, and a `wrap()` helper for memoization.
  *
  * Composes from:
- *   - Level-2 option (Option type)
+ *   - Level-2 option (Option type for hit/miss)
  *   - Level-2 emitter (event system)
  */
 
 import { type Option, some as l2some, none as l2none, isSome } from '../../level-2/option/index'
 import { emitter as createL2Emitter } from '../../level-2/emitter/index'
 
-// Re-export Option helpers with cache-compatible API
-// L2 Option uses { kind: 'some'/'none' }, tests use { some: true/false }
-// We provide wrapper types that bridge the API
-
-export { Option }
+export { Option, isSome }
 
 /** Wrap a value in a Some option. */
-export function some<V>(value: V): Option<V> {
-  return l2some(value)
-}
+export const some = <V>(value: V): Option<V> => l2some(value)
 
+/** A None option. */
 export const nothing: Option<never> = l2none()
 
 // ─── Event system ─────────────────────────────────────────────────────────────
 
+/** Cache event types. */
 export type CacheEventType = 'hit' | 'miss' | 'set' | 'evict' | 'expire'
 
+/** Payload for cache events. */
 export interface CacheEventPayload<K, V> {
-  key: K
-  value?: V
+  readonly key: K
+  readonly value?: V
 }
 
 type EventListener<K, V> = (payload: CacheEventPayload<K, V>) => void
 
-// ─── LRU bookkeeping (doubly-linked list) ─────────────────────────────────────
+// ─── LRU doubly-linked list node ──────────────────────────────────────────────
 
 interface LRUNode<K, V> {
-  key: K
+  readonly key: K
   value: V
-  expiresAt: number | null   // null = no TTL
+  expiresAt: number | null
   prev: LRUNode<K, V> | null
   next: LRUNode<K, V> | null
 }
 
 // ─── Cache options ────────────────────────────────────────────────────────────
 
+/** Configuration for cache creation. */
 export interface CacheOptions {
-  /** Maximum number of entries. Oldest LRU entry is evicted on overflow. */
-  maxSize?: number
+  /** Maximum number of entries. LRU eviction on overflow. */
+  readonly maxSize?: number
   /** Default TTL in milliseconds. 0 / undefined = no expiry. */
-  ttlMs?: number
+  readonly ttlMs?: number
 }
 
 // ─── Cache class ──────────────────────────────────────────────────────────────
 
+/**
+ * LRU cache with TTL, events, and a `wrap()` helper.
+ *
+ * @example
+ * const c = new Cache<string, number>({ maxSize: 100, ttlMs: 60000 })
+ * c.set('x', 42)
+ * c.get('x') // Some(42)
+ */
 export class Cache<K = string, V = unknown> {
   private readonly map = new Map<K, LRUNode<K, V>>()
   private readonly maxSize: number
   private readonly defaultTtl: number | null
-  private head: LRUNode<K, V> | null = null   // MRU end
-  private tail: LRUNode<K, V> | null = null   // LRU end
+  private head: LRUNode<K, V> | null = null
+  private tail: LRUNode<K, V> | null = null
   private readonly events = createL2Emitter()
 
   constructor(opts: CacheOptions = {}) {
@@ -82,43 +88,36 @@ export class Cache<K = string, V = unknown> {
       return l2none() as Option<V>
     }
 
-    // Check TTL
     if (node.expiresAt !== null && Date.now() > node.expiresAt) {
-      this._delete(node)
+      this.deleteNode(node)
       this.events.emit('expire', { key })
       this.events.emit('miss', { key })
       return l2none() as Option<V>
     }
 
-    // Move to MRU head
-    this._moveToHead(node)
+    this.moveToHead(node)
     this.events.emit('hit', { key, value: node.value })
     return some(node.value)
   }
 
-  /**
-   * Store a value. Optional per-entry TTL override.
-   */
+  /** Store a value. Optional per-entry TTL override. */
   set(key: K, value: V, ttlMs?: number): this {
     const existing = this.map.get(key)
-    const ttl = ttlMs !== undefined && ttlMs > 0
-      ? ttlMs
-      : this.defaultTtl
+    const ttl = ttlMs !== undefined && ttlMs > 0 ? ttlMs : this.defaultTtl
     const expiresAt = ttl !== null ? Date.now() + ttl : null
 
     if (existing) {
       existing.value = value
       existing.expiresAt = expiresAt
-      this._moveToHead(existing)
+      this.moveToHead(existing)
     } else {
       const node: LRUNode<K, V> = { key, value, expiresAt, prev: null, next: null }
       this.map.set(key, node)
-      this._addToHead(node)
+      this.addToHead(node)
 
-      // Evict LRU if over capacity
       if (this.map.size > this.maxSize && this.tail) {
         const evicted = this.tail
-        this._delete(evicted)
+        this.deleteNode(evicted)
         this.events.emit('evict', { key: evicted.key, value: evicted.value })
       }
     }
@@ -132,7 +131,7 @@ export class Cache<K = string, V = unknown> {
     const node = this.map.get(key)
     if (!node) return false
     if (node.expiresAt !== null && Date.now() > node.expiresAt) {
-      this._delete(node)
+      this.deleteNode(node)
       this.events.emit('expire', { key })
       return false
     }
@@ -143,7 +142,7 @@ export class Cache<K = string, V = unknown> {
   delete(key: K): boolean {
     const node = this.map.get(key)
     if (!node) return false
-    this._delete(node)
+    this.deleteNode(node)
     return true
   }
 
@@ -160,12 +159,12 @@ export class Cache<K = string, V = unknown> {
     return this.map.size
   }
 
-  /** All keys (includes potentially expired but not yet accessed). */
+  /** All keys. */
   keys(): K[] {
     return Array.from(this.map.keys())
   }
 
-  /** All [key, value] pairs (skips expired entries, lazy). */
+  /** All [key, value] pairs (skips expired entries lazily). */
   entries(): Array<[K, V]> {
     const now = Date.now()
     const result: Array<[K, V]> = []
@@ -178,9 +177,10 @@ export class Cache<K = string, V = unknown> {
   }
 
   /**
-   * Wrap an async (or sync) function so its results are cached.
-   * @param fn      The function to memoize.
-   * @param keyFn   Derive a cache key from the arguments (default: first arg as string).
+   * Wrap a function so its results are cached.
+   *
+   * @param fn    The function to memoize.
+   * @param keyFn Derive a cache key from the arguments (default: first arg as string).
    */
   wrap<A extends unknown[], R extends V>(
     fn: (...args: A) => R | Promise<R>,
@@ -203,7 +203,7 @@ export class Cache<K = string, V = unknown> {
 
   // ─── LRU internals ────────────────────────────────────────────────────────
 
-  private _addToHead(node: LRUNode<K, V>): void {
+  private addToHead(node: LRUNode<K, V>): void {
     node.prev = null
     node.next = this.head
     if (this.head) this.head.prev = node
@@ -211,7 +211,7 @@ export class Cache<K = string, V = unknown> {
     if (!this.tail) this.tail = node
   }
 
-  private _removeFromList(node: LRUNode<K, V>): void {
+  private removeFromList(node: LRUNode<K, V>): void {
     if (node.prev) node.prev.next = node.next
     else this.head = node.next
     if (node.next) node.next.prev = node.prev
@@ -220,15 +220,15 @@ export class Cache<K = string, V = unknown> {
     node.next = null
   }
 
-  private _moveToHead(node: LRUNode<K, V>): void {
+  private moveToHead(node: LRUNode<K, V>): void {
     if (this.head === node) return
-    this._removeFromList(node)
-    this._addToHead(node)
+    this.removeFromList(node)
+    this.addToHead(node)
   }
 
-  private _delete(node: LRUNode<K, V>): void {
+  private deleteNode(node: LRUNode<K, V>): void {
     this.map.delete(node.key)
-    this._removeFromList(node)
+    this.removeFromList(node)
   }
 }
 
@@ -240,4 +240,3 @@ export function createCache<K = string, V = unknown>(opts?: CacheOptions): Cache
 }
 
 export default { Cache, createCache, some, nothing }
-export { isSome }

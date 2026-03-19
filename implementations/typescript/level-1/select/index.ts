@@ -1,79 +1,70 @@
 /**
- * select — Level 1 Primitive
+ * select -- Level 1 Primitive
  *
- * Pattern matching: maps input to first matching branch.
- * Predicate (`when`) must return `boolean` for type safety.
+ * Pattern matching: maps input to the first matching branch.
+ * Composable, pipe-friendly, and short-circuiting.
  */
 
+/** A single case: a predicate (`when`) and a result producer (`then`). */
 export interface SelectCase<I, R> {
-  when: (input: I) => boolean
-  then: (input: I) => R
+  readonly when: (input: I) => boolean
+  readonly then: (input: I) => R
 }
 
 /**
- * With a `defaultCase`, the return type is `R` (never undefined).
+ * With a `defaultCase`, the return type is guaranteed `R`.
  */
 export function select<I, R>(
-  cases: SelectCase<I, R>[],
-  defaultCase: (input: I) => R
+  cases: readonly SelectCase<I, R>[],
+  defaultCase: (input: I) => R,
 ): (input: I) => R
 
 /**
- * Without a `defaultCase`, the return type includes `undefined`.
+ * Without a `defaultCase`, `undefined` is possible when nothing matches.
  */
 export function select<I, R>(
-  cases: SelectCase<I, R>[]
+  cases: readonly SelectCase<I, R>[],
 ): (input: I) => R | undefined
 
 export function select<I, R>(
-  cases: SelectCase<I, R>[],
-  defaultCase?: (input: I) => R
+  cases: readonly SelectCase<I, R>[],
+  defaultCase?: (input: I) => R,
 ): (input: I) => R | undefined {
-  return (input: I): R | undefined => {
-    for (const c of cases) {
-      if (c.when(input)) {
-        return c.then(input)
-      }
+  return (input) => {
+    for (const { when, then } of cases) {
+      if (when(input)) return then(input)
     }
-    if (defaultCase !== undefined) {
-      return defaultCase(input)
-    }
-    return undefined
+    return defaultCase?.(input)
   }
 }
 
+/** Async variant of a select case. */
 export interface SelectCaseAsync<I, R> {
-  when: (input: I) => boolean | Promise<boolean>
-  then: (input: I) => R | Promise<R>
+  readonly when: (input: I) => boolean | Promise<boolean>
+  readonly then: (input: I) => R | Promise<R>
 }
 
 /**
- * Async variant of `select`.
+ * Async variant of `select`. Awaits predicates and branches.
  */
 export function selectAsync<I, R>(
-  cases: SelectCaseAsync<I, R>[],
-  defaultCase: (input: I) => R | Promise<R>
+  cases: readonly SelectCaseAsync<I, R>[],
+  defaultCase: (input: I) => R | Promise<R>,
 ): (input: I) => Promise<R>
 
 export function selectAsync<I, R>(
-  cases: SelectCaseAsync<I, R>[]
+  cases: readonly SelectCaseAsync<I, R>[],
 ): (input: I) => Promise<R | undefined>
 
 export function selectAsync<I, R>(
-  cases: SelectCaseAsync<I, R>[],
-  defaultCase?: (input: I) => R | Promise<R>
+  cases: readonly SelectCaseAsync<I, R>[],
+  defaultCase?: (input: I) => R | Promise<R>,
 ): (input: I) => Promise<R | undefined> {
-  return async (input: I): Promise<R | undefined> => {
-    for (const c of cases) {
-      const matched = await c.when(input)
-      if (matched) {
-        return c.then(input)
-      }
+  return async (input) => {
+    for (const { when, then } of cases) {
+      if (await when(input)) return then(input)
     }
-    if (defaultCase !== undefined) {
-      return defaultCase(input)
-    }
-    return undefined
+    return defaultCase?.(input)
   }
 }
 

@@ -1,170 +1,146 @@
-"""
-Reduce collection primitive.
+"""reduce -- Accumulate a collection into a single value.
 
-Accumulate a collection into a single value. The fundamental "aggregate" primitive.
-Collapses N elements into 1 result through successive application of a reducer function.
+Curried: ``reduce(reducer, initial)`` returns a function waiting for a
+collection.  The reducer receives ``(accumulator, element, index)``.
+
+Exports:
+    reduce(reducer, initial_value=_SENTINEL)
+    reduce_async(reducer, initial_value=_SENTINEL)
+    sum_reducer, count_reducer, group_by_reducer  (convenience)
 """
 
-from typing import TypeVar, Callable, Iterable, Optional, Union, Awaitable
+from __future__ import annotations
+
 import asyncio
-import functools
+from typing import Any, Awaitable, Callable, Iterable, TypeVar, Union
 
-A = TypeVar('A')
-B = TypeVar('B')
+__all__ = [
+    "reduce",
+    "reduce_async",
+    "sum_reducer",
+    "count_reducer",
+    "group_by_reducer",
+]
 
-_SENTINEL = object()
+A = TypeVar("A")
+B = TypeVar("B")
 
+_SENTINEL: object = object()
+
+
+# -- reduce ------------------------------------------------------------------
 
 def reduce(
     reducer: Callable[[B, A, int], B],
-    initial_value: Union[B, object] = _SENTINEL
+    initial_value: Union[B, object] = _SENTINEL,
 ) -> Callable[[Iterable[A]], B]:
-    """
-    Create a reducer function that accumulates a collection into a single value.
+    """Create a curried reducer for collections.
 
     Args:
-        reducer: Function(accumulator, element, index) → new_accumulator
-        initial_value: Starting accumulator value (optional).
-                       If omitted, uses first element as initial value.
+        reducer: ``(accumulator, element, index) -> new_accumulator``.
+        initial_value: Starting value (optional).  When omitted, the first
+                       element is used.
 
     Returns:
-        Function that accepts a collection and returns the accumulated result.
+        A function ``(collection) -> accumulated_result``.
 
     Raises:
-        TypeError: If no initial_value and collection is empty.
-
-    Example:
-        >>> sum_reducer = reduce(lambda acc, x, i: acc + x, 0)
-        >>> sum_reducer([1, 2, 3, 4, 5])
-        15
-
-        >>> product = reduce(lambda acc, x, i: acc * x)
-        >>> product([2, 3, 4])
-        24
+        TypeError: If no *initial_value* and collection is empty.
     """
-    def reducer_fn(collection: Iterable[A]) -> B:
+    has_initial = initial_value is not _SENTINEL
+
+    def _reduce(collection: Iterable[A]) -> B:
         items = list(collection)
 
-        if initial_value is _SENTINEL:
-            # No initial value — first element becomes accumulator
-            if len(items) == 0:
-                raise TypeError(
-                    "reduce() of empty sequence with no initial value"
-                )
-            if len(items) == 1:
-                return items[0]
-            acc = items[0]
-            start_index = 1
+        if has_initial:
+            acc: Any = initial_value
+            start = 0
         else:
-            acc = initial_value
-            start_index = 0
+            if not items:
+                raise TypeError("reduce() of empty sequence with no initial value")
+            if len(items) == 1:
+                return items[0]  # type: ignore[return-value]
+            acc = items[0]
+            start = 1
 
-        for i, item in enumerate(items[start_index:], start=start_index):
-            acc = reducer(acc, item, i)
+        for idx in range(start, len(items)):
+            acc = reducer(acc, items[idx], idx)
 
         return acc
 
-    return reducer_fn
+    return _reduce
 
+
+# -- reduce_async ------------------------------------------------------------
 
 def reduce_async(
     reducer: Union[
         Callable[[B, A, int], B],
-        Callable[[B, A, int], Awaitable[B]]
+        Callable[[B, A, int], Awaitable[B]],
     ],
-    initial_value: Union[B, object] = _SENTINEL
+    initial_value: Union[B, object] = _SENTINEL,
 ) -> Callable[[Iterable[A]], Awaitable[B]]:
-    """
-    Async variant of reduce — awaits reducer for each step, sequential.
+    """Async variant of ``reduce`` -- awaits the reducer sequentially.
 
     Args:
-        reducer: Sync or async function(accumulator, element, index) → new_accumulator
-        initial_value: Starting accumulator value (optional).
+        reducer: Sync or async reducer function.
+        initial_value: Starting value (optional).
 
     Returns:
-        Async function that accepts a collection and returns the accumulated result.
-
-    Raises:
-        TypeError: If no initial_value and collection is empty.
-
-    Example:
-        >>> async def async_sum(acc, x, i):
-        ...     await asyncio.sleep(0.001)
-        ...     return acc + x
-        >>> async_sum_reducer = reduce_async(async_sum, 0)
-        >>> result = await async_sum_reducer([1, 2, 3])
-        >>> print(result)
-        6
+        An async function ``(collection) -> accumulated_result``.
     """
-    async def async_reducer_fn(collection: Iterable[A]) -> B:
+    has_initial = initial_value is not _SENTINEL
+    is_async = asyncio.iscoroutinefunction(reducer)
+
+    async def _reduce(collection: Iterable[A]) -> B:
         items = list(collection)
 
-        if initial_value is _SENTINEL:
-            if len(items) == 0:
-                raise TypeError(
-                    "reduce() of empty sequence with no initial value"
-                )
-            if len(items) == 1:
-                return items[0]
-            acc = items[0]
-            start_index = 1
+        if has_initial:
+            acc: Any = initial_value
+            start = 0
         else:
-            acc = initial_value
-            start_index = 0
+            if not items:
+                raise TypeError("reduce() of empty sequence with no initial value")
+            if len(items) == 1:
+                return items[0]  # type: ignore[return-value]
+            acc = items[0]
+            start = 1
 
-        for i, item in enumerate(items[start_index:], start=start_index):
-            if asyncio.iscoroutinefunction(reducer):
-                acc = await reducer(acc, item, i)
-            else:
-                acc = reducer(acc, item, i)
+        for idx in range(start, len(items)):
+            acc = await reducer(acc, items[idx], idx) if is_async else reducer(acc, items[idx], idx)
 
         return acc
 
-    return async_reducer_fn
+    return _reduce
 
 
-# Convenience: common reducer factories
-def sum_reducer(initial: int = 0) -> Callable[[Iterable], int]:
-    """Reducer that sums all numeric elements."""
-    return reduce(lambda acc, x, i: acc + x, initial)
+# -- convenience factories ---------------------------------------------------
+
+def sum_reducer(initial: int = 0) -> Callable[[Iterable[Any]], int]:
+    """Reducer that sums numeric elements."""
+    return reduce(lambda acc, x, _i: acc + x, initial)
 
 
-def count_reducer() -> Callable[[Iterable], int]:
-    """Reducer that counts all elements."""
-    return reduce(lambda acc, x, i: acc + 1, 0)
+def count_reducer() -> Callable[[Iterable[Any]], int]:
+    """Reducer that counts elements."""
+    return reduce(lambda acc, _x, _i: acc + 1, 0)
 
 
-def group_by_reducer(key_fn: Callable[[A], str]) -> Callable[[Iterable[A]], dict]:
-    """
-    Reducer that groups elements by a key function.
+def group_by_reducer(
+    key_fn: Callable[[A], str],
+) -> Callable[[Iterable[A]], dict[str, list[A]]]:
+    """Reducer that groups elements by *key_fn*.
 
     Args:
-        key_fn: Function that returns a group key for each element.
+        key_fn: Returns a group key for each element.
 
     Returns:
-        Function that groups a collection into a dict.
-
-    Example:
-        >>> group_by_parity = group_by_reducer(lambda x: 'even' if x % 2 == 0 else 'odd')
-        >>> group_by_parity([1, 2, 3, 4, 5])
-        {'odd': [1, 3, 5], 'even': [2, 4]}
+        A function ``(collection) -> {key: [elements]}``.
     """
-    def reducer_fn(acc: dict, item: A, i: int) -> dict:
-        # Note: mutates accumulator dict in place for performance.
-        # The initial value {} is created per-call so mutation is safe.
+
+    def _reducer(acc: dict[str, list[A]], item: A, _idx: int) -> dict[str, list[A]]:
         key = key_fn(item)
-        if key not in acc:
-            acc[key] = []
-        acc[key].append(item)
+        acc.setdefault(key, []).append(item)
         return acc
 
-    return reduce(reducer_fn, {})
-
-
-__all__ = [
-    'reduce',
-    'reduce_async',
-    'sum_reducer',
-    'count_reducer',
-    'group_by_reducer',
-]
+    return reduce(_reducer, {})

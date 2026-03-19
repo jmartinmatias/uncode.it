@@ -1,32 +1,24 @@
 /**
- * defer — Level 1 Primitive
+ * defer -- Level 1 Primitive
  *
  * Schedule a function for later execution.
  * Defers work to the next tick or a specific delay.
- *
- * **Design decisions:**
- * - `resolve`/`reject` are assigned inside the Promise constructor via closure
- *   and used in the outer scope. This is a standard deferred-promise pattern
- *   and is safe because the Promise constructor callback runs synchronously.
- * - Cancellation rejects with `CancelledError`. Callers must handle this
- *   rejection (via `.catch()` or try/catch with await) to avoid unhandled
- *   rejection warnings. This is intentional — silent cancellation hides bugs.
  */
 
-/**
- * Error thrown when a deferred operation is cancelled before execution.
- * Callers should catch this to distinguish cancellation from other failures.
- */
+/** Error thrown when a deferred operation is cancelled before execution. */
 export class CancelledError extends Error {
+  override readonly name = 'CancelledError'
   constructor() {
     super('Deferred function was cancelled')
-    this.name = 'CancelledError'
   }
 }
 
-type DeferResult<A> = {
-  promise: Promise<A>
-  cancel: () => void
+/** Result of a deferred call: a promise and a cancel handle. */
+export interface DeferResult<A> {
+  /** Resolves with `fn`'s return value, or rejects on cancel/throw. */
+  readonly promise: Promise<A>
+  /** Prevent execution if `fn` hasn't run yet. Rejects promise with `CancelledError`. */
+  readonly cancel: () => void
 }
 
 /**
@@ -34,29 +26,28 @@ type DeferResult<A> = {
  *
  * @param fn - The function to defer
  * @param delayMs - Delay in milliseconds (default: 0, i.e. next tick)
- * @returns `{ promise, cancel }` — cancel rejects with `CancelledError`
+ * @returns `{ promise, cancel }` -- cancel rejects with `CancelledError`
  */
-export function defer<A>(fn: () => A, delayMs: number = 0): DeferResult<A> {
+export const defer = <A>(fn: () => A, delayMs = 0): DeferResult<A> => {
   let resolve: (value: A) => void
   let reject: (reason: unknown) => void
   let cancelled = false
-  let timer: ReturnType<typeof setTimeout>
 
   const promise = new Promise<A>((res, rej) => {
     resolve = res
     reject = rej
   })
 
-  timer = setTimeout(() => {
+  const timer = setTimeout(() => {
     if (cancelled) return
     try {
       resolve(fn())
-    } catch (e) {
-      reject(e)
+    } catch (error) {
+      reject(error)
     }
   }, delayMs)
 
-  const cancel = () => {
+  const cancel = (): void => {
     if (cancelled) return
     cancelled = true
     clearTimeout(timer)
@@ -66,4 +57,4 @@ export function defer<A>(fn: () => A, delayMs: number = 0): DeferResult<A> {
   return { promise, cancel }
 }
 
-export default { defer }
+export default { defer, CancelledError }

@@ -14,6 +14,7 @@ Uses asyncio for concurrency.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import sys
 import os
 import importlib.util
@@ -284,7 +285,7 @@ class Worker:
 
     async def _run_one(self, task: Any) -> Any:
         """Execute the task function once, with optional timeout."""
-        if asyncio.iscoroutinefunction(self._task_fn):
+        if inspect.iscoroutinefunction(self._task_fn):
             coro = self._task_fn(task)
         else:
             loop = asyncio.get_event_loop()
@@ -343,10 +344,13 @@ class Worker:
         return self._status
 
     def metrics(self) -> Dict[str, Any]:
-        avg_duration = (
-            sum(self._durations) / len(self._durations)
-            if self._durations else 0.0
-        )
+        """Return worker throughput and error metrics.
+
+        Returns:
+            Dict with ``completed``, ``failed``, ``pending``, and ``avgDuration`` keys.
+        """
+        n = len(self._durations)
+        avg_duration = sum(self._durations) / n if n else 0.0
         queue_size = self._queue.qsize() if self._queue is not None else 0
         return {
             'completed': self._completed,

@@ -60,14 +60,18 @@ MiddlewareFn = Callable[..., Coroutine[Any, Any, Any]]
 # ─── Dispatch helper ───────────────────────────────────────────────────────────
 
 async def _dispatch(handlers: List[MiddlewareFn], input_val: Any, index: int) -> Any:
-    """Recursively dispatch through handler chain."""
+    """Recursively dispatch through the handler chain.
+
+    Each handler receives ``(input, next)`` where ``next`` delegates to
+    the subsequent handler in the chain.  The terminal case returns the
+    input as-is.
+    """
     if index >= len(handlers):
-        # Terminal: return input as output
         return input_val
 
     handler = handlers[index]
 
-    async def next_fn(next_input=None) -> Any:
+    async def next_fn(next_input: Any = None) -> Any:
         return await _dispatch(
             handlers,
             next_input if next_input is not None else input_val,
@@ -98,8 +102,9 @@ class Middleware:
         # result: Ok("hello")
     """
 
-    def __init__(self, handlers: Tuple[MiddlewareFn, ...]):
-        # Store as tuple for immutability
+    __slots__ = ('_handlers',)
+
+    def __init__(self, handlers: Tuple[MiddlewareFn, ...]) -> None:
         self._handlers: Tuple[MiddlewareFn, ...] = handlers
 
     def use(self, fn: MiddlewareFn) -> 'Middleware':

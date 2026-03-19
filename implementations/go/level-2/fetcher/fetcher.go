@@ -1,4 +1,5 @@
-// Package fetcher provides resilient HTTP fetching with retry, timeout, and fallback.
+// Package fetcher provides resilient HTTP fetching with retry, timeout,
+// fallback, and response transformation.
 package fetcher
 
 import (
@@ -22,25 +23,30 @@ type FetchError struct {
 }
 
 func (e *FetchError) Error() string {
-	return fmt.Sprintf("fetch error %d: %s", e.StatusCode, e.Message)
+	if e.StatusCode != 0 {
+		return fmt.Sprintf("fetch error %d: %s", e.StatusCode, e.Message)
+	}
+	return fmt.Sprintf("fetch error: %s", e.Message)
 }
 
-// Options configures the fetcher behavior.
+// Options configures the fetcher behaviour.
 type Options struct {
-	// Timeout in milliseconds per attempt (0 = no timeout)
+	// TimeoutMs per attempt in milliseconds (0 = no timeout).
 	TimeoutMs int
-	// Headers to include in the request
+	// Headers to include in the request.
 	Headers map[string]string
-	// MaxRetries is the number of retry attempts after the first failure (0 = no retries)
+	// MaxRetries is the number of retry attempts after the first failure (0 = no retries).
 	MaxRetries int
-	// BackoffMs is the base backoff duration in milliseconds (doubles each retry)
+	// BackoffMs is the base backoff duration in milliseconds (doubles each retry).
 	BackoffMs int
-	// OnRetry is called before each retry attempt with (error, attemptNumber)
+	// OnRetry is called before each retry attempt with (error, attemptNumber).
 	OnRetry func(err error, attempt int)
-	// FallbackFn is called if all retries are exhausted, returns alternative response
+	// FallbackFn is called if all retries are exhausted.
 	FallbackFn func(url string) (*FetchResult, error)
 	// MaxBodySize limits the response body size in bytes. 0 uses DefaultMaxBodySize.
 	MaxBodySize int64
+	// HTTPClient overrides the default HTTP client (useful for testing).
+	HTTPClient *http.Client
 }
 
 // FetchResult holds the HTTP response.
@@ -51,23 +57,27 @@ type FetchResult struct {
 }
 
 // validateURL checks that the URL uses http or https scheme.
-func validateURL(rawURL string) error {
-	parsed, err := url.Parse(rawURL)
+func validateURL(raw string) error {
+	parsed, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return &FetchError{
-			StatusCode: 0,
-			Message:    fmt.Sprintf("unsupported URL scheme %q: only http and https are allowed", parsed.Scheme),
+			Message: fmt.Sprintf("unsupported URL scheme %q: only http and https are allowed", parsed.Scheme),
+		}
+	}
+	if parsed.Host == "" {
+		return &FetchError{
+			Message: "missing host in URL",
 		}
 	}
 	return nil
 }
 
 // Fetch performs an HTTP GET with resilience options.
-// Retries on any error (network or 5xx), stops on 4xx.
+// Retries on network errors and 5xx; stops immediately on 4xx.
 // Rejects URLs that are not http or https.
 func Fetch(rawURL string, opts ...Options) (*FetchResult, error) {
 	if err := validateURL(rawURL); err != nil {
@@ -82,39 +92,40 @@ func Fetch(rawURL string, opts ...Options) (*FetchResult, error) {
 		opt.MaxRetries = 0
 	}
 
+	client := opt.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+
 	var lastErr error
 	for attempt := 0; attempt <= opt.MaxRetries; attempt++ {
 		if attempt > 0 {
-			// Notify retry callback
 			if opt.OnRetry != nil {
 				opt.OnRetry(lastErr, attempt)
 			}
-			// Exponential backoff
 			backoff := opt.BackoffMs
 			if backoff <= 0 {
 				backoff = 100
 			}
-			sleepMs := backoff
+			delay := backoff
 			for i := 1; i < attempt; i++ {
-				sleepMs *= 2
+				delay *= 2
 			}
-			time.Sleep(time.Duration(sleepMs) * time.Millisecond)
+			time.Sleep(time.Duration(delay) * time.Millisecond)
 		}
 
-		result, err := doFetch(rawURL, opt)
+		result, err := doFetch(rawURL, opt, client)
 		if err == nil {
 			return result, nil
 		}
 
-		// Don't retry on 4xx client errors
+		// Don't retry 4xx client errors.
 		if fe, ok := err.(*FetchError); ok && fe.StatusCode >= 400 && fe.StatusCode < 500 {
-			lastErr = err
-			break
+			return nil, err
 		}
 		lastErr = err
 	}
 
-	// All retries exhausted - try fallback
 	if opt.FallbackFn != nil {
 		return opt.FallbackFn(rawURL)
 	}
@@ -123,49 +134,40 @@ func Fetch(rawURL string, opts ...Options) (*FetchResult, error) {
 }
 
 // doFetch performs a single HTTP GET request.
-func doFetch(rawURL string, opt Options) (*FetchResult, error) {
-	var (
-		ctx    context.Context
-		cancel context.CancelFunc
-	)
-
+func doFetch(rawURL string, opt Options, client *http.Client) (*FetchResult, error) {
+	ctx := context.Background()
+	var cancel context.CancelFunc
 	if opt.TimeoutMs > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), time.Duration(opt.TimeoutMs)*time.Millisecond)
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(opt.TimeoutMs)*time.Millisecond)
 		defer cancel()
-	} else {
-		ctx = context.Background()
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create request: %w", err)
 	}
 
 	for k, v := range opt.Headers {
 		req.Header.Set(k, v)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
-	// Apply body size limit to prevent unbounded memory consumption.
 	maxBody := opt.MaxBodySize
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodySize
 	}
-	limitedReader := io.LimitReader(resp.Body, maxBody+1)
-
-	body, err := io.ReadAll(limitedReader)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read body: %w", err)
 	}
 	if int64(len(body)) > maxBody {
 		return nil, &FetchError{
-			StatusCode: 0,
-			Message:    fmt.Sprintf("response body exceeds maximum size of %d bytes", maxBody),
+			Message: fmt.Sprintf("response body exceeds maximum size of %d bytes", maxBody),
 		}
 	}
 
@@ -189,7 +191,10 @@ func FetchJSON(rawURL string, target any, opts ...Options) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(result.Body, target)
+	if err := json.Unmarshal(result.Body, target); err != nil {
+		return fmt.Errorf("decode JSON: %w", err)
+	}
+	return nil
 }
 
 // WithTimeout wraps a Fetch call with a global timeout over all retries.
@@ -207,7 +212,7 @@ func WithTimeout(timeoutMs int, fn func() (*FetchResult, error)) (*FetchResult, 
 	case out := <-ch:
 		return out.result, out.err
 	case <-time.After(time.Duration(timeoutMs) * time.Millisecond):
-		return nil, &FetchError{StatusCode: 0, Message: "global timeout exceeded"}
+		return nil, &FetchError{Message: "global timeout exceeded"}
 	}
 }
 

@@ -1,115 +1,110 @@
 /**
- * clone -- Deep copy with isolation guarantee
+ * clone -- Level 0 Primitive
  *
  * Creates an independent deep copy of a value. Ensures downstream mutations
- * cannot affect the original. Without clone, composition with impure functions is unsafe.
+ * cannot affect the original. Without clone, composition with impure
+ * functions is unsafe.
+ *
+ * Per spec: prototype chain is NOT preserved -- clone produces plain objects.
+ * Clone is for data, not class instances.
  *
  * @param value - Any value to clone
- * @param maxDepth - Maximum recursion depth (default 512). Guards against
- *   unbounded recursion on deeply nested or adversarial structures.
+ * @param maxDepth - Maximum recursion depth (default 512), guards against
+ *   stack overflow on adversarial structures
  * @returns A structurally identical but referentially independent copy
  */
-
-/** Keys that must never be copied to prevent prototype pollution. */
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-export function clone<T>(value: T, maxDepth: number = 512): T {
-  return cloneWithCircularRefs(value, new WeakMap(), 0, maxDepth);
+export function clone<T>(value: T, maxDepth = 512): T {
+  return cloneInner(value, new WeakMap(), 0, maxDepth);
 }
 
-function cloneWithCircularRefs<T>(
+function cloneInner<T>(
   value: T,
   seen: WeakMap<object, unknown>,
   depth: number,
   maxDepth: number,
 ): T {
-  // Primitives and functions: returned as-is (already immutable / not cloneable)
-  if (value === null || value === undefined || typeof value !== 'object') {
-    return value;
-  }
+  // Primitives and functions: returned as-is
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'function') return value;
+  if (typeof value !== 'object') return value;
 
-  // Depth guard -- return the reference uncloned rather than stack-overflow
-  if (depth >= maxDepth) {
-    return value;
-  }
+  // Depth guard
+  if (depth >= maxDepth) return value;
 
-  // Circular reference
-  if (seen.has(value as object)) {
-    return seen.get(value as object) as T;
-  }
+  const obj = value as object;
 
-  // Date: new Date with same timestamp
+  // Circular reference detection
+  if (seen.has(obj)) return seen.get(obj) as T;
+
+  // Date
   if (value instanceof Date) {
-    return new Date(value.getTime()) as T;
+    return new Date(value.getTime()) as unknown as T;
   }
 
-  // RegExp: new RegExp with same pattern and flags
+  // RegExp
   if (value instanceof RegExp) {
-    return new RegExp(value.source, value.flags) as T;
+    return new RegExp(value.source, value.flags) as unknown as T;
   }
 
-  // Map: new Map with cloned entries
+  // Map
   if (value instanceof Map) {
-    const clonedMap = new Map();
-    seen.set(value as object, clonedMap);
-    for (const [key, val] of value) {
-      clonedMap.set(
-        cloneWithCircularRefs(key, seen, depth + 1, maxDepth),
-        cloneWithCircularRefs(val, seen, depth + 1, maxDepth),
+    const result = new Map();
+    seen.set(obj, result);
+    for (const [k, v] of value) {
+      result.set(
+        cloneInner(k, seen, depth + 1, maxDepth),
+        cloneInner(v, seen, depth + 1, maxDepth),
       );
     }
-    return clonedMap as T;
+    return result as unknown as T;
   }
 
-  // Set: new Set with cloned entries
+  // Set
   if (value instanceof Set) {
-    const clonedSet = new Set();
-    seen.set(value as object, clonedSet);
+    const result = new Set();
+    seen.set(obj, result);
     for (const item of value) {
-      clonedSet.add(cloneWithCircularRefs(item, seen, depth + 1, maxDepth));
+      result.add(cloneInner(item, seen, depth + 1, maxDepth));
     }
-    return clonedSet as T;
+    return result as unknown as T;
   }
 
-  // Array: recursively copied
+  // Array
   if (Array.isArray(value)) {
-    const clonedArray: unknown[] = [];
-    seen.set(value as object, clonedArray);
+    const result: unknown[] = [];
+    seen.set(obj, result);
     for (let i = 0; i < value.length; i++) {
-      clonedArray[i] = cloneWithCircularRefs(value[i], seen, depth + 1, maxDepth);
+      result[i] = cloneInner(value[i], seen, depth + 1, maxDepth);
     }
-    return clonedArray as T;
+    return result as unknown as T;
   }
 
-  // Plain object: recursively copied, prototype chain preserved
-  const proto = Object.getPrototypeOf(value as object);
-  const clonedObj = Object.create(proto) as Record<string | symbol, unknown>;
-  seen.set(value as object, clonedObj);
+  // Plain object -- spec says prototype chain is NOT preserved
+  const result = Object.create(null) as Record<string | symbol, unknown>;
+  seen.set(obj, result);
 
-  // Own string keys (filtering prototype-pollution vectors)
-  const stringKeys = Object.keys(value as object);
-  for (const key of stringKeys) {
-    if (UNSAFE_KEYS.has(key)) continue;
-    clonedObj[key] = cloneWithCircularRefs(
-      (value as Record<string, unknown>)[key],
+  // Own string-keyed properties, skipping prototype-pollution vectors
+  for (const key of Object.keys(obj)) {
+    if (key === '__proto__') continue;
+    result[key] = cloneInner(
+      (obj as Record<string, unknown>)[key],
       seen,
       depth + 1,
       maxDepth,
     );
   }
 
-  // Own symbol keys
-  const symbolKeys = Object.getOwnPropertySymbols(value as object);
-  for (const sym of symbolKeys) {
-    clonedObj[sym] = cloneWithCircularRefs(
-      (value as Record<symbol, unknown>)[sym],
+  // Own symbol-keyed properties
+  for (const sym of Object.getOwnPropertySymbols(obj)) {
+    result[sym] = cloneInner(
+      (obj as Record<symbol, unknown>)[sym],
       seen,
       depth + 1,
       maxDepth,
     );
   }
 
-  return clonedObj as T;
+  return result as unknown as T;
 }
 
 export default clone;

@@ -1,45 +1,45 @@
 /**
- * pipe — Level 1 Primitive
+ * pipe -- Level 1 Primitive
  *
  * Left-to-right function composition. The backbone of data flow.
- *
- * **Design decisions:**
- * - Return type is `any` intentionally. TypeScript cannot express variadic
- *   function composition with full type inference (each function's output
- *   type must match the next function's input type, across N functions).
- *   Overloads for 2-10 functions are possible but add significant code
- *   for marginal benefit — the individual primitives are already typed.
- *   Use explicit type annotations at call sites when type safety is needed:
- *   `const fn = pipe<number>(...) as (input: number) => string`
- * - Empty pipe returns identity function.
- * - Single-function pipe returns the function directly (no wrapper overhead).
+ * `pipe(f, g, h)(x)` === `h(g(f(x)))`.
  */
 
+/** A unary function from A to B. */
+type Fn<A = unknown, B = unknown> = (arg: A) => B
+
 /**
- * Compose functions left-to-right: `pipe(f, g, h)(x)` === `h(g(f(x)))`.
+ * Compose functions left-to-right. Each function's output feeds the next.
  *
- * @param fns - Functions to compose
+ * - Empty pipe returns the identity function.
+ * - Single-function pipe returns that function directly (no wrapper overhead).
+ * - Errors propagate naturally; subsequent functions are not called.
+ *
+ * @param fns - Functions to compose in left-to-right order
  * @returns A single function that applies all `fns` in sequence
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function pipe<T>(...fns: Array<(arg: any) => any>): (input: T) => any {
+export const pipe = <T = unknown>(...fns: Fn[]): ((input: T) => unknown) => {
   if (fns.length === 0) return (input: T) => input
-  if (fns.length === 1) return fns[0]
-  return (input: T) => fns.reduce((acc, fn) => fn(acc), input)
+  if (fns.length === 1) return fns[0] as (input: T) => unknown
+  return (input: T) => fns.reduce((acc, fn) => fn(acc), input as unknown)
 }
 
 /**
- * Async variant of `pipe`. Each step is awaited before the next runs.
+ * Async variant of `pipe`. Each step is awaited before passing to the next,
+ * enabling mixed sync/async function chains.
+ *
+ * @param fns - Functions to compose (may return values or Promises)
+ * @returns An async function that applies all `fns` in sequence
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function pipeAsync<T>(...fns: Array<(arg: any) => any | Promise<any>>): (input: T) => Promise<any> {
-  return async (input: T) => {
+export const pipeAsync = <T = unknown>(
+  ...fns: Array<(arg: unknown) => unknown | Promise<unknown>>
+): ((input: T) => Promise<unknown>) =>
+  async (input: T) => {
     let acc: unknown = input
     for (const fn of fns) {
       acc = await fn(acc)
     }
     return acc
   }
-}
 
 export default { pipe, pipeAsync }

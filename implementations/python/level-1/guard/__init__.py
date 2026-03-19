@@ -1,176 +1,164 @@
-"""
-Guard precondition validation primitive.
+"""guard -- Precondition validation primitive.
 
-Validates input against a set of conditions before allowing execution.
-The gatekeeper pattern for input validation with comprehensive error collection.
+Validates input against a list of conditions and collects **all** errors
+(does not short-circuit).  Returns a ``GuardResult`` indicating success or
+failure.
+
+Exports:
+    guard(conditions)
+    guard_async(conditions)
+    GuardCondition
+    GuardResult
+    guard_not_none, guard_type, guard_range, guard_length  (convenience)
 """
 
-from typing import TypeVar, Callable, List, Dict, Any, Union, NamedTuple, Awaitable
+from __future__ import annotations
+
 import asyncio
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, TypeVar, Union
 
-T = TypeVar('T')
+__all__ = [
+    "GuardCondition",
+    "GuardResult",
+    "guard",
+    "guard_async",
+    "guard_not_none",
+    "guard_type",
+    "guard_range",
+    "guard_length",
+]
+
+T = TypeVar("T")
 
 
-class GuardCondition(NamedTuple):
-    """
-    A single guard condition.
-    
+# -- data types --------------------------------------------------------------
+
+@dataclass(frozen=True, slots=True)
+class GuardCondition:
+    """A single guard condition.
+
     Attributes:
-        check: Function that validates the input
-        message: Error message when check fails
+        check: Predicate that validates the input.
+        message: Error message when check fails.
     """
+
     check: Callable[[Any], bool]
     message: str
 
 
-class GuardResult(NamedTuple):
-    """
-    Result of guard validation.
+@dataclass(frozen=True, slots=True)
+class GuardResult:
+    """Result of guard validation.
 
     Attributes:
-        ok: True if all conditions passed, False otherwise
-        value: Original input value (present when ok=True)
-        errors: Tuple of error messages (present when ok=False)
+        ok: True if all conditions passed.
+        value: Original input (present when ``ok`` is True).
+        errors: Tuple of error messages (present when ``ok`` is False).
     """
+
     ok: bool
     value: Any = None
-    errors: tuple = ()
+    errors: tuple[str, ...] = ()
 
 
-def guard(conditions: List[Union[GuardCondition, Dict[str, Union[Callable, str]]]]) -> Callable[[T], GuardResult]:
-    """
-    Create a guard function that validates input against conditions.
+# -- helpers -----------------------------------------------------------------
 
-    Evaluates ALL conditions and collects all error messages before returning.
-    Does not short-circuit on first failure.
+def _normalize(
+    conditions: list[Union[GuardCondition, dict[str, Any]]],
+) -> list[GuardCondition]:
+    """Accept both ``GuardCondition`` and dict forms."""
+    return [
+        GuardCondition(c["check"], c["message"]) if isinstance(c, dict) else c
+        for c in conditions
+    ]
+
+
+# -- guard -------------------------------------------------------------------
+
+def guard(
+    conditions: list[Union[GuardCondition, dict[str, Any]]],
+) -> Callable[[T], GuardResult]:
+    """Create a validator that checks *all* conditions (no short-circuit).
 
     Args:
-        conditions: List of GuardCondition objects or dicts with 'check' and 'message' keys
+        conditions: List of ``GuardCondition`` or dicts with
+                    ``check`` and ``message`` keys.
 
     Returns:
-        Function that validates input and returns GuardResult
-
-    Example:
-        >>> conditions = [
-        ...     GuardCondition(lambda x: x > 0, "Must be positive"),
-        ...     GuardCondition(lambda x: x < 100, "Must be less than 100"),
-        ...     GuardCondition(lambda x: isinstance(x, int), "Must be integer")
-        ... ]
-        >>> validator = guard(conditions)
-        >>> result = validator(50)
-        >>> result.ok
-        True
-        >>> result.value
-        50
-        >>> result = validator(-5)
-        >>> result.ok
-        False
-        >>> result.errors
-        ['Must be positive']
+        A pure function returning ``GuardResult``.
     """
-    # Convert dict conditions to GuardCondition objects
-    normalized_conditions = []
-    for condition in conditions:
-        if isinstance(condition, dict):
-            normalized_conditions.append(
-                GuardCondition(condition['check'], condition['message'])
-            )
-        else:
-            normalized_conditions.append(condition)
-    
-    def validator(input_value: T) -> GuardResult:
-        errors = []
-        
-        # Evaluate ALL conditions, collecting errors
-        for condition in normalized_conditions:
+    checks = _normalize(conditions)
+
+    def _validate(input_value: T) -> GuardResult:
+        errors: list[str] = []
+        for cond in checks:
             try:
-                if not condition.check(input_value):
-                    errors.append(condition.message)
-            except Exception as e:
-                # If check function raises exception, treat as failure
-                errors.append(f"{condition.message} (check failed: {str(e)})")
-        
+                if not cond.check(input_value):
+                    errors.append(cond.message)
+            except Exception as exc:
+                errors.append(f"{cond.message} (check failed: {exc})")
         if errors:
             return GuardResult(ok=False, errors=tuple(errors))
-        else:
-            return GuardResult(ok=True, value=input_value)
+        return GuardResult(ok=True, value=input_value)
 
-    return validator
+    return _validate
 
 
-def guard_async(conditions: List[Union[GuardCondition, Dict[str, Union[Callable, str]]]]) -> Callable[[T], Awaitable[GuardResult]]:
-    """
-    Async version of guard for async validation functions.
+# -- guard_async -------------------------------------------------------------
+
+def guard_async(
+    conditions: list[Union[GuardCondition, dict[str, Any]]],
+) -> Callable[[T], Awaitable[GuardResult]]:
+    """Async variant of ``guard`` supporting async check functions.
 
     Args:
-        conditions: List of GuardCondition objects or dicts (checks can be async)
+        conditions: List of conditions (checks may be sync or async).
 
     Returns:
-        Async function that validates input and returns GuardResult
-
-    Example:
-        >>> async def is_unique_in_db(value):
-        ...     await asyncio.sleep(0.001)  # simulate DB check
-        ...     return value not in ['existing1', 'existing2']
-        >>> conditions = [
-        ...     GuardCondition(lambda x: len(x) > 3, "Must be longer than 3 chars"),
-        ...     GuardCondition(is_unique_in_db, "Must be unique")
-        ... ]
-        >>> validator = await guard_async(conditions)
-        >>> result = await validator("newuser")
-        >>> result.ok
-        True
+        An async validator function.
     """
-    # Convert dict conditions to GuardCondition objects
-    normalized_conditions = []
-    for condition in conditions:
-        if isinstance(condition, dict):
-            normalized_conditions.append(
-                GuardCondition(condition['check'], condition['message'])
-            )
-        else:
-            normalized_conditions.append(condition)
-    
-    async def validator(input_value: T) -> GuardResult:
-        errors = []
-        
-        # Evaluate ALL conditions, collecting errors
-        for condition in normalized_conditions:
+    checks = _normalize(conditions)
+
+    async def _validate(input_value: T) -> GuardResult:
+        errors: list[str] = []
+        for cond in checks:
             try:
-                if asyncio.iscoroutinefunction(condition.check):
-                    result = await condition.check(input_value)
-                else:
-                    result = condition.check(input_value)
-                
+                result = (
+                    await cond.check(input_value)
+                    if asyncio.iscoroutinefunction(cond.check)
+                    else cond.check(input_value)
+                )
                 if not result:
-                    errors.append(condition.message)
-            except Exception as e:
-                # If check function raises exception, treat as failure
-                errors.append(f"{condition.message} (check failed: {str(e)})")
-        
+                    errors.append(cond.message)
+            except Exception as exc:
+                errors.append(f"{cond.message} (check failed: {exc})")
         if errors:
             return GuardResult(ok=False, errors=tuple(errors))
-        else:
-            return GuardResult(ok=True, value=input_value)
+        return GuardResult(ok=True, value=input_value)
 
-    return validator
+    return _validate
 
 
-# Convenience functions for common validation patterns
+# -- convenience factories ---------------------------------------------------
+
 def guard_not_none(message: str = "Value must not be None") -> GuardCondition:
-    """Create condition to check value is not None."""
+    """Condition: value is not None."""
     return GuardCondition(lambda x: x is not None, message)
 
 
-def guard_type(expected_type: type, message: str = None) -> GuardCondition:
-    """Create condition to check value is of expected type."""
-    if message is None:
-        message = f"Value must be of type {expected_type.__name__}"
-    return GuardCondition(lambda x: isinstance(x, expected_type), message)
+def guard_type(expected_type: type, message: str | None = None) -> GuardCondition:
+    """Condition: value is an instance of *expected_type*."""
+    msg = message or f"Value must be of type {expected_type.__name__}"
+    return GuardCondition(lambda x: isinstance(x, expected_type), msg)
 
 
-def guard_range(min_val: float = None, max_val: float = None, message: str = None) -> GuardCondition:
-    """Create condition to check value is within range."""
+def guard_range(
+    min_val: float | None = None,
+    max_val: float | None = None,
+    message: str | None = None,
+) -> GuardCondition:
+    """Condition: numeric value within [min_val, max_val]."""
     if message is None:
         if min_val is not None and max_val is not None:
             message = f"Value must be between {min_val} and {max_val}"
@@ -180,19 +168,23 @@ def guard_range(min_val: float = None, max_val: float = None, message: str = Non
             message = f"Value must be at most {max_val}"
         else:
             message = "Value must be within valid range"
-    
-    def check(x):
+
+    def _check(x: Any) -> bool:
         if min_val is not None and x < min_val:
             return False
         if max_val is not None and x > max_val:
             return False
         return True
-    
-    return GuardCondition(check, message)
+
+    return GuardCondition(_check, message)
 
 
-def guard_length(min_len: int = None, max_len: int = None, message: str = None) -> GuardCondition:
-    """Create condition to check length of value."""
+def guard_length(
+    min_len: int | None = None,
+    max_len: int | None = None,
+    message: str | None = None,
+) -> GuardCondition:
+    """Condition: ``len(value)`` within [min_len, max_len]."""
     if message is None:
         if min_len is not None and max_len is not None:
             message = f"Length must be between {min_len} and {max_len}"
@@ -202,28 +194,16 @@ def guard_length(min_len: int = None, max_len: int = None, message: str = None) 
             message = f"Length must be at most {max_len}"
         else:
             message = "Length must be within valid range"
-    
-    def check(x):
+
+    def _check(x: Any) -> bool:
         try:
             length = len(x)
-            if min_len is not None and length < min_len:
-                return False
-            if max_len is not None and length > max_len:
-                return False
-            return True
         except TypeError:
-            return False  # Object has no length
-    
-    return GuardCondition(check, message)
+            return False
+        if min_len is not None and length < min_len:
+            return False
+        if max_len is not None and length > max_len:
+            return False
+        return True
 
-
-__all__ = [
-    'GuardCondition', 
-    'GuardResult', 
-    'guard', 
-    'guard_async',
-    'guard_not_none',
-    'guard_type', 
-    'guard_range',
-    'guard_length'
-]
+    return GuardCondition(_check, message)

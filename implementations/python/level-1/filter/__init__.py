@@ -1,248 +1,179 @@
-"""
-Filter collection primitive.
+"""filter -- Keep elements that satisfy a predicate.
 
-Keep only elements that satisfy a predicate. The fundamental "select subset" primitive.
-Preserves element values, reduces collection size.
+Curried: ``filter(predicate)`` returns a function waiting for a collection.
+The predicate receives ``(element, index)``; the index argument is optional.
+
+Exports:
+    filter(predicate)
+    filter_async(predicate)
 """
 
-from typing import TypeVar, Callable, Iterable, List, Union, Awaitable, Optional
+from __future__ import annotations
+
 import asyncio
 import inspect
+from typing import Any, Awaitable, Callable, Iterable, TypeVar, Union
 
-T = TypeVar('T')
+__all__ = [
+    "filter",
+    "filter_async",
+    "filter_truthy",
+    "filter_not_none",
+    "filter_type",
+    "filter_unique",
+    "filter_by_attribute",
+    "filter_range",
+    "compose_filters",
+]
+
+T = TypeVar("T")
 
 
-def _accepts_index(fn: Callable) -> bool:
-    """Check if fn accepts a second positional argument (index)."""
+# -- helpers -----------------------------------------------------------------
+
+def _accepts_index(fn: Callable[..., Any]) -> bool:
+    """Return True when *fn* accepts at least two positional arguments."""
     try:
         sig = inspect.signature(fn)
-        params = [
-            p for p in sig.parameters.values()
-            if p.kind in (
-                inspect.Parameter.POSITIONAL_ONLY,
-                inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                inspect.Parameter.VAR_POSITIONAL,
-            )
-        ]
-        if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
-            return True
-        return len(params) >= 2
     except (ValueError, TypeError):
         return False
+    positional = [
+        p
+        for p in sig.parameters.values()
+        if p.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        )
+    ]
+    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in positional):
+        return True
+    return len(positional) >= 2
 
 
-def filter(predicate: Callable[[T, Optional[int]], bool]) -> Callable[[Iterable[T]], List[T]]:
-    """
-    Create a filter function that keeps elements matching predicate.
+# -- filter ------------------------------------------------------------------
+
+def filter(
+    predicate: Callable[..., bool],
+) -> Callable[[Iterable[T]], list[T]]:
+    """Create a curried filter that keeps elements matching *predicate*.
+
+    The predicate may accept ``(element)`` or ``(element, index)``.  Truthy
+    (not strict ``True``) values pass.
 
     Args:
-        predicate: Function that tests elements (receives element and optional index)
+        predicate: Test function for each element.
 
     Returns:
-        Function that filters collections using predicate
-
-    Example:
-        >>> is_even = filter(lambda x, i=None: x % 2 == 0)
-        >>> is_even([1, 2, 3, 4, 5, 6])
-        [2, 4, 6]
-        >>>
-        >>> first_three = filter(lambda x, i: i < 3 if i is not None else True)
-        >>> first_three([10, 20, 30, 40, 50])
-        [10, 20, 30]
-
-    Note:
-        - Predicate receives (element, index) where index is optional
-        - Returns truthy, not strict boolean
-        - Does not mutate original collection
-        - Empty collection returns empty collection
-        - No matches returns empty collection
+        A function that filters any iterable and returns a list.
     """
     uses_index = _accepts_index(predicate)
 
-    def filterer(collection: Iterable[T]) -> List[T]:
-        result = []
-        for index, item in enumerate(collection):
-            if uses_index:
-                is_match = predicate(item, index)
-            else:
-                is_match = predicate(item)
-            if is_match:
-                result.append(item)
-        return result
+    if uses_index:
+        def _filterer(collection: Iterable[T]) -> list[T]:
+            return [
+                item
+                for idx, item in enumerate(collection)
+                if predicate(item, idx)
+            ]
+    else:
+        def _filterer(collection: Iterable[T]) -> list[T]:
+            return [item for item in collection if predicate(item)]
 
-    return filterer
+    return _filterer
 
 
-def filter_async(predicate: Union[Callable[[T, Optional[int]], bool], Callable[[T, Optional[int]], Awaitable[bool]]]) -> Callable[[Iterable[T]], Awaitable[List[T]]]:
-    """
-    Async version of filter for async predicates.
+# -- filter_async ------------------------------------------------------------
+
+def filter_async(
+    predicate: Union[
+        Callable[..., bool],
+        Callable[..., Awaitable[bool]],
+    ],
+) -> Callable[[Iterable[T]], Awaitable[list[T]]]:
+    """Async variant of ``filter`` for async predicates.
 
     Args:
-        predicate: Sync or async function that tests elements
+        predicate: Sync or async test function.
 
     Returns:
-        Async function that filters collections using predicate
-
-    Example:
-        >>> async def is_valid_async(x, i=None):
-        ...     await asyncio.sleep(0.001)  # Simulate async check
-        ...     return x > 0
-        >>> filterer = filter_async(is_valid_async)
-        >>> result = await filterer([-1, 2, -3, 4, 5])
-        >>> print(result)
-        [2, 4, 5]
+        An async function that filters an iterable.
     """
     uses_index = _accepts_index(predicate)
+    is_async = asyncio.iscoroutinefunction(predicate)
 
-    async def async_filterer(collection: Iterable[T]) -> List[T]:
-        result = []
-        for index, item in enumerate(collection):
-            if asyncio.iscoroutinefunction(predicate):
-                if uses_index:
-                    is_match = await predicate(item, index)
-                else:
-                    is_match = await predicate(item)
+    async def _filterer(collection: Iterable[T]) -> list[T]:
+        result: list[T] = []
+        for idx, item in enumerate(collection):
+            if is_async:
+                match = await (predicate(item, idx) if uses_index else predicate(item))
             else:
-                if uses_index:
-                    is_match = predicate(item, index)
-                else:
-                    is_match = predicate(item)
-            if is_match:
+                match = predicate(item, idx) if uses_index else predicate(item)
+            if match:
                 result.append(item)
         return result
 
-    return async_filterer
+    return _filterer
 
 
-# Convenience functions for common filtering patterns
-def filter_truthy() -> Callable[[Iterable[T]], List[T]]:
-    """
-    Filter to keep only truthy values.
+# -- convenience factories ---------------------------------------------------
 
-    Returns:
-        Function that keeps truthy elements
-
-    Example:
-        >>> keep_truthy = filter_truthy()
-        >>> keep_truthy([0, 1, "", "hello", None, [], [1], False, True])
-        [1, 'hello', [1], True]
-    """
-    return filter(lambda x, i=None: bool(x))
+def filter_truthy() -> Callable[[Iterable[T]], list[T]]:
+    """Filter to keep only truthy values."""
+    return filter(lambda x: bool(x))
 
 
-def filter_not_none() -> Callable[[Iterable[T]], List[T]]:
-    """
-    Filter to keep only non-None values.
-
-    Returns:
-        Function that keeps non-None elements
-
-    Example:
-        >>> keep_non_none = filter_not_none()
-        >>> keep_non_none([1, None, "hello", None, 0, False])
-        [1, 'hello', 0, False]
-    """
-    return filter(lambda x, i=None: x is not None)
+def filter_not_none() -> Callable[[Iterable[T]], list[T]]:
+    """Filter to keep only non-None values."""
+    return filter(lambda x: x is not None)
 
 
-def filter_type(target_type: type) -> Callable[[Iterable], List]:
-    """
-    Filter to keep only elements of a specific type.
-
-    Args:
-        target_type: Type to filter for
-
-    Returns:
-        Function that keeps elements of target_type
-
-    Example:
-        >>> keep_strings = filter_type(str)
-        >>> keep_strings([1, "hello", 3.14, "world", None])
-        ['hello', 'world']
-    """
-    return filter(lambda x, i=None: isinstance(x, target_type))
+def filter_type(target_type: type) -> Callable[[Iterable[Any]], list[Any]]:
+    """Filter to keep only elements of *target_type*."""
+    return filter(lambda x: isinstance(x, target_type))
 
 
-def filter_unique() -> Callable[[Iterable[T]], List[T]]:
-    """
-    Filter to keep only unique elements (first occurrence).
+def filter_unique() -> Callable[[Iterable[T]], list[T]]:
+    """Filter to keep only unique elements (first occurrence)."""
 
-    Returns:
-        Function that keeps unique elements in order of first appearance
-
-    Example:
-        >>> keep_unique = filter_unique()
-        >>> keep_unique([1, 2, 1, 3, 2, 4, 1])
-        [1, 2, 3, 4]
-    """
-    def unique_filterer(collection: Iterable[T]) -> List[T]:
-        seen = set()
-        result = []
+    def _unique(collection: Iterable[T]) -> list[T]:
+        seen: set[Any] = set()
+        result: list[T] = []
         for item in collection:
             if item not in seen:
                 seen.add(item)
                 result.append(item)
         return result
 
-    return unique_filterer
+    return _unique
 
 
-def filter_by_attribute(attr_name: str, value) -> Callable[[Iterable], List]:
-    """
-    Filter to keep elements where attribute equals value.
+def filter_by_attribute(attr_name: str, value: Any) -> Callable[[Iterable[Any]], list[Any]]:
+    """Filter to keep elements where *attr_name* equals *value*."""
 
-    Args:
-        attr_name: Name of attribute to check
-        value: Value that attribute should equal
-
-    Returns:
-        Function that keeps elements with matching attribute
-
-    Example:
-        >>> users = [
-        ...     {'name': 'Alice', 'active': True},
-        ...     {'name': 'Bob', 'active': False},
-        ...     {'name': 'Charlie', 'active': True}
-        ... ]
-        >>> active_users = filter_by_attribute('active', True)
-        >>> active_users(users)
-        [{'name': 'Alice', 'active': True}, {'name': 'Charlie', 'active': True}]
-    """
-    def attr_filterer(collection: Iterable) -> List:
-        result = []
+    def _filterer(collection: Iterable[Any]) -> list[Any]:
+        result: list[Any] = []
         for item in collection:
             try:
-                if isinstance(item, dict):
-                    attr_value = item.get(attr_name)
-                else:
-                    attr_value = getattr(item, attr_name, None)
-                if attr_value == value:
+                attr_val = item.get(attr_name) if isinstance(item, dict) else getattr(item, attr_name, None)
+                if attr_val == value:
                     result.append(item)
             except (AttributeError, KeyError):
                 continue
         return result
 
-    return attr_filterer
+    return _filterer
 
 
-def filter_range(min_val=None, max_val=None) -> Callable[[Iterable], List]:
-    """
-    Filter to keep elements within a numeric range.
+def filter_range(
+    min_val: Any = None,
+    max_val: Any = None,
+) -> Callable[[Iterable[Any]], list[Any]]:
+    """Filter to keep elements within [min_val, max_val]."""
 
-    Args:
-        min_val: Minimum value (inclusive), None for no minimum
-        max_val: Maximum value (inclusive), None for no maximum
-
-    Returns:
-        Function that keeps elements within range
-
-    Example:
-        >>> in_range = filter_range(min_val=2, max_val=5)
-        >>> in_range([1, 2, 3, 4, 5, 6, 7])
-        [2, 3, 4, 5]
-    """
-    def range_filterer(collection: Iterable) -> List:
-        result = []
+    def _filterer(collection: Iterable[Any]) -> list[Any]:
+        result: list[Any] = []
         for item in collection:
             try:
                 if min_val is not None and item < min_val:
@@ -254,46 +185,18 @@ def filter_range(min_val=None, max_val=None) -> Callable[[Iterable], List]:
                 continue
         return result
 
-    return range_filterer
+    return _filterer
 
 
-# Composition helpers
-def compose_filters(*filters: Callable[[Iterable[T]], List[T]]) -> Callable[[Iterable[T]], List[T]]:
-    """
-    Compose multiple filters into a single filter.
+def compose_filters(
+    *filters: Callable[[Iterable[T]], list[T]],
+) -> Callable[[Iterable[T]], list[T]]:
+    """Compose multiple filter functions into one (applied in order)."""
 
-    Args:
-        *filters: Filter functions to compose
-
-    Returns:
-        Function that applies all filters in sequence
-
-    Example:
-        >>> positive = filter(lambda x, i=None: x > 0)
-        >>> even = filter(lambda x, i=None: x % 2 == 0)
-        >>> small = filter(lambda x, i=None: x < 10)
-        >>>
-        >>> combined = compose_filters(positive, even, small)
-        >>> combined([-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12])
-        [2, 4, 6, 8]
-    """
-    def composed_filter(collection: Iterable[T]) -> List[T]:
-        result = collection
-        for filter_func in filters:
-            result = filter_func(result)
+    def _composed(collection: Iterable[T]) -> list[T]:
+        result: Any = collection
+        for f in filters:
+            result = f(result)
         return result
 
-    return composed_filter
-
-
-__all__ = [
-    'filter',
-    'filter_async',
-    'filter_truthy',
-    'filter_not_none',
-    'filter_type',
-    'filter_unique',
-    'filter_by_attribute',
-    'filter_range',
-    'compose_filters'
-]
+    return _composed

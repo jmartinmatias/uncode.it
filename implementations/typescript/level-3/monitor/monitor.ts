@@ -3,10 +3,14 @@
  * Observe a system, detect anomalies, trigger alerts.
  *
  * Polls a probe function at a configurable interval, checks thresholds on
- * each reading, emits events for alerts and recoveries, respects cooldowns
- * to prevent alert storms, and maintains a sliding window of readings.
+ * each reading, emits events for alerts and recoveries, and respects cooldowns
+ * to prevent alert storms.
  *
  * Events: 'reading', 'alert', 'recovery', 'error'
+ *
+ * Composes from:
+ *   - Level-2 result (Result type)
+ *   - Level-2 emitter (event system)
  */
 
 import { type Result, ok as okResult, err as errResult } from '../../level-2/result/index'
@@ -16,39 +20,48 @@ type Unsubscribe = () => void
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/** Alert severity levels. */
 export type Severity = 'warning' | 'critical'
 
+/** A threshold definition. */
 export interface Threshold {
-  check: (reading: unknown) => boolean
-  severity: Severity
+  readonly check: (reading: unknown) => boolean
+  readonly severity: Severity
 }
 
+/** Configuration for monitor creation. */
 export interface MonitorOptions {
-  intervalMs?: number
-  thresholds?: Record<string, Threshold>
-  windowSize?: number
-  cooldownMs?: number
+  readonly intervalMs?: number
+  readonly thresholds?: Readonly<Record<string, Threshold>>
+  readonly windowSize?: number
+  readonly cooldownMs?: number
+  /** Injectable clock for testability. */
+  readonly now?: () => number
 }
 
+/** A single probe reading. */
 export interface Reading {
-  value: unknown
-  timestamp: number
+  readonly value: unknown
+  readonly timestamp: number
 }
 
-// ─── Typed event payloads ────────────────────────────────────────────────────
+// ─── Event payloads ──────────────────────────────────────────────────────────
 
+/** Payload emitted on threshold breach. */
 export interface AlertPayload {
-  name: string
-  severity: Severity
-  reading: Reading
+  readonly name: string
+  readonly severity: Severity
+  readonly reading: Reading
 }
 
+/** Payload emitted on recovery. */
 export interface RecoveryPayload {
-  name: string
-  severity: Severity
-  reading: Reading
+  readonly name: string
+  readonly severity: Severity
+  readonly reading: Reading
 }
 
+/** Map of event names to payload types. */
 export interface MonitorEventMap {
   reading: Reading
   alert: AlertPayload
@@ -58,20 +71,41 @@ export interface MonitorEventMap {
 
 type MonitorEventName = keyof MonitorEventMap
 
+/** Overall monitor health status. */
 export type MonitorStatus = 'healthy' | 'degraded' | 'critical'
 
+/** The monitor handle. */
 export interface Monitor {
+  /** Start polling. */
   start(): void
+  /** Stop polling. */
   stop(): void
+  /** Manual one-shot check. */
   check(): Promise<Result<Reading, Error>>
+  /** Current health status based on active threshold breaches. */
   status(): MonitorStatus
+  /** Recent readings (last n, or all if n omitted). */
   history(n?: number): Reading[]
+  /** Subscribe to events. Returns an unsubscribe function. */
   on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function createMonitor(
+const SEVERITY_RANK: Readonly<Record<string, number>> = { healthy: 0, warning: 1, degraded: 1, critical: 2 }
+
+/**
+ * Create a monitor that polls `probeFn` and checks thresholds.
+ *
+ * @example
+ * const mon = monitor(() => getCpuUsage(), {
+ *   intervalMs: 1000,
+ *   thresholds: { high: { check: v => (v as number) > 90, severity: 'critical' } },
+ * })
+ * mon.on('alert', ({ name }) => console.log(`Alert: ${name}`))
+ * mon.start()
+ */
+export function monitor(
   probeFn: () => unknown | Promise<unknown>,
   options: MonitorOptions = {},
 ): Monitor {
@@ -80,148 +114,92 @@ function createMonitor(
     thresholds = {},
     windowSize = 100,
     cooldownMs = 60_000,
+    now = Date.now,
   } = options
 
-  const emitter = createL2Emitter()
-  const _history: Reading[] = []
-  let _timer: ReturnType<typeof setInterval> | null = null
+  const events = createL2Emitter()
+  const readings: Reading[] = []
+  let timer: ReturnType<typeof setInterval> | null = null
 
-  // Track which thresholds are currently breached (for recovery detection)
-  const _activeAlerts: Map<string, boolean> = new Map()
-  // Track last alert time per threshold (for cooldown)
-  const _lastAlertTime: Map<string, number> = new Map()
+  const activeAlerts = new Map<string, boolean>()
+  const lastAlertTime = new Map<string, number>()
 
-  // Severity ordering for status()
-  const severityRank: Record<string, number> = {
-    healthy: 0,
-    warning: 1,
-    degraded: 1,
-    critical: 2,
-  }
+  const thresholdEntries = Object.entries(thresholds)
 
-  function rankOf(sev: string): number {
-    return severityRank[sev] ?? 1
-  }
-
-  async function performCheck(): Promise<Result<Reading, Error>> {
+  const performCheck = async (): Promise<Result<Reading, Error>> => {
     try {
       const value = await probeFn()
-      const reading: Reading = { value, timestamp: Date.now() }
+      const reading: Reading = { value, timestamp: now() }
 
-      // Add to sliding window history
-      _history.push(reading)
-      if (_history.length > windowSize) {
-        _history.shift()
-      }
+      readings.push(reading)
+      if (readings.length > windowSize) readings.shift()
 
-      emitter.emit('reading', reading)
+      events.emit('reading', reading)
 
-      // Evaluate thresholds
-      for (const [name, threshold] of Object.entries(thresholds)) {
+      for (const [name, threshold] of thresholdEntries) {
         const breached = threshold.check(value)
-        const wasBreached = _activeAlerts.get(name) ?? false
+        const wasBreached = activeAlerts.get(name) ?? false
 
         if (breached && !wasBreached) {
-          // New alert
-          const now = Date.now()
-          const lastAlert = _lastAlertTime.get(name) ?? 0
-          if (now - lastAlert >= cooldownMs) {
-            _activeAlerts.set(name, true)
-            _lastAlertTime.set(name, now)
-            emitter.emit('alert', { name, severity: threshold.severity, reading })
-          } else {
-            // Within cooldown — still mark as active but don't re-emit
-            _activeAlerts.set(name, true)
+          const currentTime = now()
+          const lastTime = lastAlertTime.get(name) ?? 0
+          activeAlerts.set(name, true)
+          if (currentTime - lastTime >= cooldownMs) {
+            lastAlertTime.set(name, currentTime)
+            events.emit('alert', { name, severity: threshold.severity, reading })
           }
         } else if (!breached && wasBreached) {
-          // Recovery
-          _activeAlerts.set(name, false)
-          emitter.emit('recovery', { name, severity: threshold.severity, reading })
+          activeAlerts.set(name, false)
+          events.emit('recovery', { name, severity: threshold.severity, reading })
         }
       }
 
       return okResult(reading)
     } catch (e) {
       const error = e instanceof Error ? e : new Error(String(e))
-      emitter.emit('error', error)
+      events.emit('error', error)
       return errResult(error)
     }
   }
 
   return {
     start(): void {
-      if (_timer !== null) return // already running
-      _timer = setInterval(() => {
-        performCheck().catch(() => { /* errors emitted via event */ })
+      if (timer !== null) return
+      timer = setInterval(() => {
+        performCheck().catch(() => {})
       }, intervalMs)
     },
 
     stop(): void {
-      if (_timer !== null) {
-        clearInterval(_timer)
-        _timer = null
+      if (timer !== null) {
+        clearInterval(timer)
+        timer = null
       }
     },
 
-    async check(): Promise<Result<Reading, Error>> {
-      return performCheck()
-    },
+    check: () => performCheck(),
 
     status(): MonitorStatus {
-      // Find the worst currently active threshold severity
       let worst = 0
-      let worstStatus: MonitorStatus = 'healthy'
-
-      for (const [name, active] of _activeAlerts.entries()) {
-        if (active) {
-          const threshold = thresholds[name]
-          if (threshold) {
-            const rank = rankOf(threshold.severity)
-            if (rank > worst) {
-              worst = rank
-              worstStatus = rank >= 2 ? 'critical' : 'degraded'
-            }
-          }
+      for (const [name, active] of activeAlerts) {
+        if (!active) continue
+        const threshold = thresholds[name]
+        if (threshold) {
+          const rank = SEVERITY_RANK[threshold.severity] ?? 1
+          if (rank > worst) worst = rank
         }
       }
-
-      return worstStatus
+      return worst >= 2 ? 'critical' : worst >= 1 ? 'degraded' : 'healthy'
     },
 
     history(n?: number): Reading[] {
-      if (n === undefined) return [..._history]
-      return _history.slice(-n)
+      return n === undefined ? [...readings] : readings.slice(-n)
     },
 
     on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe {
-      return emitter.on(event, fn as (data: unknown) => void)
+      return events.on(event, fn as (data: unknown) => void)
     },
   }
-}
-
-// ─── Factory ──────────────────────────────────────────────────────────────────
-
-/**
- * monitor(probeFn, options?) → Monitor
- *
- * Create a monitor that polls probeFn at intervalMs, checks thresholds,
- * emits events, and maintains a history of readings.
- *
- * @example
- * const mon = monitor(() => Math.random(), {
- *   intervalMs: 1000,
- *   thresholds: {
- *     high: { check: v => v > 0.9, severity: 'critical' }
- *   }
- * })
- * mon.on('alert', ({ name, severity }) => console.log(`Alert: ${name} (${severity})`))
- * mon.start()
- */
-export function monitor(
-  probeFn: () => unknown | Promise<unknown>,
-  options?: MonitorOptions,
-): Monitor {
-  return createMonitor(probeFn, options)
 }
 
 export default { monitor }

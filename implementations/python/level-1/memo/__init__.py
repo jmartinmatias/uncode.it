@@ -1,18 +1,27 @@
-"""
-Memo (memoization) primitive.
+"""memo -- Cache results of expensive function calls.
 
-Cache results of expensive function calls. Given the same input, return the cached
-result instead of recomputing. The fundamental "remember" primitive.
+``memo(fn)`` returns a memoized callable with ``.cache`` dict and
+``.clear()`` method.  Custom key functions and LRU eviction are supported.
+
+Exports:
+    memo(fn, key_fn=..., max_size=None)
+    memo_async(fn, key_fn=..., max_size=None)
+    MemoizedFunction
+    AsyncMemoizedFunction
 """
 
-from typing import TypeVar, Callable, Any, Optional, Dict, Union, Awaitable
-import json
+from __future__ import annotations
+
 import asyncio
+import json
 import threading
 from collections import OrderedDict
+from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
 
-A = TypeVar('A')
-B = TypeVar('B')
+__all__ = ["memo", "memo_async", "MemoizedFunction", "AsyncMemoizedFunction"]
+
+A = TypeVar("A")
+B = TypeVar("B")
 
 
 def _default_key_fn(value: Any) -> str:
@@ -23,38 +32,35 @@ def _default_key_fn(value: Any) -> str:
         return str(value)
 
 
+# -- sync memoization --------------------------------------------------------
+
 class MemoizedFunction:
-    """
-    Wrapper around a memoized function with cache management.
+    """Thread-safe memoized wrapper with ``.cache`` and ``.clear()``.
 
     Attributes:
-        cache (dict): The underlying cache store.
-
-    Methods:
-        clear(): Clear the entire cache.
-        __call__(input): Call the function (from cache if available).
+        cache: The underlying cache mapping (key -> result).
     """
+
+    __slots__ = ("_fn", "_key_fn", "_max_size", "_lock", "cache")
 
     def __init__(
         self,
         fn: Callable[[A], B],
-        key_fn: Callable[[A], str] = _default_key_fn,
-        max_size: Optional[int] = None,
+        key_fn: Callable[[A], str],
+        max_size: Optional[int],
     ) -> None:
         self._fn = fn
         self._key_fn = key_fn
         self._max_size = max_size
         self._lock = threading.Lock()
-        self.cache: Dict[str, B] = OrderedDict() if max_size else {}
+        self.cache: dict[str, B] = OrderedDict() if max_size else {}
 
     def __call__(self, input_value: A) -> B:
         key = self._key_fn(input_value)
-
         with self._lock:
             if key in self.cache:
                 if self._max_size:
-                    # LRU: move to end (most recently used)
-                    self.cache.move_to_end(key)
+                    self.cache.move_to_end(key)  # type: ignore[union-attr]
                 return self.cache[key]
 
         result = self._fn(input_value)
@@ -62,13 +68,12 @@ class MemoizedFunction:
         with self._lock:
             self.cache[key] = result
             if self._max_size and len(self.cache) > self._max_size:
-                # LRU eviction: remove least recently used (front of OrderedDict)
-                self.cache.popitem(last=False)
+                self.cache.popitem(last=False)  # type: ignore[union-attr]
 
         return result
 
     def clear(self) -> None:
-        """Clear the cache."""
+        """Clear the entire cache."""
         with self._lock:
             self.cache.clear()
 
@@ -78,67 +83,57 @@ def memo(
     key_fn: Callable[[A], str] = _default_key_fn,
     max_size: Optional[int] = None,
 ) -> MemoizedFunction:
-    """
-    Memoize a function — cache results by input key.
+    """Memoize *fn* -- cache results by input key.
 
     Args:
-        fn: Function to memoize. Called only on cache miss.
-        key_fn: Function that produces a cache key from the input.
-                Defaults to JSON serialization.
-        max_size: Optional max cache size. When exceeded, evicts LRU entry.
+        fn: Function to memoize (called only on cache miss).
+        key_fn: Derives a hashable cache key from the input.
+        max_size: Optional LRU eviction limit.
 
     Returns:
-        MemoizedFunction with .cache dict and .clear() method.
-
-    Example:
-        >>> calls = 0
-        >>> def expensive(x):
-        ...     global calls; calls += 1; return x * 2
-        >>> m = memo(expensive)
-        >>> m(5)  # calls expensive → 10, calls=1
-        10
-        >>> m(5)  # cache hit → 10, calls still 1
-        10
-        >>> m.cache
-        {'5': 10}
-        >>> m.clear()
-        >>> len(m.cache)
-        0
+        A ``MemoizedFunction`` with ``.cache`` and ``.clear()``.
     """
     return MemoizedFunction(fn, key_fn=key_fn, max_size=max_size)
 
 
+# -- async memoization -------------------------------------------------------
+
 class AsyncMemoizedFunction:
-    """Async variant of MemoizedFunction — caches the resolved value, not the promise."""
+    """Async memoized wrapper -- caches the resolved value, not the coroutine.
+
+    Attributes:
+        cache: The underlying cache mapping.
+    """
+
+    __slots__ = ("_fn", "_key_fn", "_max_size", "cache")
 
     def __init__(
         self,
         fn: Union[Callable[[A], B], Callable[[A], Awaitable[B]]],
-        key_fn: Callable[[A], str] = _default_key_fn,
-        max_size: Optional[int] = None,
+        key_fn: Callable[[A], str],
+        max_size: Optional[int],
     ) -> None:
         self._fn = fn
         self._key_fn = key_fn
         self._max_size = max_size
-        self.cache: Dict[str, B] = OrderedDict() if max_size else {}
+        self.cache: dict[str, B] = OrderedDict() if max_size else {}
 
     async def __call__(self, input_value: A) -> B:
         key = self._key_fn(input_value)
-
         if key in self.cache:
             if self._max_size:
-                self.cache.move_to_end(key)
+                self.cache.move_to_end(key)  # type: ignore[union-attr]
             return self.cache[key]
 
-        if asyncio.iscoroutinefunction(self._fn):
-            result = await self._fn(input_value)
-        else:
-            result = self._fn(input_value)
+        result = (
+            await self._fn(input_value)
+            if asyncio.iscoroutinefunction(self._fn)
+            else self._fn(input_value)
+        )
 
         self.cache[key] = result
-
         if self._max_size and len(self.cache) > self._max_size:
-            self.cache.popitem(last=False)
+            self.cache.popitem(last=False)  # type: ignore[union-attr]
 
         return result
 
@@ -152,8 +147,7 @@ def memo_async(
     key_fn: Callable[[A], str] = _default_key_fn,
     max_size: Optional[int] = None,
 ) -> AsyncMemoizedFunction:
-    """
-    Async variant of memo — caches resolved values, not promises.
+    """Async variant of ``memo`` -- caches resolved values.
 
     Args:
         fn: Sync or async function to memoize.
@@ -161,24 +155,6 @@ def memo_async(
         max_size: Optional LRU cache size limit.
 
     Returns:
-        AsyncMemoizedFunction with .cache dict and .clear() method.
-
-    Example:
-        >>> async def fetch_user(user_id):
-        ...     # Simulate DB call
-        ...     return {'id': user_id, 'name': 'Alice'}
-        >>> cached_fetch = memo_async(fetch_user)
-        >>> user = await cached_fetch(42)  # DB call
-        >>> user2 = await cached_fetch(42)  # Cache hit, no DB call
-        >>> user == user2
-        True
+        An ``AsyncMemoizedFunction`` with ``.cache`` and ``.clear()``.
     """
     return AsyncMemoizedFunction(fn, key_fn=key_fn, max_size=max_size)
-
-
-__all__ = [
-    'memo',
-    'memo_async',
-    'MemoizedFunction',
-    'AsyncMemoizedFunction',
-]

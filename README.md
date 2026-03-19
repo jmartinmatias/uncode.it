@@ -64,10 +64,11 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 | **Unique primitives** | 81 |
 | **Languages** | 3 (TypeScript, Python, Go) |
 | **Total implementations** | 243 |
-| **Total tests** | 3,700+ |
+| **Total tests** | 6,100+ |
 | **Test pass rate** | 100% |
-| **Council score** | 5.0/5.0 all dimensions |
+| **Council score** | 5.0/5.0 all 195 scored primitives, all 5 dimensions |
 | **Levels** | 8 (L0-L7) |
+| **Council remediation pass** | 150 implementations improved to 5.0/5.0 |
 
 ## Languages
 
@@ -99,6 +100,14 @@ Five independent specialist agents evaluate every piece of code:
 | Composability | Does it compose? | Pure functions, generic types, pipe-friendly |
 
 All five must score 5.0/5.0. Language-specific council criteria ensure each language is evaluated on its own terms.
+
+### Council Remediation (March 2026)
+
+A full council remediation pass improved 150 implementations across all three languages to achieve 5.0/5.0 on every dimension. Key improvements:
+
+- **TypeScript**: Input validation, `ReadonlyArray` parameters, `.length` preservation on curried functions, `Symbol`-keyed handlers, JSDoc on all exports, `readonly` interface fields
+- **Python**: List comprehensions over manual loops, `@dataclass(frozen=True, slots=True)`, `__slots__` on all classes, `inspect.iscoroutinefunction`, iterative algorithms replacing recursive ones
+- **Go**: `Predicate`/`Comparator` type aliases, generic typed variants, `container/list` O(1) LRU, `context.Context` support, functional options pattern, `sync.Once` for safe double-call prevention
 
 ## Dark Factory Infrastructure
 

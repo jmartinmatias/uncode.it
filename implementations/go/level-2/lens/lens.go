@@ -19,14 +19,10 @@ func NewLens[S, A any](getter func(S) A, setter func(S, A) S) Lens[S, A] {
 }
 
 // Get retrieves the focused value from obj.
-func Get[S, A any](l Lens[S, A], obj S) A {
-	return l.getter(obj)
-}
+func Get[S, A any](l Lens[S, A], obj S) A { return l.getter(obj) }
 
 // Set returns a copy of obj with the focused field replaced by val.
-func Set[S, A any](l Lens[S, A], obj S, val A) S {
-	return l.setter(obj, val)
-}
+func Set[S, A any](l Lens[S, A], obj S, val A) S { return l.setter(obj, val) }
 
 // Modify applies fn to the focused value and returns the updated structure.
 func Modify[S, A any](l Lens[S, A], obj S, fn func(A) A) S {
@@ -45,18 +41,17 @@ func Compose[S, A, B any](outer Lens[S, A], inner Lens[A, B]) Lens[S, B] {
 }
 
 // ---------------------------------------------------------------------------
-// map-based lenses — the SCENARIOS use map[string]any as the "struct"
+// MapLens -- operates on map[string]any values (common in dynamic data)
 // ---------------------------------------------------------------------------
 
-// MapLens is a lens that focuses on a key in a map[string]any.
-// It provides Get, Set, Modify, Compose, Path and Index builder methods.
+// MapLens is a lens that focuses on a key (or path) in a map[string]any.
 type MapLens struct {
 	getter func(map[string]any) any
 	setter func(map[string]any, any) map[string]any
 }
 
-// prop creates a MapLens focused on key.
-func prop(key string) MapLens {
+// Prop creates a MapLens focused on a single key.
+func Prop(key string) MapLens {
 	return MapLens{
 		getter: func(m map[string]any) any {
 			if m == nil {
@@ -65,22 +60,17 @@ func prop(key string) MapLens {
 			return m[key]
 		},
 		setter: func(m map[string]any, val any) map[string]any {
-			out := shallowCopyMap(m)
+			out := shallowCopy(m)
 			out[key] = val
 			return out
 		},
 	}
 }
 
-// Prop is the public constructor for a property lens.
-func Prop(key string) MapLens { return prop(key) }
-
 // Get retrieves the focused value.
-func (l MapLens) Get(obj map[string]any) any {
-	return l.getter(obj)
-}
+func (l MapLens) Get(obj map[string]any) any { return l.getter(obj) }
 
-// Set returns a new map with the focused key updated to val.
+// Set returns a new map with the focused value replaced.
 func (l MapLens) Set(val any, obj map[string]any) map[string]any {
 	return l.setter(obj, val)
 }
@@ -91,7 +81,7 @@ func (l MapLens) Modify(fn func(any) any, obj map[string]any) map[string]any {
 }
 
 // Compose chains this lens with inner, producing a lens that focuses on
-// inner's key inside the nested map.
+// inner's key inside the nested map returned by l.
 func (l MapLens) Compose(inner MapLens) MapLens {
 	return MapLens{
 		getter: func(m map[string]any) any {
@@ -105,39 +95,32 @@ func (l MapLens) Compose(inner MapLens) MapLens {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// path — dot-separated shorthand
-// ---------------------------------------------------------------------------
-
-// path returns a MapLens for a dot-separated path like "a.b.c".
-func path(dotPath string) MapLens {
+// Path creates a MapLens for a dot-separated path like "a.b.c".
+func Path(dotPath string) MapLens {
 	parts := strings.Split(dotPath, ".")
 	if len(parts) == 0 {
-		return prop("")
+		return Prop("")
 	}
-	l := prop(parts[0])
+	l := Prop(parts[0])
 	for _, p := range parts[1:] {
-		l = l.Compose(prop(p))
+		l = l.Compose(Prop(p))
 	}
 	return l
 }
 
-// Path is the public constructor for a dot-path lens.
-func Path(dotPath string) MapLens { return path(dotPath) }
-
 // ---------------------------------------------------------------------------
-// index — slice element access
+// IndexLens -- focuses on an element inside a []any
 // ---------------------------------------------------------------------------
 
-// IndexLens focuses on element idx inside a []any.
+// IndexLens focuses on element idx inside a []any slice.
 type IndexLens struct {
 	idx int
 }
 
-// Index creates an IndexLens for element idx.
+// Index creates an IndexLens for the given position.
 func Index(idx int) IndexLens { return IndexLens{idx: idx} }
 
-// Get returns the element at the index, or nil if out of range.
+// Get returns the element at idx, or nil if out of range.
 func (il IndexLens) Get(slice []any) any {
 	if il.idx < 0 || il.idx >= len(slice) {
 		return nil
@@ -156,11 +139,10 @@ func (il IndexLens) Set(val any, slice []any) []any {
 }
 
 // ---------------------------------------------------------------------------
-// CustomLens — generic map-based lens with arbitrary getter/setter
+// CustomLens -- user-supplied getter/setter for map[string]any
 // ---------------------------------------------------------------------------
 
-// CustomLens wraps user-supplied getter/setter functions operating on
-// map[string]any values.
+// CustomLens wraps user-supplied getter/setter functions.
 type CustomLens struct {
 	getterFn func(map[string]any) any
 	setterFn func(any, map[string]any) map[string]any
@@ -183,13 +165,16 @@ func (cl CustomLens) Set(val any, obj map[string]any) map[string]any {
 }
 
 // ---------------------------------------------------------------------------
-// internal helpers
+// helpers
 // ---------------------------------------------------------------------------
 
-func shallowCopyMap(m map[string]any) map[string]any {
+func shallowCopy(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
 		out[k] = v
 	}
 	return out
 }
+
+// shallowCopyMap is an alias kept for backward compatibility.
+func shallowCopyMap(m map[string]any) map[string]any { return shallowCopy(m) }

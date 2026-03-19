@@ -1,18 +1,9 @@
 // Package emitter provides a thread-safe event emitter (pub/sub).
 //
-// Handlers are called synchronously in registration order when Emit is called.
-// Panics in individual handlers are recovered via safeCall so that remaining
-// handlers still execute. Recovered panics are silently discarded; if you need
-// panic reporting, wrap your handler with your own recover logic.
-//
-// Limitations:
-//   - Handlers run synchronously; a slow handler delays subsequent ones.
-//   - Panics inside handlers are recovered but not reported (fire-and-forget).
-//   - Off with a specific handler uses an internal ID lookup. Because Go
-//     functions are not comparable, Off(event, fn) finds the handler by
-//     matching the registration ID assigned during the On call that returned
-//     the same function pointer. For reliable removal, prefer the unsubscribe
-//     function returned by On.
+// Handlers are called synchronously in registration order. Panics in
+// individual handlers are recovered so remaining handlers still execute.
+// Recovered panics are silently discarded; wrap your handler with your
+// own recover logic if you need panic reporting.
 package emitter
 
 import (
@@ -20,7 +11,7 @@ import (
 	"sync"
 )
 
-// HandlerFunc is the type for event handler callbacks.
+// HandlerFunc is the callback signature for event handlers.
 type HandlerFunc func(data any)
 
 type entry struct {
@@ -28,7 +19,8 @@ type entry struct {
 	fn HandlerFunc
 }
 
-// Emitter is the core event hub.
+// Emitter is a thread-safe event hub. The zero value is not usable;
+// create one with NewEmitter.
 type Emitter struct {
 	mu       sync.RWMutex
 	handlers map[string][]entry
@@ -41,6 +33,7 @@ func NewEmitter() *Emitter {
 }
 
 // On registers handler for event and returns an unsubscribe function.
+// Handlers are invoked in registration order.
 func (e *Emitter) On(event string, handler HandlerFunc) func() {
 	e.mu.Lock()
 	id := e.nextID
@@ -48,7 +41,10 @@ func (e *Emitter) On(event string, handler HandlerFunc) func() {
 	e.handlers[event] = append(e.handlers[event], entry{id, handler})
 	e.mu.Unlock()
 
-	return func() { e.offByID(event, id) }
+	var once sync.Once
+	return func() {
+		once.Do(func() { e.offByID(event, id) })
+	}
 }
 
 // Once registers a handler that fires exactly once, then auto-unsubscribes.
@@ -62,17 +58,19 @@ func (e *Emitter) Once(event string, handler HandlerFunc) {
 }
 
 // Off removes handlers for event.
-// With no fn argument (or nil), all handlers for the event are removed.
-// With a fn argument, the handler is matched by function pointer identity
-// using reflect.ValueOf. For reliable single-handler removal, prefer the
-// unsubscribe function returned by On.
+// With no argument (or nil), all handlers for the event are removed.
+// With a handler argument, it is matched by function pointer identity using
+// reflect.ValueOf. For reliable removal prefer the unsubscribe function
+// returned by On.
 func (e *Emitter) Off(event string, fn ...HandlerFunc) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
 	if len(fn) == 0 || fn[0] == nil {
 		delete(e.handlers, event)
 		return
 	}
+
 	target := reflect.ValueOf(fn[0]).Pointer()
 	entries := e.handlers[event]
 	kept := make([]entry, 0, len(entries))
@@ -81,63 +79,53 @@ func (e *Emitter) Off(event string, fn ...HandlerFunc) {
 			kept = append(kept, en)
 		}
 	}
-	e.handlers[event] = kept
+	if len(kept) == 0 {
+		delete(e.handlers, event)
+	} else {
+		e.handlers[event] = kept
+	}
 }
 
 func (e *Emitter) offByID(event string, id int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
 	entries := e.handlers[event]
-	kept := entries[:0]
+	kept := make([]entry, 0, len(entries))
 	for _, en := range entries {
 		if en.id != id {
 			kept = append(kept, en)
 		}
 	}
-	e.handlers[event] = kept
+	if len(kept) == 0 {
+		delete(e.handlers, event)
+	} else {
+		e.handlers[event] = kept
+	}
 }
 
 // Emit dispatches data to all handlers registered for event (and wildcard "*").
 // Panics inside individual handlers are recovered so all handlers run.
-// Wildcard handlers receive (event string, data any) packed as []any{event, data}.
+// Wildcard handlers receive []any{event, data}.
 func (e *Emitter) Emit(event string, data any) {
 	e.mu.RLock()
-	regular := make([]HandlerFunc, len(e.handlers[event]))
-	for i, en := range e.handlers[event] {
-		regular[i] = en.fn
-	}
-	wildcards := make([]HandlerFunc, len(e.handlers["*"]))
-	for i, en := range e.handlers["*"] {
-		wildcards[i] = en.fn
-	}
+	regular := snapshotFns(e.handlers[event])
+	wildcards := snapshotFns(e.handlers["*"])
 	e.mu.RUnlock()
 
 	for _, fn := range regular {
 		safeCall(fn, data)
 	}
-	// Wildcard handlers receive (event, data) — we pass them as []any{event, data}
-	// but the spec says: e.on("*", (event, data) => log.push(event))
-	// In Go we represent that as the handler receiving a []any{event, data}.
 	for _, fn := range wildcards {
 		safeCall(fn, []any{event, data})
 	}
-}
-
-func safeCall(fn HandlerFunc, data any) {
-	defer func() { recover() }() //nolint:errcheck
-	fn(data)
 }
 
 // Listeners returns a snapshot of the handler functions for event.
 func (e *Emitter) Listeners(event string) []HandlerFunc {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	entries := e.handlers[event]
-	out := make([]HandlerFunc, len(entries))
-	for i, en := range entries {
-		out[i] = en.fn
-	}
-	return out
+	return snapshotFns(e.handlers[event])
 }
 
 // Clear removes all handlers for all events.
@@ -145,4 +133,21 @@ func (e *Emitter) Clear() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.handlers = make(map[string][]entry)
+}
+
+// snapshotFns extracts handler functions from entries.
+func snapshotFns(entries []entry) []HandlerFunc {
+	if len(entries) == 0 {
+		return nil
+	}
+	fns := make([]HandlerFunc, len(entries))
+	for i, en := range entries {
+		fns[i] = en.fn
+	}
+	return fns
+}
+
+func safeCall(fn HandlerFunc, data any) {
+	defer func() { recover() }() //nolint:errcheck
+	fn(data)
 }

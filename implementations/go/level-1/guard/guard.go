@@ -1,40 +1,80 @@
+// Package guard provides precondition validation that evaluates all conditions
+// and collects errors rather than short-circuiting.
 package guard
 
-// Condition is a single check with a failure message.
+// Condition is a single validation check with a failure message.
 //
-// Check uses func(any) bool rather than a generic predicate because Go does not
-// support generic fields in non-generic structs. Callers should type-assert the
-// input inside Check. For compile-time type safety, wrap Guard in a typed helper
-// that performs the assertion once and delegates to strongly-typed predicates.
+// Check uses func(any) bool because Go does not support generic fields in
+// non-generic structs. For compile-time type safety, wrap Guard in a typed
+// helper that delegates to strongly-typed predicates.
 type Condition struct {
 	Check   func(any) bool
 	Message string
 }
 
-// GuardResult is the result of running a guard.
-// Ok is true iff all conditions passed.
-// Value holds the original input when Ok is true.
-// Errors holds the failure messages when Ok is false.
-type GuardResult struct {
-	Ok     bool
-	Value  any
+// Result is the outcome of running a guard.
+type Result struct {
+	// Ok is true when all conditions passed.
+	Ok bool
+	// Value holds the original input when Ok is true.
+	Value any
+	// Errors holds the failure messages when Ok is false.
 	Errors []string
 }
 
+// GuardResult is an alias for backward compatibility.
+type GuardResult = Result
+
 // Guard returns a function that validates input against all conditions.
-// All conditions are evaluated (no short-circuit) — errors are collected.
+// All conditions are evaluated (no short-circuit); errors are collected.
 // Pure: no side effects, no exceptions thrown.
-func Guard(conditions []Condition) func(any) GuardResult {
-	return func(input any) GuardResult {
-		var errors []string
+//
+//	validate := Guard([]Condition{
+//	    {Check: isPositive, Message: "must be positive"},
+//	    {Check: isEven,     Message: "must be even"},
+//	})
+//	result := validate(42) // Result{Ok: true, Value: 42}
+func Guard(conditions []Condition) func(any) Result {
+	return func(input any) Result {
+		var errs []string
 		for _, c := range conditions {
 			if !c.Check(input) {
-				errors = append(errors, c.Message)
+				errs = append(errs, c.Message)
 			}
 		}
-		if len(errors) == 0 {
-			return GuardResult{Ok: true, Value: input}
+		if len(errs) > 0 {
+			return Result{Ok: false, Errors: errs}
 		}
-		return GuardResult{Ok: false, Errors: errors}
+		return Result{Ok: true, Value: input}
 	}
+}
+
+// GuardTyped returns a typed guard function. The conditions use the concrete
+// input type, avoiding type assertions inside each check.
+func GuardTyped[T any](conditions []TypedCondition[T]) func(T) TypedResult[T] {
+	return func(input T) TypedResult[T] {
+		var errs []string
+		for _, c := range conditions {
+			if !c.Check(input) {
+				errs = append(errs, c.Message)
+			}
+		}
+		if len(errs) > 0 {
+			return TypedResult[T]{Ok: false, Errors: errs}
+		}
+		return TypedResult[T]{Ok: true, Value: input}
+	}
+}
+
+// TypedCondition is a type-safe condition for GuardTyped.
+type TypedCondition[T any] struct {
+	Check   func(T) bool
+	Message string
+}
+
+// TypedResult is the type-safe outcome of GuardTyped.
+type TypedResult[T any] struct {
+	Ok     bool
+	Value  T
+	Errors []string
 }

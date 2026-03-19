@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import importlib.util
 import os
 import sys
@@ -67,14 +68,15 @@ _MISSING = object()
 # ─── LRU node (doubly-linked list) ────────────────────────────────────────────
 
 class _Node:
+    """Doubly-linked list node for LRU ordering."""
     __slots__ = ('key', 'value', 'expires_at', 'prev', 'next')
 
-    def __init__(self, key, value, expires_at: Optional[float]):
+    def __init__(self, key: Any, value: Any, expires_at: Optional[float]) -> None:
         self.key = key
         self.value = value
-        self.expires_at: Optional[float] = expires_at  # monotonic time, None = no TTL
-        self.prev: Optional['_Node'] = None
-        self.next: Optional['_Node'] = None
+        self.expires_at = expires_at  # monotonic time, None = no TTL
+        self.prev: Optional[_Node] = None
+        self.next: Optional[_Node] = None
 
 # ─── Cache class ──────────────────────────────────────────────────────────────
 
@@ -91,19 +93,19 @@ class Cache:
         max_size  — maximum number of entries (LRU eviction when exceeded)
         ttl_ms    — default TTL in milliseconds (0 / None = no expiry)
 
-    .get(key) returns Some(value) on hit, NOTHING on miss (backward compat).
-    .get(key, default) returns value on hit, default on miss.
+    ``.get(key)`` returns ``Some(value)`` on hit, ``NOTHING`` on miss.
+    ``.get(key, default)`` returns the raw value on hit or *default* on miss.
     """
 
-    def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None):
+    __slots__ = ('_max_size', '_default_ttl_s', '_map', '_head', '_tail', '_emitter')
+
+    def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None) -> None:
         self._max_size: float = max_size if max_size is not None else float('inf')
         self._default_ttl_s: Optional[float] = (ttl_ms / 1000.0) if ttl_ms and ttl_ms > 0 else None
-
         self._map: Dict[Any, _Node] = {}
         self._head: Optional[_Node] = None   # MRU end
         self._tail: Optional[_Node] = None   # LRU end
-
-        self._emitter: Any = Emitter()
+        self._emitter = Emitter()
 
     # ─── Public API ──────────────────────────────────────────────────────────
 
@@ -239,7 +241,7 @@ class Cache:
         """Create a cached wrapper for fn."""
         cache_self = self
 
-        if asyncio.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def _async_wrapper(*args, **kwargs):
                 key = key_fn(*args, **kwargs) if key_fn else (str(args[0]) if args else '__default__')

@@ -10,10 +10,10 @@ import (
 
 // Errors returned by Machine operations.
 var (
-	ErrInvalidEvent      = errors.New("invalid event for current state")
-	ErrGuardBlocked      = errors.New("transition blocked by guard")
-	ErrNoTransition      = errors.New("no transition defined")
-	ErrUnknownState      = errors.New("unknown state in configuration")
+	ErrInvalidEvent = errors.New("invalid event for current state")
+	ErrGuardBlocked = errors.New("transition blocked by guard")
+	ErrNoTransition = errors.New("no transition defined")
+	ErrUnknownState = errors.New("unknown state in configuration")
 )
 
 // TransitionInfo carries data about a completed or attempted transition.
@@ -260,7 +260,7 @@ func (m *Machine[S, E, C]) removeCB(list *[]callbackEntry[S, E], id int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entries := *list
-	kept := entries[:0]
+	kept := make([]callbackEntry[S, E], 0, len(entries))
 	for _, e := range entries {
 		if e.id != id {
 			kept = append(kept, e)

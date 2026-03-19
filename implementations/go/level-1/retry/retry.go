@@ -1,8 +1,18 @@
+// Package retry provides fault-tolerant execution with configurable
+// retry strategies including fixed, exponential, and linear backoff.
 package retry
 
 import (
+	"context"
 	"fmt"
 	"time"
+)
+
+// Backoff strategy names.
+const (
+	BackoffFixed       = "fixed"
+	BackoffExponential = "exponential"
+	BackoffLinear      = "linear"
 )
 
 // Options configures retry behavior.
@@ -13,63 +23,48 @@ type Options struct {
 	DelayMs int
 	// Backoff is one of "fixed", "exponential", "linear" (default "exponential").
 	Backoff string
-	// ShouldRetry, if set, is called after each failure to decide whether to retry.
+	// ShouldRetry decides whether to retry after a failure.
 	// Receives (error, attempt) where attempt starts at 1.
-	// Defaults to always returning true.
 	ShouldRetry func(error, int) bool
-	// OnRetry, if set, is called before each retry with (error, attempt).
+	// OnRetry is called before each retry with (error, attempt).
 	OnRetry func(error, int)
 }
 
-func applyDefaults(opts Options) Options {
-	if opts.MaxAttempts <= 0 {
-		opts.MaxAttempts = 3
+func withDefaults(o Options) Options {
+	if o.MaxAttempts <= 0 {
+		o.MaxAttempts = 3
 	}
-	if opts.DelayMs < 0 {
-		opts.DelayMs = 1000
+	if o.DelayMs < 0 {
+		o.DelayMs = 1000
 	}
-	if opts.Backoff == "" {
-		opts.Backoff = "exponential"
+	if o.Backoff == "" {
+		o.Backoff = BackoffExponential
 	}
-	if opts.ShouldRetry == nil {
-		opts.ShouldRetry = func(_ error, _ int) bool { return true }
+	if o.ShouldRetry == nil {
+		o.ShouldRetry = func(error, int) bool { return true }
 	}
-	return opts
+	return o
 }
 
-func computeDelay(base int, attempt int, backoff string) time.Duration {
+func delay(base, attempt int, backoff string) time.Duration {
+	var ms int
 	switch backoff {
-	case "linear":
-		return time.Duration(base*attempt) * time.Millisecond
-	case "exponential":
-		// delay * 2^(attempt-1)
-		multiplier := 1
-		for i := 1; i < attempt; i++ {
-			multiplier *= 2
-		}
-		return time.Duration(base*multiplier) * time.Millisecond
-	default: // "fixed"
-		return time.Duration(base) * time.Millisecond
+	case BackoffLinear:
+		ms = base * attempt
+	case BackoffExponential:
+		ms = base << (attempt - 1) // base * 2^(attempt-1)
+	default: // fixed
+		ms = base
 	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // Retry executes operation up to MaxAttempts times, sleeping between failures.
-// Returns the first successful result or the last error if all attempts fail.
-//
-// Blocking delay: inter-attempt delays use time.Sleep, which blocks the calling
-// goroutine and cannot be interrupted. For context-aware cancellation during
-// delays, run Retry inside a goroutine and select on ctx.Done(), or use
-// ShouldRetry to check context cancellation before each retry.
+// Returns the first successful result or the last error wrapped with context.
 func Retry[T any](operation func() (T, error), opts ...Options) (T, error) {
-	o := Options{}
-	if len(opts) > 0 {
-		o = opts[0]
-	}
-	o = applyDefaults(o)
+	o := withDefaults(optFrom(opts))
 
 	var lastErr error
-	var zero T
-
 	for attempt := 1; attempt <= o.MaxAttempts; attempt++ {
 		result, err := operation()
 		if err == nil {
@@ -77,11 +72,7 @@ func Retry[T any](operation func() (T, error), opts ...Options) (T, error) {
 		}
 		lastErr = err
 
-		if attempt == o.MaxAttempts {
-			break
-		}
-
-		if !o.ShouldRetry(err, attempt) {
+		if attempt == o.MaxAttempts || !o.ShouldRetry(err, attempt) {
 			break
 		}
 
@@ -89,11 +80,59 @@ func Retry[T any](operation func() (T, error), opts ...Options) (T, error) {
 			o.OnRetry(err, attempt)
 		}
 
-		delay := computeDelay(o.DelayMs, attempt, o.Backoff)
-		if delay > 0 {
-			time.Sleep(delay)
+		if d := delay(o.DelayMs, attempt, o.Backoff); d > 0 {
+			time.Sleep(d)
 		}
 	}
 
-	return zero, fmt.Errorf("%w", lastErr)
+	var zero T
+	return zero, fmt.Errorf("retry: %w", lastErr)
+}
+
+// RetryWithContext is like Retry but respects context cancellation during delays.
+func RetryWithContext[T any](ctx context.Context, operation func(context.Context) (T, error), opts ...Options) (T, error) {
+	o := withDefaults(optFrom(opts))
+
+	var lastErr error
+	for attempt := 1; attempt <= o.MaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			var zero T
+			return zero, fmt.Errorf("retry: %w", err)
+		}
+
+		result, err := operation(ctx)
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+
+		if attempt == o.MaxAttempts || !o.ShouldRetry(err, attempt) {
+			break
+		}
+
+		if o.OnRetry != nil {
+			o.OnRetry(err, attempt)
+		}
+
+		if d := delay(o.DelayMs, attempt, o.Backoff); d > 0 {
+			t := time.NewTimer(d)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				var zero T
+				return zero, fmt.Errorf("retry: %w", ctx.Err())
+			case <-t.C:
+			}
+		}
+	}
+
+	var zero T
+	return zero, fmt.Errorf("retry: %w", lastErr)
+}
+
+func optFrom(opts []Options) Options {
+	if len(opts) > 0 {
+		return opts[0]
+	}
+	return Options{}
 }

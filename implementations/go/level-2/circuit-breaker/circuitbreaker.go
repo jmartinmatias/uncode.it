@@ -2,24 +2,19 @@
 //
 // States:
 //
-//	Closed   — normal operation; failures increment a counter.
-//	Open     — fast-fail; calls return ErrOpenCircuit without invoking fn.
-//	HalfOpen — trial mode (entered after timeout); one call is let through.
-//	           Success → Closed; Failure → Open (timeout reset).
+//	Closed   -- normal operation; failures increment a counter.
+//	Open     -- fast-fail; calls return ErrOpenCircuit without invoking fn.
+//	HalfOpen -- trial mode (entered after timeout); limited calls are let through.
+//	           Success streak >= successThreshold -> Closed.
+//	           Any failure -> Open (timeout reset).
 //
-// The wrapped function fn is always called outside the mutex to prevent
-// deadlocks if fn itself interacts with the CircuitBreaker or other shared
-// locks. The OnStateChange callback is also invoked outside the mutex.
-//
-// Limitations:
-//   - OnStateChange callbacks are delivered outside the lock and may observe
-//     a state that has already changed again by the time they run.
-//   - The wrapped fn is called with the mutex released; concurrent Call
-//     invocations during HalfOpen may both execute fn.
+// The wrapped function fn is called outside the mutex to prevent deadlocks.
+// The OnStateChange callback is also invoked outside the mutex.
 package circuitbreaker
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -28,125 +23,174 @@ import (
 type State int
 
 const (
-	Closed   State = iota // requests pass through normally
-	Open                  // requests fail immediately
-	HalfOpen              // one test request allowed
+	// Closed means requests pass through normally.
+	Closed State = iota
+	// Open means requests fail immediately with ErrOpenCircuit.
+	Open
+	// HalfOpen means a limited number of test requests are allowed.
+	HalfOpen
 )
 
-// ErrOpenCircuit is returned when a call is rejected because the circuit is Open.
+// String returns the state name.
+func (s State) String() string {
+	switch s {
+	case Closed:
+		return "closed"
+	case Open:
+		return "open"
+	case HalfOpen:
+		return "half-open"
+	default:
+		return fmt.Sprintf("State(%d)", int(s))
+	}
+}
+
+// ErrOpenCircuit is returned when a call is rejected because the circuit is open.
 var ErrOpenCircuit = errors.New("circuit breaker is open")
 
-// Options configures a CircuitBreaker.
+// Option configures a CircuitBreaker.
+type Option func(*CircuitBreaker)
+
+// WithFailureThreshold sets the consecutive failure count that opens the circuit.
+// Default: 5.
+func WithFailureThreshold(n int) Option {
+	return func(cb *CircuitBreaker) {
+		if n > 0 {
+			cb.failThresh = n
+		}
+	}
+}
+
+// WithSuccessThreshold sets the consecutive success count in HalfOpen needed to
+// close the circuit. Default: 1.
+func WithSuccessThreshold(n int) Option {
+	return func(cb *CircuitBreaker) {
+		if n > 0 {
+			cb.succThresh = n
+		}
+	}
+}
+
+// WithTimeout sets how long to wait in Open before transitioning to HalfOpen.
+// Default: 60 s.
+func WithTimeout(d time.Duration) Option {
+	return func(cb *CircuitBreaker) {
+		if d > 0 {
+			cb.timeout = d
+		}
+	}
+}
+
+// WithOnStateChange registers a callback invoked outside the lock on state changes.
+func WithOnStateChange(fn func(from, to State)) Option {
+	return func(cb *CircuitBreaker) { cb.onChange = fn }
+}
+
+// Options configures a CircuitBreaker (struct-based alternative to functional options).
 type Options struct {
-	// FailureThreshold is the number of consecutive failures that open the circuit.
-	// Default: 5.
 	FailureThreshold int
-	// SuccessThreshold is the number of consecutive successes in HalfOpen needed
-	// to close the circuit.  Default: 1.
 	SuccessThreshold int
-	// TimeoutMs is how long (in ms) to wait in Open before transitioning to
-	// HalfOpen.  Default: 60 000 ms.
-	TimeoutMs int
-	// OnStateChange is an optional callback invoked when the state changes.
-	// It is called outside the mutex; do not assume the state is still the
-	// reported "to" value when the callback runs.
-	OnStateChange func(from, to State)
+	TimeoutMs        int
+	OnStateChange    func(from, to State)
 }
 
-func (o *Options) applyDefaults() {
-	if o.FailureThreshold <= 0 {
-		o.FailureThreshold = 5
-	}
-	if o.SuccessThreshold <= 0 {
-		o.SuccessThreshold = 1
-	}
-	if o.TimeoutMs <= 0 {
-		o.TimeoutMs = 60_000
-	}
-}
-
-// CircuitBreaker wraps a function and applies the circuit-breaker pattern.
+// CircuitBreaker wraps a function with the circuit-breaker pattern.
 type CircuitBreaker struct {
-	fn               func(any) (any, error)
-	state            State
-	failures         int
-	successes        int
-	failureThreshold int
-	successThreshold int
-	timeout          time.Duration
-	lastFailTime     time.Time
-	onStateChange    func(from, to State)
-	mu               sync.Mutex
+	fn         func(any) (any, error)
+	state      State
+	failures   int
+	successes  int
+	failThresh int
+	succThresh int
+	timeout    time.Duration
+	lastFail   time.Time
+	onChange   func(from, to State)
+	now        func() time.Time // injectable clock for testing
+	mu         sync.Mutex
 }
 
 // New creates a CircuitBreaker wrapping fn with the given options.
 func New(fn func(any) (any, error), opts Options) *CircuitBreaker {
-	opts.applyDefaults()
-	return &CircuitBreaker{
-		fn:               fn,
-		state:            Closed,
-		failureThreshold: opts.FailureThreshold,
-		successThreshold: opts.SuccessThreshold,
-		timeout:          time.Duration(opts.TimeoutMs) * time.Millisecond,
-		onStateChange:    opts.OnStateChange,
+	cb := &CircuitBreaker{
+		fn:         fn,
+		failThresh: 5,
+		succThresh: 1,
+		timeout:    60 * time.Second,
+		now:        time.Now,
 	}
+	if opts.FailureThreshold > 0 {
+		cb.failThresh = opts.FailureThreshold
+	}
+	if opts.SuccessThreshold > 0 {
+		cb.succThresh = opts.SuccessThreshold
+	}
+	if opts.TimeoutMs > 0 {
+		cb.timeout = time.Duration(opts.TimeoutMs) * time.Millisecond
+	}
+	if opts.OnStateChange != nil {
+		cb.onChange = opts.OnStateChange
+	}
+	return cb
 }
 
-// Call invokes the wrapped function if the circuit is not Open.
-// Returns ErrOpenCircuit immediately when the circuit is Open and the timeout
-// has not elapsed. The wrapped function is called outside the mutex to prevent
-// deadlocks.
-func (cb *CircuitBreaker) Call(input any) (any, error) {
-	// Phase 1: check state and decide whether to call fn.
-	cb.mu.Lock()
-	var preCallTransitions []transition
+// NewWithOptions creates a CircuitBreaker using functional options.
+func NewWithOptions(fn func(any) (any, error), opts ...Option) *CircuitBreaker {
+	cb := &CircuitBreaker{
+		fn:         fn,
+		failThresh: 5,
+		succThresh: 1,
+		timeout:    60 * time.Second,
+		now:        time.Now,
+	}
+	for _, o := range opts {
+		o(cb)
+	}
+	return cb
+}
 
+// transition records a state change to fire outside the lock.
+type transition struct{ from, to State }
+
+// Call invokes the wrapped function if the circuit allows it.
+// Returns ErrOpenCircuit when the circuit is Open and the timeout has not elapsed.
+func (cb *CircuitBreaker) Call(input any) (any, error) {
+	// Phase 1: gate check.
+	cb.mu.Lock()
+	var pre []transition
 	switch cb.state {
 	case Open:
-		if time.Since(cb.lastFailTime) >= cb.timeout {
-			preCallTransitions = cb.transitionTo(HalfOpen)
+		if cb.now().Sub(cb.lastFail) >= cb.timeout {
+			pre = cb.transitionTo(HalfOpen)
 		} else {
 			cb.mu.Unlock()
 			return nil, ErrOpenCircuit
 		}
 	}
 	cb.mu.Unlock()
-
-	// Fire any pre-call transitions outside the lock.
-	fireCallbacks(cb.onStateChange, preCallTransitions)
+	fireCBs(cb.onChange, pre)
 
 	// Phase 2: call fn outside the lock.
 	result, err := cb.fn(input)
 
-	// Phase 3: record outcome under lock.
+	// Phase 3: record outcome.
 	cb.mu.Lock()
-	var postCallTransitions []transition
+	var post []transition
 	if err != nil {
-		postCallTransitions = cb.recordFailure()
+		post = cb.recordFailure()
 	} else {
-		postCallTransitions = cb.recordSuccess()
+		post = cb.recordSuccess()
 	}
 	cb.mu.Unlock()
+	fireCBs(cb.onChange, post)
 
-	// Fire post-call transitions outside the lock.
-	fireCallbacks(cb.onStateChange, postCallTransitions)
-
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-// transition records a state change to be fired outside the lock.
-type transition struct {
-	from, to State
+	return result, err
 }
 
 func (cb *CircuitBreaker) recordFailure() []transition {
 	cb.successes = 0
 	cb.failures++
-	cb.lastFailTime = time.Now()
-	if cb.state == HalfOpen || cb.failures >= cb.failureThreshold {
+	cb.lastFail = cb.now()
+	if cb.state == HalfOpen || cb.failures >= cb.failThresh {
 		return cb.transitionTo(Open)
 	}
 	return nil
@@ -156,47 +200,46 @@ func (cb *CircuitBreaker) recordSuccess() []transition {
 	cb.failures = 0
 	if cb.state == HalfOpen {
 		cb.successes++
-		if cb.successes >= cb.successThreshold {
+		if cb.successes >= cb.succThresh {
 			return cb.transitionTo(Closed)
 		}
 	}
 	return nil
 }
 
-// transitionTo changes state and returns a transition record for the callback.
-// Must be called with cb.mu held.
+// transitionTo changes state and returns a transition record. Must hold cb.mu.
 func (cb *CircuitBreaker) transitionTo(next State) []transition {
 	if cb.state == next {
 		return nil
 	}
 	prev := cb.state
 	cb.state = next
-	if cb.state == Closed {
+	switch next {
+	case Closed:
 		cb.failures = 0
 		cb.successes = 0
-	}
-	if cb.state == HalfOpen {
+	case HalfOpen:
 		cb.successes = 0
 	}
-	if cb.onStateChange != nil {
+	if cb.onChange != nil {
 		return []transition{{prev, next}}
 	}
 	return nil
 }
 
-// State returns the current circuit state.
+// State returns the current circuit state. If the circuit is Open and the
+// timeout has elapsed, it transitions to HalfOpen before returning.
 func (cb *CircuitBreaker) State() State {
 	cb.mu.Lock()
 	ts := cb.lazyHalfOpen()
 	s := cb.state
 	cb.mu.Unlock()
-
-	fireCallbacks(cb.onStateChange, ts)
+	fireCBs(cb.onChange, ts)
 	return s
 }
 
 func (cb *CircuitBreaker) lazyHalfOpen() []transition {
-	if cb.state == Open && time.Since(cb.lastFailTime) >= cb.timeout {
+	if cb.state == Open && cb.now().Sub(cb.lastFail) >= cb.timeout {
 		return cb.transitionTo(HalfOpen)
 	}
 	return nil
@@ -207,12 +250,11 @@ func (cb *CircuitBreaker) Reset() {
 	cb.mu.Lock()
 	ts := cb.transitionTo(Closed)
 	cb.mu.Unlock()
-
-	fireCallbacks(cb.onStateChange, ts)
+	fireCBs(cb.onChange, ts)
 }
 
-// fireCallbacks invokes the onStateChange callback for each recorded transition.
-func fireCallbacks(fn func(from, to State), ts []transition) {
+// fireCBs invokes the state-change callback for each recorded transition.
+func fireCBs(fn func(from, to State), ts []transition) {
 	if fn == nil {
 		return
 	}

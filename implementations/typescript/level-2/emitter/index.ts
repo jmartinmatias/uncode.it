@@ -14,6 +14,7 @@ export type Listener<T> = (data: T) => void
 /** Unsubscribe function returned by on/once. */
 export type Unsubscribe = () => void
 
+/** Type-safe event emitter interface. */
 export interface Emitter<E extends EventMap> {
   /** Subscribe to an event. Returns an unsubscribe function. */
   on<K extends keyof E & string>(event: K, handler: Listener<E[K]>): Unsubscribe
@@ -31,10 +32,20 @@ export interface Emitter<E extends EventMap> {
 
 // ─── Implementation ──────────────────────────────────────────────────────────
 
+/**
+ * Create a type-safe event emitter.
+ *
+ * @example
+ * type Events = { login: { user: string }; logout: void }
+ * const e = emitter<Events>()
+ * const unsub = e.on('login', ({ user }) => console.log(user))
+ * e.emit('login', { user: 'alice' })
+ * unsub()
+ */
 export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter<E> {
   const listeners = new Map<string, Set<Listener<unknown>>>()
 
-  function getSet(event: string): Set<Listener<unknown>> {
+  const getSet = (event: string): Set<Listener<unknown>> => {
     let set = listeners.get(event)
     if (!set) {
       set = new Set()
@@ -46,30 +57,28 @@ export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter
   return {
     on<K extends keyof E & string>(event: K, handler: Listener<E[K]>): Unsubscribe {
       const set = getSet(event)
-      set.add(handler as Listener<unknown>)
-      return () => set.delete(handler as Listener<unknown>)
+      const h = handler as Listener<unknown>
+      set.add(h)
+      return () => { set.delete(h) }
     },
 
     once<K extends keyof E & string>(event: K, handler: Listener<E[K]>): Unsubscribe {
       const set = getSet(event)
-      const wrapper: Listener<E[K]> = (data) => {
-        set.delete(wrapper as Listener<unknown>)
-        handler(data)
+      const wrapper: Listener<unknown> = (data) => {
+        set.delete(wrapper)
+        ;(handler as Listener<unknown>)(data)
       }
-      set.add(wrapper as Listener<unknown>)
-      return () => set.delete(wrapper as Listener<unknown>)
+      set.add(wrapper)
+      return () => { set.delete(wrapper) }
     },
 
     off<K extends keyof E & string>(event: K, handler: Listener<E[K]>): void {
-      const set = listeners.get(event)
-      if (set) set.delete(handler as Listener<unknown>)
+      listeners.get(event)?.delete(handler as Listener<unknown>)
     },
 
     emit<K extends keyof E & string>(event: K, data: E[K]): void {
       const set = listeners.get(event)
-      if (!set) return
-      // Snapshot via Array.from — allows once-wrappers to self-remove during iteration.
-      // Array.from is preferred over spread for Set as it avoids intermediate iterator protocol overhead.
+      if (!set || set.size === 0) return
       for (const handler of Array.from(set)) {
         handler(data)
       }
@@ -91,24 +100,28 @@ export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter
 
 // ─── Functional helpers (match spec) ─────────────────────────────────────────
 
+/** Subscribe to an event on an emitter. Returns an unsubscribe function. */
 export function on<E extends EventMap, K extends keyof E & string>(
   em: Emitter<E>, event: K, handler: Listener<E[K]>,
 ): Unsubscribe {
   return em.on(event, handler)
 }
 
+/** Subscribe once to an event on an emitter. Returns an unsubscribe function. */
 export function once<E extends EventMap, K extends keyof E & string>(
   em: Emitter<E>, event: K, handler: Listener<E[K]>,
 ): Unsubscribe {
   return em.once(event, handler)
 }
 
+/** Remove a specific handler from an emitter event. */
 export function off<E extends EventMap, K extends keyof E & string>(
   em: Emitter<E>, event: K, handler: Listener<E[K]>,
 ): void {
   em.off(event, handler)
 }
 
+/** Emit an event with data to all listeners on an emitter. */
 export function emit<E extends EventMap, K extends keyof E & string>(
   em: Emitter<E>, event: K, data: E[K],
 ): void {

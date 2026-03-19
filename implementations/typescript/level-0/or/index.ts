@@ -2,46 +2,53 @@
  * or -- Level 0 Primitive
  *
  * Logical disjunction with short-circuit evaluation.
- * Complements `and`. Boolean algebra completeness with AND + NOT.
+ * At least one condition must be true. Complements `and`.
  */
 
-/** A thunk that defers boolean evaluation for short-circuit semantics. */
-type BoolThunk = () => boolean;
+/** Predicate function that tests a value of type T. */
+type Predicate<T> = (x: T) => boolean;
 
 /**
  * Direct disjunction with short-circuit evaluation.
  *
- * The second argument `b` may be a thunk `() => boolean` to enable
- * short-circuit semantics: when `a` is true, the thunk is never called,
- * avoiding potentially expensive computation. This mirrors how `||` works
- * in JavaScript but makes the deferred evaluation explicit in the type.
+ * When `a` is true, `b` is never evaluated -- enabling safe short-circuit
+ * semantics when `b` is a thunk `() => boolean`.
+ *
+ * @param a - First boolean operand
+ * @param b - Second operand: a boolean or a deferred thunk
+ * @returns true when at least one operand is true
  */
-export function or(a: boolean, b: boolean | BoolThunk): boolean {
+export function or(a: boolean, b: boolean | (() => boolean)): boolean {
+  if (typeof a !== 'boolean') return false;
   if (a) return true;
-  return typeof b === 'function' ? (b as BoolThunk)() : b;
+  const resolved = typeof b === 'function' ? b() : b;
+  return resolved === true;
 }
 
 /**
  * Predicate combiner: at least one predicate must return true.
+ *
+ * @param pred1 - First predicate
+ * @param pred2 - Second predicate
+ * @returns A predicate that is the disjunction of pred1 and pred2
  */
-export function orFn<T>(
-  pred1: (x: T) => boolean,
-  pred2: (x: T) => boolean,
-): (x: T) => boolean {
+export function orFn<T>(pred1: Predicate<T>, pred2: Predicate<T>): Predicate<T> {
   return (x: T) => pred1(x) || pred2(x);
 }
 
 /**
- * N-ary: at least one predicate must be true (short-circuits at first true).
+ * N-ary predicate disjunction. At least one predicate must return true.
+ * Short-circuits at first true. Empty list yields false (vacuous falsehood).
+ *
+ * @param predicates - Zero or more predicates to disjoin
+ * @returns A single predicate that is the disjunction of all inputs
  */
-export function orAll<T>(
-  ...predicates: Array<(x: T) => boolean>
-): (x: T) => boolean {
+export function orAll<T>(...predicates: ReadonlyArray<Predicate<T>>): Predicate<T> {
   return (x: T) => {
     for (const pred of predicates) {
       if (pred(x)) return true;
     }
-    return false; // vacuous: no condition satisfied
+    return false;
   };
 }
 

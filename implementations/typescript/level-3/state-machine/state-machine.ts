@@ -1,69 +1,68 @@
 /**
  * state-machine — Level 3 Primitive
  *
- * Manage explicit state transitions with guards and effects.
- * Only defined transitions allowed — invalid events return error Result.
- * Guards can block transitions; actions mutate context; entry/exit effects fire.
+ * Manage explicit state transitions with guards, actions, and entry/exit effects.
+ * Only defined transitions are allowed -- invalid events return error Result.
  * Emits 'transition' events with { from, to, event }.
  *
  * Composes from:
- *   - Level-2 matcher (event-to-transition routing)
- *   - Inline Result<T,E> type
- *   - Inline event emitter
+ *   - Level-2 result (Result type)
+ *   - Level-2 emitter (event system)
  */
 
-import { matcher } from '../../level-2/matcher/index'
-import { Result, ok, err } from '../../level-2/result/index'
+import { type Result, ok, err } from '../../level-2/result/index'
 import { emitter as createEmitter } from '../../level-2/emitter/index'
 
 // ─── Config types ─────────────────────────────────────────────────────────────
 
+/** Context object: mutable extended state. */
 export type Context = Record<string, unknown>
 
-/** A transition target — either a state name or a descriptor. */
+/** A transition target -- either a state name or a descriptor with guard/action. */
 export type TransitionTarget<C extends Context = Context, P = unknown> =
   | string
   | {
-      target: string
-      guard?: (context: C, payload: P) => boolean
-      action?: (context: C, payload: P) => void
+      readonly target: string
+      readonly guard?: (context: C, payload: P) => boolean
+      readonly action?: (context: C, payload: P) => void
     }
 
+/** Configuration for a single state. */
 export interface StateConfig<C extends Context = Context> {
-  on?: Record<string, TransitionTarget<C>>
-  entry?: (context: C) => void
-  exit?: (context: C) => void
+  readonly on?: Readonly<Record<string, TransitionTarget<C>>>
+  readonly entry?: (context: C) => void
+  readonly exit?: (context: C) => void
 }
 
+/** Configuration for the entire machine. */
 export interface MachineConfig<C extends Context = Context> {
-  initial: string
-  states: Record<string, StateConfig<C>>
-  context?: C
+  readonly initial: string
+  readonly states: Readonly<Record<string, StateConfig<C>>>
+  readonly context?: C
 }
 
 // ─── Machine ──────────────────────────────────────────────────────────────────
 
+/** Payload emitted on transition. */
 export interface TransitionEvent<C extends Context = Context> {
-  from: string
-  to: string
-  event: string
+  readonly from: string
+  readonly to: string
+  readonly event: string
 }
 
+/** The state machine handle. */
 export interface Machine<C extends Context = Context> {
-  /** Send an event, optionally with a payload. Returns Result<new state, Error>. */
+  /** Send an event, optionally with a payload. */
   send(event: string, payload?: unknown): Result<string, Error>
   /** Current state name. */
   state(): string
-  /** Current context (returns a defensive copy). */
+  /** Current context (defensive copy). */
   context(): C
   /** True if machine is in the given state. */
   matches(state: string): boolean
-  /**
-   * True if the given event can be sent from the current state
-   * (transition exists AND guard passes with current context).
-   */
+  /** True if the event can fire (transition exists AND guard passes). */
   can(event: string, payload?: unknown): boolean
-  /** Listen to 'transition' events. Returns an unsubscribe function. */
+  /** Listen to 'transition' events. */
   on(event: 'transition', handler: (data: TransitionEvent<C>) => void): () => void
   /** Reset to initial state and context. */
   reset(): void
@@ -71,7 +70,7 @@ export interface Machine<C extends Context = Context> {
   toJSON(): { state: string; context: C }
 }
 
-// ─── Implementation ───────────────────────────────────────────────────────────
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function resolveTransition<C extends Context>(
   raw: TransitionTarget<C>,
@@ -80,48 +79,38 @@ function resolveTransition<C extends Context>(
   return raw as { target: string; guard?: (ctx: C, payload: unknown) => boolean; action?: (ctx: C, payload: unknown) => void }
 }
 
-/** Create a finite state machine with guards, actions, and transition events. */
+const cloneContext = <C extends Context>(ctx: C): C =>
+  JSON.parse(JSON.stringify(ctx)) as C
+
+// ─── Implementation ───────────────────────────────────────────────────────────
+
+/**
+ * Create a finite state machine with guards, actions, and transition events.
+ *
+ * @example
+ * const machine = stateMachine({
+ *   initial: 'idle',
+ *   states: {
+ *     idle: { on: { START: 'running' } },
+ *     running: { on: { STOP: 'idle' } },
+ *   },
+ * })
+ * machine.send('START') // Ok('running')
+ */
 export function stateMachine<C extends Context = Context>(
   config: MachineConfig<C>,
 ): Machine<C> {
-  // Validate config has initial state
   if (!config.states[config.initial]) {
     throw new Error(`Initial state '${config.initial}' is not defined in states`)
   }
 
-  // Mutable private state
   let currentState = config.initial
-  // Deep-copy initial context to isolate mutations
-  let currentContext: C = config.context
-    ? (JSON.parse(JSON.stringify(config.context)) as C)
-    : ({} as C)
+  let currentContext: C = config.context ? cloneContext(config.context) : ({} as C)
 
-  // Save initial snapshot for reset()
   const initialState = config.initial
-  const initialContext: C = config.context
-    ? (JSON.parse(JSON.stringify(config.context)) as C)
-    : ({} as C)
+  const initialContext: C = config.context ? cloneContext(config.context) : ({} as C)
 
   const events = createEmitter()
-
-  // Cache event matchers per state to avoid rebuilding on every send()
-  const matcherCache = new Map<string, ReturnType<ReturnType<typeof matcher<string, TransitionTarget<C>>>['build']>>()
-
-  function getEventMatcher(stateName: string) {
-    let cached = matcherCache.get(stateName)
-    if (cached) return cached
-
-    const stateConf = config.states[stateName]
-    const stateEvents = stateConf?.on ?? {}
-
-    let m = matcher<string, TransitionTarget<C>>()
-    for (const [eventName, target] of Object.entries(stateEvents)) {
-      m = m.when(eventName, () => target)
-    }
-    cached = m.build()
-    matcherCache.set(stateName, cached)
-    return cached
-  }
 
   return {
     send(event: string, payload?: unknown): Result<string, Error> {
@@ -130,84 +119,46 @@ export function stateMachine<C extends Context = Context>(
         return err(new Error(`State '${currentState}' is not defined`))
       }
 
-      // Look up the transition using cached L2 matcher
-      const eventMatcher = getEventMatcher(currentState)
-      let raw: TransitionTarget<C>
-      try {
-        raw = eventMatcher(event)
-      } catch {
-        // MatchError — no transition defined for this event
-        return err(
-          new Error(
-            `No transition for event '${event}' in state '${currentState}'`,
-          ),
-        )
+      const raw = stateConf.on?.[event]
+      if (raw === undefined) {
+        return err(new Error(`No transition for event '${event}' in state '${currentState}'`))
       }
 
       const transition = resolveTransition(raw)
 
-      // Check guard
       if (transition.guard && !transition.guard(currentContext, payload ?? null)) {
-        return err(
-          new Error(
-            `Guard rejected event '${event}' in state '${currentState}'`,
-          ),
-        )
+        return err(new Error(`Guard rejected event '${event}' in state '${currentState}'`))
       }
 
-      // Validate target state exists
       if (!config.states[transition.target]) {
         return err(new Error(`Target state '${transition.target}' is not defined`))
       }
 
-      // Perform the transition
       const fromState = currentState
       const toState = transition.target
 
-      // 1. Exit effect
       stateConf.exit?.(currentContext)
-
-      // 2. Action (can mutate context)
       transition.action?.(currentContext, payload ?? null)
-
-      // 3. Update state
       currentState = toState
-
-      // 4. Entry effect
       config.states[toState].entry?.(currentContext)
-
-      // 5. Emit transition event
       events.emit('transition', { from: fromState, to: toState, event })
 
       return ok(currentState)
     },
 
-    state(): string {
-      return currentState
-    },
+    state: () => currentState,
 
-    context(): C {
-      // Return a defensive copy so callers cannot mutate internal state
-      return JSON.parse(JSON.stringify(currentContext)) as C
-    },
+    context: () => cloneContext(currentContext),
 
-    matches(state: string): boolean {
-      return currentState === state
-    },
+    matches: (state: string) => currentState === state,
 
     can(event: string, payload?: unknown): boolean {
       const stateConf = config.states[currentState]
-      if (!stateConf?.on?.[event]) return false
-
-      const raw = stateConf.on[event]
+      const raw = stateConf?.on?.[event]
+      if (raw === undefined) return false
       const transition = resolveTransition(raw as TransitionTarget<C>)
-
       if (transition.guard) {
-        try {
-          return transition.guard(currentContext, payload ?? null)
-        } catch {
-          return false
-        }
+        try { return transition.guard(currentContext, payload ?? null) } catch { return false }
       }
       return true
     },
@@ -218,12 +169,10 @@ export function stateMachine<C extends Context = Context>(
 
     reset(): void {
       currentState = initialState
-      currentContext = JSON.parse(JSON.stringify(initialContext)) as C
+      currentContext = cloneContext(initialContext)
     },
 
-    toJSON(): { state: string; context: C } {
-      return { state: currentState, context: JSON.parse(JSON.stringify(currentContext)) as C }
-    },
+    toJSON: () => ({ state: currentState, context: cloneContext(currentContext) }),
   }
 }
 

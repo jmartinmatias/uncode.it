@@ -64,6 +64,7 @@ Unsubscribe = Callable[[], None]
 # ─── Shallow equality helper ───────────────────────────────────────────────────
 
 def _shallow_equal(a: Any, b: Any) -> bool:
+    """Shallow equality: identity check, then dict key-by-key ``is``, else ``==``."""
     if a is b:
         return True
     if a is None or b is None:
@@ -71,7 +72,7 @@ def _shallow_equal(a: Any, b: Any) -> bool:
     if type(a) is not type(b):
         return False
     if isinstance(a, dict) and isinstance(b, dict):
-        if set(a.keys()) != set(b.keys()):
+        if a.keys() != b.keys():
             return False
         return all(a[k] is b[k] for k in a)
     return a == b

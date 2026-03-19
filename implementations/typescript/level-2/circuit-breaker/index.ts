@@ -1,35 +1,29 @@
 /**
  * circuit-breaker — Level 2 Primitive
  * Fault tolerance via the circuit breaker pattern.
- * States: closed (normal) → open (fail-fast) → half-open (probe) → closed.
- *
- * Design notes:
- * - The generic constraint `T extends (...args: any[]) => any` uses `any[]`
- *   intentionally: this is the standard TypeScript idiom for "any callable",
- *   matching the built-in `Parameters<T>` / `ReturnType<T>` utility types.
- *   Using `unknown[]` would break call-site type inference.
- * - `Date.now()` is used directly for simplicity. For testing with controlled
- *   time, inject a custom clock via the `now` option, or use fake timers
- *   (e.g. `vi.useFakeTimers()`, `sinon.useFakeTimers()`).
+ * States: closed (normal) -> open (fail-fast) -> half-open (probe) -> closed.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** The three possible states of a circuit breaker. */
 export type CircuitState = 'closed' | 'open' | 'half-open'
 
+/** Configuration for a circuit breaker. */
 export interface CircuitBreakerOptions {
   /** Number of failures before opening the circuit. Default: 5. */
-  failureThreshold?: number
+  readonly failureThreshold?: number
   /** Number of successes in half-open before closing. Default: 1. */
-  successThreshold?: number
+  readonly successThreshold?: number
   /** Milliseconds to wait before probing (half-open). Default: 60000. */
-  timeout?: number
+  readonly timeout?: number
   /** Callback on state transitions. */
-  onStateChange?: (from: CircuitState, to: CircuitState) => void
+  readonly onStateChange?: (from: CircuitState, to: CircuitState) => void
   /** Injectable clock for testability. Default: Date.now. */
-  now?: () => number
+  readonly now?: () => number
 }
 
+/** Error thrown when the circuit breaker is open. */
 export class CircuitBreakerOpenError extends Error {
   constructor() {
     super('Circuit breaker is open')
@@ -37,9 +31,10 @@ export class CircuitBreakerOpenError extends Error {
   }
 }
 
-export interface CircuitBreakerHandle<T extends (...args: any[]) => any> {
+/** Handle returned by `circuitBreaker` to call the wrapped function and inspect state. */
+export interface CircuitBreakerHandle<T extends (...args: Parameters<T>) => ReturnType<T>> {
   /** Call the wrapped function through the circuit breaker. */
-  call: T
+  readonly call: T
   /** Get current state. */
   getState(): CircuitState
   /** Get current failure count. */
@@ -52,6 +47,18 @@ export interface CircuitBreakerHandle<T extends (...args: any[]) => any> {
 
 // ─── Implementation ──────────────────────────────────────────────────────────
 
+/**
+ * Wrap a function with a circuit breaker for fault tolerance.
+ *
+ * When the wrapped function fails `failureThreshold` times, the circuit opens
+ * and subsequent calls throw `CircuitBreakerOpenError` immediately. After
+ * `timeout` ms the circuit moves to half-open and allows a probe call through.
+ * If `successThreshold` probes succeed, the circuit closes again.
+ *
+ * @example
+ * const cb = circuitBreaker(fetchAPI, { failureThreshold: 3, timeout: 10000 })
+ * try { await cb.call('/data') } catch (e) { ... }
+ */
 export function circuitBreaker<T extends (...args: any[]) => any>(
   fn: T,
   options: CircuitBreakerOptions = {},
@@ -69,7 +76,7 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
   let successCount = 0
   let lastStateChangeTime = now()
 
-  function changeState(next: CircuitState): void {
+  const changeState = (next: CircuitState): void => {
     const prev = state
     if (prev === next) return
     state = next
@@ -77,14 +84,14 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     onStateChange?.(prev, next)
   }
 
-  function checkState(): void {
+  const checkState = (): void => {
     if (state === 'open' && now() - lastStateChangeTime >= timeout) {
       changeState('half-open')
       successCount = 0
     }
   }
 
-  function onSuccess(): void {
+  const onSuccess = (): void => {
     if (state === 'half-open') {
       successCount++
       if (successCount >= successThreshold) {
@@ -92,12 +99,11 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
         failureCount = 0
       }
     } else if (state === 'closed') {
-      // Successful call in closed state — reset failure count
       failureCount = 0
     }
   }
 
-  function onFailure(): void {
+  const onFailure = (): void => {
     if (state === 'half-open') {
       changeState('open')
     } else if (state === 'closed') {
@@ -108,7 +114,7 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     }
   }
 
-  const call = ((...args: any[]) => {
+  const call = ((...args: Parameters<T>): ReturnType<T> => {
     checkState()
 
     if (state === 'open') {
@@ -118,12 +124,11 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     try {
       const result = fn(...args)
 
-      // Handle async (Promise-returning) functions
       if (result && typeof result === 'object' && typeof result.then === 'function') {
         return (result as Promise<unknown>).then(
           (value) => { onSuccess(); return value },
           (error) => { onFailure(); throw error },
-        )
+        ) as ReturnType<T>
       }
 
       onSuccess()
@@ -140,9 +145,7 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
       checkState()
       return state
     },
-    getFailureCount(): number {
-      return failureCount
-    },
+    getFailureCount: () => failureCount,
     reset(): void {
       changeState('closed')
       failureCount = 0

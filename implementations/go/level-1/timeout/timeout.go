@@ -1,3 +1,5 @@
+// Package timeout provides bounded execution: wraps an operation with a time
+// limit, failing with a distinct TimeoutError if it exceeds the deadline.
 package timeout
 
 import (
@@ -7,8 +9,10 @@ import (
 )
 
 // TimeoutError is returned when an operation exceeds its time limit.
+// It is a distinct error type so callers can match it with errors.As.
 type TimeoutError struct {
-	Message string
+	Duration time.Duration
+	Message  string
 }
 
 func (e *TimeoutError) Error() string {
@@ -16,23 +20,25 @@ func (e *TimeoutError) Error() string {
 }
 
 // Timeout runs operation concurrently and returns its result if it completes
-// within ms milliseconds. If the timer fires first, TimeoutError is returned
+// within ms milliseconds. If the timer fires first, a TimeoutError is returned
 // and onTimeout (if provided) is called.
-// ms <= 0 causes an immediate TimeoutError.
 //
-// Goroutine lifecycle: when the operation exceeds the timeout, the spawned
-// goroutine may continue running until it completes. The result channel is
-// buffered so the goroutine never blocks on send.
+// ms <= 0 causes an immediate TimeoutError without starting the operation.
+// The operation's own errors propagate unchanged (not wrapped as TimeoutError).
+//
 // For cancellable operations, use TimeoutWithContext.
 func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
+	dur := time.Duration(ms) * time.Millisecond
 
 	if ms <= 0 {
-		msg := fmt.Sprintf("operation timed out after %dms", ms)
 		if len(onTimeout) > 0 {
 			onTimeout[0]()
 		}
-		return zero, &TimeoutError{Message: msg}
+		return zero, &TimeoutError{
+			Duration: dur,
+			Message:  fmt.Sprintf("operation timed out after %dms", ms),
+		}
 	}
 
 	type result struct {
@@ -42,39 +48,44 @@ func Timeout[T any](operation func() (T, error), ms int, onTimeout ...func()) (T
 	ch := make(chan result, 1)
 
 	go func() {
-		val, err := operation()
-		ch <- result{val, err}
+		v, err := operation()
+		ch <- result{v, err}
 	}()
+
+	timer := time.NewTimer(dur)
+	defer timer.Stop()
 
 	select {
 	case r := <-ch:
 		return r.val, r.err
-	case <-time.After(time.Duration(ms) * time.Millisecond):
+	case <-timer.C:
 		if len(onTimeout) > 0 {
 			onTimeout[0]()
 		}
 		return zero, &TimeoutError{
-			Message: fmt.Sprintf("operation timed out after %dms", ms),
+			Duration: dur,
+			Message:  fmt.Sprintf("operation timed out after %dms", ms),
 		}
 	}
 }
 
 // TimeoutWithContext runs a context-aware operation with a deadline.
-// When the timeout expires, the context is cancelled, allowing cooperative
-// cancellation of the operation and preventing goroutine leaks.
+// When the timeout expires, the context is cancelled for cooperative cancellation.
 func TimeoutWithContext[T any](ctx context.Context, operation func(context.Context) (T, error), ms int, onTimeout ...func()) (T, error) {
 	var zero T
+	dur := time.Duration(ms) * time.Millisecond
 
 	if ms <= 0 {
-		msg := fmt.Sprintf("operation timed out after %dms", ms)
 		if len(onTimeout) > 0 {
 			onTimeout[0]()
 		}
-		return zero, &TimeoutError{Message: msg}
+		return zero, &TimeoutError{
+			Duration: dur,
+			Message:  fmt.Sprintf("operation timed out after %dms", ms),
+		}
 	}
 
-	deadline := time.Duration(ms) * time.Millisecond
-	ctx, cancel := context.WithTimeout(ctx, deadline)
+	ctx, cancel := context.WithTimeout(ctx, dur)
 	defer cancel()
 
 	type result struct {
@@ -84,8 +95,8 @@ func TimeoutWithContext[T any](ctx context.Context, operation func(context.Conte
 	ch := make(chan result, 1)
 
 	go func() {
-		val, err := operation(ctx)
-		ch <- result{val, err}
+		v, err := operation(ctx)
+		ch <- result{v, err}
 	}()
 
 	select {
@@ -96,7 +107,29 @@ func TimeoutWithContext[T any](ctx context.Context, operation func(context.Conte
 			onTimeout[0]()
 		}
 		return zero, &TimeoutError{
-			Message: fmt.Sprintf("operation timed out after %dms", ms),
+			Duration: dur,
+			Message:  fmt.Sprintf("operation timed out after %dms", ms),
 		}
 	}
+}
+
+// IsTimeout reports whether err is a TimeoutError.
+func IsTimeout(err error) bool {
+	var te *TimeoutError
+	return err != nil && fmt.Errorf("%w", err) != nil && isTimeoutError(err, &te)
+}
+
+func isTimeoutError(err error, te **TimeoutError) bool {
+	for err != nil {
+		if t, ok := err.(*TimeoutError); ok {
+			*te = t
+			return true
+		}
+		if u, ok := err.(interface{ Unwrap() error }); ok {
+			err = u.Unwrap()
+		} else {
+			return false
+		}
+	}
+	return false
 }

@@ -1,21 +1,20 @@
 /**
- * filter — Level 1 Primitive
+ * filter -- Level 1 Primitive
  *
  * Keep only elements that satisfy a predicate.
- * Accepts any `Iterable<A>` and returns `A[]` — arrays are the universal
- * composable collection type in TypeScript pipelines.
+ * Curried and pipe-friendly: `filter(predicate)` returns a reusable function.
  */
 
 /**
- * Create a curried filter that keeps elements where `predicate` returns true.
+ * Create a curried filter that keeps elements where `predicate` returns truthy.
  *
- * @param predicate - Test function; must return `boolean`
+ * @param predicate - Test function receiving `(element, index)`
  * @returns A function that filters any `Iterable<A>` into `A[]`
  */
-export function filter<A>(
-  predicate: (element: A, index: number) => boolean
-): (collection: Iterable<A>) => A[] {
-  return (collection: Iterable<A>): A[] => {
+export const filter = <A>(
+  predicate: (element: A, index: number) => boolean,
+): (collection: Iterable<A>) => A[] =>
+  (collection) => {
     const result: A[] = []
     let index = 0
     for (const element of collection) {
@@ -26,19 +25,18 @@ export function filter<A>(
     }
     return result
   }
-}
 
 /**
  * Async variant of `filter`. Predicates are evaluated sequentially to
  * preserve deterministic ordering when predicates have side effects.
  *
- * @param predicate - Async test function; must resolve to `boolean`
+ * @param predicate - Async test function receiving `(element, index)`
  * @returns A function that filters any `Iterable<A>` into `Promise<A[]>`
  */
-export function filterAsync<A>(
-  predicate: (element: A, index: number) => boolean | Promise<boolean>
-): (collection: Iterable<A>) => Promise<A[]> {
-  return async (collection: Iterable<A>): Promise<A[]> => {
+export const filterAsync = <A>(
+  predicate: (element: A, index: number) => boolean | Promise<boolean>,
+): (collection: Iterable<A>) => Promise<A[]> =>
+  async (collection) => {
     const result: A[] = []
     let index = 0
     for (const element of collection) {
@@ -49,6 +47,5 @@ export function filterAsync<A>(
     }
     return result
   }
-}
 
 export default { filter, filterAsync }

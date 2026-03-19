@@ -1,112 +1,97 @@
 /**
- * is-type -- Type inspection
+ * is-type -- Level 0 Primitive
  *
- * Determine what kind of value something is.
+ * Type inspection. Determine what kind of value something is.
  * The primitive that enables runtime dispatch and validation.
  *
  * Detection strategy:
- * - Pairs are detected by checking for the `_isPair` property (as produced by the pair module).
- * - Nothing is detected by reference equality with the nothing singleton.
- *
- * @remarks
- * The nothing singleton is imported from the sibling `nothing` module. This is
- * a compile-time dependency on a co-located Level 0 primitive, not a runtime
- * service locator. The symbol identity is guaranteed by module resolution.
+ * - Nothing: reference equality with the nothing singleton
+ * - Pairs: detected via the `_isPair` brand property (as set by the pair module)
+ * - Lists: Array.isArray
+ * - Everything else: typeof
  */
 
 import { nothing as nothingSingleton, type Nothing } from '../nothing/index.js';
 import { type Pair } from '../pair/index.js';
 
+/** The set of type names returned by isType. */
+export type TypeName =
+  | 'number'
+  | 'string'
+  | 'boolean'
+  | 'function'
+  | 'pair'
+  | 'list'
+  | 'nothing'
+  | 'null'
+  | 'undefined'
+  | 'object';
+
 /**
- * Get the type name of a value.
+ * Get the runtime type name of a value.
+ *
+ * @param value - Any value to inspect
+ * @returns A string identifying the type
  */
-export function isType(value: unknown): string {
-  if (value === nothingSingleton) {
-    return 'nothing';
-  }
-
-  if (
-    value !== null &&
-    typeof value === 'object' &&
-    '_isPair' in value &&
-    (value as Record<string, unknown>)._isPair === true
-  ) {
-    return 'pair';
-  }
-
-  if (value === null) {
-    return 'null';
-  }
-
-  if (value === undefined) {
-    return 'undefined';
-  }
-
-  if (Array.isArray(value)) {
-    return 'list';
-  }
+export function isType(value: unknown): TypeName {
+  if (value === nothingSingleton) return 'nothing';
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
 
   const t = typeof value;
+  if (t !== 'object') return t as TypeName;
 
-  if (t === 'object') {
-    return 'object';
-  }
+  if (isPair(value)) return 'pair';
+  if (Array.isArray(value)) return 'list';
 
-  return t;
+  return 'object';
 }
 
 /**
- * Check if value is a finite number (excludes NaN and +/-Infinity).
- *
- * Returns false for NaN because NaN represents a failed numeric computation,
- * not a usable number. Use `typeof x === 'number'` if you need to include NaN.
+ * Check if value is a number (includes NaN and Infinity, as they are
+ * typeof "number"). Excludes NaN for practical safety -- NaN represents
+ * a failed computation, not a usable number.
  */
 export function isNumber(value: unknown): value is number {
   return typeof value === 'number' && !Number.isNaN(value);
 }
 
-/**
- * Check if value is a string.
- */
+/** Check if value is a string. */
 export function isString(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-/**
- * Check if value is a boolean.
- */
+/** Check if value is a boolean. */
 export function isBool(value: unknown): value is boolean {
   return typeof value === 'boolean';
 }
 
-/**
- * Check if value is a function.
- */
+/** Check if value is a function. */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
 export function isFunction(value: unknown): value is Function {
   return typeof value === 'function';
 }
 
-/**
- * Check if value is a list (array).
- */
+/** Check if value is a list (array). */
 export function isList(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
 /**
- * Check if value is a pair (has `_isPair: true` as set by the pair module).
+ * Check if value is a pair (has `_isPair: true` brand as set by the pair module).
+ * Uses Object.prototype.hasOwnProperty to prevent prototype pollution.
  */
 export function isPair<A = unknown, B = unknown>(value: unknown): value is Pair<A, B> {
   return (
     value !== null &&
     typeof value === 'object' &&
-    '_isPair' in value &&
+    Object.prototype.hasOwnProperty.call(value, '_isPair') &&
     (value as Record<string, unknown>)._isPair === true
   );
 }
 
 /**
- * Check if value is nothing (reference equality with the nothing singleton).
+ * Check if value is the nothing singleton.
  */
 export function isNothingType(value: unknown): value is Nothing {
   return value === nothingSingleton;

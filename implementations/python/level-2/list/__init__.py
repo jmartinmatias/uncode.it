@@ -4,21 +4,26 @@ list — Functional Linked List
 Immutable singly-linked list with structural sharing for memory-efficient
 operations and predictable functional composition.
 
-Structure: list<T> = Nil | Cons(head: T, tail: list<T>)
+Structure: ``list<T> = Nil | Cons(head: T, tail: list<T>)``
 
-Structural sharing: prepend/cons is O(1), tail reuses existing structure.
+Structural sharing: ``cons`` is O(1); ``tail`` reuses existing structure.
+
+Iterative implementations:
+    ``map``, ``filter``, ``append``, and ``flat_map`` use an iterative
+    collect-then-build approach to avoid stack overflow on large lists.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Generic, TypeVar, Optional, Iterator, Any
-from functools import reduce as _reduce
+from typing import Any, Callable, Generic, Iterator, Optional, TypeVar
 
 T = TypeVar("T")
 U = TypeVar("U")
 R = TypeVar("R")
 
+
+# ── Core types ───────────────────────────────────────────────────────────
 
 class FList(Generic[T]):
     """Base class for functional linked list nodes."""
@@ -38,35 +43,30 @@ class Nil(FList):
 
 @dataclass(frozen=True, slots=True)
 class Cons(FList, Generic[T]):
-    """Represents a list node with a head element and tail list."""
+    """A list node: ``head`` element paired with a ``tail`` list."""
     head: T
     tail: FList
 
     def __repr__(self) -> str:
-        elements = []
+        parts: list[str] = []
         node: FList = self
         while isinstance(node, Cons):
-            elements.append(repr(node.head))
+            parts.append(repr(node.head))
             node = node.tail
-        return f"[{', '.join(elements)}]"
+        return f"[{', '.join(parts)}]"
 
     def __len__(self) -> int:
         return length(self)
 
 
-# The List type alias
 List = FList
-
-# Singleton for Nil
 NIL = Nil()
 
 
-def nil() -> Nil:
-    """
-    Create empty list.
+# ── Constructors ─────────────────────────────────────────────────────────
 
-    Returns:
-        Nil (empty list)
+def nil() -> Nil:
+    """Create an empty list.
 
     Example:
         >>> nil()
@@ -76,15 +76,7 @@ def nil() -> Nil:
 
 
 def cons(head: T, tail: FList) -> Cons[T]:
-    """
-    Prepend element to list (O(1), structural sharing).
-
-    Args:
-        head: The element to prepend
-        tail: The existing list
-
-    Returns:
-        New Cons node with head prepended to tail
+    """Prepend *head* to *tail* (O(1), structural sharing).
 
     Example:
         >>> cons(1, cons(2, nil()))
@@ -93,89 +85,42 @@ def cons(head: T, tail: FList) -> Cons[T]:
     return Cons(head, tail)
 
 
+# ── Predicates / accessors ───────────────────────────────────────────────
+
 def is_empty(lst: FList) -> bool:
-    """
-    Check if list is empty.
-
-    Args:
-        lst: A functional list
-
-    Returns:
-        True if Nil, False if Cons
+    """Return ``True`` if *lst* is ``Nil``.
 
     Example:
         >>> is_empty(nil())
         True
-        >>> is_empty(cons(1, nil()))
-        False
     """
     return isinstance(lst, Nil)
 
 
 def head(lst: FList[T]) -> T:
-    """
-    Get first element or raise if empty.
-
-    Args:
-        lst: A non-empty functional list
-
-    Returns:
-        The head element
+    """Return the first element.
 
     Raises:
-        ValueError: If the list is empty
-
-    Example:
-        >>> head(cons(1, cons(2, nil())))
-        1
+        ValueError: If the list is empty.
     """
-    match lst:
-        case Cons(head=h):
-            return h
-        case Nil():
-            raise ValueError("head called on empty list")
+    if isinstance(lst, Cons):
+        return lst.head
+    raise ValueError("head called on empty list")
 
 
 def tail(lst: FList[T]) -> FList[T]:
-    """
-    Get all elements except first, or raise if empty.
-
-    Args:
-        lst: A non-empty functional list
-
-    Returns:
-        The tail list (structural sharing, O(1))
+    """Return everything after the first element (O(1), structural sharing).
 
     Raises:
-        ValueError: If the list is empty
-
-    Example:
-        >>> tail(cons(1, cons(2, cons(3, nil()))))
-        [2, 3]
+        ValueError: If the list is empty.
     """
-    match lst:
-        case Cons(tail=t):
-            return t
-        case Nil():
-            raise ValueError("tail called on empty list")
+    if isinstance(lst, Cons):
+        return lst.tail
+    raise ValueError("tail called on empty list")
 
 
 def length(lst: FList) -> int:
-    """
-    Get number of elements.
-
-    Args:
-        lst: A functional list
-
-    Returns:
-        The number of elements
-
-    Example:
-        >>> length(cons(1, cons(2, cons(3, nil()))))
-        3
-        >>> length(nil())
-        0
-    """
+    """Count the number of elements (O(n))."""
     count = 0
     node = lst
     while isinstance(node, Cons):
@@ -184,39 +129,29 @@ def length(lst: FList) -> int:
     return count
 
 
+# ── Operations ───────────────────────────────────────────────────────────
+
 def append(lst1: FList[T], lst2: FList[T]) -> FList[T]:
-    """
-    Concatenate two lists.
-
-    Structurally shares lst2 (appended to tail of lst1 copy).
-
-    Args:
-        lst1: First list
-        lst2: Second list
-
-    Returns:
-        New list with elements of lst1 followed by elements of lst2
+    """Concatenate two lists. Structurally shares *lst2*.
 
     Example:
         >>> append(from_python([1, 2]), from_python([3, 4]))
         [1, 2, 3, 4]
     """
-    match lst1:
-        case Nil():
-            return lst2
-        case Cons(head=h, tail=t):
-            return Cons(h, append(t, lst2))
+    # Collect lst1 elements, then build from right
+    elements: list[T] = []
+    node = lst1
+    while isinstance(node, Cons):
+        elements.append(node.head)
+        node = node.tail
+    result: FList[T] = lst2
+    for elem in reversed(elements):
+        result = Cons(elem, result)
+    return result
 
 
 def reverse(lst: FList[T]) -> FList[T]:
-    """
-    Reverse list order.
-
-    Args:
-        lst: A functional list
-
-    Returns:
-        New list with elements in reverse order
+    """Reverse list order (O(n)).
 
     Example:
         >>> reverse(from_python([1, 2, 3]))
@@ -231,69 +166,44 @@ def reverse(lst: FList[T]) -> FList[T]:
 
 
 def map(lst: FList[T], fn: Callable[[T], U]) -> FList[U]:
-    """
-    Apply function to each element.
-
-    Args:
-        lst: A functional list
-        fn: Function to apply to each element
-
-    Returns:
-        New list with fn applied to each element
+    """Apply *fn* to each element, returning a new list.
 
     Example:
         >>> map(from_python([1, 2, 3]), lambda x: x * 2)
         [2, 4, 6]
     """
-    def _map_recursive(node: FList[T]) -> FList[U]:
-        match node:
-            case Nil():
-                return NIL
-            case Cons(head=h, tail=t):
-                return Cons(fn(h), _map_recursive(t))
-    return _map_recursive(lst)
+    collected: list[U] = []
+    node = lst
+    while isinstance(node, Cons):
+        collected.append(fn(node.head))
+        node = node.tail
+    result: FList[U] = NIL
+    for elem in reversed(collected):
+        result = Cons(elem, result)
+    return result
 
 
 def filter(lst: FList[T], predicate: Callable[[T], bool]) -> FList[T]:
-    """
-    Keep elements matching predicate.
-
-    Args:
-        lst: A functional list
-        predicate: Function that tests each element
-
-    Returns:
-        New list with only elements where predicate returns True
+    """Keep elements matching *predicate*.
 
     Example:
         >>> filter(from_python([1, 2, 3, 4]), lambda x: x > 2)
         [3, 4]
     """
-    result: FList[T] = NIL
-    # Collect matching elements, then build list in order
-    matching = []
+    matching: list[T] = []
     node = lst
     while isinstance(node, Cons):
         if predicate(node.head):
             matching.append(node.head)
         node = node.tail
-    # Build list from right to left
-    for element in reversed(matching):
-        result = Cons(element, result)
+    result: FList[T] = NIL
+    for elem in reversed(matching):
+        result = Cons(elem, result)
     return result
 
 
 def fold(lst: FList[T], initial: R, fn: Callable[[R, T], R]) -> R:
-    """
-    Reduce list to single value (left-associative fold).
-
-    Args:
-        lst: A functional list
-        initial: Starting accumulator value
-        fn: Function (accumulator, element) -> new accumulator
-
-    Returns:
-        Final accumulated value
+    """Left-associative fold (reduce).
 
     Example:
         >>> fold(from_python([1, 2, 3]), 0, lambda acc, x: acc + x)
@@ -312,49 +222,30 @@ def equals(
     lst2: FList,
     eq_fn: Optional[Callable[[Any, Any], bool]] = None,
 ) -> bool:
-    """
-    Compare two lists for equality.
+    """Compare two lists for structural equality.
 
     Args:
-        lst1: First list
-        lst2: Second list
-        eq_fn: Optional custom equality function. Defaults to ==
-
-    Returns:
-        True if lists have same length and equal elements pairwise
-
-    Example:
-        >>> equals(from_python([1, 2]), from_python([1, 2]))
-        True
-        >>> equals(from_python([1, 2]), from_python([1, 3]))
-        False
+        lst1: First list.
+        lst2: Second list.
+        eq_fn: Custom element comparison (defaults to ``==``).
     """
     compare = eq_fn or (lambda a, b: a == b)
-    node1 = lst1
-    node2 = lst2
-    while isinstance(node1, Cons) and isinstance(node2, Cons):
-        if not compare(node1.head, node2.head):
+    n1, n2 = lst1, lst2
+    while isinstance(n1, Cons) and isinstance(n2, Cons):
+        if not compare(n1.head, n2.head):
             return False
-        node1 = node1.tail
-        node2 = node2.tail
-    return isinstance(node1, Nil) and isinstance(node2, Nil)
+        n1, n2 = n1.tail, n2.tail
+    return isinstance(n1, Nil) and isinstance(n2, Nil)
 
+
+# ── Conversion ───────────────────────────────────────────────────────────
 
 def from_python(iterable) -> FList:
-    """
-    Create a functional list from a Python iterable.
-
-    Args:
-        iterable: Any iterable (list, tuple, generator, etc.)
-
-    Returns:
-        A functional linked list with the same elements
+    """Create a functional list from any Python iterable.
 
     Example:
         >>> from_python([1, 2, 3])
         [1, 2, 3]
-        >>> from_python("abc")
-        ['a', 'b', 'c']
     """
     items = list(iterable)
     result: FList = NIL
@@ -364,20 +255,13 @@ def from_python(iterable) -> FList:
 
 
 def to_python(lst: FList[T]) -> list:
-    """
-    Convert functional list to Python list.
-
-    Args:
-        lst: A functional list
-
-    Returns:
-        Python list with same elements in same order
+    """Convert a functional list to a Python list.
 
     Example:
         >>> to_python(from_python([1, 2, 3]))
         [1, 2, 3]
     """
-    result = []
+    result: list[T] = []
     node = lst
     while isinstance(node, Cons):
         result.append(node.head)
@@ -385,16 +269,10 @@ def to_python(lst: FList[T]) -> list:
     return result
 
 
+# ── Extra operations ─────────────────────────────────────────────────────
+
 def take(lst: FList[T], n: int) -> FList[T]:
-    """
-    Create new list with first n elements.
-
-    Args:
-        lst: A functional list
-        n: Number of elements to take
-
-    Returns:
-        New list with at most n elements from the start
+    """Return a new list with the first *n* elements.
 
     Example:
         >>> take(from_python([1, 2, 3, 4]), 2)
@@ -402,23 +280,20 @@ def take(lst: FList[T], n: int) -> FList[T]:
     """
     if n <= 0:
         return NIL
-    match lst:
-        case Nil():
-            return NIL
-        case Cons(head=h, tail=t):
-            return Cons(h, take(t, n - 1))
+    collected: list[T] = []
+    node = lst
+    while n > 0 and isinstance(node, Cons):
+        collected.append(node.head)
+        node = node.tail
+        n -= 1
+    result: FList[T] = NIL
+    for elem in reversed(collected):
+        result = Cons(elem, result)
+    return result
 
 
 def drop(lst: FList[T], n: int) -> FList[T]:
-    """
-    Create new list skipping first n elements.
-
-    Args:
-        lst: A functional list
-        n: Number of elements to skip
-
-    Returns:
-        New list with first n elements removed (structural sharing)
+    """Skip the first *n* elements (O(n), structural sharing for tail).
 
     Example:
         >>> drop(from_python([1, 2, 3, 4]), 2)
@@ -433,35 +308,21 @@ def drop(lst: FList[T], n: int) -> FList[T]:
 
 
 def flat_map(lst: FList[T], fn: Callable[[T], FList[U]]) -> FList[U]:
-    """
-    Apply function that returns list to each element and flatten.
-
-    Args:
-        lst: A functional list
-        fn: Function that returns a list for each element
-
-    Returns:
-        Flattened list of all results
+    """Apply *fn* to each element, flatten the resulting lists.
 
     Example:
-        >>> flat_map(from_python([1, 2, 3]), lambda x: from_python([x, x*10]))
-        [1, 10, 2, 20, 3, 30]
+        >>> flat_map(from_python([1, 2]), lambda x: from_python([x, x * 10]))
+        [1, 10, 2, 20]
     """
-    result: FList[U] = NIL
-    elements = to_python(lst)
-    # Process in reverse to build efficiently
-    for element in reversed(elements):
-        inner = fn(element)
-        result = append(inner, result)
-    return result
-
-
-def __iter_list(lst: FList[T]) -> Iterator[T]:
-    """Internal iterator over list elements."""
+    segments: list[FList[U]] = []
     node = lst
     while isinstance(node, Cons):
-        yield node.head
+        segments.append(fn(node.head))
         node = node.tail
+    result: FList[U] = NIL
+    for seg in reversed(segments):
+        result = append(seg, result)
+    return result
 
 
 __all__ = [

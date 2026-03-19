@@ -1,3 +1,5 @@
+// Package debounce delays execution until input settles. If called again
+// before the delay expires, the timer resets. Only the last call fires.
 package debounce
 
 import (
@@ -7,73 +9,51 @@ import (
 
 // Options configures debounce behavior.
 type Options struct {
-	Leading bool // fire on the leading edge (first call), then wait
+	// Leading fires on the first call of each burst, then waits.
+	Leading bool
 }
 
-// Debounced is a debounced function handle.
+// Debounced is a debounced function handle with Cancel and Flush support.
 //
 // The fn callback is always invoked outside the internal mutex to prevent
-// deadlocks if fn itself calls back into the Debounced instance.
-//
-// The function signature uses func(...any) rather than generics because Go does
-// not support generic methods on generic types with variadic type parameters.
-// For type-safe usage, wrap the debounced call in a typed closure.
+// deadlocks if fn calls back into the Debounced instance.
 type Debounced struct {
 	fn      func(args ...any)
 	delay   time.Duration
-	timer   *time.Timer
-	mu      sync.Mutex
-	pending bool
-	args    []any
 	leading bool
-	fired   bool // whether leading edge already fired
+
+	mu      sync.Mutex
+	timer   *time.Timer
+	pending bool
+	fired   bool
+	args    []any
 }
 
 // Debounce creates a debounced version of fn with the given delay in milliseconds.
+// Default is trailing mode (fires after quiet period).
 func Debounce(fn func(args ...any), delayMs int, opts ...Options) *Debounced {
-	leading := false
+	d := &Debounced{
+		fn:    fn,
+		delay: time.Duration(delayMs) * time.Millisecond,
+	}
 	if len(opts) > 0 {
-		leading = opts[0].Leading
+		d.leading = opts[0].Leading
 	}
-	return &Debounced{
-		fn:      fn,
-		delay:   time.Duration(delayMs) * time.Millisecond,
-		leading: leading,
-	}
+	return d
 }
 
 // Call schedules fn to run after the debounce delay.
 // If called again before the delay expires, the timer resets.
 func (d *Debounced) Call(args ...any) {
 	d.mu.Lock()
-
 	d.args = args
 
 	if d.leading && !d.fired {
-		// Leading edge: fire immediately on first call
 		d.fired = true
 		fn := d.fn
-		callArgs := make([]any, len(args))
-		copy(callArgs, args)
-		// Start a cooldown timer; subsequent calls are blocked
-		d.timer = time.AfterFunc(d.delay, func() {
-			d.mu.Lock()
-			var toCall func(args ...any)
-			var trailingArgs []any
-			if d.pending {
-				toCall = d.fn
-				trailingArgs = make([]any, len(d.args))
-				copy(trailingArgs, d.args)
-				d.pending = false
-			}
-			d.fired = false
-			d.mu.Unlock()
-			if toCall != nil {
-				toCall(trailingArgs...)
-			}
-		})
+		callArgs := copyArgs(args)
+		d.timer = time.AfterFunc(d.delay, d.trailingFire)
 		d.mu.Unlock()
-		// Call fn outside the lock to avoid deadlock
 		fn(callArgs...)
 		return
 	}
@@ -82,23 +62,25 @@ func (d *Debounced) Call(args ...any) {
 	if d.timer != nil {
 		d.timer.Stop()
 	}
-	d.timer = time.AfterFunc(d.delay, func() {
-		d.mu.Lock()
-		var toCall func(args ...any)
-		var callArgs []any
-		if d.pending {
-			toCall = d.fn
-			callArgs = make([]any, len(d.args))
-			copy(callArgs, d.args)
-			d.pending = false
-		}
-		d.fired = false
-		d.mu.Unlock()
-		if toCall != nil {
-			toCall(callArgs...)
-		}
-	})
+	d.timer = time.AfterFunc(d.delay, d.trailingFire)
 	d.mu.Unlock()
+}
+
+// trailingFire is called when the timer expires.
+func (d *Debounced) trailingFire() {
+	d.mu.Lock()
+	var fn func(args ...any)
+	var callArgs []any
+	if d.pending {
+		fn = d.fn
+		callArgs = copyArgs(d.args)
+		d.pending = false
+	}
+	d.fired = false
+	d.mu.Unlock()
+	if fn != nil {
+		fn(callArgs...)
+	}
 }
 
 // Cancel cancels any pending (not yet fired) debounced execution.
@@ -114,23 +96,27 @@ func (d *Debounced) Cancel() {
 }
 
 // Flush immediately executes fn if there is a pending call, then cancels the timer.
-// The fn is called outside the mutex to avoid deadlocks.
 func (d *Debounced) Flush() {
 	d.mu.Lock()
-	var toCall func(args ...any)
+	var fn func(args ...any)
 	var callArgs []any
 	if d.pending {
 		if d.timer != nil {
 			d.timer.Stop()
 			d.timer = nil
 		}
-		toCall = d.fn
-		callArgs = make([]any, len(d.args))
-		copy(callArgs, d.args)
+		fn = d.fn
+		callArgs = copyArgs(d.args)
 		d.pending = false
 	}
 	d.mu.Unlock()
-	if toCall != nil {
-		toCall(callArgs...)
+	if fn != nil {
+		fn(callArgs...)
 	}
+}
+
+func copyArgs(args []any) []any {
+	cp := make([]any, len(args))
+	copy(cp, args)
+	return cp
 }

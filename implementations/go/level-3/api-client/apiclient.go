@@ -1,7 +1,7 @@
 // Package apiclient provides a resilient HTTP client with circuit breaker,
 // retry with exponential backoff, authentication, and middleware support.
 //
-// All methods return (Response, error) — they never panic. The client is
+// All methods return (*Response, error) -- they never panic. The client is
 // immutable: With* methods and Use() return new clients with merged config.
 package apiclient
 
@@ -46,7 +46,9 @@ type Auth struct {
 func (a Auth) apply(req *http.Request) {
 	switch a.Type {
 	case AuthBearer:
-		req.Header.Set("Authorization", "Bearer "+a.Token)
+		if a.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+a.Token)
+		}
 	case AuthBasic:
 		encoded := base64.StdEncoding.EncodeToString([]byte(a.Username + ":" + a.Password))
 		req.Header.Set("Authorization", "Basic "+encoded)
@@ -55,7 +57,9 @@ func (a Auth) apply(req *http.Request) {
 		if h == "" {
 			h = "X-API-Key"
 		}
-		req.Header.Set(h, a.Token)
+		if a.Token != "" {
+			req.Header.Set(h, a.Token)
+		}
 	}
 }
 
@@ -469,9 +473,14 @@ func (c *Client) doRequest(ctx context.Context, method, fullURL string, bodyRead
 	}
 	defer httpResp.Body.Close()
 
-	body, err := io.ReadAll(httpResp.Body)
+	// Limit response body to prevent unbounded memory consumption (10 MB).
+	const maxBody = 10 * 1024 * 1024
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, maxBody+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read body: %w", err)
+	}
+	if int64(len(body)) > maxBody {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxBody)
 	}
 
 	return &Response{

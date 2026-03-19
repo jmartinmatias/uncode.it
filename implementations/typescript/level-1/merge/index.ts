@@ -1,95 +1,90 @@
 /**
- * merge — Level 1 Primitive
+ * merge -- Level 1 Primitive
  *
- * Combine two or more values into one. Objects are deep-merged; arrays
- * are concatenated. Null/undefined inputs are treated as empty.
- *
- * **Security:** Prototype pollution is prevented by filtering dangerous keys
- * (`__proto__`, `constructor`, `prototype`) during object merges.
- *
- * **Return type:** `Record<string, unknown> | unknown[]` — the union reflects
- * that merge can produce either type depending on inputs. Callers should
- * narrow with `Array.isArray()` when needed.
+ * Combine two or more values into one. Objects are deep-merged (right wins);
+ * arrays are concatenated. Null/undefined inputs are treated as empty.
  */
 
-type MergeInput = Record<string, unknown> | unknown[] | null | undefined
+type Mergeable = Record<string, unknown> | unknown[] | null | undefined
 
-/** Keys that must never be merged to prevent prototype pollution attacks. */
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+/** Keys that must never be merged to prevent prototype pollution. */
+const UNSAFE_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+])
 
-function isPlainObject(val: unknown): val is Record<string, unknown> {
-  return val !== null && typeof val === 'object' && !Array.isArray(val)
-}
+const isPlainObject = (val: unknown): val is Record<string, unknown> =>
+  val !== null &&
+  typeof val === 'object' &&
+  !Array.isArray(val) &&
+  Object.getPrototypeOf(val) === Object.prototype
 
-function mergeTwo(a: MergeInput, b: MergeInput): Record<string, unknown> | unknown[] {
-  // Treat null/undefined as empty
-  const aEmpty = a == null
-  const bEmpty = b == null
-
-  if (aEmpty && bEmpty) return {}
-  if (aEmpty) return Array.isArray(b) ? [...b as unknown[]] : { ...(b as Record<string, unknown>) }
-  if (bEmpty) return Array.isArray(a) ? [...a as unknown[]] : { ...(a as Record<string, unknown>) }
-
-  const aIsObj = isPlainObject(a)
-  const bIsObj = isPlainObject(b)
-  const aIsArr = Array.isArray(a)
-  const bIsArr = Array.isArray(b)
-
-  if (aIsArr && bIsArr) {
-    return [...(a as unknown[]), ...(b as unknown[])]
-  }
-
-  if (aIsObj && bIsObj) {
-    const result: Record<string, unknown> = { ...(a as Record<string, unknown>) }
-    for (const key of Object.keys(b as Record<string, unknown>)) {
-      // Prevent prototype pollution — skip dangerous keys
-      if (UNSAFE_KEYS.has(key)) continue
-
-      const bVal = (b as Record<string, unknown>)[key]
-      const aVal = result[key]
-      if (isPlainObject(aVal) && isPlainObject(bVal)) {
-        result[key] = mergeTwo(aVal, bVal)
-      } else {
-        result[key] = bVal
-      }
-    }
-    return result
-  }
-
-  throw new TypeError(
-    `Cannot merge incompatible types: ${aIsArr ? 'array' : 'object'} with ${bIsArr ? 'array' : 'object'}`
-  )
-}
-
-/**
- * Merge two or more values into one. Objects are deep-merged; arrays are concatenated.
- * Dangerous keys (__proto__, constructor, prototype) are filtered to prevent prototype pollution.
- */
-export function merge(
-  a: MergeInput,
-  b: MergeInput,
-  ...rest: MergeInput[]
-): Record<string, unknown> | unknown[] {
-  let result = mergeTwo(a, b)
-  for (const r of rest) {
-    result = mergeTwo(result as MergeInput, r)
+const deepMergeObjects = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): Record<string, unknown> => {
+  const result: Record<string, unknown> = { ...a }
+  for (const key of Object.keys(b)) {
+    if (UNSAFE_KEYS.has(key)) continue
+    if (!Object.prototype.hasOwnProperty.call(b, key)) continue
+    const aVal = result[key]
+    const bVal = b[key]
+    result[key] =
+      isPlainObject(aVal) && isPlainObject(bVal)
+        ? deepMergeObjects(aVal, bVal)
+        : bVal
   }
   return result
 }
 
-/**
- * Curried form: returns a function that merges its argument(s) with `a`.
- */
-export function mergeWith(
-  a: MergeInput,
-): (b: MergeInput, ...rest: MergeInput[]) => Record<string, unknown> | unknown[] {
-  return (b: MergeInput, ...rest: MergeInput[]) => {
-    let result = mergeTwo(a, b)
-    for (const r of rest) {
-      result = mergeTwo(result as MergeInput, r)
-    }
-    return result
-  }
+const mergeTwo = (a: Mergeable, b: Mergeable): Record<string, unknown> | unknown[] => {
+  const aIsNil = a == null
+  const bIsNil = b == null
+
+  if (aIsNil && bIsNil) return {}
+  if (aIsNil) return Array.isArray(b) ? [...b] : { ...b as Record<string, unknown> }
+  if (bIsNil) return Array.isArray(a) ? [...a] : { ...a as Record<string, unknown> }
+
+  if (Array.isArray(a) && Array.isArray(b)) return [...a, ...b]
+
+  if (isPlainObject(a) && isPlainObject(b)) return deepMergeObjects(a, b)
+
+  throw new TypeError(
+    `Cannot merge incompatible types: ${Array.isArray(a) ? 'array' : 'object'} with ${Array.isArray(b) ? 'array' : 'object'}`,
+  )
 }
+
+/**
+ * Merge two or more values. Objects are deep-merged (right wins on conflict);
+ * arrays are concatenated. Dangerous keys are filtered to prevent prototype pollution.
+ *
+ * @param a - First value
+ * @param b - Second value
+ * @param rest - Additional values (applied left-to-right)
+ * @returns Merged result
+ * @throws TypeError when merging incompatible types (object with array)
+ */
+export const merge = (
+  a: Mergeable,
+  b: Mergeable,
+  ...rest: Mergeable[]
+): Record<string, unknown> | unknown[] =>
+  rest.reduce<Record<string, unknown> | unknown[]>(
+    (acc, val) => mergeTwo(acc as Mergeable, val),
+    mergeTwo(a, b),
+  )
+
+/**
+ * Curried form of `merge`. Returns a function that merges its argument(s) with `a`.
+ * Pipe-friendly for composing default values.
+ *
+ * @param a - The base value to merge onto
+ * @returns A function accepting one or more values to merge with `a`
+ */
+export const mergeWith = (
+  a: Mergeable,
+): (b: Mergeable, ...rest: Mergeable[]) => Record<string, unknown> | unknown[] =>
+  (b, ...rest) => merge(a, b, ...rest)
 
 export default { merge, mergeWith }

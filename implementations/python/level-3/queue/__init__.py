@@ -56,11 +56,13 @@ class QueueOptions:
     retry_delay_ms: float = 1000.0
 
 
-@dataclass
 class _Entry:
     """Internal queue entry tracking retries."""
-    message: Any
-    attempts: int = 0
+    __slots__ = ('message', 'attempts')
+
+    def __init__(self, message: Any, attempts: int = 0) -> None:
+        self.message = message
+        self.attempts = attempts
 
 
 # ─── Queue ────────────────────────────────────────────────────────────────────

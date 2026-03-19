@@ -1,6 +1,9 @@
 // Package store provides a generic, thread-safe state container with
 // subscriptions, lens-based access, undo/redo, transactions, and derived
 // value selection.
+//
+// All mutations are serialised via a mutex. Subscribers are notified outside
+// the lock to prevent deadlocks. The store is safe for concurrent use.
 package store
 
 import (
@@ -109,9 +112,8 @@ func (s *Store[S]) Subscribe(fn func(S)) func() {
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		entries := s.subscribers
-		kept := entries[:0]
-		for _, e := range entries {
+		kept := make([]subscriberEntry[S], 0, len(s.subscribers))
+		for _, e := range s.subscribers {
 			if e.id != id {
 				kept = append(kept, e)
 			}
@@ -281,6 +283,9 @@ func (s *Store[S]) pushHistory(state S) {
 }
 
 func (s *Store[S]) snapshotSubs() []func(S) {
+	if len(s.subscribers) == 0 {
+		return nil
+	}
 	fns := make([]func(S), len(s.subscribers))
 	for i, e := range s.subscribers {
 		fns[i] = e.fn
@@ -290,6 +295,9 @@ func (s *Store[S]) snapshotSubs() []func(S) {
 
 func (s *Store[S]) notifySubs(subs []func(S), state S) {
 	for _, fn := range subs {
-		fn(state)
+		func() {
+			defer func() { recover() }()
+			fn(state)
+		}()
 	}
 }

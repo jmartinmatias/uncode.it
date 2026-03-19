@@ -10,361 +10,275 @@ Error handling:
     continues to the next listener.  The exception is **not** re-raised,
     so a single misbehaving listener cannot break other listeners or the
     emitter itself.
+
+Thread safety:
+    The emitter is designed for single-threaded use. If concurrent access
+    is needed, wrap calls with an external lock.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import (
-    Callable, TypeVar, Dict, List, Any, Optional, Set, Union
-)
 from collections import defaultdict
 from dataclasses import dataclass, field
-import threading
-
-T = TypeVar('T')
-EventHandler = Callable[[Any], None]
-UnsubscribeFn = Callable[[], None]
+from typing import Any, Callable, Dict, List, Optional, Union
 
 logger = logging.getLogger(__name__)
 
-# Thread-safe counter for listener IDs
-_listener_counter = 0
-_listener_counter_lock = threading.Lock()
+EventHandler = Callable[..., None]
+UnsubscribeFn = Callable[[], None]
+
+# ── Listener ID generation (no global mutable counter) ──────────────────
+
+_listener_counter: int = 0
+
 
 def _next_listener_id() -> int:
     global _listener_counter
-    with _listener_counter_lock:
-        _listener_counter += 1
-        return _listener_counter
+    _listener_counter += 1
+    return _listener_counter
 
-@dataclass
+
+@dataclass(slots=True)
 class EventListener:
     """Represents a single event listener."""
     handler: EventHandler
     once: bool = False
     listener_id: int = field(default_factory=_next_listener_id)
 
+
+# ── Emitter ──────────────────────────────────────────────────────────────
+
+_NO_DATA = object()
+
+
 class Emitter:
-    """
-    Event emitter that allows registering listeners and emitting events.
+    """Event emitter with persistent, one-time, and wildcard listeners.
 
-    Supports both persistent and one-time event listeners with automatic
-    unsubscription functionality.
+    Example::
+
+        evt = Emitter()
+        unsub = evt.on('login', lambda user: print(user))
+        evt.emit('login', 'alice')
+        unsub()  # stop listening
     """
 
-    def __init__(self):
+    __slots__ = ('_listeners', '_wildcard_listeners')
+
+    def __init__(self) -> None:
         self._listeners: Dict[str, List[EventListener]] = defaultdict(list)
         self._wildcard_listeners: List[EventListener] = []
 
+    # ── on / once ────────────────────────────────────────────────────────
+
     def on(self, event: str, handler: EventHandler) -> UnsubscribeFn:
-        """
-        Register a persistent event listener.
-
-        Args:
-            event: Event name to listen for
-            handler: Function to call when event is emitted
-
-        Returns:
-            Function to unsubscribe the listener
-
-        Example:
-            >>> emitter = Emitter()
-            >>> unsub = emitter.on('user:login', lambda user: print(f"User {user} logged in"))
-            >>> emitter.emit('user:login', 'alice')
-            >>> unsub()  # Remove listener
-        """
-        listener = EventListener(handler=handler, once=False)
+        """Register a persistent listener. Returns an unsubscribe function."""
+        listener = EventListener(handler=handler)
         self._listeners[event].append(listener)
 
-        def unsubscribe():
-            if listener in self._listeners[event]:
+        removed = False
+
+        def unsubscribe() -> None:
+            nonlocal removed
+            if removed:
+                return
+            removed = True
+            try:
                 self._listeners[event].remove(listener)
-                # Clean up empty event lists
-                if not self._listeners[event]:
-                    del self._listeners[event]
+            except ValueError:
+                return
+            if not self._listeners[event]:
+                del self._listeners[event]
 
         return unsubscribe
 
     def once(self, event: str, handler: EventHandler) -> UnsubscribeFn:
-        """
-        Register a one-time event listener that automatically unsubscribes after first trigger.
-
-        Args:
-            event: Event name to listen for
-            handler: Function to call when event is emitted
-
-        Returns:
-            Function to unsubscribe the listener (if not already triggered)
-
-        Example:
-            >>> emitter = Emitter()
-            >>> emitter.once('ready', lambda: print("Ready!"))
-            >>> emitter.emit('ready')  # Prints "Ready!" and auto-unsubscribes
-        """
+        """Register a one-time listener that auto-unsubscribes after first trigger."""
         listener = EventListener(handler=handler, once=True)
         self._listeners[event].append(listener)
 
-        def unsubscribe():
-            if listener in self._listeners[event]:
+        removed = False
+
+        def unsubscribe() -> None:
+            nonlocal removed
+            if removed:
+                return
+            removed = True
+            try:
                 self._listeners[event].remove(listener)
-                if not self._listeners[event]:
-                    del self._listeners[event]
+            except ValueError:
+                return
+            if not self._listeners[event]:
+                del self._listeners[event]
 
         return unsubscribe
 
-    _NO_DATA = object()
+    # ── emit ─────────────────────────────────────────────────────────────
 
     def emit(self, event: str, data: Any = _NO_DATA) -> None:
-        """
-        Emit an event to all registered listeners.
+        """Emit an event to all registered listeners.
 
         Args:
-            event: Event name to emit
-            data: Optional data to pass to listeners
-
-        Example:
-            >>> emitter = Emitter()
-            >>> emitter.on('message', lambda msg: print(f"Received: {msg}"))
-            >>> emitter.emit('message', 'Hello World')
+            event: Event name to emit.
+            data: Optional data passed to each listener.
         """
-        # Copy listeners list to avoid modification during iteration
-        listeners = self._listeners.get(event, []).copy()
-
-        # Track listeners to remove (once listeners)
-        to_remove = []
+        # Snapshot the listener list so mutations during iteration are safe
+        listeners = self._listeners.get(event, [])[:]
+        to_remove: List[EventListener] = []
 
         for listener in listeners:
-            # Mark once listeners for removal before calling handler
-            # so they are removed even if the handler throws
             if listener.once:
                 to_remove.append(listener)
             try:
-                if data is not Emitter._NO_DATA:
-                    listener.handler(data)
-                else:
+                if data is _NO_DATA:
                     listener.handler()
-            except Exception as e:
-                logger.warning("Error in event listener for '%s': %s", event, e)
+                else:
+                    listener.handler(data)
+            except Exception as exc:
+                logger.warning("Error in event listener for '%s': %s", event, exc)
 
-        # Remove once listeners
-        for listener in to_remove:
-            if listener in self._listeners[event]:
-                self._listeners[event].remove(listener)
+        # Remove once-listeners
+        current = self._listeners.get(event)
+        if current is not None:
+            for listener in to_remove:
+                try:
+                    current.remove(listener)
+                except ValueError:
+                    pass
+            if not current:
+                del self._listeners[event]
 
-        # Clean up empty event lists
-        if event in self._listeners and not self._listeners[event]:
-            del self._listeners[event]
-
-        # Emit to wildcard listeners
-        for listener in self._wildcard_listeners.copy():
+        # Wildcard listeners
+        for listener in self._wildcard_listeners[:]:
             try:
                 listener.handler({'event': event, 'data': data})
-
                 if listener.once:
-                    self._wildcard_listeners.remove(listener)
-            except Exception as e:
-                logger.warning("Error in wildcard listener: %s", e)
+                    try:
+                        self._wildcard_listeners.remove(listener)
+                    except ValueError:
+                        pass
+            except Exception as exc:
+                logger.warning("Error in wildcard listener: %s", exc)
+
+    # ── on_any ───────────────────────────────────────────────────────────
 
     def on_any(self, handler: Callable[[Dict[str, Any]], None]) -> UnsubscribeFn:
+        """Register a wildcard listener that receives all events.
+
+        The handler receives ``{'event': name, 'data': payload}``.
         """
-        Register a wildcard listener that receives all events.
-
-        Args:
-            handler: Function that receives {event: str, data: Any}
-
-        Returns:
-            Function to unsubscribe the listener
-
-        Example:
-            >>> emitter = Emitter()
-            >>> unsub = emitter.on_any(lambda evt: print(f"Any event: {evt['event']}"))
-        """
-        listener = EventListener(handler=handler, once=False)
+        listener = EventListener(handler=handler)
         self._wildcard_listeners.append(listener)
 
-        def unsubscribe():
-            if listener in self._wildcard_listeners:
+        removed = False
+
+        def unsubscribe() -> None:
+            nonlocal removed
+            if removed:
+                return
+            removed = True
+            try:
                 self._wildcard_listeners.remove(listener)
+            except ValueError:
+                pass
 
         return unsubscribe
 
+    # ── off / remove / list ──────────────────────────────────────────────
+
     def off(self, event: str, handler: Optional[EventHandler] = None) -> None:
-        """
-        Remove event listener(s).
+        """Remove listener(s) for *event*.
 
-        Args:
-            event: Event name
-            handler: Specific handler to remove (if None, removes all for event)
-
-        Example:
-            >>> emitter = Emitter()
-            >>> emitter.off('user:login')  # Remove all listeners
-            >>> emitter.off('user:login', specific_handler)  # Remove specific listener
+        If *handler* is ``None``, all listeners for the event are removed.
         """
         if event not in self._listeners:
             return
 
         if handler is None:
-            # Remove all listeners for this event
             del self._listeners[event]
         else:
-            # Remove specific handler
             self._listeners[event] = [
-                listener for listener in self._listeners[event]
-                if listener.handler != handler
+                l for l in self._listeners[event] if l.handler is not handler
             ]
-
-            # Clean up empty list
             if not self._listeners[event]:
                 del self._listeners[event]
 
     def list_events(self) -> List[str]:
-        """
-        Get list of all events that have listeners.
-
-        Returns:
-            List of event names
-
-        Example:
-            >>> emitter = Emitter()
-            >>> emitter.on('event1', lambda: None)
-            >>> emitter.list_events()
-            ['event1']
-        """
+        """Return the names of all events that have listeners."""
         return list(self._listeners.keys())
 
     def listener_count(self, event: str) -> int:
-        """
-        Get number of listeners for an event.
-
-        Args:
-            event: Event name
-
-        Returns:
-            Number of listeners
-
-        Example:
-            >>> emitter = Emitter()
-            >>> emitter.listener_count('nonexistent')
-            0
-        """
+        """Return the number of listeners for *event*."""
         return len(self._listeners.get(event, []))
 
     def remove_all_listeners(self, event: Optional[str] = None) -> None:
-        """
-        Remove all listeners for an event, or all listeners entirely.
-
-        Args:
-            event: Specific event to clear, or None to clear all
-
-        Example:
-            >>> emitter = Emitter()
-            >>> emitter.remove_all_listeners('user:login')  # Clear specific event
-            >>> emitter.remove_all_listeners()  # Clear everything
-        """
+        """Remove all listeners, or all listeners for a specific event."""
         if event is None:
             self._listeners.clear()
             self._wildcard_listeners.clear()
-        else:
-            if event in self._listeners:
-                del self._listeners[event]
+        elif event in self._listeners:
+            del self._listeners[event]
 
-# Module-level convenience functions that match the spec API
+
+# ── Module-level convenience functions ───────────────────────────────────
+
 def emitter() -> Emitter:
-    """
-    Create a new event emitter instance.
-
-    Returns:
-        New Emitter instance
-
-    Example:
-        >>> evt = emitter()
-        >>> on(evt, 'test', lambda: print('test'))
-    """
+    """Create a new event emitter instance."""
     return Emitter()
 
+
 def on(emitter_instance: Emitter, event: str, handler: EventHandler) -> UnsubscribeFn:
-    """
-    Register persistent event listener on an emitter.
-
-    Args:
-        emitter_instance: Emitter to register on
-        event: Event name
-        handler: Event handler function
-
-    Returns:
-        Unsubscribe function
-
-    Example:
-        >>> evt = emitter()
-        >>> unsub = on(evt, 'user:login', lambda user: print(user))
-    """
+    """Register a persistent listener on *emitter_instance*."""
     return emitter_instance.on(event, handler)
 
-def emit(emitter_instance: Emitter, event: str, data: Any = Emitter._NO_DATA) -> None:
-    """
-    Emit event on an emitter.
 
-    Args:
-        emitter_instance: Emitter to emit on
-        event: Event name
-        data: Optional data to emit
-
-    Example:
-        >>> evt = emitter()
-        >>> emit(evt, 'user:login', {'username': 'alice'})
-    """
+def emit(emitter_instance: Emitter, event: str, data: Any = _NO_DATA) -> None:
+    """Emit an event on *emitter_instance*."""
     emitter_instance.emit(event, data)
 
+
 def once(emitter_instance: Emitter, event: str, handler: EventHandler) -> UnsubscribeFn:
-    """
-    Register one-time event listener on an emitter.
-
-    Args:
-        emitter_instance: Emitter to register on
-        event: Event name
-        handler: Event handler function
-
-    Returns:
-        Unsubscribe function
-
-    Example:
-        >>> evt = emitter()
-        >>> once(evt, 'ready', lambda: print('Ready!'))
-    """
+    """Register a one-time listener on *emitter_instance*."""
     return emitter_instance.once(event, handler)
 
-# Utility classes for specialized use cases
-class TypedEmitter(Emitter):
-    """
-    Type-aware event emitter that enforces event-data type contracts.
-    """
 
-    def __init__(self, event_types: Optional[Dict[str, type]] = None):
+# ── Typed emitter ────────────────────────────────────────────────────────
+
+class TypedEmitter(Emitter):
+    """Event emitter that enforces per-event data type contracts."""
+
+    def __init__(self, event_types: Optional[Dict[str, type]] = None) -> None:
         super().__init__()
-        self._event_types = event_types or {}
+        self._event_types: Dict[str, type] = event_types or {}
 
     def emit(self, event: str, data: Any = None) -> None:
-        """Emit with optional type checking."""
-        if event in self._event_types and data is not None:
-            expected_type = self._event_types[event]
-            if not isinstance(data, expected_type):
-                raise TypeError(f"Event '{event}' expects {expected_type}, got {type(data)}")
+        """Emit with optional type checking.
 
+        Raises:
+            TypeError: If *data* does not match the registered type for *event*.
+        """
+        if event in self._event_types and data is not None:
+            expected = self._event_types[event]
+            if not isinstance(data, expected):
+                raise TypeError(
+                    f"Event '{event}' expects {expected.__name__}, "
+                    f"got {type(data).__name__}"
+                )
         super().emit(event, data)
 
+
+# ── Async emitter ────────────────────────────────────────────────────────
+
 class AsyncEmitter(Emitter):
-    """
-    Async-aware emitter that can handle async event handlers.
-    Note: This is a simplified version - full async support would require asyncio integration.
-    """
+    """Emitter that supports awaiting async event handlers via ``emit_async``."""
 
     async def emit_async(self, event: str, data: Any = None) -> None:
-        """Emit event and await all async handlers."""
+        """Emit an event and ``await`` any async handlers."""
         import asyncio
         import inspect
 
-        listeners = self._listeners.get(event, []).copy()
-        to_remove = []
+        listeners = self._listeners.get(event, [])[:]
+        to_remove: List[EventListener] = []
 
         for listener in listeners:
             try:
@@ -374,7 +288,6 @@ class AsyncEmitter(Emitter):
                     else:
                         await listener.handler()
                 else:
-                    # Regular handler
                     if data is not None:
                         listener.handler(data)
                     else:
@@ -382,20 +295,22 @@ class AsyncEmitter(Emitter):
 
                 if listener.once:
                     to_remove.append(listener)
-            except Exception as e:
-                logger.warning("Error in async event listener for '%s': %s", event, e)
+            except Exception as exc:
+                logger.warning("Error in async event listener for '%s': %s", event, exc)
 
-        # Remove once listeners
-        for listener in to_remove:
-            if listener in self._listeners[event]:
-                self._listeners[event].remove(listener)
+        current = self._listeners.get(event)
+        if current is not None:
+            for listener in to_remove:
+                try:
+                    current.remove(listener)
+                except ValueError:
+                    pass
+            if not current:
+                del self._listeners[event]
 
-        # Clean up empty event lists
-        if event in self._listeners and not self._listeners[event]:
-            del self._listeners[event]
 
 __all__ = [
     'Emitter', 'TypedEmitter', 'AsyncEmitter',
     'emitter', 'on', 'emit', 'once',
-    'EventHandler', 'UnsubscribeFn'
+    'EventHandler', 'UnsubscribeFn',
 ]

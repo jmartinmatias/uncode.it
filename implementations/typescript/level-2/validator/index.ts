@@ -5,6 +5,7 @@
 
 // ─── Result types ────────────────────────────────────────────────────────────
 
+/** The result of a validation: either ok (with the value) or err (with error messages). */
 export type ValidationResult<T> =
   | { readonly kind: 'ok'; isOk(): true; getOrElse(fallback: T): T; getErrors(): string[] }
   | { readonly kind: 'err'; isOk(): false; getOrElse(fallback: T): T; getErrors(): string[] }
@@ -13,13 +14,12 @@ function makeOk<T>(value: T): ValidationResult<T> {
   return {
     kind: 'ok' as const,
     isOk: () => true as const,
-    getOrElse: (_: T) => value,
+    getOrElse: () => value,
     getErrors: () => [],
   }
 }
 
 function makeErr<T>(errors: readonly string[]): ValidationResult<T> {
-  // Freeze the errors array so consumers cannot mutate internal state
   const frozenErrors = Object.freeze([...errors]) as string[]
   return {
     kind: 'err' as const,
@@ -31,34 +31,37 @@ function makeErr<T>(errors: readonly string[]): ValidationResult<T> {
 
 // ─── Rule definition ─────────────────────────────────────────────────────────
 
-export type Rule<T> = {
-  check: (value: T) => boolean
-  message: string | ((value: T) => string)
+/** A synchronous validation rule. */
+export interface Rule<T> {
+  readonly check: (value: T) => boolean
+  readonly message: string | ((value: T) => string)
 }
 
-export type AsyncRule<T> = {
-  check: (value: T) => boolean | Promise<boolean>
-  message: string | ((value: T) => string)
+/** An async-capable validation rule. */
+export interface AsyncRule<T> {
+  readonly check: (value: T) => boolean | Promise<boolean>
+  readonly message: string | ((value: T) => string)
 }
 
-function resolveMessage<T>(msg: string | ((v: T) => string), value: T): string {
-  return typeof msg === 'function' ? msg(value) : msg
-}
+const resolveMessage = <T>(msg: string | ((v: T) => string), value: T): string =>
+  typeof msg === 'function' ? msg(value) : msg
 
 // ─── Sync Validator ───────────────────────────────────────────────────────────
 
-/** Symbol used to store rules privately — not enumerable, not accessible via string keys. */
+/** Symbol used to store rules privately. */
 const RULES = Symbol('validator.rules')
 
+/** A callable validator that also supports `.and()` composition. */
 export interface Validator<T> {
   (value: T): ValidationResult<T>
+  /** Compose with another validator, combining all rules. */
   and(other: Validator<T>): Validator<T>
-  /** @internal — symbol-keyed, not part of the public API. */
-  [RULES]: Rule<T>[]
+  /** @internal */
+  [RULES]: readonly Rule<T>[]
 }
 
-function buildValidator<T>(rules: Rule<T>[]): Validator<T> {
-  function fn(value: T): ValidationResult<T> {
+function buildValidator<T>(rules: readonly Rule<T>[]): Validator<T> {
+  const fn = (value: T): ValidationResult<T> => {
     const errors: string[] = []
     for (const rule of rules) {
       if (!rule.check(value)) {
@@ -76,15 +79,13 @@ function buildValidator<T>(rules: Rule<T>[]): Validator<T> {
 }
 
 /**
- * validator(...rules) → Validator<T>
- *
- * Creates a validator from one or more rule objects.
- * All rules are checked — errors are collected (no short-circuit).
+ * Create a validator from one or more rule objects.
+ * All rules are checked -- errors are collected (no short-circuit).
  *
  * @example
- * const v = validator({ check: x => x > 0, message: "must be positive" })
- * v(5).isOk() // true
- * v(-1).errors // ["must be positive"]
+ * const v = validator({ check: x => x > 0, message: 'must be positive' })
+ * v(5).isOk()    // true
+ * v(-1).getErrors() // ['must be positive']
  */
 export function validator<T>(...rules: Rule<T>[]): Validator<T> {
   return buildValidator(rules)
@@ -92,16 +93,15 @@ export function validator<T>(...rules: Rule<T>[]): Validator<T> {
 
 // ─── Async Validator ──────────────────────────────────────────────────────────
 
+/** An async validator function. */
 export type AsyncValidator<T> = (value: T) => Promise<ValidationResult<T>>
 
 /**
- * validatorAsync(...rules) → AsyncValidator<T>
- *
- * Like validator but supports async check functions.
- * All rules are awaited sequentially; all errors collected.
+ * Create an async validator from one or more async-capable rules.
+ * All rules are awaited; all errors collected.
  *
  * @example
- * const v = validatorAsync({ check: async x => x > 0, message: "positive" })
+ * const v = validatorAsync({ check: async x => x > 0, message: 'positive' })
  * await v(5) // ok(5)
  */
 export function validatorAsync<T>(...rules: AsyncRule<T>[]): AsyncValidator<T> {

@@ -1,32 +1,28 @@
+// Package memo caches results of expensive function calls. Given the same
+// input, returns the cached result instead of recomputing.
 package memo
 
 import (
+	"container/list"
 	"encoding/json"
 	"sync"
 )
 
-// entry holds a cached value and whether the value has been set.
-type entry[V any] struct {
-	value V
-	set   bool
-}
-
-// MemoFunc is a memoized function with cache inspection and clear capabilities.
+// MemoFunc is a memoized function with cache inspection and invalidation.
 type MemoFunc[K comparable, V any] struct {
 	fn      func(K) V
-	cache   map[K]entry[V]
 	mu      sync.RWMutex
+	cache   map[K]*list.Element
+	order   *list.List
 	maxSize int
-	order   []K // LRU order: most recently used at end, least recently used at index 0
 }
 
-// Options for Memo.
-type Options[K comparable] struct {
-	KeyFn   func(any) K
-	MaxSize int
+type memoEntry[K comparable, V any] struct {
+	key   K
+	value V
 }
 
-// Memo creates a memoized version of fn. Optionally provide a maxSize for LRU eviction.
+// Memo creates a memoized version of fn. Optional maxSize enables LRU eviction.
 func Memo[K comparable, V any](fn func(K) V, maxSize ...int) *MemoFunc[K, V] {
 	ms := 0
 	if len(maxSize) > 0 {
@@ -34,60 +30,46 @@ func Memo[K comparable, V any](fn func(K) V, maxSize ...int) *MemoFunc[K, V] {
 	}
 	return &MemoFunc[K, V]{
 		fn:      fn,
-		cache:   make(map[K]entry[V]),
+		cache:   make(map[K]*list.Element),
+		order:   list.New(),
 		maxSize: ms,
 	}
 }
 
-// moveToBack moves key to the end of the order slice (most recently used position).
-// Must be called while holding write lock.
-func (m *MemoFunc[K, V]) moveToBack(key K) {
-	for i, k := range m.order {
-		if k == key {
-			m.order = append(m.order[:i], m.order[i+1:]...)
-			m.order = append(m.order, key)
-			return
-		}
-	}
-}
-
 // Call returns the cached result for key, or calls fn and caches the result.
-// On a cache hit, the key is promoted to most-recently-used in LRU order.
 func (m *MemoFunc[K, V]) Call(key K) V {
 	m.mu.RLock()
-	if e, ok := m.cache[key]; ok {
+	if el, ok := m.cache[key]; ok {
 		m.mu.RUnlock()
-		// Promote to most-recently-used under write lock
 		if m.maxSize > 0 {
 			m.mu.Lock()
-			m.moveToBack(key)
+			m.order.MoveToFront(el)
 			m.mu.Unlock()
 		}
-		return e.value
+		return el.Value.(*memoEntry[K, V]).value
 	}
 	m.mu.RUnlock()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Double-check after acquiring write lock
-	if e, ok := m.cache[key]; ok {
+	// Double-check after write lock acquisition.
+	if el, ok := m.cache[key]; ok {
 		if m.maxSize > 0 {
-			m.moveToBack(key)
+			m.order.MoveToFront(el)
 		}
-		return e.value
+		return el.Value.(*memoEntry[K, V]).value
 	}
 
 	value := m.fn(key)
-	m.cache[key] = entry[V]{value: value, set: true}
+	e := &memoEntry[K, V]{key: key, value: value}
+	el := m.order.PushFront(e)
+	m.cache[key] = el
 
-	if m.maxSize > 0 {
-		m.order = append(m.order, key)
-		if len(m.order) > m.maxSize {
-			// Evict least recently used (index 0)
-			oldest := m.order[0]
-			m.order = m.order[1:]
-			delete(m.cache, oldest)
+	if m.maxSize > 0 && m.order.Len() > m.maxSize {
+		if back := m.order.Back(); back != nil {
+			delete(m.cache, back.Value.(*memoEntry[K, V]).key)
+			m.order.Remove(back)
 		}
 	}
 
@@ -98,34 +80,44 @@ func (m *MemoFunc[K, V]) Call(key K) V {
 func (m *MemoFunc[K, V]) Clear() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.cache = make(map[K]entry[V])
-	m.order = nil
+	m.cache = make(map[K]*list.Element)
+	m.order.Init()
 }
 
-// Cache returns a copy of the current cache map (values only).
+// Cache returns a copy of the current cache contents.
 func (m *MemoFunc[K, V]) Cache() map[K]V {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	result := make(map[K]V, len(m.cache))
-	for k, e := range m.cache {
-		result[k] = e.value
+	out := make(map[K]V, len(m.cache))
+	for k, el := range m.cache {
+		out[k] = el.Value.(*memoEntry[K, V]).value
 	}
-	return result
+	return out
 }
 
-// MemoWithKeyFn creates a memoized function using a string key derived from keyFn.
-// This allows caching by a custom key (e.g., by ID field).
-type MemoWithKey[T any, V any] struct {
+// Options for MemoKey.
+type Options[K comparable] struct {
+	KeyFn   func(any) K
+	MaxSize int
+}
+
+// MemoWithKey is a memoized function using a custom string key.
+type MemoWithKey[T, V any] struct {
 	fn      func(T) V
 	keyFn   func(T) string
-	cache   map[string]entry[V]
 	mu      sync.RWMutex
+	cache   map[string]*list.Element
+	order   *list.List
 	maxSize int
-	order   []string
 }
 
-// MemoKey creates a memoized function with a custom key function.
-func MemoKey[T any, V any](fn func(T) V, keyFn func(T) string, maxSize ...int) *MemoWithKey[T, V] {
+type keyEntry[V any] struct {
+	key   string
+	value V
+}
+
+// MemoKey creates a memoized function with a custom key derivation function.
+func MemoKey[T, V any](fn func(T) V, keyFn func(T) string, maxSize ...int) *MemoWithKey[T, V] {
 	ms := 0
 	if len(maxSize) > 0 {
 		ms = maxSize[0]
@@ -133,7 +125,8 @@ func MemoKey[T any, V any](fn func(T) V, keyFn func(T) string, maxSize ...int) *
 	return &MemoWithKey[T, V]{
 		fn:      fn,
 		keyFn:   keyFn,
-		cache:   make(map[string]entry[V]),
+		cache:   make(map[string]*list.Element),
+		order:   list.New(),
 		maxSize: ms,
 	}
 }
@@ -147,54 +140,41 @@ func DefaultKeyFn(v any) string {
 	return string(b)
 }
 
-// moveToBack moves key to the end of the order slice (most recently used position).
-// Must be called while holding write lock.
-func (m *MemoWithKey[T, V]) moveToBack(key string) {
-	for i, k := range m.order {
-		if k == key {
-			m.order = append(m.order[:i], m.order[i+1:]...)
-			m.order = append(m.order, key)
-			return
-		}
-	}
-}
-
-// Call returns cached result or calls fn.
-// On a cache hit, the key is promoted to most-recently-used in LRU order.
+// Call returns the cached result or calls fn and caches the result.
 func (m *MemoWithKey[T, V]) Call(input T) V {
 	key := m.keyFn(input)
 
 	m.mu.RLock()
-	if e, ok := m.cache[key]; ok {
+	if el, ok := m.cache[key]; ok {
 		m.mu.RUnlock()
 		if m.maxSize > 0 {
 			m.mu.Lock()
-			m.moveToBack(key)
+			m.order.MoveToFront(el)
 			m.mu.Unlock()
 		}
-		return e.value
+		return el.Value.(*keyEntry[V]).value
 	}
 	m.mu.RUnlock()
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if e, ok := m.cache[key]; ok {
+	if el, ok := m.cache[key]; ok {
 		if m.maxSize > 0 {
-			m.moveToBack(key)
+			m.order.MoveToFront(el)
 		}
-		return e.value
+		return el.Value.(*keyEntry[V]).value
 	}
 
 	value := m.fn(input)
-	m.cache[key] = entry[V]{value: value, set: true}
+	e := &keyEntry[V]{key: key, value: value}
+	el := m.order.PushFront(e)
+	m.cache[key] = el
 
-	if m.maxSize > 0 {
-		m.order = append(m.order, key)
-		if len(m.order) > m.maxSize {
-			oldest := m.order[0]
-			m.order = m.order[1:]
-			delete(m.cache, oldest)
+	if m.maxSize > 0 && m.order.Len() > m.maxSize {
+		if back := m.order.Back(); back != nil {
+			delete(m.cache, back.Value.(*keyEntry[V]).key)
+			m.order.Remove(back)
 		}
 	}
 
@@ -205,17 +185,17 @@ func (m *MemoWithKey[T, V]) Call(input T) V {
 func (m *MemoWithKey[T, V]) Clear() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.cache = make(map[string]entry[V])
-	m.order = nil
+	m.cache = make(map[string]*list.Element)
+	m.order.Init()
 }
 
-// Cache returns a copy of the current cache map.
+// Cache returns a copy of the current cache contents.
 func (m *MemoWithKey[T, V]) Cache() map[string]V {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	result := make(map[string]V, len(m.cache))
-	for k, e := range m.cache {
-		result[k] = e.value
+	out := make(map[string]V, len(m.cache))
+	for k, el := range m.cache {
+		out[k] = el.Value.(*keyEntry[V]).value
 	}
-	return result
+	return out
 }

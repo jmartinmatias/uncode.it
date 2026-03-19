@@ -1,26 +1,23 @@
 /**
- * debounce — Level 1 Primitive
+ * debounce -- Level 1 Primitive
  *
  * Delay execution until input settles. Resets timer on each call.
  * Only the last call within a burst fires.
- *
- * **Design decisions:**
- * - Returns `void` intentionally: debounce is a timing control, not a data
- *   transform. Composable data pipelines should use `pipe`/`map` instead.
- * - `leading` mode fires on the leading edge only. Combined leading+trailing
- *   is not supported — use separate debounce instances or throttle with
- *   `trailing: true` for that pattern. This keeps the API minimal.
- * - `cancel()` clears pending invocations. `flush()` fires pending args immediately.
  */
 
-type DebounceOptions = {
-  leading?: boolean
+/** Options for configuring debounce behavior. */
+export interface DebounceOptions {
+  /** Fire on the leading edge instead of the trailing edge. */
+  readonly leading?: boolean
 }
 
-type DebouncedFn<A extends unknown[]> = {
+/** A debounced function with cancel and flush controls. */
+export interface DebouncedFn<A extends unknown[]> {
   (...args: A): void
-  cancel: () => void
-  flush: () => void
+  /** Cancel any pending invocation. */
+  readonly cancel: () => void
+  /** If a call is pending, execute it immediately and cancel the timer. */
+  readonly flush: () => void
 }
 
 /**
@@ -29,14 +26,14 @@ type DebouncedFn<A extends unknown[]> = {
  *
  * @param fn - The function to debounce
  * @param delayMs - Milliseconds to wait after the last call before invoking
- * @param options - `{ leading?: boolean }` — fire on leading edge instead of trailing
+ * @param options - `{ leading?: boolean }` -- fire on leading edge instead of trailing
  * @returns A debounced function with `.cancel()` and `.flush()` methods
  */
-export function debounce<A extends unknown[]>(
+export const debounce = <A extends unknown[]>(
   fn: (...args: A) => void,
   delayMs: number,
-  options: DebounceOptions = {}
-): DebouncedFn<A> {
+  options: DebounceOptions = {},
+): DebouncedFn<A> => {
   const { leading = false } = options
   let timer: ReturnType<typeof setTimeout> | null = null
   let pendingArgs: A | null = null
@@ -55,10 +52,8 @@ export function debounce<A extends unknown[]>(
       timer = null
       if (!leading && pendingArgs !== null) {
         fn(...pendingArgs)
-        pendingArgs = null
-      } else if (leading) {
-        pendingArgs = null
       }
+      pendingArgs = null
     }, delayMs)
   }
 
@@ -74,14 +69,15 @@ export function debounce<A extends unknown[]>(
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
-      if (pendingArgs !== null) {
-        fn(...pendingArgs)
-        pendingArgs = null
-      }
+    }
+    if (pendingArgs !== null) {
+      const args = pendingArgs
+      pendingArgs = null
+      fn(...args)
     }
   }
 
-  return debounced
+  return debounced as DebouncedFn<A>
 }
 
 export default { debounce }

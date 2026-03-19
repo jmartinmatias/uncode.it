@@ -1,132 +1,124 @@
+// Package compare provides ordering comparison primitives.
 package compare
 
-import "cmp"
+import (
+	"cmp"
+	"fmt"
+)
+
+// Comparator compares two values and returns -1, 0, or 1.
+type Comparator = func(any, any) int
 
 // Ordered compares two values of the same ordered type.
 // Returns -1 if a < b, 0 if a == b, 1 if a > b.
-// This is the preferred type-safe entry point.
 func Ordered[T cmp.Ordered](a, b T) int {
 	return cmp.Compare(a, b)
 }
 
-// Compare returns -1 if a < b, 0 if a == b, 1 if a > b.
-// Supports all integer, float, and string types via a type switch.
-// For unsupported or mismatched types, returns 0.
-// This is the any-typed variant kept for backward compatibility.
-func Compare(a, b any) int {
-	result, _ := CompareAny(a, b)
-	return result
-}
-
-// CompareAny is a safe variant of Compare that returns an error on type mismatch
-// instead of panicking. Returns (0, error) when types don't match or are unsupported.
-func CompareAny(a, b any) (int, error) {
-	switch va := a.(type) {
-	case int:
-		vb, ok := b.(int)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case int8:
-		vb, ok := b.(int8)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case int16:
-		vb, ok := b.(int16)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case int32:
-		vb, ok := b.(int32)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case int64:
-		vb, ok := b.(int64)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case uint:
-		vb, ok := b.(uint)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case uint8:
-		vb, ok := b.(uint8)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case uint16:
-		vb, ok := b.(uint16)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case uint32:
-		vb, ok := b.(uint32)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case uint64:
-		vb, ok := b.(uint64)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case float32:
-		vb, ok := b.(float32)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case float64:
-		vb, ok := b.(float64)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	case string:
-		vb, ok := b.(string)
-		if !ok {
-			return 0, &TypeMismatchError{A: a, B: b}
-		}
-		return cmp.Compare(va, vb), nil
-	default:
-		return 0, &TypeMismatchError{A: a, B: b}
+// By returns a typed comparator that extracts a key and compares by it.
+//
+//	byAge := By(func(p Person) int { return p.Age })
+func By[T any, K cmp.Ordered](key func(T) K) func(T, T) int {
+	return func(a, b T) int {
+		return cmp.Compare(key(a), key(b))
 	}
 }
 
-// TypeMismatchError is returned by CompareAny when the two values have
-// incompatible or unsupported types.
+// Reverse flips the ordering of a typed comparator.
+func Reverse[T any](c func(T, T) int) func(T, T) int {
+	return func(a, b T) int {
+		return c(b, a)
+	}
+}
+
+// Compare returns -1 if a < b, 0 if a == b, 1 if a > b.
+// Supports all integer, float, and string types via a type switch.
+// Returns 0 for unsupported or mismatched types.
+func Compare(a, b any) int {
+	r, _ := CompareAny(a, b)
+	return r
+}
+
+// CompareAny is a safe variant of Compare that returns an error on type mismatch.
+func CompareAny(a, b any) (int, error) {
+	switch va := a.(type) {
+	case int:
+		if vb, ok := b.(int); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case int8:
+		if vb, ok := b.(int8); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case int16:
+		if vb, ok := b.(int16); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case int32:
+		if vb, ok := b.(int32); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case int64:
+		if vb, ok := b.(int64); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case uint:
+		if vb, ok := b.(uint); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case uint8:
+		if vb, ok := b.(uint8); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case uint16:
+		if vb, ok := b.(uint16); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case uint32:
+		if vb, ok := b.(uint32); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case uint64:
+		if vb, ok := b.(uint64); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case float32:
+		if vb, ok := b.(float32); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case float64:
+		if vb, ok := b.(float64); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	case string:
+		if vb, ok := b.(string); ok {
+			return cmp.Compare(va, vb), nil
+		}
+	}
+	return 0, &TypeMismatchError{A: a, B: b}
+}
+
+// TypeMismatchError is returned when compared values have incompatible types.
 type TypeMismatchError struct {
 	A, B any
 }
 
 func (e *TypeMismatchError) Error() string {
-	return "compare: type mismatch or unsupported types"
+	return fmt.Sprintf("compare: cannot compare %T with %T", e.A, e.B)
 }
 
-// CompareBy returns a comparator function that compares values by a derived key.
-// compareBy(fn)(a, b) == compare(fn(a), fn(b))
-func CompareBy(fn func(any) any) func(any, any) int {
+// CompareBy returns a comparator that compares values by a derived key.
+//
+//	byAge := CompareBy(func(x any) any { return x.(Person).Age })
+func CompareBy(fn func(any) any) Comparator {
 	return func(a, b any) int {
 		return Compare(fn(a), fn(b))
 	}
 }
 
 // ReverseCompare flips the ordering of a comparator.
-// reverseCompare(cmp)(a, b) == cmp(b, a)
-func ReverseCompare(cmp func(any, any) int) func(any, any) int {
+func ReverseCompare(c Comparator) Comparator {
 	return func(a, b any) int {
-		return cmp(b, a)
+		return c(b, a)
 	}
 }

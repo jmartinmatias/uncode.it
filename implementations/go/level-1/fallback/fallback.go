@@ -1,10 +1,14 @@
+// Package fallback tries a sequence of functions in order, returning the
+// first successful result. Unlike retry (same function), fallback tries
+// different functions.
 package fallback
 
 import "errors"
 
 // Fallback tries each function in order with the same input.
-// Returns the first successful result. If all fail, returns the last error.
-// If no functions are provided, panics with TypeError.
+// Returns the first successful result. If all fail, returns the last error
+// wrapped for context.
+// Returns a TypeError if no functions are provided.
 func Fallback[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 	return func(input any) (T, error) {
 		if len(fns) == 0 {
@@ -25,12 +29,8 @@ func Fallback[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 }
 
 // FallbackAny tries each function in order with the same input.
-// Functions may panic — panics are treated as failures and the next fn is tried.
-// If all functions panic, the last panic value is re-panicked. This is
-// intentional: there is no error return in the any-typed signature, and
-// silently returning nil would hide failures. Callers that need to handle
-// all-panic scenarios should wrap the returned function in a recover block
-// or use the generic Fallback variant which returns errors instead.
+// Functions may panic; panics are treated as failures and the next fn is tried.
+// If all functions panic, the last panic value is re-panicked.
 func FallbackAny(fns ...func(any) any) func(any) any {
 	return func(input any) (result any) {
 		if len(fns) == 0 {
@@ -38,18 +38,18 @@ func FallbackAny(fns ...func(any) any) func(any) any {
 		}
 		var lastPanic any
 		for _, fn := range fns {
-			func() {
+			ok := func() (success bool) {
 				defer func() {
 					if r := recover(); r != nil {
 						lastPanic = r
-						result = nil
+						success = false
 					}
 				}()
 				result = fn(input)
-				lastPanic = nil
+				return true
 			}()
-			if lastPanic == nil {
-				return
+			if ok {
+				return result
 			}
 		}
 		panic(lastPanic)

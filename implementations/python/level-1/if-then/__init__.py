@@ -1,102 +1,74 @@
-"""
-If-then conditional execution primitive.
+"""if_then -- Composable conditional execution.
 
-A composable conditional execution primitive that takes a predicate and two branches.
-Returns the result of the executed branch based on predicate evaluation.
+``if_then(predicate, then_branch, else_branch?)`` returns a function that
+evaluates the predicate and dispatches to the appropriate branch.
+
+Exports:
+    if_then(predicate, then_branch, else_branch=None)
+    if_then_async(predicate, then_branch, else_branch=None)
 """
 
-from typing import TypeVar, Callable, Optional, Union, Awaitable
+from __future__ import annotations
+
 import asyncio
+from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
 
-T = TypeVar('T')
-U = TypeVar('U')
+__all__ = ["if_then", "if_then_async"]
+
+T = TypeVar("T")
+U = TypeVar("U")
 
 
 def if_then(
     predicate: Callable[[T], bool],
     then_branch: Callable[[T], U],
-    else_branch: Optional[Callable[[T], U]] = None
+    else_branch: Optional[Callable[[T], U]] = None,
 ) -> Callable[[T], Optional[U]]:
-    """
-    Create a conditional execution function.
+    """Create a composable conditional function.
 
     Args:
-        predicate: Function that takes input and returns boolean
-        then_branch: Function to execute when predicate is True
-        else_branch: Optional function to execute when predicate is False
+        predicate: Returns truthy/falsy for the input.
+        then_branch: Called when predicate is truthy.
+        else_branch: Called when predicate is falsy (optional).
 
     Returns:
-        Function that applies conditional logic to input
-
-    Example:
-        >>> is_positive = lambda x: x > 0
-        >>> double = lambda x: x * 2
-        >>> halve = lambda x: x / 2
-        >>> conditional = if_then(is_positive, double, halve)
-        >>> conditional(5)
-        10
-        >>> conditional(-4)
-        -2.0
+        A pure function that dispatches to the matching branch, or
+        returns ``None`` when no else_branch is given and predicate is falsy.
     """
-    def conditional(input_value: T) -> Optional[U]:
-        if predicate(input_value):
-            return then_branch(input_value)
-        elif else_branch is not None:
-            return else_branch(input_value)
-        else:
-            return None
-    
-    return conditional
+    if else_branch is not None:
+        def _conditional(input_value: T) -> U:
+            return then_branch(input_value) if predicate(input_value) else else_branch(input_value)
+    else:
+        def _conditional(input_value: T) -> Optional[U]:
+            return then_branch(input_value) if predicate(input_value) else None
+
+    return _conditional
 
 
 def if_then_async(
     predicate: Union[Callable[[T], bool], Callable[[T], Awaitable[bool]]],
     then_branch: Union[Callable[[T], U], Callable[[T], Awaitable[U]]],
-    else_branch: Optional[Union[Callable[[T], U], Callable[[T], Awaitable[U]]]] = None
+    else_branch: Optional[Union[Callable[[T], U], Callable[[T], Awaitable[U]]]] = None,
 ) -> Callable[[T], Awaitable[Optional[U]]]:
-    """
-    Async version of if_then for async predicates and branches.
+    """Async variant of ``if_then``.
 
     Args:
-        predicate: Sync or async function that returns boolean
-        then_branch: Sync or async function for true condition
-        else_branch: Optional sync or async function for false condition
+        predicate: Sync or async predicate.
+        then_branch: Sync or async function for the true path.
+        else_branch: Sync or async function for the false path (optional).
 
     Returns:
-        Async function that applies conditional logic to input
-
-    Example:
-        >>> async def is_valid(x):
-        ...     await asyncio.sleep(0.001)  # simulate async check
-        ...     return x > 0
-        >>> async def process(x):
-        ...     await asyncio.sleep(0.001)  # simulate async work
-        ...     return x * 2
-        >>> conditional = await if_then_async(is_valid, process)
-        >>> await conditional(5)
-        10
+        An async conditional function.
     """
-    async def conditional(input_value: T) -> Optional[U]:
-        # Handle both sync and async predicates
-        if asyncio.iscoroutinefunction(predicate):
-            pred_result = await predicate(input_value)
-        else:
-            pred_result = predicate(input_value)
-        
-        if pred_result:
-            if asyncio.iscoroutinefunction(then_branch):
-                return await then_branch(input_value)
-            else:
-                return then_branch(input_value)
-        elif else_branch is not None:
-            if asyncio.iscoroutinefunction(else_branch):
-                return await else_branch(input_value)
-            else:
-                return else_branch(input_value)
-        else:
-            return None
-    
-    return conditional
 
+    async def _call(fn: Callable[..., Any], value: Any) -> Any:
+        return await fn(value) if asyncio.iscoroutinefunction(fn) else fn(value)
 
-__all__ = ['if_then', 'if_then_async']
+    async def _conditional(input_value: T) -> Optional[U]:
+        if await _call(predicate, input_value):
+            return await _call(then_branch, input_value)
+        if else_branch is not None:
+            return await _call(else_branch, input_value)
+        return None
+
+    return _conditional

@@ -1,99 +1,78 @@
-"""
-TryCatch primitive.
+"""try_catch -- Structured error capture and recovery.
 
-Structured error capture and recovery. Wraps a function so that failures are
-caught and transformed rather than propagated. Unlike retry (which repeats),
-try-catch transforms the failure into a recoverable value or alternative path.
+Wraps a function so failures are caught and transformed via a handler
+rather than propagated.  The handler receives both the error and the
+original input for context-aware recovery.
+
+Exports:
+    try_catch(fn, handler)
+    try_catch_async(fn, handler)
 """
 
-from typing import TypeVar, Callable, Any, Union, Awaitable
+from __future__ import annotations
+
 import asyncio
+from typing import Any, Awaitable, Callable, TypeVar, Union
 
-A = TypeVar('A')
-B = TypeVar('B')
-C = TypeVar('C')
+__all__ = ["try_catch", "try_catch_async"]
+
+A = TypeVar("A")
+B = TypeVar("B")
+C = TypeVar("C")
 
 
 def try_catch(
     fn: Callable[[A], B],
     handler: Callable[[Exception, A], C],
 ) -> Callable[[A], Union[B, C]]:
-    """
-    Wrap fn with error recovery: if fn raises, call handler(error, input) instead.
+    """Wrap *fn* with error recovery.
+
+    On success returns ``fn(input)``.  On failure returns
+    ``handler(error, input)``.  If the handler itself raises, that
+    error propagates unhandled.
 
     Args:
-        fn: Function that may raise. Called with input.
-        handler: Recovery function called with (error, original_input) on failure.
-                 If handler raises, that error propagates.
+        fn: Primary function (may raise).
+        handler: Recovery function ``(error, original_input) -> fallback``.
 
     Returns:
-        Function that returns fn(input) on success or handler(error, input) on failure.
-
-    Example:
-        >>> safe_parse = try_catch(
-        ...     lambda s: int(s),
-        ...     lambda err, s: 0,  # default to 0 on parse failure
-        ... )
-        >>> safe_parse("42")
-        42
-        >>> safe_parse("not a number")
-        0
+        A composable, pipeline-friendly function.
     """
-    def guarded(input_value: A) -> Union[B, C]:
+
+    def _guarded(input_value: A) -> Union[B, C]:
         try:
             return fn(input_value)
         except Exception as exc:
             return handler(exc, input_value)
 
-    return guarded
+    return _guarded
 
 
 def try_catch_async(
     fn: Union[Callable[[A], B], Callable[[A], Awaitable[B]]],
     handler: Union[
         Callable[[Exception, A], C],
-        Callable[[Exception, A], Awaitable[C]]
+        Callable[[Exception, A], Awaitable[C]],
     ],
 ) -> Callable[[A], Awaitable[Union[B, C]]]:
-    """
-    Async variant of try_catch — handles coroutine-returning functions.
+    """Async variant of ``try_catch``.
 
     Args:
-        fn: Sync or async function that may raise.
-        handler: Sync or async recovery function called with (error, input) on failure.
+        fn: Sync or async primary function.
+        handler: Sync or async recovery function.
 
     Returns:
-        Async function that returns fn(input) on success or handler(error, input) on failure.
-
-    Example:
-        >>> async def fetch_user(user_id):
-        ...     if user_id < 0:
-        ...         raise ValueError("Invalid ID")
-        ...     return {'id': user_id}
-        >>>
-        >>> safe_fetch = try_catch_async(
-        ...     fetch_user,
-        ...     lambda err, uid: {'id': uid, 'error': str(err)},
-        ... )
-        >>> await safe_fetch(42)
-        {'id': 42}
-        >>> await safe_fetch(-1)
-        {'id': -1, 'error': 'Invalid ID'}
+        An async composable function.
     """
-    async def async_guarded(input_value: A) -> Union[B, C]:
+
+    async def _guarded(input_value: A) -> Union[B, C]:
         try:
-            if asyncio.iscoroutinefunction(fn):
-                return await fn(input_value)
-            return fn(input_value)
+            return await fn(input_value) if asyncio.iscoroutinefunction(fn) else fn(input_value)
         except Exception as exc:
-            if asyncio.iscoroutinefunction(handler):
-                return await handler(exc, input_value)
-            return handler(exc, input_value)
+            return (
+                await handler(exc, input_value)
+                if asyncio.iscoroutinefunction(handler)
+                else handler(exc, input_value)
+            )
 
-    return async_guarded
-
-
-__all__ = [
-    'try_catch',
-    'try_catch_async',
-]
+    return _guarded

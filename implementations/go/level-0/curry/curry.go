@@ -1,7 +1,12 @@
+// Package curry provides currying primitives that transform multi-argument
+// functions into chains of single-argument functions.
 package curry
 
-// Curry2 transforms a 2-argument function into a curried form.
-// Returns a function that takes A and returns a function that takes B and returns C.
+// Curry2 transforms a 2-argument function into curried form: f(a)(b).
+//
+//	add := Curry2(func(a, b int) int { return a + b })
+//	inc := add(1)
+//	inc(5) // 6
 func Curry2[A, B, C any](fn func(A, B) C) func(A) func(B) C {
 	return func(a A) func(B) C {
 		return func(b B) C {
@@ -10,7 +15,7 @@ func Curry2[A, B, C any](fn func(A, B) C) func(A) func(B) C {
 	}
 }
 
-// Curry3 transforms a 3-argument function into a curried form.
+// Curry3 transforms a 3-argument function into curried form: f(a)(b)(c).
 func Curry3[A, B, C, D any](fn func(A, B, C) D) func(A) func(B) func(C) D {
 	return func(a A) func(B) func(C) D {
 		return func(b B) func(C) D {
@@ -21,7 +26,7 @@ func Curry3[A, B, C, D any](fn func(A, B, C) D) func(A) func(B) func(C) D {
 	}
 }
 
-// Curry4 transforms a 4-argument function into a curried form.
+// Curry4 transforms a 4-argument function into curried form: f(a)(b)(c)(d).
 func Curry4[A, B, C, D, E any](fn func(A, B, C, D) E) func(A) func(B) func(C) func(D) E {
 	return func(a A) func(B) func(C) func(D) E {
 		return func(b B) func(C) func(D) E {
@@ -34,20 +39,22 @@ func Curry4[A, B, C, D, E any](fn func(A, B, C, D) E) func(A) func(B) func(C) fu
 	}
 }
 
-// CurryVariadic provides a general curry for variadic functions.
-// The arity parameter determines how many args to collect before calling.
-// Returns a function that can be called one-at-a-time or in partial groups.
+// CurryVariadic provides general currying for variadic functions.
+// The arity parameter specifies how many args to collect before invoking fn.
+// Supports partial application at each step: f(a, b)(c) == f(a)(b)(c).
 func CurryVariadic(fn func(...any) any, arity int) func(...any) any {
-	var accumulate func(collected []any) func(...any) any
-	accumulate = func(collected []any) func(...any) any {
+	if arity <= 0 {
+		return func(...any) any { return fn() }
+	}
+	var acc func(collected []any) func(...any) any
+	acc = func(collected []any) func(...any) any {
 		return func(args ...any) any {
-			newCollected := append(collected[:len(collected):len(collected)], args...)
-
-			if len(newCollected) >= arity {
-				return fn(newCollected[:arity]...)
+			all := append(collected[:len(collected):len(collected)], args...)
+			if len(all) >= arity {
+				return fn(all[:arity]...)
 			}
-			return accumulate(newCollected)
+			return acc(all)
 		}
 	}
-	return accumulate(nil)
+	return acc(nil)
 }

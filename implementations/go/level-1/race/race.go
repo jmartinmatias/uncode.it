@@ -1,3 +1,4 @@
+// Package race runs multiple functions concurrently; the first to complete wins.
 package race
 
 import (
@@ -5,7 +6,6 @@ import (
 	"errors"
 )
 
-// result holds the outcome of a race contestant.
 type result[T any] struct {
 	val T
 	err error
@@ -13,13 +13,11 @@ type result[T any] struct {
 
 // Race runs all functions concurrently with the same input.
 // Returns the result of whichever function completes first.
-// If no functions are provided, returns a TypeError.
+// If the first to settle is an error, Race returns that error.
+// Returns a TypeError if no functions are provided.
 //
-// Goroutine lifecycle: losing goroutines are not cancelled because the
-// func(any)(T, error) signature does not accept a context.Context.
-// The result channel is buffered to len(fns) so losing goroutines never
-// block on send and will be garbage-collected once they complete.
-// For cancellation support, use RaceWithContext.
+// Losing goroutines are not cancelled; the result channel is buffered
+// so they never block on send. For cancellation, use RaceWithContext.
 func Race[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 	return func(input any) (T, error) {
 		if len(fns) == 0 {
@@ -28,13 +26,11 @@ func Race[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 		}
 
 		ch := make(chan result[T], len(fns))
-
 		for _, fn := range fns {
-			fn := fn
-			go func() {
-				val, err := fn(input)
-				ch <- result[T]{val, err}
-			}()
+			go func(f func(any) (T, error)) {
+				v, err := f(input)
+				ch <- result[T]{v, err}
+			}(fn)
 		}
 
 		r := <-ch
@@ -42,9 +38,8 @@ func Race[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 	}
 }
 
-// RaceWithContext runs all functions concurrently and returns the first result.
-// Losing goroutines receive cancellation via the context, preventing goroutine leaks
-// when contestants respect ctx.Done().
+// RaceWithContext runs all functions concurrently and cancels losing goroutines
+// via context when the winner returns.
 func RaceWithContext[T any](fns ...func(ctx context.Context, input any) (T, error)) func(context.Context, any) (T, error) {
 	return func(parent context.Context, input any) (T, error) {
 		if len(fns) == 0 {
@@ -53,16 +48,14 @@ func RaceWithContext[T any](fns ...func(ctx context.Context, input any) (T, erro
 		}
 
 		ctx, cancel := context.WithCancel(parent)
-		defer cancel() // cancel losing goroutines when the winner returns
+		defer cancel()
 
 		ch := make(chan result[T], len(fns))
-
 		for _, fn := range fns {
-			fn := fn
-			go func() {
-				val, err := fn(ctx, input)
-				ch <- result[T]{val, err}
-			}()
+			go func(f func(context.Context, any) (T, error)) {
+				v, err := f(ctx, input)
+				ch <- result[T]{v, err}
+			}(fn)
 		}
 
 		r := <-ch
@@ -70,11 +63,8 @@ func RaceWithContext[T any](fns ...func(ctx context.Context, input any) (T, erro
 	}
 }
 
-// RaceSettled runs all functions concurrently and returns the first successful result.
-// If all fail, it returns the last error.
-//
-// Goroutine lifecycle: all goroutines run to completion since every result must
-// be inspected. The buffered channel ensures no goroutine blocks on send.
+// RaceSettled runs all functions concurrently and returns the first
+// successful result. If all fail, returns the last error wrapped for context.
 func RaceSettled[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 	return func(input any) (T, error) {
 		if len(fns) == 0 {
@@ -82,23 +72,16 @@ func RaceSettled[T any](fns ...func(any) (T, error)) func(any) (T, error) {
 			return zero, errors.New("TypeError: raceSettled requires at least one function")
 		}
 
-		type settledResult struct {
-			val T
-			err error
-		}
-
-		ch := make(chan settledResult, len(fns))
-
+		ch := make(chan result[T], len(fns))
 		for _, fn := range fns {
-			fn := fn
-			go func() {
-				val, err := fn(input)
-				ch <- settledResult{val, err}
-			}()
+			go func(f func(any) (T, error)) {
+				v, err := f(input)
+				ch <- result[T]{v, err}
+			}(fn)
 		}
 
 		var lastErr error
-		for i := 0; i < len(fns); i++ {
+		for range len(fns) {
 			r := <-ch
 			if r.err == nil {
 				return r.val, nil

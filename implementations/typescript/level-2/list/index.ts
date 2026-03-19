@@ -7,12 +7,15 @@
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** An immutable singly-linked list: either Nil or Cons. */
 export type List<T> = Nil | Cons<T>
 
+/** Empty list sentinel. */
 export interface Nil {
   readonly kind: 'nil'
 }
 
+/** A non-empty list node with a head element and a tail list. */
 export interface Cons<T> {
   readonly kind: 'cons'
   readonly head: T
@@ -21,12 +24,14 @@ export interface Cons<T> {
 
 // ─── Constructors ────────────────────────────────────────────────────────────
 
-const NIL: Nil = { kind: 'nil' }
+const NIL: Nil = Object.freeze({ kind: 'nil' }) as Nil
 
+/** Create an empty list. */
 export function nil<T = never>(): List<T> {
   return NIL as List<T>
 }
 
+/** Prepend an element to a list (O(1) with structural sharing). */
 export function cons<T>(head: T, tail: List<T>): Cons<T> {
   return { kind: 'cons', head, tail }
 }
@@ -53,20 +58,24 @@ export function toArray<T>(list: List<T>): T[] {
 
 // ─── Core Operations ─────────────────────────────────────────────────────────
 
+/** Check if a list is empty. */
 export function isEmpty<T>(list: List<T>): list is Nil {
   return list.kind === 'nil'
 }
 
+/** Get the first element. Throws on empty list. */
 export function head<T>(list: List<T>): T {
   if (list.kind === 'nil') throw new Error('head called on empty list')
   return list.head
 }
 
+/** Get all elements except the first. Throws on empty list. */
 export function tail<T>(list: List<T>): List<T> {
   if (list.kind === 'nil') throw new Error('tail called on empty list')
   return list.tail
 }
 
+/** Get the number of elements (O(n)). */
 export function length<T>(list: List<T>): number {
   let count = 0
   let current = list
@@ -77,20 +86,9 @@ export function length<T>(list: List<T>): number {
   return count
 }
 
-// ─── Transformations (iterative to avoid stack overflow on large lists) ──────
+// ─── Transformations (iterative to avoid stack overflow) ─────────────────────
 
-/**
- * Helper: collects list elements into an array, applies a transformation,
- * and rebuilds a list from the result array. O(n) stack-safe.
- */
-function buildFromArray<T>(arr: readonly T[]): List<T> {
-  let result: List<T> = nil()
-  for (let i = arr.length - 1; i >= 0; i--) {
-    result = cons(arr[i], result)
-  }
-  return result
-}
-
+/** Apply a function to each element, returning a new list. */
 export function map<T, U>(list: List<T>, fn: (value: T) => U): List<U> {
   const items: U[] = []
   let current: List<T> = list
@@ -98,26 +96,33 @@ export function map<T, U>(list: List<T>, fn: (value: T) => U): List<U> {
     items.push(fn(current.head))
     current = current.tail
   }
-  return buildFromArray(items)
+  let result: List<U> = nil()
+  for (let i = items.length - 1; i >= 0; i--) {
+    result = cons(items[i], result)
+  }
+  return result
 }
 
+/** Keep elements matching predicate. */
 export function filter<T>(list: List<T>, predicate: (value: T) => boolean): List<T> {
   const items: T[] = []
   let current: List<T> = list
   while (current.kind === 'cons') {
-    if (predicate(current.head)) {
-      items.push(current.head)
-    }
+    if (predicate(current.head)) items.push(current.head)
     current = current.tail
   }
-  return buildFromArray(items)
+  let result: List<T> = nil()
+  for (let i = items.length - 1; i >= 0; i--) {
+    result = cons(items[i], result)
+  }
+  return result
 }
 
+/** Map each element to a list and concatenate the results. */
 export function flatMap<T, U>(list: List<T>, fn: (value: T) => List<U>): List<U> {
   const items: U[] = []
   let current: List<T> = list
   while (current.kind === 'cons') {
-    // Collect all elements from the sub-list produced by fn
     let sub = fn(current.head)
     while (sub.kind === 'cons') {
       items.push(sub.head)
@@ -125,9 +130,14 @@ export function flatMap<T, U>(list: List<T>, fn: (value: T) => List<U>): List<U>
     }
     current = current.tail
   }
-  return buildFromArray(items)
+  let result: List<U> = nil()
+  for (let i = items.length - 1; i >= 0; i--) {
+    result = cons(items[i], result)
+  }
+  return result
 }
 
+/** Left fold: reduce list to a single value. */
 export function fold<T, R>(list: List<T>, initial: R, fn: (acc: R, value: T) => R): R {
   let acc = initial
   let current = list
@@ -138,17 +148,13 @@ export function fold<T, R>(list: List<T>, initial: R, fn: (acc: R, value: T) => 
   return acc
 }
 
-// ─── Structural operations (iterative) ──────────────────────────────────────
+// ─── Structural operations ───────────────────────────────────────────────────
 
+/** Concatenate two lists (preserves structural sharing of list2). */
 export function append<T>(list1: List<T>, list2: List<T>): List<T> {
   if (list1.kind === 'nil') return list2
-  // Collect list1 elements, then rebuild with list2 as the tail
-  const items: T[] = []
-  let current: List<T> = list1
-  while (current.kind === 'cons') {
-    items.push(current.head)
-    current = current.tail
-  }
+  if (list2.kind === 'nil') return list1
+  const items: T[] = toArray(list1)
   let result: List<T> = list2
   for (let i = items.length - 1; i >= 0; i--) {
     result = cons(items[i], result)
@@ -156,11 +162,20 @@ export function append<T>(list1: List<T>, list2: List<T>): List<T> {
   return result
 }
 
+/** Reverse a list. */
 export function reverse<T>(list: List<T>): List<T> {
-  return fold<T, List<T>>(list, nil(), (acc, x) => cons(x, acc))
+  let acc: List<T> = nil()
+  let current = list
+  while (current.kind === 'cons') {
+    acc = cons(current.head, acc)
+    current = current.tail
+  }
+  return acc
 }
 
+/** Take first n elements. */
 export function take<T>(list: List<T>, n: number): List<T> {
+  if (n <= 0) return nil()
   const items: T[] = []
   let current: List<T> = list
   let remaining = n
@@ -169,9 +184,14 @@ export function take<T>(list: List<T>, n: number): List<T> {
     current = current.tail
     remaining--
   }
-  return buildFromArray(items)
+  let result: List<T> = nil()
+  for (let i = items.length - 1; i >= 0; i--) {
+    result = cons(items[i], result)
+  }
+  return result
 }
 
+/** Drop first n elements. O(n) skip, structural sharing of the tail. */
 export function drop<T>(list: List<T>, n: number): List<T> {
   let current = list
   let remaining = n
@@ -182,6 +202,7 @@ export function drop<T>(list: List<T>, n: number): List<T> {
   return current
 }
 
+/** Zip two lists pairwise. Stops at the shorter list. */
 export function zip<A, B>(listA: List<A>, listB: List<B>): List<[A, B]> {
   const items: [A, B][] = []
   let a: List<A> = listA
@@ -191,11 +212,16 @@ export function zip<A, B>(listA: List<A>, listB: List<B>): List<[A, B]> {
     a = a.tail
     b = b.tail
   }
-  return buildFromArray(items)
+  let result: List<[A, B]> = nil()
+  for (let i = items.length - 1; i >= 0; i--) {
+    result = cons(items[i], result)
+  }
+  return result
 }
 
 // ─── Equality ────────────────────────────────────────────────────────────────
 
+/** Compare two lists for structural equality. */
 export function equals<T>(
   list1: List<T>,
   list2: List<T>,

@@ -1,3 +1,5 @@
+// Package loop provides composable iteration primitives: map, filter,
+// reduce, and iterate-until patterns, all curried for pipe compatibility.
 package loop
 
 const defaultMaxIter = 10000
@@ -6,25 +8,25 @@ const defaultMaxIter = 10000
 // Does not mutate the input.
 func MapOver[T, U any](fn func(T, int) U) func([]T) []U {
 	return func(items []T) []U {
-		result := make([]U, len(items))
+		out := make([]U, len(items))
 		for i, v := range items {
-			result[i] = fn(v, i)
+			out[i] = fn(v, i)
 		}
-		return result
+		return out
 	}
 }
 
 // FilterBy keeps elements where pred(element, index) returns true.
-// Does not mutate the input.
+// Does not mutate the input. Returns a non-nil empty slice when nothing matches.
 func FilterBy[T any](pred func(T, int) bool) func([]T) []T {
 	return func(items []T) []T {
-		var result []T
+		out := make([]T, 0, len(items))
 		for i, v := range items {
 			if pred(v, i) {
-				result = append(result, v)
+				out = append(out, v)
 			}
 		}
-		return result
+		return out
 	}
 }
 
@@ -40,16 +42,20 @@ func ReduceInto[T, U any](reducer func(U, T, int) U, initial U) func([]T) U {
 	}
 }
 
-// IterateUntil repeatedly applies step to state until done(state) is true or maxIter is reached.
-// maxIter defaults to 10000 if not provided.
+// IterateUntil repeatedly applies step to state until done(state) is true
+// or maxIter is reached. maxIter defaults to 10000 if not provided.
+//
+//	collatz := IterateUntil(
+//	    func(n int) int { if n%2 == 0 { return n/2 }; return 3*n+1 },
+//	    func(n int) bool { return n == 1 },
+//	)
 func IterateUntil[T any](step func(T) T, done func(T) bool, maxIter ...int) func(T) T {
 	limit := defaultMaxIter
-	if len(maxIter) > 0 {
+	if len(maxIter) > 0 && maxIter[0] > 0 {
 		limit = maxIter[0]
 	}
-	return func(initial T) T {
-		state := initial
-		for i := 0; i < limit; i++ {
+	return func(state T) T {
+		for range limit {
 			if done(state) {
 				return state
 			}

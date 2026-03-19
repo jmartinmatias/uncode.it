@@ -1,325 +1,244 @@
-"""
-Timeout bounded execution primitive.
+"""timeout -- Bounded execution with a time limit.
 
-Wraps async operations with a time limit. If the operation doesn't complete
-within the limit, it fails with an UncodeTimeoutError.
+Wraps sync or async operations.  If the operation does not complete
+within the limit it raises ``UncodeTimeoutError``.
+
+Exports:
+    timeout(operation, ms, options=None)
+    timeout_async(operation, ms, options=None)
+    UncodeTimeoutError  (also aliased as TimeoutError)
+    TimeoutOptions
+    with_timeout(ms, message=None)   (decorator)
 """
+
+from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-from typing import TypeVar, Callable, Optional, Any, Awaitable, Union
 from dataclasses import dataclass
 from functools import wraps
+from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
 
-T = TypeVar('T')
+__all__ = [
+    "timeout",
+    "timeout_async",
+    "TimeoutError",
+    "UncodeTimeoutError",
+    "TimeoutOptions",
+    "with_timeout",
+    "timeout_with_cleanup",
+    "race_with_timeout",
+]
+
+T = TypeVar("T")
 
 
 class UncodeTimeoutError(Exception):
-    """
-    Timeout error raised when operations exceed time limit.
+    """Raised when an operation exceeds its time limit."""
 
-    Named UncodeTimeoutError to avoid shadowing Python's built-in TimeoutError.
-    """
-    def __init__(self, message: str = "Operation timed out"):
+    def __init__(self, message: str = "Operation timed out") -> None:
         super().__init__(message)
         self.message = message
 
 
-# Alias for backward compatibility — tests import TimeoutError from this module
+# Alias for backward compatibility -- tests import TimeoutError from here.
 TimeoutError = UncodeTimeoutError
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TimeoutOptions:
-    """Configuration options for timeout behavior."""
+    """Configuration for timeout behaviour.
+
+    Attributes:
+        on_timeout: Cleanup callback invoked on timeout.
+        message: Custom error message.
+    """
+
     on_timeout: Optional[Callable[[], None]] = None
     message: Optional[str] = None
 
 
+# -- helpers -----------------------------------------------------------------
+
+def _error_msg(ms: int, options: Optional[TimeoutOptions]) -> str:
+    if options and options.message:
+        return options.message
+    return f"Operation timed out after {ms}ms"
+
+
+def _fire_cleanup(options: Optional[TimeoutOptions]) -> None:
+    if options and options.on_timeout:
+        options.on_timeout()
+
+
+# -- sync timeout ------------------------------------------------------------
+
 def timeout(
     operation: Union[Callable[[], T], Callable[[], Awaitable[T]]],
     ms: int,
-    options: Optional[TimeoutOptions] = None
+    options: Optional[TimeoutOptions] = None,
 ) -> T:
-    """
-    Execute operation with a time limit (sync wrapper).
+    """Execute *operation* with a time limit (sync API).
 
     Args:
-        operation: Sync or async function to execute
-        ms: Timeout in milliseconds
-        options: Optional timeout configuration
+        operation: Sync or async callable.
+        ms: Timeout in milliseconds.
+        options: Optional cleanup/message config.
 
     Returns:
-        Result of operation execution
+        The result of *operation*.
 
     Raises:
-        TimeoutError: If operation doesn't complete within time limit
-
-    Example:
-        >>> def slow_operation():
-        ...     import time
-        ...     time.sleep(2)  # 2 seconds
-        ...     return "completed"
-        >>>
-        >>> # This will timeout after 1 second
-        >>> try:
-        ...     result = timeout(slow_operation, 1000)
-        ... except TimeoutError:
-        ...     print("Operation timed out")
-        'Operation timed out'
+        UncodeTimeoutError: If the operation exceeds *ms*.
     """
     if ms <= 0:
-        error_msg = options.message if options and options.message else "Immediate timeout (ms <= 0)"
-        if options and options.on_timeout:
-            options.on_timeout()
-        raise TimeoutError(error_msg)
+        _fire_cleanup(options)
+        raise TimeoutError(
+            options.message if options and options.message else "Immediate timeout (ms <= 0)"
+        )
 
     if asyncio.iscoroutinefunction(operation):
-        # For async operations, run in event loop
         return asyncio.run(timeout_async(operation, ms, options))
-    else:
-        # For sync operations, use thread pool with timeout
-        return _timeout_sync(operation, ms, options)
 
+    timeout_s = ms / 1000.0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(operation)  # type: ignore[arg-type]
+        try:
+            return future.result(timeout_s)
+        except concurrent.futures.TimeoutError:
+            future.cancel()
+            _fire_cleanup(options)
+            raise TimeoutError(_error_msg(ms, options))  # noqa: B904
+
+
+# -- async timeout -----------------------------------------------------------
 
 async def timeout_async(
     operation: Union[Callable[[], T], Callable[[], Awaitable[T]]],
     ms: int,
-    options: Optional[TimeoutOptions] = None
+    options: Optional[TimeoutOptions] = None,
 ) -> T:
-    """
-    Execute async operation with a time limit.
+    """Execute *operation* with a time limit (async API).
 
     Args:
-        operation: Sync or async function to execute
-        ms: Timeout in milliseconds
-        options: Optional timeout configuration
+        operation: Sync or async callable.
+        ms: Timeout in milliseconds.
+        options: Optional cleanup/message config.
 
     Returns:
-        Result of operation execution
+        The result of *operation*.
 
     Raises:
-        TimeoutError: If operation doesn't complete within time limit
-
-    Example:
-        >>> async def slow_async_operation():
-        ...     await asyncio.sleep(2)  # 2 seconds
-        ...     return "completed"
-        >>>
-        >>> # This will timeout after 1 second
-        >>> try:
-        ...     result = await timeout_async(slow_async_operation, 1000)
-        ... except TimeoutError:
-        ...     print("Operation timed out")
-        'Operation timed out'
+        UncodeTimeoutError: If the operation exceeds *ms*.
     """
     if ms <= 0:
-        error_msg = options.message if options and options.message else "Immediate timeout (ms <= 0)"
-        if options and options.on_timeout:
-            options.on_timeout()
-        raise TimeoutError(error_msg)
+        _fire_cleanup(options)
+        raise TimeoutError(
+            options.message if options and options.message else "Immediate timeout (ms <= 0)"
+        )
 
-    timeout_seconds = ms / 1000.0
-
+    timeout_s = ms / 1000.0
     try:
         if asyncio.iscoroutinefunction(operation):
-            result = await asyncio.wait_for(operation(), timeout_seconds)
-        else:
-            # Run sync operation in thread pool
-            loop = asyncio.get_event_loop()
-            result = await asyncio.wait_for(
-                loop.run_in_executor(None, operation),
-                timeout_seconds
-            )
-        return result
+            return await asyncio.wait_for(operation(), timeout_s)
+        loop = asyncio.get_event_loop()
+        return await asyncio.wait_for(loop.run_in_executor(None, operation), timeout_s)
     except asyncio.TimeoutError:
-        # Call cleanup callback if provided
-        if options and options.on_timeout:
-            options.on_timeout()
-
-        error_msg = options.message if options and options.message else f"Operation timed out after {ms}ms"
-        raise TimeoutError(error_msg)
+        _fire_cleanup(options)
+        raise TimeoutError(_error_msg(ms, options))  # noqa: B904
 
 
-def _timeout_sync(
-    operation: Callable[[], T],
+# -- decorator ---------------------------------------------------------------
+
+def with_timeout(
     ms: int,
-    options: Optional[TimeoutOptions]
-) -> T:
-    """
-    Execute sync operation with timeout using thread pool.
+    message: Optional[str] = None,
+) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """Decorator that adds a timeout to any function.
 
     Args:
-        operation: Sync function to execute
-        ms: Timeout in milliseconds
-        options: Optional timeout configuration
+        ms: Timeout in milliseconds.
+        message: Custom error message on timeout.
 
     Returns:
-        Result of operation
-
-    Raises:
-        TimeoutError: If operation times out
+        A decorator.
     """
-    timeout_seconds = ms / 1000.0
+    opts = TimeoutOptions(message=message) if message else None
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(operation)
-
-        try:
-            result = future.result(timeout_seconds)
-            return result
-        except concurrent.futures.TimeoutError:
-            # Attempt to cancel the future (may not always work)
-            future.cancel()
-
-            # Call cleanup callback if provided
-            if options and options.on_timeout:
-                options.on_timeout()
-
-            error_msg = options.message if options and options.message else f"Operation timed out after {ms}ms"
-            raise TimeoutError(error_msg)
-
-
-# Convenience functions
-def with_timeout(ms: int, message: str = None) -> Callable[[Callable], Callable]:
-    """
-    Decorator to add timeout to any function.
-
-    Args:
-        ms: Timeout in milliseconds
-        message: Optional custom error message
-
-    Returns:
-        Decorator function
-
-    Example:
-        >>> @with_timeout(5000, "Database query took too long")
-        ... def query_database():
-        ...     # Some database operation
-        ...     return "data"
-        >>>
-        >>> result = query_database()  # Will timeout after 5 seconds
-    """
-    def decorator(func: Callable[..., T]) -> Callable[..., T]:
+    def _decorator(func: Callable[..., T]) -> Callable[..., T]:
         @wraps(func)
-        def wrapper(*args, **kwargs):
-            # Create a closure that calls the original function with args
-            operation = lambda: func(*args, **kwargs)
-            opts = TimeoutOptions(message=message) if message else None
-            return timeout(operation, ms, opts)
-        return wrapper
-    return decorator
+        def _wrapper(*args: Any, **kwargs: Any) -> T:
+            return timeout(lambda: func(*args, **kwargs), ms, opts)
 
+        return _wrapper
+
+    return _decorator
+
+
+# -- convenience wrappers ----------------------------------------------------
 
 def timeout_with_cleanup(
     operation: Union[Callable[[], T], Callable[[], Awaitable[T]]],
     ms: int,
     cleanup: Callable[[], None],
-    message: str = None
+    message: Optional[str] = None,
 ) -> T:
-    """
-    Execute operation with timeout and cleanup callback.
+    """Execute *operation* with timeout and cleanup callback.
 
     Args:
-        operation: Function to execute
-        ms: Timeout in milliseconds
-        cleanup: Function to call on timeout
-        message: Optional custom error message
+        operation: Function to execute.
+        ms: Timeout in milliseconds.
+        cleanup: Called on timeout.
+        message: Custom error message.
 
     Returns:
-        Result of operation
-
-    Example:
-        >>> def cleanup_resources():
-        ...     print("Cleaning up resources...")
-        >>>
-        >>> def long_operation():
-        ...     # Some long-running operation
-        ...     return "result"
-        >>>
-        >>> result = timeout_with_cleanup(
-        ...     long_operation,
-        ...     5000,
-        ...     cleanup_resources,
-        ...     "Operation took too long"
-        ... )
+        The result of *operation*.
     """
-    options = TimeoutOptions(on_timeout=cleanup, message=message)
-    return timeout(operation, ms, options)
+    return timeout(operation, ms, TimeoutOptions(on_timeout=cleanup, message=message))
 
 
-def race_with_timeout(*operations: Union[Callable[[], T], Callable[[], Awaitable[T]]], ms: int = 5000) -> T:
-    """
-    Race multiple operations with a global timeout.
+def race_with_timeout(
+    *operations: Union[Callable[[], T], Callable[[], Awaitable[T]]],
+    ms: int = 5000,
+) -> T:
+    """Race multiple operations with a global timeout.
 
-    Returns the result of whichever operation completes first, within the timeout.
+    Returns the result of whichever completes first within the timeout.
 
     Args:
-        *operations: Functions to race
-        ms: Global timeout in milliseconds
+        *operations: Functions to race.
+        ms: Global timeout in milliseconds.
 
     Returns:
-        Result of first operation to complete
+        The result of the first operation to complete.
 
     Raises:
-        TimeoutError: If all operations timeout
-
-    Example:
-        >>> def fast_operation():
-        ...     return "fast"
-        >>>
-        >>> def slow_operation():
-        ...     import time
-        ...     time.sleep(2)
-        ...     return "slow"
-        >>>
-        >>> result = race_with_timeout(fast_operation, slow_operation, ms=1000)
-        >>> print(result)
-        'fast'
+        UncodeTimeoutError: If no operation completes in time.
     """
-    async def race_async():
+
+    async def _race() -> T:
         loop = asyncio.get_event_loop()
         tasks = []
         for op in operations:
             if asyncio.iscoroutinefunction(op):
                 tasks.append(asyncio.ensure_future(op()))
             else:
-                # Run sync operation in thread pool
                 tasks.append(asyncio.ensure_future(loop.run_in_executor(None, op)))
 
         try:
             done, pending = await asyncio.wait(
                 tasks,
                 return_when=asyncio.FIRST_COMPLETED,
-                timeout=ms / 1000.0
+                timeout=ms / 1000.0,
             )
-
-            # Cancel pending tasks
             for task in pending:
                 task.cancel()
-
             if done:
-                # Return result of first completed task
-                return await next(iter(done))
-            else:
-                raise TimeoutError(f"All operations timed out after {ms}ms")
-
+                return next(iter(done)).result()
+            raise TimeoutError(f"All operations timed out after {ms}ms")
         except asyncio.TimeoutError:
-            # Cancel all tasks
             for task in tasks:
                 task.cancel()
             raise TimeoutError(f"All operations timed out after {ms}ms")
 
-    return asyncio.run(race_async())
-
-
-__all__ = [
-    'timeout',
-    'timeout_async',
-    'TimeoutError',
-    'UncodeTimeoutError',
-    'TimeoutOptions',
-    'with_timeout',
-    'timeout_with_cleanup',
-    'race_with_timeout'
-]
+    return asyncio.run(_race())

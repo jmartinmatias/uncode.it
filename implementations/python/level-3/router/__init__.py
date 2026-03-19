@@ -65,7 +65,7 @@ class NoMatch:
 
 # ─── Path-param helpers ───────────────────────────────────────────────────────
 
-_PARAM_RE = re.compile(r':([a-zA-Z]+)')
+_PARAM_RE = re.compile(r':([a-zA-Z_][a-zA-Z0-9_]*)')
 
 
 def _path_to_regex(template: str) -> re.Pattern:
@@ -96,7 +96,9 @@ def _has_path_params(template: str) -> bool:
 class RouteEntry:
     """A compiled route: pattern matcher + handler."""
 
-    def __init__(self, pattern: Pattern, handler: Handler):
+    __slots__ = ('_handler', '_matcher')
+
+    def __init__(self, pattern: Pattern, handler: Handler) -> None:
         self._handler = handler
         self._matcher = self._compile(pattern)
 

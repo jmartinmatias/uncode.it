@@ -1,17 +1,25 @@
 /**
  * worker — Level 3 Primitive
  * Long-running async task processor with lifecycle management.
- * Composes from level-1/retry and level-1/timeout.
+ *
+ * Composes from:
+ *   - Level-1 retry (task retry)
+ *   - Level-1 timeout (per-task timeout)
+ *   - Level-2 result (Result type)
+ *   - Level-2 emitter (event system)
  */
 
 import { retry } from '../../level-1/retry/index'
 import { timeout, TimeoutError } from '../../level-1/timeout/index'
 import { type Result, ok, err } from '../../level-2/result/index'
+import { emitter as createEmitter } from '../../level-2/emitter/index'
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
+/** Worker lifecycle status. */
 export type WorkerStatus = 'idle' | 'running' | 'stopping' | 'stopped'
 
+/** Worker event types. */
 export type WorkerEvent =
   | 'task:start'
   | 'task:complete'
@@ -19,70 +27,61 @@ export type WorkerEvent =
   | 'worker:start'
   | 'worker:stop'
 
+/** Worker throughput metrics. */
 export interface WorkerMetrics {
-  completed: number
-  failed: number
-  pending: number
-  avgDuration: number
+  readonly completed: number
+  readonly failed: number
+  readonly pending: number
+  readonly avgDuration: number
 }
 
+/** Configuration for worker creation. */
 export interface WorkerOptions<T> {
-  concurrency?: number
-  retries?: number
-  timeoutMs?: number
-  onProgress?: (task: T) => void
+  readonly concurrency?: number
+  readonly retries?: number
+  readonly timeoutMs?: number
+  readonly onProgress?: (task: T) => void
 }
 
+/** The worker handle. */
 export interface Worker<T, R> {
+  /** Start processing submitted tasks. */
   start(): void
+  /** Graceful stop -- finish current tasks, reject queued. */
   stop(): Promise<void>
+  /** Immediate stop -- abort everything. */
   kill(): void
+  /** Queue a task, returns promise that resolves when task completes. */
   submit(task: T): Promise<Result<R, unknown>>
+  /** Current lifecycle status. */
   status(): WorkerStatus
+  /** Throughput metrics. */
   metrics(): WorkerMetrics
+  /** Subscribe to events. Returns unsubscribe. */
   on(event: WorkerEvent, fn: (...args: unknown[]) => void): () => void
-}
-
-// ─── Simple event emitter (inline) ─────────────────────────────────────────────
-
-class EventEmitter {
-  private _listeners = new Map<string, Array<(...args: unknown[]) => void>>()
-
-  on(event: string, fn: (...args: unknown[]) => void): () => void {
-    if (!this._listeners.has(event)) this._listeners.set(event, [])
-    this._listeners.get(event)!.push(fn)
-    return () => {
-      const list = this._listeners.get(event)
-      if (list) {
-        const idx = list.indexOf(fn)
-        if (idx !== -1) list.splice(idx, 1)
-      }
-    }
-  }
-
-  emit(event: string, ...args: unknown[]): void {
-    const list = this._listeners.get(event)
-    if (list) {
-      for (const fn of [...list]) {
-        try { fn(...args) } catch { /* continue */ }
-      }
-    }
-  }
 }
 
 // ─── Queue item ────────────────────────────────────────────────────────────────
 
 interface QueueItem<T, R> {
-  task: T
-  resolve: (result: Result<R, unknown>) => void
+  readonly task: T
+  readonly resolve: (result: Result<R, unknown>) => void
 }
 
 // ─── Implementation ────────────────────────────────────────────────────────────
 
-/** Create a long-running async task processor with concurrency, retries, and timeout. */
+/**
+ * Create a long-running async task processor with concurrency, retries, and timeout.
+ *
+ * @example
+ * const w = worker(async (n: number) => n * 2, { concurrency: 4 })
+ * w.start()
+ * const result = await w.submit(21)
+ * // result: Ok(42)
+ */
 export function worker<T, R>(
   taskFn: (task: T) => R | Promise<R>,
-  options: WorkerOptions<T> = {}
+  options: WorkerOptions<T> = {},
 ): Worker<T, R> {
   const {
     concurrency = 1,
@@ -91,145 +90,117 @@ export function worker<T, R>(
     onProgress,
   } = options
 
-  const _emitter = new EventEmitter()
-  let _status: WorkerStatus = 'idle'
-  const _queue: Array<QueueItem<T, R>> = []
-  let _active = 0
-  let _stopResolve: (() => void) | null = null
+  const emitterInstance = createEmitter()
+  let workerStatus: WorkerStatus = 'idle'
+  const queue: Array<QueueItem<T, R>> = []
+  let active = 0
+  let stopResolve: (() => void) | null = null
+  let stopPromise: Promise<void> | null = null
 
-  // Metrics
-  let _completed = 0
-  let _failed = 0
-  const _durations: number[] = []
+  let completed = 0
+  let failed = 0
+  let totalDuration = 0
 
-  // Deferred stop: resolves when all active tasks drain
-  let _stopPromise: Promise<void> | null = null
-
-  function _checkDone() {
-    if (_status === 'stopping' && _active === 0) {
-      // Reject all pending queued tasks
-      while (_queue.length > 0) {
-        const item = _queue.shift()!
-        item.resolve(err(new Error('Worker stopped')))
+  const checkDone = (): void => {
+    if (workerStatus === 'stopping' && active === 0) {
+      while (queue.length > 0) {
+        queue.shift()!.resolve(err(new Error('Worker stopped')))
       }
-      _status = 'stopped'
-      _emitter.emit('worker:stop')
-      if (_stopResolve) _stopResolve()
+      workerStatus = 'stopped'
+      emitterInstance.emit('worker:stop', undefined)
+      stopResolve?.()
     }
   }
 
-  async function _runTask(item: QueueItem<T, R>) {
-    _active++
-    _emitter.emit('task:start', item.task)
-    if (onProgress) onProgress(item.task)
+  const runTask = async (item: QueueItem<T, R>): Promise<void> => {
+    active++
+    emitterInstance.emit('task:start', item.task)
+    onProgress?.(item.task)
 
     const start = Date.now()
 
     try {
+      const run = () => taskFn(item.task)
       let resultValue: R
 
-      const run = () => taskFn(item.task)
-
       if (retries > 0) {
-        if (timeoutMs !== undefined) {
-          resultValue = await retry(
-            () => timeout(run, timeoutMs),
-            { maxAttempts: retries + 1, delayMs: 0 }
-          )
-        } else {
-          resultValue = await retry(run, { maxAttempts: retries + 1, delayMs: 0 })
-        }
+        resultValue = timeoutMs !== undefined
+          ? await retry(() => timeout(run, timeoutMs), { maxAttempts: retries + 1, delayMs: 0 })
+          : await retry(run, { maxAttempts: retries + 1, delayMs: 0 })
       } else {
-        if (timeoutMs !== undefined) {
-          resultValue = await timeout(run, timeoutMs)
-        } else {
-          resultValue = await run()
-        }
+        resultValue = timeoutMs !== undefined
+          ? await timeout(run, timeoutMs)
+          : await run()
       }
 
-      const duration = Date.now() - start
-      _durations.push(duration)
-      _completed++
-      _emitter.emit('task:complete', resultValue, item.task)
+      totalDuration += Date.now() - start
+      completed++
+      emitterInstance.emit('task:complete', resultValue)
       item.resolve(ok(resultValue))
     } catch (e) {
-      _failed++
-      _emitter.emit('task:error', e, item.task)
+      failed++
+      emitterInstance.emit('task:error', e)
       item.resolve(err(e))
     } finally {
-      _active--
-      _pump()
-      _checkDone()
+      active--
+      pump()
+      checkDone()
     }
   }
 
-  function _pump() {
-    while (_status === 'running' && _active < concurrency && _queue.length > 0) {
-      const item = _queue.shift()!
-      void _runTask(item)
+  const pump = (): void => {
+    while (workerStatus === 'running' && active < concurrency && queue.length > 0) {
+      void runTask(queue.shift()!)
     }
   }
 
   return {
-    start() {
-      if (_status !== 'idle' && _status !== 'stopped') return
-      _status = 'running'
-      _emitter.emit('worker:start')
-      _pump()
+    start(): void {
+      if (workerStatus !== 'idle' && workerStatus !== 'stopped') return
+      workerStatus = 'running'
+      emitterInstance.emit('worker:start', undefined)
+      pump()
     },
 
     stop(): Promise<void> {
-      if (_status === 'stopped') return Promise.resolve()
-      if (_status === 'stopping') return _stopPromise!
-
-      _status = 'stopping'
-      _stopPromise = new Promise<void>(resolve => {
-        _stopResolve = resolve
-      })
-      _checkDone()
-      return _stopPromise
+      if (workerStatus === 'stopped') return Promise.resolve()
+      if (workerStatus === 'stopping') return stopPromise!
+      workerStatus = 'stopping'
+      stopPromise = new Promise<void>((resolve) => { stopResolve = resolve })
+      checkDone()
+      return stopPromise
     },
 
-    kill() {
-      _status = 'stopped'
-      // Reject all queued tasks
-      while (_queue.length > 0) {
-        const item = _queue.shift()!
-        item.resolve(err(new Error('Worker killed')))
+    kill(): void {
+      workerStatus = 'stopped'
+      while (queue.length > 0) {
+        queue.shift()!.resolve(err(new Error('Worker killed')))
       }
-      _emitter.emit('worker:stop')
+      emitterInstance.emit('worker:stop', undefined)
     },
 
     submit(task: T): Promise<Result<R, unknown>> {
-      return new Promise<Result<R, unknown>>(resolve => {
-        if (_status === 'stopped') {
+      return new Promise<Result<R, unknown>>((resolve) => {
+        if (workerStatus === 'stopped') {
           resolve(err(new Error('Worker stopped')))
           return
         }
-        const item: QueueItem<T, R> = { task, resolve }
-        _queue.push(item)
-        if (_status === 'running') _pump()
+        queue.push({ task, resolve })
+        if (workerStatus === 'running') pump()
       })
     },
 
-    status(): WorkerStatus {
-      return _status
-    },
+    status: () => workerStatus,
 
-    metrics(): WorkerMetrics {
-      const avg = _durations.length === 0
-        ? 0
-        : _durations.reduce((a, b) => a + b, 0) / _durations.length
-      return {
-        completed: _completed,
-        failed: _failed,
-        pending: _queue.length,
-        avgDuration: avg,
-      }
-    },
+    metrics: () => ({
+      completed,
+      failed,
+      pending: queue.length,
+      avgDuration: completed === 0 ? 0 : totalDuration / completed,
+    }),
 
     on(event: WorkerEvent, fn: (...args: unknown[]) => void): () => void {
-      return _emitter.on(event, fn)
+      return emitterInstance.on(event, fn as (data: unknown) => void)
     },
   }
 }

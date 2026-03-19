@@ -1,30 +1,23 @@
 /**
  * pool — Level 2 Primitive
- * Resource pool with acquire/release, max size, health checks.
- *
- * Design notes (performance):
- * - `currentTotal` is recomputed as `inUse.size + available.length` on each
- *   acquire. This avoids stale-counter bugs when resources are destroyed
- *   (e.g. failing health checks decrement `totalCreated`). The addition is
- *   O(1) and cheaper than tracking a separate mutable counter.
- * - `waiters.findIndex()` on timeout is O(n) in the number of waiting
- *   callers. In practice the waiter queue is small (bounded by concurrent
- *   callers). A Map<resolve, index> would add complexity for negligible gain.
+ * Resource pool with acquire/release, max size, health checks, and timeout.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** Configuration for a resource pool. */
 export interface PoolOptions<T> {
   /** Maximum pool size. Default: 10. */
-  size?: number
+  readonly size?: number
   /** Acquisition timeout in milliseconds. Default: 30000. */
-  timeout?: number
-  /** Optional health check — return false to discard and recreate. */
-  healthCheck?: (resource: T) => boolean | Promise<boolean>
-  /** Called when a resource is created. */
-  onDestroy?: (resource: T) => void | Promise<void>
+  readonly timeout?: number
+  /** Optional health check -- return false to discard and recreate. */
+  readonly healthCheck?: (resource: T) => boolean | Promise<boolean>
+  /** Called when a resource is destroyed. */
+  readonly onDestroy?: (resource: T) => void | Promise<void>
 }
 
+/** Error from pool operations. */
 export class PoolError extends Error {
   constructor(message: string) {
     super(message)
@@ -32,6 +25,7 @@ export class PoolError extends Error {
   }
 }
 
+/** Thrown when acquisition times out. */
 export class PoolTimeoutError extends PoolError {
   constructor() {
     super('Timeout waiting for resource')
@@ -39,6 +33,7 @@ export class PoolTimeoutError extends PoolError {
   }
 }
 
+/** Resource pool handle. */
 export interface Pool<T> {
   /** Acquire a resource. Waits if pool is exhausted (up to timeout). */
   acquire(): Promise<T>
@@ -52,6 +47,15 @@ export interface Pool<T> {
 
 // ─── Implementation ──────────────────────────────────────────────────────────
 
+/**
+ * Create a resource pool with acquire/release, health checks, and timeout.
+ *
+ * @example
+ * const p = pool(() => createConnection(), { size: 5, timeout: 10000 })
+ * const conn = await p.acquire()
+ * // ... use conn ...
+ * p.release(conn)
+ */
 export function pool<T>(
   createFn: () => T | Promise<T>,
   options: PoolOptions<T> = {},
@@ -67,17 +71,17 @@ export function pool<T>(
   let totalCreated = 0
   let closed = false
 
-  async function createResource(): Promise<T> {
+  const createResource = async (): Promise<T> => {
     const resource = await createFn()
     totalCreated++
     return resource
   }
 
-  async function destroyResource(resource: T): Promise<void> {
+  const destroyResource = async (resource: T): Promise<void> => {
     if (onDestroy) await onDestroy(resource)
   }
 
-  async function isHealthy(resource: T): Promise<boolean> {
+  const isHealthy = async (resource: T): Promise<boolean> => {
     if (!healthCheck) return true
     try {
       return await healthCheck(resource)
@@ -90,35 +94,24 @@ export function pool<T>(
     async acquire(): Promise<T> {
       if (closed) throw new PoolError('Pool is closed')
 
-      // Try to get an available healthy resource
       while (available.length > 0) {
         const resource = available.pop()!
         if (await isHealthy(resource)) {
           inUse.add(resource)
           return resource
         }
-        // Unhealthy — destroy and try next
         totalCreated--
         await destroyResource(resource)
       }
 
-      // Create new if under limit
-      const currentTotal = inUse.size + available.length
-      if (currentTotal < maxSize) {
+      if (inUse.size + available.length < maxSize) {
         const resource = await createResource()
         inUse.add(resource)
         return resource
       }
 
-      // Wait for a release
       return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const idx = waiters.findIndex((w) => w.resolve === resolve)
-          if (idx >= 0) waiters.splice(idx, 1)
-          reject(new PoolTimeoutError())
-        }, timeoutMs)
-
-        waiters.push({
+        const entry = {
           resolve: (resource: T) => {
             clearTimeout(timer)
             resolve(resource)
@@ -127,7 +120,15 @@ export function pool<T>(
             clearTimeout(timer)
             reject(error)
           },
-        })
+        }
+
+        const timer = setTimeout(() => {
+          const idx = waiters.indexOf(entry)
+          if (idx >= 0) waiters.splice(idx, 1)
+          reject(new PoolTimeoutError())
+        }, timeoutMs)
+
+        waiters.push(entry)
       })
     },
 
@@ -138,11 +139,10 @@ export function pool<T>(
       inUse.delete(resource)
 
       if (closed) {
-        destroyResource(resource)
+        void destroyResource(resource)
         return
       }
 
-      // If someone is waiting, give it directly
       if (waiters.length > 0) {
         const waiter = waiters.shift()!
         inUse.add(resource)
@@ -153,22 +153,18 @@ export function pool<T>(
       available.push(resource)
     },
 
-    stats() {
-      return {
-        size: maxSize,
-        available: available.length,
-        inUse: inUse.size,
-      }
-    },
+    stats: () => ({
+      size: maxSize,
+      available: available.length,
+      inUse: inUse.size,
+    }),
 
     async close(): Promise<void> {
       closed = true
-      // Reject all waiters
       for (const waiter of waiters) {
         waiter.reject(new PoolError('Pool is closed'))
       }
       waiters.length = 0
-      // Destroy available resources
       while (available.length > 0) {
         await destroyResource(available.pop()!)
       }
@@ -176,14 +172,10 @@ export function pool<T>(
   }
 }
 
-/** Functional acquire. */
-export async function acquire<T>(p: Pool<T>): Promise<T> {
-  return p.acquire()
-}
+/** Functional acquire helper. */
+export const acquire = <T>(p: Pool<T>): Promise<T> => p.acquire()
 
-/** Functional release. */
-export function release<T>(p: Pool<T>, resource: T): void {
-  p.release(resource)
-}
+/** Functional release helper. */
+export const release = <T>(p: Pool<T>, resource: T): void => p.release(resource)
 
 export default { pool, acquire, release, PoolError, PoolTimeoutError }

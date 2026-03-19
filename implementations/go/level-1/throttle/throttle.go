@@ -1,3 +1,5 @@
+// Package throttle limits execution frequency, guaranteeing fn runs at most
+// once per interval no matter how often called.
 package throttle
 
 import (
@@ -7,25 +9,22 @@ import (
 
 // Options configures throttle behavior.
 type Options struct {
-	Leading  *bool // default true
-	Trailing bool  // default false
+	Leading  *bool // default true; set to false to skip the leading edge
+	Trailing bool  // default false; set to true to fire at end of interval
 }
 
-// Throttled is a throttled function handle.
+// Throttled is a throttled function handle with Cancel support.
 //
 // The fn callback is always invoked outside the internal mutex to prevent
-// deadlocks if fn itself calls back into the Throttled instance.
-//
-// The function signature uses func(...any) rather than generics because Go does
-// not support generic methods on generic types with variadic type parameters.
-// For type-safe usage, wrap the throttled call in a typed closure.
+// deadlocks if fn calls back into the Throttled instance.
 type Throttled struct {
-	fn         func(args ...any)
-	interval   time.Duration
-	lastRun    time.Time
+	fn       func(args ...any)
+	interval time.Duration
+	leading  bool
+	trailing bool
+
 	mu         sync.Mutex
-	leading    bool
-	trailing   bool
+	lastRun    time.Time
 	timer      *time.Timer
 	lastArgs   []any
 	hasPending bool
@@ -34,33 +33,29 @@ type Throttled struct {
 // Throttle creates a throttled version of fn that fires at most once per intervalMs.
 // Default: leading=true, trailing=false.
 func Throttle(fn func(args ...any), intervalMs int, opts ...Options) *Throttled {
-	leading := true
-	trailing := false
-	if len(opts) > 0 {
-		if opts[0].Leading != nil {
-			leading = *opts[0].Leading
-		}
-		trailing = opts[0].Trailing
-	}
-	return &Throttled{
+	t := &Throttled{
 		fn:       fn,
 		interval: time.Duration(intervalMs) * time.Millisecond,
-		leading:  leading,
-		trailing: trailing,
+		leading:  true,
 	}
+	if len(opts) > 0 {
+		if opts[0].Leading != nil {
+			t.leading = *opts[0].Leading
+		}
+		t.trailing = opts[0].Trailing
+	}
+	return t
 }
 
 // Call attempts to invoke fn, subject to throttle rules.
-// The fn is called outside the mutex to avoid deadlocks.
 func (t *Throttled) Call(args ...any) {
 	t.mu.Lock()
 
 	now := time.Now()
 	elapsed := now.Sub(t.lastRun)
-	intervalExpired := t.interval == 0 || elapsed >= t.interval
+	expired := t.interval == 0 || elapsed >= t.interval
 
-	if intervalExpired && t.leading {
-		// Fire immediately on leading edge
+	if expired && t.leading {
 		t.lastRun = now
 		t.hasPending = false
 		if t.timer != nil {
@@ -68,14 +63,12 @@ func (t *Throttled) Call(args ...any) {
 			t.timer = nil
 		}
 		fn := t.fn
-		callArgs := make([]any, len(args))
-		copy(callArgs, args)
+		cp := copyArgs(args)
 		t.mu.Unlock()
-		fn(callArgs...)
+		fn(cp...)
 		return
 	}
 
-	// Within interval — record as pending for trailing if enabled
 	if t.trailing {
 		t.lastArgs = args
 		t.hasPending = true
@@ -84,26 +77,27 @@ func (t *Throttled) Call(args ...any) {
 			if remaining <= 0 {
 				remaining = t.interval
 			}
-			t.timer = time.AfterFunc(remaining, func() {
-				t.mu.Lock()
-				var toCall func(args ...any)
-				var callArgs []any
-				if t.hasPending {
-					t.lastRun = time.Now()
-					t.hasPending = false
-					t.timer = nil
-					toCall = t.fn
-					callArgs = make([]any, len(t.lastArgs))
-					copy(callArgs, t.lastArgs)
-				}
-				t.mu.Unlock()
-				if toCall != nil {
-					toCall(callArgs...)
-				}
-			})
+			t.timer = time.AfterFunc(remaining, t.trailingFire)
 		}
 	}
 	t.mu.Unlock()
+}
+
+func (t *Throttled) trailingFire() {
+	t.mu.Lock()
+	var fn func(args ...any)
+	var cp []any
+	if t.hasPending {
+		t.lastRun = time.Now()
+		t.hasPending = false
+		t.timer = nil
+		fn = t.fn
+		cp = copyArgs(t.lastArgs)
+	}
+	t.mu.Unlock()
+	if fn != nil {
+		fn(cp...)
+	}
 }
 
 // Cancel cancels any pending trailing execution.
@@ -115,4 +109,10 @@ func (t *Throttled) Cancel() {
 		t.timer = nil
 	}
 	t.hasPending = false
+}
+
+func copyArgs(args []any) []any {
+	cp := make([]any, len(args))
+	copy(cp, args)
+	return cp
 }

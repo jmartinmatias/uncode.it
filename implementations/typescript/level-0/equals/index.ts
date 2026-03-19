@@ -1,27 +1,31 @@
 /**
- * equals -- Structural equality comparison
+ * equals -- Level 0 Primitive
  *
- * Determines if two values are equivalent.
+ * Structural equality comparison. Determines if two values are equivalent.
  */
 
-/** Keys that must be skipped to prevent prototype-pollution-based forgery. */
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
 /**
- * Reference equality for primitives, with special handling for NaN.
+ * Reference equality with NaN-safe semantics.
+ * NaN equals NaN (unlike IEEE 754, for practical utility).
+ * null does NOT equal undefined.
+ *
+ * @param a - First value
+ * @param b - Second value
+ * @returns true if the values are reference-equal (or both NaN)
  */
 export function equals<T>(a: T, b: T): boolean {
   if (typeof a === 'number' && typeof b === 'number') {
-    if (Number.isNaN(a) && Number.isNaN(b)) {
-      return true;
-    }
+    if (Number.isNaN(a) && Number.isNaN(b)) return true;
   }
   return a === b;
 }
 
 /**
- * Curried equality -- returns a predicate.
- * equalsTo(5)(x) -> x === 5
+ * Curried equality predicate.
+ * Useful in filter/select: `equalsTo(5)(x)` tests if x equals 5.
+ *
+ * @param value - The value to compare against
+ * @returns A predicate testing equality with value
  */
 export function equalsTo<T>(value: T): (x: T) => boolean {
   return (x: T) => equals(x, value);
@@ -29,122 +33,108 @@ export function equalsTo<T>(value: T): (x: T) => boolean {
 
 /**
  * Deep structural equality comparison.
- * Handles nested structures, circular references, Date, RegExp, Map, and Set.
+ * Handles nested objects, arrays, Date, RegExp, Map, Set, symbol keys,
+ * and circular references (detected, not infinite-looped).
  *
- * @param a - First value to compare
- * @param b - Second value to compare
- * @param seenA - Internal circular-reference tracker (do not supply externally)
+ * @param a - First value
+ * @param b - Second value
+ * @returns true if the values are structurally equal
  */
-export function deepEquals(
+export function deepEquals(a: unknown, b: unknown): boolean {
+  return deepEqualsInner(a, b, new WeakMap());
+}
+
+function deepEqualsInner(
   a: unknown,
   b: unknown,
-  seenA: WeakMap<object, object[]> = new WeakMap(),
+  seen: WeakMap<object, Set<object>>,
 ): boolean {
-  // Handle NaN
+  // NaN
   if (typeof a === 'number' && typeof b === 'number') {
-    if (Number.isNaN(a) && Number.isNaN(b)) {
-      return true;
-    }
+    if (Number.isNaN(a) && Number.isNaN(b)) return true;
   }
 
   // Primitive / reference equality
-  if (a === b) {
-    return true;
+  if (a === b) return true;
+
+  // null / undefined mismatch (if equal, caught above)
+  if (a == null || b == null) return false;
+
+  // Both must be objects
+  if (typeof a !== 'object' || typeof b !== 'object') return false;
+
+  // Date
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
   }
 
-  // If either is null/undefined and they're not equal (checked above), fail
-  if (a === null || a === undefined || b === null || b === undefined) {
-    return false;
+  // RegExp
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return a instanceof RegExp && b instanceof RegExp &&
+      a.source === b.source && a.flags === b.flags;
   }
 
-  // Both must be objects from here
-  if (typeof a !== 'object' || typeof b !== 'object') {
-    return false;
-  }
-
-  // Date comparison
-  if (a instanceof Date && b instanceof Date) {
-    return a.getTime() === b.getTime();
-  }
-  if (a instanceof Date !== b instanceof Date) {
-    return false;
-  }
-
-  // RegExp comparison
-  if (a instanceof RegExp && b instanceof RegExp) {
-    return a.source === b.source && a.flags === b.flags;
-  }
-  if (a instanceof RegExp !== b instanceof RegExp) {
-    return false;
-  }
-
-  // Map comparison
-  if (a instanceof Map && b instanceof Map) {
+  // Map
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map)) return false;
     if (a.size !== b.size) return false;
     for (const [key, val] of a) {
-      if (!b.has(key) || !deepEquals(val, b.get(key), seenA)) {
-        return false;
-      }
+      if (!b.has(key) || !deepEqualsInner(val, b.get(key), seen)) return false;
     }
     return true;
   }
-  if (a instanceof Map !== b instanceof Map) {
-    return false;
-  }
 
-  // Set comparison
-  if (a instanceof Set && b instanceof Set) {
+  // Set
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set)) return false;
     if (a.size !== b.size) return false;
     for (const item of a) {
       if (!b.has(item)) return false;
     }
     return true;
   }
-  if (a instanceof Set !== b instanceof Set) {
-    return false;
-  }
 
   // Circular reference guard
-  if (seenA.has(a)) {
-    const seenBs = seenA.get(a)!;
-    if (seenBs.includes(b)) {
-      return true; // break the cycle
-    }
-    seenBs.push(b);
+  const seenBs = seen.get(a);
+  if (seenBs?.has(b as object)) return true;
+  if (seenBs) {
+    seenBs.add(b as object);
   } else {
-    seenA.set(a, [b]);
+    seen.set(a, new Set([b as object]));
   }
 
-  // Array comparison
-  if (Array.isArray(a) && Array.isArray(b)) {
+  // Array
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
-      if (!deepEquals(a[i], b[i], seenA)) return false;
+      if (!deepEqualsInner(a[i], b[i], seen)) return false;
     }
     return true;
   }
-  if (Array.isArray(a) !== Array.isArray(b)) {
-    return false;
-  }
 
-  // Plain object comparison -- cache keys, filter unsafe keys
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
+  // Plain object
+  const objA = a as Record<string | symbol, unknown>;
+  const objB = b as Record<string | symbol, unknown>;
 
-  const keysA = Object.keys(objA).filter((k) => !UNSAFE_KEYS.has(k));
-  const keysB = Object.keys(objB).filter((k) => !UNSAFE_KEYS.has(k));
-
-  if (keysA.length !== keysB.length) {
-    return false;
-  }
+  const keysA = Object.keys(objA);
+  const keysB = Object.keys(objB);
+  if (keysA.length !== keysB.length) return false;
 
   for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(objB, key)) {
-      return false;
-    }
-    if (!deepEquals(objA[key], objB[key], seenA)) {
-      return false;
-    }
+    if (key === '__proto__') continue;
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+    if (!deepEqualsInner(objA[key], objB[key], seen)) return false;
+  }
+
+  // Symbol keys
+  const symsA = Object.getOwnPropertySymbols(objA);
+  const symsB = Object.getOwnPropertySymbols(objB);
+  if (symsA.length !== symsB.length) return false;
+
+  for (const sym of symsA) {
+    if (!Object.prototype.hasOwnProperty.call(objB, sym)) return false;
+    if (!deepEqualsInner(objA[sym], objB[sym], seen)) return false;
   }
 
   return true;

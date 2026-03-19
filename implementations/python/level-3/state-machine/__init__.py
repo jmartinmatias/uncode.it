@@ -63,12 +63,14 @@ Result = Union[Ok, Err]
 class TransitionDescriptor:
     """Normalised form of a transition (target + optional guard + action)."""
 
+    __slots__ = ('target', 'guard', 'action')
+
     def __init__(
         self,
         target: str,
         guard: Optional[GuardFn] = None,
         action: Optional[ActionFn] = None,
-    ):
+    ) -> None:
         self.target = target
         self.guard = guard
         self.action = action

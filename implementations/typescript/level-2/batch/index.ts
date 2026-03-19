@@ -5,21 +5,24 @@
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** Strategy for handling buffer overflow. */
 export type OverflowStrategy = 'drop-newest' | 'drop-oldest' | 'error'
 
+/** Configuration for a stateful batch processor. */
 export interface BatchProcessorOptions<T, R> {
   /** Maximum batch size before automatic flush. */
-  size: number
-  /** Interval in ms to auto-flush (0 = manual only). */
-  flushInterval?: number
+  readonly size: number
+  /** Interval in ms to auto-flush (0 = manual only). Default: 0. */
+  readonly flushInterval?: number
   /** Maximum buffer capacity (0 = unlimited). Default: 0. */
-  maxBuffer?: number
+  readonly maxBuffer?: number
   /** What to do when buffer is full. Default: 'error'. */
-  overflow?: OverflowStrategy
+  readonly overflow?: OverflowStrategy
   /** Function to process a batch. */
-  process: (items: T[]) => R | Promise<R>
+  readonly process: (items: T[]) => R | Promise<R>
 }
 
+/** Handle for a stateful batch processor. */
 export interface BatchProcessor<T, R> {
   /** Add an item to the current batch. */
   add(item: T): void
@@ -31,6 +34,7 @@ export interface BatchProcessor<T, R> {
   close(): Promise<R | undefined>
 }
 
+/** Error thrown when the buffer overflows with 'error' strategy. */
 export class BatchOverflowError extends Error {
   constructor() {
     super('Batch buffer overflow')
@@ -41,23 +45,36 @@ export class BatchOverflowError extends Error {
 // ─── Batch processor (stateful, auto-flush) ──────────────────────────────────
 
 /**
- * Creates a stateful batch processor.
+ * Create a stateful batch processor with configurable size, auto-flush interval,
+ * and overflow strategies.
  *
- * Design notes (performance):
- * - drop-oldest overflow uses a simple array with shift(). For most real-world
- *   buffer sizes (< 10 000 items) V8 handles shift() efficiently. For very
- *   large buffers, consider an index-based circular buffer wrapper externally.
- * - Auto-flush when the batch size is reached is intentionally fire-and-forget
- *   inside add() — callers who need back-pressure should await flush() or
- *   close() explicitly.
+ * @example
+ * const bp = batchProcessor({ size: 3, process: items => items.length })
+ * bp.add(1); bp.add(2); bp.add(3) // auto-flushes
  */
 export function batchProcessor<T, R>(
   options: BatchProcessorOptions<T, R>,
 ): BatchProcessor<T, R> {
-  const { size, flushInterval = 0, maxBuffer = 0, overflow = 'error', process } = options
+  const {
+    size,
+    flushInterval = 0,
+    maxBuffer = 0,
+    overflow = 'error',
+    process,
+  } = options
+
+  if (size <= 0) throw new Error('size must be positive')
+
   let buffer: T[] = []
   let timer: ReturnType<typeof setInterval> | null = null
   let closed = false
+
+  const flush = async (): Promise<R | undefined> => {
+    if (buffer.length === 0) return undefined
+    const items = buffer
+    buffer = []
+    return process(items)
+  }
 
   if (flushInterval > 0) {
     timer = setInterval(() => {
@@ -65,26 +82,15 @@ export function batchProcessor<T, R>(
     }, flushInterval)
   }
 
-  async function flush(): Promise<R | undefined> {
-    if (buffer.length === 0) return undefined
-    const items = buffer
-    buffer = []
-    return process(items)
-  }
-
   return {
     add(item: T): void {
       if (closed) throw new Error('BatchProcessor is closed')
 
-      // Check overflow
       if (maxBuffer > 0 && buffer.length >= maxBuffer) {
         switch (overflow) {
           case 'drop-newest':
-            return // silently drop the new item
+            return
           case 'drop-oldest':
-            // shift() is O(n) but acceptable for typical buffer sizes.
-            // For very large maxBuffer values, an index-based ring buffer
-            // would be more appropriate — see design notes above.
             buffer.shift()
             break
           case 'error':
@@ -94,7 +100,6 @@ export function batchProcessor<T, R>(
 
       buffer.push(item)
 
-      // Auto-flush when batch size reached (fire-and-forget — see design notes)
       if (buffer.length >= size) {
         void flush()
       }
@@ -102,9 +107,7 @@ export function batchProcessor<T, R>(
 
     flush,
 
-    pending(): number {
-      return buffer.length
-    },
+    pending: () => buffer.length,
 
     async close(): Promise<R | undefined> {
       closed = true
@@ -119,9 +122,15 @@ export function batchProcessor<T, R>(
 
 // ─── Pure batch (stateless) ──────────────────────────────────────────────────
 
-/** Split an array into chunks of at most batchSize. */
+/**
+ * Split an array into chunks of at most `batchSize`.
+ *
+ * @example
+ * batch([1, 2, 3, 4, 5], 2) // [[1, 2], [3, 4], [5]]
+ */
 export function batch<T>(items: readonly T[], batchSize: number): T[][] {
   if (batchSize <= 0) throw new Error('batchSize must be positive')
+  if (items.length === 0) return []
   const result: T[][] = []
   for (let i = 0; i < items.length; i += batchSize) {
     result.push(items.slice(i, i + batchSize))
@@ -129,7 +138,13 @@ export function batch<T>(items: readonly T[], batchSize: number): T[][] {
   return result
 }
 
-/** Process items in batches with concurrency control. */
+/**
+ * Process items in sequential batches with concurrency control.
+ *
+ * @example
+ * await batchBy([1, 2, 3, 4], 2, batch => batch.map(x => x * 2))
+ * // [[2, 4], [6, 8]]
+ */
 export async function batchBy<T, R>(
   items: readonly T[],
   batchSize: number,
@@ -143,9 +158,14 @@ export async function batchBy<T, R>(
   return results
 }
 
-/** Take first n items from an array. */
+/**
+ * Take first n items from an array.
+ *
+ * @example
+ * take([1, 2, 3, 4, 5], 2) // [1, 2]
+ */
 export function take<T>(items: readonly T[], n: number): T[] {
-  return items.slice(0, n)
+  return items.slice(0, Math.max(0, n))
 }
 
 export default { batch, batchBy, take, batchProcessor, BatchOverflowError }

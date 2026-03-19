@@ -5,81 +5,87 @@ Unified interface for iterating over any collection or sequence,
 enabling composable iteration patterns with lazy evaluation.
 
 Protocol:
-    Iterator has: has_next() → bool, next() → T, reset() → void
+    Iterator has: ``has_next() -> bool``, ``next() -> T``, ``reset() -> None``
 
-All transformation operations (map, filter, take, drop) are lazy —
-they return new iterators that produce values on demand.
+All transformation operations (``map``, ``filter``, ``take``, ``drop``) are
+lazy — they return new iterators that produce values on demand.
 
-List materialization:
+List materialisation:
     ``SequenceIterator.__init__`` calls ``list(collection)`` to support
-    ``reset()`` and ``has_next()`` via random access.  This means generators
-    and other single-pass iterables are **fully materialized into memory** on
-    construction.  For very large or infinite sources, use ``Stream`` instead.
+    ``reset()`` and ``has_next()`` via random access.  For very large or
+    infinite sources, use ``Stream`` instead.
 """
 
 from __future__ import annotations
 
-from typing import Callable, Generic, TypeVar, Iterator as PyIterator, Iterable, List, Any
 from abc import ABC, abstractmethod
+from typing import Callable, Generic, Iterable, Iterator as PyIterator, List, TypeVar
 
 T = TypeVar("T")
 U = TypeVar("U")
 R = TypeVar("R")
 
 
-class IteratorProtocol(ABC, Generic[T]):
-    """
-    Abstract base for all iterators in this module.
+class _Sentinel:
+    """Sentinel value to distinguish missing items from ``None``."""
+    __slots__ = ()
 
-    All concrete iterators implement has_next(), next(), and reset().
-    """
+    def __repr__(self) -> str:
+        return "<SENTINEL>"
+
+
+_SENTINEL = _Sentinel()
+
+
+# ── Abstract protocol ────────────────────────────────────────────────────
+
+class IteratorProtocol(ABC, Generic[T]):
+    """Abstract base for all iterators in this module."""
+
+    __slots__ = ()
 
     @abstractmethod
     def has_next(self) -> bool:
-        """Check if more elements exist."""
-        ...
+        """Return ``True`` if more elements exist."""
 
     @abstractmethod
     def next(self) -> T:
-        """
-        Get next element.
+        """Return the next element.
 
         Raises:
-            StopIteration: If the iterator is exhausted
+            StopIteration: If the iterator is exhausted.
         """
-        ...
 
     @abstractmethod
     def reset(self) -> None:
-        """Return iterator to start."""
-        ...
+        """Return the iterator to its starting position."""
 
-    # Chainable transformation methods (convenience on the class)
-    def map(self, fn: Callable[[T], U]) -> "MappedIterator[T, U]":
-        """Create lazy mapped iterator."""
+    # Chainable convenience methods
+    def map(self, fn: Callable[[T], U]) -> MappedIterator[T, U]:
+        """Create a lazy mapped iterator."""
         return MappedIterator(self, fn)
 
-    def filter(self, predicate: Callable[[T], bool]) -> "FilteredIterator[T]":
-        """Create lazy filtered iterator."""
+    def filter(self, predicate: Callable[[T], bool]) -> FilteredIterator[T]:
+        """Create a lazy filtered iterator."""
         return FilteredIterator(self, predicate)
 
-    def take(self, n: int) -> "TakenIterator[T]":
-        """Create iterator yielding first n elements."""
+    def take(self, n: int) -> TakenIterator[T]:
+        """Create an iterator yielding at most *n* elements."""
         return TakenIterator(self, n)
 
-    def drop(self, n: int) -> "DroppedIterator[T]":
-        """Create iterator skipping first n elements."""
+    def drop(self, n: int) -> DroppedIterator[T]:
+        """Create an iterator skipping the first *n* elements."""
         return DroppedIterator(self, n)
 
     def fold(self, initial: R, fn: Callable[[R, T], R]) -> R:
-        """Consume iterator and reduce to value."""
+        """Consume the iterator and reduce to a single value."""
         return fold(self, initial, fn)
 
     def to_list(self) -> List[T]:
-        """Consume iterator into a Python list."""
+        """Consume the iterator into a Python list."""
         return to_list(self)
 
-    # Python protocol integration
+    # Python iterator protocol integration
     def __iter__(self) -> PyIterator[T]:
         return self
 
@@ -89,12 +95,12 @@ class IteratorProtocol(ABC, Generic[T]):
         return self.next()
 
 
-class SequenceIterator(IteratorProtocol[T]):
-    """
-    Iterator over a sequence (list, tuple, string, or any indexable).
+# ── Concrete iterators ───────────────────────────────────────────────────
 
-    Stores the original collection for reset() support.
-    """
+class SequenceIterator(IteratorProtocol[T]):
+    """Iterator backed by an indexable list."""
+
+    __slots__ = ('_items', '_index')
 
     def __init__(self, collection: Iterable[T]) -> None:
         self._items: List[T] = list(collection)
@@ -104,7 +110,7 @@ class SequenceIterator(IteratorProtocol[T]):
         return self._index < len(self._items)
 
     def next(self) -> T:
-        if not self.has_next():
+        if self._index >= len(self._items):
             raise StopIteration("Iterator is exhausted")
         item = self._items[self._index]
         self._index += 1
@@ -118,7 +124,9 @@ class SequenceIterator(IteratorProtocol[T]):
 
 
 class MappedIterator(IteratorProtocol[U], Generic[T, U]):
-    """Lazy iterator that applies a function to each element."""
+    """Lazy iterator applying *fn* to each element."""
+
+    __slots__ = ('_source', '_fn')
 
     def __init__(self, source: IteratorProtocol[T], fn: Callable[[T], U]) -> None:
         self._source = source
@@ -138,20 +146,20 @@ class MappedIterator(IteratorProtocol[U], Generic[T, U]):
 
 
 class FilteredIterator(IteratorProtocol[T]):
-    """
-    Lazy iterator that skips elements not matching a predicate.
+    """Lazy iterator that skips elements not matching *predicate*.
 
-    Needs to peek ahead to know if there's a next matching element.
+    Peeks ahead so ``has_next`` can be answered without consuming.
     """
+
+    __slots__ = ('_source', '_predicate', '_next_item')
 
     def __init__(self, source: IteratorProtocol[T], predicate: Callable[[T], bool]) -> None:
         self._source = source
         self._predicate = predicate
-        self._next_item: Any = _SENTINEL
+        self._next_item = _SENTINEL
         self._advance()
 
     def _advance(self) -> None:
-        """Find the next matching element or mark as exhausted."""
         self._next_item = _SENTINEL
         while self._source.has_next():
             item = self._source.next()
@@ -163,11 +171,11 @@ class FilteredIterator(IteratorProtocol[T]):
         return self._next_item is not _SENTINEL
 
     def next(self) -> T:
-        if not self.has_next():
+        if self._next_item is _SENTINEL:
             raise StopIteration("FilteredIterator is exhausted")
         item = self._next_item
         self._advance()
-        return item
+        return item  # type: ignore[return-value]
 
     def reset(self) -> None:
         self._source.reset()
@@ -179,7 +187,9 @@ class FilteredIterator(IteratorProtocol[T]):
 
 
 class TakenIterator(IteratorProtocol[T]):
-    """Lazy iterator that yields at most n elements."""
+    """Lazy iterator yielding at most *n* elements."""
+
+    __slots__ = ('_source', '_n', '_count')
 
     def __init__(self, source: IteratorProtocol[T], n: int) -> None:
         self._source = source
@@ -204,27 +214,29 @@ class TakenIterator(IteratorProtocol[T]):
 
 
 class DroppedIterator(IteratorProtocol[T]):
-    """Lazy iterator that skips first n elements."""
+    """Lazy iterator that skips the first *n* elements."""
+
+    __slots__ = ('_source', '_n', '_dropped')
 
     def __init__(self, source: IteratorProtocol[T], n: int) -> None:
         self._source = source
         self._n = max(0, n)
         self._dropped = False
 
-    def _drop_prefix(self) -> None:
-        """Skip the first n elements on first access."""
+    def _ensure_dropped(self) -> None:
         if not self._dropped:
             for _ in range(self._n):
-                if self._source.has_next():
-                    self._source.next()
+                if not self._source.has_next():
+                    break
+                self._source.next()
             self._dropped = True
 
     def has_next(self) -> bool:
-        self._drop_prefix()
+        self._ensure_dropped()
         return self._source.has_next()
 
     def next(self) -> T:
-        self._drop_prefix()
+        self._ensure_dropped()
         if not self._source.has_next():
             raise StopIteration("DroppedIterator is exhausted")
         return self._source.next()
@@ -237,33 +249,19 @@ class DroppedIterator(IteratorProtocol[T]):
         return f"DroppedIterator(n={self._n}, {self._source!r})"
 
 
-class _Sentinel:
-    """Sentinel value to distinguish missing items from None."""
-    def __repr__(self) -> str:
-        return "<SENTINEL>"
-
-
-_SENTINEL = _Sentinel()
-
-
-# ---------------------------------------------------------------------------
-# Module-level functional API
-# ---------------------------------------------------------------------------
+# ── Module-level functional API ──────────────────────────────────────────
 
 def iterator(collection: Iterable[T]) -> SequenceIterator[T]:
-    """
-    Create iterator from array, list, string, or any iterable.
+    """Create an iterator from any iterable.
 
     Args:
-        collection: Any iterable (list, tuple, string, generator)
+        collection: Any iterable (list, tuple, string, generator).
 
     Returns:
-        SequenceIterator over the collection
+        ``SequenceIterator`` over the collection.
 
     Example:
         >>> it = iterator([1, 2, 3])
-        >>> it.has_next()
-        True
         >>> it.next()
         1
     """
@@ -271,131 +269,52 @@ def iterator(collection: Iterable[T]) -> SequenceIterator[T]:
 
 
 def has_next(it: IteratorProtocol) -> bool:
-    """
-    Check if more elements exist.
-
-    Args:
-        it: An iterator
-
-    Returns:
-        True if there are more elements, False if exhausted
-    """
+    """Check if more elements exist."""
     return it.has_next()
 
 
 def next_item(it: IteratorProtocol[T]) -> T:
-    """
-    Get next element or raise if exhausted.
-
-    Args:
-        it: An iterator
-
-    Returns:
-        The next element
-
-    Raises:
-        StopIteration: If the iterator is exhausted
-    """
+    """Get the next element (raises ``StopIteration`` when exhausted)."""
     return it.next()
 
 
 def reset(it: IteratorProtocol) -> None:
-    """
-    Return iterator to start.
-
-    Args:
-        it: An iterator
-    """
+    """Return the iterator to its starting position."""
     it.reset()
 
 
 def map(it: IteratorProtocol[T], fn: Callable[[T], U]) -> MappedIterator[T, U]:
-    """
-    Create lazy iterator that applies function to each element.
-
-    Args:
-        it: Source iterator
-        fn: Function to apply to each element
-
-    Returns:
-        MappedIterator (lazy, no evaluation until next() is called)
+    """Create a lazy mapped iterator.
 
     Example:
-        >>> it = map(iterator([1, 2, 3]), lambda x: x * 2)
-        >>> to_list(it)
+        >>> to_list(map(iterator([1, 2, 3]), lambda x: x * 2))
         [2, 4, 6]
     """
     return MappedIterator(it, fn)
 
 
 def filter(it: IteratorProtocol[T], predicate: Callable[[T], bool]) -> FilteredIterator[T]:
-    """
-    Create lazy iterator that skips non-matching elements.
-
-    Args:
-        it: Source iterator
-        predicate: Test function for each element
-
-    Returns:
-        FilteredIterator (lazy evaluation)
+    """Create a lazy filtered iterator.
 
     Example:
-        >>> it = filter(iterator([1, 2, 3, 4]), lambda x: x > 2)
-        >>> to_list(it)
+        >>> to_list(filter(iterator([1, 2, 3, 4]), lambda x: x > 2))
         [3, 4]
     """
     return FilteredIterator(it, predicate)
 
 
 def take(it: IteratorProtocol[T], n: int) -> TakenIterator[T]:
-    """
-    Create lazy iterator that yields first n elements.
-
-    Args:
-        it: Source iterator
-        n: Maximum number of elements to yield
-
-    Returns:
-        TakenIterator (lazy evaluation)
-
-    Example:
-        >>> it = take(iterator([1, 2, 3, 4]), 2)
-        >>> to_list(it)
-        [1, 2]
-    """
+    """Create a lazy iterator yielding the first *n* elements."""
     return TakenIterator(it, n)
 
 
 def drop(it: IteratorProtocol[T], n: int) -> DroppedIterator[T]:
-    """
-    Create lazy iterator that skips first n elements.
-
-    Args:
-        it: Source iterator
-        n: Number of elements to skip
-
-    Returns:
-        DroppedIterator (lazy evaluation)
-
-    Example:
-        >>> it = drop(iterator([1, 2, 3, 4]), 2)
-        >>> to_list(it)
-        [3, 4]
-    """
+    """Create a lazy iterator skipping the first *n* elements."""
     return DroppedIterator(it, n)
 
 
 def fold(it: IteratorProtocol[T], initial: R, fn: Callable[[R, T], R]) -> R:
-    """
-    Consume iterator and reduce to single value.
-
-    Args:
-        it: Source iterator (will be fully consumed)
-        initial: Starting accumulator value
-        fn: Function (accumulator, element) -> new accumulator
-
-    Returns:
-        Final accumulated value
+    """Consume the iterator and reduce to a single value.
 
     Example:
         >>> fold(iterator([1, 2, 3]), 0, lambda acc, x: acc + x)
@@ -408,20 +327,13 @@ def fold(it: IteratorProtocol[T], initial: R, fn: Callable[[R, T], R]) -> R:
 
 
 def to_list(it: IteratorProtocol[T]) -> List[T]:
-    """
-    Consume iterator into Python list.
-
-    Args:
-        it: Source iterator (will be fully consumed)
-
-    Returns:
-        Python list with all remaining elements
+    """Consume the iterator into a Python list.
 
     Example:
         >>> to_list(iterator([1, 2, 3]))
         [1, 2, 3]
     """
-    result = []
+    result: List[T] = []
     while it.has_next():
         result.append(it.next())
     return result

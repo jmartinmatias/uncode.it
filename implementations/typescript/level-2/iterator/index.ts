@@ -1,50 +1,45 @@
 /**
  * iterator — Level 2 Primitive
- * Lazy iterator with map, filter, take, reduce.
+ * Lazy iterator with map, filter, take, drop, fold, toArray.
  * Unified interface for iterating over any collection or sequence.
- *
- * Design notes:
- * - The `Iter<T>` interface deliberately differs from `globalThis.Iterator`
- *   (the ES iterator protocol) by providing `hasNext()/next()/reset()` —
- *   a pull-based cursor pattern common in functional libraries.
- * - `filter` eagerly primes the first matching element on construction
- *   so that `hasNext()` returns a correct answer immediately. This is
- *   inherent to the hasNext/next protocol — the filter must look ahead
- *   to know whether a next value exists. The eager prime only consumes
- *   a single matching element, not the whole source.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** Pull-based iterator with hasNext/next/reset. */
 export interface Iter<T> {
+  /** Check if more elements exist. */
   hasNext(): boolean
+  /** Get next element. Throws if exhausted. */
   next(): T
+  /** Return iterator to start. */
   reset(): void
 }
 
 /**
  * @deprecated Use `Iter<T>` instead. Kept for backward compatibility.
- * Shadows `globalThis.Iterator` — prefer the `Iter` alias in new code.
  */
 export type Iterator<T> = Iter<T>
 
 // ─── Core factory ────────────────────────────────────────────────────────────
 
-/** Create an iterator from an array (or string as characters). */
-export function iterator<T>(collection: T[] | string): Iterator<T> {
-  const items: T[] = typeof collection === 'string'
+/**
+ * Create an iterator from an array or string (as characters).
+ *
+ * @example
+ * const it = iterator([1, 2, 3])
+ * while (it.hasNext()) console.log(it.next())
+ */
+export function iterator<T>(collection: readonly T[] | string): Iter<T> {
+  const items: readonly T[] = typeof collection === 'string'
     ? (collection.split('') as unknown as T[])
     : collection
   let index = 0
 
   return {
-    hasNext(): boolean {
-      return index < items.length
-    },
+    hasNext: () => index < items.length,
     next(): T {
-      if (index >= items.length) {
-        throw new Error('Iterator exhausted')
-      }
+      if (index >= items.length) throw new Error('Iterator exhausted')
       return items[index++]
     },
     reset(): void {
@@ -53,15 +48,18 @@ export function iterator<T>(collection: T[] | string): Iterator<T> {
   }
 }
 
-/** Create an iterator from a generator function (supports reset by re-calling). */
-export function iteratorFrom<T>(generatorFn: () => globalThis.Iterator<T>): Iterator<T> {
+/**
+ * Create an iterator from a generator function (supports reset by re-calling).
+ *
+ * @example
+ * const it = iteratorFrom(function*() { yield 1; yield 2 })
+ */
+export function iteratorFrom<T>(generatorFn: () => globalThis.Iterator<T>): Iter<T> {
   let gen = generatorFn()
   let current: IteratorResult<T> = gen.next()
 
   return {
-    hasNext(): boolean {
-      return !current.done
-    },
+    hasNext: () => !current.done,
     next(): T {
       if (current.done) throw new Error('Iterator exhausted')
       const value = current.value
@@ -77,25 +75,24 @@ export function iteratorFrom<T>(generatorFn: () => globalThis.Iterator<T>): Iter
 
 // ─── Lazy transforms ─────────────────────────────────────────────────────────
 
-export function map<T, U>(it: Iterator<T>, fn: (value: T) => U): Iterator<U> {
+/** Create an iterator that applies `fn` to each element lazily. */
+export function map<T, U>(it: Iter<T>, fn: (value: T) => U): Iter<U> {
   return {
-    hasNext(): boolean {
-      return it.hasNext()
-    },
-    next(): U {
-      return fn(it.next())
-    },
-    reset(): void {
-      it.reset()
-    },
+    hasNext: () => it.hasNext(),
+    next: () => fn(it.next()),
+    reset: () => { it.reset() },
   }
 }
 
-export function filter<T>(it: Iterator<T>, predicate: (value: T) => boolean): Iterator<T> {
+/**
+ * Create an iterator that skips elements not matching the predicate.
+ * Eagerly primes the first match so `hasNext()` is immediately accurate.
+ */
+export function filter<T>(it: Iter<T>, predicate: (value: T) => boolean): Iter<T> {
   let buffer: T | undefined
   let hasBuffer = false
 
-  function advance(): void {
+  const advance = (): void => {
     hasBuffer = false
     while (it.hasNext()) {
       const val = it.next()
@@ -107,13 +104,10 @@ export function filter<T>(it: Iterator<T>, predicate: (value: T) => boolean): It
     }
   }
 
-  // Prime the first match
   advance()
 
   return {
-    hasNext(): boolean {
-      return hasBuffer
-    },
+    hasNext: () => hasBuffer,
     next(): T {
       if (!hasBuffer) throw new Error('Iterator exhausted')
       const val = buffer as T
@@ -122,21 +116,20 @@ export function filter<T>(it: Iterator<T>, predicate: (value: T) => boolean): It
     },
     reset(): void {
       it.reset()
+      buffer = undefined
       advance()
     },
   }
 }
 
-export function take<T>(it: Iterator<T>, n: number): Iterator<T> {
+/** Create an iterator that yields at most `n` elements. */
+export function take<T>(it: Iter<T>, n: number): Iter<T> {
   let taken = 0
-  const limit = n
 
   return {
-    hasNext(): boolean {
-      return taken < limit && it.hasNext()
-    },
+    hasNext: () => taken < n && it.hasNext(),
     next(): T {
-      if (taken >= limit) throw new Error('Iterator exhausted')
+      if (taken >= n) throw new Error('Iterator exhausted')
       taken++
       return it.next()
     },
@@ -147,10 +140,11 @@ export function take<T>(it: Iterator<T>, n: number): Iterator<T> {
   }
 }
 
-export function drop<T>(it: Iterator<T>, n: number): Iterator<T> {
+/** Create an iterator that skips the first `n` elements. */
+export function drop<T>(it: Iter<T>, n: number): Iter<T> {
   let dropped = false
 
-  function ensureDropped(): void {
+  const ensureDropped = (): void => {
     if (dropped) return
     dropped = true
     let remaining = n
@@ -178,26 +172,28 @@ export function drop<T>(it: Iterator<T>, n: number): Iterator<T> {
 
 // ─── Consumers ───────────────────────────────────────────────────────────────
 
-export function fold<T, R>(it: Iterator<T>, initial: R, fn: (acc: R, value: T) => R): R {
+/**
+ * Consume an iterator and reduce to a single value (left fold).
+ *
+ * @example
+ * fold(iterator([1, 2, 3]), 0, (acc, x) => acc + x) // 6
+ */
+export function fold<T, R>(it: Iter<T>, initial: R, fn: (acc: R, value: T) => R): R {
   let acc = initial
-  while (it.hasNext()) {
-    acc = fn(acc, it.next())
-  }
+  while (it.hasNext()) acc = fn(acc, it.next())
   return acc
 }
 
-export function toArray<T>(it: Iterator<T>): T[] {
+/** Consume an iterator into an array. */
+export function toArray<T>(it: Iter<T>): T[] {
   const result: T[] = []
-  while (it.hasNext()) {
-    result.push(it.next())
-  }
+  while (it.hasNext()) result.push(it.next())
   return result
 }
 
-export function forEach<T>(it: Iterator<T>, fn: (value: T) => void): void {
-  while (it.hasNext()) {
-    fn(it.next())
-  }
+/** Consume an iterator, calling `fn` for each element. */
+export function forEach<T>(it: Iter<T>, fn: (value: T) => void): void {
+  while (it.hasNext()) fn(it.next())
 }
 
 export default {

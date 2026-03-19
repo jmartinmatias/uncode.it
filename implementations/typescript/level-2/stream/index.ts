@@ -1,10 +1,11 @@
 /**
  * stream — Level 2 Primitive
- * Lazy infinite sequences with map, filter, take, merge, buffer.
+ * Lazy infinite sequences with map, filter, take, merge, scan.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+/** A lazy, potentially infinite sequence. */
 export interface Stream<T> {
   /** Take the first n elements, consuming them into an array. */
   take(n: number): T[]
@@ -42,11 +43,8 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
     map<U>(fn: (value: T) => U): Stream<U> {
       const parent = generatorFn
       return createStream(function* () {
-        const gen = parent()
-        while (true) {
-          const { value, done } = gen.next()
-          if (done) return
-          yield fn(value)
+        for (const v of { [Symbol.iterator]: parent }) {
+          yield fn(v)
         }
       })
     },
@@ -54,11 +52,8 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
     filter(predicate: (value: T) => boolean): Stream<T> {
       const parent = generatorFn
       return createStream(function* () {
-        const gen = parent()
-        while (true) {
-          const { value, done } = gen.next()
-          if (done) return
-          if (predicate(value)) yield value
+        for (const v of { [Symbol.iterator]: parent }) {
+          if (predicate(v)) yield v
         }
       })
     },
@@ -66,12 +61,9 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
     takeWhile(predicate: (value: T) => boolean): Stream<T> {
       const parent = generatorFn
       return createStream(function* () {
-        const gen = parent()
-        while (true) {
-          const { value, done } = gen.next()
-          if (done) return
-          if (!predicate(value)) return
-          yield value
+        for (const v of { [Symbol.iterator]: parent }) {
+          if (!predicate(v)) return
+          yield v
         }
       })
     },
@@ -127,7 +119,13 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
 
 // ─── Public factories ────────────────────────────────────────────────────────
 
-/** Create an infinite lazy stream: initial, nextFn(initial), nextFn(nextFn(initial)), ... */
+/**
+ * Create an infinite lazy stream: initial, nextFn(initial), nextFn(nextFn(initial)), ...
+ *
+ * @example
+ * const naturals = stream(1, x => x + 1)
+ * naturals.take(5) // [1, 2, 3, 4, 5]
+ */
 export function stream<T>(initial: T, nextFn: (current: T) => T): Stream<T> {
   return createStream(function* () {
     let current = initial
@@ -138,7 +136,12 @@ export function stream<T>(initial: T, nextFn: (current: T) => T): Stream<T> {
   })
 }
 
-/** Infinite stream repeating a single value. */
+/**
+ * Infinite stream repeating a single value.
+ *
+ * @example
+ * repeat(42).take(3) // [42, 42, 42]
+ */
 export function repeat<T>(value: T): Stream<T> {
   return createStream(function* () {
     while (true) yield value
@@ -159,15 +162,12 @@ export function fromGenerator<T>(generatorFn: () => globalThis.Iterator<T>): Str
 
 /**
  * Merge multiple streams by interleaving elements round-robin.
- *
- * Uses a flag array to mark exhausted generators instead of splice(),
- * avoiding O(n) array shifts on each exhausted stream. A final-pass
- * check exits when all generators are done.
+ * Uses a done-flag array instead of splice for O(1) per-generator bookkeeping.
  */
 export function merge<T>(...streams: Stream<T>[]): Stream<T> {
   return createStream(function* () {
     const gens = streams.map((s) => s[Symbol.iterator]())
-    const done = new Array<boolean>(gens.length).fill(false)
+    const done = new Uint8Array(gens.length)
     let activeCount = gens.length
 
     while (activeCount > 0) {
@@ -175,7 +175,7 @@ export function merge<T>(...streams: Stream<T>[]): Stream<T> {
         if (done[i]) continue
         const result = gens[i].next()
         if (result.done) {
-          done[i] = true
+          done[i] = 1
           activeCount--
         } else {
           yield result.value
@@ -185,7 +185,7 @@ export function merge<T>(...streams: Stream<T>[]): Stream<T> {
   })
 }
 
-/** Functional take — consume first n from a stream. */
+/** Functional take -- consume first n from a stream. */
 export function take<T>(s: Stream<T>, n: number): T[] {
   return s.take(n)
 }

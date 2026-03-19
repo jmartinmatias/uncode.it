@@ -1,25 +1,32 @@
-// Package matcher provides a fluent pattern-matching builder for Go.
+// Package matcher provides fluent pattern matching for Go.
+//
 // Values are tested against each case predicate in order; the first match wins.
-// Exec returns (result, true) on a match and (nil, false) when no case applies.
+// Exec returns (result, true) on a match and (zero, false) when no case matches
+// and no default is set.
 package matcher
 
 import "errors"
 
-// ErrNoMatch is returned (wrapped) when Build() produces a function and the
-// function is called with a value that matches no case and there is no default.
+// ErrNoMatch is returned by a compiled matcher when no case matches and there
+// is no default handler.
 var ErrNoMatch = errors.New("match: no case matched")
 
-// MatchBuilder holds the value being matched together with the accumulated
-// case list.  The zero value is not usable; always construct via Match.
+// matchCase pairs a predicate with a handler.
+type matchCase struct {
+	pred    func(any) bool
+	handler func(any) any
+}
+
+// ---------------------------------------------------------------------------
+// MatchBuilder -- value-bound pattern match
+// ---------------------------------------------------------------------------
+
+// MatchBuilder holds the value being matched together with accumulated cases.
+// Always construct via Match.
 type MatchBuilder struct {
 	value any
 	cases []matchCase
 	def   func(any) any
-}
-
-type matchCase struct {
-	pattern func(any) bool
-	handler func(any) any
 }
 
 // Match starts a pattern-match expression for value.
@@ -27,8 +34,7 @@ func Match(value any) *MatchBuilder {
 	return &MatchBuilder{value: value}
 }
 
-// Case adds a predicate/handler pair.  The first predicate that returns true
-// wins.
+// Case adds a predicate/handler pair. The first predicate that returns true wins.
 func (m *MatchBuilder) Case(pattern func(any) bool, handler func(any) any) *MatchBuilder {
 	m.cases = append(m.cases, matchCase{pattern, handler})
 	return m
@@ -41,11 +47,10 @@ func (m *MatchBuilder) Default(handler func(any) any) *MatchBuilder {
 }
 
 // Exec evaluates the match against the stored value.
-// Returns (result, true) if a case (or the default) matches.
-// Returns (nil, false) if no case matches and no default is set.
+// Returns (result, true) if a case or default matches, (nil, false) otherwise.
 func (m *MatchBuilder) Exec() (any, bool) {
 	for _, c := range m.cases {
-		if c.pattern(m.value) {
+		if c.pred(m.value) {
 			return c.handler(m.value), true
 		}
 	}
@@ -56,62 +61,27 @@ func (m *MatchBuilder) Exec() (any, bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Convenience builders for common pattern types
+// MatcherBuilder -- reusable, compiled matcher
 // ---------------------------------------------------------------------------
 
-// Eq returns a predicate that matches when the input equals target via ==.
-func Eq(target any) func(any) bool {
-	return func(v any) bool { return v == target }
-}
-
-// IsString returns a predicate that matches when the input is a string.
-func IsString() func(any) bool {
-	return func(v any) bool { _, ok := v.(string); return ok }
-}
-
-// IsInt returns a predicate that matches when the input is an int.
-func IsInt() func(any) bool {
-	return func(v any) bool { _, ok := v.(int); return ok }
-}
-
-// IsFloat64 returns a predicate that matches when the input is a float64.
-func IsFloat64() func(any) bool {
-	return func(v any) bool { _, ok := v.(float64); return ok }
-}
-
-// IsBool returns a predicate that matches when the input is a bool.
-func IsBool() func(any) bool {
-	return func(v any) bool { _, ok := v.(bool); return ok }
-}
-
-// IsSlice returns a predicate that matches when the input is a []any.
-func IsSlice() func(any) bool {
-	return func(v any) bool { _, ok := v.([]any); return ok }
-}
-
-// ---------------------------------------------------------------------------
-// Compiled matcher — Build() produces a reusable function
-// ---------------------------------------------------------------------------
-
-// MatcherBuilder collects cases independently of a specific value so that a
-// single compiled matcher can be applied repeatedly.
+// MatcherBuilder collects cases independently of a value so the compiled
+// matcher can be applied repeatedly.
 type MatcherBuilder struct {
 	cases []matchCase
 	def   func(any) any
 }
 
-// Matcher creates a new MatcherBuilder (the reusable, value-independent form).
-func Matcher() *MatcherBuilder {
-	return &MatcherBuilder{}
-}
+// Matcher creates a new MatcherBuilder.
+func Matcher() *MatcherBuilder { return &MatcherBuilder{} }
 
-// When adds a case; pattern may be a func(any)bool predicate OR any other
-// value (treated as equality).
+// When adds a case. pattern may be a func(any) bool predicate or any other
+// value (treated as equality via ==).
 func (mb *MatcherBuilder) When(pattern any, handler func(any) any) *MatcherBuilder {
 	var pred func(any) bool
-	if fn, ok := pattern.(func(any) bool); ok {
-		pred = fn
-	} else {
+	switch p := pattern.(type) {
+	case func(any) bool:
+		pred = p
+	default:
 		target := pattern
 		pred = func(v any) bool { return v == target }
 	}
@@ -125,18 +95,17 @@ func (mb *MatcherBuilder) Otherwise(handler func(any) any) *MatcherBuilder {
 	return mb
 }
 
-// Build returns a compiled function that, when called with a value, runs the
-// match and returns (result, error).  error is ErrNoMatch when no case fires
-// and there is no default.
+// Build returns a compiled function that runs the match on any value.
+// Returns (result, nil) on match, (nil, ErrNoMatch) when nothing fires.
 func (mb *MatcherBuilder) Build() func(any) (any, error) {
-	// snapshot the cases so further When calls don't affect the compiled fn
+	// Snapshot cases so later When calls don't affect this function.
 	cases := make([]matchCase, len(mb.cases))
 	copy(cases, mb.cases)
 	def := mb.def
 
 	return func(v any) (any, error) {
 		for _, c := range cases {
-			if c.pattern(v) {
+			if c.pred(v) {
 				return c.handler(v), nil
 			}
 		}
@@ -144,5 +113,70 @@ func (mb *MatcherBuilder) Build() func(any) (any, error) {
 			return def(v), nil
 		}
 		return nil, ErrNoMatch
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Predicate helpers
+// ---------------------------------------------------------------------------
+
+// Eq returns a predicate matching via ==.
+func Eq(target any) func(any) bool {
+	return func(v any) bool { return v == target }
+}
+
+// IsString matches string values.
+func IsString() func(any) bool {
+	return func(v any) bool { _, ok := v.(string); return ok }
+}
+
+// IsInt matches int values.
+func IsInt() func(any) bool {
+	return func(v any) bool { _, ok := v.(int); return ok }
+}
+
+// IsFloat64 matches float64 values.
+func IsFloat64() func(any) bool {
+	return func(v any) bool { _, ok := v.(float64); return ok }
+}
+
+// IsBool matches bool values.
+func IsBool() func(any) bool {
+	return func(v any) bool { _, ok := v.(bool); return ok }
+}
+
+// IsSlice matches []any values.
+func IsSlice() func(any) bool {
+	return func(v any) bool { _, ok := v.([]any); return ok }
+}
+
+// Pred wraps any predicate as a pattern.
+func Pred(fn func(any) bool) func(any) bool { return fn }
+
+// GT returns a predicate that matches numeric values greater than n.
+func GT(n float64) func(any) bool {
+	return func(v any) bool {
+		switch x := v.(type) {
+		case int:
+			return float64(x) > n
+		case float64:
+			return x > n
+		default:
+			return false
+		}
+	}
+}
+
+// LT returns a predicate that matches numeric values less than n.
+func LT(n float64) func(any) bool {
+	return func(v any) bool {
+		switch x := v.(type) {
+		case int:
+			return float64(x) < n
+		case float64:
+			return x < n
+		default:
+			return false
+		}
 	}
 }

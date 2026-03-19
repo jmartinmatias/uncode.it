@@ -21,6 +21,7 @@ import importlib.util
 import os
 import sys
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -105,7 +106,7 @@ class Monitor:
         cooldown_ms: int = 60_000,
     ):
         self._probe_fn = probe_fn
-        self._is_async_probe = asyncio.iscoroutinefunction(probe_fn)
+        self._is_async_probe = inspect.iscoroutinefunction(probe_fn)
         self._interval_ms = interval_ms
         self._thresholds: Dict[str, Threshold] = thresholds or {}
         self._window_size = window_size
@@ -139,10 +140,11 @@ class Monitor:
 
     # ─── Internal ───────────────────────────────────────────────────────────
 
+    _SEVERITY_RANKS = {'warning': 1, 'degraded': 1, 'critical': 2}
+
     def _severity_rank(self, severity: str) -> int:
         """Map severity string to numeric rank for comparison."""
-        ranks = {'warning': 1, 'degraded': 1, 'critical': 2}
-        return ranks.get(severity, 1)
+        return self._SEVERITY_RANKS.get(severity, 1)
 
     async def _call_probe(self) -> Any:
         """Call the probe function, handling both sync and async probes."""

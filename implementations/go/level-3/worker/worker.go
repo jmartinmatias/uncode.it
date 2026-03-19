@@ -1,8 +1,8 @@
 // Package worker implements a generic concurrent task processor with lifecycle
-// management. It supports configurable concurrency, per-task retries and timeouts,
-// graceful and immediate shutdown, metrics, and typed event callbacks.
+// management. It supports configurable concurrency, per-task retries and
+// timeouts, graceful and immediate shutdown, metrics, and typed event callbacks.
 //
-// Thread-safe. No external dependencies.
+// Thread-safe. Context-aware. No external dependencies.
 package worker
 
 import (
