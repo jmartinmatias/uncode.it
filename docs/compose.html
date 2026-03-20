@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>uncode.it — Compose Your Reasoning</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0a0a0a; color: #e0e0e0; line-height: 1.6; }
+        a { color: #7eb8ff; text-decoration: none; }
+
+        .header { text-align: center; padding: 40px 20px 20px; }
+        .header h1 { font-size: 1.8em; font-weight: 200; }
+        .header h1 span { color: #7eb8ff; font-weight: 600; }
+        .header p { color: #666; margin-top: 8px; }
+
+        .app { max-width: 900px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 280px 1fr; gap: 20px; }
+
+        .palette { background: #111; border: 1px solid #222; border-radius: 12px; padding: 16px; max-height: 75vh; overflow-y: auto; }
+        .palette h3 { color: #7eb8ff; font-size: 0.85em; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
+        .palette .section { margin-bottom: 16px; }
+        .palette .section-title { color: #666; font-size: 0.75em; margin-bottom: 6px; text-transform: uppercase; }
+        .chip { display: inline-block; background: #1a1a2e; border: 1px solid #333; color: #bbb; padding: 4px 12px; border-radius: 16px; font-size: 0.82em; margin: 2px; cursor: grab; transition: 0.15s; user-select: none; }
+        .chip:hover { border-color: #7eb8ff; color: #fff; }
+        .chip.in-pipeline { opacity: 0.4; }
+
+        .workspace { display: flex; flex-direction: column; gap: 16px; }
+
+        .question-box { background: #111; border: 1px solid #222; border-radius: 12px; padding: 16px; }
+        .question-box label { color: #7eb8ff; font-size: 0.85em; text-transform: uppercase; letter-spacing: 1px; display: block; margin-bottom: 8px; }
+        .question-box input { background: #0a0a0a; border: 1px solid #333; color: #e0e0e0; padding: 12px; border-radius: 8px; width: 100%; font-size: 1em; outline: none; }
+        .question-box input:focus { border-color: #7eb8ff; }
+
+        .pipeline-box { background: #111; border: 1px solid #222; border-radius: 12px; padding: 16px; min-height: 120px; }
+        .pipeline-box h3 { color: #7eb8ff; font-size: 0.85em; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+        .pipeline { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 40px; }
+        .pipeline:empty::after { content: 'Click patterns from the palette to build your pipeline...'; color: #444; font-style: italic; }
+        .pipeline .step { display: flex; align-items: center; gap: 4px; }
+        .pipeline .step-chip { background: #1a2a3a; border: 1px solid #7eb8ff; color: #7eb8ff; padding: 6px 14px; border-radius: 16px; font-size: 0.85em; font-weight: 600; cursor: pointer; }
+        .pipeline .step-chip:hover { background: #2a1a1a; border-color: #f44; color: #f44; }
+        .pipeline .arrow { color: #444; font-size: 1.2em; }
+        .pipeline-code { margin-top: 12px; background: #0a0a0a; padding: 12px; border-radius: 8px; font-family: monospace; font-size: 0.9em; color: #7eb8ff; word-break: break-all; }
+
+        .output-box { background: #111; border: 1px solid #222; border-radius: 12px; padding: 16px; }
+        .output-box h3 { color: #7eb8ff; font-size: 0.85em; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+        .recipe-step { margin-bottom: 16px; padding: 12px; background: #0a0a0a; border-radius: 8px; border-left: 3px solid #333; }
+        .recipe-step .step-name { color: #7eb8ff; font-weight: 600; margin-bottom: 4px; }
+        .recipe-step .step-desc { color: #999; font-size: 0.9em; }
+        .recipe-step .step-prompt { color: #bbb; font-size: 0.9em; margin-top: 6px; font-style: italic; }
+
+        .actions { display: flex; gap: 8px; margin-top: 12px; }
+        .btn { background: #7eb8ff; color: #0a0a0a; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 0.9em; }
+        .btn:hover { background: #a0d0ff; }
+        .btn.secondary { background: #222; color: #888; border: 1px solid #333; }
+        .btn.secondary:hover { color: #fff; border-color: #666; }
+
+        .footer { text-align: center; padding: 40px 20px; color: #444; font-size: 0.85em; }
+
+        @media (max-width: 700px) {
+            .app { grid-template-columns: 1fr; }
+            .palette { max-height: 200px; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Compose Your <span>Reasoning</span></h1>
+    <p>Pick a question. Build a pipeline. Get a structured thinking recipe.</p>
+    <p style="margin-top:4px"><a href="index.html">&larr; Browse all 90 patterns</a></p>
+</div>
+
+<div class="app">
+    <div class="palette">
+        <h3>Patterns</h3>
+        <div id="palette"></div>
+    </div>
+
+    <div class="workspace">
+        <div class="question-box">
+            <label>Your Question</label>
+            <input type="text" id="question" placeholder="e.g. Should I move to another city?">
+        </div>
+
+        <div class="pipeline-box">
+            <h3>Your Pipeline</h3>
+            <div class="pipeline" id="pipeline"></div>
+            <div class="pipeline-code" id="pipeline-code" style="display:none"></div>
+            <div class="actions">
+                <button class="btn" onclick="generateRecipe()">Generate Recipe</button>
+                <button class="btn secondary" onclick="clearPipeline()">Clear</button>
+                <button class="btn secondary" onclick="copyRecipe()">Copy</button>
+            </div>
+        </div>
+
+        <div class="output-box" id="output-box" style="display:none">
+            <h3>Your Reasoning Recipe</h3>
+            <div id="recipe"></div>
+        </div>
+    </div>
+</div>
+
+<div class="footer">
+    <a href="https://github.com/jmartinmatias/uncode.it">GitHub</a> &middot; uncode.it
+</div>
+
+<script>
+const P = {
+    "L0 Axioms": [
+        { name: "identity", hint: "Accept as-is" },
+        { name: "compose", hint: "Chain A then B" },
+        { name: "not", hint: "Invert to examine opposite" },
+        { name: "and", hint: "Require ALL to hold" },
+        { name: "or", hint: "Accept if ANY holds" },
+        { name: "constant", hint: "Hold a fixed principle" },
+        { name: "curry", hint: "One factor at a time" },
+        { name: "partial", hint: "Fix known factors" },
+        { name: "flip", hint: "Reverse perspective" },
+        { name: "compare", hint: "Rank on a criterion" },
+        { name: "equals", hint: "Test equivalence" },
+        { name: "clone", hint: "Copy to test safely" },
+        { name: "is-type", hint: "Classify first" },
+        { name: "nothing", hint: "Name the absence" },
+        { name: "noop", hint: "Choose inaction" },
+        { name: "memoize", hint: "Remember conclusions" },
+        { name: "tap", hint: "Observe without altering" },
+    ],
+    "L1 Molecules": [
+        { name: "pipe", hint: "Multi-step pipeline" },
+        { name: "map", hint: "Same analysis on each item" },
+        { name: "filter", hint: "Keep only what fits" },
+        { name: "reduce", hint: "Synthesize to one conclusion" },
+        { name: "guard", hint: "Validate preconditions" },
+        { name: "if-then", hint: "Branch on condition" },
+        { name: "select", hint: "Multi-way match" },
+        { name: "fallback", hint: "Try A, else B, else C" },
+        { name: "retry", hint: "Try again on failure" },
+        { name: "try-catch", hint: "Recover from failure" },
+        { name: "timeout", hint: "Time-bound deliberation" },
+        { name: "split", hint: "Parallel analyses" },
+        { name: "join", hint: "Combine parallel results" },
+        { name: "merge", hint: "Integrate knowledge" },
+        { name: "race", hint: "First answer wins" },
+        { name: "loop", hint: "Iterate until done" },
+        { name: "debounce", hint: "Wait for stability" },
+        { name: "defer", hint: "Decide later" },
+    ],
+    "L2 Patterns": [
+        { name: "option", hint: "Maybe it doesn't exist" },
+        { name: "result", hint: "Valid or invalid + reason" },
+        { name: "circuit-breaker", hint: "Stop failing approach" },
+        { name: "stream", hint: "One observation at a time" },
+        { name: "lens", hint: "Focus on one aspect" },
+        { name: "validator", hint: "Check before acting" },
+        { name: "matcher", hint: "Pattern-match to classify" },
+        { name: "batch", hint: "Group for efficiency" },
+    ],
+    "L3 Systems": [
+        { name: "cache", hint: "Don't re-derive" },
+        { name: "router", hint: "Route to right strategy" },
+        { name: "state-machine", hint: "Phased progression" },
+        { name: "pipeline", hint: "Multi-stage + error handling" },
+        { name: "store", hint: "Coherent worldview" },
+        { name: "monitor", hint: "Watch for drift" },
+    ],
+};
+
+const PROMPTS = {
+    "identity": "State the situation exactly as it is. No embellishment, no interpretation.",
+    "compose": "What two thinking steps can you chain here? What does A produce that B needs?",
+    "not": "What does the OPPOSITE of your current assumption reveal?",
+    "and": "What conditions must ALL hold simultaneously for this to work?",
+    "or": "What are the ALTERNATIVE sufficient conditions? Any one of them is enough.",
+    "constant": "What principle do you hold regardless of the circumstances?",
+    "curry": "Break this into sequential single-factor decisions. What's factor #1?",
+    "partial": "What do you already KNOW? Fix those. What remains?",
+    "flip": "Reverse the question. If you were on the other side, what would you see?",
+    "compare": "On what single criterion are you comparing? Rank the options.",
+    "equals": "Are these truly the same in substance, or just superficially similar?",
+    "clone": "Copy your current reasoning. Now break the copy — what survives?",
+    "is-type": "What KIND of problem is this? Classify before you solve.",
+    "nothing": "What's MISSING from your analysis? Name the gaps explicitly.",
+    "noop": "What if you did nothing at all? What happens naturally?",
+    "memoize": "Have you already analyzed something like this? What did you conclude?",
+    "tap": "Pause. What does your reasoning look like RIGHT NOW? Observe without changing.",
+    "pipe": "What are all the steps, in order? Each output feeds the next.",
+    "map": "Apply the SAME question to every item. What pattern emerges?",
+    "filter": "What criterion matters? Keep only what passes. Discard the rest.",
+    "reduce": "You have many inputs. Synthesize them into ONE conclusion.",
+    "guard": "What must be true BEFORE you proceed? Check every precondition.",
+    "if-then": "What's the condition? If true → path A. If false → path B.",
+    "select": "What are all the possible cases? Match input to the first fitting one.",
+    "fallback": "What's Plan A? If it fails, what's Plan B? Plan C?",
+    "retry": "This might work if you try again. Adjust approach slightly.",
+    "try-catch": "What could go wrong? If it does, what's the recovery?",
+    "timeout": "How long will you spend on this before moving on?",
+    "split": "Send this to 3+ independent perspectives simultaneously.",
+    "join": "You have parallel results. How do you combine them?",
+    "merge": "Multiple sources of truth. How do you resolve conflicts?",
+    "race": "Start multiple approaches. Commit to whichever finishes first.",
+    "loop": "What's the iteration? What's the exit condition?",
+    "debounce": "Wait. Is this signal stable or still changing?",
+    "defer": "Is now the right time for this decision? Maybe later is better.",
+    "option": "Does this thing actually exist? Acknowledge it might not.",
+    "result": "Is this conclusion valid (with value) or invalid (with reason)?",
+    "circuit-breaker": "How many times has this approach failed? Should you stop trying?",
+    "stream": "Process one observation at a time. Don't try to hold everything.",
+    "lens": "Zoom into ONE aspect. Ignore everything else temporarily.",
+    "validator": "Does this meet the criteria? Check before acting.",
+    "matcher": "What pattern does this match? Route accordingly.",
+    "batch": "Group similar items. Process them together for efficiency.",
+    "cache": "Have you already solved this? Use the cached answer.",
+    "router": "What type of problem is this? Send it to the right specialist.",
+    "state-machine": "What phase are you in? What transitions are allowed?",
+    "pipeline": "Stage 1 → Stage 2 → Stage 3. Handle errors at each stage.",
+    "store": "What's your current understanding? Update it with new info.",
+    "monitor": "Is anything drifting outside acceptable bounds?",
+};
+
+let pipelineSteps = [];
+
+// Render palette
+const paletteEl = document.getElementById('palette');
+for (const [section, patterns] of Object.entries(P)) {
+    const div = document.createElement('div');
+    div.className = 'section';
+    div.innerHTML = `<div class="section-title">${section}</div>`;
+    for (const p of patterns) {
+        const chip = document.createElement('div');
+        chip.className = 'chip';
+        chip.textContent = p.name;
+        chip.title = p.hint;
+        chip.dataset.name = p.name;
+        chip.onclick = () => addStep(p.name);
+        div.appendChild(chip);
+    }
+    paletteEl.appendChild(div);
+}
+
+function addStep(name) {
+    pipelineSteps.push(name);
+    renderPipeline();
+}
+
+function removeStep(index) {
+    pipelineSteps.splice(index, 1);
+    renderPipeline();
+}
+
+function renderPipeline() {
+    const el = document.getElementById('pipeline');
+    const code = document.getElementById('pipeline-code');
+    el.innerHTML = pipelineSteps.map((s, i) =>
+        `<div class="step">${i > 0 ? '<span class="arrow">→</span>' : ''}<span class="step-chip" onclick="removeStep(${i})" title="Click to remove">${s}</span></div>`
+    ).join('');
+    if (pipelineSteps.length > 0) {
+        code.style.display = 'block';
+        code.textContent = `pipe(${pipelineSteps.join(', ')})`;
+    } else {
+        code.style.display = 'none';
+    }
+    // Update palette chips
+    document.querySelectorAll('.chip').forEach(c => {
+        c.classList.toggle('in-pipeline', pipelineSteps.includes(c.dataset.name));
+    });
+}
+
+function clearPipeline() {
+    pipelineSteps = [];
+    renderPipeline();
+    document.getElementById('output-box').style.display = 'none';
+}
+
+function generateRecipe() {
+    const question = document.getElementById('question').value || 'Your question here';
+    const box = document.getElementById('output-box');
+    const recipe = document.getElementById('recipe');
+
+    if (pipelineSteps.length === 0) {
+        recipe.innerHTML = '<p style="color:#666">Add patterns to your pipeline first.</p>';
+        box.style.display = 'block';
+        return;
+    }
+
+    let html = `<div style="margin-bottom:16px;padding:12px;background:#1a1a2e;border-radius:8px;font-size:0.95em"><strong style="color:#7eb8ff">Question:</strong> ${escHtml(question)}<br><strong style="color:#7eb8ff">Pipeline:</strong> <code>pipe(${pipelineSteps.join(', ')})</code></div>`;
+
+    pipelineSteps.forEach((step, i) => {
+        const prompt = PROMPTS[step] || `Apply the "${step}" reasoning pattern to the current state.`;
+        html += `
+            <div class="recipe-step" style="border-left-color:#7eb8ff">
+                <div class="step-name">Step ${i + 1} — ${step}</div>
+                <div class="step-prompt">${prompt}</div>
+                <div class="step-desc" style="margin-top:8px;color:#555">→ Output feeds into ${i < pipelineSteps.length - 1 ? 'Step ' + (i + 2) : 'Final Result'}</div>
+            </div>
+        `;
+    });
+
+    html += `<div class="recipe-step" style="border-left-color:#4caf50"><div class="step-name" style="color:#4caf50">Result</div><div class="step-desc">Synthesize all step outputs into your final answer.</div></div>`;
+
+    recipe.innerHTML = html;
+    box.style.display = 'block';
+}
+
+function copyRecipe() {
+    const question = document.getElementById('question').value || 'Your question here';
+    if (pipelineSteps.length === 0) return;
+
+    let text = `# ${question}\n\n`;
+    text += `> Pipeline: \`pipe(${pipelineSteps.join(', ')})\`\n\n`;
+    pipelineSteps.forEach((step, i) => {
+        const prompt = PROMPTS[step] || `Apply "${step}" pattern.`;
+        text += `## Step ${i + 1} — \`${step}\`\n${prompt}\n\n`;
+    });
+    text += `## Result\nSynthesize all outputs into your answer.\n\n---\n*Built with uncode.it reasoning patterns*\n`;
+
+    navigator.clipboard.writeText(text).then(() => alert('Recipe copied!'));
+}
+
+function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+</script>
+</body>
+</html>

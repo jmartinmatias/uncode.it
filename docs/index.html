@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>uncode.it — 90 Thinking Patterns</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0a0a0a; color: #e0e0e0; line-height: 1.6; }
+        a { color: #7eb8ff; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+
+        .hero { text-align: center; padding: 80px 20px 40px; }
+        .hero h1 { font-size: 3em; font-weight: 200; letter-spacing: -1px; }
+        .hero h1 span { color: #7eb8ff; font-weight: 600; }
+        .hero p { font-size: 1.2em; color: #888; margin-top: 12px; max-width: 600px; margin-left: auto; margin-right: auto; }
+        .hero .stats { margin-top: 24px; display: flex; justify-content: center; gap: 32px; flex-wrap: wrap; }
+        .hero .stat { text-align: center; }
+        .hero .stat .num { font-size: 2em; font-weight: 700; color: #7eb8ff; }
+        .hero .stat .label { font-size: 0.85em; color: #666; }
+
+        .prompt-box { max-width: 700px; margin: 20px auto 40px; padding: 20px; background: #1a1a2e; border: 1px solid #333; border-radius: 12px; text-align: center; }
+        .prompt-box p { color: #aaa; margin-bottom: 12px; }
+        .prompt-box button { background: #7eb8ff; color: #0a0a0a; border: none; padding: 12px 28px; border-radius: 8px; font-size: 1em; font-weight: 600; cursor: pointer; transition: 0.2s; }
+        .prompt-box button:hover { background: #a0d0ff; }
+        .prompt-box .copied { display: none; color: #4caf50; margin-top: 8px; }
+
+        .controls { text-align: center; padding: 0 20px 20px; }
+        .search { background: #1a1a1a; border: 1px solid #333; color: #e0e0e0; padding: 12px 20px; border-radius: 8px; width: 100%; max-width: 500px; font-size: 1em; outline: none; }
+        .search:focus { border-color: #7eb8ff; }
+        .level-filters { margin-top: 16px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+        .level-btn { background: #1a1a1a; border: 1px solid #333; color: #888; padding: 6px 14px; border-radius: 20px; cursor: pointer; font-size: 0.85em; transition: 0.2s; }
+        .level-btn:hover, .level-btn.active { background: #7eb8ff; color: #0a0a0a; border-color: #7eb8ff; }
+
+        .grid { max-width: 1200px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+
+        .card { background: #111; border: 1px solid #222; border-radius: 12px; padding: 20px; cursor: pointer; transition: 0.2s; }
+        .card:hover { border-color: #7eb8ff; transform: translateY(-2px); }
+        .card .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .card .name { font-size: 1.1em; font-weight: 600; color: #fff; }
+        .card .level { font-size: 0.75em; padding: 3px 10px; border-radius: 12px; font-weight: 600; }
+        .card .desc { color: #999; font-size: 0.9em; }
+        .card .compose { margin-top: 10px; font-size: 0.8em; color: #666; }
+
+        .l0 { background: #1a2a1a; color: #4caf50; }
+        .l1 { background: #1a1a2e; color: #7eb8ff; }
+        .l2 { background: #2e1a2e; color: #ce93d8; }
+        .l3 { background: #2e2a1a; color: #ffb74d; }
+        .l4 { background: #1a2e2e; color: #4dd0e1; }
+        .l5 { background: #2e1a1a; color: #ef9a9a; }
+        .l6 { background: #1a2e1a; color: #a5d6a7; }
+        .l7 { background: #2e2e1a; color: #fff176; }
+        .l8 { background: #1a1a2e; color: #90caf9; }
+        .l9 { background: #2e1a2e; color: #f48fb1; }
+        .l10 { background: #1e1e1e; color: #e0e0e0; }
+
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 100; justify-content: center; align-items: center; padding: 20px; }
+        .modal-overlay.open { display: flex; }
+        .modal { background: #111; border: 1px solid #333; border-radius: 16px; max-width: 700px; width: 100%; max-height: 85vh; overflow-y: auto; padding: 32px; }
+        .modal h2 { font-size: 1.5em; margin-bottom: 4px; }
+        .modal .level-tag { display: inline-block; padding: 3px 12px; border-radius: 12px; font-size: 0.8em; font-weight: 600; margin-bottom: 16px; }
+        .modal h3 { color: #7eb8ff; margin-top: 20px; margin-bottom: 8px; font-size: 1em; }
+        .modal p, .modal li { color: #bbb; font-size: 0.95em; }
+        .modal ul { padding-left: 20px; }
+        .modal li { margin-bottom: 4px; }
+        .modal pre { background: #0a0a0a; padding: 16px; border-radius: 8px; overflow-x: auto; margin: 8px 0; font-size: 0.9em; color: #7eb8ff; }
+        .modal .close { float: right; font-size: 1.5em; cursor: pointer; color: #666; }
+        .modal .close:hover { color: #fff; }
+
+        .footer { text-align: center; padding: 60px 20px 40px; color: #444; font-size: 0.85em; }
+
+        @media (max-width: 600px) {
+            .hero h1 { font-size: 2em; }
+            .grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="hero">
+    <h1>uncode<span>.it</span></h1>
+    <p>90 universal thinking patterns. Compose them like functions. Solve anything.</p>
+    <div class="stats">
+        <div class="stat"><div class="num">90</div><div class="label">patterns</div></div>
+        <div class="stat"><div class="num">11</div><div class="label">levels</div></div>
+        <div class="stat"><div class="num">4</div><div class="label">languages</div></div>
+        <div class="stat"><div class="num">360</div><div class="label">implementations</div></div>
+    </div>
+</div>
+
+<div class="prompt-box">
+    <p>Use these patterns with any AI — paste this system prompt into Claude or ChatGPT:</p>
+    <button onclick="copyPrompt()">Copy System Prompt</button>
+    <div class="copied" id="copied">Copied!</div>
+</div>
+
+<div class="controls">
+    <input type="text" class="search" id="search" placeholder="Search patterns... (e.g. 'decision', 'failure', 'compose')">
+    <div class="level-filters" id="filters"></div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="modal-overlay" id="modal" onclick="if(event.target===this)closeModal()">
+    <div class="modal" id="modal-content"></div>
+</div>
+
+<div class="footer">
+    <a href="https://github.com/jmartinmatias/uncode.it">GitHub</a> &middot;
+    Built with uncode.it &middot;
+    4 languages: TypeScript, Python, Go, Reasoning
+</div>
+
+<script>
+const LEVELS = {
+    0: { name: "Axioms", desc: "Atomic thinking operations" },
+    1: { name: "Molecules", desc: "Control flow" },
+    2: { name: "Patterns", desc: "Composition" },
+    3: { name: "Systems", desc: "Functional units" },
+    4: { name: "Organs", desc: "Complex systems" },
+    5: { name: "Organisms", desc: "Complete agents" },
+    6: { name: "Factory", desc: "Meta-reasoning" },
+    7: { name: "Ecosystem", desc: "Collective" },
+    8: { name: "Intelligence", desc: "Self-evolving" },
+    9: { name: "Emergence", desc: "Creative" },
+    10: { name: "Conscience", desc: "Self-aware" }
+};
+
+const PATTERNS = [
+    // L0
+    { name: "identity", level: 0, desc: "Accept a thought as-is, without interpretation or judgment.", compose: ["compose", "pipe"] },
+    { name: "compose", level: 0, desc: "Chain two thinking steps — output of A feeds into B.", compose: ["pipe", "partial"] },
+    { name: "not", level: 0, desc: "Invert a conclusion to examine what the opposite reveals.", compose: ["and", "or", "flip"] },
+    { name: "and", level: 0, desc: "Require ALL conditions to hold simultaneously.", compose: ["or", "guard"] },
+    { name: "or", level: 0, desc: "Accept if at least one sufficient condition holds.", compose: ["and", "fallback"] },
+    { name: "apply", level: 0, desc: "Use a mental model on a specific situation to produce insight.", compose: ["map", "curry"] },
+    { name: "constant", level: 0, desc: "Hold a fixed principle regardless of what input is presented.", compose: ["guard", "identity"] },
+    { name: "curry", level: 0, desc: "Break a multi-factor decision into sequential single-factor decisions.", compose: ["partial", "pipe"] },
+    { name: "partial", level: 0, desc: "Fix known factors upfront to simplify what remains.", compose: ["curry", "apply"] },
+    { name: "flip", level: 0, desc: "Reverse priority of two factors to test perspective bias.", compose: ["not", "compare"] },
+    { name: "compare", level: 0, desc: "Rank two options on a defined criterion.", compose: ["reduce", "equals"] },
+    { name: "equals", level: 0, desc: "Test structural equivalence, not just surface similarity.", compose: ["compare", "filter"] },
+    { name: "clone", level: 0, desc: "Copy a line of reasoning to test destructively without contamination.", compose: ["split", "race"] },
+    { name: "is-type", level: 0, desc: "Classify what kind of thing you're dealing with first.", compose: ["router", "select"] },
+    { name: "pair", level: 0, desc: "Bind two related facts as a single unit that travels together.", compose: ["map", "reduce"] },
+    { name: "nothing", level: 0, desc: "Explicitly represent absence rather than silently ignoring it.", compose: ["option", "guard"] },
+    { name: "noop", level: 0, desc: "Deliberately choose inaction as a conscious strategy.", compose: ["timeout", "debounce"] },
+    { name: "memoize", level: 0, desc: "Remember previous conclusions to avoid re-derivation.", compose: ["cache", "memo"] },
+    { name: "tap", level: 0, desc: "Observe your reasoning at a checkpoint without altering the flow.", compose: ["pipe", "monitor"] },
+    // L1
+    { name: "pipe", level: 1, desc: "Chain multiple steps into a complete reasoning pipeline.", compose: ["compose", "map", "reduce"] },
+    { name: "map", level: 1, desc: "Apply the same analysis to every item in a set.", compose: ["filter", "reduce"] },
+    { name: "filter", level: 1, desc: "Keep only what satisfies a criterion, discard the rest.", compose: ["map", "guard"] },
+    { name: "reduce", level: 1, desc: "Synthesize a collection into a single conclusion.", compose: ["map", "pipe"] },
+    { name: "guard", level: 1, desc: "Validate all preconditions before proceeding.", compose: ["pipe", "try-catch"] },
+    { name: "if-then", level: 1, desc: "Branch reasoning based on a testable condition.", compose: ["guard", "select"] },
+    { name: "select", level: 1, desc: "Multi-way branch matching input to the first fitting handler.", compose: ["router", "matcher"] },
+    { name: "fallback", level: 1, desc: "Try preferred approach first, then alternatives in order.", compose: ["retry", "circuit-breaker"] },
+    { name: "retry", level: 1, desc: "Try again when failure might be transient.", compose: ["fallback", "timeout"] },
+    { name: "try-catch", level: 1, desc: "Transform failures into recoverable outcomes.", compose: ["result", "fallback"] },
+    { name: "timeout", level: 1, desc: "Set a hard boundary on deliberation time.", compose: ["retry", "circuit-breaker"] },
+    { name: "split", level: 1, desc: "Send one input to multiple independent analyses simultaneously.", compose: ["join", "race"] },
+    { name: "join", level: 1, desc: "Combine parallel results into a unified conclusion.", compose: ["split", "reduce"] },
+    { name: "merge", level: 1, desc: "Integrate multiple knowledge bases, resolving conflicts.", compose: ["reduce", "map"] },
+    { name: "race", level: 1, desc: "Pursue multiple approaches, commit to the fastest.", compose: ["split", "timeout"] },
+    { name: "loop", level: 1, desc: "Iterate until a termination condition is met.", compose: ["guard", "reduce"] },
+    { name: "memo", level: 1, desc: "Cache analysis results for recurring questions.", compose: ["memoize", "cache"] },
+    { name: "debounce", level: 1, desc: "Wait for input to settle before responding.", compose: ["throttle", "defer"] },
+    { name: "throttle", level: 1, desc: "Limit response frequency to a sustainable cadence.", compose: ["debounce", "timeout"] },
+    { name: "defer", level: 1, desc: "Postpone a decision to a more appropriate time.", compose: ["timeout", "noop"] },
+    { name: "tap-l1", level: 1, desc: "Observe and record intermediate pipeline results.", compose: ["pipe", "monitor"], displayName: "tap" },
+    // L2
+    { name: "option", level: 2, desc: "Acknowledge that something might not exist.", compose: ["result", "nothing"] },
+    { name: "result", level: 2, desc: "Every conclusion is valid-with-value OR invalid-with-reason.", compose: ["option", "try-catch"] },
+    { name: "circuit-breaker", level: 2, desc: "Stop investing in a failing approach after N failures.", compose: ["retry", "fallback", "state-machine"] },
+    { name: "stream", level: 2, desc: "Process observations one at a time, lazily.", compose: ["iterator", "pipe"] },
+    { name: "emitter", level: 2, desc: "Broadcast a conclusion to all interested parties.", compose: ["event-bus", "split"] },
+    { name: "pool", level: 2, desc: "Manage limited cognitive resources with queuing.", compose: ["worker", "throttle"] },
+    { name: "lens", level: 2, desc: "Focus on one aspect of complexity without losing the whole.", compose: ["store", "partial"] },
+    { name: "batch", level: 2, desc: "Group similar problems for collective processing.", compose: ["reduce", "pool"] },
+    { name: "iterator", level: 2, desc: "Step through a collection systematically.", compose: ["stream", "loop"] },
+    { name: "list", level: 2, desc: "Accumulate items into an ordered, immutable collection.", compose: ["reduce", "map"] },
+    { name: "matcher", level: 2, desc: "Pattern-match to classify and respond to observations.", compose: ["router", "select"] },
+    { name: "validator", level: 2, desc: "Check criteria before acting — composable verification.", compose: ["guard", "result"] },
+    { name: "transformer", level: 2, desc: "Convert information from one form to another.", compose: ["map", "pipe"] },
+    { name: "fetcher", level: 2, desc: "Resilient information retrieval with retry and fallback.", compose: ["retry", "timeout", "result"] },
+    { name: "scheduler", level: 2, desc: "Decide not just what to think about but when.", compose: ["defer", "queue"] },
+    // L3
+    { name: "cache", level: 3, desc: "Don't re-derive what you've already concluded.", compose: ["memoize", "store"] },
+    { name: "router", level: 3, desc: "Direct different problem types to different strategies.", compose: ["select", "matcher"] },
+    { name: "state-machine", level: 3, desc: "Structured progression through phases with defined transitions.", compose: ["guard", "store"] },
+    { name: "pipeline", level: 3, desc: "Multi-stage analysis with per-stage error handling.", compose: ["pipe", "try-catch"] },
+    { name: "store", level: 3, desc: "Maintain a coherent worldview as single source of truth.", compose: ["lens", "emitter"] },
+    { name: "middleware", level: 3, desc: "Intercept and enrich information before/after processing.", compose: ["pipe", "tap"] },
+    { name: "monitor", level: 3, desc: "Watch for drift outside acceptable bounds.", compose: ["tap", "circuit-breaker"] },
+    { name: "queue", level: 3, desc: "Buffer work between production and consumption.", compose: ["pool", "scheduler"] },
+    { name: "api-client", level: 3, desc: "Structured communication with external knowledge systems.", compose: ["fetcher", "retry", "cache"] },
+    { name: "worker", level: 3, desc: "Delegate long-running work to a managed background process.", compose: ["pool", "queue"] },
+    // L4
+    { name: "api-gateway", level: 4, desc: "Route problems to the right specialized thinking process.", compose: ["router", "middleware", "auth-system"] },
+    { name: "auth-system", level: 4, desc: "Verify reasoning has legitimate credentials — evidence, expertise.", compose: ["guard", "state-machine"] },
+    { name: "bug-detector", level: 4, desc: "Continuously monitor reasoning for errors and inconsistency.", compose: ["monitor", "validator"] },
+    { name: "data-pipeline", level: 4, desc: "Process information through ordered transformation stages.", compose: ["pipeline", "stream", "worker"] },
+    { name: "event-bus", level: 4, desc: "Broadcast reasoning events to multiple independent processes.", compose: ["emitter", "queue", "worker"] },
+    { name: "notification-system", level: 4, desc: "Deliver insights to the right audience at the right time.", compose: ["router", "queue", "emitter"] },
+    { name: "task-engine", level: 4, desc: "Orchestrate multi-step workflows with dependencies.", compose: ["pipeline", "state-machine", "worker"] },
+    // L5
+    { name: "agent", level: 5, desc: "Autonomous reasoning that plans, uses tools, and self-corrects.", compose: ["task-engine", "data-pipeline", "store"] },
+    { name: "cli-tool", level: 5, desc: "Structured, command-driven reasoning with explicit operations.", compose: ["router", "pipeline", "store"] },
+    { name: "web-service", level: 5, desc: "Persistent reasoning system that composes subsystems.", compose: ["api-gateway", "store", "monitor"] },
+    // L6
+    { name: "factory", level: 6, desc: "Produce new reasoning capabilities: spec → build → evaluate → lock.", compose: ["agent", "task-engine", "council"] },
+    { name: "council", level: 6, desc: "Evaluate through multiple lenses, synthesize weighted verdict.", compose: ["split", "map", "reduce"] },
+    { name: "evolver", level: 6, desc: "Improve reasoning via controlled A/B experiments.", compose: ["agent", "data-pipeline", "bug-detector"] },
+    // L7
+    { name: "federation", level: 7, desc: "Coordinate multiple reasoning systems via capability routing.", compose: ["factory", "event-bus", "task-engine"] },
+    { name: "registry", level: 7, desc: "Searchable catalog of reasoning capabilities with dependencies.", compose: ["web-service", "store", "cache", "matcher"] },
+    { name: "genesis", level: 7, desc: "Analyze a domain and spawn purpose-built reasoning systems.", compose: ["factory", "council", "agent"] },
+    // L8
+    { name: "observer", level: 8, desc: "Detect recurring patterns and generate meta-insights.", compose: ["registry", "council", "monitor"] },
+    { name: "discoverer", level: 8, desc: "Find gaps in the reasoning toolkit and propose new capabilities.", compose: ["genesis", "registry", "factory"] },
+    { name: "governor", level: 8, desc: "Evolve the rules governing a reasoning federation.", compose: ["federation", "evolver", "council"] },
+    // L9
+    { name: "synthesizer", level: 9, desc: "Find isomorphisms across domains to generate novel insights.", compose: ["observer", "discoverer", "registry"] },
+    { name: "philosopher", level: 9, desc: "Question a system's own assumptions and simulate consequences.", compose: ["governor", "observer", "genesis"] },
+    { name: "transcender", level: 9, desc: "Decompose any domain into learnable layers automatically.", compose: ["discoverer", "genesis", "federation"] },
+    // L10
+    { name: "mirror", level: 10, desc: "Trace every decision — not just what, but the hidden why.", compose: ["philosopher", "observer", "governor"] },
+    { name: "empathy", level: 10, desc: "Model another mind from observed interactions.", compose: ["transcender", "observer", "discoverer"] },
+    { name: "narrative", level: 10, desc: "Transform events into a coherent story with meaning.", compose: ["philosopher", "synthesizer", "governor"] },
+];
+
+// Render filters
+const filtersEl = document.getElementById('filters');
+const allBtn = document.createElement('div');
+allBtn.className = 'level-btn active';
+allBtn.textContent = 'All';
+allBtn.onclick = () => { activeLevel = null; renderFilters(); renderGrid(); };
+filtersEl.appendChild(allBtn);
+for (const [l, info] of Object.entries(LEVELS)) {
+    const btn = document.createElement('div');
+    btn.className = 'level-btn';
+    btn.textContent = `L${l} ${info.name}`;
+    btn.onclick = () => { activeLevel = parseInt(l); renderFilters(); renderGrid(); };
+    filtersEl.appendChild(btn);
+}
+
+let activeLevel = null;
+let searchTerm = '';
+
+function renderFilters() {
+    document.querySelectorAll('.level-btn').forEach((btn, i) => {
+        if (i === 0) btn.classList.toggle('active', activeLevel === null);
+        else btn.classList.toggle('active', activeLevel === i - 1);
+    });
+}
+
+function renderGrid() {
+    const grid = document.getElementById('grid');
+    const filtered = PATTERNS.filter(p => {
+        if (activeLevel !== null && p.level !== activeLevel) return false;
+        if (searchTerm) {
+            const s = searchTerm.toLowerCase();
+            return p.name.includes(s) || p.desc.toLowerCase().includes(s) || LEVELS[p.level].name.toLowerCase().includes(s);
+        }
+        return true;
+    });
+    grid.innerHTML = filtered.map(p => `
+        <div class="card" onclick="openModal('${p.name}', ${p.level})">
+            <div class="header">
+                <div class="name">${p.displayName || p.name}</div>
+                <div class="level l${p.level}">L${p.level} ${LEVELS[p.level].name}</div>
+            </div>
+            <div class="desc">${p.desc}</div>
+            <div class="compose">Composes with: ${p.compose.join(', ')}</div>
+        </div>
+    `).join('');
+}
+
+document.getElementById('search').addEventListener('input', (e) => {
+    searchTerm = e.target.value;
+    renderGrid();
+});
+
+async function openModal(name, level) {
+    const realName = name === 'tap-l1' ? 'tap' : name;
+    const path = `../implementations/reasoning/level-${level}/${realName}/pattern.md`;
+    try {
+        const res = await fetch(path);
+        if (!res.ok) throw new Error('Not found');
+        const md = await res.text();
+        const html = renderMarkdown(md);
+        document.getElementById('modal-content').innerHTML = `<span class="close" onclick="closeModal()">&times;</span><div class="level-tag l${level}">L${level} ${LEVELS[level].name}</div>${html}`;
+        document.getElementById('modal').classList.add('open');
+    } catch (e) {
+        document.getElementById('modal-content').innerHTML = `<span class="close" onclick="closeModal()">&times;</span><h2>${realName}</h2><p>Pattern file not found. <a href="https://github.com/jmartinmatias/uncode.it/tree/main/implementations/reasoning/level-${level}/${realName}/pattern.md">View on GitHub</a></p>`;
+        document.getElementById('modal').classList.add('open');
+    }
+}
+
+function closeModal() {
+    document.getElementById('modal').classList.remove('open');
+}
+
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+function renderMarkdown(md) {
+    return md
+        .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+        .replace(/^## (.+)$/gm, '<h3>$1</h3>')
+        .replace(/^# (.+)$/gm, '<h2>$1</h2>')
+        .replace(/```\n?([\s\S]*?)```/g, '<pre>$1</pre>')
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/^- (.+)$/gm, '<li>$1</li>')
+        .replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>')
+        .replace(/\n\n/g, '</p><p>')
+        .replace(/^(?!<[huplr])/gm, '<p>')
+        ;
+}
+
+function copyPrompt() {
+    const prompt = `You are a structured reasoning engine. You solve problems by composing thinking primitives...`;
+    fetch('../examples/system-prompt/uncode-reasoning.md')
+        .then(r => r.text())
+        .then(text => {
+            const match = text.match(/```\n([\s\S]*?)```/);
+            const p = match ? match[1] : text;
+            navigator.clipboard.writeText(p).then(() => {
+                document.getElementById('copied').style.display = 'block';
+                setTimeout(() => document.getElementById('copied').style.display = 'none', 2000);
+            });
+        })
+        .catch(() => {
+            navigator.clipboard.writeText('Visit https://github.com/jmartinmatias/uncode.it/blob/main/examples/system-prompt/uncode-reasoning.md');
+        });
+}
+
+renderGrid();
+</script>
+</body>
+</html>
