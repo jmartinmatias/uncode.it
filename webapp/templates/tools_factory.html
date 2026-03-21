@@ -1,0 +1,873 @@
+{% extends "base.html" %}
+{% block title %}Dark Factory — uncode.it{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism-tomorrow.min.css">
+<style>
+.factory { max-width: 1000px; margin: 0 auto; }
+
+/* Pipeline indicator */
+.factory-pipeline { display: flex; align-items: center; gap: 0; margin-bottom: 32px; padding: 16px; background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; }
+.pipe-stage { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; text-align: center; min-width: 60px; }
+.pipe-stage-dot { width: 36px; height: 36px; border-radius: 50%; background: var(--bg-3); display: flex; align-items: center; justify-content: center; font-size: 14px; transition: all 0.3s; border: 2px solid transparent; }
+.pipe-stage.active .pipe-stage-dot { background: var(--accent-dim); border-color: var(--accent); animation: pulse 1.5s infinite; }
+.pipe-stage.done .pipe-stage-dot { background: var(--green); border-color: var(--green); color: white; }
+.pipe-stage.fail .pipe-stage-dot { background: var(--red); border-color: var(--red); color: white; }
+.pipe-stage-label { font-size: 10px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.5px; }
+.pipe-stage.active .pipe-stage-label { color: var(--accent); }
+.pipe-stage.done .pipe-stage-label { color: var(--green); }
+.pipe-connector { width: 30px; height: 2px; background: var(--border); flex-shrink: 0; }
+.pipe-connector.done { background: var(--green); }
+@keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+
+/* Phases */
+.factory-phase { display: none; }
+.factory-phase.visible { display: block; }
+
+/* Prompt phase */
+.prompt-area { max-width: 700px; margin: 0 auto; }
+.prompt-area textarea { width: 100%; min-height: 100px; background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; color: var(--text-0); font-family: var(--font); font-size: 15px; line-height: 1.6; resize: vertical; outline: none; }
+.prompt-area textarea:focus { border-color: var(--accent); }
+.prompt-area textarea::placeholder { color: var(--text-2); }
+.prompt-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.prompt-ex { background: var(--bg-2); border: 1px solid var(--border); color: var(--text-1); padding: 4px 12px; border-radius: 20px; font-family: var(--font); font-size: 12px; cursor: pointer; transition: all 0.15s; }
+.prompt-ex:hover { background: var(--accent-dim); border-color: var(--accent); color: var(--accent-light); }
+.prompt-controls { display: flex; gap: 12px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+
+/* Validation phase */
+.factory-input { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+@media(max-width:768px) { .factory-input { grid-template-columns: 1fr; } }
+.factory-panel { background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.factory-panel-header { padding: 10px 16px; background: var(--bg-2); border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center; }
+.factory-panel textarea { width: 100%; min-height: 250px; background: var(--bg-0); border: none; padding: 12px 16px; color: var(--text-0); font-family: var(--font); font-size: 13px; line-height: 1.6; resize: vertical; outline: none; }
+.factory-hint { padding: 8px 16px; font-size: 11px; color: var(--text-2); background: var(--bg-2); border-top: 1px solid var(--border); }
+.validation-actions { display: flex; gap: 12px; margin-top: 16px; align-items: center; }
+.validation-note { font-size: 12px; color: var(--text-2); margin-left: auto; }
+
+/* Output sections */
+.factory-section { background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-lg); margin-bottom: 16px; overflow: hidden; }
+.factory-section-header { padding: 12px 16px; background: var(--bg-2); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+.factory-section-header h3 { font-size: 14px; flex: 1; }
+.factory-section-body { padding: 16px; }
+.factory-section-body pre { margin: 0; }
+.scenario-result { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.scenario-result:last-child { border-bottom: none; }
+.scenario-verdict { font-weight: 800; font-size: 12px; padding: 2px 8px; border-radius: 4px; flex-shrink: 0; }
+.verdict-PASS { background: rgba(52,211,153,0.15); color: var(--green); }
+.verdict-FAIL { background: rgba(248,113,113,0.15); color: var(--red); }
+.verdict-ERROR, .verdict-UNKNOWN { background: rgba(251,191,36,0.15); color: var(--yellow); }
+.council-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.council-dim { padding: 16px; background: var(--bg-2); border-radius: var(--radius); border: 1px solid var(--border); }
+.council-dim-header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.council-dim-score { font-size: 28px; font-weight: 800; }
+.council-dim-name { font-size: 12px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.5px; }
+.council-dim-feedback { font-size: 12px; color: var(--text-1); margin-top: 8px; line-height: 1.5; }
+.council-dim-list { margin-top: 8px; font-size: 11px; }
+.council-dim-list h5 { color: var(--text-2); font-size: 10px; text-transform: uppercase; margin-bottom: 4px; }
+.council-dim-list ul { list-style: none; padding: 0; margin: 0 0 6px; }
+.council-dim-list li { padding: 2px 0; color: var(--text-1); }
+.council-dim-list li::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.council-dim-list .strength li::before { background: var(--green); }
+.council-dim-list .improvement li::before { background: var(--yellow); }
+.council-dim-bar { height: 4px; background: var(--bg-3); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+.council-dim-bar-fill { height: 100%; border-radius: 2px; transition: width 0.5s; }
+/* Session list */
+.session-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 6px; cursor: pointer; transition: all 0.15s; font-size: 13px; }
+.session-item:hover { border-color: var(--accent); background: var(--accent-dim); }
+.session-id { font-family: var(--font); font-size: 11px; color: var(--text-2); min-width: 80px; }
+.session-verdict-tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 3px; }
+.session-prompt-preview { flex: 1; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.factory-verdict { text-align: center; padding: 32px; }
+.verdict-badge { display: inline-block; font-size: 28px; font-weight: 800; padding: 8px 28px; border-radius: var(--radius-lg); }
+.verdict-badge.PASS { background: rgba(52,211,153,0.15); color: var(--green); border: 2px solid var(--green); }
+.verdict-badge.FAIL { background: rgba(248,113,113,0.15); color: var(--red); border: 2px solid var(--red); }
+.verdict-avg { font-size: 16px; color: var(--text-1); margin-top: 8px; }
+
+/* Status bar */
+.factory-statusbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 20px;
+    background: var(--bg-1);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-lg);
+    margin-bottom: 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-light);
+}
+.factory-statusbar.done { border-color: var(--green); color: var(--green); }
+.factory-statusbar.done .status-loading { display: none; }
+.factory-statusbar.fail { border-color: var(--red); color: var(--red); }
+.factory-statusbar.fail .status-loading { display: none; }
+
+.factory-thinking details, .thinking-details { background: var(--bg-1); border: 1px solid rgba(251,191,36,0.25); border-radius: var(--radius-lg); overflow: hidden; }
+.factory-thinking summary { padding: 8px 12px; cursor: pointer; font-size: 12px; color: var(--yellow); }
+.factory-thinking pre { padding: 12px; font-size: 12px; color: var(--text-2); white-space: pre-wrap; max-height: 300px; overflow-y: auto; margin: 0; border: none; background: none; }
+.thinking-summary { display: flex; align-items: center; gap: 10px; padding: 12px 20px; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--yellow); user-select: none; list-style: none; }
+.thinking-summary::-webkit-details-marker { display: none; }
+.thinking-summary::before { content: '\25B6'; font-size: 10px; transition: transform 0.2s; }
+.thinking-details[open] > .thinking-summary::before { transform: rotate(90deg); }
+.thinking-icon { font-size: 16px; animation: spin 2s linear infinite; }
+.thinking-status { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-2); }
+.thinking-content { padding: 16px 20px; border-top: 1px solid rgba(251,191,36,0.15); font-family: var(--font); font-size: 13px; line-height: 1.7; color: var(--text-1); white-space: pre-wrap; word-break: break-word; overflow-y: auto; background: var(--bg-0); }
+
+pre[class*="language-"] { background: var(--bg-0) !important; border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; font-size: 13px; line-height: 1.6; }
+[data-theme="light"] pre[class*="language-"] { background: #f8f8fc !important; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <h1>The Dark Factory</h1>
+    <p>Tell it what you need. It writes the spec, generates holdout scenarios, builds the code, and evaluates it — autonomously. You validate. The machine does everything else.</p>
+</section>
+
+<section class="factory">
+    <!-- Pipeline: 6 stages now -->
+    <div class="factory-pipeline" id="pipeline">
+        <div class="pipe-stage active" id="stage-prompt"><div class="pipe-stage-dot">1</div><div class="pipe-stage-label">Prompt</div></div>
+        <div class="pipe-connector" id="conn-0"></div>
+        <div class="pipe-stage" id="stage-spec"><div class="pipe-stage-dot">2</div><div class="pipe-stage-label">Spec</div></div>
+        <div class="pipe-connector" id="conn-1"></div>
+        <div class="pipe-stage" id="stage-validate"><div class="pipe-stage-dot">3</div><div class="pipe-stage-label">Validate</div></div>
+        <div class="pipe-connector" id="conn-2"></div>
+        <div class="pipe-stage" id="stage-build"><div class="pipe-stage-dot">4</div><div class="pipe-stage-label">Build</div></div>
+        <div class="pipe-connector" id="conn-3"></div>
+        <div class="pipe-stage" id="stage-test"><div class="pipe-stage-dot">5</div><div class="pipe-stage-label">Test</div></div>
+        <div class="pipe-connector" id="conn-4"></div>
+        <div class="pipe-stage" id="stage-council"><div class="pipe-stage-dot">6</div><div class="pipe-stage-label">Council</div></div>
+        <div class="pipe-connector" id="conn-5"></div>
+        <div class="pipe-stage" id="stage-verdict"><div class="pipe-stage-dot">7</div><div class="pipe-stage-label">Verdict</div></div>
+    </div>
+
+    <!-- Phase 1: Prompt -->
+    <div class="factory-phase visible" id="phase-prompt">
+        <div class="prompt-area">
+            <div class="prompt-examples">
+                <span style="font-size:12px;color:var(--text-2);">Try:</span>
+                <button class="prompt-ex" data-prompt="I need a rate limiter that uses a token bucket algorithm, thread-safe, with both blocking and non-blocking modes">Rate limiter</button>
+                <button class="prompt-ex" data-prompt="Build me a retry wrapper with exponential backoff, jitter, and configurable max attempts">Retry with backoff</button>
+                <button class="prompt-ex" data-prompt="I need an in-memory cache with TTL expiration, LRU eviction when max size is reached, and thread-safe access">LRU cache</button>
+                <button class="prompt-ex" data-prompt="Create a circuit breaker that tracks failure rates, opens after N failures, half-opens after a timeout, and closes on success">Circuit breaker</button>
+                <button class="prompt-ex" data-prompt="I need a pub/sub event emitter with typed events, wildcard subscriptions, and once-only listeners">Event emitter</button>
+            </div>
+            <textarea id="factory-prompt" placeholder="Describe what you need in plain language. The factory will generate the spec, holdout scenarios, build the code, test it, and evaluate it — all autonomously."></textarea>
+            <div class="prompt-controls">
+                <select id="factory-model" class="gen-select">
+                    <option value="" disabled selected>Loading models...</option>
+                </select>
+                <button class="btn btn-primary" id="btn-generate-spec">Generate Spec</button>
+                <span id="prompt-status" style="font-size:12px;color:var(--text-2);"></span>
+            </div>
+            <!-- Chain of thought during spec generation -->
+            <div id="spec-thinking-area" style="display:none;margin-top:16px;">
+                <details class="thinking-details" id="spec-thinking-details" open>
+                    <summary class="thinking-summary">
+                        <span class="thinking-icon">&#9881;</span>
+                        <span>Chain of Thought — Spec Generation</span>
+                        <span class="thinking-status" id="spec-thinking-status">thinking...</span>
+                    </summary>
+                    <div class="thinking-content" id="spec-thinking-content"></div>
+                </details>
+            </div>
+        </div>
+    </div>
+
+    <!-- Phase 2: Validate (spec + scenarios generated, user can edit) -->
+    <div class="factory-phase" id="phase-validate">
+        <div class="factory-input">
+            <div class="factory-panel">
+                <div class="factory-panel-header">
+                    <span>Generated Specification</span>
+                    <span style="font-size:10px;font-weight:400;color:var(--green);">AI-generated — edit if needed</span>
+                </div>
+                <textarea id="factory-spec" spellcheck="false"></textarea>
+                <div class="factory-hint">Review and edit the spec. This is what the builder will implement.</div>
+            </div>
+            <div class="factory-panel">
+                <div class="factory-panel-header">
+                    <span>Holdout Scenarios</span>
+                    <span style="font-size:10px;font-weight:400;color:var(--text-2);">The builder will never see these</span>
+                </div>
+                <textarea id="factory-scenarios" spellcheck="false"></textarea>
+                <div class="factory-hint">Behavioral tests run externally. Add, remove, or edit scenarios.</div>
+            </div>
+        </div>
+        <!-- Council threshold control -->
+        <div style="margin-top:16px;padding:16px;background:var(--bg-1);border:1px solid var(--border);border-radius:var(--radius-lg);">
+            <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+                <label style="font-size:12px;color:var(--text-2);text-transform:uppercase;letter-spacing:0.5px;">Council minimum score</label>
+                <input type="range" id="threshold-slider" min="3.0" max="5.0" step="0.05" value="4.0"
+                       style="flex:1;min-width:150px;accent-color:var(--accent);">
+                <span id="threshold-value" style="font-size:20px;font-weight:800;color:var(--accent);min-width:40px;">4.00</span>
+            </div>
+            <div style="font-size:11px;color:var(--text-2);margin-top:4px;">Every dimension must score at or above this to pass. Use decimals (e.g. 4.25, 4.73).</div>
+        </div>
+
+        <div class="validation-actions">
+            <button class="btn btn-secondary" id="btn-back-prompt">Back to Prompt</button>
+            <button class="btn btn-primary" id="btn-run-factory">Approve &amp; Run Factory</button>
+            <span class="validation-note">You approve the spec. The machine does everything else.</span>
+        </div>
+    </div>
+
+    <!-- Phase 3: Factory execution (build + test + council + verdict) -->
+    <div class="factory-phase" id="phase-execution">
+        <!-- Persistent status bar -->
+        <div class="factory-statusbar" id="factory-statusbar">
+            <span class="status-loading"></span>
+            <span id="statusbar-text">Initializing...</span>
+            <span id="statusbar-time" style="margin-left:auto;font-size:11px;color:var(--text-2);">0s</span>
+        </div>
+
+        <div class="factory-section" id="section-build">
+            <div class="factory-section-header">
+                <h3>Implementation</h3>
+                <button class="btn btn-secondary btn-sm" id="copy-impl" style="display:none">Copy Code</button>
+            </div>
+            <div class="factory-section-body">
+                <!-- Chain of thought (deepseek-r1 thinking field) -->
+                <div id="build-thinking" style="display:none;margin-bottom:12px;">
+                    <details class="thinking-details" id="build-thinking-details" open>
+                        <summary class="thinking-summary">
+                            <span class="thinking-icon">&#9881;</span>
+                            <span>Chain of Thought</span>
+                            <span class="thinking-status" id="build-thinking-status">thinking...</span>
+                        </summary>
+                        <div class="thinking-content" id="build-think-content"></div>
+                    </details>
+                </div>
+                <!-- Live output stream (works for ALL models) -->
+                <div id="build-live-output" style="display:none;margin-bottom:12px;">
+                    <details class="thinking-details" id="build-live-details" open>
+                        <summary class="thinking-summary" style="color:var(--accent);">
+                            <span class="thinking-icon" style="color:var(--accent);">&#9654;</span>
+                            <span>Live Output</span>
+                            <span class="thinking-status" id="build-live-status">streaming...</span>
+                        </summary>
+                        <div class="thinking-content" id="build-live-content" style="font-size:12px;"></div>
+                    </details>
+                </div>
+                <pre class="language-python" id="impl-pre" style="display:none"><code class="language-python" id="impl-code"></code></pre>
+                <div id="build-status" class="gen-loading">Building...</div>
+            </div>
+        </div>
+        <div class="factory-section" id="section-test">
+            <div class="factory-section-header"><h3>Holdout Scenarios</h3></div>
+            <div class="factory-section-body" id="test-results"><div class="gen-loading">Waiting for build...</div></div>
+        </div>
+        <!-- Holdout fix progress -->
+        <div class="factory-section" id="section-holdout-fix" style="display:none;">
+            <div class="factory-section-header" style="background:rgba(251,191,36,0.1);">
+                <h3 style="color:var(--yellow);" id="holdout-fix-title">Auto-Fixing Failed Scenarios</h3>
+                <span id="holdout-fix-attempt" style="font-size:11px;color:var(--text-2);"></span>
+            </div>
+            <div class="factory-section-body">
+                <div id="holdout-fix-status" style="font-size:13px;color:var(--text-1);margin-bottom:12px;"></div>
+                <details class="thinking-details" id="holdout-fix-details">
+                    <summary class="thinking-summary" style="color:var(--yellow);">
+                        <span class="thinking-icon" style="color:var(--yellow);">&#9881;</span>
+                        <span>Fix Output</span>
+                        <span class="thinking-status" id="holdout-fix-stream-status">generating...</span>
+                    </summary>
+                    <div class="thinking-content" id="holdout-fix-content" style="font-size:12px;max-height:300px;"></div>
+                </details>
+            </div>
+        </div>
+
+        <!-- Scenario gate block -->
+        <div class="factory-section" id="section-gate" style="display:none;">
+            <div class="factory-section-header" style="background:rgba(248,113,113,0.1);"><h3 style="color:var(--red);">Holdout Gate: BLOCKED</h3></div>
+            <div class="factory-section-body" id="gate-message"></div>
+        </div>
+
+        <div class="factory-section" id="section-council">
+            <div class="factory-section-header"><h3>Council Evaluation</h3><span id="council-threshold-display" style="font-size:11px;color:var(--text-2);"></span></div>
+            <div class="factory-section-body">
+                <div class="council-grid" id="council-grid"></div>
+            </div>
+        </div>
+        <div class="factory-section" id="section-verdict">
+            <div class="factory-verdict" id="verdict-display"><div class="gen-loading">Awaiting council...</div></div>
+        </div>
+        <div style="text-align:center;margin-top:16px;display:flex;gap:12px;justify-content:center;">
+            <button class="btn btn-secondary" id="btn-new-run">New Run</button>
+        </div>
+    </div>
+
+    <!-- Session History -->
+    <div class="factory-phase" id="phase-history" style="display:none;">
+    </div>
+    <div style="margin-top:32px;">
+        <details id="session-history">
+            <summary style="cursor:pointer;font-size:14px;font-weight:700;color:var(--text-1);padding:8px 0;">Past Sessions</summary>
+            <div id="session-list" style="margin-top:12px;"></div>
+        </details>
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+<script>
+const promptEl = document.getElementById('factory-prompt');
+const specEl = document.getElementById('factory-spec');
+const scenariosEl = document.getElementById('factory-scenarios');
+const modelSelect = document.getElementById('factory-model');
+const promptStatus = document.getElementById('prompt-status');
+
+// ── Models ─────────────────────────────────────────────────
+async function loadModels() {
+    try {
+        const resp = await fetch('/api/models');
+        const models = await resp.json();
+        let html = '';
+        const ollama = models.filter(m => m.provider === 'ollama');
+        const claude = models.filter(m => m.provider === 'anthropic');
+        if (ollama.length) { html += '<optgroup label="Ollama (local)">'; ollama.forEach(m => html += `<option value="${m.id}" data-provider="ollama">${m.name}</option>`); html += '</optgroup>'; }
+        if (claude.length) { html += '<optgroup label="Claude (cloud)">'; claude.forEach(m => html += `<option value="${m.id}" data-provider="anthropic">${m.name}</option>`); html += '</optgroup>'; }
+        modelSelect.innerHTML = html || '<option disabled>No models</option>';
+        const saved = localStorage.getItem('factory-model');
+        if (saved && models.some(m => m.id === saved)) modelSelect.value = saved;
+    } catch (e) { modelSelect.innerHTML = '<option disabled>Error</option>'; }
+}
+loadModels();
+modelSelect.addEventListener('change', () => localStorage.setItem('factory-model', modelSelect.value));
+
+// ── Phase management ───────────────────────────────────────
+function showPhase(name) {
+    document.querySelectorAll('.factory-phase').forEach(p => p.classList.remove('visible'));
+    document.getElementById(`phase-${name}`).classList.add('visible');
+}
+
+function setStage(stage, state) {
+    const el = document.getElementById(`stage-${stage}`);
+    el.className = `pipe-stage ${state}`;
+    el.querySelector('.pipe-stage-dot').innerHTML = state === 'done' ? '&#10003;' : state === 'fail' ? '&#10007;' : el.querySelector('.pipe-stage-dot').textContent;
+}
+function setConn(n, done) { document.getElementById(`conn-${n}`).className = `pipe-connector${done ? ' done' : ''}`; }
+
+// ── Threshold slider ───────────────────────────────────────
+const thresholdSlider = document.getElementById('threshold-slider');
+const thresholdValue = document.getElementById('threshold-value');
+thresholdSlider.addEventListener('input', () => {
+    thresholdValue.textContent = parseFloat(thresholdSlider.value).toFixed(2);
+});
+
+// ── Session history ────────────────────────────────────────
+async function loadSessions() {
+    try {
+        const resp = await fetch('/api/factory/sessions');
+        const sessions = await resp.json();
+        const list = document.getElementById('session-list');
+        if (!sessions.length) { list.innerHTML = '<span style="color:var(--text-2);font-size:13px;">No sessions yet</span>'; return; }
+        list.innerHTML = sessions.map(s => {
+            const color = s.verdict === 'PASS' ? 'var(--green)' : s.verdict === 'SCENARIO_FAIL' ? 'var(--yellow)' : 'var(--red)';
+            const bg = s.verdict === 'PASS' ? 'rgba(52,211,153,0.15)' : s.verdict === 'SCENARIO_FAIL' ? 'rgba(251,191,36,0.15)' : 'rgba(248,113,113,0.15)';
+            return `<div class="session-item" data-id="${s.id}">
+                <span class="session-id">${s.id}</span>
+                <span class="session-verdict-tag" style="color:${color};background:${bg}">${s.verdict || 'running'}</span>
+                <span class="session-prompt-preview">${(s.prompt || '').substring(0, 60)}</span>
+                <span style="font-size:11px;color:var(--text-2);">${s.avg_score ? s.avg_score.toFixed(2) : '-'}</span>
+                <span style="font-size:10px;color:var(--text-2);">${s.created_at || ''}</span>
+            </div>`;
+        }).join('');
+        list.querySelectorAll('.session-item').forEach(item => {
+            item.addEventListener('click', () => loadSession(item.dataset.id));
+        });
+    } catch (e) {}
+}
+loadSessions();
+
+async function loadSession(id) {
+    try {
+        const resp = await fetch(`/api/factory/sessions/${id}`);
+        const s = await resp.json();
+        // Populate UI with saved session
+        promptEl.value = s.prompt || '';
+        specEl.value = s.spec || '';
+        scenariosEl.value = s.scenarios || '';
+        if (s.min_threshold) thresholdSlider.value = s.min_threshold;
+        thresholdValue.textContent = parseFloat(thresholdSlider.value).toFixed(2);
+
+        // Show validate phase with data
+        setStage('prompt', 'done'); setConn(0, true); setStage('spec', 'done'); setConn(1, true); setStage('validate', 'done'); setConn(2, true);
+        showPhase('execution');
+
+        // Show implementation
+        if (s.implementation) {
+            document.getElementById('build-status').style.display = 'none';
+            const codeEl = document.getElementById('impl-code');
+            codeEl.textContent = s.implementation;
+            document.getElementById('impl-pre').style.display = '';
+            document.getElementById('copy-impl').style.display = '';
+            setStage('build', 'done'); setConn(3, true);
+            if (typeof Prism !== 'undefined') Prism.highlightElement(codeEl);
+        }
+
+        // Show scenarios
+        if (s.scenario_results && s.scenario_results.length) {
+            const passed = s.scenario_results.filter(r => r.verdict === 'PASS').length;
+            document.getElementById('test-results').innerHTML =
+                `<div style="margin-bottom:12px;font-size:13px;color:var(--text-1);">${passed}/${s.scenario_results.length} scenarios passed</div>` +
+                s.scenario_results.map(r => `<div class="scenario-result"><span class="scenario-verdict verdict-${r.verdict}">${r.verdict}</span><div><div>${r.scenario}</div><div style="font-size:12px;color:var(--text-2);">${r.reason||''}</div></div></div>`).join('');
+            setStage('test', 'done'); setConn(4, true);
+        }
+
+        // Show council
+        if (s.council_scores) {
+            renderCouncilCards(s.council_scores, s.min_threshold || 4.0);
+            setStage('council', 'done'); setConn(5, true);
+        }
+
+        // Show verdict
+        if (s.verdict) {
+            setStage('verdict', s.verdict === 'PASS' ? 'done' : 'fail');
+            document.getElementById('verdict-display').innerHTML = `
+                <div class="verdict-badge ${s.verdict}">${s.verdict}</div>
+                <div class="verdict-avg">Average: ${(s.avg_score || 0).toFixed(2)}/5.0 (threshold: ${(s.min_threshold || 4.0).toFixed(2)})</div>`;
+        }
+    } catch (e) { console.error(e); }
+}
+
+// ── Example prompts ────────────────────────────────────────
+document.querySelectorAll('.prompt-ex').forEach(btn => {
+    btn.addEventListener('click', () => { promptEl.value = btn.dataset.prompt; promptEl.focus(); });
+});
+
+// ── Phase 1: Generate spec from prompt ─────────────────────
+document.getElementById('btn-generate-spec').addEventListener('click', async () => {
+    const prompt = promptEl.value.trim();
+    const model = modelSelect.value;
+    const provider = modelSelect.selectedOptions[0]?.dataset.provider || 'ollama';
+    if (!prompt) { promptStatus.textContent = 'Describe what you need'; return; }
+    if (!model) { promptStatus.textContent = 'Select a model'; return; }
+
+    setStage('prompt', 'done'); setConn(0, true); setStage('spec', 'active');
+    promptStatus.innerHTML = '<span class="status-loading"></span> Generating spec and holdout scenarios...';
+
+    // Reset spec thinking panel
+    const specThinkArea = document.getElementById('spec-thinking-area');
+    const specThinkContent = document.getElementById('spec-thinking-content');
+    const specThinkDetails = document.getElementById('spec-thinking-details');
+    const specThinkStatus = document.getElementById('spec-thinking-status');
+    specThinkArea.style.display = 'none';
+    specThinkContent.textContent = '';
+    specThinkDetails.open = true;
+    specThinkStatus.textContent = 'thinking...';
+
+    let fullText = '';
+    let specThinkText = '';
+    let hasSpecThinking = false;
+
+    try {
+        const resp = await fetch('/api/factory/spec', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt, model, provider }),
+        });
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            for (const line of decoder.decode(value, { stream: true }).split('\n')) {
+                if (!line.startsWith('data: ')) continue;
+                try {
+                    const data = JSON.parse(line.slice(6));
+                    if (data.error) throw new Error(data.error);
+
+                    // Chain of thought during spec generation
+                    if (data.think) {
+                        if (!hasSpecThinking) {
+                            hasSpecThinking = true;
+                            specThinkArea.style.display = '';
+                            promptStatus.innerHTML = '<span class="status-loading"></span> Model is reasoning about the spec...';
+                        }
+                        specThinkText += data.think;
+                        specThinkContent.textContent = specThinkText;
+                        specThinkContent.scrollTop = specThinkContent.scrollHeight;
+                        window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                    }
+
+                    if (data.text) {
+                        // First content token after thinking — collapse thinking
+                        if (hasSpecThinking && !fullText) {
+                            specThinkDetails.open = false;
+                            specThinkStatus.textContent = `${specThinkText.split('\\n').length} lines`;
+                            promptStatus.innerHTML = '<span class="status-loading"></span> Writing spec...';
+                        }
+                        fullText += data.text;
+                    }
+
+                    if (data.status === 'loading') {
+                        promptStatus.innerHTML = '<span class="status-loading"></span> Loading model into memory...';
+                    }
+
+                    if (data.done) {
+                        specEl.value = data.spec || fullText;
+                        scenariosEl.value = data.scenarios || '';
+                        if (hasSpecThinking) {
+                            specThinkStatus.textContent = `${specThinkText.split('\\n').length} lines`;
+                        }
+                        setStage('spec', 'done'); setConn(1, true); setStage('validate', 'active');
+                        showPhase('validate');
+                        promptStatus.textContent = 'Spec generated — review and approve';
+                        return;
+                    }
+                } catch (e) { if (e.message !== 'Unexpected end of JSON input') throw e; }
+            }
+        }
+        // If no explicit done signal, try to parse what we got
+        if (fullText.includes('---SCENARIOS---')) {
+            const parts = fullText.split('---SCENARIOS---');
+            specEl.value = parts[0].trim();
+            scenariosEl.value = parts[1]?.trim() || '';
+        } else {
+            specEl.value = fullText.trim();
+            scenariosEl.value = '';
+        }
+        if (hasSpecThinking) specThinkStatus.textContent = `${specThinkText.split('\\n').length} lines`;
+        setStage('spec', 'done'); setConn(1, true); setStage('validate', 'active');
+        showPhase('validate');
+        promptStatus.textContent = 'Spec generated — review and approve';
+
+    } catch (e) {
+        promptStatus.textContent = e.message;
+        promptStatus.style.color = 'var(--red)';
+        setStage('spec', 'fail');
+    }
+});
+
+// Shift+Enter to generate
+promptEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); document.getElementById('btn-generate-spec').click(); }
+});
+
+// ── Phase 2: Back / Approve ────────────────────────────────
+document.getElementById('btn-back-prompt').addEventListener('click', () => {
+    showPhase('prompt');
+    setStage('spec', ''); setStage('validate', ''); setConn(0, false); setConn(1, false);
+    setStage('prompt', 'active');
+});
+
+// ── Phase 3: Run factory ───────────────────────────────────
+document.getElementById('btn-run-factory').addEventListener('click', async () => {
+    const spec = specEl.value.trim();
+    const scenarios = scenariosEl.value.trim();
+    const model = modelSelect.value;
+    const provider = modelSelect.selectedOptions[0]?.dataset.provider || 'ollama';
+
+    if (!spec) return;
+
+    const minThreshold = parseFloat(thresholdSlider.value);
+    setStage('validate', 'done'); setConn(2, true); setStage('build', 'active');
+    showPhase('execution');
+
+    // Reset execution UI + status bar
+    const statusbar = document.getElementById('factory-statusbar');
+    const statusbarText = document.getElementById('statusbar-text');
+    const statusbarTime = document.getElementById('statusbar-time');
+    statusbar.className = 'factory-statusbar';
+    statusbarText.textContent = 'Loading model...';
+    const startTime = Date.now();
+    const timerInterval = setInterval(() => {
+        const elapsed = Math.round((Date.now() - startTime) / 1000);
+        const min = Math.floor(elapsed / 60);
+        const sec = elapsed % 60;
+        statusbarTime.textContent = min > 0 ? `${min}m ${sec}s` : `${sec}s`;
+    }, 1000);
+
+    function updateStatus(text) { statusbarText.textContent = text; }
+
+    document.getElementById('build-status').style.display = '';
+    document.getElementById('build-status').textContent = 'Building...';
+    document.getElementById('impl-pre').style.display = 'none';
+    document.getElementById('copy-impl').style.display = 'none';
+    document.getElementById('build-thinking').style.display = 'none';
+    document.getElementById('build-think-content').textContent = '';
+    document.getElementById('build-thinking-details').open = true;
+    document.getElementById('build-thinking-status').textContent = 'thinking...';
+    document.getElementById('build-live-output').style.display = '';
+    document.getElementById('build-live-content').textContent = '';
+    document.getElementById('build-live-details').open = true;
+    document.getElementById('build-live-status').textContent = 'waiting...';
+    document.getElementById('section-gate').style.display = 'none';
+    document.getElementById('section-holdout-fix').style.display = 'none';
+    document.getElementById('holdout-fix-content').textContent = '';
+    document.getElementById('council-threshold-display').textContent = `min: ${minThreshold.toFixed(2)}`;
+    document.getElementById('test-results').innerHTML = '<div class="gen-loading">Waiting for build...</div>';
+    document.getElementById('section-council').style.display = '';
+    document.getElementById('section-verdict').style.display = '';
+    document.getElementById('council-grid').innerHTML = ['correctness','performance','security','elegance','composability'].map(d =>
+        `<div class="council-dim"><div class="council-dim-header"><div class="council-dim-score" style="color:var(--text-2)">-</div><div class="council-dim-name">${d}</div></div></div>`
+    ).join('');
+    document.getElementById('verdict-display').innerHTML = '<div class="gen-loading">Awaiting council...</div>';
+
+    let buildThinkText = '';
+    let buildLiveText = '';
+    let hasBuildThinking = false;
+    let tokenCount = 0;
+
+    try {
+        const resp = await fetch('/api/factory/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ spec, model, provider, scenarios, min_threshold: minThreshold, prompt: promptEl.value }),
+        });
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            for (const line of decoder.decode(value, { stream: true }).split('\n')) {
+                if (!line.startsWith('data: ')) continue;
+                try {
+                    const data = JSON.parse(line.slice(6));
+                    if (data.done) break;
+
+                    if (data.phase === 'build' && data.think) {
+                        if (!hasBuildThinking) {
+                            hasBuildThinking = true;
+                            document.getElementById('build-thinking').style.display = '';
+                            updateStatus('Model is reasoning (chain of thought)...');
+                        }
+                        buildThinkText += data.think;
+                        const el = document.getElementById('build-think-content');
+                        el.textContent = buildThinkText;
+                        el.scrollTop = el.scrollHeight;
+                    }
+                    // Live output for ALL models (including qwen, codestral)
+                    if (data.phase === 'build' && data.text) {
+                        tokenCount++;
+                        buildLiveText += data.text;
+                        const liveEl = document.getElementById('build-live-content');
+                        liveEl.textContent = buildLiveText;
+                        liveEl.scrollTop = liveEl.scrollHeight;
+                        document.getElementById('build-live-status').textContent = `${tokenCount} tokens`;
+                        if (tokenCount % 20 === 0) updateStatus(`Building... ${tokenCount} tokens generated`);
+                        // Collapse thinking if first content after think
+                        if (hasBuildThinking && tokenCount === 1) {
+                            document.getElementById('build-thinking-details').open = false;
+                            document.getElementById('build-thinking-status').textContent = `${buildThinkText.split('\n').length} lines`;
+                        }
+                    }
+                    if (data.phase === 'build' && data.status) {
+                        updateStatus(data.status);
+                        document.getElementById('build-status').innerHTML = `<span class="status-loading"></span> ${data.status}`;
+                    }
+                    if (data.phase === 'build' && data.error) {
+                        clearInterval(timerInterval);
+                        statusbar.className = 'factory-statusbar fail';
+                        updateStatus('Build failed: ' + data.error.substring(0, 80));
+                        setStage('build', 'fail');
+                        document.getElementById('build-status').textContent = data.error;
+                        document.getElementById('build-status').style.color = 'var(--red)';
+                        return;
+                    }
+                    if (data.phase === 'build_done') {
+                        setStage('build', 'done'); setConn(3, true); setStage('test', 'active');
+                        document.getElementById('build-status').style.display = 'none';
+                        updateStatus(`Build complete (${tokenCount} tokens). Running holdout scenarios...`);
+                        // Collapse live output + thinking
+                        document.getElementById('build-live-details').open = false;
+                        document.getElementById('build-live-status').textContent = `${tokenCount} tokens`;
+                        if (hasBuildThinking) {
+                            document.getElementById('build-thinking-details').open = false;
+                            document.getElementById('build-thinking-status').textContent = `${buildThinkText.split('\n').length} lines`;
+                        }
+                        if (data.implementation) {
+                            const codeEl = document.getElementById('impl-code');
+                            codeEl.textContent = data.implementation;
+                            document.getElementById('impl-pre').style.display = '';
+                            document.getElementById('copy-impl').style.display = '';
+                            if (typeof Prism !== 'undefined') Prism.highlightElement(codeEl);
+                        }
+                    }
+                    if (data.phase === 'test_done') {
+                        setStage('test', 'done'); setConn(4, true); setStage('council', 'active');
+                        const scenPassed = (data.scenarios || []).filter(r => r.verdict === 'PASS').length;
+                        const scenTotal = (data.scenarios || []).length;
+                        updateStatus(`Scenarios: ${scenPassed}/${scenTotal} passed. Starting council evaluation...`);
+                        const results = data.scenarios || [];
+                        if (results.length) {
+                            const passed = results.filter(r => r.verdict === 'PASS').length;
+                            document.getElementById('test-results').innerHTML =
+                                `<div style="margin-bottom:12px;font-size:13px;color:var(--text-1);">${passed}/${results.length} scenarios passed</div>` +
+                                results.map(r => `<div class="scenario-result"><span class="scenario-verdict verdict-${r.verdict}">${r.verdict}</span><div><div>${r.scenario}</div><div style="font-size:12px;color:var(--text-2);">${r.reason||''}</div></div></div>`).join('');
+                        } else {
+                            document.getElementById('test-results').innerHTML = '<span style="color:var(--text-2)">No holdout scenarios</span>';
+                        }
+                    }
+                    // ── Holdout auto-fix events ──────────────────
+                    if (data.phase === 'holdout_fixing') {
+                        document.getElementById('section-holdout-fix').style.display = '';
+                        document.getElementById('holdout-fix-title').textContent = `Auto-Fixing Failed Scenarios`;
+                        document.getElementById('holdout-fix-attempt').textContent = `attempt ${data.attempt}/${data.max_attempts}`;
+                        document.getElementById('holdout-fix-status').innerHTML = `<span class="status-loading"></span> ${data.status || 'Fixing...'}`;
+                        document.getElementById('holdout-fix-content').textContent = '';
+                        document.getElementById('holdout-fix-details').open = true;
+                        document.getElementById('holdout-fix-stream-status').textContent = 'generating...';
+                        updateStatus(data.status || `Auto-fixing ${data.failed} failed scenario(s)...`);
+                    }
+                    if (data.phase === 'holdout_fix_stream') {
+                        const el = document.getElementById('holdout-fix-content');
+                        el.textContent += data.text;
+                        el.scrollTop = el.scrollHeight;
+                    }
+                    if (data.phase === 'holdout_fix_error') {
+                        document.getElementById('holdout-fix-status').innerHTML = `<span style="color:var(--red);">Fix generation failed: ${data.error}</span>`;
+                        document.getElementById('holdout-fix-stream-status').textContent = 'error';
+                    }
+                    if (data.phase === 'holdout_fix_done') {
+                        document.getElementById('holdout-fix-stream-status').textContent = 'done';
+                        document.getElementById('holdout-fix-details').open = false;
+                        document.getElementById('holdout-fix-status').textContent = `Fix ${data.attempt} applied. Re-testing...`;
+                        // Update the code display
+                        if (data.implementation) {
+                            const codeEl = document.getElementById('impl-code');
+                            codeEl.textContent = data.implementation;
+                            document.getElementById('impl-pre').style.display = '';
+                            if (typeof Prism !== 'undefined') Prism.highlightElement(codeEl);
+                        }
+                    }
+                    if (data.phase === 'holdout_retest') {
+                        updateStatus(data.status || `Re-testing after fix ${data.attempt}...`);
+                        document.getElementById('holdout-fix-status').innerHTML = `<span class="status-loading"></span> ${data.status}`;
+                    }
+                    if (data.phase === 'holdout_retest_done') {
+                        const results = data.scenarios || [];
+                        const passed = results.filter(r => r.verdict === 'PASS').length;
+                        const total = data.total || results.length;
+                        const failed = data.failed || 0;
+
+                        // Update scenario display
+                        document.getElementById('test-results').innerHTML =
+                            `<div style="margin-bottom:12px;font-size:13px;color:var(--text-1);">${passed}/${total} scenarios passed (after fix ${data.attempt})</div>` +
+                            results.map(r => `<div class="scenario-result"><span class="scenario-verdict verdict-${r.verdict}">${r.verdict}</span><div><div>${r.scenario}</div><div style="font-size:12px;color:var(--text-2);">${r.reason||''}</div></div></div>`).join('');
+
+                        if (failed === 0) {
+                            document.getElementById('holdout-fix-status').innerHTML = `<span style="color:var(--green);font-weight:700;">All scenarios PASSED after fix ${data.attempt}!</span>`;
+                            document.getElementById('section-holdout-fix').style.display = 'none';
+                            updateStatus(`All ${total} scenarios passed after ${data.attempt} fix(es). Starting council...`);
+                        } else {
+                            document.getElementById('holdout-fix-status').textContent = `${failed}/${total} still failing. ${data.attempt < 3 ? 'Trying next fix...' : 'Max attempts reached.'}`;
+                            updateStatus(`Fix ${data.attempt}: ${failed} scenario(s) still failing...`);
+                        }
+                    }
+
+                    if (data.phase === 'test_gate_fail') {
+                        setStage('test', 'fail');
+                        const attemptsMsg = data.attempts_used ? ` after ${data.attempts_used} auto-fix attempt(s)` : '';
+                        updateStatus(`BLOCKED: ${data.failed} scenario(s) still failing${attemptsMsg}`);
+                        statusbar.className = 'factory-statusbar fail';
+                        clearInterval(timerInterval);
+                        document.getElementById('section-gate').style.display = '';
+                        document.getElementById('gate-message').innerHTML = `
+                            <div style="font-size:14px;font-weight:700;color:var(--red);margin-bottom:8px;">${data.failed}/${data.total} scenario(s) failed${attemptsMsg}</div>
+                            <p style="font-size:13px;color:var(--text-1);">${data.message}</p>
+                            <div style="margin-top:16px;display:flex;gap:8px;">
+                                <button class="btn btn-secondary" onclick="document.getElementById('btn-back-prompt').click()">Edit Spec & Retry</button>
+                            </div>`;
+                        document.getElementById('section-council').style.display = 'none';
+                        document.getElementById('section-verdict').style.display = 'none';
+                    }
+
+                    if (data.phase === 'council_score') {
+                        renderSingleCouncilCard(data.dimension, data.score, minThreshold);
+                        updateStatus(`Council: ${data.dimension} scored ${data.score.score?.toFixed(2) || '?'}`);
+                    }
+                    if (data.phase === 'council' && data.dimension) {
+                        updateStatus(`Council evaluating: ${data.dimension}...`);
+                    }
+                    if (data.phase === 'verdict') {
+                        setStage('council', 'done'); setConn(5, true);
+                        setStage('verdict', data.verdict === 'PASS' ? 'done' : 'fail');
+                        clearInterval(timerInterval);
+                        statusbar.className = `factory-statusbar ${data.verdict === 'PASS' ? 'done' : 'fail'}`;
+                        updateStatus(data.verdict === 'PASS' ? `PASSED — avg ${data.avg}/5.0 (all >= ${data.min_threshold.toFixed(2)})` : `FAILED — avg ${data.avg}/5.0 (threshold: ${data.min_threshold.toFixed(2)})`);
+                        document.getElementById('verdict-display').innerHTML = `
+                            <div class="verdict-badge ${data.verdict}">${data.verdict}</div>
+                            <div class="verdict-avg">Average: ${data.avg}/5.0 (threshold: ${data.min_threshold.toFixed(2)})</div>
+                            <div style="margin-top:12px;font-size:13px;color:var(--text-2);">
+                                ${data.verdict === 'PASS' ? `All dimensions scored >= ${data.min_threshold.toFixed(2)}. Implementation locked.` : `One or more dimensions scored below ${data.min_threshold.toFixed(2)}. Needs remediation.`}
+                            </div>`;
+                        loadSessions(); // Refresh session list
+                    }
+                } catch (e) {}
+            }
+        }
+    } catch (e) {
+        document.getElementById('build-status').textContent = e.message;
+        document.getElementById('build-status').style.color = 'var(--red)';
+    }
+});
+
+// ── New run ────────────────────────────────────────────────
+document.getElementById('btn-new-run').addEventListener('click', () => {
+    showPhase('prompt');
+    // Reset all stages
+    ['prompt','spec','validate','build','test','council','verdict'].forEach((s,i) => {
+        const el = document.getElementById(`stage-${s}`);
+        el.className = 'pipe-stage';
+        el.querySelector('.pipe-stage-dot').textContent = i + 1;
+    });
+    for (let i = 0; i <= 5; i++) setConn(i, false);
+    setStage('prompt', 'active');
+    promptEl.value = '';
+    promptStatus.textContent = '';
+    promptStatus.style.color = '';
+    document.getElementById('spec-thinking-area').style.display = 'none';
+    document.getElementById('spec-thinking-content').textContent = '';
+});
+
+// ── Council card rendering ──────────────────────────────────
+function renderSingleCouncilCard(dim, score, threshold) {
+    const dims = ['correctness','performance','security','elegance','composability'];
+    const idx = dims.indexOf(dim);
+    if (idx < 0) return;
+
+    const s = typeof score.score === 'number' ? score.score : 0;
+    const color = s >= threshold ? 'var(--green)' : s >= threshold - 0.5 ? 'var(--yellow)' : 'var(--red)';
+    const pct = (s / 5 * 100).toFixed(0);
+    const barColor = s >= threshold ? 'var(--green)' : 'var(--yellow)';
+
+    const strengths = (score.strengths || []).map(s => `<li>${s}</li>`).join('');
+    const improvements = (score.improvements || []).map(s => `<li>${s}</li>`).join('');
+
+    const cards = document.getElementById('council-grid').querySelectorAll('.council-dim');
+    cards[idx].innerHTML = `
+        <div class="council-dim-header">
+            <div class="council-dim-score" style="color:${color}">${s.toFixed(2)}</div>
+            <div class="council-dim-name">${dim}</div>
+        </div>
+        <div class="council-dim-bar"><div class="council-dim-bar-fill" style="width:${pct}%;background:${barColor}"></div></div>
+        <div class="council-dim-feedback">${score.feedback || ''}</div>
+        ${strengths ? `<div class="council-dim-list"><h5>Strengths</h5><ul class="strength">${strengths}</ul></div>` : ''}
+        ${improvements ? `<div class="council-dim-list"><h5>Improvements</h5><ul class="improvement">${improvements}</ul></div>` : ''}
+    `;
+    cards[idx].style.borderColor = s >= threshold ? 'var(--green)' : s >= threshold - 0.5 ? 'var(--yellow)' : 'var(--red)';
+}
+
+function renderCouncilCards(scores, threshold) {
+    const dims = ['correctness','performance','security','elegance','composability'];
+    const grid = document.getElementById('council-grid');
+    grid.innerHTML = dims.map(d => '<div class="council-dim"></div>').join('');
+    dims.forEach(d => {
+        if (scores[d]) renderSingleCouncilCard(d, scores[d], threshold);
+    });
+}
+
+// Copy
+document.getElementById('copy-impl').addEventListener('click', () => {
+    navigator.clipboard.writeText(document.getElementById('impl-code').textContent).then(() => {
+        const b = document.getElementById('copy-impl'); b.textContent = 'Copied!'; setTimeout(() => b.textContent = 'Copy Code', 1500);
+    });
+});
+</script>
+{% endblock %}
