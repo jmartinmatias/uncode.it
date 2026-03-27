@@ -37,5 +37,16 @@ A hospital system decides to build an AI ethics review process. Genesis analyzes
 - **federation**: Add spawned capabilities to the federation for routing
 - **factory**: Use the factory process to build each spawned capability to specification
 
+## Resource Limits & Spawning Bounds
+Genesis creates new reasoning systems. Without bounds, it can create unboundedly many — each consuming resources, requiring maintenance, and adding complexity to the federation.
+
+Three constraints prevent unbounded genesis:
+
+1. **Gap threshold**: Only spawn for gaps with confidence above a minimum threshold. Weak signals (one observation, one ecosystem) don't justify spawning. Wait for convergent evidence from multiple sources.
+2. **Reuse check first**: Before spawning, verify the gap cannot be filled by adapting an existing capability. Spawning is expensive; adaptation is cheap. Genesis should be the last resort, not the first.
+3. **Deprecation obligation**: When genesis spawns a new capability that supersedes an existing one, the existing capability must be scheduled for deprecation. Creating without retiring leads to capability debt — an ever-growing registry where the same problem is addressed by multiple overlapping systems.
+
+The result of genesis is not just a new capability — it is a responsibility: the spawned capability must be maintained, evaluated, and eventually deprecated if it fails to meet its purpose.
+
 ## Antidote
 **select** — When genesis wants to create new capabilities for every problem, sometimes you should instead select from what already exists and make it work, rather than building something new.

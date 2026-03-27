@@ -37,5 +37,14 @@ A multinational corporation's leadership faces decisions spanning finance, techn
 - **genesis**: Spawn new reasoning systems when the federation identifies capability gaps
 - **governor**: Apply evolving rules across the entire federation
 
+## Stability & Circuit Breaking
+A federation of reasoning systems has emergent failure modes that no individual system has:
+
+1. **Cascade failure**: One overloaded system delays responses, causing the federation to route more work to it (as it appears "available" but slow), which increases load further. Prevent this with load-aware routing that considers both capability match and current capacity.
+2. **Routing loops**: A problem that matches no specialist may be routed repeatedly as the federation tries to find a home for it. The federation must detect unroutable problems and surface them as explicit gaps rather than cycling.
+3. **Circuit breaking**: When a member system fails repeatedly, the federation must stop routing to it — temporarily at first (half-open), then permanently if failures persist. A failing system that the federation keeps routing to poisons the entire response pool.
+
+The federation's governance layer must operate independently of its member systems. If governance is handled by a member, that member becomes a single point of failure for the entire federation.
+
 ## Antidote
 **agent** — When federation's distributed coordination creates too much overhead, deploy a single autonomous agent that handles the problem end-to-end, even if imperfectly.

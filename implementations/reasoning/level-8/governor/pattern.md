@@ -37,5 +37,16 @@ A company's hiring process has rules: "Technical interview weight: 0.6, Culture 
 - **observer**: Use observational insights as evidence for rule evolution
 - **council**: Validate proposed rule changes through multi-lens evaluation
 
+## Stability Bounds & Anti-Oscillation
+Governor evolves rules — which means it can evolve rules that cause the system to perform worse, which then triggers further rule changes, creating an oscillation loop.
+
+Three mechanisms prevent oscillation:
+
+1. **Bounded adjustment**: Each rule change is bounded by a maximum delta (e.g., ±0.2 on weights, ±0.1 on thresholds). This prevents any single evidence cycle from causing a large swing. Small adjustments allow the system to find the right configuration gradually.
+2. **Minimum evidence window**: Rule changes require evidence from at least N independent cases over at least T time. Anomalous events or short-term trends do not justify rule changes — they may be noise.
+3. **Rollback capability**: Every rule change must be reversible. If performance degrades after a rule change, the governor must detect the regression and revert. The rollback itself counts as evidence that the direction was wrong — repeated attempts to make the same change that always triggers rollback should be flagged as a deadlock.
+
+The governor is not exempt from governance. Its own evolution — the meta-rules about how it changes rules — must be subject to the same stability bounds it applies to others.
+
 ## Antidote
 **evolver** — When governance becomes too cautious and incremental, sometimes you need to run a bold experiment that breaks the current rules entirely, rather than adjusting them by 0.1 at a time.
