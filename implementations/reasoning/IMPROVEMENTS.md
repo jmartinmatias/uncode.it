@@ -140,3 +140,91 @@ python3 scripts/check_reasoning_freshness.py --before 2025-01-01
 | Recipes | 0 | 3 |
 | Freshness tracking | 0 | 2 |
 | **Total** | **16 modified** | **10 new** |
+
+---
+
+## 7. L9/L10 Safety & Interpretation Bounds
+
+**Problem**: Levels 9 and 10 had no safety or convergence constraints. L10 in particular (`empathy`, `narrative`) deals with modeling user minds and constructing stories — the highest-risk layer for misrepresentation.
+
+**Files updated**: `synthesizer`, `philosopher`, `transcender`, `mirror`, `empathy`, `narrative`
+
+| Pattern | Section added | Key constraint |
+|---------|--------------|----------------|
+| `synthesizer` | Validity Bounds & False Isomorphism Prevention | Confidence tiers (high/medium/low); prediction requirement; domain integrity check |
+| `philosopher` | Scope Limits & Paralysis Prevention | Question budget (10–15); actionability filter (load-bearing/interesting/decorative); simulation depth limit (3 levels) |
+| `transcender` | Decomposition Validity & Circular Dependency Detection | Cycle detection; emergence vs composition distinction; max 6–7 layers |
+| `mirror` | Non-Interference & Data Integrity | Read-only contract; append-only journal; scope defined at attach time |
+| `empathy` | Model Validity & Manipulation Prevention | Observation-only inference; confidence decay; consent and use boundary |
+| `narrative` | Narrative Fidelity & Interpretation Bounds | Event primacy; alternative narrative test; destination humility |
+
+---
+
+## 8. SCENARIOS.md — Behavioral Specs
+
+**Problem**: No behavioral test specifications for reasoning patterns. SCENARIOS.md files serve as holdout test cases — what any implementation must satisfy, independent of language.
+
+**Files created** (10 initial, covering highest-impact patterns):
+`identity` (5), `compose` (6), `map` (7), `retry` (7), `try-catch` (7), `timeout` (6), `race` (7), `result` (7), `factory` (6), `governor` (6)
+
+Full SCENARIOS.md coverage across all 84 primitives added in subsequent work.
+
+---
+
+## 9. Pattern Freshness Backfill
+
+All 94 existing `pattern.md` files backfilled with `reviewed: 2026-03-27` frontmatter so `check_reasoning_freshness.py` has a baseline to compare against.
+
+---
+
+## 10. README Updates
+
+- Languages: 3 → 4 (TypeScript, Python, Go, **Reasoning**)
+- Total implementations: 252 → 336
+- Levels: 9 (L0–L8) → 11 (L-3 to L10)
+- Reasoning row added to language table and Language-Native Patterns section
+- All `LOCKED` annotations updated to include Reasoning
+
+---
+
+## 11. Script Infrastructure
+
+| Script | Purpose |
+|--------|---------|
+| `scripts/lint_reasoning_patterns.py` | Schema linter — validates required sections, frontmatter, Given/Apply/Yield, empty section detection |
+| `scripts/check_reasoning_freshness.py` | Audits `reviewed:` frontmatter dates; reports missing or stale patterns by cutoff |
+| `scripts/cross_verify.py --reasoning` | New flag: checks reasoning pattern coverage vs all code-language primitives |
+| `.github/workflows/reasoning-quality.yml` | CI: runs linter, freshness check, coverage report, and all level-neg3 proofs on every push |
+
+---
+
+## 12. level-neg3 — Python and Go
+
+Python proof files (4): `boolean_algebra_proof.py`, `lambda_calculus_proof.py`, `set_theory_proof.py`, `category_theory_proof.py`
+
+Go proof test files (4): `boolean_algebra_proof_test.go`, `set_theory_proof_test.go`, `lambda_calculus_proof_test.go`, `category_theory_proof_test.go`
+
+All proofs are self-contained executables/test files that verify mathematical laws exhaustively. Go uses `go test`, Python uses direct script execution.
+
+---
+
+## Updated Summary
+
+| Area | Files changed | Net new files |
+|------|--------------|---------------|
+| Async sections (L1) | 9 modified | 0 |
+| level-neg3 reasoning patterns | 0 | 4 |
+| L6–L8 safety specs | 7 modified | 0 |
+| Language notes | 0 | 1 |
+| Recipes (L0–L4) | 0 | 3 |
+| Freshness tracking | 0 | 2 |
+| L9/L10 safety specs | 6 modified | 0 |
+| SCENARIOS.md (full coverage) | 0 | 84 |
+| Frontmatter backfill | 94 modified | 0 |
+| README | 1 modified | 0 |
+| Script infrastructure | 2 modified | 3 new |
+| CI workflow | 0 | 1 |
+| level-neg3 Python | 0 | 4 |
+| level-neg3 Go | 0 | 4 |
+| Recipes (L5–L8) | 0 | 2 |
+| **Total** | **119 modified** | **108 new** |
