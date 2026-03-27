@@ -43,5 +43,26 @@ A software architecture has: data models, transformations between them (serializ
 - **compose**: The compose primitive implements categorical composition for functions
 - **identity**: The identity function is the identity morphism in the category of functions
 
+## Spec Reference
+Spec file: `specs/level-neg3/category-theory/LAWS.md`
+
+The spec (`LAWS.md`) defines formal categorical laws verified against L0 (`identity`, `compose`) and L1 (`map`, `pipe`). This pattern expresses those laws behaviorally:
+
+| Spec Law | Pattern Expression |
+|---|---|
+| Left identity (`compose(identity, f) ≡ f`) | Covered under "Identity morphism" in Core Concepts |
+| Right identity (`compose(f, identity) ≡ f`) | Covered under "Identity morphism" in Core Concepts |
+| Associativity (`compose(f, compose(g, h)) ≡ ...`) | Listed in Core Concepts under "Composition" |
+| Functor — preserves identity (`map(identity) ≡ identity`) | Covered under "Functor" in Core Concepts |
+| Functor — preserves composition (`map(compose(f,g)) ≡ compose(map(f), map(g))`) | Covered under "Functor" in Core Concepts |
+| Pipe ≡ reversed compose (`pipe(f,g)(x) ≡ compose(g,f)(x)`) | Not explicitly called out in the pattern |
+| Endofunctor (map stays in same category, preserves size/order) | Not covered in the pattern |
+
+**Gaps:**
+- The spec's "Pipe ≡ Reversed Compose" law is not surfaced anywhere in the pattern — this is the most practically useful law for code-level reasoning.
+- Endofunctor semantics (map stays within the same category, preserves cardinality) are omitted from the pattern.
+- The spec is verified against specific L0/L1 primitives; the pattern's "Composes With" section names them but doesn't make the law-to-primitive binding traceable.
+- No failure mode covers the case where a claimed "functor" does not actually preserve composition — a common error when wiring async/sync pipelines.
+
 ## Antidote
 **set-theory** — When category theory's level of abstraction obscures rather than clarifies, return to set theory's concrete membership and containment model, which is easier to reason about for specific, bounded problems.

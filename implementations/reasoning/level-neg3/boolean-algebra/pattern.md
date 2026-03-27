@@ -48,5 +48,29 @@ Evaluating whether to deploy a software release. Condition: (tests pass) AND (re
 - **filter**: Filter applies a boolean test to each element in a collection
 - **and / or / not**: The L0 primitives are direct implementations of boolean algebra's core operations
 
+## Spec Reference
+Spec file: `specs/level-neg3/boolean-algebra/LAWS.md`
+
+The spec (`LAWS.md`) defines the formal algebraic laws that this pattern expresses behaviorally:
+
+| Spec Law | Pattern Expression |
+|---|---|
+| Identity (`and(a, true) ≡ a`, `or(a, false) ≡ a`) | Covered in Core Operations; identity elements are implicit in AND/OR behavior |
+| Annihilation (`and(a, false) ≡ false`, `or(a, true) ≡ true`) | Covered in Core Operations (short-circuit behavior) |
+| Idempotence | Listed under Laws (Useful for Simplification) |
+| Complement (`and(a, not(a)) ≡ false`) | Covered under NOT and De Morgan's |
+| Double Negation (`not(not(a)) ≡ a`) | Listed under Laws |
+| Commutativity | Implicit in AND/OR descriptions; not explicitly called out |
+| Associativity | Not explicitly called out in the pattern |
+| Distributivity | Not explicitly called out in the pattern |
+| De Morgan's Laws | Listed under Laws |
+| Absorption (`and(a, or(a, b)) ≡ a`) | Not covered in the pattern |
+
+**Gaps:**
+- The spec defines 5 groups of laws (Identity, Annihilation, Idempotence, Complement, Commutativity, Associativity, Distributivity, De Morgan's, Absorption) but the pattern only surfaces De Morgan's, Double Negation, and Idempotence as named laws.
+- Absorption law is not mentioned in the pattern at all.
+- Commutativity, Associativity, and Distributivity are missing from the pattern's Laws section — these are the laws most useful for algebraic simplification in reasoning tasks.
+- The spec is verified against Level 0 primitives (`not`, `and`, `or`); the pattern's "Composes With" section references these but does not make the L0 binding explicit.
+
 ## Antidote
 **result** — When boolean true/false isn't sufficient and you need to know *why* something is false, upgrade to Result, which carries the reason for failure alongside the verdict.

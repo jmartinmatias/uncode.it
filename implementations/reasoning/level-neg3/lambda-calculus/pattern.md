@@ -42,5 +42,26 @@ Evaluating a candidate. Define: `evaluate = λcandidate. (technical_score(candid
 - **identity**: The identity function is `λx. x` — the simplest possible lambda
 - **set-theory**: Set comprehension uses lambda to define membership predicates: `{x | P(x)}` = the set of x for which `(λx. P(x))` is true
 
+## Spec Reference
+Spec file: `specs/level-neg3/lambda-calculus/LAWS.md`
+
+The spec (`LAWS.md`) defines formal lambda calculus laws verified against L0 primitives (`apply`, `compose`, `curry`, `partial`, `identity`). This pattern expresses those laws behaviorally:
+
+| Spec Law | Pattern Expression |
+|---|---|
+| Alpha equivalence (`λx.x ≡ λy.y`) | Covered in Core Operations under "Alpha equivalence" |
+| Beta reduction (`apply(λx.body, arg) ≡ body[x:=arg]`) | Covered in Core Operations under "Beta reduction" |
+| Eta conversion (`λx.f(x) ≡ f`) | Not explicitly named in the pattern |
+| Church-Rosser / confluence (reduction order doesn't change result) | Mentioned as an implicit consequence in the "Ignoring evaluation order" failure mode; not stated as a positive law |
+| Curry-Howard (`curry(f)(a)(b) ≡ f(a,b)`) | Covered in Core Operations under "Currying" |
+| Fixed point principle (`identity(identity) ≡ identity`) | Not covered in the pattern |
+| Composition associativity (follows from beta reduction) | Covered in "Composes With" referencing `compose` |
+
+**Gaps:**
+- Eta conversion is a named law in the spec but is absent from the pattern's Core Operations and Laws.
+- The fixed point (Y-combinator) principle and the identity-as-fixed-point example are missing from the pattern.
+- Church-Rosser confluence is a correctness guarantee that the pattern only implies negatively (through the evaluation order failure mode) rather than stating positively.
+- The spec binds each law to a specific L0 primitive; the pattern's "Composes With" section partially reflects this but lacks the law-level traceability.
+
 ## Antidote
 **category-theory** — When lambda calculus focuses on the mechanics of function application, category theory steps back to ask about the structure of composition itself: what makes composition valid, when are two compositions equivalent, and what invariants must hold.

@@ -44,5 +44,30 @@ A product team evaluates feature requests. Universe: all submitted requests. Set
 - **identity**: The identity element for union is the empty set (∅); for intersection, it's the universal set
 - **lambda-calculus**: Set comprehension (defining sets by a property) is a lambda applied to a membership test
 
+## Spec Reference
+Spec file: `specs/level-neg3/set-theory/LAWS.md`
+
+The spec (`LAWS.md`) defines formal set-theoretic laws verified against L1 primitives (`filter`, `map`, `reduce`, `merge`). This pattern expresses those laws behaviorally:
+
+| Spec Law | Pattern Expression |
+|---|---|
+| Filter as intersection (`filter(A, and(p,q)) ≡ filter(filter(A,p),q)`) | Covered implicitly via Intersection in Core Operations; not stated as a filter law |
+| Filter as union via merge | Not covered in the pattern |
+| Filter as complement (`filter(A, not(p)) ≡ A \ filter(A,p)`) | Covered via Difference and Complement in Core Operations |
+| Filter identity (`filter(A, ()=>true) ≡ A`) | Not explicitly called out in the pattern |
+| Filter idempotence (`filter(filter(A,p),p) ≡ filter(A,p)`) | Not covered in the pattern |
+| Map — cardinality preservation (`|map(f,A)| = |A|`) | Not covered in the pattern |
+| Map — identity law (`map(identity,A) ≡ A`) | Not covered in the pattern |
+| Map — composition law (`map(compose(f,g),A) ≡ map(g,map(f,A))`) | Not covered in the pattern |
+| Reduce — empty set base case (`reduce(f,init,∅) ≡ init`) | Not covered in the pattern |
+| Merge — cardinality (`|merge(A,B)| = |A|+|B|`) | Not covered in the pattern |
+| Merge — identity (`merge(A,∅) ≡ A`) | Not covered in the pattern |
+
+**Gaps:**
+- The spec is entirely grounded in L1 primitive behavior (`filter`, `map`, `reduce`, `merge`), but the pattern's Core Operations only describe abstract set operations (∈, ⊆, ∪, ∩, \, complement) — the primitive-level laws are almost entirely absent.
+- Filter idempotence, filter-as-intersection, and map/reduce laws are significant omissions: these are the laws that make set-theory reasoning composable with actual code.
+- The pattern's "Composes With" references `filter` but does not state any of the formal filter laws from the spec.
+- Merge's identity and cardinality laws are not reflected anywhere in the pattern.
+
 ## Antidote
 **category-theory** — When set theory's flat membership model can't capture the structure of relationships between elements, category theory adds morphisms and composition to express how things relate, not just what they are.
