@@ -38,5 +38,16 @@ Debugging a production issue. You set a 30-minute timeout. If you haven't found 
 - **defer**: Postpone the work to a time when a larger budget is available
 - **pipe**: Timeout individual stages of a pipeline to prevent any single stage from hogging time
 
+## Cancellation Contract
+Timeout is a cancellation primitive: it generates a signal at a point in time that tells the operation to stop. The operation must honor this signal — a timeout that is ignored is not a timeout.
+
+This creates a two-part contract:
+1. **The timeout**: fires at the deadline, emits a cancellation signal
+2. **The operation**: checks for the signal at natural pause points and stops when it arrives
+
+Operations that cannot be interrupted (e.g., a single atomic step) cannot be meaningfully timed out — they either complete before the deadline or they don't. Timeout is most effective with operations that have natural checkpoints.
+
+When composing with retry: the timeout applies to the total time budget across all attempts, not per attempt. If you want per-attempt limits, nest a timeout inside each retry iteration.
+
 ## Antidote
 **defer** — When timeout forces premature conclusions, defer lets you postpone the decision to a time when you can give it the attention it deserves.

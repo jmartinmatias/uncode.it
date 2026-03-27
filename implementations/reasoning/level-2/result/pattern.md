@@ -44,5 +44,18 @@ If step 2 returns Err, you skip step 3 entirely and carry forward: Err("dominate
 - **Try-catch** — Convert exception-throwing operations into Result values
 - **Validator** — Validators produce Results; combine them with all() to check everything
 
+## Relationship to Other Error Models
+Result is one of three common ways to represent failure. Each has a distinct role:
+
+| Model | What it expresses | When to use |
+|-------|------------------|-------------|
+| **Result(Ok/Err)** | Operation attempted, succeeded or failed with a specific reason | When failure is a normal, expected outcome and the reason matters |
+| **Option(Some/None)** | Value exists or doesn't — no failure semantics | When absence is not an error, just the absence of a thing |
+| **Exception (thrown)** | Something unexpected interrupted execution | For programmer errors and truly exceptional conditions — not for expected failures |
+
+The distinction matters for composition: Result values are first-class and composable — they can be stored, passed, mapped, and chained. Exceptions break normal control flow and are harder to compose.
+
+In languages with error-return conventions (Go's `(value, error)` tuple pattern), the error tuple is semantically equivalent to `Result` — the same behavioral contract, different syntax. The chain short-circuits when the error is non-nil, exactly as Err short-circuits a Result chain.
+
 ## Antidote
 When error handling becomes the majority of your reasoning, step back and ask whether you're solving the right problem. Excessive Err paths may indicate that the approach itself is flawed rather than the individual steps — sometimes you need to re-frame, not just handle errors better.
