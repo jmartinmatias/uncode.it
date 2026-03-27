@@ -704,6 +704,75 @@ def run_verification(
     return all_results, all_divergences, elapsed
 
 
+def check_reasoning_coverage(verbose: bool = False) -> dict:
+    """Check that every code primitive has a corresponding reasoning pattern."""
+    reasoning_dir = IMPL_DIR / "reasoning"
+    code_langs = [l for l in LANGUAGES]  # typescript, python, go
+
+    # Collect all primitives across code languages
+    code_primitives: set[tuple[str, str]] = set()
+    for lang in code_langs:
+        lang_dir = IMPL_DIR / lang
+        if not lang_dir.exists():
+            continue
+        for level_dir in lang_dir.iterdir():
+            if not level_dir.is_dir() or not level_dir.name.startswith("level-"):
+                continue
+            for prim_dir in level_dir.iterdir():
+                if prim_dir.is_dir():
+                    code_primitives.add((level_dir.name, prim_dir.name))
+
+    # Collect reasoning primitives
+    reasoning_primitives: set[tuple[str, str]] = set()
+    if reasoning_dir.exists():
+        for level_dir in reasoning_dir.iterdir():
+            if not level_dir.is_dir() or not level_dir.name.startswith("level-"):
+                continue
+            for prim_dir in level_dir.iterdir():
+                if (prim_dir / "pattern.md").exists():
+                    reasoning_primitives.add((level_dir.name, prim_dir.name))
+
+    # Normalize code primitives (resolve python aliases)
+    normalized_code: set[tuple[str, str]] = set()
+    reverse_aliases = {v: k for k, v in PYTHON_DIR_ALIASES.items()}
+    for level, prim in code_primitives:
+        canonical = reverse_aliases.get(prim, prim)
+        normalized_code.add((level, canonical))
+
+    missing_from_reasoning = sorted(normalized_code - reasoning_primitives)
+    orphans_in_reasoning = sorted(reasoning_primitives - normalized_code)
+    covered = len(reasoning_primitives)
+    total = len(normalized_code)
+    pct = (covered / total * 100) if total > 0 else 0
+
+    print(f"\n{'='*60}")
+    print(f"REASONING COVERAGE REPORT")
+    print(f"{'='*60}")
+    print(f"Code primitives:      {total}")
+    print(f"Reasoning patterns:   {covered}")
+    print(f"Coverage:             {pct:.1f}%")
+
+    if missing_from_reasoning:
+        print(f"\nMissing from reasoning ({len(missing_from_reasoning)}):")
+        for level, prim in missing_from_reasoning:
+            print(f"  - {level}/{prim}")
+    else:
+        print("\n✅ All code primitives have reasoning patterns")
+
+    if orphans_in_reasoning:
+        print(f"\nReasoning-only (no code implementation) ({len(orphans_in_reasoning)}):")
+        for level, prim in orphans_in_reasoning:
+            print(f"  - {level}/{prim}")
+
+    return {
+        "total_code": total,
+        "covered": covered,
+        "coverage_pct": pct,
+        "missing": missing_from_reasoning,
+        "orphans": orphans_in_reasoning,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Cross-language equivalence verifier for uncode primitives.",
@@ -738,15 +807,26 @@ def main() -> None:
         action="store_true",
         help="Skip report generation.",
     )
+    parser.add_argument(
+        "--reasoning",
+        action="store_true",
+        help="Check reasoning pattern coverage across all code primitives",
+    )
 
     args = parser.parse_args()
 
     # Validate arguments
-    if not args.all and args.level is None and not args.report:
+    if not args.all and args.level is None and not args.report and not args.reasoning:
         parser.error("Specify --level N, --all, or --report.")
 
     if args.primitive and args.level is None:
         parser.error("--primitive requires --level.")
+
+    # Reasoning coverage check
+    if args.reasoning:
+        check_reasoning_coverage(verbose=True)
+        if not args.all and args.level is None and not args.report:
+            sys.exit(0)
 
     # Report-only mode: regenerate from cache
     if args.report:
@@ -774,6 +854,7 @@ def main() -> None:
 
     # Determine levels to verify
     if args.all:
+        check_reasoning_coverage()
         levels = discover_levels()
         if not levels:
             print("No spec levels found.")

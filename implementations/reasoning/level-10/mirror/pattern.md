@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Mirror — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ A venture capitalist attaches a mirror to their investment decision process. Ove
 - **empathy**: Mirror reveals how you think; empathy reveals how others experience your thinking
 - **narrative**: The mirror's journal becomes raw material for constructing the story of your reasoning evolution
 - **philosopher**: Use philosophical inquiry to question what the mirror reveals about your foundational assumptions
+
+## Non-Interference & Data Integrity
+Mirror intercepts every decision — making it a privileged position with high potential for harm if it malfunctions. Three constraints ensure the mirror never corrupts the system it observes:
+
+1. **Read-only contract**: The mirror captures and records; it never modifies. If the mirror's recording mechanism fails, the decision proceeds unaffected. The mirror is outside the critical path — it observes but does not participate. Any implementation that allows the mirror to affect the observed decision has violated this contract.
+2. **Journal integrity**: The journal must be append-only. No entry can be edited or deleted after the fact — only new entries can be added (e.g., corrections, annotations). A mutable journal can be used to rewrite history, defeating the mirror's purpose.
+3. **Selective blindness prevention**: The mirror records all decisions in scope, not just comfortable ones. A mirror that can be configured to skip certain decision types is not a mirror — it is a performance of self-knowledge. The scope should be defined once (at attach time) and not changed during observation.
+
+The journal's value compounds over time — a decision made today is uninterpretable in isolation but becomes meaningful in the context of a year of prior decisions. Deleting early entries to save storage is equivalent to deleting the context that makes recent decisions legible.
 
 ## Antidote
 **agent** — When self-observation becomes self-consciousness that paralyzes action, detach the mirror and let the agent act autonomously. Sometimes the best decision-making happens when you're not watching yourself make decisions.

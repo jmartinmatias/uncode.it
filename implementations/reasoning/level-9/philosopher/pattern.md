@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Philosopher — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ A company has a well-established product development process. The philosopher ex
 - **synthesizer**: Use philosophical questioning to validate or challenge cross-domain insights
 - **transcender**: Feed fundamental insights into the search for universal patterns
 - **governor**: Philosophical analysis informs which rules should evolve and which are foundational
+
+## Scope Limits & Paralysis Prevention
+Philosophical inquiry has no natural stopping point — every answer generates new questions. Three limits prevent infinite regress:
+
+1. **Question budget**: A philosophical pass over a system should generate at most N questions (suggested: 10–15). More questions dilute focus. The discipline is in selecting the highest-leverage questions, not generating all possible ones.
+2. **Actionability filter**: Each question should be tagged: load-bearing (the answer would change what we build), interesting (the answer would deepen understanding but not change anything), or decorative (neither). Only load-bearing questions justify further investigation.
+3. **Simulation depth limit**: Counterfactual simulations ("what if we removed X?") should trace consequences to at most 3 levels of dependency. Deeper simulation produces false precision — the model cannot reliably predict fourth-order effects.
+
+The philosopher produces questions, not answers. Its output is a ranked list of load-bearing questions with their simulated consequences. The downstream system (governor, factory, or human decision-maker) decides which questions to act on.
 
 ## Antidote
 **factory** — When philosophical inquiry reveals deep structural issues, stop questioning and start building. At some point, understanding must give way to construction.

@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Tap — Reasoning Pattern (Level 1)
 
 ## Pattern

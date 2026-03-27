@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Transcender — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ The domain is "cooking." Concepts: heat, ingredient, knife-cut, sauce, stock, br
 - **synthesizer**: Feed transcender's structural analysis into cross-domain synthesis
 - **philosopher**: Use philosophical questioning to validate the transcender's decomposition
 - **genesis**: Apply the transcender's layered structure to spawn new reasoning systems for the domain
+
+## Decomposition Validity & Circular Dependency Detection
+Transcender's decomposition into layers assumes a directed acyclic dependency graph. Real domains often have circular dependencies — concepts that define each other. Three constraints handle this:
+
+1. **Cycle detection**: Before finalizing the layer decomposition, check for circular dependencies. If concept A depends on B and B depends on A, they cannot be in separate layers — they form a compound that belongs together in the same layer.
+2. **Emergence vs composition**: Not all concepts that depend on multiple lower-level concepts are "just compositions." When a concept has properties that are genuinely not predictable from its components, mark it as emergent. Emergent concepts cannot be fully taught by teaching their components — there is an irreducible gap that requires direct experience.
+3. **Layer count sanity**: The number of layers should be the minimum required to eliminate circular dependencies at each layer boundary. If decomposition produces more than 6–7 layers, the domain description may be too fine-grained, conflating micro-details with structural levels.
+
+The transcender's output is not a final answer — it is a proposed decomposition. The philosopher should question whether the layers are load-bearing or artificial, and the synthesizer should check whether the discovered universal patterns actually transfer across domains as claimed.
 
 ## Antidote
 **identity** — When transcending a domain's surface to find universal structure leads to over-abstraction, return to the domain on its own terms. Sometimes a sauce is just a sauce, and trying to see it as a "compound composition of atomic primitives" loses what makes it a sauce.

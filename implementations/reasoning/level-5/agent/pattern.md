@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Agent — Reasoning Pattern
 
 ## Pattern

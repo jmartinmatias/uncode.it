@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Set Theory — Reasoning Pattern
 
 ## Pattern

@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Synthesizer — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ Domain A: Music Theory — primitives include melody, harmony, rhythm, tension, 
 - **philosopher**: Question whether the discovered isomorphisms are meaningful or illusory
 - **transcender**: Use synthesis as raw material for discovering universal patterns across all domains
 - **registry**: Catalog synthesized insights so they can be discovered and composed further
+
+## Validity Bounds & False Isomorphism Prevention
+Synthesis is the highest-risk creative operation: it can produce compelling-sounding insights that are structurally false. Three constraints maintain validity:
+
+1. **Isomorphism test**: A valid isomorphism requires that the *relationships* between elements map, not just the elements themselves. "A is like B" is an analogy. "The relationship between A and C maps to the relationship between B and D" is an isomorphism. Only the latter enables safe insight transfer.
+2. **Prediction requirement**: A synthesized insight must generate at least one testable prediction or actionable implication that neither source domain alone could produce. If it cannot, it is decorative, not functional.
+3. **Domain integrity check**: After synthesis, verify that the insight makes sense *within each source domain independently*. An insight that only makes sense as a metaphor but breaks when examined rigorously in either domain is a false synthesis.
+
+Synthesis output should always be labeled with confidence: high (structural isomorphism verified, prediction generated), medium (structural similarity found, prediction unclear), or low (surface analogy, decorative). Only high-confidence syntheses should be acted upon.
 
 ## Antidote
 **guard** — When synthesis produces dazzling connections that feel profound, apply a hard gate: does this insight generate testable predictions or actionable changes? If not, it may be beautiful but empty.
