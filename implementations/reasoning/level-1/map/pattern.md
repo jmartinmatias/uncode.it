@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Map — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ You have 10 customer complaints. Map the operation "identify the root cause" acr
 - **reduce**: Map transforms each item; reduce aggregates the results
 - **pipe**: Map is a stage in a pipeline — transform all, then pass the collection downstream
 - **compose**: Map a composed transformation across a collection
+
+## Concurrent & Async Execution
+Map is inherently parallelizable: each item is transformed independently, so all transformations can run concurrently without coordination.
+
+- **Sequential map**: Process items one at a time. Use when transformations have side effects that must not overlap, or when order of execution matters beyond order of output.
+- **Concurrent map**: Dispatch all transformations simultaneously and collect results in input order. Use when transformations are pure and latency matters (e.g., parallel API calls, parallel analysis passes).
+- **The result is always ordered by input position**, regardless of which transformation finishes first. Concurrent map is not race — it returns all results, not just the first.
+
+When a transformation can fail, decide upfront: fail-fast (stop on first error) or fail-tolerant (collect all results including errors, then decide).
 
 ## Antidote
 **reduce** — When mapping produces a collection but you need a single answer, reduce collapses the mapped results into one conclusion.

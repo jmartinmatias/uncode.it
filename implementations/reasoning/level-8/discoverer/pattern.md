@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Discoverer — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,17 @@ A software team's reasoning toolkit includes "code review," "architecture review
 - **observer**: Use observed composition patterns as the evidence base for gap discovery
 - **genesis**: Spawn new capabilities for the discovered gaps
 - **registry**: Publish discovered gaps and their specifications
+
+## Confidence Thresholds & Over-Discovery Prevention
+Discoverer is only as valuable as its signal-to-noise ratio. Every gap proposal has a cost: someone must evaluate it, decide whether to act, and either build the capability or dismiss it. Flooding the system with low-confidence gaps is worse than missing a few real ones.
+
+Three constraints maintain quality:
+
+1. **Confidence minimum**: Only propose gaps that meet a minimum evidence threshold. A pattern observed in one ecosystem, by one observer, in one time window is not enough. Wait for convergent evidence from multiple independent sources.
+2. **Deduplication**: Before proposing a new gap, verify it isn't already in the registry under a different name, or already in progress as a proposed capability from a previous discovery cycle. Duplicate proposals waste evaluation resources.
+3. **Proposal rate limiting**: Discoverer should emit no more than K gap proposals per evaluation cycle. If more gaps are found than the rate limit allows, prioritize by confidence score. The backlog of unproposed gaps is surfaced separately as a trend report, not as individual proposals.
+
+A discoverer that proposes everything it finds is not a discoverer — it is noise. The value is in the curation: surfacing the gaps most worth filling, with enough evidence to justify the investment.
 
 ## Antidote
 **factory** — When discovery reveals too many gaps to pursue, use the factory's build-and-evaluate discipline to tackle one gap at a time with quality gates, rather than trying to fill everything at once.

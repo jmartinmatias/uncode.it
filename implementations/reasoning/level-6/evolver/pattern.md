@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Evolver — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ A hiring manager currently evaluates candidates through unstructured interviews 
 - **council**: Use multi-lens evaluation as the measurement system for experiments
 - **factory**: Generate variant approaches for testing
 - **data-pipeline**: Process experimental results through systematic analysis
+
+## Convergence & Safety Bounds
+Evolver must converge — it cannot run indefinitely. Three mechanisms ensure this:
+
+1. **Maximum generations**: Define a hard limit on how many improvement cycles can run before the current best approach is locked regardless of whether further improvement is theoretically possible.
+2. **Improvement threshold**: If the performance delta between the current approach and the best candidate falls below a minimum threshold (e.g., < 0.5% improvement), evolution stops. Marginal improvements don't justify continued experimentation.
+3. **Regression guard**: Before adopting any variant, verify it doesn't regress any capability that the current approach satisfies. A variant that gains on the aggregate but loses on any specific capability is not a safe adoption.
+
+Without these bounds, evolver is a positive feedback loop: it will always find something to improve, and the system never stabilizes. Stability is a prerequisite for trust — a reasoning approach that's constantly changing cannot be relied upon.
 
 ## Antidote
 **constant** — When constant evolution creates instability, sometimes the right move is to freeze the current approach and commit to it fully, gaining depth instead of breadth.

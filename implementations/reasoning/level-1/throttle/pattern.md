@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Throttle — Reasoning Pattern
 
 ## Pattern
@@ -37,6 +41,14 @@ A CEO gets real-time dashboards of every metric. Throttled approach: review metr
 - **filter**: Before throttling, filter out inputs that aren't worth responding to at all
 - **guard**: Check if the input is critical enough to bypass the throttle
 - **timeout**: If throttled responses are also time-bounded, you get regular, bounded check-ins
+
+## Concurrent & Async Execution
+Throttle enforces a rate limit on execution. In concurrent contexts:
+
+- **Leading edge (default)**: The first input in a window executes immediately. Subsequent inputs during the cooldown are dropped (or queue the last one for trailing execution). This gives responsive first reactions with rate-limited follow-ups.
+- **Trailing edge**: Only the last input in a window executes, at the end of the cooldown. This is debounce with a hard maximum wait — the response is always delayed by at most one interval.
+- **Dropped inputs**: Unlike debounce (which always processes the latest), throttle may permanently drop inputs that arrive during cooldown. If no input can be safely dropped, throttle is the wrong primitive — use a queue instead.
+- **Critical bypass**: Throttle should always allow a bypass mechanism for critical signals. An emergency that arrives during cooldown must not be silently dropped. Compose throttle with a guard that routes critical inputs directly, bypassing the rate limit.
 
 ## Antidote
 **debounce** — When throttle's regular cadence misses the natural rhythm of the input, debounce adapts to the input's own settling pace.

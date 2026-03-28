@@ -63,7 +63,18 @@ BLOCK_RATIO = 0.5  # if >50% primitives at a level are blocked, escalate
 
 # Languages and the levels they support — discovered dynamically but these
 # are the defaults matching council_runner.py
-DEFAULT_LANG_LEVELS = {"typescript": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "python": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "go": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "reasoning": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}
+DEFAULT_LANG_LEVELS = {
+    "typescript": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "python": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "go": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "reasoning": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+}
+
+# Level label for negative levels (e.g. -3 → "neg3")
+def _level_dir_name(level: int) -> str:
+    if level < 0:
+        return f"level-neg{abs(level)}"
+    return f"level-{level}"
 
 # ── Import council_runner helpers ────────────────────────────────────────────
 
@@ -173,6 +184,8 @@ def _has_impl_files(d: Path, lang: str) -> bool:
         return any(f.suffix == ".py" and not f.name.startswith("test_") and f.name != "conftest.py" for f in d.iterdir())
     elif lang == "go":
         return any(f.suffix == ".go" and "_test" not in f.name for f in d.iterdir())
+    elif lang == "reasoning":
+        return (d / "pattern.md").exists()
     return any(d.iterdir())
 
 
@@ -405,9 +418,129 @@ def get_ready_primitives(state: dict, lang: str | None = None, level: int | None
 # ── Build Orchestration ──────────────────────────────────────────────────────
 
 
+def build_reasoning_primitive(state: dict, level: int, name: str) -> dict:
+    """Build step for reasoning primitives.
+
+    1. Verify pattern.md exists at implementations/reasoning/<level-dir>/<name>/pattern.md
+    2. Run lint_reasoning_patterns.py for the specific primitive to ensure it passes
+    3. Run council_runner.py --reasoning --reasoning-level <level> --reasoning-primitive <name>
+
+    Returns result dict with status, score, rounds.
+    """
+    lang = "reasoning"
+    key = f"{lang}/L{level}/{name}"
+    level_dir = _level_dir_name(level)
+    pattern_path = IMPL_DIR / lang / level_dir / name / "pattern.md"
+    logger.info("BUILD (reasoning)  %s", key)
+
+    # Step 1: verify pattern.md exists
+    if not pattern_path.exists():
+        logger.error("  No pattern.md at %s", pattern_path)
+        record_history(state, "build", key, "SKIP", "no pattern.md")
+        return {"status": "pending", "detail": "no pattern.md"}
+
+    info = state.get("primitives", {}).get(key, {})
+    if info.get("status") == "locked":
+        logger.info("  Already locked, skipping")
+        return {"status": "locked", "detail": "already locked"}
+
+    # Mark as building
+    state["primitives"][key] = {**state.get("primitives", {}).get(key, {}), "status": "building"}
+    save_state(state)
+
+    # Step 2: run lint_reasoning_patterns.py for this primitive
+    lint_script = SCRIPTS_DIR / "lint_reasoning_patterns.py"
+    if lint_script.exists():
+        lint_result = subprocess.run(
+            [sys.executable, str(lint_script), str(pattern_path)],
+            capture_output=True,
+            text=True,
+            cwd=str(REPO),
+            timeout=60,
+        )
+        if lint_result.returncode != 0:
+            logger.error("  lint_reasoning_patterns.py FAILED for %s:\n%s", key, lint_result.stdout + lint_result.stderr)
+            record_history(state, "build", key, "FAIL", "lint failed")
+            state["primitives"][key]["status"] = "pending"
+            save_state(state)
+            return {"status": "error", "detail": "lint_reasoning_patterns failed"}
+        logger.info("  lint passed for %s", key)
+    else:
+        logger.warning("  lint_reasoning_patterns.py not found, skipping lint step")
+
+    # Step 3: run council via council_runner.py --reasoning
+    council_script = SCRIPTS_DIR / "council_runner.py"
+    council_cmd = [
+        sys.executable,
+        str(council_script),
+        "--reasoning",
+        "--reasoning-level", str(level),
+        "--reasoning-primitive", name,
+    ]
+    try:
+        council_proc = subprocess.run(
+            council_cmd,
+            capture_output=True,
+            text=True,
+            cwd=str(REPO),
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        logger.error("  council_runner timed out for %s", key)
+        record_history(state, "build", key, "ERROR", "council timeout")
+        state["primitives"][key]["status"] = "pending"
+        save_state(state)
+        return {"status": "error", "detail": "council timeout"}
+
+    if council_proc.returncode != 0:
+        logger.error("  council_runner FAILED for %s:\n%s", key, council_proc.stdout + council_proc.stderr)
+        record_history(state, "build", key, "FAIL", "council failed")
+        state["primitives"][key]["status"] = "pending"
+        save_state(state)
+        return {"status": "error", "detail": "council_runner failed"}
+
+    # Parse council output — expect JSON on last non-empty line
+    output_lines = [l.strip() for l in council_proc.stdout.splitlines() if l.strip()]
+    result: dict = {}
+    if output_lines:
+        try:
+            result = json.loads(output_lines[-1])
+        except json.JSONDecodeError:
+            pass
+
+    verdict = result.get("verdict", "PASS" if council_proc.returncode == 0 else "FAIL")
+    avg = result.get("avg", 0.0)
+    rounds = result.get("rounds", 1)
+
+    if verdict == "PASS":
+        status = "locked"
+        logger.info("  LOCKED  %s  score=%.2f  rounds=%d", key, avg, rounds)
+    elif rounds >= MAX_ROUNDS:
+        status = "blocked"
+        logger.warning("  BLOCKED  %s  score=%.2f after %d rounds", key, avg, rounds)
+    else:
+        status = "evaluated"
+        logger.info("  EVALUATED  %s  score=%.2f  rounds=%d  verdict=%s", key, avg, rounds, verdict)
+
+    state["primitives"][key] = {
+        "status": status,
+        "score": avg,
+        "rounds": rounds,
+        "has_impl": True,
+        "has_spec": True,
+    }
+    record_history(state, "build", key, verdict, f"score={avg} rounds={rounds}")
+    save_state(state)
+    return {"status": status, "score": avg, "rounds": rounds, "verdict": verdict}
+
+
 def build_primitive(state: dict, lang: str, level: int, name: str) -> dict:
     """Build and evaluate a single primitive using council_runner.
+    For reasoning primitives, delegates to build_reasoning_primitive.
     Returns result dict with status, score, rounds."""
+    if lang == "reasoning":
+        return build_reasoning_primitive(state, level, name)
+
     key = f"{lang}/L{level}/{name}"
     logger.info("BUILD  %s", key)
 
@@ -778,6 +911,8 @@ def main():
     build_p.add_argument("--auto", action="store_true", help="Full autonomous mode (no approval gates)")
     build_p.add_argument("--require-approval", action="store_true", default=True,
                          help="Pause at level boundaries for approval (default: on)")
+    build_p.add_argument("--reasoning-only", action="store_true",
+                         help="Run only the reasoning pipeline (equivalent to --lang reasoning)")
 
     # approve
     approve_p = sub.add_parser("approve", help="Approve level progression")
@@ -809,21 +944,30 @@ def main():
         if auto:
             logger.info("AUTONOMOUS MODE: approval gates disabled")
 
-        if args.all or (args.level is None and args.lang is None):
+        # --reasoning-only narrows the build to the reasoning pipeline only
+        effective_lang = args.lang
+        if getattr(args, "reasoning_only", False):
+            if effective_lang and effective_lang != "reasoning":
+                logger.error("--reasoning-only conflicts with --lang %s; ignoring --lang", effective_lang)
+            effective_lang = "reasoning"
+            logger.info("REASONING-ONLY MODE: building reasoning pipeline only")
+
+        if args.all or (args.level is None and effective_lang is None):
             build_all(state, auto=auto)
-        elif args.level is not None and args.lang is not None:
-            build_specific(state, args.lang, args.level, auto=auto)
+        elif args.level is not None and effective_lang is not None:
+            build_specific(state, effective_lang, args.level, auto=auto)
         elif args.level is not None:
-            # Build this level for all languages
+            # Build this level for all languages (or just reasoning if --reasoning-only)
             languages = discover_languages()
-            for lang in sorted(languages):
+            target_langs = ["reasoning"] if getattr(args, "reasoning_only", False) else sorted(languages)
+            for lang in target_langs:
                 build_specific(state, lang, args.level, auto=auto)
-        elif args.lang is not None:
+        elif effective_lang is not None:
             # Build all ready levels for this language
             specs = discover_specs()
             for level in sorted(l for l in specs if l >= 0):
-                if level_deps_met(state, args.lang, level):
-                    build_specific(state, args.lang, level, auto=auto)
+                if level_deps_met(state, effective_lang, level):
+                    build_specific(state, effective_lang, level, auto=auto)
 
         # Final status
         state = load_state()

@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Web Service — Reasoning Pattern
 
 ## Pattern

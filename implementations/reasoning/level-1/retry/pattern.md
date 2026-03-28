@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Retry — Reasoning Pattern
 
 ## Pattern
@@ -38,6 +42,22 @@ Asking for a raise. Attempt 1: Your manager says "not this quarter, budgets are 
 - **timeout**: Bound the total time spent retrying so you don't wait forever
 - **tap**: Log each retry attempt for later analysis of failure patterns
 - **guard**: Before retrying, check if conditions have changed enough to make success plausible
+
+## Backoff Strategies
+The wait between attempts is a behavioral choice, not an implementation detail — it determines how the pattern interacts with the external world:
+
+- **Fixed delay**: Wait the same duration between every attempt. Simple. Predictable. Use when the failure cause resets on a known schedule.
+- **Linear backoff**: Wait increases by a fixed amount each attempt (1s, 2s, 3s...). Use when the system needs progressively more time to recover.
+- **Exponential backoff**: Wait doubles each attempt (1s, 2s, 4s, 8s...). Use when competing callers may cause contention — staggered retries reduce thundering herd.
+
+All strategies should have a maximum wait cap to prevent unbounded delays.
+
+## Cancellation & Context
+Retry must be cancellable. A long retry loop is a commitment of time — external conditions may change (deadline passed, user cancelled, system shut down) that make further retries meaningless.
+
+- Before each attempt, check whether the operation is still worth pursuing
+- Accept a cancellation signal that terminates the loop immediately, returning failure with the reason "cancelled" rather than "exhausted"
+- This is the behavioral contract that timeout composes with: timeout sends the cancellation signal; retry respects it
 
 ## Antidote
 **fallback** — When retrying the same approach is clearly futile, fallback forces you to try a fundamentally different strategy.

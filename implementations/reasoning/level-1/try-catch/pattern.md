@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Try-Catch — Reasoning Pattern
 
 ## Pattern
@@ -37,6 +41,20 @@ Estimating a project timeline. Primary approach: break into tasks and sum estima
 - **fallback**: Fallback tries different approaches; try-catch transforms the failure of one approach
 - **guard**: Guard prevents bad input; try-catch handles bad results
 - **tap**: Log the error in the handler before recovering, preserving the audit trail
+
+## Error Model Variations
+"Failure" means different things depending on the execution model. The behavioral contract is the same — capture failure and transform it — but what counts as "failure" varies:
+
+- **Exception model** (throw/catch): Failure is signaled by interrupting normal control flow. The handler intercepts the interruption. Common in Python, TypeScript, Java.
+- **Error-return model** (value-based errors): Failure is a value returned alongside the result — `(result, error)`. No interruption. The handler checks the error value. Common in Go.
+- **Panic model**: Failure is a catastrophic signal that unwinds the call stack. Catching it requires special syntax. Use sparingly — panics indicate programmer error, not expected failure.
+
+All three are valid implementations of try-catch semantics. The reasoning pattern is agnostic to which model is used — what matters is that failure is captured, the original input is available to the handler, and an alternative result is produced.
+
+When working across systems that use different error models, try-catch is the translation layer: convert an exception into a `result`, or convert an error-return into a raised exception, depending on which model the surrounding code expects.
+
+## Async Execution
+Try-catch applies equally to async operations. The only difference is that the failure may arrive later — after an awaited operation resolves. The handler is invoked with the same contract: the error and the original input. The result is an async value that resolves to either the primary outcome or the recovered alternative.
 
 ## Antidote
 **guard** — When try-catch is being used to recover from foreseeable problems, guard prevents those problems from occurring in the first place.

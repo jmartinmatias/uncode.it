@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Debounce — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,14 @@ Your team is debating a feature's scope in a Slack thread. Messages are flying: 
 - **timeout**: Put a maximum cap on how long you'll wait for input to settle
 - **tap**: Log each input as it arrives (even though you won't act on most of them)
 - **pipe**: Debounce is an input-conditioning step before the main pipeline
+
+## Concurrent & Async Execution
+Debounce manages a timer that resets with each incoming signal. In concurrent contexts this has specific implications:
+
+- **Timer ownership**: The debounce holds a single pending execution. Each new input cancels the previous pending execution and schedules a new one. There is never more than one pending execution at a time.
+- **The executed value is always the most recent input** — not an aggregate, not the first, not a random one. The intermediate inputs are permanently discarded.
+- **Maximum wait cap**: In practice, debounce should be composed with a timeout that sets an upper bound on how long any input can be delayed. Without a cap, a continuously arriving stream means the debounced action never fires.
+- **Leading vs trailing edge**: Two variants exist. Trailing-edge (default): fire after the quiet period ends. Leading-edge: fire immediately on the first input, then suppress subsequent inputs for the quiet period. Leading-edge debounce gives immediate feedback on the first signal while still preventing floods.
 
 ## Antidote
 **throttle** — When debouncing means you never respond because input never stops, throttle guarantees you respond at regular intervals.

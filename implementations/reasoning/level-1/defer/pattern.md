@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Defer — Reasoning Pattern
 
 ## Pattern
@@ -37,6 +41,15 @@ A startup founder is asked by an investor: "What's your exit strategy?" The hone
 - **pipe**: Defer a step within a pipeline, resuming the chain when ready
 - **guard**: Before deferring, guard that deferral is appropriate (is this actually non-urgent?)
 - **memo**: When you do resolve a deferred question, memo the answer for future reference
+
+## Lazy Evaluation & Async Scheduling
+Defer is a lazy evaluation primitive: it delays execution of a computation until the scheduled trigger fires, rather than running immediately.
+
+- **The deferred value is a commitment, not a result.** It can be passed around, stored, and cancelled — but it has no value until the trigger fires.
+- **Cancellation is first-class.** A deferred task that becomes irrelevant should be explicitly cancelled rather than left to fire and produce a useless result. Cancelled deferred tasks do not execute.
+- **Ordering with other deferred tasks**: When multiple tasks are deferred to the same trigger, their execution order is not guaranteed unless explicitly sequenced. If ordering matters, chain them with explicit dependencies rather than sharing the same trigger.
+
+In async systems, defer is the mechanism behind "run this after the current work completes" or "run this at the next opportunity." The trigger can be: a point in time, an event, the completion of another operation, or explicit cancellation prevention (the task runs unless cancelled by deadline).
 
 ## Antidote
 **timeout** — When deferring becomes a pattern of avoidance, timeout forces a hard deadline that makes deferral finite.

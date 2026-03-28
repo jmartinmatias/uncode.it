@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Narrative — Reasoning Pattern
 
 ## Pattern
@@ -37,6 +41,15 @@ A startup's five-year history is a narrative. Chapter 1: "The Founding" — thre
 - **mirror**: The mirror's decision journal provides the raw events that narrative organizes into meaning
 - **empathy**: Different characters in the narrative have different perspectives that empathy models can illuminate
 - **philosopher**: Philosophical questioning examines whether the narrative's assumptions about meaning and causation are justified
+
+## Narrative Fidelity & Interpretation Bounds
+Narrative imposes meaning on events — which is its value and its danger. Three constraints keep narrative honest:
+
+1. **Event primacy**: The events are prior to the narrative. The narrative must account for all significant events, including ones that don't fit the story. A narrative that requires omitting or minimizing events to remain coherent is not a true narrative — it is a rationalization. If an event doesn't fit the current narrative, the narrative must change, not the event.
+2. **Alternative narrative test**: Before committing to a narrative interpretation, generate at least one alternative narrative that fits the same events equally well. If only one narrative is possible, the events are overdetermined — the story is not interpretation but fact. If multiple narratives fit equally well, the choice between them is a values question, not an empirical one, and should be labeled as such.
+3. **Destination humility**: The narrative's projected trajectory is a hypothesis, not a prediction. It should be stated as "if current patterns continue, this is where the story is heading" — not as a certainty. Destination fixation (treating the projected ending as inevitable) closes off the genuine choices that remain open.
+
+Narrative is how humans make meaning from complexity. It is the most powerful reasoning pattern and the most dangerous. Used well, it reveals structure that would otherwise be invisible. Used poorly, it manufactures false certainty about a contingent world.
 
 ## Antidote
 **data-pipeline** — When narrative interpretation drifts too far from the facts, return to the pipeline: raw events in, systematic processing, no interpretation until the end. Sometimes the story you need isn't a story at all — it's a table.

@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Observer — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ An organization observes its decision-making processes over a year. The observer
 - **discoverer**: Use observed patterns to discover gaps in reasoning capability
 - **governor**: Feed observational insights into rule evolution for the reasoning system
 - **registry**: Update the registry based on observed usage patterns
+
+## Observation Horizon & Bias Mitigation
+Observer accumulates evidence over time. Three constraints keep it honest:
+
+1. **Observation horizon**: Evidence older than a defined window decays in weight. A pattern that was common two years ago but rare now should not drive current recommendations. The horizon prevents past patterns from overwhelming present reality.
+2. **Minimum sample size**: A pattern observed fewer than N times does not reach the confidence threshold for a recommendation. Single occurrences are noise; the observer waits for signal.
+3. **Observer effect awareness**: The act of publishing observations changes behavior. When teams know they're being observed, they may modify their patterns in ways that reflect measurement awareness rather than genuine practice. Observer should account for this by validating patterns against cases where teams were unaware they were being measured.
+
+Observer's insights are descriptive, not prescriptive. "This is how the system currently behaves" is not the same as "this is how it should behave." The prescriptive layer belongs to governor and discoverer — observer supplies evidence, not recommendations.
 
 ## Antidote
 **philosopher** — When observation only tells you what is happening, you need philosophical inquiry to ask whether what's happening is what should be happening.

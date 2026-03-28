@@ -32,28 +32,28 @@ Every primitive is:
 Level 0: Axioms (19)              identity, compose, curry, partial, flip, tap, memoize, noop,
                                    not, and, or, equals, compare, clone, is-type, pair, nothing,
                                    constant, apply
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 1: Molecules (21)           if-then, pipe, guard, select, loop, retry, timeout, filter, map,
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
                                    throttle, defer, try-catch
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 2: Proteins (15)            option, result, list, iterator, validator, transformer, matcher,
                                    fetcher, stream, emitter, circuit-breaker, scheduler, pool, lens, batch
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 3: Cells (10)               api-client, cache, middleware, monitor, pipeline, queue, router,
                                    state-machine, store, worker
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 4: Organs (7)               api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
                                    notification-system, task-engine
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 5: Organisms (3)            web-service, cli-tool, agent
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 6: Factory (3)              factory, council, evolver
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 7: Ecosystem (3)            federation, registry, genesis
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 8: Intelligence (3)         observer, discoverer, governor
-         |  5.0/5.0 LOCKED (TS + Python + Go)
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 ```
 
 The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Level 7 goes horizontal: an ecosystem of cooperating factories.
@@ -65,12 +65,12 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 | Metric | Value |
 |--------|-------|
 | **Unique primitives** | 84 |
-| **Languages** | 3 (TypeScript, Python, Go) |
-| **Total implementations** | 252 |
+| **Languages** | 4 (TypeScript, Python, Go, Reasoning) |
+| **Total implementations** | 336 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 all 256 scored primitives, all 5 dimensions |
-| **Levels** | 9 (L0-L8) |
+| **Levels** | 11 (L-3 to L10) |
 
 ## Languages
 
@@ -81,13 +81,15 @@ One spec. Three idiomatic implementations. Each language on its own terms:
 | **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
 | **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
 | **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
-| **Total** | 57 | 63 | 45 | 30 | 21 | 9 | 9 | 9 | 9 | **252** |
+| **Reasoning** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
+| **Total** | 76 | 84 | 60 | 40 | 28 | 12 | 12 | 12 | 12 | **336** |
 
 ### Language-Native Patterns
 
 - **TypeScript**: Discriminated unions, generics, async/await, typed event maps, strict mode
 - **Python**: asyncio, context managers, dataclasses, Protocol types, `__all__` exports
 - **Go**: Goroutines, channels, context.Context, functional options, `(T, error)` returns, generics 1.22+
+- **Reasoning**: Behavioral specification language — pattern.md files express Given/Apply/Yield contracts, composition rules, failure modes, and antidotes in plain language. Serves as the universal spec layer that all code implementations must satisfy.
 
 ## The Council
 

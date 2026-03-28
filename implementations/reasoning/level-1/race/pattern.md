@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Race — Reasoning Pattern
 
 ## Pattern
@@ -37,6 +41,21 @@ Your API is slow. You assign three developers different optimization strategies:
 - **fallback**: Race picks the fastest; fallback picks the first that succeeds
 - **split**: Split fans out for analysis; race fans out for speed
 - **retry**: Race multiple parallel retries of the same approach
+
+## Loser Cancellation
+When the winner is decided, losing approaches must be cancelled — not just ignored. An approach that continues running after the race is decided wastes resources and may cause side effects that interfere with the winner's outcome.
+
+Cancellation is a first-class concern in race:
+- Losers must be notified that the race is over
+- Losers must accept the cancellation signal and stop cleanly
+- Any partial results from losers are discarded — they are not averaged or merged with the winner
+
+This requirement means race is only appropriate for operations that support cancellation. Approaches that cannot be stopped mid-execution are not safe to race.
+
+## First-Finish vs. First-Success
+Two common variants:
+- **First-finish**: Accept the result of whichever approach completes first, regardless of whether it succeeded or failed. Use when you want to bound time — a fast failure is still useful.
+- **First-success**: Ignore failures; accept the result of whichever approach first succeeds. If all fail, the race fails. Use when failures are uninformative and you just need any working result.
 
 ## Antidote
 **reduce** — When racing prizes speed over quality, reduce forces you to carefully consider all results rather than taking the first one.

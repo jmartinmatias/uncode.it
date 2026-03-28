@@ -140,6 +140,9 @@ LANGUAGES = {
     "go": list(range(11)),
     "reasoning": list(range(11)),
 }
+REASONING_CRITERIA_DIR = REPO / "council" / "reasoning"
+REASONING_IMPL_DIR = REPO / "implementations" / "reasoning"
+
 DIMS = ["correctness","performance","security","elegance","composability"]
 
 # ── File helpers ──────────────────────────────────────────────────────────────
@@ -278,6 +281,20 @@ Current implementation:
 ```
 
 Return ONLY the fixed implementation code, nothing else. No markdown fences."""
+
+def evaluate_reasoning_pattern(level: str, primitive: str, criterion_name: str) -> dict:
+    """Read a reasoning pattern and a council criterion, return a prompt dict for LLM evaluation."""
+    pattern_path = REASONING_IMPL_DIR / level / primitive / "pattern.md"
+    criterion_path = REASONING_CRITERIA_DIR / f"{criterion_name}.md"
+    pattern_content = pattern_path.read_text() if pattern_path.exists() else ""
+    criterion_content = criterion_path.read_text() if criterion_path.exists() else ""
+    return {
+        "pattern": pattern_content,
+        "criterion": criterion_content,
+        "level": level,
+        "primitive": primitive,
+        "criterion_name": criterion_name,
+    }
 
 def evaluate_dim(lang, level, name, dim, impl_text, test_text, spec_text):
     progress(f"Evaluating {C.YELLOW}{dim}{C.RESET}...")
@@ -482,7 +499,45 @@ def main():
     parser.add_argument("--max-rounds", type=int, default=3, help="Max fix iterations per primitive (default: 3)")
     parser.add_argument("--auto", action="store_true", help="Non-interactive mode (auto-continue on failure)")
     parser.add_argument("--resume", action="store_true", help="Resume from saved state")
+    parser.add_argument("--reasoning", action="store_true", help="Run reasoning pattern evaluation pipeline")
+    parser.add_argument("--reasoning-level", type=str, help="Level for --reasoning (e.g. level-1)")
+    parser.add_argument("--reasoning-primitive", type=str, help="Primitive for --reasoning (e.g. map)")
     args = parser.parse_args()
+
+    if args.reasoning:
+        _init_api()
+        criteria = [p.stem for p in REASONING_CRITERIA_DIR.glob("*.md")] if REASONING_CRITERIA_DIR.exists() else []
+        if not criteria:
+            print(f"{C.RED}No criteria found in {REASONING_CRITERIA_DIR}{C.RESET}")
+            sys.exit(1)
+        levels = [args.reasoning_level] if args.reasoning_level else [
+            d.name for d in REASONING_IMPL_DIR.iterdir() if d.is_dir()
+        ] if REASONING_IMPL_DIR.exists() else []
+        heading(f"Reasoning evaluation — {len(levels)} level(s), {len(criteria)} criteria")
+        for level in levels:
+            level_dir = REASONING_IMPL_DIR / level
+            if not level_dir.exists():
+                continue
+            primitives = [args.reasoning_primitive] if args.reasoning_primitive else [
+                d.name for d in level_dir.iterdir() if d.is_dir()
+            ]
+            for primitive in primitives:
+                for criterion_name in criteria:
+                    prompt_dict = evaluate_reasoning_pattern(level, primitive, criterion_name)
+                    if not prompt_dict["pattern"]:
+                        status(f"{C.DIM}skip {level}/{primitive} — no pattern.md{C.RESET}")
+                        continue
+                    status(f"Evaluating {C.CYAN}{level}/{primitive}{C.RESET} on {C.YELLOW}{criterion_name}{C.RESET}")
+                    prompt = (
+                        f"## Criterion: {criterion_name}\n\n{prompt_dict['criterion']}\n\n"
+                        f"## Pattern: {primitive} ({level})\n\n{prompt_dict['pattern']}\n\n"
+                        f"Score 1.0–5.0. Format:\nSCORE: X.X/5\nISSUES:\n- [issue]\nVERDICT: PASS or FAIL"
+                    )
+                    raw = call_api(prompt, max_tokens=600, context=f"{primitive}/{criterion_name}")
+                    score = parse_score(raw, criterion_name)
+                    score_color = C.GREEN if score and score >= 5.0 else C.YELLOW if score and score >= 4.5 else C.RED
+                    progress(f"{criterion_name}: {score_color}{score}/5{C.RESET}")
+        return
 
     interactive = not args.auto
     _init_api()

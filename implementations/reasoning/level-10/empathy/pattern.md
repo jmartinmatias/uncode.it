@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Empathy — Reasoning Pattern
 
 ## Pattern
@@ -37,6 +41,15 @@ A senior engineer mentors three junior developers. Without empathy, they give th
 - **mirror**: Mirror shows you your own reasoning; empathy builds a mirror for someone else's
 - **narrative**: Empathy's model of goals and preferences feeds into the story of a relationship's evolution
 - **notification-system**: Adapt how you deliver insights based on the empathy model's understanding of each recipient
+
+## Model Validity & Manipulation Prevention
+Empathy builds a model of another mind. This is high-risk: the model can be wrong, can become stale, and can be weaponized. Three constraints protect both the model and the modeled:
+
+1. **Observation-only inference**: The model must be built from observed behavior, not from category membership (role, demographic, background). Using category membership to pre-populate the model is stereotyping, not empathy. Every inference must be traceable to a specific observed interaction.
+2. **Confidence decay**: Inferences decay in confidence over time unless reinforced by new observations. An expertise assessment made 18 months ago without update should be treated as low-confidence. Stale inferences are worse than no inference — they create false certainty.
+3. **Consent and use boundary**: The empathy model must only be used to *serve* the modeled person — to communicate more effectively, to anticipate genuine needs. Using the model to persuade, manipulate, or exploit vulnerabilities crosses a fundamental ethical line. The test: would the modeled person consider the use of their model beneficial to them?
+
+The empathy model is a responsibility, not a tool. It should be held lightly, updated frequently, and used only in ways the modeled person would endorse.
 
 ## Antidote
 **identity** — When empathy's model becomes so elaborate that you're responding to your theory of someone rather than to what they actually said, return to identity: receive their words exactly as stated, without interpretation through your model.

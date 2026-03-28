@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Task Engine — Reasoning Pattern
 
 ## Pattern

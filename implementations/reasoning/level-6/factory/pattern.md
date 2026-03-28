@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Factory — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,16 @@ A team needs a new decision framework for evaluating acquisitions. The factory p
 - **council**: Use multi-lens evaluation to assess factory output quality
 - **evolver**: Feed factory results into evolutionary improvement cycles
 - **agent**: Use an agent to autonomously build reasoning capabilities to spec
+
+## Quality Gates & Termination
+Factory must terminate. Two conditions determine termination:
+
+1. **Pass condition**: A candidate scores above the defined threshold on all evaluation dimensions. The factory locks this candidate and stops.
+2. **Maximum attempts**: After a defined number of failed attempts, the factory stops and reports "spec unachievable" with the highest-scoring candidate seen. This is not failure — it is information. The spec may be too strict, the evaluation criteria inconsistent, or the problem fundamentally harder than expected.
+
+The threshold is the factory's most critical parameter. Set it too low and you ship mediocre reasoning tools. Set it too high and the factory iterates forever or gives up on achievable goals. The threshold should be set once per quality level and never adjusted mid-build — adjusting thresholds to pass failing candidates defeats the purpose.
+
+A candidate that passes on the fifth attempt is exactly as valid as one that passes on the first. The number of attempts is an efficiency concern, not a quality signal.
 
 ## Antidote
 **identity** — When the factory's production process over-engineers a reasoning capability, sometimes the simplest, most direct approach — just looking at the thing — is the right answer.

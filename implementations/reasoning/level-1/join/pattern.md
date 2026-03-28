@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Join — Reasoning Pattern
 
 ## Pattern
@@ -36,6 +40,15 @@ After a split evaluation of a job candidate (technical skills: strong, cultural 
 - **reduce**: Join combines a fixed set of results; reduce accumulates a variable-length collection
 - **pipe**: Join is the convergence stage after a split stage in a pipeline
 - **guard**: Validate the joined result before passing it downstream
+
+## Concurrent & Async Execution
+Join is the synchronization point for concurrent operations. Its behavioral contract changes depending on whether inputs can arrive at different times:
+
+- **Synchronous join**: All inputs are already available. Apply the combining function immediately. No waiting.
+- **Async join (wait-for-all)**: Inputs arrive at different times from concurrent operations. Wait until every input has arrived before invoking the combiner. The join does not begin until the last input lands — this is the fundamental difference from race, which begins as soon as the first arrives.
+- **Ordering**: Join does not impose an order on when inputs arrive, but the combining function receives all inputs in a defined, stable order — typically the order they were declared, not the order they completed.
+
+A join that times out before all inputs arrive is a partial join — explicitly not the same as a full join. Partial results should be surfaced as incomplete, not silently passed to the combiner. If partial joining is needed, compose join with timeout and handle the incomplete case explicitly.
 
 ## Antidote
 **split** — When joining collapses too aggressively into one answer, split reopens the analysis to multiple perspectives you may have lost.

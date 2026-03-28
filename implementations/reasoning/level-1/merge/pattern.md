@@ -1,3 +1,7 @@
+---
+reviewed: 2026-03-27
+---
+
 # Merge — Reasoning Pattern
 
 ## Pattern
