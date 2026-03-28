@@ -15,6 +15,9 @@ Oxygen's role in brewing is defined entirely by timing. At pitching, dissolved o
 
 ## Properties
 - **Pitching requirement** — 8–10 ppm dissolved O2 in wort; yeast cell membrane synthesis depends on it
+- **Free radical chain oxidation** — the mechanism of beer staling: oxygen reacts with lipids, polyphenols, and hop compounds via free radical chain reactions; each radical generates more radicals; the reaction is autocatalytic and accelerates with temperature and light exposure; trans-2-nonenal (cardboard), benzaldehyde (almond), and furfuryl ethyl ether (stale) are end products
+- **Redox potential (Eh)** — the oxidation-reduction potential of the beer in millivolts; fresh beer Eh ≈ −100 to −200 mV (reducing); oxidized beer Eh rises toward positive values; Eh is the underlying measurement that correlates with staleness across all flavor mechanisms
+- **Dissolved oxygen (DO)** — measured in ppb (parts per billion) or ppm post-fermentation; the actionable measurement at transfer and packaging points; DO meters at transfer pumps give real-time oxygen pickup data
 - **Post-fermentation damage** — even sub-ppm contact causes detectable staleness; oxidized flavors (cardboard, paper, sherry-like)
 - **Hop aroma degradation** — polyphenols and aromatic oils oxidize quickly; NEIPA styles especially vulnerable
 - **Transfer risk** — every vessel transfer is an oxygen exposure opportunity

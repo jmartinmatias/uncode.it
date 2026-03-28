@@ -15,7 +15,9 @@ CO2 is the byproduct of fermentation that becomes the product of carbonation. Ye
 
 ## Properties
 - **Volumes of CO2** — standard carbonation measure; 1.0 volumes (cask ale) to 3.5+ volumes (Belgian wheat); defined by style
-- **Temperature-pressure relationship** — CO2 solubility is temperature-dependent; colder beer holds more CO2 at given pressure
+- **Henry's Law** — CO2 solubility in liquid is directly proportional to partial pressure above it; the governing equation for carbonation: C = kH × P, where kH is temperature-dependent
+- **Solubility curve** — CO2 solubility increases as temperature decreases; at 0°C, beer holds roughly twice the CO2 that it holds at 20°C at the same pressure; equilibrium carbonation charts map temperature and pressure to volumes
+- **Supersaturation and nucleation** — CO2 can remain dissolved above equilibrium until a nucleation site (scratch, particle, protein) initiates bubble formation; poured beer appears flat until nucleation sites in the glass trigger effervescence
 - **Natural carbonation** — priming sugar added at packaging; yeast produces CO2 in sealed vessel
 - **Force carbonation** — CO2 gas injected at pressure; faster; controlled; no yeast activity required
 - **Protective function** — CO2 blanket over fermenting or conditioning beer prevents oxygen contact

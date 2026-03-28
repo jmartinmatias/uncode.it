@@ -24,6 +24,8 @@ Each ion has a specific effect:
 ## Properties
 - **Sulfate:Chloride ratio** — the primary lever for hop-forward vs. malt-forward character; ratio of 2:1 or higher favors bitterness; 1:2 or lower favors malt
 - **Calcium target** — 50–150 ppm is the practical range for most styles; below 50 ppm yeast health degrades; above 200 ppm astringency risk
+- **Hardness vs. alkalinity** — often confused; hardness is the concentration of calcium and magnesium ions (determines scale formation and yeast nutrition); alkalinity is the capacity to resist pH change, primarily from bicarbonate and carbonate (determines mash pH buffering); a water can be hard but low in alkalinity (Burton-on-Trent: high calcium sulfate, low bicarbonate) or soft but high in alkalinity (Dublin: low calcium, moderate bicarbonate from the limestone aquifer)
+- **Residual alkalinity (RA)** — Kolbach's formula for effective alkalinity after calcium and magnesium partially offset bicarbonate: RA = HCO₃⁻/61.0 − Ca²⁺/3.5 − Mg²⁺/7.1; the number that predicts mash pH shift; negative RA → mash pH falls; positive RA → mash pH rises; the key number for pale vs. dark malt compatibility
 - **Bicarbonate sensitivity** — dark malts buffer the mash naturally and tolerate higher bicarbonate; pale malts require low bicarbonate for proper mash pH
 - **Style dependency** — mineral targets are not universal; they are style-specific targets derived from historical brewing water profiles
 
