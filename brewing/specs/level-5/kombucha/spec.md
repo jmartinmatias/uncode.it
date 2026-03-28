@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L5
 type: family
-uncode_analog: loop
+uncode_analog: generator
 ---
 
 # Kombucha — L5 Brewing Primitive
@@ -44,4 +44,4 @@ Yield: tangy, lightly alcoholic fermented tea with organic acid character;
 - **fermentation-revival** — kombucha is part of the traditional fermented beverage revival
 
 ## uncode.it Analog
-**loop** — Kombucha is the `loop` primitive in its continuous form: the SCOBY continuously cycles through fermentation operations (yeast ferments sugar to alcohol; bacteria converts alcohol to acid) in an ongoing loop that never fully terminates — the SCOBY is passed to the next batch, the loop continues indefinitely across generations.
+**generator** — Kombucha is `generator`: each batch is a yielded value from an ongoing sequence that never terminates — the SCOBY is passed forward, starts the next batch, yields a new kombucha, passes forward again. Like a generator function that yields values one at a time while maintaining internal state across yields, the SCOBY maintains its microbial community across batches, yielding finished kombucha from each iteration while persisting its identity indefinitely.
