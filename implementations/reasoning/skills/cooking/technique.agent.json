@@ -1,1 +1,0 @@
-{"id":"technique","L":"cooking","class":"cooking","loop":null,"G":"ingredients + desired transformation (texture, flavor, structure) + available equipment","Y":"transformed ingredient with specified properties OR Err(technique prerequisites not met)","composes":["apply","guard","result"],"spawn":false,"cancel":true}

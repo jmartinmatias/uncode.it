@@ -1,9 +1,0 @@
-id: scale
-L: cooking
-class: cooking
-summary: "Multiply or divide all ingredient quantities by a factor, accounting for non-linear ingredients like spices and leavening."
-G: "recipe (ingredient list + steps) + target serving count"
-A: "map(ingredients, fn=multiply_by_ratio); ratio = target/original; flag non-linear elements"
-Y: "scaled ingredient list + adjusted timing notes"
-composes: ["map", "ratio", "guard"]
-antidote: ratio

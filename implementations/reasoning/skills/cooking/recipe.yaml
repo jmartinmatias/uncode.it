@@ -1,9 +1,0 @@
-id: recipe
-L: cooking
-class: cooking
-summary: "Execute a dish as a sequential transformation pipeline where each step's output becomes the next step's input."
-G: "dish goal + available ingredients + constraints"
-A: "pipe(mise-en-place → prep → cook → finish → plate); each step transforms the previous output"
-Y: "completed dish or the step where the pipeline failed with reason"
-composes: ["pipe", "timeout", "guard", "try-catch"]
-antidote: mise-en-place

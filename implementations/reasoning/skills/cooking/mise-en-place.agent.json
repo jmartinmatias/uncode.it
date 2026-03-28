@@ -1,1 +1,0 @@
-{"id":"mise-en-place","L":"cooking","class":"cooking","loop":null,"G":"recipe + available prep time + number of hands","Y":"organized set of prepped components ready for assembly, OR the blocking dependency to resolve first","composes":["split","join","pipe"],"spawn":false,"cancel":true}

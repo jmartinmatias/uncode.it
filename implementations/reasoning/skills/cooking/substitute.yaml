@@ -1,9 +1,0 @@
-id: substitute
-L: cooking
-class: cooking
-summary: "Find a replacement for a missing ingredient by trying alternatives in order, checking each against the ingredient's role in the dish."
-G: "recipe + missing ingredient + available pantry"
-A: "fallback(primary, [alt1, alt2, ...], each_checked_against=flavor_role_in_dish)"
-Y: "modified recipe with substitute + note on how it changes the dish, OR Err(no adequate substitute)"
-composes: ["fallback", "result", "flavor-profile"]
-antidote: technique

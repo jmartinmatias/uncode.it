@@ -1,1 +1,0 @@
-{"id":"season","L":"cooking","class":"cooking","loop":null,"G":"dish in progress + target flavor balance","Y":"balanced dish OR Err(over-seasoned — cannot recover)","composes":["retry","guard","tap"],"spawn":false,"cancel":true}

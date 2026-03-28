@@ -1,1 +1,0 @@
-{"id":"ratio","L":"cooking","class":"cooking","loop":null,"G":"dish type + target quantity","Y":"precise quantities derived from the ratio + scale","composes":["constant","scale","guard"],"spawn":false,"cancel":true}

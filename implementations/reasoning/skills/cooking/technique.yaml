@@ -1,9 +1,0 @@
-id: technique
-L: cooking
-class: cooking
-summary: "Apply a cooking method to ingredients to achieve a specific transformation, using sensory cues as endpoint indicators."
-G: "ingredients + desired transformation (texture, flavor, structure) + available equipment"
-A: "apply(technique, to=ingredients); verify prerequisites; use sensory cues for endpoint"
-Y: "transformed ingredient with specified properties OR Err(technique prerequisites not met)"
-composes: ["apply", "guard", "result"]
-antidote: substitute

@@ -1,1 +1,0 @@
-{"id":"scale","L":"cooking","class":"cooking","loop":null,"G":"recipe (ingredient list + steps) + target serving count","Y":"scaled ingredient list + adjusted timing notes","composes":["map","ratio","guard"],"spawn":false,"cancel":true}
