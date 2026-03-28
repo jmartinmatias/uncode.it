@@ -200,6 +200,8 @@ planning/                       unplan.it — planning primitives (L0-L9)
 assessing/                      unassess.it — assessment primitives (L0-L9)
 mixology/                       unmix.it — mixology primitives (L0-L9)
 brewing/                        unbrew.it — brewing primitives (L0-L9)
+writing/                        unwrite.it — copywriting primitives (L0-L9)
+storytelling/                   untell.it — storytelling primitives (L0-L9)
 
 council/                        Evaluation criteria
   {typescript,python,go}/       Language-specific council rules
@@ -238,8 +240,10 @@ Every primitive in every library cross-references its closest **uncode.it** anal
 | **unassess.it** | Assessment | 85 | `assessing/` |
 | **unmix.it** | Mixology & cocktails | 85 | `mixology/` |
 | **unbrew.it** | Brewing & fermentation | 85 | `brewing/` |
+| **unwrite.it** | Copywriting | 85 | `writing/` |
+| **untell.it** | Storytelling | 85 | `storytelling/` |
 
-**Total: 856 primitives across 10 domains.**
+**Total: 1,026 primitives across 12 domains.**
 
 Each library contains:
 - `README.md` — library overview and usage
