@@ -191,6 +191,16 @@ implementations/                Idiomatic projections
   python/level-{0-7}/           Python implementations
   go/level-{0-7}/               Go implementations
 
+cooking/                        uncooking.it — culinary primitives (L0-L9)
+coaching/                       uncoach.it — coaching primitives (L0-L9)
+management/                     unmanage.it — management primitives (L0-L9)
+trading/                        untrade.it — trading primitives (L0-L9)
+investing/                      uninvest.it — investing primitives (L0-L9)
+planning/                       unplan.it — planning primitives (L0-L9)
+assessing/                      unassess.it — assessment primitives (L0-L9)
+mixology/                       unmix.it — mixology primitives (L0-L9)
+brewing/                        unbrew.it — brewing primitives (L0-L9)
+
 council/                        Evaluation criteria
   {typescript,python,go}/       Language-specific council rules
 
@@ -203,6 +213,40 @@ scripts/                        Dark factory automation
   planner.py                    Spec generation
   publish.py                    Publishing pipeline
 ```
+
+## The un*.it Family
+
+uncode.it is the first of a family of universal primitive libraries. Each applies the same principle — strip a domain down to its irreducible elements and map them from atoms to philosophy — to a different human domain.
+
+Every library follows the same structure:
+- **L0–L2**: Atoms → Operations → Structures (the irreducible building blocks)
+- **L3–L5**: Techniques → Patterns → Complete forms (how primitives combine)
+- **L6–L8**: Systems → Traditions → Evolution (how the domain organizes and changes)
+- **L9**: Philosophy (why the domain exists)
+
+Every primitive in every library cross-references its closest **uncode.it** analog — revealing the structural isomorphisms between domains. A cooking `ratio` is a `constant`. A trading `stop` is a `guard`. A coaching `learning-loop` is `retry` with adaptation. A brewing `fermentation` is a `loop` that runs until yeast exhausts its substrate.
+
+| Library | Domain | Primitives | Root |
+|---------|--------|-----------|------|
+| **uncode.it** | Computational reasoning | 84 | `implementations/reasoning/` |
+| **uncooking.it** | Culinary arts | 91 | `cooking/` |
+| **uncoach.it** | Coaching & development | 85 | `coaching/` |
+| **unmanage.it** | Management | 85 | `management/` |
+| **untrade.it** | Trading | 85 | `trading/` |
+| **uninvest.it** | Investing | 85 | `investing/` |
+| **unplan.it** | Planning | 85 | `planning/` |
+| **unassess.it** | Assessment | 85 | `assessing/` |
+| **unmix.it** | Mixology & cocktails | 85 | `mixology/` |
+| **unbrew.it** | Brewing & fermentation | 85 | `brewing/` |
+
+**Total: 856 primitives across 10 domains.**
+
+Each library contains:
+- `README.md` — library overview and usage
+- `ONTOLOGY.md` — taxonomy of what exists in this domain
+- `EPISTEMOLOGY.md` — how knowledge is generated and validated, with a falsification criterion
+- `specs/level-{0-9}/{primitive}/spec.md` — individual primitive specs
+- `examples/` — use cases showing primitives composing in real scenarios
 
 ## License
 
