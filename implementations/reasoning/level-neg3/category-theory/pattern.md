@@ -20,6 +20,14 @@ Yield: [structural insights that apply universally — independent of the specif
 - When you need to prove that a transformation preserves important properties (functors)
 - When reasoning about how systems can be translated between domains while preserving structure
 
+## How It Works
+1. Identify the objects: the things in your domain (types, systems, concepts — their internal details are irrelevant)
+2. Identify the morphisms: the relationships or transformations between objects — what can be mapped to what
+3. Check composition: for every pair of composable morphisms `f: A → B` and `g: B → C`, confirm `g ∘ f: A → C` is well-defined and associative
+4. Verify identity: confirm every object has an identity morphism that composes neutrally with all other morphisms
+5. When two domains have the same structure, define a functor: a mapping that preserves objects, morphisms, and composition across the boundary
+6. Use natural transformations to compare functors — proving that two translation strategies are equivalent in structure
+
 ## Core Concepts
 - **Object**: A thing in the domain. Not defined by its internal structure — only by its relationships to other objects.
 - **Morphism (arrow)**: A relationship or transformation between two objects. `f: A → B` means "there is a way to go from A to B."

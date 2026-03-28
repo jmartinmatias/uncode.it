@@ -20,6 +20,14 @@ Yield: [a derived claim that is true or false based on the logical combination o
 - When you need to reason about what must NOT be true (NOT gate)
 - As the foundation for guard conditions, validation logic, and any reasoning that involves conditions
 
+## How It Works
+1. Identify each discrete claim in the problem and assign it a truth value (true or false)
+2. Determine how the claims combine: must all hold (AND), must at least one hold (OR), must one be absent (NOT)
+3. Build the composite expression using the appropriate connectives
+4. Evaluate: propagate truth values through the expression using the operation rules
+5. Where the composite is false, De Morgan's laws reveal the equivalent failure conditions in a more readable form
+6. Simplify using algebraic laws (idempotence, double negation, distribution) to reduce complexity before acting
+
 ## Core Operations
 - **AND (∧)**: Both A and B must be true. One false makes the whole false. Used for required conditions.
 - **OR (∨)**: At least one of A or B must be true. One true makes the whole true. Used for alternatives.

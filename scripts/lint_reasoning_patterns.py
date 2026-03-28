@@ -134,7 +134,7 @@ def main():
     args = parser.parse_args()
 
     if args.path:
-        target = Path(args.path)
+        target = Path(args.path).resolve()
         patterns = [target] if target.is_file() else list(target.glob("*/*/pattern.md"))
     else:
         patterns = sorted(REASONING_DIR.glob("*/*/pattern.md"))

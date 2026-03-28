@@ -52,11 +52,13 @@ PYTHON_DIR_ALIASES: dict[str, str] = {
     "or": "or_",
     "is-type": "is_type",
     "select": "select-pattern",
-    "tap-l1": "tap",
 }
 
-# Go / TS directory aliases (currently none known, but extensible)
-TS_DIR_ALIASES: dict[str, str] = {}
+# TS directory aliases: spec_name -> ts_dir_name
+# tap-l1 is a TS-only duplicate of tap at level-1; maps to canonical spec name "tap"
+TS_DIR_ALIASES: dict[str, str] = {
+    "tap": "tap-l1",  # TS level-1 has tap-l1 dir; canonical spec name is "tap"
+}
 GO_DIR_ALIASES: dict[str, str] = {}
 
 DIR_ALIASES: dict[str, dict[str, str]] = {
@@ -709,8 +711,8 @@ def check_reasoning_coverage(verbose: bool = False) -> dict:
     reasoning_dir = IMPL_DIR / "reasoning"
     code_langs = [l for l in LANGUAGES]  # typescript, python, go
 
-    # Collect all primitives across code languages
-    code_primitives: set[tuple[str, str]] = set()
+    # Collect all primitives across code languages (with lang for alias resolution)
+    code_primitives_with_lang: list[tuple[str, str, str]] = []  # (level, lang, prim)
     for lang in code_langs:
         lang_dir = IMPL_DIR / lang
         if not lang_dir.exists():
@@ -720,7 +722,7 @@ def check_reasoning_coverage(verbose: bool = False) -> dict:
                 continue
             for prim_dir in level_dir.iterdir():
                 if prim_dir.is_dir():
-                    code_primitives.add((level_dir.name, prim_dir.name))
+                    code_primitives_with_lang.append((level_dir.name, lang, prim_dir.name))
 
     # Collect reasoning primitives
     reasoning_primitives: set[tuple[str, str]] = set()
@@ -732,11 +734,17 @@ def check_reasoning_coverage(verbose: bool = False) -> dict:
                 if (prim_dir / "pattern.md").exists():
                     reasoning_primitives.add((level_dir.name, prim_dir.name))
 
-    # Normalize code primitives (resolve python aliases)
+    # Normalize code primitives to canonical spec names.
+    # DIR_ALIASES format: spec_name -> lang_dir_name (used to find impl dirs from spec names).
+    # Here we need the reverse: lang_dir_name -> spec_name, to normalize raw dir scans.
+    # Build a reverse map per language: dir_name -> spec_name.
+    reverse_by_lang: dict[str, dict[str, str]] = {}
+    for lang, lang_aliases in DIR_ALIASES.items():
+        reverse_by_lang[lang] = {dir_name: spec_name for spec_name, dir_name in lang_aliases.items()}
+
     normalized_code: set[tuple[str, str]] = set()
-    reverse_aliases = {v: k for k, v in PYTHON_DIR_ALIASES.items()}
-    for level, prim in code_primitives:
-        canonical = reverse_aliases.get(prim, prim)
+    for level, lang, prim in code_primitives_with_lang:
+        canonical = reverse_by_lang.get(lang, {}).get(prim, prim)
         normalized_code.add((level, canonical))
 
     missing_from_reasoning = sorted(normalized_code - reasoning_primitives)

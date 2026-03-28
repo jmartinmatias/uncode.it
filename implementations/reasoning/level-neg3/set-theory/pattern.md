@@ -21,6 +21,14 @@ Yield: [membership decisions, overlaps (intersection), unions, and exclusions (d
 - When you need to isolate what's unique to one group vs another (difference)
 - As the foundation for any reasoning that involves categories, collections, or classification
 
+## How It Works
+1. Define the sets: give each group a name and a membership criterion
+2. Ask the membership question (∈) for any element whose classification is in doubt
+3. Derive relationships: is one set contained in another (⊆)? Are they equal?
+4. Combine or separate sets using union (∪), intersection (∩), difference (\), or complement
+5. Use the derived set as input to the next reasoning step — sets compose naturally
+6. Verify using set laws (De Morgan's, distributivity) to confirm the derivation holds
+
 ## Core Operations
 - **Membership (∈)**: Is this element in this set? The most primitive question in classification.
 - **Subset (⊆)**: Does every element of A also belong to B? Used to establish hierarchy and containment.

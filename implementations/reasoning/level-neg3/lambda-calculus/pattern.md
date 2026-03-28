@@ -20,6 +20,14 @@ Yield: [a reduced expression — the result of applying all functions to their a
 - When you need to pass behavior (not just data) as an argument
 - When building higher-order reasoning: functions that take functions as input and produce functions as output
 
+## How It Works
+1. Abstract the behavior: name the input(s) and express the transformation as a body (λx. body)
+2. Apply the function to an argument: substitute the argument for the parameter throughout the body
+3. Reduce (beta reduction): simplify the substituted expression step by step until no more reductions are possible
+4. Curry multi-argument functions: convert `f(x, y)` into `λx. (λy. body)` — each application returns a function expecting the next argument
+5. Treat the result as a value that can itself be passed, stored, or further applied
+6. Stop when the expression is in normal form — no more beta reductions are possible
+
 ## Core Operations
 - **Abstraction (λx. body)**: Define a function. "Given x, produce body." This is how behavior is named and deferred.
 - **Application (f a)**: Apply a function f to argument a. This is how behavior is executed.
