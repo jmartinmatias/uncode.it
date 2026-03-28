@@ -18,10 +18,12 @@ The calculation is precise: the brewer needs to know how many gravity points rem
 Spunding is traditional in German lager production, where the technique is called "Speise" in some variants. It is philosophically aligned with the craft of using the beer's own biological activity to complete itself — the same principle as krausening and bottle conditioning, but in the primary vessel. Modern craft brewers increasingly use spunding as a quality technique to minimize exogenous CO2 use and preserve hop aroma by keeping the vessel positive-pressure throughout fermentation.
 
 ## Properties
-- **Spunding valve** — pressure relief valve set to target PSI; opens when internal pressure exceeds setpoint; maintains constant pressure ceiling
-- **Seal gravity** — the gravity point at which the vessel is sealed; must be calculated from target CO2, fermentation temperature (residual CO2), and remaining fermentables
-- **Target pressure** — PSI corresponding to target CO2 volumes at fermentation temperature; use carbonation chart
-- **Transfer pressure** — beer transferred under pressure to serving vessel; maintaining CO2 from seal through service avoids oxygen pickup and preserves carbonation
+- **Spunding valve** — a pressure relief valve (also called a variable relief valve) set to a target PSI setpoint; opens when internal pressure exceeds the setpoint, venting excess CO2; closes when pressure drops back to setpoint; maintains a constant pressure ceiling in the vessel; available as dial-adjustable (precise) or spring-loaded (less precise but simpler)
+- **Seal gravity** — the gravity point at which the vessel is sealed; calculated from: (target CO2 volumes - residual CO2 from fermentation temperature) expressed as gravity points of remaining fermentable sugar; example: targeting 2.5 vol at 18°C (residual 0.85 vol) → need 1.65 vol from remaining sugar → approximately 3.5–4 gravity points; seal at FG + 4 points
+- **Target pressure** — PSI corresponding to target CO2 volumes at fermentation temperature; derived from the Henry's Law carbonation chart; sealing too early allows CO2 to build above the spunding valve setpoint and bleed off, wasting carbonation potential
+- **Speise** — the traditional German alternative to gravity-based spunding; adding a measured quantity of fresh, unfermented wort (Speise) to the nearly-complete fermentation at sealing; the Speise provides a known fermentable sugar load that produces precisely calculated CO2; used in traditional German lager production where Speise is saved from each brew
+- **Transfer pressure** — all transfers from seal point through service must be conducted under CO2 pressure; opening the vessel to atmosphere after sealing loses all accumulated CO2; requires closed transfer equipment (carbonation stone, pressure-transfer fittings, closed-top kegs)
+- **Oxygen exclusion benefit** — spunding keeps the vessel under positive CO2 pressure throughout the end of fermentation; atmospheric oxygen cannot enter a pressurized vessel; this is the primary quality advantage over conventional fermentation-then-force-carbonate workflow for hop-sensitive beers
 
 ## Behavior
 ```

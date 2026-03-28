@@ -28,10 +28,12 @@ The key measurement points in a brew day:
 - **Package carbonation** — verifies CO2 volumes in finished product
 
 ## Properties
-- **Instrument calibration** — uncalibrated instruments produce confident wrong measurements; hydrometers need temperature correction; pH meters require fresh calibration solution before each use
-- **Measurement timing** — gravity measured at 60°F and at 140°F are different numbers; always correct for temperature or measure at the same reference temperature
-- **Recording** — measurement without recording is ephemeral; a brew log converts measurements into a reproducible recipe and a diagnostic record
-- **Sampling discipline** — samples taken for measurement must be representative; a sample from the top of the kettle before stirring is not representative of the whole
+- **Instrument calibration** — uncalibrated instruments produce confident wrong measurements; pH meters require two-point calibration with fresh buffer solutions (pH 4.01 and pH 7.00) before each use; hydrometers need temperature correction tables; refractometers need calibration with distilled water to set the zero point
+- **Measurement timing** — gravity measured at 60°F and at 140°F are different numbers from the same sample; always correct for temperature using the hydrometer's calibration table or a temperature correction calculator; refractometers read as Brix and require a Brix-to-SG conversion factor (typically 1.04)
+- **Refractometer correction after fermentation** — alcohol in fermenting/fermented beer changes the refraction index; Brix readings from a refractometer on beer with alcohol are inaccurate without a correction factor; the Terrill-Gossett formula corrects for this: FG = 1.0000 − 0.0044342 × OGBrix + 0.011688 × FGBrix − 0.0008348 × FGBrix²
+- **Forced diacetyl test** — a measurement technique: draw a sample, warm to 60°C for 10–15 minutes, then cool and smell; diacetyl precursors (alpha-acetolactate) are converted to diacetyl by the heat, revealing residual diacetyl potential that the yeast would otherwise handle if given more time; the test confirms readiness to cold-crash
+- **Recording** — measurement without recording is ephemeral; a brew log converts measurements into a reproducible recipe and a diagnostic record; digital logging (BeerSmith, Brewer's Friend, Notion, spreadsheet) enables cross-batch trend analysis that handwritten notes cannot
+- **Sampling discipline** — samples must be representative of the bulk; draw from below the surface on a stratified vessel; stir or recirculate before sampling; measure in duplicate when a result is unexpected; never sample just once and assume confidence
 
 ## Behavior
 ```

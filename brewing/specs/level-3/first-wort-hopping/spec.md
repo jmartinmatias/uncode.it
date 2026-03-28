@@ -22,10 +22,12 @@ First-wort hopping occupies a distinct position because of what happens during t
 The mechanism is partially understood but not fully resolved. Research suggests that the pre-boil extraction produces different ratios of iso-alpha acid isomers and different polyphenol-protein binding patterns than hot-side additions. The practical result is consistent: first-wort-hopped beers are described as having bitterness that "belongs to the beer" rather than sitting on top of it.
 
 ## Properties
-- **Addition timing** — hops go into the empty kettle before wort collection begins; they are present for the entire run-off plus the full boil
-- **IBU calculation** — first-wort hops contribute approximately the same IBUs as a 30-minute boil addition at the same rate; calculator adjustment is required; do not treat as a 60-minute addition
-- **Variety selection** — noble hops (Hallertau, Tettnanger, Saaz) excel at first-wort hopping; the technique was developed in German lager tradition where these varieties dominate
-- **Volume at addition** — hops are added to an empty or partially filled kettle; as wort covers the hops, extraction begins at whatever temperature the first runnings arrive
+- **Addition timing** — hops go into the empty kettle before wort collection begins; they are present for the entire run-off (at sub-boiling temperatures) plus the full boil; the total time in the kettle is substantially longer than any standard boil addition
+- **IBU calculation** — first-wort hops contribute approximately the same IBUs as a 30-minute boil addition (not 60 minutes) despite being in the kettle for 90–120+ minutes; the extended sub-boiling pre-steep extracts polyphenols and oils before isomerization begins; calculator adjustment is required
+- **Mechanism** — the pre-boil extraction produces different polyphenol-protein binding patterns than boil-temperature additions; research (Preis et al. 1999, published in Brauwelt) found first-wort hopping produced beers rated as having finer, more pleasant hop aroma and smoother bitterness by trained panels; the mechanism is partially understood — different iso-alpha acid isomers and polyphenol binding are implicated
+- **Variety selection** — noble hops (Hallertau Mittelfrüh, Tettnanger, Saaz, Spalt) excel at first-wort hopping; the technique was developed in German lager tradition where these varieties dominate; high-alpha bittering varieties produce coarser bitterness that the technique's smoothing effect cannot fully resolve
+- **Volume at addition** — hops are added to an empty or partially filled kettle; first runnings arrive at approximately 70–75°C (wort has cooled from mash temperature in the lines); extraction begins at this temperature and increases as more hot wort covers the hops
+- **Hot break interaction** — hops present during the boil interact with hot break (coagulating proteins); first-wort hops are embedded in the hot break formation process from the earliest phase; some brewers report cleaner, more cohesive hot break with first-wort hopping
 
 ## Behavior
 ```

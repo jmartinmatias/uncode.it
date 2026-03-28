@@ -22,10 +22,12 @@ The primary acidification targets in brewing:
 Acids used: lactic acid (clean, neutral flavor impact at typical doses), phosphoric acid (flavorless, common in commercial brewing), acidulated malt (malt kilned with Lactobacillus, adds a small amount of acid per percentage of grist), citric acid (less common, some flavor contribution).
 
 ## Properties
-- **Acid type** — lactic, phosphoric, acidulated malt, citric; each has a different flavor profile at high doses; lactic and phosphoric are preferred for clean flavor
-- **Dose sensitivity** — small additions have large pH effects; a 1 mL overshoot of lactic acid in 5 gallons can drop pH 0.2–0.3 units; measure and add in small increments
-- **Temperature dependence** — pH reads differently at different temperatures; calibrate meter and measure at a consistent temperature (room temp or mash temp, not both)
-- **Buffer capacity** — high-alkalinity water requires more acid to move pH; the buffering capacity of the water and grain must be understood to predict dose
+- **Acid type** — lactic acid (clean, neutral flavor at typical doses ≤1 mL/5 gallon; sour note detectable above 3–4 mL); phosphoric acid (flavorless; common in commercial brewing; 85% concentration; dangerous to handle); acidulated malt (Sauermalz; approximately 1–2% lactic acid by weight; adds approximately 0.1 pH unit per 1% of grist; easiest for beginners); citric acid (some citrus flavor contribution; used in wine and cider more than beer)
+- **Dose sensitivity** — small additions produce large pH effects; in a 5-gallon batch, 1 mL of 88% lactic acid drops pH approximately 0.1–0.2 units depending on water alkalinity; always add in 0.5–1 mL increments, measure, then continue; adding the full calculated dose at once is the most common dosing error
+- **Application point** — mash pH adjustment is most effective at mash-in before conversion begins; mid-mash corrections are less effective because buffering is already engaged; sparge water is acidified separately (target pH 5.5–5.8, not mash target); kettle acidification is used in sour beer production after lactic fermentation
+- **Temperature dependence** — pH reads approximately 0.35 units lower at mash temperature (65°C) than at room temperature (20°C); always measure and calibrate at the same temperature; most brewers measure at room temperature after a small cooled sample is drawn
+- **Buffer capacity** — the wort's resistance to pH change; high-alkalinity water (high bicarbonate) requires more acid to reach target pH because bicarbonate neutralizes acid; calculate residual alkalinity from water report before estimating acid dose; under-buffered water (soft/RO water) moves pH rapidly with small additions
+- **Campden tablet (potassium metabisulfite)** — used to neutralize chlorine and chloramine in tap water before brewing; not an acidifier, but often confused with pH management; 1 tablet per 10 gallons eliminates both chlorine and chloramine; required even when all other acidification is correct, since chloramine survives carbon filtration
 
 ## Behavior
 ```

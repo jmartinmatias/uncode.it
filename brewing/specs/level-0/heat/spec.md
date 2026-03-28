@@ -19,10 +19,13 @@ Heat is also the primitive that does harm when misapplied: scorching produces ha
 
 ## Properties
 - **Transfer mode** — conduction (direct flame/element contact), convection (circulating fluid), radiation (infrared); each affects heating uniformity and scorch risk
-- **Rate** — degrees per minute; too slow extends the mash; too fast risks scorching (especially in RIMS/HERMS systems)
+- **Rate** — degrees per minute; too slow extends the mash; too fast risks scorching (especially in RIMS/HERMS systems with thin liquid film on elements)
 - **Duration** — time under heat determines extent of chemical reaction; boil time directly controls isomerization and evaporation
-- **Distribution** — uneven heat distribution creates hot spots; hot spots scorch proteins and sugars
-- **Removal** — heat removal (chilling) is as critical as application; rapid cooling post-boil prevents DMS production and reduces contamination window
+- **Distribution** — uneven heat distribution creates hot spots; hot spots scorch proteins and sugars; recirculation systems (HERMS, RIMS) improve distribution by continuously moving wort past a heat source
+- **Maillard reaction** — heat-driven non-enzymatic browning between amino acids and reducing sugars; produces melanoidins, toasted flavors, and color; active above 140°C in the kiln; active at lower intensity during the boil (especially long boils and decoction); the mechanism that distinguishes Munich malt from pale malt and decoction wort from infusion wort
+- **DMS volatilization** — dimethyl sulfide (DMS), produced from S-methylmethionine (SMM) in pale malt, is driven off during the boil; requires a vigorous rolling boil with the kettle uncovered; covered boil or slow simmer retains DMS; a cooked-corn flavor in finished beer indicates insufficient DMS volatilization
+- **Evaporation rate** — typically 8–15% of kettle volume per hour; determines final wort volume; higher evaporation concentrates the wort (increases gravity) and drives off DMS and aromatic hop compounds; calculated into pre-boil volume targets
+- **Removal** — heat removal (chilling) is as critical as application; rapid cooling post-boil prevents DMS regeneration and reduces the contamination exposure window
 
 ## Behavior
 ```

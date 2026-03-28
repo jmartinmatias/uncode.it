@@ -28,10 +28,13 @@ The pattern has five stages:
 **Stage 5 — Recipe adjustment and rebrew**: adjust one or two variables based on comparative tasting findings; brew again; repeat Stage 4. Iterate until blind tasting produces no consistent preference or identified difference.
 
 ## Properties
-- **Blind tasting discipline** — serving both beers blind is not optional; confirmation bias produces false convergence; the brewer who knows which glass is theirs always rates theirs better
-- **Iteration count** — most clones require 2–4 iterations to achieve close approximation; rare clones converge in 1; some remain elusive indefinitely (proprietary yeast strains, local water that cannot be replicated)
-- **Variable isolation** — change one or two variables per iteration; changing five variables simultaneously prevents identifying which change produced the improvement
-- **Staleness management** — fresh clone beer vs. older commercial beer produces misleading comparisons; age both to the same approximate condition before comparing
+- **Blind tasting discipline** — serving both beers blind is not optional; confirmation bias is automatic and powerful; the brewer who knows which glass is theirs rates theirs better even when the beers are identical; use numbered cups, randomized by a third party; triangle test protocol (identify which of three samples is different, with two being identical) is more sensitive than simple side-by-side comparison
+- **Iteration count** — most clones require 2–4 iterations to achieve close approximation; rare clones converge in 1; some remain elusive indefinitely (proprietary yeast strains unavailable commercially; terroir-specific character from house wild yeast; water profiles from unique geological sources); knowing when to declare "close enough" is itself a skill
+- **Variable isolation** — change one or two variables per iteration; changing five variables simultaneously prevents identifying which change produced the improvement; the discipline of changing one variable is the experimental method applied to recipe development
+- **Information sources** — public brewer interviews (Good Beer Hunting, Craft Beer & Brewing, podcast transcripts); brewery website ingredient disclosures; GABF and World Beer Cup competition category scores (style placement provides style constraints); Beer Advocate and RateBeer detailed reviews (crowd-sourced sensory data); beer bloggers who document technical details; BJCP judge notes from competition entries
+- **Water profile reconstruction** — water is the most commonly overlooked clone variable; many brewing cities have published water profiles: Burton-on-Trent (high sulfate, calcium); Pilsen (nearly pure, very soft); Dublin (moderate bicarbonate); Munich (moderate carbonate); using the target brewery's source water profile often closes the gap that correct grain and hops cannot
+- **Staleness management** — the target commercial beer continues aging after purchase; a clone brewed today compared to a commercial bottle from last month is comparing different states; purchase commercial beer as fresh as possible (check production dates); compare both beers at similar ages from their respective package dates
+- **Proprietary yeast ceiling** — some clones cannot fully converge because the target uses a proprietary house yeast; find the closest commercially available strain by researching the brewery's regional tradition; Belgian Saison with W-3724 might approximate a house strain but can never reproduce it exactly; this is a known limitation of the pattern
 
 ## Behavior
 ```

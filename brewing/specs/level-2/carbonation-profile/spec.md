@@ -30,10 +30,13 @@ Two methods, each with distinct calculations:
 - The residual CO2 already dissolved in beer (from fermentation temperature) must be subtracted from the target
 
 ## Properties
-- **Target CO2 volumes** — style-specific: 1.8–2.2 (cask ales); 2.2–2.6 (most American ales and lagers); 2.6–3.0 (Belgian ales, wheat beers); 3.0–4.0 (Berliner Weisse, Champagne)
-- **Method** — forced (keg, brite tank) or natural (bottle, cask, keg with priming sugar); the method determines the calculation
-- **Residual CO2** — beer retains dissolved CO2 from fermentation; residual CO2 is a function of fermentation temperature; must be subtracted when calculating natural conditioning additions
-- **Beer temperature at carbonation** — for forced carb: the lower the temperature, the faster and more efficiently CO2 dissolves; for natural conditioning: warmer conditioning temperatures speed the process but require more precise sugar calculation
+- **Target CO2 volumes** — style-specific: 1.0–1.5 (cask-conditioned real ale); 1.8–2.2 (English bottle-conditioned ales); 2.2–2.6 (most American ales and lagers); 2.6–3.0 (Belgian ales, wheat beers, saison); 3.0–4.0 (Berliner Weisse, Champagne, highly carbonated wheat beers)
+- **Method** — forced (keg, brite tank; CO2 injected under pressure) or natural (bottle, cask, keg with priming sugar; secondary fermentation produces CO2 in sealed vessel); the method determines the calculation approach; mixed method (priming sugar in keg) is also used
+- **Residual CO2** — beer retains dissolved CO2 from fermentation; residual CO2 at standard fermentation temperatures: 15°C → ~1.0 vol; 18°C → ~0.85 vol; 21°C → ~0.75 vol; must be subtracted when calculating natural conditioning additions to avoid over-carbonation
+- **Beer temperature at forced carbonation** — CO2 solubility follows Henry's Law; colder beer absorbs CO2 at lower pressure; a target of 2.5 volumes at 2°C requires approximately 10 PSI; at 10°C requires approximately 17 PSI; at 20°C requires approximately 32 PSI; always carbonate at serving temperature
+- **Nitrogen carbonation** — nitrogen-served beers (stouts, nitro ales) use a CO2/N2 blend (typically 25% CO2, 75% N2) at higher pressure (30–40 PSI serving); the nitrogen produces smaller, creamier bubbles than CO2 alone; nitrogen is much less soluble in beer than CO2 and does not significantly carbonate; the CO2 fraction provides the carbonation level (typically 1.1–1.3 volumes for nitro style)
+- **Priming sugar types** — corn sugar/dextrose (100% fermentable; standard reference for calculators); table sugar/sucrose (100% fermentable after invertase hydrolysis; slightly higher sugar content per gram than dextrose); dried malt extract (approximately 80% fermentable; adds slight malt character); must sugar (fermentability varies by style)
+- **Carbonation decay** — sealed containers maintain carbonation indefinitely if headspace oxygen is minimal and the seal is intact; pasteurized packaged beer loses carbonation slowly through permeation of the package material (especially PET plastic); cans and glass are effectively impermeable to CO2 loss
 
 ## Behavior
 ```

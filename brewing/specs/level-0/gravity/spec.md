@@ -16,9 +16,12 @@ Gravity is brewing's primary measurement. Original gravity (OG) measured at pitc
 ## Properties
 - **Original gravity (OG)** — measured in specific gravity units (1.050, 1.080) or degrees Plato; reflects wort sugar concentration at pitch
 - **Final gravity (FG)** — measured at fermentation completion; residual sugars; determines body and sweetness
-- **Apparent attenuation** — (OG - FG) / (OG - 1.000) × 100%; percentage of sugars consumed
-- **ABV estimation** — (OG - FG) × 131.25 ≈ alcohol by volume percentage
-- **Measurement tools** — hydrometer (absolute; inexpensive), refractometer (quick; requires correction after fermentation), digital densitometer (most accurate)
+- **Apparent attenuation** — (OG - FG) / (OG - 1.000) × 100%; percentage of sugars consumed; "apparent" because alcohol is less dense than water, so FG understates true residual extract
+- **Real attenuation** — corrects for the density effect of alcohol; true attenuation is 0.82 × apparent attenuation; used in commercial QC and lab analysis
+- **ABV estimation** — (OG - FG) × 131.25 ≈ alcohol by volume percentage; accurate within ±0.3% for normal gravity ranges; high-gravity beers require more precise calculation
+- **Degrees Plato** — the preferred scale in commercial brewing; 1°P ≈ 4 specific gravity points; 12°P = 1.048 SG; based on the mass fraction of sucrose in solution
+- **Measurement tools** — hydrometer (absolute; inexpensive; temperature-corrected at 60°F); refractometer (quick; requires wort correction factor of 1.04 and Brix-to-SG conversion; reading changes after fermentation begins due to alcohol presence); digital densitometer (most accurate; Anton Paar DMA series is the commercial standard)
+- **Terminal gravity confirmation** — fermentation is complete when gravity is stable across two readings taken 48 hours apart at the same temperature; a single reading is not confirmation
 
 ## Behavior
 ```

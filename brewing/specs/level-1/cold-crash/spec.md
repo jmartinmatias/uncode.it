@@ -18,10 +18,12 @@ At fermentation temperatures (65–72°F), yeast stays in suspension. Drop the t
 Cold-crashing is not conditioning. `Condition` is about flavor development and maturation — the biological and chemical changes that make beer taste better over time. Cold-crash is a physical separation operation — it changes what is suspended, not what is dissolved. A cold-crashed beer that hasn't conditioned long enough still tastes green. A conditioned beer that isn't cold-crashed is still hazy.
 
 ## Properties
-- **Target temperature** — 32–35°F (0–2°C) is standard; the closer to freezing the better the clarity, provided the beer doesn't freeze
-- **Duration** — 24–72 hours is typical; longer produces better clarity up to a point of diminishing returns (48–72 hours usually sufficient)
-- **Vessel pressure** — open fermentors risk oxygen pickup during temperature drop; maintaining CO2 pressure or purging with CO2 before crashing prevents oxidation
-- **Fining compatibility** — gelatin, isinglass, and other finings work faster and more completely when combined with cold-crashing; they are often added at crash temperature
+- **Target temperature** — 32–35°F (0–2°C) is standard; the closer to freezing the better the clarity, provided the beer doesn't freeze; alcohol depression of freezing point means 5% ABV beer freezes at approximately −2°C, not 0°C
+- **Duration** — 24–72 hours is typical; most yeast drops within 48 hours; protein-polyphenol chill haze complexes require 48–72 hours to fully precipitate; longer crashing produces marginal additional clarity
+- **Chill haze mechanism** — certain proteins and polyphenols that are soluble at fermentation temperature complex and precipitate when cold; these are the primary haze-forming compounds in clear-style beers; cold-crashing is the only way to remove them without silica gel or PVPP fining
+- **Vessel pressure** — temperature drop creates a partial vacuum in unpressurized fermentors; air is drawn through the airlock; CO2 blanket (maintain positive pressure with a spunding valve, or purge the headspace before crashing) prevents oxidation during this vulnerable step
+- **Fining synergy** — gelatin fining is most effective added at the beginning of the cold crash (32–35°F); gelatin carries a positive charge that attracts negatively-charged yeast cells; the cold temperature slows Brownian motion, allowing the gelatin-yeast complexes to settle faster; isinglass (collagen from fish swim bladder) works by the same electrostatic mechanism
+- **Hazy style exception** — NEIPA, hefeweizen, Bavarian weizen, and other intentionally hazy styles should not be cold-crashed to clarity or should be cold-crashed only partially; the desired haze (hop polyphenols, yeast, protein) is precipitated by cold-crashing and cannot be returned; clarity target must match style target
 
 ## Behavior
 ```

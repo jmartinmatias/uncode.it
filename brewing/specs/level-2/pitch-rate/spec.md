@@ -27,10 +27,13 @@ A 20-liter batch at 1.052 (13°P) at 0.75 M/mL/°P requires:
 A standard 11g dry yeast packet contains ~200 billion viable cells. One packet is approximately correct for this batch. Two packets would over-pitch. This is the calculation most homebrewers skip and most fermentation problems trace back to.
 
 ## Properties
-- **Target rate** — style-dependent: 0.5 M/mL/°P (high-ester); 0.75 M/mL/°P (clean ale); 1.0–1.5 M/mL/°P (lager)
-- **Cell viability** — liquid yeast loses viability over time; a 3-month-old pack at 60% viability has 60% of labeled cells available; viability decay must be factored into the calculation
-- **Cell count sources** — dry yeast (labeled count, adjust for hydration losses); liquid yeast (labeled count × viability); harvested yeast (hemocytometer count or estimation from cake volume × density)
-- **Starter multiplication** — a yeast starter (small wort batch fermented before brew day) multiplies cell count; starter volume and gravity determine multiplication factor
+- **Target rate** — style-dependent: 0.35 M/mL/°P (hefeweizen; under-pitch promotes banana ester character); 0.5 M/mL/°P (Belgian ales; under-pitch promotes yeast character); 0.75 M/mL/°P (clean ales; standard homebrewing and craft rate); 1.0–1.5 M/mL/°P (lagers; higher rate promotes clean, neutral character)
+- **Pitch rate and lag time** — correctly pitched beer begins active fermentation (airlock bubbling) in 8–18 hours; under-pitched beer may have a 24–48 hour lag as yeast must multiply more times; the extended lag phase is a contamination window where bacteria can establish before yeast creates an anaerobic environment
+- **Cell viability decay** — liquid yeast loses viability at approximately 2–4% per day of refrigerated storage; a 6-week-old liquid pack at labeled 100 billion cells has approximately 40–60 billion viable cells; viability must be factored into pitch calculations; White Labs and Wyeast both print manufacture dates rather than expiration dates, allowing the brewer to calculate
+- **Cell count sources** — dry yeast (11g packet ≈ 200 billion cells at rehydration; use within 2 years; adjust for hydration losses if not rehydrated); liquid yeast (100 billion cells labeled at manufacture; calculate viability from age); harvested yeast slurry (estimate from settled volume × 1–1.5 billion cells per mL, adjusted for estimated viability)
+- **Starter multiplication factor** — a yeast starter multiplies cell count; multiplication follows the Jamil equation: new_cells = 46.43 × 1.4 × (volume_L^0.55); a 1-liter starter on a stir plate approximately doubles cell count from 100 billion to ~160 billion; stirred starters produce 40–60% more cells than unstirred for the same volume
+- **Intentional under-pitch** — some styles benefit from deliberate under-pitching: Bavarian hefeweizen (0.35 M/mL/°P promotes isoamyl acetate production via higher yeast-cell stress); Belgian Tripel and Saison (moderate under-pitch promotes fruity ester character); the brewer must know they are under-pitching and why, not under-pitch by accident
+- **Over-pitch consequences** — over-pitching above 2.0 M/mL/°P produces beer that is clean to the point of blandness; yeast multiplies less (fewer cell divisions → fewer esters from ester synthesis during growth phase); thin, characterless fermentation; primarily a concern in styles requiring yeast character
 
 ## Behavior
 ```

@@ -16,11 +16,14 @@ Sanitation is not a step in the brewing process — it is the precondition for a
 Two distinct operations underlie sanitation: **cleaning** (removing physical material — proteins, oils, hop residue, yeast cake) and **sanitizing** (killing or suppressing remaining microorganisms). Cleaning must precede sanitizing: a sanitizer cannot penetrate a biofilm. Both are required; neither substitutes for the other.
 
 ## Properties
-- **Completeness** — sanitation has no partial credit; surfaces are either adequately sanitized or they are not
-- **Contact time** — sanitizers require defined contact time to achieve target log reduction; premature draining is ineffective
-- **Concentration** — both under- and over-concentration reduce effectiveness; dilution matters
-- **No-rinse vs. rinse** — Star San, iodophor at low concentration, and peracetic acid are no-rinse; bleach requires thorough rinsing (chlorine + beer = chlorophenol)
-- **Sequence dependency** — clean first, then sanitize; reversing the order does not work
+- **Completeness** — sanitation has no partial credit; surfaces are either adequately sanitized or they are not; the weakest point in the chain is the only point that matters
+- **Contact time** — sanitizers require defined contact time to achieve target log reduction; 30 seconds minimum for acid-based sanitizers; 2 minutes for iodophor; premature draining is ineffective regardless of concentration
+- **Concentration** — both under- and over-concentration reduce effectiveness; Star San effective at 1 oz/5 gallons (75 ppm); iodophor at 12.5 ppm iodine; concentration strips are available for iodophor verification
+- **Sanitizer chemistry categories** — acid-based (Star San, Saniclean: phosphoric acid + surfactant; works by acid burn and cell membrane disruption); iodophor (iodine-based; works by oxidation of cellular proteins; stains skin and some plastics); caustic/alkaline (sodium hydroxide; common in commercial CIP systems; requires acidic rinse to neutralize; not used in homebrewing); peracetic acid (commercial use; powerful oxidizer; decomposes to acetic acid and water, no harmful residue)
+- **No-rinse vs. rinse** — Star San and iodophor at correct dilution are no-rinse; bleach (sodium hypochlorite) requires thorough rinsing (residual chlorine + beer + yeast = chlorophenol; medicinal off-flavor at ppb levels)
+- **CIP (clean-in-place)** — commercial brewing systems circulate hot caustic then hot acid through sealed vessel circuits without disassembly; the system design ensures turbulent flow (Re > 10,000) to provide mechanical cleaning action; homebrewing equivalents are recirculating pumped PBW and Star San through plumbing
+- **Sequence dependency** — clean first (remove physical soil), then sanitize; reversing the order does not work; a sanitizer cannot penetrate a biofilm or protein layer
+- **ATP testing** — adenosine triphosphate (ATP) bioluminescence testing provides a rapid quantitative verification that a surface is clean and sanitary; used in commercial QC; swab + luminometer gives a relative light unit (RLU) reading within 15 seconds
 
 ## Behavior
 ```

@@ -26,10 +26,13 @@ The calculation:
 Where grain bill potential is the sum of each malt's PPG (points per pound per gallon) × weight.
 
 ## Properties
-- **System specificity** — efficiency is a property of a specific brewery setup, not of brewing in general; different equipment produces different efficiency at the same recipe
-- **Repeatability** — efficiency that varies more than ±3% batch-to-batch indicates a process consistency problem (crush variation, water temperature control, sparge technique)
-- **Style sensitivity** — high-adjunct recipes (corn, rice) have lower potential than all-malt; wheat malt extracts differently than barley; efficiency varies with grist composition
-- **Crush dependency** — finer crush increases extraction but risks stuck lauter; efficiency and lauterability are in tension
+- **System specificity** — efficiency is a property of a specific brewery setup, not of brewing in general; different mash tun geometry, lauter design, crush, and sparge technique all contribute; a system that achieves 78% cannot be directly compared to a system that achieves 68% without understanding all the variables
+- **Repeatability** — efficiency that varies more than ±3% batch-to-batch indicates a process consistency problem; common sources of variance: crush setting (gap changes across batches), sparge water temperature (too hot = tannin extraction; too cold = slow runoff), or mash thickness changing the grain bed characteristics
+- **Three-component breakdown** — conversion efficiency (how much starch converted to sugar in the mash, typically 95–100%); lauter efficiency (how much of the converted sugar left the mash tun, typically 85–95%); brewhouse efficiency (combined end-to-end figure = conversion × lauter efficiency; the most commonly reported number)
+- **PPG values for common malts** — pale 2-row: 37 PPG; pale 6-row: 35 PPG; Munich: 35 PPG; crystal 60: 33 PPG; roasted malt: 25 PPG; flaked corn: 40 PPG; flaked oats: 33 PPG; wheat malt: 38 PPG; the theoretical maximum is the sum of (weight_lb × PPG) for the grain bill
+- **Style sensitivity** — high-adjunct recipes (flaked corn, rice) have higher potential PPG but require sufficient diastatic power from base malt to convert them; under-conversion of adjuncts reduces efficiency despite high theoretical potential; wheat malt extracts at similar rates to barley when milled correctly but can cause stuck lauter without rice hulls
+- **Crush dependency** — finer crush increases extraction (more starch exposed) but risks stuck lauter (husk integrity needed for filter bed); the efficiency-lauterability tension is managed by a consistent two-roller crush gap (typically 0.030–0.045 inches for homebrewing)
+- **Efficiency at high gravity** — high-gravity batches with high grain-to-water ratios extract more efficiently in the mash (high enzyme-to-substrate ratio) but lose efficiency in the lauter (more absorbed in the grain cake at lower sparge volume); the net effect varies by system
 
 ## Behavior
 ```

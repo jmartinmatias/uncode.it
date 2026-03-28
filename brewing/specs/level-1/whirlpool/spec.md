@@ -18,10 +18,13 @@ By stirring wort in a single circular direction and allowing it to spin freely, 
 The whirlpool has a second role that has become central in modern brewing: the **whirlpool hop addition**. Hops added to wort at 170–185°F (below boiling) contribute aroma compounds that would be driven off at boiling temperature, but the temperature is high enough for partial alpha acid isomerization. More importantly, at these temperatures certain hop compounds undergo biotransformation — enzymatic modification that produces new flavor compounds not present in the raw hop. This is a primary technique in producing the distinctive tropical and juicy character of modern IPAs.
 
 ## Properties
-- **Temperature at addition** — hops added above 185°F produce more bitterness (isomerization continues); below 170°F, isomerization nearly stops and aroma is maximized; 170–185°F is the biotransformation window
-- **Stand time** — wort rests in the whirlpool for 10–30 minutes after hop addition; longer stand = more isomerization and oil extraction; temperature drops during the stand
-- **Trub cone formation** — requires 10–15 minutes of rest after stirring stops; disturbing the wort after the cone forms breaks it
-- **Pump vs. paddle** — commercial breweries use a tangential inlet pump to establish rotation; homebrewers use a mash paddle or large spoon; the physics is identical
+- **Temperature at addition** — hops added above 185°F (85°C) produce significant bitterness (isomerization active); below 170°F (77°C), isomerization nearly stops and aroma is maximized; 170–185°F is the biotransformation window where geraniol → citronellol/geranyl acetate conversion is most active with some residual isomerization
+- **Stand time** — wort rests in the whirlpool for 10–30 minutes after hop addition; each minute of stand time at whirlpool temperature adds both IBU and aroma extraction; most hop schedule calculators have a separate whirlpool IBU calculator that accounts for stand temperature and time
+- **Whirlpool hop rate** — modern NEIPAs and hazy pale ales use 1–3 oz/gallon of dry-equivalent whirlpool hops; the high rate produces hop creep risk (hop-borne enzymes restart fermentation); managed by full fermentation completion before dry-hopping and monitoring package pressure
+- **Trub cone formation** — requires 10–15 minutes of rest after stirring stops; the Rankine vortex physics drives solids to the center-bottom; disturbing the wort after the cone forms breaks it and re-suspends the trub
+- **Pump vs. paddle** — commercial breweries use a tangential inlet (pump creates centrifugal rotation by entering the kettle tangentially at the wall); homebrewers use a mash paddle or large spoon; the physics is identical; commercial systems maintain rotation indefinitely; homebrewing systems must stir and then leave the wort to spin freely
+- **Pellet vs. leaf hop trub** — pellet hops produce a compact, well-defined trub cone; leaf/whole hops form a loose floating mass that is harder to separate; cryo hops (lupulin powder) produce minimal trub; format affects the quality of the separation
+- **Wort clarity outcome** — even with a perfect trub cone, wort transferred from the whirlpool carries some dissolved protein and polyphenols that will form cold break during chilling; the whirlpool removes hot break particulate; cold break (chill haze) forms during chilling and is a separate precipitate
 
 ## Behavior
 ```

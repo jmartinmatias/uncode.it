@@ -18,10 +18,12 @@ Vorlauf is not cleaning the wort. It is establishing the grain bed's structure a
 The name comes from German brewing: "Vorlauf" means "pre-run." In traditional German lager breweries, it is a formal step with a defined volume and clarity threshold. In homebrewing, it is often done informally until the wort "runs clear" — which is the correct empirical criterion regardless of the formality of the procedure.
 
 ## Properties
-- **Volume** — typically 1–2 quarts recirculated before clarity is achieved; varies with grain bill, crush, and mash thickness
-- **Flow rate** — must be slow and gentle; aggressive pumping disturbs the grain bed and defeats the purpose
-- **Return position** — wort returned to the top of the mash must land gently, not disturb the surface; a vorlauf plate or gentle spray prevents channeling
-- **Clarity criterion** — wort is ready when it runs without visible grain particles; "clear" does not mean optically transparent, just particle-free
+- **Volume** — typically 1–2 quarts (1–2 liters) recirculated before clarity is achieved; wheat-heavy grain bills require more vorlauf (wheat husks are absent, grain bed compacts poorly and takes longer to set); rye malt grain bills may require 3–5 quarts due to beta-glucan slime
+- **Flow rate** — must be slow and gentle (typically 0.25–0.5 quarts per minute); aggressive pumping creates a pressure differential through the grain bed that disturbs rather than settles it; slow flow allows the bed to self-organize
+- **Return position** — wort returned to the top of the mash must land gently, not disturb the surface; a vorlauf arm, manifold, or grant distributes the returning wort without creating craters or channels in the grain bed surface
+- **Clarity criterion** — wort is ready when it runs without visible grain particles; "clear" does not mean optically transparent (wort is naturally turbid from dissolved proteins and sugars); particle-free is the correct criterion; hold a sample to light and check for suspended particles
+- **RIMS/HERMS continuous recirculation** — recirculating mash systems (RIMS: recirculating infusion mash system; HERMS: heat exchanger recirculating mash system) perform continuous vorlauf throughout the entire mash; this produces cleaner wort throughout the lauter and allows precise temperature step control; the grain bed is never disturbed because flow rate is controlled by a pump with a throttle valve
+- **Stuck vorlauf** — fine crush, high wheat percentage, or beta-glucan-rich grain (oats, rye, unmodified barley) can compact the grain bed so tightly that flow stops; fix by gently stirring the top 1–2 inches of the grain bed with a spoon, allowing the bed to resettle, and reducing flow rate before resuming recirculation
 
 ## Behavior
 ```
