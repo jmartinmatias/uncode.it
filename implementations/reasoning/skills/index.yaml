@@ -1,4 +1,4 @@
-# Reasoning Primitive Index — 84 patterns
+# Reasoning Primitive Index — 84 patterns + 10 cooking domain patterns
 # Load this to select patterns, then load individual .yaml for detail.
 # Format: id | level | class | summary (1 line each)
 primitives:
@@ -96,3 +96,14 @@ primitives:
   - {id: empathy, L: 10, class: meta, s: "Build a model of another mind by observing its interactions over time — inferring its expe"}
   - {id: mirror, L: 10, class: meta, s: "Attach a reflective layer to any reasoning system that traces every decision it makes — ca"}
   - {id: narrative, L: 10, class: meta, s: "Transform a sequence of reasoning events into a coherent story with chapters, arcs, and me"}
+cooking:
+  - {id: recipe, L: cooking, class: cooking, s: "Execute a dish as a sequential transformation pipeline where each step's output becomes the next step's input."}
+  - {id: mise-en-place, L: cooking, class: cooking, s: "Decompose a recipe into independent parallel prep tasks that can be executed simultaneously or in advance."}
+  - {id: scale, L: cooking, class: cooking, s: "Multiply or divide all ingredient quantities by a factor, accounting for non-linear ingredients."}
+  - {id: substitute, L: cooking, class: cooking, s: "Find a replacement for a missing ingredient by trying alternatives against the ingredient's role in the dish."}
+  - {id: season, L: cooking, class: cooking, s: "Iteratively taste and adjust a dish until flavor is balanced, using small incremental corrections."}
+  - {id: timing, L: cooking, class: cooking, s: "Coordinate multiple dishes to finish together by working backwards from a target service time."}
+  - {id: flavor-profile, L: cooking, class: cooking, s: "Reduce an ingredient list into a coherent flavor narrative by accumulating each ingredient's contribution."}
+  - {id: ratio, L: cooking, class: cooking, s: "Hold a proportion relationship constant regardless of scale — the ratio is the recipe; quantities are scale."}
+  - {id: technique, L: cooking, class: cooking, s: "Apply a cooking method to ingredients to achieve a specific transformation using sensory cues as endpoint."}
+  - {id: menu, L: cooking, class: cooking, s: "Compose multiple recipes into a coherent meal by balancing flavor profiles, textures, and timing across courses."}

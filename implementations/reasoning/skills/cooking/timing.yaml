@@ -1,0 +1,9 @@
+id: timing
+L: cooking
+class: cooking
+summary: "Coordinate multiple dishes to finish together by working backwards from a target service time and managing hold vs no-hold dishes."
+G: "multiple dishes + shared target service time"
+A: "join(dish1_timeline, dish2_timeline, ..., target=service_time); work backwards from service time"
+Y: "synchronized meal where everything is ready together, OR the dish that caused the delay"
+composes: ["join", "defer", "timeout"]
+antidote: recipe

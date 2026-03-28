@@ -1,0 +1,9 @@
+id: season
+L: cooking
+class: cooking
+summary: "Iteratively taste and adjust a dish until flavor is balanced, using small incremental corrections with assessment between each."
+G: "dish in progress + target flavor balance"
+A: "retry(taste → identify_imbalance → adjust_minimally, until=balanced OR over-corrected)"
+Y: "balanced dish OR Err(over-seasoned — cannot recover)"
+composes: ["retry", "guard", "tap"]
+antidote: ratio

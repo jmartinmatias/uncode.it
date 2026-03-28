@@ -1,0 +1,9 @@
+id: flavor-profile
+L: cooking
+class: cooking
+summary: "Reduce an ingredient list into a coherent flavor narrative by accumulating each ingredient's contribution into a complete profile."
+G: "ingredient list + cooking techniques"
+A: "reduce(ingredients, fn=extract_flavor_contribution, init=blank_profile)"
+Y: "flavor profile (dominant notes, supporting notes, gaps, potential conflicts)"
+composes: ["reduce", "map", "substitute"]
+antidote: season

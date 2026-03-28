@@ -1,0 +1,1 @@
+{"id":"menu","L":"cooking","class":"cooking","loop":null,"G":"occasion + constraints (dietary, budget, season, skill, time) + target experience","Y":"balanced menu with no redundancy, logical progression, feasible execution OR the blocking constraint","composes":["compose","timing","flavor-profile"],"spawn":false,"cancel":true}

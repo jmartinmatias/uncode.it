@@ -1,0 +1,9 @@
+id: mise-en-place
+L: cooking
+class: cooking
+summary: "Decompose a recipe into independent parallel prep tasks that can be executed simultaneously or in advance before cooking begins."
+G: "recipe + available prep time + number of hands"
+A: "split(recipe, into=independent_prep_tasks); identify dependencies; parallelize independent tasks"
+Y: "organized set of prepped components ready for assembly, OR the blocking dependency to resolve first"
+composes: ["split", "join", "pipe"]
+antidote: recipe

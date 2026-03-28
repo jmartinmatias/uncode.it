@@ -1,0 +1,9 @@
+id: ratio
+L: cooking
+class: cooking
+summary: "Hold a proportion relationship constant regardless of scale — the ratio is the recipe; quantities are just scale applied to the invariant."
+G: "dish type + target quantity"
+A: "constant(ratio_for_dish_type); scale the ratio to the target quantity"
+Y: "precise quantities derived from the ratio + scale"
+composes: ["constant", "scale", "guard"]
+antidote: recipe

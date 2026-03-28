@@ -1,0 +1,1 @@
+{"id":"timing","L":"cooking","class":"cooking","loop":null,"G":"multiple dishes + shared target service time","Y":"synchronized meal where everything is ready together, OR the dish that caused the delay","composes":["join","defer","timeout"],"spawn":false,"cancel":true}

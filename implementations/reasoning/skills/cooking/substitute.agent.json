@@ -1,0 +1,1 @@
+{"id":"substitute","L":"cooking","class":"cooking","loop":null,"G":"recipe + missing ingredient + available pantry","Y":"modified recipe with substitute + note on how it changes the dish, OR Err(no adequate substitute)","composes":["fallback","result","flavor-profile"],"spawn":false,"cancel":true}

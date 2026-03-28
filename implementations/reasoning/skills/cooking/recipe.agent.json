@@ -1,0 +1,1 @@
+{"id":"recipe","L":"cooking","class":"cooking","loop":null,"G":"dish goal + available ingredients + constraints","Y":"completed dish or the step where the pipeline failed with reason","composes":["pipe","timeout","guard","try-catch"],"spawn":false,"cancel":true}

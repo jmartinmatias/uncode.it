@@ -1,0 +1,9 @@
+id: menu
+L: cooking
+class: cooking
+summary: "Compose multiple recipes into a coherent meal by balancing flavor profiles, textures, richness, and timing across courses."
+G: "occasion + constraints (dietary, budget, season, skill, time) + target experience"
+A: "compose(starter, main, side, dessert); check no duplication of profile or texture; verify narrative arc"
+Y: "balanced menu with no redundancy, logical progression, feasible execution OR the blocking constraint"
+composes: ["compose", "timing", "flavor-profile"]
+antidote: recipe
