@@ -1,6 +1,7 @@
 ---
 type: operator
 symbol: free
+layer: 1
 arity: 1
 ---
 

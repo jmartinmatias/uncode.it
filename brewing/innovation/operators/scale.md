@@ -1,6 +1,7 @@
 ---
 type: operator
 symbol: scale
+layer: 1
 arity: 3
 ---
 

@@ -1,6 +1,7 @@
 ---
 type: operator
 symbol: sub
+layer: 1
 arity: 2
 ---
 

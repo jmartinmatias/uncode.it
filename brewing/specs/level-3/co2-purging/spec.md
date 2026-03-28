@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L3
 type: technique
-uncode_analog: guard
+uncode_analog: shield
 ---
 
 # CO2-Purging — L3 Brewing Technique

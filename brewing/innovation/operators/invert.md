@@ -1,6 +1,7 @@
 ---
 type: operator
 symbol: inv
+layer: 1
 arity: 1
 ---
 

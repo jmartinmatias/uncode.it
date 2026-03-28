@@ -1,6 +1,7 @@
 ---
 type: operator
 symbol: cross
+layer: 1
 arity: 2
 ---
 
