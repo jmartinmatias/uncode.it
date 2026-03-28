@@ -1,0 +1,1 @@
+{"id":"worker","L":3,"class":"system","loop":null,"G":"Long-running or computationally expensive tasks that shouldn't block the main fl","Y":"Background processing with full visibility and graceful shut","composes":["queue","stream","result","circuit breaker","emitter","pool"],"spawn":false,"cancel":true}

@@ -1,0 +1,1 @@
+{"id":"data-pipeline","L":4,"class":"system","loop":null,"G":"a collection of raw observations, facts, or data points","Y":"refined, structured output ready for use in decisions","composes":["bug-detector","event-bus","task-engine"],"spawn":false,"cancel":true}

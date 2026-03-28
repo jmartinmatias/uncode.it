@@ -1,0 +1,9 @@
+id: compare
+L: 0
+class: primitive
+summary: "Determine the relative ordering or ranking of two options, claims, or pieces of evidence."
+G: "two items to evaluate"
+A: "determine which ranks higher on a defined criterion"
+Y: "an ordering: first is better, they are equal, or second is better"
+composes: ["reduce", "sort (via map)", "select"]
+antidote: merge

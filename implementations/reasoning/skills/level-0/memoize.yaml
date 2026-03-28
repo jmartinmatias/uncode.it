@@ -1,0 +1,9 @@
+id: memoize
+L: 0
+class: primitive
+summary: "Remember the result of a previous analysis so that encountering the same question again yields an instant answer without re-derivation."
+G: "a question or problem you have solved before"
+A: "recall the previous answer instead of re-solving"
+Y: "the cached conclusion, at zero additional reasoning cost"
+composes: ["equals", "compose", "guard"]
+antidote: retry

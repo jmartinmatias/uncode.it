@@ -1,0 +1,9 @@
+id: map
+L: 1
+class: transform
+summary: "Apply the same transformation to every item in a collection, preserving the structure while changing every element."
+G: "a collection of items + a transformation"
+A: "the transformation to each item independently"
+Y: "a new collection of the same size and structure, with every element transformed"
+composes: ["filter", "reduce", "pipe", "compose"]
+antidote: reduce

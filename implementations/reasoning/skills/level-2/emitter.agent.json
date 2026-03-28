@@ -1,0 +1,1 @@
+{"id":"emitter","L":2,"class":"type","loop":null,"G":"A conclusion, observation, or state change that multiple downstream processes ca","Y":"Decoupled communication where the source of insight doesn't ","composes":["stream","filter","circuit breaker","batch"],"spawn":false,"cancel":true}

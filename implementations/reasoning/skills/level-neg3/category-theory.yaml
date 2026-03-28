@@ -1,0 +1,9 @@
+id: category-theory
+L: -3
+class: math
+summary: "Reason about structure and composition independently of content — identify what things are by how they relate and compose, not by what they're made of."
+G: "a collection of objects + relationships between them (morphisms)"
+A: "reason about composition of relationships, equivalences, and structure-preserving transformations"
+Y: "structural insights that apply universally — independent of the specific objects"
+composes: ["lambda-calculus", "set-theory", "compose", "identity"]
+antidote: set-theory

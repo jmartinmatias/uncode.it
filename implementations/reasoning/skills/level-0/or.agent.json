@@ -1,0 +1,1 @@
+{"id":"or","L":0,"class":"primitive","loop":null,"G":"two or more conditions, criteria, or alternative explanations","Y":"acceptance if at least one condition is satisfied; rejection","composes":["and","not","fallback","select"],"spawn":false,"cancel":true}

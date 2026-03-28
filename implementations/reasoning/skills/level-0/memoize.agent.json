@@ -1,0 +1,1 @@
+{"id":"memoize","L":0,"class":"primitive","loop":null,"G":"a question or problem you have solved before","Y":"the cached conclusion, at zero additional reasoning cost","composes":["equals","compose","guard"],"spawn":false,"cancel":true}

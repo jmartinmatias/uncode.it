@@ -1,0 +1,8 @@
+id: fetcher
+L: 2
+class: type
+summary: "Resilient information retrieval — going out to get what you need with built-in retry, timeout, and fallback."
+G: "Information you need but don't currently have, from an external source"
+A: "Attempt to retrieve it with planned resilience — retries, timeouts, and fallback sources"
+Y: "Either the information or a clear account of why it couldn't be obtained"
+composes: ["result", "circuit breaker", "timeout", "cache", "option"]

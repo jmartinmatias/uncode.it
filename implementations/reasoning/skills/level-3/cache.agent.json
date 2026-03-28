@@ -1,0 +1,1 @@
+{"id":"cache","L":3,"class":"system","loop":null,"G":"Reasoning tasks that recur with the same inputs, where re-derivation is expensiv","Y":"Dramatically faster responses for repeated questions, with c","composes":["option","fetcher","scheduler","emitter","result"],"spawn":false,"cancel":true}

@@ -1,0 +1,9 @@
+id: synthesizer
+L: 9
+class: meta
+summary: "Bring two or more entirely separate domains of knowledge together, discover structural isomorphisms between them, and generate novel insights that could not arise within either domain alone."
+G: "two or more distinct knowledge domains with their own primitives, relationships, and axioms"
+A: "map structures across domains, find isomorphisms, generate cross-domain insights"
+Y: "novel understanding that transcends any single domain — ideas that live in the s"
+composes: ["philosopher", "transcender", "registry"]
+antidote: guard

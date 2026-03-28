@@ -1,0 +1,1 @@
+{"id":"iterator","L":2,"class":"type","loop":null,"G":"A collection of items that need to be examined or processed in order","Y":"Complete, orderly traversal without losing your place or mis","composes":["filter","map","reduce","stream","batch"],"spawn":false,"cancel":true}

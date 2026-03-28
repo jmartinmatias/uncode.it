@@ -1,0 +1,1 @@
+{"id":"agent","L":5,"class":"system","loop":null,"G":"a goal stated in natural terms, plus a set of available reasoning tools","Y":"a goal accomplished through autonomous multi-step reasoning","composes":["cli-tool","web-service","task-engine"],"spawn":false,"cancel":true}

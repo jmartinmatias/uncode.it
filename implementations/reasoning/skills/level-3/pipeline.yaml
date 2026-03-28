@@ -1,0 +1,8 @@
+id: pipeline
+L: 3
+class: system
+summary: "Multi-stage analysis with error handling, validation, and rollback at each stage — an assembly line for reasoning."
+G: "A complex analysis that decomposes into ordered stages, each transforming the output of the previous"
+A: "Chain stages with inter-stage validation, per-stage error handling, and rollback on failure"
+Y: "A robust multi-step analysis where failures are localized, diagnosed, and recove"
+composes: ["transformer", "result", "validator", "emitter", "circuit breaker", "retry"]

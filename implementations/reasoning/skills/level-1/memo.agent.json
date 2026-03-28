@@ -1,0 +1,1 @@
+{"id":"memo","L":1,"class":"transform","loop":null,"G":"a question you may encounter repeatedly + an analysis function","Y":"the result \u2014 whether freshly computed or recalled from cache","composes":["equals","pipe","guard","timeout"],"spawn":false,"cancel":true}

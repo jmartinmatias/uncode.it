@@ -1,0 +1,9 @@
+id: task-engine
+L: 4
+class: system
+summary: "Orchestrate a multi-step reasoning workflow where steps have dependencies, can run in parallel, and can pause for external input before continuing."
+G: "a complex goal that requires multiple dependent reasoning steps"
+A: "decompose into tasks, resolve dependencies, execute in order, pause when human input is needed"
+Y: "the final result, assembled from the outputs of all completed steps"
+composes: ["data-pipeline", "auth-system", "bug-detector"]
+antidote: reduce

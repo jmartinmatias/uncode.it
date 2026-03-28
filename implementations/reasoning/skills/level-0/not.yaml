@@ -1,0 +1,9 @@
+id: not
+L: 0
+class: primitive
+summary: "Invert a judgment, assumption, or conclusion to examine what the opposite reveals."
+G: "a claim, belief, or predicate"
+A: "negate it — consider the opposite"
+Y: "the inverted claim, opening new lines of inquiry"
+composes: ["and/or", "guard", "filter"]
+antidote: identity

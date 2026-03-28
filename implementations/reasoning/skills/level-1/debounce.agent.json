@@ -1,0 +1,1 @@
+{"id":"debounce","L":1,"class":"transform","loop":null,"G":"a stream of rapidly changing inputs + a waiting period","Y":"a response to the final, settled input \u2014 not to every fluctu","composes":["throttle","timeout","tap","pipe"],"spawn":false,"cancel":true}

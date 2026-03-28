@@ -1,0 +1,1 @@
+{"id":"router","L":3,"class":"system","loop":null,"G":"An incoming question, request, or problem of unknown type","Y":"The right reasoning strategy applied to the right problem, w","composes":["matcher","result","validator","middleware","pipeline"],"spawn":false,"cancel":true}

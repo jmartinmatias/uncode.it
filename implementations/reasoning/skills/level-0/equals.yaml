@@ -1,0 +1,9 @@
+id: equals
+L: 0
+class: primitive
+summary: "Determine whether two things are structurally the same — not just superficially similar, but equivalent in substance."
+G: "two claims, models, plans, or values"
+A: "test for structural equivalence"
+Y: "true if they are the same in substance; false if they differ"
+composes: ["not", "compare", "guard"]
+antidote: compare

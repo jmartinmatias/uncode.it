@@ -1,0 +1,1 @@
+{"id":"event-bus","L":4,"class":"system","loop":null,"G":"a significant development, conclusion, or change in one reasoning process","Y":"decoupled coordination \u2014 each subscriber reacts in its own w","composes":["api-gateway","notification-system","bug-detector"],"spawn":false,"cancel":true}

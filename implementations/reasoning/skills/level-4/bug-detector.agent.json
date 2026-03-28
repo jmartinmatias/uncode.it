@@ -1,0 +1,1 @@
+{"id":"bug-detector","L":4,"class":"system","loop":null,"G":"an active reasoning process producing intermediate results","Y":"an alert if a flaw is detected, or a clean signal if reasoni","composes":["data-pipeline","event-bus","auth-system"],"spawn":false,"cancel":true}

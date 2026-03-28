@@ -1,0 +1,9 @@
+id: and
+L: 0
+class: primitive
+summary: "Require that multiple conditions all hold simultaneously before accepting a conclusion."
+G: "two or more conditions, criteria, or claims"
+A: "check that ALL are true together"
+Y: "acceptance only if every condition is satisfied; rejection if any fails"
+composes: ["or", "not", "guard", "select"]
+antidote: or

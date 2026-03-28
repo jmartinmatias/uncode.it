@@ -1,0 +1,1 @@
+{"id":"compose","L":0,"class":"primitive","loop":null,"G":"two reasoning operations, A and B","Y":"a single combined reasoning operation that does both","composes":["identity","pipe","partial"],"spawn":false,"cancel":true}

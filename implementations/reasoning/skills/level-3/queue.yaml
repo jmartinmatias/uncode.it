@@ -1,0 +1,8 @@
+id: queue
+L: 3
+class: system
+summary: "Buffering work between production and consumption — decoupling when problems are identified from when they're solved."
+G: "Work items produced at a different rate than they can be consumed"
+A: "Buffer them in a FIFO queue; producers add freely, consumers process at their own pace"
+Y: "Smooth throughput despite bursty input, with guaranteed delivery and graceful fa"
+composes: ["list", "result", "scheduler", "circuit breaker", "emitter", "worker"]

@@ -1,0 +1,1 @@
+{"id":"if-then","L":1,"class":"transform","loop":null,"G":"an input + a condition + two reasoning paths","Y":"the result of whichever path was taken","composes":["guard","pipe","select","constant"],"spawn":false,"cancel":true}

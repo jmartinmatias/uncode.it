@@ -1,0 +1,8 @@
+id: matcher
+L: 2
+class: type
+summary: "Pattern matching — classifying an observation into the right category and responding accordingly, replacing chains of if/else reasoning."
+G: "An observation, input, or situation that could fall into several categories"
+A: "Match it against a series of patterns; the first match determines the response"
+Y: "A clear, exhaustive classification with a specific action for each case"
+composes: ["result", "option", "router", "guard", "state machine"]

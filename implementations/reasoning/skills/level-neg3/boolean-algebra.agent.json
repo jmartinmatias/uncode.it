@@ -1,0 +1,1 @@
+{"id":"boolean-algebra","L":-3,"class":"math","loop":null,"G":"one or more claims, each evaluable as true or false","Y":"a derived claim that is true or false based on the logical c","composes":["set-theory","guard","filter","and / or / not"],"spawn":false,"cancel":true}

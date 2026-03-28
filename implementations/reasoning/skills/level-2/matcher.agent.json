@@ -1,0 +1,1 @@
+{"id":"matcher","L":2,"class":"type","loop":null,"G":"An observation, input, or situation that could fall into several categories","Y":"A clear, exhaustive classification with a specific action fo","composes":["result","option","router","guard","state machine"],"spawn":false,"cancel":true}

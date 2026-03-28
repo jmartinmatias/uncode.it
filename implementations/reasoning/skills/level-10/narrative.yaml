@@ -1,0 +1,9 @@
+id: narrative
+L: 10
+class: meta
+summary: "Transform a sequence of reasoning events into a coherent story with chapters, arcs, and meaning — revealing not just what happened but why it matters, where it came from, and where it's going."
+G: "a chronological sequence of significant reasoning events — decisions, milestones, failures, discoveries"
+A: "organize into chapters by thematic coherence, construct the narrative arc, assess where the story is heading"
+Y: "a meaningful story that makes sense of the past, illuminates the present, and su"
+composes: ["mirror", "empathy", "philosopher"]
+antidote: data-pipeline

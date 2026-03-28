@@ -1,0 +1,1 @@
+{"id":"apply","L":0,"class":"primitive","loop":null,"G":"a framework/model and a specific situation","Y":"a concrete insight or conclusion","composes":["curry/partial","map","identity"],"spawn":false,"cancel":true}

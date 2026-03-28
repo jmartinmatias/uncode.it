@@ -1,0 +1,1 @@
+{"id":"curry","L":0,"class":"primitive","loop":null,"G":"a decision requiring multiple inputs/factors","Y":"a chain of simpler decisions, each building on the last","composes":["partial","compose","apply"],"spawn":false,"cancel":true}

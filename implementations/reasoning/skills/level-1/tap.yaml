@@ -1,0 +1,9 @@
+id: tap
+L: 1
+class: transform
+summary: "Observe and record an intermediate result within a reasoning pipeline without altering the result that flows to the next step."
+G: "a value flowing through a pipeline + an observation function"
+A: "observe/record the value; discard the observation's output"
+Y: "the original value, unchanged, continuing downstream"
+composes: ["pipe", "guard", "try-catch", "identity"]
+antidote: not

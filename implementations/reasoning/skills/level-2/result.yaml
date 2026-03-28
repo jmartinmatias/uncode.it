@@ -1,0 +1,8 @@
+id: result
+L: 2
+class: type
+summary: "Success-or-failure reasoning: every conclusion is either valid with a value or invalid with a specific reason."
+G: "An attempt to derive, validate, or compute something that can fail"
+A: "Represent the outcome as either Ok(conclusion) or Err(reason) — never silently drop the failure"
+Y: "A conclusion that carries either the answer or an explicit explanation of what w"
+composes: ["option", "pipe", "try-catch", "validator"]

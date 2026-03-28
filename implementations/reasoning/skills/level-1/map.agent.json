@@ -1,0 +1,1 @@
+{"id":"map","L":1,"class":"transform","loop":null,"G":"a collection of items + a transformation","Y":"a new collection of the same size and structure, with every ","composes":["filter","reduce","pipe","compose"],"spawn":false,"cancel":true}

@@ -1,0 +1,9 @@
+id: if-then
+L: 1
+class: transform
+summary: "Branch your reasoning based on a condition: if the condition holds, follow one path; otherwise, follow another."
+G: "an input + a condition + two reasoning paths"
+A: "evaluate the condition; follow the matching path"
+Y: "the result of whichever path was taken"
+composes: ["guard", "pipe", "select", "constant"]
+antidote: select

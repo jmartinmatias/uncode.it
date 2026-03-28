@@ -1,0 +1,8 @@
+id: api-client
+L: 3
+class: system
+summary: "Structured communication with external systems — a complete protocol for asking questions outside your domain with resilience, authentication, and transformation built in."
+G: "A need to retrieve or send information to an external system with a defined interface"
+A: "Establish a configured communication channel with auth, retry, timeout, serialization, and circuit breaking"
+Y: "Reliable external communication that never throws, always returns structured res"
+composes: ["fetcher", "result", "circuit breaker", "middleware", "cache", "transformer"]

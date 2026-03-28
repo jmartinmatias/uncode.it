@@ -1,0 +1,8 @@
+id: middleware
+L: 3
+class: system
+summary: "Intercepting and enriching information before and after processing — wrapping core reasoning with cross-cutting concerns."
+G: "Core reasoning that needs to be augmented with logging, validation, authentication, or transformation"
+A: "Wrap the core in layers that can modify input before and output after, or short-circuit entirely"
+Y: "Clean separation between what you're reasoning about and the cross-cutting conce"
+composes: ["transformer", "validator", "result", "emitter", "router"]

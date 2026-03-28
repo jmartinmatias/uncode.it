@@ -1,0 +1,9 @@
+id: transcender
+L: 9
+class: meta
+summary: "Analyze any knowledge domain from the outside to discover which structures within it are universal patterns found everywhere, and use this to decompose unfamiliar domains into learnable layers automatically."
+G: "a knowledge domain described by its concepts, relationships, constraints, and examples"
+A: "identify universal patterns (composition, recursion, emergence), compute complexity, decompose into layers"
+Y: "a structural map of the domain that reveals its deep architecture, regardless of"
+composes: ["synthesizer", "philosopher", "genesis"]
+antidote: identity

@@ -1,0 +1,9 @@
+id: genesis
+L: 7
+class: autonomous
+summary: "Analyze a problem domain to identify what reasoning capabilities are needed, then spawn new reasoning systems purpose-built for that domain — creating thinkers, not just thoughts."
+G: "a domain description that requires reasoning capabilities not yet available"
+A: "analyze what's needed, map against what exists, generate new capabilities for the gaps"
+Y: "newly spawned reasoning systems tailored to the domain"
+composes: ["registry", "federation", "factory"]
+antidote: select

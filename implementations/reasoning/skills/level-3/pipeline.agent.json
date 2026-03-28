@@ -1,0 +1,1 @@
+{"id":"pipeline","L":3,"class":"system","loop":null,"G":"A complex analysis that decomposes into ordered stages, each transforming the ou","Y":"A robust multi-step analysis where failures are localized, d","composes":["transformer","result","validator","emitter","circuit breaker","retry"],"spawn":false,"cancel":true}

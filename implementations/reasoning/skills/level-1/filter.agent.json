@@ -1,0 +1,1 @@
+{"id":"filter","L":1,"class":"transform","loop":null,"G":"a collection of items + a criterion for inclusion","Y":"a smaller collection containing only items that passed","composes":["not","map","reduce","guard"],"spawn":false,"cancel":true}

@@ -1,0 +1,8 @@
+id: router
+L: 3
+class: system
+summary: "Directing different types of questions to different reasoning strategies — dispatching based on the shape of the problem."
+G: "An incoming question, request, or problem of unknown type"
+A: "Match it against known patterns and dispatch to the appropriate specialized handler"
+Y: "The right reasoning strategy applied to the right problem, with parameter extrac"
+composes: ["matcher", "result", "validator", "middleware", "pipeline"]

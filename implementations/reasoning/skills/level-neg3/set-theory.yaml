@@ -1,0 +1,9 @@
+id: set-theory
+L: -3
+class: math
+summary: "Organize any domain into collections of distinct elements, then reason about membership, overlap, and containment between those collections."
+G: "a domain of elements + classification criteria"
+A: "group elements into sets by shared properties; reason about their relationships"
+Y: "membership decisions, overlaps (intersection), unions, and exclusions (differenc"
+composes: ["boolean-algebra", "filter", "identity", "lambda-calculus"]
+antidote: category-theory

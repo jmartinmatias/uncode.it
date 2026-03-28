@@ -1,0 +1,8 @@
+id: store
+L: 3
+class: system
+summary: "Maintaining and updating a coherent worldview — a single source of truth with change tracking, subscriptions, and undo capability."
+G: "A body of knowledge or state that evolves over time and has multiple consumers"
+A: "Centralize it in an immutable store with controlled updates, change notifications, and history"
+Y: "A consistent, auditable worldview that all reasoning can rely on"
+composes: ["lens", "emitter", "stream", "option", "reducer"]

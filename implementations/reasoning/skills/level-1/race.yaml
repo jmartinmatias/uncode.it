@@ -1,0 +1,9 @@
+id: race
+L: 1
+class: transform
+summary: "Pursue multiple approaches simultaneously and commit to whichever produces a usable result first."
+G: "an input + multiple approaches that can run concurrently"
+A: "start all approaches at once"
+Y: "the result of whichever approach finishes first"
+composes: ["timeout", "fallback", "split", "retry"]
+antidote: reduce

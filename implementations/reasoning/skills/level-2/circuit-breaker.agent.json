@@ -1,0 +1,1 @@
+{"id":"circuit-breaker","L":2,"class":"type","loop":null,"G":"A reasoning approach that has failed repeatedly","Y":"Protection from endlessly repeating a broken strategy, with ","composes":["retry","fallback","result","timeout"],"spawn":false,"cancel":true}

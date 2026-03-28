@@ -1,0 +1,9 @@
+id: philosopher
+L: 9
+class: meta
+summary: "Generate fundamental questions about a reasoning system itself — its assumptions, structure, boundaries, and purpose — then simulate the consequences of changing those fundamentals."
+G: "a complete reasoning system with levels, primitives, rules, and dependencies"
+A: "question its foundations, probe its assumptions, simulate what happens if core elements are removed or changed"
+Y: "deep understanding of why the system works the way it does, and what would happe"
+composes: ["synthesizer", "transcender", "governor"]
+antidote: factory

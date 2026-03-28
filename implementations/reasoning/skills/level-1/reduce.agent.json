@@ -1,0 +1,1 @@
+{"id":"reduce","L":1,"class":"transform","loop":null,"G":"a collection of items + a combining operation + an optional starting point","Y":"a single synthesized conclusion","composes":["map","filter","pair","identity"],"spawn":false,"cancel":true}

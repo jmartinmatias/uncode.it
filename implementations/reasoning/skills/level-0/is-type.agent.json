@@ -1,0 +1,1 @@
+{"id":"is-type","L":0,"class":"primitive","loop":null,"G":"an input whose nature is uncertain","Y":"a classification that dictates appropriate handling","composes":["select","guard","filter"],"spawn":false,"cancel":true}

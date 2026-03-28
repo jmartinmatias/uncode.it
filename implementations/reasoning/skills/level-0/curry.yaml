@@ -1,0 +1,9 @@
+id: curry
+L: 0
+class: primitive
+summary: "Transform a complex multi-factor decision into a sequence of simpler, single-factor decisions that can be made one at a time."
+G: "a decision requiring multiple inputs/factors"
+A: "restructure so each factor is considered independently, in sequence"
+Y: "a chain of simpler decisions, each building on the last"
+composes: ["partial", "compose", "apply"]
+antidote: split

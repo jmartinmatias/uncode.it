@@ -1,0 +1,1 @@
+{"id":"governor","L":8,"class":"autonomous","loop":"convergence","G":"a federation of reasoning systems operating under a set of governing rules, plus","Y":"evolved governance rules that better serve the federation's ","composes":["federation","observer","council"],"spawn":false,"cancel":true}

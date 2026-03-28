@@ -1,0 +1,8 @@
+id: list
+L: 2
+class: type
+summary: "Accumulating related items into an ordered, immutable collection where adding doesn't destroy what came before."
+G: "A growing set of related observations, arguments, or items"
+A: "Build an immutable ordered collection by prepending new items, preserving history"
+Y: "A complete, ordered record where nothing is lost and structure is shared efficie"
+composes: ["map", "filter", "reduce/fold", "option", "result"]

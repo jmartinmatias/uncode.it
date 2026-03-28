@@ -1,0 +1,9 @@
+id: agent
+L: 5
+class: system
+summary: "Deploy an autonomous reasoning process that plans its own approach, selects and uses tools, corrects its own mistakes, and learns from past interactions to accomplish a goal."
+G: "a goal stated in natural terms, plus a set of available reasoning tools"
+A: "plan an approach, execute steps using tools, self-correct on failure, remember across interactions"
+Y: "a goal accomplished through autonomous multi-step reasoning"
+composes: ["cli-tool", "web-service", "task-engine"]
+antidote: cli-tool

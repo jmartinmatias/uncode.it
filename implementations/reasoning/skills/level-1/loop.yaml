@@ -1,0 +1,9 @@
+id: loop
+L: 1
+class: transform
+summary: "Repeatedly apply a reasoning step until a termination condition is met, evolving the state with each iteration."
+G: "an initial state + a step function + a done condition"
+A: "repeatedly apply the step to evolve the state until done"
+Y: "the final state when the termination condition is met"
+composes: ["guard", "tap", "timeout", "reduce"]
+antidote: pipe

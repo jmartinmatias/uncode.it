@@ -1,0 +1,9 @@
+id: nothing
+L: 0
+class: primitive
+summary: "Explicitly represent the absence of information, evidence, or a conclusion rather than silently ignoring the gap."
+G: "a question, query, or expectation"
+A: "recognize that no answer, evidence, or value exists"
+Y: "an explicit marker of absence — not zero, not false, but genuinely nothing"
+composes: ["guard", "fallback", "pair"]
+antidote: constant

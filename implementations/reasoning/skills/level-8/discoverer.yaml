@@ -1,0 +1,9 @@
+id: discoverer
+L: 8
+class: autonomous
+summary: "Analyze an existing reasoning system to find gaps — capabilities that should exist based on composition patterns but don't yet — and propose specifications for filling them."
+G: "a registry of existing reasoning capabilities and their composition patterns"
+A: "scan for missing links, frequent compositions that lack a named capability, and structural holes"
+Y: "high-confidence gap identification with proposed specifications for new capabili"
+composes: ["observer", "genesis", "registry"]
+antidote: factory

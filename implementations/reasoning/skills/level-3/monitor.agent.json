@@ -1,0 +1,1 @@
+{"id":"monitor","L":3,"class":"system","loop":null,"G":"A system, process, or situation that needs ongoing observation","Y":"Early warning when something is going wrong, with trend data","composes":["stream","validator","emitter","circuit breaker","store"],"spawn":false,"cancel":true}

@@ -1,0 +1,9 @@
+id: data-pipeline
+L: 4
+class: system
+summary: "Process a stream of information through a sequence of transformation stages, handling errors at each stage without corrupting the overall flow."
+G: "a collection of raw observations, facts, or data points"
+A: "pass each through ordered stages of filtering, transformation, and synthesis"
+Y: "refined, structured output ready for use in decisions"
+composes: ["bug-detector", "event-bus", "task-engine"]
+antidote: identity

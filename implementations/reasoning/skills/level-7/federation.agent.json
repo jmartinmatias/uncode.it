@@ -1,0 +1,1 @@
+{"id":"federation","L":7,"class":"autonomous","loop":"convergence","G":"a problem that could be addressed by multiple specialized reasoning systems","Y":"a solution from the best-matched system, with federation-lev","composes":["registry","genesis","governor"],"spawn":true,"cancel":true}

@@ -1,0 +1,9 @@
+id: debounce
+L: 1
+class: transform
+summary: "Wait for input to settle before committing to a response — only react to the final signal in a burst of changes, not every intermediate one."
+G: "a stream of rapidly changing inputs + a waiting period"
+A: "reset the timer with each new input; only process the last one after silence"
+Y: "a response to the final, settled input — not to every fluctuation"
+composes: ["throttle", "timeout", "tap", "pipe"]
+antidote: throttle

@@ -1,0 +1,9 @@
+id: lambda-calculus
+L: -3
+class: math
+summary: "Express any computation as a function that takes an input and produces an output — then build complex reasoning by combining simple functions through application and substitution."
+G: "a computation to express"
+A: "define it as a function (λ input. body); apply functions to arguments; substitute arguments into bodies"
+Y: "a reduced expression — the result of applying all functions to their arguments"
+composes: ["compose", "curry / partial", "identity", "set-theory"]
+antidote: category-theory

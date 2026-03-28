@@ -1,0 +1,9 @@
+id: apply
+L: 0
+class: primitive
+summary: "Take a mental model or framework and use it on a specific situation to produce insight."
+G: "a framework/model and a specific situation"
+A: "use the framework on the situation"
+Y: "a concrete insight or conclusion"
+composes: ["curry/partial", "map", "identity"]
+antidote: constant

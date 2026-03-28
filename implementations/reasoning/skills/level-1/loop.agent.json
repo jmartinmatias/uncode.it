@@ -1,0 +1,1 @@
+{"id":"loop","L":1,"class":"transform","loop":null,"G":"an initial state + a step function + a done condition","Y":"the final state when the termination condition is met","composes":["guard","tap","timeout","reduce"],"spawn":false,"cancel":true}

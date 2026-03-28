@@ -1,0 +1,1 @@
+{"id":"join","L":1,"class":"transform","loop":null,"G":"multiple results (typically from a split) + a combining function","Y":"a single synthesized output","composes":["split","reduce","pipe","guard"],"spawn":false,"cancel":true}

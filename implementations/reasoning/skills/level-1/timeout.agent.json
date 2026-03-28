@@ -1,0 +1,1 @@
+{"id":"timeout","L":1,"class":"transform","loop":null,"G":"a reasoning task + a time/effort limit","Y":"either a conclusion (if reached in time) or an explicit time","composes":["retry","fallback","defer","pipe"],"spawn":false,"cancel":true}

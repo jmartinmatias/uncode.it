@@ -1,0 +1,1 @@
+{"id":"result","L":2,"class":"type","loop":null,"G":"An attempt to derive, validate, or compute something that can fail","Y":"A conclusion that carries either the answer or an explicit e","composes":["option","pipe","try-catch","validator"],"spawn":false,"cancel":true}

@@ -1,0 +1,9 @@
+id: select
+L: 1
+class: transform
+summary: "Match an input against multiple conditions and route to the first matching handler — a structured multi-way branch."
+G: "an input + an ordered list of (condition, response) pairs + optional default"
+A: "test conditions in order; execute the first match"
+Y: "the result of the matched handler"
+composes: ["is-type", "guard", "pipe", "if-then"]
+antidote: reduce

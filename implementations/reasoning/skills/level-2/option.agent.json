@@ -1,0 +1,1 @@
+{"id":"option","L":2,"class":"type","loop":null,"G":"A question or lookup where the answer may or may not exist","Y":"A conclusion that honestly encodes presence or absence","composes":["result","filter","map","pipe"],"spawn":false,"cancel":true}

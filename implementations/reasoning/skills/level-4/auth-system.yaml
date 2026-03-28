@@ -1,0 +1,9 @@
+id: auth-system
+L: 4
+class: system
+summary: "Verify that a line of reasoning has the credentials to proceed — that it rests on legitimate premises, appropriate expertise, and justified authority."
+G: "a claim, argument, or proposed action with an implicit authority"
+A: "verify the source, check the credentials, validate the right to proceed"
+Y: "authenticated reasoning that can be trusted, or a rejection with cause"
+composes: ["api-gateway", "task-engine", "bug-detector"]
+antidote: tap

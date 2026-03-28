@@ -1,0 +1,1 @@
+{"id":"genesis","L":7,"class":"autonomous","loop":"convergence","G":"a domain description that requires reasoning capabilities not yet available","Y":"newly spawned reasoning systems tailored to the domain","composes":["registry","federation","factory"],"spawn":true,"cancel":true}

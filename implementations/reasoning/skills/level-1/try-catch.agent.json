@@ -1,0 +1,1 @@
+{"id":"try-catch","L":1,"class":"transform","loop":null,"G":"a reasoning approach that might fail + a recovery strategy","Y":"either the successful result or the recovered alternative","composes":["pipe","fallback","guard","tap"],"spawn":false,"cancel":true}

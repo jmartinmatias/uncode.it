@@ -1,0 +1,9 @@
+id: join
+L: 1
+class: transform
+summary: "Combine multiple parallel results into a single unified conclusion using a synthesis function."
+G: "multiple results (typically from a split) + a combining function"
+A: "feed all results into the combiner"
+Y: "a single synthesized output"
+composes: ["split", "reduce", "pipe", "guard"]
+antidote: split

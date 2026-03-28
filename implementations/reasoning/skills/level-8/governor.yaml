@@ -1,0 +1,9 @@
+id: governor
+L: 8
+class: autonomous
+summary: "Oversee and evolve the rules that govern a reasoning federation — adjusting weights, thresholds, and policies based on accumulated evidence, while preventing any single change from destabilizing the system."
+G: "a federation of reasoning systems operating under a set of governing rules, plus accumulated evidence about performance"
+A: "analyze evidence, propose rule changes, validate them, apply with bounded adjustments"
+Y: "evolved governance rules that better serve the federation's goals, with stabilit"
+composes: ["federation", "observer", "council"]
+antidote: evolver

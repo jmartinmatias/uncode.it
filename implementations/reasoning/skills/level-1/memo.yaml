@@ -1,0 +1,9 @@
+id: memo
+L: 1
+class: transform
+summary: "Cache the result of an analysis so that if the same question arises again, you recall the answer rather than re-analyzing."
+G: "a question you may encounter repeatedly + an analysis function"
+A: "on first encounter, analyze and store the result; on repeat, retrieve from storage"
+Y: "the result — whether freshly computed or recalled from cache"
+composes: ["equals", "pipe", "guard", "timeout"]
+antidote: loop

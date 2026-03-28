@@ -1,0 +1,1 @@
+{"id":"fallback","L":1,"class":"transform","loop":null,"G":"an input + an ordered list of approaches","Y":"the result of the first approach that succeeds","composes":["retry","try-catch","constant","guard"],"spawn":false,"cancel":true}

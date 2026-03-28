@@ -1,0 +1,1 @@
+{"id":"api-gateway","L":4,"class":"system","loop":null,"G":"a complex or ambiguous input requiring different types of analysis","Y":"the output from the matched reasoning pathway, or a rejectio","composes":["auth-system","event-bus","notification-system"],"spawn":false,"cancel":true}

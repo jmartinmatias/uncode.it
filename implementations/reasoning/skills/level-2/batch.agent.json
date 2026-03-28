@@ -1,0 +1,1 @@
+{"id":"batch","L":2,"class":"type","loop":null,"G":"Many similar items or problems that need the same type of processing","Y":"Efficient throughput by amortizing setup costs and enabling ","composes":["stream","pool","map","scheduler"],"spawn":false,"cancel":true}

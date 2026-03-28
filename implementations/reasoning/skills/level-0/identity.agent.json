@@ -1,0 +1,1 @@
+{"id":"identity","L":0,"class":"primitive","loop":null,"G":"any claim, observation, or input","Y":"the same claim, observation, or input \u2014 unchanged","composes":["compose","tap","guard"],"spawn":false,"cancel":true}

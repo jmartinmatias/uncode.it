@@ -1,0 +1,1 @@
+{"id":"nothing","L":0,"class":"primitive","loop":null,"G":"a question, query, or expectation","Y":"an explicit marker of absence \u2014 not zero, not false, but gen","composes":["guard","fallback","pair"],"spawn":false,"cancel":true}

@@ -1,0 +1,1 @@
+{"id":"lambda-calculus","L":-3,"class":"math","loop":null,"G":"a computation to express","Y":"a reduced expression \u2014 the result of applying all functions ","composes":["compose","curry / partial","identity","set-theory"],"spawn":false,"cancel":true}

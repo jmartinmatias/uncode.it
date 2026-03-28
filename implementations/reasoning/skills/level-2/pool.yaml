@@ -1,0 +1,8 @@
+id: pool
+L: 2
+class: type
+summary: "Managing limited cognitive resources by pre-allocating, reusing, and queuing access to expensive mental capacities."
+G: "A limited set of expensive resources (attention, expertise, working memory slots)"
+A: "Pre-allocate a fixed pool; acquire before use, release after use; queue when exhausted"
+Y: "Efficient utilization of scarce resources without overcommitting or creating new"
+composes: ["circuit breaker", "scheduler", "timeout", "batch"]

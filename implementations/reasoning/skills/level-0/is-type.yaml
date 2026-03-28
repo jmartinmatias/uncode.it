@@ -1,0 +1,9 @@
+id: is-type
+L: 0
+class: primitive
+summary: "Classify what kind of thing you're dealing with before deciding how to handle it."
+G: "an input whose nature is uncertain"
+A: "determine its category or type"
+Y: "a classification that dictates appropriate handling"
+composes: ["select", "guard", "filter"]
+antidote: merge

@@ -1,0 +1,8 @@
+id: lens
+L: 2
+class: type
+summary: "Focusing on a specific aspect of a complex situation without losing the whole — a composable way to zoom in, reason locally, and zoom back out."
+G: "A complex, multi-layered situation or structure"
+A: "Define a precise focus (getter) and a way to update that focus without disturbing the rest (setter)"
+Y: "Targeted insight or modification of one aspect while preserving the whole"
+composes: ["map", "pipe", "option", "store"]

@@ -1,0 +1,1 @@
+{"id":"equals","L":0,"class":"primitive","loop":null,"G":"two claims, models, plans, or values","Y":"true if they are the same in substance; false if they differ","composes":["not","compare","guard"],"spawn":false,"cancel":true}

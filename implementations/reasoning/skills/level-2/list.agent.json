@@ -1,0 +1,1 @@
+{"id":"list","L":2,"class":"type","loop":null,"G":"A growing set of related observations, arguments, or items","Y":"A complete, ordered record where nothing is lost and structu","composes":["map","filter","reduce/fold","option","result"],"spawn":false,"cancel":true}

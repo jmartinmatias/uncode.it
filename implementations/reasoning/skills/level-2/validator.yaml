@@ -1,0 +1,8 @@
+id: validator
+L: 2
+class: type
+summary: "Checking whether something meets defined criteria before acting on it — composable verification that separates judgment from action."
+G: "An input, claim, or conclusion that needs to be verified before proceeding"
+A: "Run it through a chain of validators, each checking one specific criterion"
+Y: "Either a validated input (safe to act on) or specific reasons why it fails"
+composes: ["result", "pipe", "and/or", "option", "matcher"]

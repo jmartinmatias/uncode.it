@@ -1,0 +1,1 @@
+{"id":"noop","L":0,"class":"primitive","loop":null,"G":"a situation where action is expected or possible","Y":"nothing \u2014 no output, no side effect, no change","composes":["tap","identity","if-then"],"spawn":false,"cancel":true}

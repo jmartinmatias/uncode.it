@@ -1,0 +1,1 @@
+{"id":"auth-system","L":4,"class":"system","loop":null,"G":"a claim, argument, or proposed action with an implicit authority","Y":"authenticated reasoning that can be trusted, or a rejection ","composes":["api-gateway","task-engine","bug-detector"],"spawn":false,"cancel":true}

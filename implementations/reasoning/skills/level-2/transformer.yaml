@@ -1,0 +1,8 @@
+id: transformer
+L: 2
+class: type
+summary: "Converting information from one form to another — reshaping data while preserving its essential meaning."
+G: "Information in one form that needs to be in a different form"
+A: "Define a transformation that converts the shape without losing essential content"
+Y: "The same underlying information in a new, more useful representation"
+composes: ["pipe", "map", "result", "validator", "batch"]

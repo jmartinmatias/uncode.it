@@ -1,0 +1,1 @@
+{"id":"set-theory","L":-3,"class":"math","loop":null,"G":"a domain of elements + classification criteria","Y":"membership decisions, overlaps (intersection), unions, and e","composes":["boolean-algebra","filter","identity","lambda-calculus"],"spawn":false,"cancel":true}

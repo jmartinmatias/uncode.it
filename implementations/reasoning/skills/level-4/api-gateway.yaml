@@ -1,0 +1,9 @@
+id: api-gateway
+L: 4
+class: system
+summary: "Route incoming questions or problems to the appropriate specialized thinking process based on the nature of the request."
+G: "a complex or ambiguous input requiring different types of analysis"
+A: "classify the input and dispatch it to the right reasoning strategy"
+Y: "the output from the matched reasoning pathway, or a rejection if no path fits"
+composes: ["auth-system", "event-bus", "notification-system"]
+antidote: identity

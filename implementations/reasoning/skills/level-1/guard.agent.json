@@ -1,0 +1,1 @@
+{"id":"guard","L":1,"class":"transform","loop":null,"G":"an input + a list of conditions it must satisfy","Y":"either the validated input (if all pass) or a complete list ","composes":["pipe","and","if-then","try-catch"],"spawn":false,"cancel":true}

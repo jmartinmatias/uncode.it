@@ -1,0 +1,1 @@
+{"id":"fetcher","L":2,"class":"type","loop":null,"G":"Information you need but don't currently have, from an external source","Y":"Either the information or a clear account of why it couldn't","composes":["result","circuit breaker","timeout","cache","option"],"spawn":false,"cancel":true}

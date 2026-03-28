@@ -1,0 +1,9 @@
+id: observer
+L: 8
+class: autonomous
+summary: "Watch multiple reasoning ecosystems over time, detect recurring composition patterns and usage trends, and generate insights about what's emerging, what's declining, and what should be merged or retired."
+G: "multiple reasoning ecosystems operating over time"
+A: "monitor usage patterns, detect recurring compositions, identify deprecation candidates and merge opportunities"
+Y: "structural insights about how reasoning capabilities are actually being used and"
+composes: ["discoverer", "governor", "registry"]
+antidote: philosopher

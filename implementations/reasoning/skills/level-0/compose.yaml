@@ -1,0 +1,9 @@
+id: compose
+L: 0
+class: primitive
+summary: "Chain two thinking operations so the output of the first becomes the input of the second, building complex reasoning from simple steps."
+G: "two reasoning operations, A and B"
+A: "feed the result of A into B"
+Y: "a single combined reasoning operation that does both"
+composes: ["identity", "pipe", "partial"]
+antidote: split

@@ -1,0 +1,9 @@
+id: merge
+L: 1
+class: transform
+summary: "Combine two or more bodies of knowledge, plans, or perspectives into a unified whole, preserving what each contributes."
+G: "two or more bodies of information"
+A: "integrate them, resolving conflicts where they overlap"
+Y: "a unified body that incorporates the best of all inputs"
+composes: ["reduce", "split", "clone", "compare"]
+antidote: filter

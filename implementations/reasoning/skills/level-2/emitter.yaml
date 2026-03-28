@@ -1,0 +1,8 @@
+id: emitter
+L: 2
+class: type
+summary: "Broadcasting a conclusion to all interested parties — decoupling the act of concluding from the act of responding to conclusions."
+G: "A conclusion, observation, or state change that multiple downstream processes care about"
+A: "Emit the event to all registered listeners without knowing or caring what they do with it"
+Y: "Decoupled communication where the source of insight doesn't need to manage every"
+composes: ["stream", "filter", "circuit breaker", "batch"]

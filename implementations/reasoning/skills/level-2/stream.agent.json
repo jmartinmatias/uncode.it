@@ -1,0 +1,1 @@
+{"id":"stream","L":2,"class":"type","loop":null,"G":"A potentially unbounded sequence of observations, facts, or inputs","Y":"Conclusions drawn incrementally, consuming only what's neede","composes":["filter","map","reduce","take/batch"],"spawn":false,"cancel":true}

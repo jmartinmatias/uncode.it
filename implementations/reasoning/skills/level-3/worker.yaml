@@ -1,0 +1,8 @@
+id: worker
+L: 3
+class: system
+summary: "Background task processing with lifecycle management — delegating long-running work to a managed process that can be started, stopped, monitored, and scaled."
+G: "Long-running or computationally expensive tasks that shouldn't block the main flow"
+A: "Delegate to a managed worker with lifecycle controls, progress reporting, and failure handling"
+Y: "Background processing with full visibility and graceful shutdown capability"
+composes: ["queue", "stream", "result", "circuit breaker", "emitter", "pool"]

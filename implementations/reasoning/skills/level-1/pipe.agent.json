@@ -1,0 +1,1 @@
+{"id":"pipe","L":1,"class":"transform","loop":null,"G":"an initial input + a sequence of reasoning steps","Y":"the final output after all steps have been applied","composes":["tap","guard","try-catch","compose"],"spawn":false,"cancel":true}

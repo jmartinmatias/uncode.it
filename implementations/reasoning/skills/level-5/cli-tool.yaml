@@ -1,0 +1,9 @@
+id: cli-tool
+L: 5
+class: system
+summary: "Provide a structured, command-driven interface to your reasoning — where specific thinking operations are invoked by name with explicit parameters, producing deterministic outputs."
+G: "a named reasoning command with explicit arguments"
+A: "parse the command, validate inputs, execute the specific thinking operation"
+Y: "a determinate result, or clear error with usage guidance"
+composes: ["web-service", "task-engine", "api-gateway"]
+antidote: agent

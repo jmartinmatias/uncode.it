@@ -1,0 +1,9 @@
+id: try-catch
+L: 1
+class: transform
+summary: "Attempt a line of reasoning, and if it fails, transform the failure into a recoverable outcome rather than letting it propagate."
+G: "a reasoning approach that might fail + a recovery strategy"
+A: "attempt the approach; if it fails, apply the recovery strategy to the failure"
+Y: "either the successful result or the recovered alternative"
+composes: ["pipe", "fallback", "guard", "tap"]
+antidote: guard

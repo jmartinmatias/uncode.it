@@ -1,0 +1,8 @@
+id: cache
+L: 3
+class: system
+summary: "Don't re-derive what you've already concluded — store results of expensive reasoning and reuse them until they expire."
+G: "Reasoning tasks that recur with the same inputs, where re-derivation is expensive"
+A: "Store conclusions keyed by their inputs; serve from cache on repeat queries; expire when stale"
+Y: "Dramatically faster responses for repeated questions, with controlled freshness"
+composes: ["option", "fetcher", "scheduler", "emitter", "result"]

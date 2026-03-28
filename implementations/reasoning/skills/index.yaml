@@ -1,0 +1,98 @@
+# Reasoning Primitive Index — 84 patterns
+# Load this to select patterns, then load individual .yaml for detail.
+# Format: id | level | class | summary (1 line each)
+primitives:
+  - {id: boolean-algebra, L: -3, class: math, s: "Reduce any claim to true or false, then combine claims using AND, OR, and NOT to derive lo"}
+  - {id: category-theory, L: -3, class: math, s: "Reason about structure and composition independently of content — identify what things are"}
+  - {id: lambda-calculus, L: -3, class: math, s: "Express any computation as a function that takes an input and produces an output — then bu"}
+  - {id: set-theory, L: -3, class: math, s: "Organize any domain into collections of distinct elements, then reason about membership, o"}
+  - {id: and, L: 0, class: primitive, s: "Require that multiple conditions all hold simultaneously before accepting a conclusion."}
+  - {id: apply, L: 0, class: primitive, s: "Take a mental model or framework and use it on a specific situation to produce insight."}
+  - {id: clone, L: 0, class: primitive, s: "Create an independent copy of a line of reasoning so you can modify or test it without con"}
+  - {id: compare, L: 0, class: primitive, s: "Determine the relative ordering or ranking of two options, claims, or pieces of evidence."}
+  - {id: compose, L: 0, class: primitive, s: "Chain two thinking operations so the output of the first becomes the input of the second, "}
+  - {id: constant, L: 0, class: primitive, s: "Hold a fixed conclusion, value, or principle regardless of what input or argument is prese"}
+  - {id: curry, L: 0, class: primitive, s: "Transform a complex multi-factor decision into a sequence of simpler, single-factor decisi"}
+  - {id: equals, L: 0, class: primitive, s: "Determine whether two things are structurally the same — not just superficially similar, b"}
+  - {id: flip, L: 0, class: primitive, s: "Reverse the priority or order of two factors in a decision to see how perspective changes "}
+  - {id: identity, L: 0, class: primitive, s: "Accept a thought, observation, or claim exactly as it is, without adding interpretation, j"}
+  - {id: is-type, L: 0, class: primitive, s: "Classify what kind of thing you're dealing with before deciding how to handle it."}
+  - {id: memoize, L: 0, class: primitive, s: "Remember the result of a previous analysis so that encountering the same question again yi"}
+  - {id: noop, L: 0, class: primitive, s: "Deliberately choose to take no action and produce no output, as a conscious decision rathe"}
+  - {id: not, L: 0, class: primitive, s: "Invert a judgment, assumption, or conclusion to examine what the opposite reveals."}
+  - {id: nothing, L: 0, class: primitive, s: "Explicitly represent the absence of information, evidence, or a conclusion rather than sil"}
+  - {id: or, L: 0, class: primitive, s: "Accept a conclusion if at least one of several sufficient conditions holds."}
+  - {id: pair, L: 0, class: primitive, s: "Bind two related pieces of information together as a single unit that preserves their rela"}
+  - {id: partial, L: 0, class: primitive, s: "Fix some known factors of a decision upfront, creating a simpler, specialized version of t"}
+  - {id: tap, L: 0, class: primitive, s: "Observe your reasoning process at a specific point without altering the thought that flows"}
+  - {id: debounce, L: 1, class: transform, s: "Wait for input to settle before committing to a response — only react to the final signal "}
+  - {id: defer, L: 1, class: transform, s: "Postpone a reasoning task to a later, more appropriate time rather than forcing an answer "}
+  - {id: fallback, L: 1, class: transform, s: "Try your preferred approach first; if it fails, try alternatives in order until one succee"}
+  - {id: filter, L: 1, class: transform, s: "Keep only the items that satisfy a criterion, discarding the rest."}
+  - {id: guard, L: 1, class: transform, s: "Validate all preconditions before proceeding, collecting every violation rather than stopp"}
+  - {id: if-then, L: 1, class: transform, s: "Branch your reasoning based on a condition: if the condition holds, follow one path; other"}
+  - {id: join, L: 1, class: transform, s: "Combine multiple parallel results into a single unified conclusion using a synthesis funct"}
+  - {id: loop, L: 1, class: transform, s: "Repeatedly apply a reasoning step until a termination condition is met, evolving the state"}
+  - {id: map, L: 1, class: transform, s: "Apply the same transformation to every item in a collection, preserving the structure whil"}
+  - {id: memo, L: 1, class: transform, s: "Cache the result of an analysis so that if the same question arises again, you recall the "}
+  - {id: merge, L: 1, class: transform, s: "Combine two or more bodies of knowledge, plans, or perspectives into a unified whole, pres"}
+  - {id: pipe, L: 1, class: transform, s: "Chain multiple thinking steps in sequence so the output of each becomes the input of the n"}
+  - {id: race, L: 1, class: transform, s: "Pursue multiple approaches simultaneously and commit to whichever produces a usable result"}
+  - {id: reduce, L: 1, class: transform, s: "Synthesize a collection of items into a single conclusion by accumulating through a combin"}
+  - {id: retry, L: 1, class: transform, s: "When an approach fails, try the same approach again — potentially with adjusted intensity "}
+  - {id: select, L: 1, class: transform, s: "Match an input against multiple conditions and route to the first matching handler — a str"}
+  - {id: split, L: 1, class: transform, s: "Send the same input to multiple independent analyses simultaneously, collecting diverse pe"}
+  - {id: tap, L: 1, class: transform, s: "Observe and record an intermediate result within a reasoning pipeline without altering the"}
+  - {id: throttle, L: 1, class: transform, s: "Limit how often you act, ensuring you respond at most once per defined interval regardless"}
+  - {id: timeout, L: 1, class: transform, s: "Set a hard boundary on how long you'll spend on a line of reasoning before declaring it in"}
+  - {id: try-catch, L: 1, class: transform, s: "Attempt a line of reasoning, and if it fails, transform the failure into a recoverable out"}
+  - {id: batch, L: 2, class: type, s: "Grouping similar problems for collective processing rather than handling each one individu"}
+  - {id: circuit-breaker, L: 2, class: type, s: "Stop investing in a failing line of reasoning — recognize when a mental approach is broken"}
+  - {id: emitter, L: 2, class: type, s: "Broadcasting a conclusion to all interested parties — decoupling the act of concluding fro"}
+  - {id: fetcher, L: 2, class: type, s: "Resilient information retrieval — going out to get what you need with built-in retry, time"}
+  - {id: iterator, L: 2, class: type, s: "Stepping through a collection systematically — maintaining your position, never skipping, "}
+  - {id: lens, L: 2, class: type, s: "Focusing on a specific aspect of a complex situation without losing the whole — a composab"}
+  - {id: list, L: 2, class: type, s: "Accumulating related items into an ordered, immutable collection where adding doesn't dest"}
+  - {id: matcher, L: 2, class: type, s: "Pattern matching — classifying an observation into the right category and responding accor"}
+  - {id: option, L: 2, class: type, s: "Maybe-reasoning: explicitly acknowledging that something might not exist rather than assum"}
+  - {id: pool, L: 2, class: type, s: "Managing limited cognitive resources by pre-allocating, reusing, and queuing access to exp"}
+  - {id: result, L: 2, class: type, s: "Success-or-failure reasoning: every conclusion is either valid with a value or invalid wit"}
+  - {id: scheduler, L: 2, class: type, s: "Deferring and timing mental operations — deciding not just what to think about but when to"}
+  - {id: stream, L: 2, class: type, s: "Processing a flow of observations one at a time, lazily, without needing to hold everythin"}
+  - {id: transformer, L: 2, class: type, s: "Converting information from one form to another — reshaping data while preserving its esse"}
+  - {id: validator, L: 2, class: type, s: "Checking whether something meets defined criteria before acting on it — composable verific"}
+  - {id: api-client, L: 3, class: system, s: "Structured communication with external systems — a complete protocol for asking questions "}
+  - {id: cache, L: 3, class: system, s: "Don't re-derive what you've already concluded — store results of expensive reasoning and r"}
+  - {id: middleware, L: 3, class: system, s: "Intercepting and enriching information before and after processing — wrapping core reasoni"}
+  - {id: monitor, L: 3, class: system, s: "Continuous observation with anomaly detection — watching for when things drift outside acc"}
+  - {id: pipeline, L: 3, class: system, s: "Multi-stage analysis with error handling, validation, and rollback at each stage — an asse"}
+  - {id: queue, L: 3, class: system, s: "Buffering work between production and consumption — decoupling when problems are identifie"}
+  - {id: router, L: 3, class: system, s: "Directing different types of questions to different reasoning strategies — dispatching bas"}
+  - {id: state-machine, L: 3, class: system, s: "Structured progression through phases of understanding — only defined transitions are allo"}
+  - {id: store, L: 3, class: system, s: "Maintaining and updating a coherent worldview — a single source of truth with change track"}
+  - {id: worker, L: 3, class: system, s: "Background task processing with lifecycle management — delegating long-running work to a m"}
+  - {id: api-gateway, L: 4, class: system, s: "Route incoming questions or problems to the appropriate specialized thinking process based"}
+  - {id: auth-system, L: 4, class: system, s: "Verify that a line of reasoning has the credentials to proceed — that it rests on legitima"}
+  - {id: bug-detector, L: 4, class: system, s: "Continuously monitor an ongoing reasoning process for signs of error, degradation, or inco"}
+  - {id: data-pipeline, L: 4, class: system, s: "Process a stream of information through a sequence of transformation stages, handling erro"}
+  - {id: event-bus, L: 4, class: system, s: "Broadcast significant reasoning events so that multiple independent thinking processes can"}
+  - {id: notification-system, L: 4, class: system, s: "Deliver the right insight to the right audience through the right channel at the right tim"}
+  - {id: task-engine, L: 4, class: system, s: "Orchestrate a multi-step reasoning workflow where steps have dependencies, can run in para"}
+  - {id: agent, L: 5, class: system, s: "Deploy an autonomous reasoning process that plans its own approach, selects and uses tools"}
+  - {id: cli-tool, L: 5, class: system, s: "Provide a structured, command-driven interface to your reasoning — where specific thinking"}
+  - {id: web-service, L: 5, class: system, s: "Construct a self-contained, always-available reasoning system that exposes its capabilitie"}
+  - {id: council, L: 6, class: autonomous, s: "Evaluate a piece of reasoning through multiple independent lenses simultaneously, then syn"}
+  - {id: evolver, L: 6, class: autonomous, s: "Improve a reasoning approach through controlled experimentation — test a variant against t"}
+  - {id: factory, L: 6, class: autonomous, s: "Systematically produce new reasoning capabilities by defining a specification, building ca"}
+  - {id: federation, L: 7, class: autonomous, s: "Coordinate multiple independent reasoning systems by routing problems to the system best e"}
+  - {id: genesis, L: 7, class: autonomous, s: "Analyze a problem domain to identify what reasoning capabilities are needed, then spawn ne"}
+  - {id: registry, L: 7, class: autonomous, s: "Maintain a searchable catalog of all available reasoning capabilities, their relationships"}
+  - {id: discoverer, L: 8, class: autonomous, s: "Analyze an existing reasoning system to find gaps — capabilities that should exist based o"}
+  - {id: governor, L: 8, class: autonomous, s: "Oversee and evolve the rules that govern a reasoning federation — adjusting weights, thres"}
+  - {id: observer, L: 8, class: autonomous, s: "Watch multiple reasoning ecosystems over time, detect recurring composition patterns and u"}
+  - {id: philosopher, L: 9, class: meta, s: "Generate fundamental questions about a reasoning system itself — its assumptions, structur"}
+  - {id: synthesizer, L: 9, class: meta, s: "Bring two or more entirely separate domains of knowledge together, discover structural iso"}
+  - {id: transcender, L: 9, class: meta, s: "Analyze any knowledge domain from the outside to discover which structures within it are u"}
+  - {id: empathy, L: 10, class: meta, s: "Build a model of another mind by observing its interactions over time — inferring its expe"}
+  - {id: mirror, L: 10, class: meta, s: "Attach a reflective layer to any reasoning system that traces every decision it makes — ca"}
+  - {id: narrative, L: 10, class: meta, s: "Transform a sequence of reasoning events into a coherent story with chapters, arcs, and me"}

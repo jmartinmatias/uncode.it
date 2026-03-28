@@ -1,0 +1,8 @@
+id: monitor
+L: 3
+class: system
+summary: "Continuous observation with anomaly detection — watching for when things drift outside acceptable bounds and raising alerts."
+G: "A system, process, or situation that needs ongoing observation"
+A: "Poll periodically, check against thresholds, track trends, and alert on anomalies"
+Y: "Early warning when something is going wrong, with trend data to support diagnosi"
+composes: ["stream", "validator", "emitter", "circuit breaker", "store"]

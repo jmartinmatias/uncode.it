@@ -1,0 +1,9 @@
+id: council
+L: 6
+class: autonomous
+summary: "Evaluate a piece of reasoning through multiple independent lenses simultaneously, then synthesize their verdicts into a weighted aggregate judgment."
+G: "a reasoning output that needs quality assessment"
+A: "evaluate through multiple independent lenses, weight and aggregate their scores"
+Y: "a multi-dimensional quality verdict with per-lens feedback and an overall pass/f"
+composes: ["factory", "evolver", "bug-detector"]
+antidote: guard

@@ -1,0 +1,9 @@
+id: clone
+L: 0
+class: primitive
+summary: "Create an independent copy of a line of reasoning so you can modify or test it without contaminating the original."
+G: "an established line of reasoning, plan, or mental model"
+A: "duplicate it into an independent copy"
+Y: "two independent versions — the original preserved, the copy available for experi"
+composes: ["not", "compare", "split"]
+antidote: reduce

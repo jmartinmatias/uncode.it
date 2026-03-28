@@ -1,0 +1,9 @@
+id: guard
+L: 1
+class: transform
+summary: "Validate all preconditions before proceeding, collecting every violation rather than stopping at the first."
+G: "an input + a list of conditions it must satisfy"
+A: "check ALL conditions, collecting any failures"
+Y: "either the validated input (if all pass) or a complete list of what's wrong"
+composes: ["pipe", "and", "if-then", "try-catch"]
+antidote: fallback

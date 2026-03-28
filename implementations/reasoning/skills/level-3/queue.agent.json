@@ -1,0 +1,1 @@
+{"id":"queue","L":3,"class":"system","loop":null,"G":"Work items produced at a different rate than they can be consumed","Y":"Smooth throughput despite bursty input, with guaranteed deli","composes":["list","result","scheduler","circuit breaker","emitter","worker"],"spawn":false,"cancel":true}

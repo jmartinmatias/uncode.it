@@ -1,0 +1,9 @@
+id: web-service
+L: 5
+class: system
+summary: "Construct a self-contained, always-available reasoning system that exposes its capabilities through a stable interface, monitors its own health, and composes internal subsystems into coherent responses."
+G: "a domain requiring persistent, multi-capability reasoning available on demand"
+A: "integrate authentication, routing, workflows, events, and monitoring into a unified thinking service"
+Y: "a reasoning system that handles diverse requests reliably and reports its own he"
+composes: ["api-gateway", "auth-system", "task-engine", "event-bus"]
+antidote: split

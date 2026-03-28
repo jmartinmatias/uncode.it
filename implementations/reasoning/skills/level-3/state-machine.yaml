@@ -1,0 +1,8 @@
+id: state-machine
+L: 3
+class: system
+summary: "Structured progression through phases of understanding — only defined transitions are allowed, with guards and side effects at each boundary."
+G: "A process that moves through distinct phases, where only certain transitions are valid"
+A: "Define states, valid transitions, guard conditions, and effects on entry/exit"
+Y: "Disciplined progression that prevents impossible states and makes the current ph"
+composes: ["matcher", "result", "emitter", "validator", "store"]

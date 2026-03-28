@@ -1,0 +1,1 @@
+{"id":"constant","L":0,"class":"primitive","loop":null,"G":"a fixed value, principle, or non-negotiable","Y":"the same fixed value \u2014 unchanged by the input","composes":["if-then","fallback","guard"],"spawn":false,"cancel":true}

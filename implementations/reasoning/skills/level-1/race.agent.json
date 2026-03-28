@@ -1,0 +1,1 @@
+{"id":"race","L":1,"class":"transform","loop":null,"G":"an input + multiple approaches that can run concurrently","Y":"the result of whichever approach finishes first","composes":["timeout","fallback","split","retry"],"spawn":false,"cancel":true}

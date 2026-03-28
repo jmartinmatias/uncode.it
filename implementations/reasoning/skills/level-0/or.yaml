@@ -1,0 +1,9 @@
+id: or
+L: 0
+class: primitive
+summary: "Accept a conclusion if at least one of several sufficient conditions holds."
+G: "two or more conditions, criteria, or alternative explanations"
+A: "check if ANY is true"
+Y: "acceptance if at least one condition is satisfied; rejection only if all fail"
+composes: ["and", "not", "fallback", "select"]
+antidote: and

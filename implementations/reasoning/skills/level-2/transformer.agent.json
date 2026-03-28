@@ -1,0 +1,1 @@
+{"id":"transformer","L":2,"class":"type","loop":null,"G":"Information in one form that needs to be in a different form","Y":"The same underlying information in a new, more useful repres","composes":["pipe","map","result","validator","batch"],"spawn":false,"cancel":true}

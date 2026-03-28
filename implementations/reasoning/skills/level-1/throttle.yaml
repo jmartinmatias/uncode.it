@@ -1,0 +1,9 @@
+id: throttle
+L: 1
+class: transform
+summary: "Limit how often you act, ensuring you respond at most once per defined interval regardless of how many inputs arrive."
+G: "a stream of inputs + a minimum interval between responses"
+A: "respond to the first input; ignore subsequent inputs until the interval passes"
+Y: "regularly spaced responses, never exceeding the defined rate"
+composes: ["debounce", "filter", "guard", "timeout"]
+antidote: debounce

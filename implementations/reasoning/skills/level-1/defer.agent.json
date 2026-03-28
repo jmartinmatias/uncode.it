@@ -1,0 +1,1 @@
+{"id":"defer","L":1,"class":"transform","loop":null,"G":"a question or decision + a reason to delay","Y":"a commitment to address it in the future, with the option to","composes":["timeout","pipe","guard","memo"],"spawn":false,"cancel":true}

@@ -1,0 +1,9 @@
+id: constant
+L: 0
+class: primitive
+summary: "Hold a fixed conclusion, value, or principle regardless of what input or argument is presented."
+G: "a fixed value, principle, or non-negotiable"
+A: "present any input, context, or argument"
+Y: "the same fixed value — unchanged by the input"
+composes: ["if-then", "fallback", "guard"]
+antidote: apply

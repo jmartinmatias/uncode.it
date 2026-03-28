@@ -1,0 +1,8 @@
+id: circuit-breaker
+L: 2
+class: type
+summary: "Stop investing in a failing line of reasoning — recognize when a mental approach is broken and stop wasting resources on it."
+G: "A reasoning approach that has failed repeatedly"
+A: "Track failures; after a threshold, stop trying and fail fast; periodically test if the approach works again"
+Y: "Protection from endlessly repeating a broken strategy, with automatic recovery w"
+composes: ["retry", "fallback", "result", "timeout"]

@@ -1,0 +1,9 @@
+id: filter
+L: 1
+class: transform
+summary: "Keep only the items that satisfy a criterion, discarding the rest."
+G: "a collection of items + a criterion for inclusion"
+A: "test each item against the criterion"
+Y: "a smaller collection containing only items that passed"
+composes: ["not", "map", "reduce", "guard"]
+antidote: merge

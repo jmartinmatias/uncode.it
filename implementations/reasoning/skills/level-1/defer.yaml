@@ -1,0 +1,9 @@
+id: defer
+L: 1
+class: transform
+summary: "Postpone a reasoning task to a later, more appropriate time rather than forcing an answer now."
+G: "a question or decision + a reason to delay"
+A: "schedule it for later rather than resolving now"
+Y: "a commitment to address it in the future, with the option to cancel"
+composes: ["timeout", "pipe", "guard", "memo"]
+antidote: timeout

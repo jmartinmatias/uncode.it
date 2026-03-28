@@ -1,0 +1,1 @@
+{"id":"task-engine","L":4,"class":"system","loop":null,"G":"a complex goal that requires multiple dependent reasoning steps","Y":"the final result, assembled from the outputs of all complete","composes":["data-pipeline","auth-system","bug-detector"],"spawn":false,"cancel":true}

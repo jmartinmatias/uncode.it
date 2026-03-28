@@ -1,0 +1,9 @@
+id: flip
+L: 0
+class: primitive
+summary: "Reverse the priority or order of two factors in a decision to see how perspective changes the outcome."
+G: "a two-factor relationship where A is prioritized over B"
+A: "swap their positions — prioritize B over A"
+Y: "the same decision from an inverted perspective"
+composes: ["partial", "compose", "not"]
+antidote: constant

@@ -1,0 +1,1 @@
+{"id":"council","L":6,"class":"autonomous","loop":"convergence","G":"a reasoning output that needs quality assessment","Y":"a multi-dimensional quality verdict with per-lens feedback a","composes":["factory","evolver","bug-detector"],"spawn":true,"cancel":true}

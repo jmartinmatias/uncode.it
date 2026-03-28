@@ -1,0 +1,1 @@
+{"id":"partial","L":0,"class":"primitive","loop":null,"G":"a multi-factor decision + some factors already known","Y":"a simpler decision that only requires the remaining unknowns","composes":["curry","compose","constant"],"spawn":false,"cancel":true}

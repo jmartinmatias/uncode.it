@@ -1,0 +1,1 @@
+{"id":"tap","L":0,"class":"primitive","loop":null,"G":"a thought or conclusion moving through a reasoning chain","Y":"the original thought, unchanged, continuing downstream","composes":["pipe","identity","compose"],"spawn":false,"cancel":true}

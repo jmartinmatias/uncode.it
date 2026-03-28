@@ -1,0 +1,9 @@
+id: pipe
+L: 1
+class: transform
+summary: "Chain multiple thinking steps in sequence so the output of each becomes the input of the next, forming a complete reasoning pipeline."
+G: "an initial input + a sequence of reasoning steps"
+A: "feed the input through each step left-to-right"
+Y: "the final output after all steps have been applied"
+composes: ["tap", "guard", "try-catch", "compose"]
+antidote: split

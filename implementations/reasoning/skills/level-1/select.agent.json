@@ -1,0 +1,1 @@
+{"id":"select","L":1,"class":"transform","loop":null,"G":"an input + an ordered list of (condition, response) pairs + optional default","Y":"the result of the matched handler","composes":["is-type","guard","pipe","if-then"],"spawn":false,"cancel":true}

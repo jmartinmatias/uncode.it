@@ -1,0 +1,1 @@
+{"id":"split","L":1,"class":"transform","loop":null,"G":"one input + multiple analysis functions","Y":"a collection of results \u2014 one per analysis, preserving order","composes":["join","map","reduce","pipe"],"spawn":false,"cancel":true}

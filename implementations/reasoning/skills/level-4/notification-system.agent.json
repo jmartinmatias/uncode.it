@@ -1,0 +1,1 @@
+{"id":"notification-system","L":4,"class":"system","loop":null,"G":"an important finding, conclusion, or alert that others need to know","Y":"the recipient receives and can act on the insight appropriat","composes":["event-bus","auth-system","data-pipeline"],"spawn":false,"cancel":true}

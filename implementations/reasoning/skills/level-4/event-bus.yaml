@@ -1,0 +1,9 @@
+id: event-bus
+L: 4
+class: system
+summary: "Broadcast significant reasoning events so that multiple independent thinking processes can react without being directly coupled to each other."
+G: "a significant development, conclusion, or change in one reasoning process"
+A: "publish it as an event that any interested process can subscribe to"
+Y: "decoupled coordination — each subscriber reacts in its own way"
+composes: ["api-gateway", "notification-system", "bug-detector"]
+antidote: pipe

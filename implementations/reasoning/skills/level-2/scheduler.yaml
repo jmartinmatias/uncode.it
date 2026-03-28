@@ -1,0 +1,8 @@
+id: scheduler
+L: 2
+class: type
+summary: "Deferring and timing mental operations — deciding not just what to think about but when to think about it."
+G: "Tasks or considerations that need attention at specific times or intervals"
+A: "Schedule when to engage each task — now, later, or repeatedly at intervals"
+Y: "Properly timed reasoning that respects urgency, dependencies, and cognitive load"
+composes: ["timeout", "circuit breaker", "pool", "emitter", "batch"]

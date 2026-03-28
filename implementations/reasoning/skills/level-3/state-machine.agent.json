@@ -1,0 +1,1 @@
+{"id":"state-machine","L":3,"class":"system","loop":null,"G":"A process that moves through distinct phases, where only certain transitions are","Y":"Disciplined progression that prevents impossible states and ","composes":["matcher","result","emitter","validator","store"],"spawn":false,"cancel":true}

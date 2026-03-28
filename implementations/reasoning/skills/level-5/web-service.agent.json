@@ -1,0 +1,1 @@
+{"id":"web-service","L":5,"class":"system","loop":null,"G":"a domain requiring persistent, multi-capability reasoning available on demand","Y":"a reasoning system that handles diverse requests reliably an","composes":["api-gateway","auth-system","task-engine","event-bus"],"spawn":false,"cancel":true}

@@ -1,0 +1,1 @@
+{"id":"tap","L":1,"class":"transform","loop":null,"G":"a value flowing through a pipeline + an observation function","Y":"the original value, unchanged, continuing downstream","composes":["pipe","guard","try-catch","identity"],"spawn":false,"cancel":true}

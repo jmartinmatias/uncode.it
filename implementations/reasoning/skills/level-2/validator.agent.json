@@ -1,0 +1,1 @@
+{"id":"validator","L":2,"class":"type","loop":null,"G":"An input, claim, or conclusion that needs to be verified before proceeding","Y":"Either a validated input (safe to act on) or specific reason","composes":["result","pipe","and/or","option","matcher"],"spawn":false,"cancel":true}

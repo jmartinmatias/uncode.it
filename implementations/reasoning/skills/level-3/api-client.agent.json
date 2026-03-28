@@ -1,0 +1,1 @@
+{"id":"api-client","L":3,"class":"system","loop":null,"G":"A need to retrieve or send information to an external system with a defined inte","Y":"Reliable external communication that never throws, always re","composes":["fetcher","result","circuit breaker","middleware","cache","transformer"],"spawn":false,"cancel":true}

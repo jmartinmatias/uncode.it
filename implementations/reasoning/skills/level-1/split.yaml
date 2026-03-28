@@ -1,0 +1,9 @@
+id: split
+L: 1
+class: transform
+summary: "Send the same input to multiple independent analyses simultaneously, collecting diverse perspectives on a single question."
+G: "one input + multiple analysis functions"
+A: "feed the same input to every function independently"
+Y: "a collection of results — one per analysis, preserving order"
+composes: ["join", "map", "reduce", "pipe"]
+antidote: pipe

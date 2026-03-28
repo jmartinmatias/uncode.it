@@ -1,0 +1,1 @@
+{"id":"discoverer","L":8,"class":"autonomous","loop":"convergence","G":"a registry of existing reasoning capabilities and their composition patterns","Y":"high-confidence gap identification with proposed specificati","composes":["observer","genesis","registry"],"spawn":false,"cancel":true}

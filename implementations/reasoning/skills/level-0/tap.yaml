@@ -1,0 +1,9 @@
+id: tap
+L: 0
+class: primitive
+summary: "Observe your reasoning process at a specific point without altering the thought that flows through."
+G: "a thought or conclusion moving through a reasoning chain"
+A: "observe, note, or record it — without changing it"
+Y: "the original thought, unchanged, continuing downstream"
+composes: ["pipe", "identity", "compose"]
+antidote: not

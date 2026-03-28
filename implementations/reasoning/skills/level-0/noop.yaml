@@ -1,0 +1,9 @@
+id: noop
+L: 0
+class: primitive
+summary: "Deliberately choose to take no action and produce no output, as a conscious decision rather than an oversight."
+G: "a situation where action is expected or possible"
+A: "consciously decide to do nothing"
+Y: "nothing — no output, no side effect, no change"
+composes: ["tap", "identity", "if-then"]
+antidote: apply

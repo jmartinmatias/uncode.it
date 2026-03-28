@@ -1,0 +1,9 @@
+id: evolver
+L: 6
+class: autonomous
+summary: "Improve a reasoning approach through controlled experimentation — test a variant against the current approach, measure the difference, adopt the winner, and track which improvement strategies work over time."
+G: "a current reasoning approach and a hypothesis for improving it"
+A: "run a controlled experiment comparing the current approach against the variant"
+Y: "evidence-based adoption of the better approach, with regression checks"
+composes: ["council", "factory", "data-pipeline"]
+antidote: constant

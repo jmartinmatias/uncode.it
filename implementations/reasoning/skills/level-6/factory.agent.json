@@ -1,0 +1,1 @@
+{"id":"factory","L":6,"class":"autonomous","loop":"convergence","G":"a specification for a reasoning capability that doesn't yet exist","Y":"a validated, locked reasoning capability ready for use","composes":["council","evolver","agent"],"spawn":true,"cancel":true}

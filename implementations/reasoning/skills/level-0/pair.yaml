@@ -1,0 +1,9 @@
+id: pair
+L: 0
+class: primitive
+summary: "Bind two related pieces of information together as a single unit that preserves their relationship."
+G: "two related values, concepts, or observations"
+A: "link them as an explicit pair"
+Y: "a single unit containing both, with their relationship preserved"
+composes: ["map", "filter", "nothing", "split"]
+antidote: reduce

@@ -1,0 +1,8 @@
+id: stream
+L: 2
+class: type
+summary: "Processing a flow of observations one at a time, lazily, without needing to hold everything in mind at once."
+G: "A potentially unbounded sequence of observations, facts, or inputs"
+A: "Process each element as it arrives, transforming or filtering without materializing the whole set"
+Y: "Conclusions drawn incrementally, consuming only what's needed"
+composes: ["filter", "map", "reduce", "take/batch"]

@@ -1,0 +1,9 @@
+id: bug-detector
+L: 4
+class: system
+summary: "Continuously monitor an ongoing reasoning process for signs of error, degradation, or inconsistency, and raise alerts before conclusions are reached."
+G: "an active reasoning process producing intermediate results"
+A: "check each result against known error patterns and health rules"
+Y: "an alert if a flaw is detected, or a clean signal if reasoning is healthy"
+composes: ["data-pipeline", "event-bus", "auth-system"]
+antidote: guard

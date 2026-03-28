@@ -1,0 +1,9 @@
+id: mirror
+L: 10
+class: meta
+summary: "Attach a reflective layer to any reasoning system that traces every decision it makes — capturing not just what was decided but the alternatives considered, the values that drove the choice, and the biases that may have influenced it — making the system's thinking visible to itself."
+G: "any reasoning system that makes decisions"
+A: "intercept each decision, record its full context, trace the decision-making process, make it available for review"
+Y: "a reasoning system that can see itself think — a journal of its own decision-mak"
+composes: ["empathy", "narrative", "philosopher"]
+antidote: agent

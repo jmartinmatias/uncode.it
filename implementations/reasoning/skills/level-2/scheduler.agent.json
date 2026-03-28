@@ -1,0 +1,1 @@
+{"id":"scheduler","L":2,"class":"type","loop":null,"G":"Tasks or considerations that need attention at specific times or intervals","Y":"Properly timed reasoning that respects urgency, dependencies","composes":["timeout","circuit breaker","pool","emitter","batch"],"spawn":false,"cancel":true}

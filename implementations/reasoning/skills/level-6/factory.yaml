@@ -1,0 +1,9 @@
+id: factory
+L: 6
+class: autonomous
+summary: "Systematically produce new reasoning capabilities by defining a specification, building candidate implementations, evaluating them against quality criteria, and locking in the ones that pass."
+G: "a specification for a reasoning capability that doesn't yet exist"
+A: "generate candidate approaches, evaluate each against quality thresholds, iterate until one passes"
+Y: "a validated, locked reasoning capability ready for use"
+composes: ["council", "evolver", "agent"]
+antidote: identity

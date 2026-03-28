@@ -1,0 +1,1 @@
+{"id":"retry","L":1,"class":"transform","loop":null,"G":"an approach that failed + a belief that the failure may be temporary","Y":"either success on a subsequent attempt, or confirmed failure","composes":["fallback","timeout","tap","guard"],"spawn":false,"cancel":true}

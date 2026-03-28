@@ -1,0 +1,8 @@
+id: option
+L: 2
+class: type
+summary: "Maybe-reasoning: explicitly acknowledging that something might not exist rather than assuming it does."
+G: "A question or lookup where the answer may or may not exist"
+A: "Represent the outcome as either Something or Nothing — never as a guess"
+Y: "A conclusion that honestly encodes presence or absence"
+composes: ["result", "filter", "map", "pipe"]

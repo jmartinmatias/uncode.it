@@ -1,0 +1,8 @@
+id: iterator
+L: 2
+class: type
+summary: "Stepping through a collection systematically — maintaining your position, never skipping, never repeating, able to pause and resume."
+G: "A collection of items that need to be examined or processed in order"
+A: "Maintain a cursor that advances one item at a time, with the ability to check if more remain"
+Y: "Complete, orderly traversal without losing your place or missing elements"
+composes: ["filter", "map", "reduce", "stream", "batch"]

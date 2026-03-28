@@ -1,0 +1,1 @@
+{"id":"middleware","L":3,"class":"system","loop":null,"G":"Core reasoning that needs to be augmented with logging, validation, authenticati","Y":"Clean separation between what you're reasoning about and the","composes":["transformer","validator","result","emitter","router"],"spawn":false,"cancel":true}

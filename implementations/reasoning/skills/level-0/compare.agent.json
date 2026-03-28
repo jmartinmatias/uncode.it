@@ -1,0 +1,1 @@
+{"id":"compare","L":0,"class":"primitive","loop":null,"G":"two items to evaluate","Y":"an ordering: first is better, they are equal, or second is b","composes":["reduce","sort (via map)","select"],"spawn":false,"cancel":true}

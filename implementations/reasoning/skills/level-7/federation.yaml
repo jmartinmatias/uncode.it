@@ -1,0 +1,9 @@
+id: federation
+L: 7
+class: autonomous
+summary: "Coordinate multiple independent reasoning systems by routing problems to the system best equipped to handle them, while maintaining a shared governance layer across all participants."
+G: "a problem that could be addressed by multiple specialized reasoning systems"
+A: "identify which system's capabilities match the problem, route to it, manage the collective"
+Y: "a solution from the best-matched system, with federation-level coordination"
+composes: ["registry", "genesis", "governor"]
+antidote: agent

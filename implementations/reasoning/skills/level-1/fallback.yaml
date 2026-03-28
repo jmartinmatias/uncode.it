@@ -1,0 +1,9 @@
+id: fallback
+L: 1
+class: transform
+summary: "Try your preferred approach first; if it fails, try alternatives in order until one succeeds."
+G: "an input + an ordered list of approaches"
+A: "try approach 1; if it fails, try approach 2; continue until one succeeds"
+Y: "the result of the first approach that succeeds"
+composes: ["retry", "try-catch", "constant", "guard"]
+antidote: retry

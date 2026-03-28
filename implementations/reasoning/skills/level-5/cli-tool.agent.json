@@ -1,0 +1,1 @@
+{"id":"cli-tool","L":5,"class":"system","loop":null,"G":"a named reasoning command with explicit arguments","Y":"a determinate result, or clear error with usage guidance","composes":["web-service","task-engine","api-gateway"],"spawn":false,"cancel":true}

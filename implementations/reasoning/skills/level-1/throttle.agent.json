@@ -1,0 +1,1 @@
+{"id":"throttle","L":1,"class":"transform","loop":null,"G":"a stream of inputs + a minimum interval between responses","Y":"regularly spaced responses, never exceeding the defined rate","composes":["debounce","filter","guard","timeout"],"spawn":false,"cancel":true}

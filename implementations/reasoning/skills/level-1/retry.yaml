@@ -1,0 +1,9 @@
+id: retry
+L: 1
+class: transform
+summary: "When an approach fails, try the same approach again — potentially with adjusted intensity — because some failures are transient."
+G: "an approach that failed + a belief that the failure may be temporary"
+A: "attempt the same approach again, possibly after waiting or adjusting effort"
+Y: "either success on a subsequent attempt, or confirmed failure after exhausting at"
+composes: ["fallback", "timeout", "tap", "guard"]
+antidote: fallback

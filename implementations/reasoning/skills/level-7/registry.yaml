@@ -1,0 +1,9 @@
+id: registry
+L: 7
+class: autonomous
+summary: "Maintain a searchable catalog of all available reasoning capabilities, their relationships, and their dependencies, enabling discovery, composition, and impact analysis before making changes."
+G: "a growing collection of reasoning capabilities that need to be organized and discoverable"
+A: "catalog each capability with metadata, track dependencies, enable search and impact analysis"
+Y: "a living map of your reasoning toolkit — what exists, what connects, what would "
+composes: ["federation", "genesis", "discoverer"]
+antidote: compose

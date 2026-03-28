@@ -1,0 +1,9 @@
+id: partial
+L: 0
+class: primitive
+summary: "Fix some known factors of a decision upfront, creating a simpler, specialized version of the original problem."
+G: "a multi-factor decision + some factors already known"
+A: "lock in the known factors"
+Y: "a simpler decision that only requires the remaining unknowns"
+composes: ["curry", "compose", "constant"]
+antidote: flip

@@ -1,0 +1,1 @@
+{"id":"pool","L":2,"class":"type","loop":null,"G":"A limited set of expensive resources (attention, expertise, working memory slots","Y":"Efficient utilization of scarce resources without overcommit","composes":["circuit breaker","scheduler","timeout","batch"],"spawn":false,"cancel":true}

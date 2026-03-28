@@ -1,0 +1,1 @@
+{"id":"store","L":3,"class":"system","loop":null,"G":"A body of knowledge or state that evolves over time and has multiple consumers","Y":"A consistent, auditable worldview that all reasoning can rel","composes":["lens","emitter","stream","option","reducer"],"spawn":false,"cancel":true}

@@ -1,0 +1,9 @@
+id: timeout
+L: 1
+class: transform
+summary: "Set a hard boundary on how long you'll spend on a line of reasoning before declaring it inconclusive and moving on."
+G: "a reasoning task + a time/effort limit"
+A: "pursue the task; if the limit is reached, stop"
+Y: "either a conclusion (if reached in time) or an explicit timeout signal"
+composes: ["retry", "fallback", "defer", "pipe"]
+antidote: defer

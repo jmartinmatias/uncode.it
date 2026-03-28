@@ -1,0 +1,9 @@
+id: identity
+L: 0
+class: primitive
+summary: "Accept a thought, observation, or claim exactly as it is, without adding interpretation, judgment, or transformation."
+G: "any claim, observation, or input"
+A: "receive it without distortion"
+Y: "the same claim, observation, or input — unchanged"
+composes: ["compose", "tap", "guard"]
+antidote: not
