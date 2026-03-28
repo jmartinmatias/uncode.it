@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L7
 type: framework
-uncode_analog: compose
+uncode_analog: fold
 ---
 
 # Sour Tradition — L7 Brewing Primitive
@@ -46,4 +46,4 @@ Yield: gueuze or lambic with irreducible biological complexity;
 - **belgian-complexity** — sour tradition is the apex of Belgian brewing philosophy
 
 ## uncode.it Analog
-**compose** — Sour tradition is the `compose` primitive at its most complex: it composes wild microflora, barrel ecosystems, vintage variation, and the blender's judgment over multiple years into a single beverage. Like deep `compose` that chains multiple transformations each with their own logic and output into a unified result, sour tradition composes biological complexity over time into a result none of the components could produce individually.
+**fold** — Sour tradition is `fold`: it accumulates state over a sequence of time-steps and organism-stages, each step building on the accumulated result of all previous steps. Wild yeast establish the initial alcohol; Pediococcus acidifies and produces rope; Brettanomyces consumes what remains and develops character over months; the blender folds multiple vintages into a final accumulator. Like `fold(organisms, time, initial_wort)` where each organism's contribution is added to the running accumulator, the sour tradition's result is the total accumulated state of every biological operation performed over years — irreducible, uncompressible, and lost if any step in the fold is skipped.
