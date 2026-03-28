@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L2
 type: structure
-uncode_analog: pipe
+uncode_analog: continuation
 ---
 
 # Fermentation-Profile — L2 Brewing Structure
@@ -61,4 +61,4 @@ Yield: a time-temperature plan that, when executed, produces the target flavor p
 - **yeast-bank** — tracking fermentation-profiles used with each yeast generation informs repitching decisions
 
 ## uncode.it Analog
-**pipe** — Fermentation-profile is `pipe`: it is an ordered sequence of stages where the output state of each stage is the input condition of the next. Like `pipe(lag, growth, attenuation, diacetyl_rest, crash)`, the fermentation-profile chains brewing states in a defined order with transition conditions between them. Each stage transforms the beer; the profile defines the sequence and the signals that trigger each transition.
+**continuation** — Fermentation profile is `continuation`: it encodes what happens next at each stage of fermentation — after primary, continue with diacetyl rest; after diacetyl rest, continue with gradual cool; after cool, continue with cold crash. Like a `continuation` that captures the rest of the computation from a given point forward, the fermentation profile captures the rest of the biological transformation from any given stage forward, defining the complete path from pitched wort to packaged beer.

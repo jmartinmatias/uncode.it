@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L0
 type: atom
-uncode_analog: constant
+uncode_analog: state
 ---
 
 # pH — L0 Brewing Primitive
@@ -46,4 +46,4 @@ Yield: mash environment at 5.2–5.4 where amylase enzymes operate at peak effic
 - **water-adjustment** — the technique of modifying water to hit target pH for a given recipe
 
 ## uncode.it Analog
-**constant** — pH is the `constant` primitive: a background value that must be maintained within range for the system to function. Like a `constant` that does not perform computation but whose value is required by every operation that depends on it, pH does not brew beer — it determines whether brewing is possible at all.
+**state** — pH is `state`: it is a mutable value with a current reading, a target, and a set of operations (acidify, buffer, measure) that act on it. Like `state` that holds a value which can be read and written, pH is read at each process checkpoint and written (adjusted) when it deviates from target. It is not constant — it changes as grain buffers react with water, as lactic acid is added, as fermentation produces organic acids.

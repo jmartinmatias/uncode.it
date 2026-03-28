@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L1
 type: operation
-uncode_analog: apply
+uncode_analog: execute
 ---
 
 # Boil — L1 Brewing Primitive
@@ -46,4 +46,4 @@ Yield: sterilized, hop-bittered wort at target gravity with hot break;
 - **recipe** — boil duration and volume are explicit recipe parameters
 
 ## uncode.it Analog
-**apply** — Boil is the `apply` primitive applied at scale: it applies multiple simultaneous transformations (sterilization, isomerization, coagulation, concentration, volatilization) to the wort in a single controlled operation. Like `apply` which executes a function with defined inputs and produces transformed outputs, boiling applies a battery of physical and chemical transformations to wort and yields a fundamentally different product.
+**execute** — Boil is `execute`: it runs the sterilization, concentration, isomerization, and protein coagulation reactions that must complete before fermentation can begin. Like `execute` which triggers a defined computation and runs it to completion, the boil executes a set of irreversible transformations — hop iso-alpha acid formation, DMS volatilization, protein flocculation — that cannot be partially done or undone.

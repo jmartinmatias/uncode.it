@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L1
 type: operation
-uncode_analog: apply
+uncode_analog: spawn
 ---
 
 # Pitch — L1 Brewing Primitive
@@ -46,4 +46,4 @@ Yield: inoculated wort; lag phase begins (yeast acclimates and multiplies);
 - **recipe** — pitch rate specification is an implicit or explicit recipe parameter
 
 ## uncode.it Analog
-**apply** — Pitch is the `apply` primitive in its deployment sense: it deploys the biological function (yeast) to its argument (wort) and initiates the computation (fermentation). Like `apply` which begins execution, pitch is the single operation that starts the biological transformation — everything before was setup; pitch is the invocation.
+**spawn** — Pitch is `spawn`: it spawns a new fermentation process by introducing the biological agent into the prepared substrate. Like `spawn` which creates a new process with its own lifecycle, context, and termination condition, pitching yeast creates a fermentation process that runs independently of the brewer's subsequent actions — consuming sugars, producing compounds, and terminating when its substrate is exhausted.

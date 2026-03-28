@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L3
 type: technique
-uncode_analog: tap
+uncode_analog: extract
 ---
 
 # Whirlpool Hopping — L3 Brewing Primitive
@@ -46,4 +46,4 @@ Yield: wort with elevated aromatic oil content and moderate IBU contribution;
 - **american-craft** — whirlpool hopping is a defining American craft technique
 
 ## uncode.it Analog
-**tap** — Whirlpool hopping is the `tap` primitive at the boil-fermentation boundary: it taps into the process at a precisely chosen moment (post-boil, pre-fermentation) to add aroma influence without the full consequences of boil addition. Like `tap` which intercepts a pipeline without consuming it, whirlpool hopping intercepts the wort at a specific temperature window to extract aroma without the full bitterness cost of boil hopping.
+**extract** — Whirlpool hopping is `extract`: it extracts specific flavor compounds from hops at a controlled temperature window (170–185°F) where isomerization is minimal but essential oil solubility is high. Like `extract` which pulls a specific subset of data from a larger structure, whirlpool hopping extracts the aroma and flavor oil fraction of the hop without the full bittering contribution that a boil addition would produce.

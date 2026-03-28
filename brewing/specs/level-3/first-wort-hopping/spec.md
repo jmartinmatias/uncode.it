@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L3
 type: technique
-uncode_analog: compose
+uncode_analog: before
 ---
 
 # First-Wort-Hopping — L3 Brewing Technique
@@ -57,4 +57,4 @@ Yield: bitterness contribution with distinctively smooth, integrated character
 - **english-bitter** — English brewers use first-wort hopping with Fuggles and East Kent Goldings; the technique contributes the characteristically soft bitterness of traditional cask bitter
 
 ## uncode.it Analog
-**compose** — First-wort hopping is `compose`: it combines two operations — steeping (extracting polyphenols and beginning alpha acid dissolution at sub-boiling temperature) and boiling (completing isomerization) — into a single addition that produces an output neither operation produces alone. Like `compose(boil, steep)(hops)`, the technique applies both transformations in sequence to the same material, and the result is qualitatively different from either `boil(hops)` or `steep(hops)` independently.
+**before** — First-wort hopping is `before`: it runs before the main kettle hop additions, pre-hooking the wort stream with hops during the lauter phase rather than during the boil. Like `before` which inserts a function that executes before the primary operation begins, first-wort hopping inserts the hop addition before the standard boil-phase hop schedule, giving those hops extended gentle extraction time that produces a fundamentally different character than any boil addition can achieve.

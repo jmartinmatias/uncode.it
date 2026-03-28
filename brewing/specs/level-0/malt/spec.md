@@ -19,6 +19,10 @@ Malt is the substrate from which beer is made. The grain is first malted — ger
 - **Roasted malt** — kilned at high temperature; no fermentability; contributes dark color, roast, chocolate, coffee flavors
 - **Modification** — degree to which germination has broken down protein matrix; well-modified malt tolerates simple infusion mash
 - **Diastatic power** — enzymatic strength; determines how much starch a malt can convert
+- **Alpha-amylase** — endogenous enzyme activated at 68–72°C; breaks large starch chains (amylose, amylopectin) into shorter dextrins; produces body and unfermentable carbohydrates; dominant at higher mash temperatures
+- **Beta-amylase** — endogenous enzyme active at 62–66°C; cleaves maltose from dextrin ends; produces fermentable sugar; heat-labile (denatures above 66°C); dominant at lower mash temperatures
+- **Proteins** — high-molecular-weight proteins (haze, foam retention), low-molecular-weight proteins (head retention, mouthfeel), free amino nitrogen (FAN, yeast nutrition); modified by protein rest and boil precipitation
+- **Melanoidins** — complex polymers from Maillard reaction during kilning and boiling; contribute color, bready/toasty flavor, and antioxidant properties; more abundant in darker malts and decoction-mashed worts
 
 ## Behavior
 ```

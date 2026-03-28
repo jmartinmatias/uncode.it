@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L2
 type: structure
-uncode_analog: constant
+uncode_analog: type
 ---
 
 # Yeast Profile — L2 Brewing Primitive
@@ -48,4 +48,4 @@ Yield: beer with flavor characteristics specific to the strain —
 - **yeast-bank** — bank stores profiles as living cultures
 
 ## uncode.it Analog
-**constant** — Yeast profile is the `constant` primitive: an invariant set of characteristics that the brewer can read and work with but cannot change. Like a `constant` whose value is fixed and must be accommodated rather than modified, the yeast strain's fundamental character is given — the brewer selects the right constant for the job, then works within its constraints.
+**type** — Yeast profile is `type`: it defines the type of fermentation organism — what it can and cannot do, what it will produce under given conditions, what temperature range it occupies. Like a `type` definition that specifies the interface and behavior of a value, the yeast profile specifies the strain's attenuation range, ester character, flocculation, temperature tolerance, and alcohol limits before a single cell is pitched. Every fermentation operation runs on a specific yeast type.

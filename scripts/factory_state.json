@@ -3,31 +3,67 @@
     "0": {
       "go": "pending",
       "python": "pending",
+      "reasoning": "pending",
       "typescript": "pending"
     },
     "1": {
       "go": "pending",
       "python": "pending",
+      "reasoning": "pending",
       "typescript": "pending"
     },
     "2": {
       "go": "pending",
       "python": "pending",
+      "reasoning": "pending",
       "typescript": "pending"
     },
     "3": {
       "go": "pending",
       "python": "pending",
+      "reasoning": "pending",
       "typescript": "pending"
     },
     "4": {
       "go": "pending",
       "python": "pending",
+      "reasoning": "pending",
       "typescript": "pending"
     },
     "5": {
       "go": "pending",
       "python": "pending",
+      "reasoning": "pending",
+      "typescript": "pending"
+    },
+    "6": {
+      "go": "pending",
+      "python": "pending",
+      "reasoning": "pending",
+      "typescript": "pending"
+    },
+    "7": {
+      "go": "pending",
+      "python": "pending",
+      "reasoning": "pending",
+      "typescript": "pending"
+    },
+    "8": {
+      "go": "pending",
+      "python": "pending",
+      "reasoning": "pending",
+      "typescript": "pending"
+    },
+    "9": {
+      "go": "pending",
+      "python": "pending",
+      "reasoning": "pending",
+      "typescript": "pending"
+    },
+    "10": {
+      "go": "pending",
+      "python": "pending",
+      "reasoning": "pending",
       "typescript": "pending"
     }
   },
@@ -257,10 +293,10 @@
       "has_spec": true
     },
     "python/L0/not": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L0/nothing": {
@@ -271,10 +307,10 @@
       "has_spec": true
     },
     "python/L0/or": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L0/pair": {
@@ -684,10 +720,10 @@
       "has_spec": true
     },
     "python/L1/select": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L1/split": {
@@ -845,10 +881,10 @@
       "has_spec": true
     },
     "typescript/L1/tap": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L1/throttle": {
@@ -1328,16 +1364,16 @@
       "has_spec": true
     },
     "typescript/L3/api-client": {
-      "status": "evaluated",
-      "score": 3.0,
-      "rounds": 2,
+      "status": "built",
+      "score": null,
+      "rounds": 0,
       "has_impl": true,
       "has_spec": true
     },
     "typescript/L3/cache": {
-      "status": "evaluated",
-      "score": 3.33,
-      "rounds": 1,
+      "status": "built",
+      "score": null,
+      "rounds": 0,
       "has_impl": true,
       "has_spec": true
     },
@@ -1398,213 +1434,1158 @@
       "has_spec": true
     },
     "go/L4/api-gateway": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L4/auth-system": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L4/bug-detector": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L4/data-pipeline": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L4/event-bus": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L4/notification-system": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L4/task-engine": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/api-gateway": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/auth-system": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/bug-detector": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/data-pipeline": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/event-bus": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/notification-system": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L4/task-engine": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/api-gateway": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/auth-system": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/bug-detector": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/data-pipeline": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/event-bus": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/notification-system": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L4/task-engine": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L5/agent": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L5/cli-tool": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "go/L5/web-service": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L5/agent": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L5/cli-tool": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "python/L5/web-service": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L5/agent": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L5/cli-tool": {
-      "status": "pending",
+      "status": "built",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
       "has_spec": true
     },
     "typescript/L5/web-service": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/and": {
       "status": "pending",
       "score": null,
       "rounds": 0,
-      "has_impl": false,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/apply": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/clone": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/compare": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/compose": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/constant": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/curry": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/equals": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/flip": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/identity": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/is-type": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/memoize": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/noop": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/not": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/nothing": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/or": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/pair": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/partial": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L0/tap": {
+      "status": "pending",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/debounce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/defer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/fallback": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/filter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/guard": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/if-then": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/join": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/loop": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/map": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/memo": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/merge": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/pipe": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/race": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/reduce": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/retry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/select": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/split": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/tap": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/throttle": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/timeout": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L1/try-catch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/batch": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/circuit-breaker": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/emitter": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/fetcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/iterator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/lens": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/list": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/matcher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/option": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/pool": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/result": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/scheduler": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/stream": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/transformer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L2/validator": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/api-client": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/cache": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/middleware": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/monitor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/pipeline": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/queue": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/router": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/state-machine": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/store": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L3/worker": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/api-gateway": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/auth-system": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/bug-detector": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/data-pipeline": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/event-bus": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/notification-system": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L4/task-engine": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L5/agent": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L5/cli-tool": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L5/web-service": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L6/council": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L6/evolver": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L6/factory": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L6/council": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L6/evolver": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L6/factory": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L6/council": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L6/evolver": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L6/factory": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L6/council": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L6/evolver": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L6/factory": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L7/federation": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L7/genesis": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L7/registry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L7/federation": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L7/genesis": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L7/registry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L7/federation": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L7/genesis": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L7/registry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L7/federation": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L7/genesis": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L7/registry": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L8/discoverer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L8/governor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L8/observer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L8/discoverer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L8/governor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L8/observer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L8/discoverer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L8/governor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L8/observer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L8/discoverer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L8/governor": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L8/observer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L9/philosopher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L9/synthesizer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L9/transcender": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L9/philosopher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L9/synthesizer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L9/transcender": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L9/philosopher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L9/synthesizer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L9/transcender": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L9/philosopher": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L9/synthesizer": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L9/transcender": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L10/empathy": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L10/mirror": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "go/L10/narrative": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L10/empathy": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L10/mirror": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "python/L10/narrative": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L10/empathy": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L10/mirror": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "reasoning/L10/narrative": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L10/empathy": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L10/mirror": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
+      "has_spec": true
+    },
+    "typescript/L10/narrative": {
+      "status": "built",
+      "score": null,
+      "rounds": 0,
+      "has_impl": true,
       "has_spec": true
     }
   },
@@ -1635,7 +2616,147 @@
       "target": "all",
       "result": "OK",
       "detail": "specs=[0, 1, 2, 3, 4, 5] langs=['go', 'python', 'typescript']"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:01.412011+00:00",
+      "action": "scan",
+      "target": "all",
+      "result": "OK",
+      "detail": "specs=[0, 1, 10, 2, 3, 4, 5, 6, 7, 8, 9] langs=['go', 'python', 'reasoning', 'typescript']"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:01.489657+00:00",
+      "action": "build",
+      "target": "reasoning/L0/and",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:02.073505+00:00",
+      "action": "build",
+      "target": "reasoning/L0/apply",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:02.660311+00:00",
+      "action": "build",
+      "target": "reasoning/L0/clone",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:03.240010+00:00",
+      "action": "build",
+      "target": "reasoning/L0/compare",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:03.825244+00:00",
+      "action": "build",
+      "target": "reasoning/L0/compose",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:04.411014+00:00",
+      "action": "build",
+      "target": "reasoning/L0/constant",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:04.994565+00:00",
+      "action": "build",
+      "target": "reasoning/L0/curry",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:05.575538+00:00",
+      "action": "build",
+      "target": "reasoning/L0/equals",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:06.158647+00:00",
+      "action": "build",
+      "target": "reasoning/L0/flip",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:06.741135+00:00",
+      "action": "build",
+      "target": "reasoning/L0/identity",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:07.324082+00:00",
+      "action": "build",
+      "target": "reasoning/L0/is-type",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:07.905862+00:00",
+      "action": "build",
+      "target": "reasoning/L0/memoize",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:08.490145+00:00",
+      "action": "build",
+      "target": "reasoning/L0/noop",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:09.077006+00:00",
+      "action": "build",
+      "target": "reasoning/L0/not",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:09.663305+00:00",
+      "action": "build",
+      "target": "reasoning/L0/nothing",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:10.245682+00:00",
+      "action": "build",
+      "target": "reasoning/L0/or",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:10.836743+00:00",
+      "action": "build",
+      "target": "reasoning/L0/pair",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:11.420372+00:00",
+      "action": "build",
+      "target": "reasoning/L0/partial",
+      "result": "FAIL",
+      "detail": "council failed"
+    },
+    {
+      "timestamp": "2026-03-28T07:15:12.005050+00:00",
+      "action": "build",
+      "target": "reasoning/L0/tap",
+      "result": "FAIL",
+      "detail": "council failed"
     }
   ],
-  "last_scan": "2026-03-14T02:19:52.885606+00:00"
+  "last_scan": "2026-03-28T07:15:01.411756+00:00"
 }

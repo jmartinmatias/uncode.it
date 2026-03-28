@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L0
 type: atom
-uncode_analog: apply
+uncode_analog: eval
 ---
 
 # Yeast — L0 Brewing Primitive
@@ -17,8 +17,10 @@ Yeast is the brewer's most important collaborator and ultimately most important 
 - **Attenuation** — percentage of sugars consumed; determines body, dryness, and alcohol content
 - **Fermentation temperature range** — each strain has optimal range; outside it produces off-flavors or stalls
 - **Flocculation** — tendency of yeast to clump and settle; high flocculation = clear beer; low = hazy
-- **Ester production** — higher temperatures and certain strains produce more esters (fruity flavors)
-- **Fusel production** — excessive temperature or stressed yeast produces harsh higher alcohols
+- **Esters** — isoamyl acetate (banana, hefeweizen), ethyl acetate (fruity at low levels, solvent at high), ethyl hexanoate (apple, anise); formed from alcohol + organic acid via esterase; rate increases at higher temperature and lower pitch; the primary fruity aromatic contribution from yeast
+- **Fusel alcohols** — isoamyl alcohol, propanol, isobutanol; produced from amino acid catabolism under stress (under-pitch, high temperature, nutrient deficiency); the hot, harsh notes in poorly fermented beer; precursors to ester formation at low levels
+- **Diacetyl** — vicinal diketone; butter and butterscotch flavor; produced during valine biosynthesis and excreted, then reabsorbed by yeast during conditioning; resolved by diacetyl rest; the most common off-flavor in under-conditioned beer
+- **Acetaldehyde** — green apple flavor; ethanol precursor produced during fermentation; reabsorbed and reduced to ethanol by healthy yeast; residual acetaldehyde indicates incomplete fermentation or premature packaging
 - **Pitching rate** — quantity of yeast cells pitched per milliliter; under-pitching stresses yeast; over-pitching produces clean but thin beer
 
 ## Behavior
@@ -49,4 +51,4 @@ Yield: beer with alcohol from sugar conversion, CO2, and characteristic flavor p
 - **yeast-bank** — the brewery system for maintaining yeast cultures across batches
 
 ## uncode.it Analog
-**apply** — Yeast is the `apply` primitive: it is the function that transforms wort into beer. Like `apply` which takes a function and applies it to an argument to produce a result, yeast takes wort and applies biological transformation to produce beer. Without `apply`, nothing is computed; without yeast, nothing ferments.
+**eval** — Yeast is `eval`: it takes the wort as an expression and evaluates it completely — metabolizing sugars, producing alcohol, CO₂, and flavor compounds — returning a result whose complexity could not be predicted from the input alone. Like `eval` which executes an expression and returns the fully computed result, yeast executes the fermentation computation on the wort substrate and returns beer.

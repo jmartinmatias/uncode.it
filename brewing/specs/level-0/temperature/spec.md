@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L0
 type: atom
-uncode_analog: compare
+uncode_analog: signal
 ---
 
 # Temperature — L0 Brewing Primitive
@@ -47,4 +47,4 @@ Yield: predictable enzymatic or biological outcome;
 - **condition** — the final cold phase that clarifies and integrates
 
 ## uncode.it Analog
-**compare** — Temperature is the `compare` primitive: it is always relative, never absolute in meaning. Like `compare` which produces meaning through relation (greater than, less than, equal to an optimum), temperature has no brewing significance except in relation to the specific biological or chemical process it governs. 63°C means nothing; 63°C for beta-amylase means a fermentable wort.
+**signal** — Temperature is `signal`: it carries information about what biological reactions are possible at this moment. Like a `signal` that gates what operations can proceed, temperature signals which enzymes are active (beta-amylase below 66°C, alpha-amylase above 67°C), what ester production rate is occurring, and whether conditioning is proceeding. Temperature does not perform reactions — it signals their permission.

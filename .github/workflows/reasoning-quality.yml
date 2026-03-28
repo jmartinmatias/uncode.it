@@ -1,0 +1,76 @@
+name: Reasoning Quality
+
+on:
+  push:
+    paths:
+      - 'implementations/reasoning/**'
+      - 'council/reasoning/**'
+      - 'scripts/lint_reasoning_patterns.py'
+      - 'scripts/check_reasoning_freshness.py'
+  pull_request:
+    paths:
+      - 'implementations/reasoning/**'
+      - 'council/reasoning/**'
+
+jobs:
+  lint-patterns:
+    name: Lint reasoning patterns
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Lint all pattern.md files
+        run: python3 scripts/lint_reasoning_patterns.py
+
+  check-freshness:
+    name: Check pattern freshness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Report patterns missing reviewed date
+        run: python3 scripts/check_reasoning_freshness.py --missing-only
+
+  reasoning-coverage:
+    name: Reasoning coverage vs code implementations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check reasoning pattern coverage
+        run: python3 scripts/cross_verify.py --reasoning
+
+  go-neg3-proofs:
+    name: Go level-neg3 mathematical proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Run Go level-neg3 proofs
+        working-directory: implementations/go/level-neg3
+        run: go test ./... -v
+
+  python-neg3-proofs:
+    name: Python level-neg3 mathematical proofs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Boolean algebra proof
+        run: python3 implementations/python/level-neg3/boolean_algebra_proof.py
+      - name: Lambda calculus proof
+        run: python3 implementations/python/level-neg3/lambda_calculus_proof.py
+      - name: Set theory proof
+        run: python3 implementations/python/level-neg3/set_theory_proof.py
+      - name: Category theory proof
+        run: python3 implementations/python/level-neg3/category_theory_proof.py

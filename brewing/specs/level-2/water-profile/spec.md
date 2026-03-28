@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L2
 type: structure
-uncode_analog: constant
+uncode_analog: config
 ---
 
 # Water Profile — L2 Brewing Primitive
@@ -47,4 +47,4 @@ Yield: brewing water at target mineral profile; mash pH and fermentation environ
 - **recipe** — target water profile is an explicit recipe component
 
 ## uncode.it Analog
-**constant** — Water profile is the `constant` primitive at the environmental scale: the fixed background composition that shapes all reactions occurring within it. Like a `constant` that provides a stable reference value every operation depends on, the water profile is the stable chemical environment within which every mash enzyme, every yeast cell, and every ion interaction operates.
+**config** — Water profile is `config`: it is the configuration applied to the brewing water before any process begins, defining the mineral environment in which all subsequent operations run. Like `config` which sets the environment variables that all downstream processes inherit, the water profile configures Ca²⁺, SO₄²⁻, Cl⁻, and HCO₃⁻ before mashing, and those values propagate through mash chemistry, hop bitterness expression, and fermentation.

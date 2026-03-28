@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L1
 type: operation
-uncode_analog: filter
+uncode_analog: prime
 ---
 
 # Vorlauf — L1 Brewing Primitive
@@ -51,4 +51,4 @@ Yield: established grain bed acting as a continuous filter
 - **process-consistency** — consistent vorlauf procedure produces consistent wort clarity batch to batch
 
 ## uncode.it Analog
-**filter** — Vorlauf is `filter` applied to the grain bed itself: it passes wort through a predicate (particle-free?) and returns only the elements that pass. Like `filter(isClean, wort)`, vorlauf recirculates until the condition is met. The grain bed is not the filter medium — vorlauf *establishes* the grain bed *as* the filter medium, which is why it must precede lauter. You don't filter with a filter you haven't built yet.
+**prime** — Vorlauf is `prime`: it primes the grain bed filter before the actual lauter begins — running cloudy wort back over the grain until the bed self-organizes into a working filter. Like `prime` which initializes a system into a ready state before the main operation begins, vorlauf initializes the grain bed from a loose, leaking state into a functioning clarification medium.

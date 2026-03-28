@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L1
 type: operation
-uncode_analog: filter
+uncode_analog: route
 ---
 
 # Transfer — L1 Brewing Primitive
@@ -46,4 +46,4 @@ Yield: beer separated from bulk of yeast and trub; oxygen exposure minimized;
 - **quality-control** — oxygen measurement at transfer is a key quality metric in commercial brewing
 
 ## uncode.it Analog
-**filter** — Transfer is the `filter` primitive in its separation sense: it moves the desired component (clear beer) while retaining the residue (yeast, trub). Like `filter` which selects elements matching a condition while leaving others behind, transfer selects the liquid above the sediment layer and moves it while leaving the sediment behind.
+**route** — Transfer is `route`: it routes beer from one vessel to the next in the production pipeline, directing the stream from its current location to its required destination — fermenter to conditioning tank, conditioning tank to bright beer tank, bright beer tank to packaging. Like `route` which directs a message or request to its intended handler without transforming its content, transfer moves beer to where the next operation needs it.

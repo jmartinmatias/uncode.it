@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L2
 type: structure
-uncode_analog: reduce
+uncode_analog: normalize
 ---
 
 # Pitch-Rate — L2 Brewing Structure
@@ -62,4 +62,4 @@ Yield: yeast quantity and preparation plan that delivers target cell count to wo
 - **recipe** — complete recipe specifications include a pitch rate target alongside grain-bill, hop-schedule, and fermentation-profile
 
 ## uncode.it Analog
-**reduce** — Pitch-rate is `reduce`: it takes multiple inputs (volume, gravity, target rate, viability) and reduces them to a single actionable number (required cell count). Like `reduce(multiply, [volume, rate, plato])` which collapses a collection of values into one through a defined accumulation operation, pitch-rate calculation collapses the batch parameters into the one number that determines whether fermentation will proceed as intended.
+**normalize** — Pitch rate is `normalize`: it normalizes the yeast quantity to the wort's volume, gravity, and style target — adjusting the absolute cell count to the correct density for the specific fermentation context. Like `normalize` which scales a value to the appropriate range for its context, pitch rate scales the yeast addition so that every fermentation starts with the same relative biological pressure regardless of batch size or original gravity.

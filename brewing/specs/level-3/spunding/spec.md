@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L3
 type: technique
-uncode_analog: memoize
+uncode_analog: checkpoint
 ---
 
 # Spunding — L3 Brewing Technique
@@ -54,4 +54,4 @@ Yield: fully fermented beer at target carbonation, achieved without external CO2
 - **closed-system-brewing** — spunding is a component of fully closed brewing, where beer never contacts atmosphere from pitch to glass
 
 ## uncode.it Analog
-**memoize** — Spunding is `memoize` applied to CO2 production: instead of allowing the CO2 produced during fermentation to escape (and then paying the cost again by adding external CO2), it captures and stores the CO2 at the point of production for later use. Like `memoize` which saves computed results so they don't need to be recomputed, spunding saves the CO2 that fermentation produces so it doesn't need to be re-purchased and re-introduced. The savings are real: the yeast already did the work; spunding simply retains the output.
+**checkpoint** — Spunding is `checkpoint`: it sets a checkpoint at a defined gravity — sealing the fermentor when a specific amount of fermentable sugar remains — and from that point forward, all subsequent CO₂ production is retained rather than vented. Like `checkpoint` which captures the state at a defined moment and preserves it for future use, spunding captures the fermentation at the moment its residual CO₂ potential matches the target carbonation, preserving that state in the sealed vessel.

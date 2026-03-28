@@ -2,7 +2,7 @@
 reviewed: 2026-03-28
 level: L1
 type: operation
-uncode_analog: tap
+uncode_analog: push
 ---
 
 # Hop — L1 Brewing Primitive
@@ -47,4 +47,4 @@ Yield: contribution specific to timing: bitterness (early), aroma (late/dry),
 - **dry-hopping** — the L3 technique specifically using the post-fermentation hop operation
 
 ## uncode.it Analog
-**tap** — Hop is the `tap` primitive: it intercepts the pipeline at a defined point and injects influence without consuming the flow. Like `tap` which observes or adds a side effect at a pipeline point without terminating it, hopping taps into the brewing process at a specific moment to add a specific contribution — then the process continues.
+**push** — Hop is `push`: it pushes hop compounds — bittering alpha acids, aroma oils, polyphenols — into the wort stream at a defined point in the boil. Like `push` which adds an element to a collection or stream, hop additions push flavor and bittering compounds into the wort where they will be extracted, isomerized, or retained depending on the temperature and contact time at which they were pushed.
