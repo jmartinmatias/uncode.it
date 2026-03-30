@@ -1852,6 +1852,35 @@ def _gate_check(fm: dict, target_status: str) -> list[str]:
     return blockers
 
 
+def _increment_evidence_count(spec_slug: str, parameter: str) -> None:
+    """Increment evidence_counts[parameter] in spec frontmatter (stored as JSON string)."""
+    slug_clean = spec_slug.lower()
+    specs_root = ROOT / "brewing" / "specs"
+    spec_file = None
+    for md_file in specs_root.rglob("spec.md"):
+        if md_file.parent.name == slug_clean:
+            spec_file = md_file
+            break
+    if not spec_file:
+        return
+    text = spec_file.read_text(encoding="utf-8")
+    fm_m = re.match(r"^---\n([\s\S]*?)\n---", text)
+    fm: dict = {}
+    if fm_m:
+        for line in fm_m.group(1).split("\n"):
+            kv = line.split(":", 1)
+            if len(kv) == 2:
+                fm[kv[0].strip()] = kv[1].strip()
+    raw = fm.get("evidence_counts", "")
+    try:
+        counts: dict = json.loads(raw) if raw else {}
+    except Exception:
+        counts = {}
+    counts[parameter] = counts.get(parameter, 0) + 1
+    text = _set_fm_field(text, "evidence_counts", json.dumps(counts, separators=(",", ":")))
+    spec_file.write_text(text, encoding="utf-8")
+
+
 def _update_spec_parameter(spec_slug: str, parameter: str, new_range: str, amended_by: str) -> bool:
     """Surgical update of a Recipe Parameters table row and last_amended_by in a spec file."""
     slug_clean = spec_slug.lower()
@@ -2029,6 +2058,8 @@ def brewing_amendment_resolve(log_id: str):
     # Writeback: on accept, update spec file
     if resolution == "accept":
         p = proposals[index]
+        # Increment evidence_count for this parameter regardless of range change
+        _increment_evidence_count(spec_slug=p["spec"], parameter=p["parameter"])
         if p.get("suggested_range"):
             _update_spec_parameter(
                 spec_slug=p["spec"],
@@ -2270,12 +2301,20 @@ def brewing_spec_get(slug: str):
             if len(kv) == 2:
                 fm[kv[0].strip()] = kv[1].strip()
 
+    raw_ec = fm.get("evidence_counts", "")
+    try:
+        evidence_counts: dict = json.loads(raw_ec) if raw_ec else {}
+    except Exception:
+        evidence_counts = {}
+
     return jsonify({
         "ok": True,
         "slug": slug_clean,
         "level": fm.get("level", ""),
         "params": params,
         "properties": properties,
+        "evidence_counts": evidence_counts,
+        "last_amended_by": fm.get("last_amended_by", ""),
     })
 
 

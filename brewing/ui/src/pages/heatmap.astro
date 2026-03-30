@@ -25,6 +25,7 @@ const totalCells = allCells.length;
 const exploredCells = allCells.filter((c: any) => c.status === "explored").length;
 const partialCells = allCells.filter((c: any) => c.status === "partial").length;
 const openCells = allCells.filter((c: any) => c.status === "open").length;
+// confirmed count computed client-side from logs; placeholder 0 at build time
 const coveragePct = totalCells > 0
   ? Math.round(((exploredCells + partialCells * 0.5) / totalCells) * 100)
   : 0;
@@ -55,8 +56,8 @@ const useGrouping = specLabels.length > 60;
     </div>
     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
       <div style="display:flex;gap:4px;">
-        <span class="badge badge-explored">{exploredCells} explored</span>
-        <span class="badge badge-partial">{partialCells} partial</span>
+        <span id="badge-confirmed" class="badge" style="background:rgba(0,128,255,.12);color:var(--accent-hi);border:1px solid rgba(0,128,255,.25);">0 confirmed</span>
+        <span class="badge badge-explored">{exploredCells} uncertain</span>
         <span class="badge badge-open">{openCells} open</span>
       </div>
       <!-- Mode toggle -->
@@ -75,11 +76,11 @@ const useGrouping = specLabels.length > 60;
     </div>
     <div style="flex:1;">
       <div style="background:var(--surface2);height:5px;border-radius:3px;overflow:hidden;border:1px solid var(--border);">
-        <div style={`height:100%;background:linear-gradient(90deg, var(--green) ${Math.round((exploredCells/totalCells)*100)}%, var(--amber) ${Math.round(((exploredCells+partialCells)/totalCells)*100)}%, transparent 0%);`}></div>
+        <div id="coverage-bar-fill" style="height:100%;background:linear-gradient(90deg, var(--accent-hi) 0%, var(--green) 0%, transparent 0%);transition:background .4s;"></div>
       </div>
       <div style="display:flex;gap:12px;margin-top:5px;">
-        <span style="font-size:10px;color:var(--green);">■ {exploredCells} explored</span>
-        <span style="font-size:10px;color:var(--amber);">■ {partialCells} partial</span>
+        <span id="legend-confirmed" style="font-size:10px;color:var(--accent-hi);">■ 0 confirmed</span>
+        <span style="font-size:10px;color:var(--green);">■ {exploredCells} uncertain</span>
         <span style="font-size:10px;color:var(--muted);">■ {openCells} open</span>
         <span style="font-size:10px;color:var(--muted);">{totalCells} total</span>
       </div>
@@ -160,6 +161,29 @@ const useGrouping = specLabels.length > 60;
   const cellByKey: Record<string, any> = {};
   for (const c of cells) cellByKey[`${c.spec_label}||${c.operator_label}`] = c;
 
+  // ── Log lookup by id (for epistemic status) ──────────────────────────────
+  const logsById: Record<string, any> = {};
+  for (const l of allLogs) logsById[l.id] = l;
+
+  // Update confirmed badge and legend after data is ready
+  (function updateConfirmedStats() {
+    let confirmed = 0;
+    for (const c of cells) {
+      if (epistemicStatus(c, logsById) === "confirmed") confirmed++;
+    }
+    const badgeEl = document.getElementById("badge-confirmed");
+    const legendEl = document.getElementById("legend-confirmed");
+    const barEl = document.getElementById("coverage-bar-fill");
+    if (badgeEl) badgeEl.textContent = confirmed + " confirmed";
+    if (legendEl) legendEl.textContent = "■ " + confirmed + " confirmed";
+    if (barEl && cells.length > 0) {
+      const exploredN = cells.filter((c: any) => epistemicStatus(c, logsById) === "explored").length;
+      const confPct = Math.round((confirmed / cells.length) * 100);
+      const expPct  = Math.round((exploredN  / cells.length) * 100);
+      barEl.style.background = `linear-gradient(90deg, var(--accent-hi) ${confPct}%, var(--green) ${confPct}%, var(--green) ${confPct + expPct}%, transparent ${confPct + expPct}%)`;
+    }
+  })();
+
   // ── Operator slug→symbol reverse map ────────────────────────────────────
   const symbolToSlug: Record<string, string> = {};
   for (const op of allOperators) {
@@ -173,17 +197,28 @@ const useGrouping = specLabels.length > 60;
   const selectedCells = new Set<string>();
 
   // ── Theme colors ─────────────────────────────────────────────────────────
-  type CellStatus = "explored" | "partial" | "open";
+  type CellStatus = "confirmed" | "explored" | "partial" | "open";
   interface CellStyle { fill: string; stroke: string; icon: string; }
   interface ThemeColors {
     statusStyle: Record<CellStatus, CellStyle>;
     rowEven: string; rowOdd: string; sectionBg: string; sectionText: string;
     specText: string; headerText: string; separator: string; gridLine: string;
   }
+
+  // Derive epistemic 3-state from linked logs — overrides NOVELTY_MAP status
+  function epistemicStatus(cell: any, logsById: Record<string, any>): CellStatus {
+    const ids: string[] = cell?.log_ids || [];
+    if (ids.length === 0) return cell?.status === "explored" ? "explored" : "open";
+    const linked = ids.map((id: string) => logsById[id]).filter(Boolean);
+    if (linked.some((l: any) => l.status === "confirmed")) return "confirmed";
+    return "explored"; // explored-uncertain: has logs but none confirmed
+  }
+
   function themeColors(): ThemeColors {
     const light = document.documentElement.classList.contains("light");
     return {
       statusStyle: {
+        confirmed:{ fill: light ? "#d0e8ff" : "#001f40", stroke: light ? "#0055cc" : "#3399ff", icon: "★" },
         explored: { fill: light ? "#c8f0dc" : "#0d2b17", stroke: light ? "#0c5e28" : "#22c55e", icon: "✓" },
         partial:  { fill: light ? "#ffecc8" : "#2d1f00", stroke: light ? "#7a3c00" : "#f59e0b", icon: "~" },
         open:     { fill: light ? "#f3f3f3" : "#0a0a0a", stroke: light ? "#b0b0b0" : "#1a1a1a", icon: "" },
@@ -309,7 +344,7 @@ const useGrouping = specLabels.length > 60;
         for (const op of filteredOps) {
           const col = opIdx[op];
           const cell = cellByKey[`${spec}||${op}`];
-          const status: CellStatus = cell?.status || "open";
+          const status: CellStatus = epistemicStatus(cell, logsById);
           const style = tc.statusStyle[status] || tc.statusStyle.open;
           const cellKey = `${spec}||${op}`;
           const isSelected = mode === "workbench" && selectedCells.has(cellKey);
@@ -391,14 +426,15 @@ const useGrouping = specLabels.length > 60;
     const specData = allSpecs.find((s: any) => s.slug === spec);
     const opSlug = symbolToSlug[op] || op;
 
-    const statusColors: Record<string, string> = { explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
-    const statusColor = statusColors[cell?.status || "open"] || "var(--muted)";
+    const statusColors: Record<string, string> = { confirmed: "var(--accent-hi)", explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
+    const epStatus = epistemicStatus(cell, logsById);
+    const statusColor = statusColors[epStatus] || "var(--muted)";
 
     let html = `
       <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border);flex-shrink:0;">
         <div>
           <div style="font-size:10px;color:var(--muted);font-family:var(--font-mono);margin-bottom:3px;">${spec} × ${op}</div>
-          <div style="font-size:11px;font-weight:600;padding:2px 8px;display:inline-block;border-radius:100px;background:${statusColor}18;color:${statusColor};border:1px solid ${statusColor}33;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.06em;">${cell?.status || "open"}</div>
+          <div style="font-size:11px;font-weight:600;padding:2px 8px;display:inline-block;border-radius:100px;background:${statusColor}18;color:${statusColor};border:1px solid ${statusColor}33;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.06em;">${epStatus}</div>
         </div>
         <button onclick="document.getElementById('cell-side-panel').style.display='none';document.getElementById('heatmap-card').style.marginRight='0';" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;padding:4px 8px;">✕</button>
       </div>
@@ -524,8 +560,8 @@ const useGrouping = specLabels.length > 60;
     for (const { key, spec, op, cell } of selectedArr) {
       const opSlug = symbolToSlug[op] || op;
       const opData = allOperators.find((o: any) => o.symbol === op || o.slug === op);
-      const status = cell?.status || "open";
-      const statusColors: Record<string, string> = { explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
+      const status = epistemicStatus(cell, logsById);
+      const statusColors: Record<string, string> = { confirmed: "var(--accent-hi)", explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
       const sc = statusColors[status];
       const linkedLogs = allLogs.filter((l: any) => (cell?.log_ids || []).includes(l.id));
       const safeKey = key.replace(/[^a-z0-9]/gi, "_");
