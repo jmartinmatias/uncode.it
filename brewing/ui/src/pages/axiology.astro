@@ -1,0 +1,606 @@
+---
+import Base from "../layouts/Base.astro";
+import philosophies from "../data/philosophies.json";
+import specs from "../data/specs.json";
+import logsData from "../data/logs.json";
+
+const traditions = (specs as any[]).filter((s: any) => s.level === "L7");
+
+function shortTitle(title: string) {
+  return title.split("—")[0].split("(")[0].trim();
+}
+---
+<Base title="Axiology — Brewing Algebra" activeView="axiology">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:20px;">
+    <div>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Axiology</div>
+      <h1 class="page-title">Value Compass</h1>
+      <p style="color:var(--muted);font-size:12px;margin-top:4px;">
+        L9 philosophies as value axes · click any card to explore
+      </p>
+    </div>
+  </div>
+
+  <div x-data="axiologyView()" style="display:grid;grid-template-columns:210px 1fr 200px;gap:12px;height:calc(100vh - 148px);min-height:500px;">
+
+    <!-- L9 Philosophy axes -->
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:14px;overflow-y:auto;">
+      <h2 class="section-title">L9 Philosophies</h2>
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        {(philosophies as any[]).map((p: any, i: number) => (
+          <div
+            class="phi-card"
+            style={`--phi-hue: ${Math.round(i * (360 / (philosophies as any[]).length))};cursor:pointer;`}
+            x-on:click={`selectCard({type:'phi',slug:'${p.slug}',title:'${shortTitle(p.title).replace(/'/g,"\\'")}',analog:'${(p.analog||'').replace(/'/g,"\\'")}',role_preview:'${(p.role_preview||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,' ')}',hue:${Math.round(i * (360 / (philosophies as any[]).length))}})`}
+            x-bind:class={`selectedCard?.slug === '${p.slug}' ? 'phi-card-active' : ''`}
+            x-on:mouseenter={`hoveredPhiSlug = '${p.slug}'`}
+            x-on:mouseleave="hoveredPhiSlug = null"
+          >
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px;">
+              <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);">{p.slug}</span>
+              <div style="width:7px;height:7px;border-radius:50%;background:hsl(var(--phi-hue), 60%, 55%);flex-shrink:0;"></div>
+            </div>
+            <div style="font-size:11px;font-weight:600;line-height:1.3;">{shortTitle(p.title)}</div>
+            <div style="font-family:var(--font-mono);font-size:10px;margin-top:2px;color:hsl(var(--phi-hue), 60%, 60%);">≡ {p.analog}</div>
+            {p.role_preview && (
+              <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                {p.role_preview}
+              </div>
+            )}
+            <!-- Experiment count badge -->
+            <div
+              x-show={`matchingLogs({type:'phi',slug:'${p.slug}'}).length > 0`}
+              style="margin-top:4px;display:inline-flex;align-items:center;gap:3px;"
+            >
+              <span style="font-size:9px;color:var(--amber);font-family:var(--font-mono);">
+                ✦ <span x-text={`matchingLogs({type:'phi',slug:'${p.slug}'}).length`}></span> exp
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <!-- Radar + sliders -->
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;overflow-y:auto;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <h2 class="section-title" style="margin-bottom:0;">Orientation Radar</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+          <button x-on:click="applyPreset('craft')" class="preset-btn">Craft</button>
+          <button x-on:click="applyPreset('industrial')" class="preset-btn">Industrial</button>
+          <button x-on:click="applyPreset('traditional')" class="preset-btn">Traditional</button>
+          <button x-on:click="applyPreset('experimental')" class="preset-btn">Experimental</button>
+          <button x-on:click="resetScores()" class="preset-btn" style="color:var(--muted);">Reset</button>
+          <button
+            x-on:click="deriveFromExperiments()"
+            class="preset-btn"
+            style="color:var(--amber);border-color:rgba(232,160,32,0.35);"
+            x-bind:title="'Auto-compute from ' + allLogs.filter(l => l.sensory_score != null).length + ' scored experiments'"
+          >Derive ✦</button>
+        </div>
+      </div>
+
+      <!-- Preset blend row -->
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);">
+        <span style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">Blend:</span>
+        <select x-model="blendA" style="font-size:10px;font-family:var(--font-mono);padding:2px 6px;width:110px;">
+          <option value="craft">Craft</option>
+          <option value="industrial">Industrial</option>
+          <option value="traditional">Traditional</option>
+          <option value="experimental">Experimental</option>
+        </select>
+        <input type="range" min="0" max="100" step="5" x-model="blendRatio"
+          style="flex:1;accent-color:var(--accent);" />
+        <select x-model="blendB" style="font-size:10px;font-family:var(--font-mono);padding:2px 6px;width:110px;">
+          <option value="craft">Craft</option>
+          <option value="industrial" selected>Industrial</option>
+          <option value="traditional">Traditional</option>
+          <option value="experimental">Experimental</option>
+        </select>
+        <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);min-width:38px;text-align:center;" x-text="blendRatio + '%'"></span>
+        <button x-on:click="applyBlend()" class="preset-btn" style="color:var(--accent-hi);border-color:var(--accent-lo);white-space:nowrap;">Apply</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start;">
+        <!-- Radar SVG -->
+        <div id="radar-container" style="display:flex;justify-content:center;"></div>
+        <div x-show="isDerived" style="text-align:center;font-size:10px;color:var(--amber);font-family:var(--font-mono);margin-top:4px;">
+          ✦ derived from <span x-text="allLogs.filter(l => l.sensory_score != null).length"></span> scored experiments
+        </div>
+
+        <!-- Score sliders -->
+        <div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:10px;">Axis Scores (0–5)</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <template x-for="(score, i) in axisScores" :key="i">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span
+                  style="font-size:10px;color:var(--muted);min-width:110px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                  x-text="axisLabels[i]"
+                ></span>
+                <input
+                  type="range" min="0" max="5" step="0.5"
+                  x-bind:value="axisScores[i]"
+                  x-on:input="updateScore(i, $event.target.value)"
+                  style="flex:1;accent-color:var(--accent);"
+                />
+                <span
+                  style="font-family:var(--font-mono);font-size:11px;color:var(--amber);min-width:28px;text-align:right;"
+                  x-text="Number(axisScores[i]).toFixed(1)"
+                ></span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- Save profile section -->
+      <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);">
+        <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;">Save Profile</div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+          <input
+            type="text"
+            x-model="profileName"
+            placeholder="Profile name…"
+            style="width:180px;"
+            x-on:keydown.enter="saveProfile()"
+          />
+          <button
+            x-on:click="saveProfile()"
+            class="preset-btn"
+            style="color:var(--accent-hi);border-color:var(--accent-lo);"
+            x-bind:disabled="!profileName.trim()"
+          >Save</button>
+        </div>
+        <div x-show="savedProfiles.length > 0" style="display:flex;flex-wrap:wrap;gap:6px;">
+          <template x-for="(profile, idx) in savedProfiles" :key="idx">
+            <div
+              style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);font-size:10px;font-family:var(--font-mono);"
+            >
+              <span
+                style="color:var(--text2);cursor:pointer;"
+                x-on:click="loadProfile(idx)"
+                x-text="profile.name"
+                :title="'Load: ' + profile.name"
+              ></span>
+              <span
+                style="color:var(--muted);cursor:pointer;margin-left:3px;"
+                x-on:click="deleteProfile(idx)"
+                title="Remove"
+              >×</span>
+            </div>
+          </template>
+        </div>
+        <div x-show="savedProfiles.length === 0" style="font-size:11px;color:var(--muted);">No saved profiles yet.</div>
+      </div>
+    </div>
+
+    <!-- Traditions -->
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:14px;overflow-y:auto;">
+      <h2 class="section-title">L7 Traditions</h2>
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        {traditions.map((t: any) => (
+          <div
+            class="trad-card"
+            x-on:click={`selectCard({type:'tradition',slug:'${t.slug}',title:'${shortTitle(t.title).replace(/'/g,"\\'")}',analog:'${(t.uncode_analog||'').replace(/'/g,"\\'")}',role_preview:'${(t.role_preview||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,' ')}',hue:null})`}
+            x-bind:class={`selectedCard?.slug === '${t.slug}' ? 'trad-card-active' : ''`}
+          >
+            <div style="font-size:11px;font-weight:600;line-height:1.3;">{shortTitle(t.title)}</div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--accent-hi);margin-top:2px;">≡ {t.uncode_analog}</div>
+            {t.role_preview && (
+              <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                {t.role_preview}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Card detail drawer backdrop -->
+  <div
+    x-show="selectedCard !== null"
+    x-cloak
+    x-on:click="selectedCard = null"
+    style="position:fixed;inset:0;z-index:499;background:rgba(0,0,0,.4);"
+  ></div>
+
+  <!-- Card detail drawer -->
+  <div
+    x-show="selectedCard !== null"
+    x-cloak
+    x-transition:enter="transition ease-out duration-200"
+    x-transition:enter-start="opacity-0 translate-x-4"
+    x-transition:enter-end="opacity-100 translate-x-0"
+    style="position:fixed;top:40px;right:0;height:calc(100vh - 40px);width:380px;background:var(--surface);border-left:1px solid var(--border2);z-index:500;overflow-y:auto;display:flex;flex-direction:column;"
+  >
+    <!-- Drawer header -->
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span
+          style="font-family:var(--font-mono);font-size:9px;font-weight:700;padding:2px 7px;border-radius:100px;text-transform:uppercase;letter-spacing:.06em;"
+          x-bind:style="selectedCard?.type === 'phi' ? 'background:rgba(168,85,247,0.12);color:#a855f7;border:1px solid rgba(168,85,247,0.25);' : 'background:rgba(249,115,22,0.12);color:#f97316;border:1px solid rgba(249,115,22,0.25);'"
+          x-text="selectedCard?.type === 'phi' ? 'L9 Philosophy' : 'L7 Tradition'"
+        ></span>
+        <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="selectedCard?.slug"></span>
+      </div>
+      <button
+        x-on:click="selectedCard = null"
+        style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;padding:4px 8px;line-height:1;"
+      >×</button>
+    </div>
+
+    <!-- Drawer body -->
+    <div style="padding:20px;flex:1;">
+      <!-- Title -->
+      <div style="font-size:16px;font-weight:600;line-height:1.3;color:var(--text);margin-bottom:10px;" x-text="selectedCard?.title"></div>
+
+      <!-- Analog -->
+      <div style="margin-bottom:20px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">uncode.it analog</div>
+        <div style="font-family:var(--font-mono);font-size:13px;color:var(--accent-hi);" x-text="'≡ ' + (selectedCard?.analog || '—')"></div>
+      </div>
+
+      <!-- Hue indicator for philosophies -->
+      <template x-if="selectedCard?.type === 'phi' && selectedCard?.hue !== null">
+        <div style="margin-bottom:16px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Radar axis color</div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div x-bind:style="`width:12px;height:12px;border-radius:50%;background:hsl(${selectedCard?.hue}, 60%, 55%);`"></div>
+            <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="`hsl(${selectedCard?.hue}, 60%, 55%)`"></span>
+          </div>
+        </div>
+      </template>
+
+      <!-- Matching experiments — only for philosophy cards -->
+      <template x-if="selectedCard?.type === 'phi'">
+        <div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--border);">
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
+            <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">Matching Experiments</div>
+            <span
+              x-show="matchingLogs(selectedCard).length > 0"
+              style="background:rgba(232,160,32,0.15);color:var(--amber);border-radius:100px;padding:1px 6px;font-size:9px;font-family:var(--font-mono);"
+              x-text="matchingLogs(selectedCard).length"
+            ></span>
+          </div>
+          <div x-show="matchingLogs(selectedCard).length === 0" style="font-size:11px;color:var(--muted);font-style:italic;">
+            No scored experiments align with this axis yet.
+          </div>
+          <div style="display:flex;flex-direction:column;gap:4px;" x-show="matchingLogs(selectedCard).length > 0">
+            <template x-for="log in matchingLogs(selectedCard)" :key="log.id">
+              <a
+                x-bind:href="'/brewing/app/?log=' + log.id"
+                style="display:block;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:7px 10px;text-decoration:none;transition:border-color .1s;"
+                onmouseenter="this.style.borderColor='var(--accent)'" onmouseleave="this.style.borderColor='var(--border)'"
+              >
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:2px;">
+                  <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="log.id"></span>
+                  <span x-show="log.sensory_score != null" style="font-family:var(--font-mono);font-size:10px;color:var(--amber);" x-text="'★ ' + log.sensory_score"></span>
+                </div>
+                <div style="font-size:11px;color:var(--text2);line-height:1.4;" x-text="log.title || log.id"></div>
+                <div style="font-family:var(--font-mono);font-size:10px;color:var(--accent-hi);margin-top:2px;" x-text="log.operator"></div>
+              </a>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- Role preview -->
+      <div>
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Role</div>
+        <div style="font-size:12px;line-height:1.7;color:var(--text2);" x-text="selectedCard?.role_preview"></div>
+      </div>
+
+      <!-- View full spec link -->
+      <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);">
+        <a
+          x-bind:href="`https://github.com/jmartinmatias/uncode.it/blob/repo/brewing/specs/${selectedCard?.type === 'phi' ? 'level-9' : 'level-7'}/${selectedCard?.slug}/spec.md`"
+          target="_blank"
+          style="font-size:11px;color:var(--accent-hi);font-family:var(--font-mono);"
+        >View full spec →</a>
+      </div>
+    </div>
+  </div>
+
+</Base>
+
+<script type="application/json" id="phi-data" set:html={JSON.stringify(philosophies)}></script>
+<script type="application/json" id="axiology-logs" set:html={JSON.stringify(logsData)}></script>
+
+<script is:inline>
+(function() {
+  // Capture d3 before SES lockdown (browser extensions like MetaMask can strip window globals)
+  var d3 = window.d3;
+  const phis = JSON.parse(document.getElementById("phi-data").textContent);
+  const N = phis.length;
+  const AXIS_LABELS = phis.map(p => {
+    const t = (p.title || "").split("—")[0].split("(")[0].trim() || p.slug;
+    return t.length > 16 ? t.slice(0, 16) : t;
+  });
+
+  const PRESETS = {
+    craft:        Array.from({length: N}, (_, i) => [4,4,3,2,3,4,2,2,3,4][i%10] ?? 3),
+    industrial:   Array.from({length: N}, (_, i) => [2,1,2,5,5,1,4,4,2,1][i%10] ?? 2),
+    traditional:  Array.from({length: N}, (_, i) => [4,3,5,2,2,5,1,2,4,3][i%10] ?? 3),
+    experimental: Array.from({length: N}, (_, i) => [5,5,2,2,2,2,3,3,5,5][i%10] ?? 3),
+  };
+
+  let _lastScores = Array(N).fill(3);
+  let _lastHighlight = -1;
+
+  // Maps operator slug to primary + secondary axis indices (based on phi order in philosophies.json)
+  // Axis order: 0=community-and-collaboration, 1=failure-as-teacher, 2=patience,
+  //             3=process-integrity, 4=simplicity-as-mastery, 5=terroir,
+  //             6=the-glass-as-intention, 7=yeast-as-partner
+  const OPERATOR_AXIS_WEIGHTS = {
+    "fix":        { primary: 3, secondary: 4 },
+    "restrict":   { primary: 4, secondary: 3 },
+    "scale":      { primary: 3, secondary: 6 },
+    "substitute": { primary: 1, secondary: 4 },
+    "stack":      { primary: 0, secondary: 7 },
+    "add":        { primary: 7, secondary: 6 },
+    "branch":     { primary: 1, secondary: 2 },
+    "transpose":  { primary: 5, secondary: 1 },
+    "terroir":    { primary: 5, secondary: 2 },
+    "unfold":     { primary: 2, secondary: 1 },
+    "iterate":    { primary: 1, secondary: 3 },
+    "sequence":   { primary: 2, secondary: 3 },
+    "blend":      { primary: 0, secondary: 5 },
+    "age":        { primary: 2, secondary: 7 },
+    "invert":     { primary: 1, secondary: 4 },
+    "cross":      { primary: 0, secondary: 5 },
+    "narrate":    { primary: 6, secondary: 0 },
+    "collab":     { primary: 0, secondary: null },
+    "occasion":   { primary: 6, secondary: 5 },
+    "dilute":     { primary: 4, secondary: 3 },
+  };
+
+  function drawRadarSvg(containerEl, scores, highlightIndex = -1) {
+    _lastScores = scores;
+    _lastHighlight = highlightIndex;
+    containerEl.innerHTML = "";
+    if (N === 0) return;
+
+    const light = document.documentElement.classList.contains("light");
+    const W = 320, H = 320, cx = W/2, cy = H/2, R = 118, levels = 5;
+
+    const svg = d3.select(containerEl)
+      .append("svg")
+      .attr("viewBox", `0 0 ${W} ${H}`)
+      .attr("width", W).attr("height", H)
+      .style("font-family", "var(--font-sans)");
+
+    for (let l = 1; l <= levels; l++) {
+      const r = (R/levels)*l;
+      svg.append("circle")
+        .attr("cx", cx).attr("cy", cy).attr("r", r)
+        .attr("fill", "none")
+        .attr("stroke", l === levels ? (light ? "#a0a0a0" : "#222222") : (light ? "#d0d0d0" : "#151515"))
+        .attr("stroke-width", l === levels ? 1 : 0.5);
+    }
+
+    for (let l = 1; l <= levels; l++) {
+      svg.append("text")
+        .attr("x", cx + 3).attr("y", cy - (R/levels)*l + 10)
+        .attr("fill", light ? "#2a2a2a" : "#555555").attr("font-size", "9px")
+        .attr("font-family", "var(--font-mono)")
+        .text(l);
+    }
+
+    for (let i = 0; i < N; i++) {
+      const angle = (Math.PI*2*i/N) - Math.PI/2;
+      const x1 = cx + R*Math.cos(angle), y1 = cy + R*Math.sin(angle);
+      const xl = cx + (R+20)*Math.cos(angle), yl = cy + (R+20)*Math.sin(angle);
+      const hue = Math.round(i*(360/N));
+
+      svg.append("line")
+        .attr("x1", cx).attr("y1", cy).attr("x2", x1).attr("y2", y1)
+        .attr("stroke", light ? "#c0c0c0" : "#222222").attr("stroke-width", 1);
+
+      const isHighlighted = i === highlightIndex;
+      svg.append("text")
+        .attr("x", xl).attr("y", yl + 4)
+        .attr("text-anchor", Math.cos(angle) > 0.1 ? "start" : Math.cos(angle) < -0.1 ? "end" : "middle")
+        .attr("fill", isHighlighted ? `hsl(${hue}, 85%, 70%)` : `hsl(${hue}, 55%, 60%)`)
+        .attr("font-size", isHighlighted ? "11px" : "9.5px")
+        .attr("font-weight", isHighlighted ? "800" : "500")
+        .text(AXIS_LABELS[i]);
+    }
+
+    const points = scores.map((score, i) => {
+      const angle = (Math.PI*2*i/N) - Math.PI/2;
+      const r = (score/5)*R;
+      return [cx + r*Math.cos(angle), cy + r*Math.sin(angle)];
+    });
+
+    const pathD = d3.line().curve(d3.curveLinearClosed)(points);
+    if (pathD) {
+      svg.append("path")
+        .attr("d", pathD)
+        .attr("fill", light ? "rgba(0,85,204,0.10)" : "rgba(0,119,255,0.12)")
+        .attr("stroke", light ? "#0055cc" : "#0077ff")
+        .attr("stroke-width", 1.5)
+        .attr("stroke-linejoin", "round");
+    }
+
+    points.forEach(([x, y], i) => {
+      svg.append("circle")
+        .attr("cx", x).attr("cy", y).attr("r", 3.5)
+        .attr("fill", `hsl(${Math.round(i*(360/N))}, 60%, 58%)`)
+        .attr("stroke", "var(--bg)").attr("stroke-width", 1.5);
+    });
+  }
+
+  function registerAlpineData() {
+    Alpine.data("axiologyView", () => ({
+      axisScores: Array(N).fill(3),
+      axisLabels: AXIS_LABELS,
+      profileName: "",
+      savedProfiles: [],
+      selectedCard: null,
+      blendA: "craft",
+      blendB: "industrial",
+      blendRatio: 50,
+      allLogs: [],
+      derivedScores: [],
+      isDerived: false,
+      hoveredPhiSlug: null,
+
+      selectCard(card) {
+        this.selectedCard = this.selectedCard?.slug === card.slug ? null : card;
+      },
+
+      applyBlend() {
+        const a = PRESETS[this.blendA];
+        const b = PRESETS[this.blendB];
+        if (!a || !b) return;
+        const t = this.blendRatio / 100;
+        this.axisScores = a.map((va, i) => Math.round((va * (1 - t) + b[i] * t) * 2) / 2);
+        this.drawRadar();
+      },
+
+      updateScore(i, val) {
+        const scores = [...this.axisScores];
+        scores[i] = parseFloat(val);
+        this.axisScores = scores;
+        this.isDerived = false;
+        this.drawRadar();
+      },
+
+      applyPreset(name) {
+        const p = PRESETS[name];
+        if (p) { this.axisScores = [...p]; this.drawRadar(); }
+      },
+
+      resetScores() {
+        this.axisScores = Array(N).fill(3);
+        this.drawRadar();
+      },
+
+      saveProfile() {
+        const name = this.profileName.trim();
+        if (!name) return;
+        this.savedProfiles = [...this.savedProfiles, { name, scores: [...this.axisScores] }];
+        this.profileName = "";
+      },
+
+      loadProfile(idx) {
+        const p = this.savedProfiles[idx];
+        if (p) { this.axisScores = [...p.scores]; this.drawRadar(); }
+      },
+
+      deleteProfile(idx) {
+        this.savedProfiles = this.savedProfiles.filter((_, i) => i !== idx);
+      },
+
+      drawRadar() {
+        const container = document.getElementById("radar-container");
+        const hiIdx = this.hoveredPhiSlug ? phis.findIndex(p => p.slug === this.hoveredPhiSlug) : -1;
+        if (container) drawRadarSvg(container, this.axisScores, hiIdx);
+      },
+
+      deriveFromExperiments() {
+        const weights = Array(N).fill(0);
+        const counts  = Array(N).fill(0);
+        const scored = this.allLogs.filter(l => l.sensory_score != null);
+        if (scored.length === 0) return;
+        scored.forEach(log => {
+          const score = parseFloat(log.sensory_score);
+          const map = OPERATOR_AXIS_WEIGHTS[log.operator];
+          if (!map) return;
+          // Clamp indices to actual N axes
+          const pi = map.primary < N ? map.primary : map.primary % N;
+          weights[pi] += score;
+          counts[pi] += 1;
+          if (map.secondary !== null) {
+            const si = map.secondary < N ? map.secondary : map.secondary % N;
+            weights[si] += score * 0.5;
+            counts[si] += 0.5;
+          }
+        });
+        this.derivedScores = weights.map((w, i) =>
+          counts[i] > 0 ? Math.min(5, Math.round((w / counts[i]) * 2) / 2) : 3
+        );
+        this.axisScores = [...this.derivedScores];
+        this.isDerived = true;
+        this.drawRadar();
+      },
+
+      matchingLogs(card) {
+        if (!card || card.type !== "phi") return [];
+        const axisIndex = phis.findIndex(p => p.slug === card.slug);
+        if (axisIndex === -1) return [];
+        return this.allLogs.filter(log => {
+          const map = OPERATOR_AXIS_WEIGHTS[log.operator];
+          if (!map) return false;
+          return map.primary === axisIndex || map.secondary === axisIndex;
+        });
+      },
+
+      init() {
+        const el = document.getElementById("axiology-logs");
+        if (el) this.allLogs = JSON.parse(el.textContent || "[]");
+        this.$watch("hoveredPhiSlug", () => this.drawRadar());
+        this.$nextTick(() => this.drawRadar());
+      },
+    }));
+  }
+
+  if (typeof Alpine !== "undefined" && Alpine.data) {
+    registerAlpineData();
+  } else {
+    document.addEventListener("alpine:init", registerAlpineData);
+  }
+
+  new MutationObserver(() => {
+    const container = document.getElementById("radar-container");
+    if (container) drawRadarSvg(container, _lastScores, _lastHighlight);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+})();
+</script>
+
+<style>
+  .phi-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-left: 2px solid hsl(var(--phi-hue), 55%, 48%);
+    border-radius: var(--radius);
+    padding: 7px 9px;
+    transition: background 0.1s, border-color 0.1s;
+  }
+  .phi-card:hover { background: var(--surface3, var(--surface2)); border-color: hsl(var(--phi-hue), 55%, 40%); }
+  .phi-card-active { background: var(--surface3, var(--surface2)) !important; border-right-color: hsl(var(--phi-hue), 55%, 48%) !important; outline: 1px solid hsl(var(--phi-hue), 55%, 38%); }
+
+  .trad-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 10px;
+    cursor: pointer;
+    transition: background 0.1s, border-color 0.1s;
+  }
+  .trad-card:hover { background: var(--surface3, var(--surface2)); border-color: var(--border2); }
+  .trad-card-active { background: var(--surface3, var(--surface2)) !important; border-color: var(--accent) !important; }
+
+  .preset-btn {
+    padding: 3px 9px;
+    border-radius: var(--radius-sm);
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text2);
+    transition: border-color 0.1s;
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: .05em;
+  }
+  .preset-btn:hover { border-color: var(--accent); color: var(--text); }
+  .preset-btn:disabled { opacity: 0.4; cursor: default; }
+
+  [x-cloak] { display: none !important; }
+</style>

@@ -1,0 +1,707 @@
+---
+import Base from "../layouts/Base.astro";
+import noveltyRaw from "../data/novelty.json";
+import operators from "../data/operators.json";
+import logsData from "../data/logs.json";
+import specsData from "../data/specs.json";
+
+const allCells: any[] = (noveltyRaw as any).cells || [];
+
+const specMap: Record<string, Record<string, any>> = {};
+const opLabels: string[] = [];
+const opLabelSet = new Set<string>();
+
+for (const cell of allCells) {
+  if (!specMap[cell.spec_label]) specMap[cell.spec_label] = {};
+  specMap[cell.spec_label][cell.operator_label] = cell;
+  if (!opLabelSet.has(cell.operator_label)) {
+    opLabelSet.add(cell.operator_label);
+    opLabels.push(cell.operator_label);
+  }
+}
+
+const specLabels = Object.keys(specMap);
+const totalCells = allCells.length;
+const exploredCells = allCells.filter((c: any) => c.status === "explored").length;
+const partialCells = allCells.filter((c: any) => c.status === "partial").length;
+const openCells = allCells.filter((c: any) => c.status === "open").length;
+const coveragePct = totalCells > 0
+  ? Math.round(((exploredCells + partialCells * 0.5) / totalCells) * 100)
+  : 0;
+
+function getSpecSection(label: string): string {
+  const m = label.match(/^([^:\-\/]+)/);
+  return m ? m[1].trim() : label;
+}
+
+const specSections: Record<string, string[]> = {};
+for (const s of specLabels) {
+  const sec = getSpecSection(s);
+  if (!specSections[sec]) specSections[sec] = [];
+  specSections[sec].push(s);
+}
+const sectionNames = Object.keys(specSections);
+const useGrouping = specLabels.length > 60;
+---
+<Base title="Novelty Map — Brewing Algebra" activeView="heatmap">
+  <!-- Header + mode toggle -->
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px;">
+    <div>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Navigation</div>
+      <h1 class="page-title">Novelty Map</h1>
+      <p style="color:var(--muted);font-size:12px;margin-top:4px;">
+        Operator × spec matrix · heat = territory remaining to explore
+      </p>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
+      <div style="display:flex;gap:4px;">
+        <span class="badge badge-explored">{exploredCells} explored</span>
+        <span class="badge badge-partial">{partialCells} partial</span>
+        <span class="badge badge-open">{openCells} open</span>
+      </div>
+      <!-- Mode toggle -->
+      <div style="display:flex;gap:4px;">
+        <button id="btn-explore" class="btn btn-primary" style="font-size:11px;padding:5px 12px;">Exploration Map</button>
+        <button id="btn-workbench" class="btn" style="font-size:11px;padding:5px 12px;">Innovation Workbench</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Coverage meter -->
+  <div class="card" style="padding:12px 16px;margin-bottom:12px;display:flex;align-items:center;gap:16px;">
+    <div>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);">Coverage</div>
+      <div style="font-family:var(--font-mono);font-size:20px;font-weight:700;color:var(--amber);line-height:1;margin-top:2px;">{coveragePct}%</div>
+    </div>
+    <div style="flex:1;">
+      <div style="background:var(--surface2);height:5px;border-radius:3px;overflow:hidden;border:1px solid var(--border);">
+        <div style={`height:100%;background:linear-gradient(90deg, var(--green) ${Math.round((exploredCells/totalCells)*100)}%, var(--amber) ${Math.round(((exploredCells+partialCells)/totalCells)*100)}%, transparent 0%);`}></div>
+      </div>
+      <div style="display:flex;gap:12px;margin-top:5px;">
+        <span style="font-size:10px;color:var(--green);">■ {exploredCells} explored</span>
+        <span style="font-size:10px;color:var(--amber);">■ {partialCells} partial</span>
+        <span style="font-size:10px;color:var(--muted);">■ {openCells} open</span>
+        <span style="font-size:10px;color:var(--muted);">{totalCells} total</span>
+      </div>
+    </div>
+    <!-- Workbench selection count (shown in workbench mode) -->
+    <div id="workbench-selection-info" style="display:none;flex-direction:column;align-items:flex-end;gap:4px;">
+      <div style="font-family:var(--font-mono);font-size:18px;font-weight:700;color:var(--accent);line-height:1;" id="selection-count">0</div>
+      <div style="font-size:10px;color:var(--muted);">selected</div>
+    </div>
+  </div>
+
+  <!-- Filter bar -->
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+    <input id="heatmap-filter" type="search" placeholder="Filter by spec or operator…" style="width:260px;" autocomplete="off" />
+    <span id="heatmap-filter-count" style="font-size:11px;color:var(--muted);font-family:var(--font-mono);"></span>
+    <button id="heatmap-filter-clear" style="display:none;padding:4px 10px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--text2);cursor:pointer;">Clear</button>
+    <button id="workbench-clear-selection" style="display:none;padding:4px 10px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--muted);cursor:pointer;">Clear selection</button>
+  </div>
+
+  <!-- Heatmap -->
+  <div class="card" style="padding:16px;overflow:auto;margin-bottom:8px;" id="heatmap-card">
+    <div id="heatmap-container"></div>
+  </div>
+
+  <!-- Legend -->
+  <div style="display:flex;gap:16px;align-items:center;margin-bottom:40px;">
+    <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;">Legend</span>
+    <div style="display:flex;align-items:center;gap:5px;">
+      <div style="width:10px;height:10px;background:var(--green-lo);border:1px solid var(--green);border-radius:1px;"></div>
+      <span style="font-size:11px;color:var(--muted);">Explored</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:5px;">
+      <div style="width:10px;height:10px;background:var(--amber-lo);border:1px solid var(--amber);border-radius:1px;"></div>
+      <span style="font-size:11px;color:var(--muted);">Partial</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:5px;">
+      <div style="width:10px;height:10px;background:var(--surface2);border:1px solid var(--border2);border-radius:1px;"></div>
+      <span style="font-size:11px;color:var(--muted);">Open</span>
+    </div>
+    <span id="legend-hint" style="font-size:11px;color:var(--muted);margin-left:8px;">Click any cell for details</span>
+  </div>
+
+  <!-- Side panel (fixed right) -->
+  <div
+    id="cell-side-panel"
+    style="display:none;position:fixed;top:40px;right:0;width:400px;height:calc(100vh - 40px);background:var(--surface);border-left:1px solid var(--border2);z-index:500;overflow-y:auto;flex-direction:column;"
+  >
+    <div id="cell-side-panel-content" style="display:flex;flex-direction:column;height:100%;"></div>
+  </div>
+
+  <!-- Backdrop for side panel (explore mode) -->
+  <div id="panel-backdrop" style="display:none;position:fixed;inset:0;z-index:499;" onclick="document.getElementById('cell-side-panel').style.display='none';document.getElementById('panel-backdrop').style.display='none';"></div>
+
+  <!-- Data blocks -->
+  <script type="application/json" id="novelty-data" set:html={JSON.stringify({
+    cells: allCells, specLabels, opLabels,
+    sectionNames, specSections, useGrouping,
+  })}></script>
+  <script type="application/json" id="logs-embed" set:html={JSON.stringify(logsData)}></script>
+  <script type="application/json" id="operators-embed" set:html={JSON.stringify(operators)}></script>
+  <script type="application/json" id="specs-embed" set:html={JSON.stringify(specsData)}></script>
+</Base>
+
+<script>
+  declare const d3: any;
+
+  // ── Parse embedded data ──────────────────────────────────────────────────
+  const raw = JSON.parse(document.getElementById("novelty-data")!.textContent!);
+  const { cells, specLabels, opLabels, sectionNames, specSections, useGrouping } = raw as {
+    cells: any[]; specLabels: string[]; opLabels: string[];
+    sectionNames: string[]; specSections: Record<string, string[]>; useGrouping: boolean;
+  };
+  const allLogs: any[] = JSON.parse(document.getElementById("logs-embed")!.textContent!);
+  const allOperators: any[] = JSON.parse(document.getElementById("operators-embed")!.textContent!);
+  const allSpecs: any[] = JSON.parse(document.getElementById("specs-embed")!.textContent!);
+
+  // ── Cell lookup ──────────────────────────────────────────────────────────
+  const cellByKey: Record<string, any> = {};
+  for (const c of cells) cellByKey[`${c.spec_label}||${c.operator_label}`] = c;
+
+  // ── Operator slug→symbol reverse map ────────────────────────────────────
+  const symbolToSlug: Record<string, string> = {};
+  for (const op of allOperators) {
+    if (op.symbol) symbolToSlug[op.symbol] = op.slug;
+    symbolToSlug[op.slug] = op.slug;
+  }
+
+  // ── Mode state ───────────────────────────────────────────────────────────
+  type Mode = "explore" | "workbench";
+  let mode: Mode = "explore";
+  const selectedCells = new Set<string>();
+
+  // ── Theme colors ─────────────────────────────────────────────────────────
+  type CellStatus = "explored" | "partial" | "open";
+  interface CellStyle { fill: string; stroke: string; icon: string; }
+  interface ThemeColors {
+    statusStyle: Record<CellStatus, CellStyle>;
+    rowEven: string; rowOdd: string; sectionBg: string; sectionText: string;
+    specText: string; headerText: string; separator: string; gridLine: string;
+  }
+  function themeColors(): ThemeColors {
+    const light = document.documentElement.classList.contains("light");
+    return {
+      statusStyle: {
+        explored: { fill: light ? "#c8f0dc" : "#0d2b17", stroke: light ? "#0c5e28" : "#22c55e", icon: "✓" },
+        partial:  { fill: light ? "#ffecc8" : "#2d1f00", stroke: light ? "#7a3c00" : "#f59e0b", icon: "~" },
+        open:     { fill: light ? "#f3f3f3" : "#0a0a0a", stroke: light ? "#b0b0b0" : "#1a1a1a", icon: "" },
+      },
+      rowEven: light ? "#ffffff" : "#0a0a0a",
+      rowOdd:  light ? "#f3f3f3" : "#0d0d0d",
+      sectionBg: light ? "#e8e8e8" : "#0d0d0d",
+      sectionText: light ? "#1c1c1c" : "#444444",
+      specText:  light ? "#1c1c1c" : "#888888",
+      headerText: light ? "#2a2a2a" : "#555555",
+      separator: light ? "#b0b0b0" : "#1a1a1a",
+      gridLine:  light ? "#d8d8d8" : "#1a1a1a",
+    };
+  }
+
+  // ── Render params ─────────────────────────────────────────────────────────
+  const CELL_W  = 68;
+  const CELL_H  = 20;
+  const LABEL_W = 196;
+  const HEADER_H = 110;
+  const PAD     = 4;
+  const SEC_H   = 18;
+
+  // ── Main render ──────────────────────────────────────────────────────────
+  function render(filterText: string) {
+    const tc = themeColors();
+    const query = filterText.trim().toLowerCase();
+
+    let filteredSpecs = specLabels;
+    let filteredOps   = opLabels;
+
+    if (query) {
+      const opMatches = new Set(opLabels.filter(o => o.toLowerCase().includes(query)));
+      const specMatches = new Set(specLabels.filter(s => s.toLowerCase().includes(query)));
+      filteredSpecs = specLabels.filter(s =>
+        specMatches.has(s) || opLabels.some(o => opMatches.has(o) && cellByKey[`${s}||${o}`])
+      );
+      filteredOps = opLabels.filter(o =>
+        opMatches.has(o) || specLabels.some(s => specMatches.has(s) && cellByKey[`${s}||${o}`])
+      );
+      if (filteredSpecs.length === 0) filteredSpecs = specLabels.filter(s => s.toLowerCase().includes(query));
+      if (filteredOps.length === 0)   filteredOps   = opLabels.filter(o => o.toLowerCase().includes(query));
+      if (filteredSpecs.length === 0) filteredSpecs = specLabels;
+      if (filteredOps.length === 0)   filteredOps   = opLabels;
+    }
+
+    let rowEntries: Array<{ type: "section" | "spec"; label: string }> = [];
+    if (useGrouping && !query) {
+      for (const sec of sectionNames) {
+        rowEntries.push({ type: "section", label: sec });
+        for (const s of specSections[sec]) {
+          if (filteredSpecs.includes(s)) rowEntries.push({ type: "spec" as const, label: s });
+        }
+      }
+    } else {
+      rowEntries = filteredSpecs.map(s => ({ type: "spec" as const, label: s }));
+    }
+
+    const countEl = document.getElementById("heatmap-filter-count")!;
+    const clearBtn = document.getElementById("heatmap-filter-clear")!;
+    if (query) {
+      countEl.textContent = `${filteredSpecs.length} specs, ${filteredOps.length} ops`;
+      clearBtn.style.display = "";
+    } else {
+      countEl.textContent = "";
+      clearBtn.style.display = "none";
+    }
+
+    const effectiveHeight = rowEntries.reduce((acc, r) => acc + (r.type === "section" ? SEC_H : CELL_H), 0);
+    const width  = LABEL_W + filteredOps.length * CELL_W + PAD * 2;
+    const height = HEADER_H + effectiveHeight + PAD;
+
+    const container = document.getElementById("heatmap-container")!;
+    container.innerHTML = "";
+
+    if (rowEntries.length === 0 || filteredOps.length === 0) {
+      container.innerHTML = `<div style="padding:24px;color:var(--muted);font-size:12px;">No results for "${filterText}".</div>`;
+      return;
+    }
+
+    const svg = d3.select(container).append("svg")
+      .attr("width", width).attr("height", height)
+      .style("font-family", "var(--font-sans)");
+
+    const opIdx: Record<string, number> = {};
+    filteredOps.forEach((o: string, i: number) => { opIdx[o] = i; });
+
+    // Column headers
+    const headerG = svg.append("g").attr("transform", `translate(${LABEL_W + PAD}, ${HEADER_H})`);
+    filteredOps.forEach((op: string, i: number) => {
+      headerG.append("text")
+        .attr("transform", `translate(${i * CELL_W + CELL_W / 2}, -6) rotate(-50)`)
+        .attr("text-anchor", "start")
+        .attr("fill", tc.headerText)
+        .attr("font-size", "10px")
+        .attr("font-family", "var(--font-mono)")
+        .text(op.length > 14 ? op.slice(0, 14) + "…" : op);
+    });
+
+    const bodyG = svg.append("g").attr("transform", `translate(${PAD}, ${HEADER_H})`);
+
+    let yOffset = 0;
+    let rowIndex = 0;
+    for (const row of rowEntries) {
+      if (row.type === "section") {
+        bodyG.append("rect").attr("x", 0).attr("y", yOffset).attr("width", width - PAD * 2).attr("height", SEC_H).attr("fill", tc.sectionBg);
+        bodyG.append("text").attr("x", 4).attr("y", yOffset + SEC_H / 2 + 4)
+          .attr("fill", tc.sectionText).attr("font-size", "10px").attr("font-family", "var(--font-mono)")
+          .text("── " + row.label.toUpperCase());
+        yOffset += SEC_H;
+      } else {
+        const spec = row.label;
+        bodyG.append("rect").attr("x", 0).attr("y", yOffset)
+          .attr("width", width - PAD * 2).attr("height", CELL_H)
+          .attr("fill", rowIndex % 2 === 0 ? tc.rowEven : tc.rowOdd);
+
+        bodyG.append("text").attr("x", 4).attr("y", yOffset + CELL_H / 2 + 3.5)
+          .attr("fill", tc.specText).attr("font-size", "11px")
+          .text(spec.length > 26 ? spec.slice(0, 26) + "…" : spec);
+
+        const cellG = bodyG.append("g").attr("transform", `translate(${LABEL_W}, ${yOffset})`);
+
+        for (const op of filteredOps) {
+          const col = opIdx[op];
+          const cell = cellByKey[`${spec}||${op}`];
+          const status: CellStatus = cell?.status || "open";
+          const style = tc.statusStyle[status] || tc.statusStyle.open;
+          const cellKey = `${spec}||${op}`;
+          const isSelected = mode === "workbench" && selectedCells.has(cellKey);
+
+          const g = cellG.append("g")
+            .attr("transform", `translate(${col * CELL_W + 1}, 1)`)
+            .style("cursor", "pointer");
+
+          g.append("rect")
+            .attr("width", CELL_W - 2).attr("height", CELL_H - 2).attr("rx", 1)
+            .attr("fill", isSelected ? "rgba(0,128,255,0.18)" : style.fill)
+            .attr("stroke", isSelected ? "#0080ff" : style.stroke)
+            .attr("stroke-width", isSelected ? 1.5 : (status === "open" ? 0.3 : 0.8))
+            .attr("opacity", mode === "workbench" && selectedCells.size > 0 && !isSelected ? 0.6 : 1);
+
+          if (style.icon) {
+            g.append("text")
+              .attr("x", (CELL_W - 2) / 2).attr("y", (CELL_H - 2) / 2 + 3.5)
+              .attr("text-anchor", "middle")
+              .attr("fill", isSelected ? "#0080ff" : style.stroke)
+              .attr("font-size", "9px").attr("font-family", "var(--font-mono)")
+              .text(isSelected ? "✓" : style.icon);
+          }
+
+          g.append("title").text(`${spec}\n× ${op}\n→ ${status}${cell?.log_ids?.length ? "\n" + cell.log_ids.join(", ") : ""}`);
+
+          const nodeEl = g.node() as SVGElement;
+          nodeEl.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (mode === "explore") {
+              showExplorePanel(spec, op, cell);
+            } else {
+              if (selectedCells.has(cellKey)) {
+                selectedCells.delete(cellKey);
+              } else {
+                selectedCells.add(cellKey);
+              }
+              updateSelectionCount();
+              render(filterInput.value || "");
+              if (selectedCells.size > 0) showWorkbenchPanel();
+              else closePanel();
+            }
+          });
+        }
+
+        yOffset += CELL_H;
+        rowIndex++;
+      }
+    }
+
+    // Separator + grid lines
+    bodyG.append("line").attr("x1", LABEL_W - 2).attr("y1", 0).attr("x2", LABEL_W - 2).attr("y2", effectiveHeight).attr("stroke", tc.separator).attr("stroke-width", 1);
+    filteredOps.forEach((_: string, i: number) => {
+      if (i % 3 === 0 && i > 0) {
+        bodyG.append("line").attr("x1", LABEL_W + i * CELL_W).attr("y1", 0).attr("x2", LABEL_W + i * CELL_W).attr("y2", effectiveHeight).attr("stroke", tc.gridLine).attr("stroke-width", 1);
+      }
+    });
+  }
+
+  // ── Panel helpers ─────────────────────────────────────────────────────────
+  function openPanel() {
+    const panel = document.getElementById("cell-side-panel")!;
+    panel.style.display = "flex";
+    document.getElementById("heatmap-card")!.style.marginRight = "408px";
+  }
+
+  function closePanel() {
+    const panel = document.getElementById("cell-side-panel")!;
+    panel.style.display = "none";
+    document.getElementById("panel-backdrop")!.style.display = "none";
+    document.getElementById("heatmap-card")!.style.marginRight = "0";
+  }
+
+  // ── Explore panel ────────────────────────────────────────────────────────
+  function showExplorePanel(spec: string, op: string, cell: any) {
+    const content = document.getElementById("cell-side-panel-content")!;
+    const linkedLogs = allLogs.filter((l: any) => (cell?.log_ids || []).includes(l.id));
+    const opData = allOperators.find((o: any) => o.symbol === op || o.slug === op);
+    const specData = allSpecs.find((s: any) => s.slug === spec);
+    const opSlug = symbolToSlug[op] || op;
+
+    const statusColors: Record<string, string> = { explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
+    const statusColor = statusColors[cell?.status || "open"] || "var(--muted)";
+
+    let html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border);flex-shrink:0;">
+        <div>
+          <div style="font-size:10px;color:var(--muted);font-family:var(--font-mono);margin-bottom:3px;">${spec} × ${op}</div>
+          <div style="font-size:11px;font-weight:600;padding:2px 8px;display:inline-block;border-radius:100px;background:${statusColor}18;color:${statusColor};border:1px solid ${statusColor}33;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.06em;">${cell?.status || "open"}</div>
+        </div>
+        <button onclick="document.getElementById('cell-side-panel').style.display='none';document.getElementById('heatmap-card').style.marginRight='0';" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;padding:4px 8px;">✕</button>
+      </div>
+      <div style="padding:16px;flex:1;overflow-y:auto;">
+    `;
+
+    // Evidence quality helper
+    function evidenceQuality(score: number | null): { label: string; color: string } {
+      if (score == null) return { label: "untested", color: "var(--muted)" };
+      if (score >= 4.0) return { label: "strong", color: "var(--green)" };
+      if (score >= 3.0) return { label: "moderate", color: "var(--amber)" };
+      return { label: "weak", color: "#ef4444" };
+    }
+
+    if (linkedLogs.length > 0) {
+      // Compute aggregate confidence
+      const scored = linkedLogs.filter((l: any) => l.sensory_score != null);
+      const avgScore = scored.length > 0 ? (scored.reduce((s: number, l: any) => s + parseFloat(l.sensory_score), 0) / scored.length).toFixed(1) : null;
+      const confLabel = linkedLogs.length >= 7 ? "high" : linkedLogs.length >= 3 ? "moderate" : "low";
+      const confColor = linkedLogs.length >= 7 ? "var(--green)" : linkedLogs.length >= 3 ? "var(--amber)" : "var(--muted)";
+      html += `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">${linkedLogs.length} log${linkedLogs.length > 1 ? "s" : ""}</div>
+          <span style="font-size:9px;font-family:var(--font-mono);padding:1px 7px;border-radius:100px;color:${confColor};border:1px solid ${confColor}44;background:${confColor}12;">${confLabel} confidence</span>
+          ${avgScore != null ? `<span style="font-family:var(--font-mono);font-size:10px;color:var(--amber);">avg ★ ${avgScore}</span>` : ""}
+        </div>
+      `;
+      for (const log of linkedLogs) {
+        const stageColors: Record<string, string> = { hypothesis: "#0080ff", brewed: "#e8a020", assessed: "#1fb860", confirmed: "#9b6dff", closed: "#5a5a5a" };
+        const sc = stageColors[log.status] || "#5a5a5a";
+        const eq = evidenceQuality(log.sensory_score);
+        const inferredFor = log.evidence_for || (log.base_spec ? log.base_spec.split(",").sort((a: string, b: string) => {
+          const lvA = (a.match(/L(\d+)/i) || [0,0])[1]; const lvB = (b.match(/L(\d+)/i) || [0,0])[1];
+          return Number(lvB) - Number(lvA);
+        })[0]?.trim() : null);
+        html += `
+          <div style="background:var(--surface2);border:1px solid var(--border);border-left:2px solid ${sc};border-radius:var(--radius);padding:12px 14px;margin-bottom:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+              <a href="/brewing/app/?log=${log.id}" style="font-family:var(--font-mono);font-size:10px;color:var(--accent-hi);text-decoration:none;">${log.id}</a>
+              <span style="font-size:9px;font-weight:600;padding:1px 6px;border-radius:100px;background:${sc}18;color:${sc};border:1px solid ${sc}33;font-family:var(--font-mono);text-transform:uppercase;">${log.status}</span>
+            </div>
+            <div style="font-size:12px;font-weight:600;line-height:1.4;color:var(--text);margin-bottom:6px;">${log.title || log.id}</div>
+            ${log.mechanism ? `<div style="font-size:11px;color:var(--text2);line-height:1.55;border-left:2px solid var(--border2);padding-left:8px;margin-bottom:8px;">${log.mechanism}</div>` : ""}
+            ${log.hypothesis_preview ? `<details style="margin-bottom:8px;"><summary style="font-size:10px;color:var(--muted);cursor:pointer;font-family:var(--font-mono);">Hypothesis</summary><div style="font-size:11px;color:var(--text2);line-height:1.6;margin-top:6px;padding-left:4px;">${log.hypothesis_preview}</div></details>` : ""}
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span style="font-size:10px;color:var(--muted);font-family:var(--font-mono);">${log.date}</span>
+              ${log.sensory_score != null ? `<span style="font-family:var(--font-mono);font-size:11px;color:var(--amber);">★ ${log.sensory_score}/5</span><span style="font-size:9px;font-family:var(--font-mono);padding:1px 5px;border-radius:100px;color:${eq.color};border:1px solid ${eq.color}44;background:${eq.color}12;">${eq.label} evidence</span>` : `<span style="font-size:10px;color:var(--muted);font-family:var(--font-mono);">no score</span>`}
+              ${inferredFor ? `<span style="font-size:9px;font-family:var(--font-mono);color:var(--muted);">tests: ${inferredFor}</span>` : ""}
+            </div>
+          </div>
+        `;
+      }
+    } else {
+      // Open territory — show operator + spec description
+      html += `
+        <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;background:var(--accent-lo);border:1px solid var(--accent);border-radius:var(--radius);margin-bottom:12px;">
+          <span style="font-size:10px;font-family:var(--font-mono);color:var(--accent-hi);text-transform:uppercase;letter-spacing:.08em;">Open territory</span>
+        </div>
+      `;
+      if (opData) {
+        html += `
+          <div style="margin-bottom:14px;">
+            <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:5px;font-family:var(--font-mono);">Operator · ${opData.layer_label}</div>
+            <div style="font-size:13px;font-weight:600;color:var(--accent-hi);margin-bottom:4px;">${opData.slug}</div>
+            <div style="font-size:11px;color:var(--text2);line-height:1.6;">${opData.what_preview || ""}</div>
+          </div>
+        `;
+      }
+      if (specData) {
+        html += `
+          <div style="margin-bottom:16px;">
+            <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:5px;font-family:var(--font-mono);">Spec · ${specData.level} · ${specData.level_label}</div>
+            <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:4px;">${specData.title || spec}</div>
+            ${specData.uncode_analog ? `<div style="font-family:var(--font-mono);font-size:10px;color:var(--accent-hi);margin-bottom:6px;">≡ ${specData.uncode_analog}</div>` : ""}
+            <div style="font-size:11px;color:var(--text2);line-height:1.6;">${specData.role_preview || ""}</div>
+          </div>
+        `;
+      }
+      html += `
+        <div style="padding-top:14px;border-top:1px solid var(--border);">
+          <div style="font-size:10px;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Scaffold command</div>
+          <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;font-family:var(--font-mono);font-size:11px;color:var(--amber);word-break:break-all;margin-bottom:8px;">python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"</div>
+          <button onclick="navigator.clipboard.writeText('python tools/new_log.py --operator &quot;${opSlug}&quot; --base-spec &quot;${spec}&quot;').then(()=>{this.textContent='Copied!';setTimeout(()=>this.textContent='Copy command',1500)})" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;">Copy command</button>
+          <button onclick="switchToWorkbenchWithCell('${spec}', '${op}')" style="margin-left:6px;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--accent);border:1px solid var(--accent);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">Open in Workbench</button>
+        </div>
+      `;
+    }
+    html += `</div>`;
+    content.innerHTML = html;
+    openPanel();
+    document.getElementById("panel-backdrop")!.style.display = "block";
+  }
+
+  // ── Workbench panel ──────────────────────────────────────────────────────
+  function showWorkbenchPanel() {
+    if (selectedCells.size === 0) { closePanel(); return; }
+    const content = document.getElementById("cell-side-panel-content")!;
+
+    const selectedArr = [...selectedCells].map(key => {
+      const [spec, op] = key.split("||");
+      return { key, spec, op, cell: cellByKey[key] };
+    });
+
+    const allCmds = selectedArr.map(({ spec, op }) => {
+      const opSlug = symbolToSlug[op] || op;
+      return `python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"`;
+    }).join("\n");
+
+    let html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border);flex-shrink:0;">
+        <div>
+          <div style="font-size:11px;font-weight:600;color:var(--text);">${selectedCells.size} experiment${selectedCells.size > 1 ? "s" : ""} selected</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:2px;">Click cells to add/remove</div>
+        </div>
+        <div style="display:flex;gap:4px;">
+          <button id="copy-all-cmds" style="padding:4px 10px;font-size:10px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;">Copy all</button>
+          <button onclick="closeWorkbench()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;padding:4px 8px;">✕</button>
+        </div>
+      </div>
+      <div style="padding:12px 16px;flex:1;overflow-y:auto;">
+    `;
+
+    for (const { key, spec, op, cell } of selectedArr) {
+      const opSlug = symbolToSlug[op] || op;
+      const opData = allOperators.find((o: any) => o.symbol === op || o.slug === op);
+      const status = cell?.status || "open";
+      const statusColors: Record<string, string> = { explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
+      const sc = statusColors[status];
+      const linkedLogs = allLogs.filter((l: any) => (cell?.log_ids || []).includes(l.id));
+      const safeKey = key.replace(/[^a-z0-9]/gi, "_");
+
+      html += `
+        <div style="border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;overflow:hidden;">
+          <div style="padding:10px 12px;background:var(--surface2);border-bottom:1px solid var(--border);">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+              <span style="font-family:var(--font-mono);font-size:11px;color:var(--text2);">${spec} × ${op}</span>
+              <span style="font-size:9px;font-family:var(--font-mono);color:${sc};border:1px solid ${sc}33;padding:1px 5px;border-radius:100px;text-transform:uppercase;">${status}</span>
+            </div>
+            ${opData ? `<div style="font-size:10px;color:var(--muted);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${(opData.what_preview||"").slice(0,80)}</div>` : ""}
+          </div>
+          <div style="padding:10px 12px;">
+            <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:5px;font-family:var(--font-mono);">Command</div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--amber);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:5px 8px;word-break:break-all;margin-bottom:6px;">python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"</div>
+            <button onclick="copyCmd_${safeKey}()" style="padding:3px 8px;font-size:10px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;" id="copy-btn-${safeKey}">Copy</button>
+            <script>function copyCmd_${safeKey}() { navigator.clipboard.writeText('python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"').then(()=>{ var b=document.getElementById('copy-btn-${safeKey}'); b.textContent='Copied!'; setTimeout(()=>b.textContent='Copy',1500); }); }<\/script>
+      `;
+
+      if (linkedLogs.length > 0) {
+        for (const log of linkedLogs) {
+          html += `
+            <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Evaluate · ${log.id}</div>
+              <div style="font-size:11px;font-weight:500;color:var(--text);margin-bottom:8px;">${log.title || log.id}</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                <div>
+                  <label style="font-size:10px;color:var(--muted);font-family:var(--font-mono);display:block;margin-bottom:3px;">Status</label>
+                  <select id="eval-status-${safeKey}-${log.id}" style="width:100%;font-size:11px;" onchange="updateEvalPreview_${safeKey}_${log.id}()">
+                    <option value="" ${!log.status ? "selected" : ""}>(keep current)</option>
+                    <option value="hypothesis" ${log.status==="hypothesis" ? "selected" : ""}>hypothesis</option>
+                    <option value="brewed" ${log.status==="brewed" ? "selected" : ""}>brewed</option>
+                    <option value="assessed" ${log.status==="assessed" ? "selected" : ""}>assessed</option>
+                    <option value="confirmed" ${log.status==="confirmed" ? "selected" : ""}>confirmed</option>
+                    <option value="closed" ${log.status==="closed" ? "selected" : ""}>closed</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:10px;color:var(--muted);font-family:var(--font-mono);display:block;margin-bottom:3px;">Sensory <span id="eval-score-label-${safeKey}-${log.id}" style="color:var(--amber);">${log.sensory_score ?? "·"}</span></label>
+                  <input type="range" min="0" max="5" step="0.5" value="${log.sensory_score ?? 3}" id="eval-score-${safeKey}-${log.id}" style="width:100%;accent-color:var(--amber);" oninput="document.getElementById('eval-score-label-${safeKey}-${log.id}').textContent=this.value" />
+                </div>
+              </div>
+              <textarea id="eval-notes-${safeKey}-${log.id}" placeholder="Notes…" style="width:100%;height:60px;font-size:11px;font-family:var(--font-sans);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:6px 8px;color:var(--text);resize:vertical;margin-bottom:6px;"></textarea>
+              <button id="save-eval-${safeKey}-${log.id}" onclick="saveEvaluation('${log.id}','${safeKey}')" style="padding:4px 12px;font-size:10px;font-family:var(--font-mono);background:var(--accent);border:1px solid var(--accent);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">Save Evaluation</button>
+            </div>
+          `;
+        }
+      }
+
+      html += `</div></div>`;
+    }
+
+    html += `</div>`;
+    content.innerHTML = html;
+
+    // Wire Copy All
+    const copyAllBtn = document.getElementById("copy-all-cmds");
+    if (copyAllBtn) {
+      copyAllBtn.addEventListener("click", () => {
+        navigator.clipboard.writeText(allCmds).then(() => {
+          copyAllBtn.textContent = "Copied!";
+          setTimeout(() => { copyAllBtn.textContent = "Copy all"; }, 1500);
+        });
+      });
+    }
+
+    openPanel();
+  }
+
+  async function saveEvaluation(logId: string, safeKey: string) {
+    const statusEl = document.getElementById(`eval-status-${safeKey}-${logId}`) as HTMLSelectElement;
+    const scoreEl  = document.getElementById(`eval-score-${safeKey}-${logId}`) as HTMLInputElement;
+    const notesEl  = document.getElementById(`eval-notes-${safeKey}-${logId}`) as HTMLTextAreaElement;
+    const saveBtn  = document.getElementById(`save-eval-${safeKey}-${logId}`) as HTMLButtonElement;
+
+    const payload: any = {};
+    if (statusEl?.value) payload.status = statusEl.value;
+    if (scoreEl?.value) payload.sensory_score = parseFloat(scoreEl.value);
+    if (notesEl?.value?.trim()) payload.notes = notesEl.value.trim();
+
+    saveBtn.textContent = "Saving…";
+    saveBtn.disabled = true;
+
+    try {
+      const res = await fetch(`/brewing/api/log/${logId}/evaluate`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        saveBtn.textContent = "Saved ✓";
+        saveBtn.style.background = "var(--green)";
+        saveBtn.style.borderColor = "var(--green)";
+      } else {
+        saveBtn.textContent = "Error";
+        saveBtn.disabled = false;
+      }
+    } catch {
+      saveBtn.textContent = "Offline";
+      saveBtn.disabled = false;
+    }
+  }
+
+  function updateSelectionCount() {
+    const n = selectedCells.size;
+    const countEl = document.getElementById("selection-count");
+    if (countEl) countEl.textContent = String(n);
+    const clearBtn = document.getElementById("workbench-clear-selection")!;
+    if (n > 0) clearBtn.style.display = "";
+    else clearBtn.style.display = "none";
+  }
+
+  (window as any).closeWorkbench = function() {
+    selectedCells.clear();
+    updateSelectionCount();
+    render(filterInput.value || "");
+    closePanel();
+  };
+
+  (window as any).switchToWorkbenchWithCell = function(spec: string, op: string) {
+    // Switch to workbench mode and pre-select the cell
+    mode = "workbench";
+    document.getElementById("btn-explore")!.classList.remove("btn-primary");
+    document.getElementById("btn-workbench")!.classList.add("btn-primary");
+    document.getElementById("workbench-selection-info")!.style.display = "flex";
+    document.getElementById("workbench-clear-selection")!.style.display = "";
+    document.getElementById("legend-hint")!.textContent = "Click cells to select · multi-select supported";
+    selectedCells.add(`${spec}||${op}`);
+    updateSelectionCount();
+    render(filterInput.value || "");
+    showWorkbenchPanel();
+  };
+
+  // ── Initial render ────────────────────────────────────────────────────────
+  render("");
+
+  // ── Filter wiring ─────────────────────────────────────────────────────────
+  const filterInput = document.getElementById("heatmap-filter") as HTMLInputElement;
+  const clearBtn    = document.getElementById("heatmap-filter-clear")!;
+
+  let filterDebounce: ReturnType<typeof setTimeout>;
+  filterInput.addEventListener("input", () => {
+    clearTimeout(filterDebounce);
+    filterDebounce = setTimeout(() => render(filterInput.value), 160);
+  });
+  clearBtn.addEventListener("click", () => { filterInput.value = ""; render(""); });
+
+  document.getElementById("workbench-clear-selection")!.addEventListener("click", () => {
+    (window as any).closeWorkbench();
+  });
+
+  // ── Mode toggle wiring ────────────────────────────────────────────────────
+  document.getElementById("btn-explore")!.addEventListener("click", () => {
+    mode = "explore";
+    selectedCells.clear();
+    document.getElementById("btn-explore")!.classList.add("btn-primary");
+    document.getElementById("btn-workbench")!.classList.remove("btn-primary");
+    document.getElementById("workbench-selection-info")!.style.display = "none";
+    document.getElementById("workbench-clear-selection")!.style.display = "none";
+    document.getElementById("legend-hint")!.textContent = "Click any cell for details";
+    closePanel();
+    render(filterInput.value || "");
+  });
+
+  document.getElementById("btn-workbench")!.addEventListener("click", () => {
+    mode = "workbench";
+    document.getElementById("btn-explore")!.classList.remove("btn-primary");
+    document.getElementById("btn-workbench")!.classList.add("btn-primary");
+    document.getElementById("workbench-selection-info")!.style.display = "flex";
+    document.getElementById("legend-hint")!.textContent = "Click cells to select · multi-select supported";
+    closePanel();
+    render(filterInput.value || "");
+  });
+
+  // ── Theme re-render ───────────────────────────────────────────────────────
+  new MutationObserver(() => render(filterInput.value || ""))
+    .observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+</script>

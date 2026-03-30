@@ -1,0 +1,323 @@
+---
+import Base from "../layouts/Base.astro";
+import operators from "../data/operators.json";
+import specs from "../data/specs.json";
+
+const LAYER_ACCENT = ["", "#0077ff", "#f59e0b", "#22c55e", "#a855f7"];
+const LAYER_LABELS = ["", "Product", "Encounter", "Institution", "Meta"];
+
+const l5Specs = (specs as any[]).filter((s: any) => s.level === "L5");
+const allSpecs = specs as any[];
+const allSpecSlugs = allSpecs.map((s: any) => s.slug);
+---
+<Base title="Workbench — Brewing Algebra" activeView="workbench">
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:20px;">
+    <div>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Praxis</div>
+      <h1 class="page-title">Operator Workbench</h1>
+      <p style="color:var(--muted);font-size:12px;margin-top:4px;">
+        Select an operator · inspect its properties · scaffold a new experiment log
+      </p>
+    </div>
+  </div>
+
+  <div x-data="workbenchView()" style="display:grid;grid-template-columns:240px 1fr;gap:12px;height:calc(100vh - 148px);min-height:500px;">
+    <!-- Operator browser -->
+    <div style="display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:12px;overflow:hidden;">
+      <input
+        type="text"
+        placeholder="Search operators…"
+        x-model="opFilter"
+        style="margin-bottom:10px;width:100%;"
+      />
+      <!-- Layer filter tabs -->
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px;">
+        <button
+          x-on:click="layerFilter = null"
+          x-bind:class="layerFilter === null ? 'layer-tab-active' : 'layer-tab'"
+          class="layer-tab"
+        >All</button>
+        {[1,2,3,4].map(l => (
+          <button
+            x-on:click={`layerFilter = ${l}`}
+            x-bind:class={`layerFilter === ${l} ? 'layer-tab-active' : 'layer-tab'`}
+            class="layer-tab"
+            style={`--la: ${LAYER_ACCENT[l]};`}
+          >{LAYER_LABELS[l]}</button>
+        ))}
+      </div>
+      <!-- Operator list -->
+      <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;">
+        <template x-for="op in filteredOps" x-key="op.slug">
+          <div
+            class="op-item"
+            x-on:click="selectOp(op)"
+            x-bind:class="{ 'op-item-active': selectedOp?.slug === op.slug }"
+          >
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span
+                  style="font-family:var(--font-mono);font-size:14px;min-width:20px;line-height:1;"
+                  x-bind:style="`color: ${layerAccent(op.layer)}`"
+                  x-text="op.symbol || '○'"
+                ></span>
+                <span style="font-size:12px;font-weight:600;" x-text="op.slug"></span>
+              </div>
+              <span
+                style="font-family:var(--font-mono);font-size:9px;font-weight:700;padding:1px 5px;border-radius:2px;"
+                x-bind:style="`background:${layerAccent(op.layer)}18;color:${layerAccent(op.layer)};border:1px solid ${layerAccent(op.layer)}33;`"
+                x-text="`L${op.layer}`"
+              ></span>
+            </div>
+            <div style="font-size:10px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="op.what_preview?.slice(0, 64)"></div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- Operator detail + scaffold -->
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;overflow-y:auto;">
+      <!-- Empty state -->
+      <template x-if="!selectedOp">
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:300px;opacity:.25;text-align:center;">
+          <div style="font-size:40px;font-family:var(--font-mono);">⊞</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:8px;">Select an operator</div>
+        </div>
+      </template>
+
+      <template x-if="selectedOp">
+        <div>
+          <!-- Operator header -->
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--border);">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <span
+                style="font-family:var(--font-mono);font-size:32px;font-weight:700;line-height:1;"
+                x-bind:style="`color: ${layerAccent(selectedOp?.layer)}`"
+                x-text="selectedOp?.symbol"
+              ></span>
+              <div>
+                <div style="font-size:18px;font-weight:600;" x-text="selectedOp?.slug"></div>
+                <div
+                  style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;margin-top:3px;font-family:var(--font-mono);"
+                  x-bind:style="`color: ${layerAccent(selectedOp?.layer)}`"
+                  x-text="`Layer ${selectedOp?.layer} · ${selectedOp?.layer_label}`"
+                ></div>
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);">Arity</div>
+              <div style="font-family:var(--font-mono);font-size:24px;font-weight:700;color:var(--amber);line-height:1;margin-top:2px;" x-text="selectedOp?.arity"></div>
+            </div>
+          </div>
+
+          <!-- Inline signature -->
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin-bottom:16px;font-family:var(--font-mono);font-size:11px;">
+            <span style="color:var(--muted);">signature: </span>
+            <span x-bind:style="`color: ${layerAccent(selectedOp?.layer)}`" x-text="selectedOp?.slug + '('"></span>
+            <span style="color:var(--text2);">recipe</span>
+            <template x-if="(selectedOp?.arity || 0) > 1">
+              <span style="color:var(--text2);">, …</span>
+            </template>
+            <span x-bind:style="`color: ${layerAccent(selectedOp?.layer)}`">)</span>
+            <span style="color:var(--muted);margin-left:8px;">arity: </span>
+            <span style="color:var(--amber);" x-text="selectedOp?.arity || 1"></span>
+          </div>
+
+          <!-- What it does -->
+          <div style="font-size:13px;line-height:1.65;color:var(--text2);margin-bottom:16px;" x-text="selectedOp?.what_preview"></div>
+
+          <!-- Composes with -->
+          <div style="margin-bottom:16px;">
+            <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;">Composes With</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <template x-for="comp in (selectedOp?.composes_with || [])" x-key="comp">
+                <span class="chip" x-text="comp"></span>
+              </template>
+              <span x-show="!selectedOp?.composes_with?.length" style="font-size:11px;color:var(--muted);">—</span>
+            </div>
+          </div>
+
+          <a
+            x-bind:href="`https://github.com/jmartinmatias/uncode.it/blob/repo/brewing/innovation/${selectedOp?.path}`"
+            target="_blank"
+            style="font-size:11px;color:var(--accent-hi);font-family:var(--font-mono);"
+          >View full operator spec →</a>
+
+          <!-- Divider -->
+          <div style="display:flex;align-items:center;gap:12px;margin:20px 0;">
+            <div style="flex:1;height:1px;background:var(--border);"></div>
+            <span style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);">Scaffold New Experiment</span>
+            <div style="flex:1;height:1px;background:var(--border);"></div>
+          </div>
+
+          <!-- Scaffold form -->
+          <div style="display:flex;flex-direction:column;gap:10px;max-width:560px;">
+            <div class="form-row">
+              <label>Operator</label>
+              <input type="text" x-bind:value="selectedOp?.slug" readonly style="background:var(--surface2);color:var(--muted);font-family:var(--font-mono);" />
+            </div>
+            <div class="form-row" style="align-items:flex-start;padding-top:2px;">
+              <label style="padding-top:6px;">Base Spec</label>
+              <div style="flex:1;display:flex;flex-direction:column;gap:4px;">
+                <input
+                  type="text"
+                  x-model="scaffoldSpec"
+                  list="spec-suggestions"
+                  placeholder="e.g. ale/L5, dry-hopping/L3"
+                  style="width:100%;"
+                />
+                <datalist id="spec-suggestions">
+                  {allSpecs.map((s: any) => (
+                    <option value={`${s.slug}/${s.level}`}>{s.title}</option>
+                  ))}
+                </datalist>
+                <div
+                  x-show="scaffoldSpec && !isKnownSpec(scaffoldSpec)"
+                  style="font-size:10px;color:#e8a020;font-family:var(--font-mono);"
+                >Unknown spec slug · will be created as provisional reference</div>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>Layer</label>
+              <select x-model="scaffoldLayer">
+                <option value="1">1 · Product</option>
+                <option value="2">2 · Encounter</option>
+                <option value="3">3 · Institution</option>
+                <option value="4">4 · Meta</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Title</label>
+              <input type="text" x-model="scaffoldTitle" placeholder="Brief experiment title…" />
+            </div>
+            <div class="form-row">
+              <label>Command</label>
+              <div style="position:relative;width:100%;">
+                <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:8px 80px 8px 10px;font-family:var(--font-mono);font-size:11px;color:var(--amber);word-break:break-all;line-height:1.5;" x-text="scaffoldCommand()"></div>
+                <button
+                  x-on:click="copyCommand()"
+                  style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:3px 8px;font-size:10px;color:var(--text2);cursor:pointer;font-family:var(--font-mono);white-space:nowrap;"
+                  x-bind:style="copied ? 'color:var(--green);border-color:var(--green)' : ''"
+                  x-text="copied ? '✓ copied' : 'copy'"
+                ></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+</Base>
+
+<script type="application/json" id="ops-data" set:html={JSON.stringify(operators)}></script>
+<script type="application/json" id="spec-slugs-data" set:html={JSON.stringify(allSpecSlugs)}></script>
+
+<script is:inline>
+(function() {
+  const allOps = JSON.parse(document.getElementById("ops-data").textContent);
+  const LAYER_ACCENT_JS = ["", "#0077ff", "#f59e0b", "#22c55e", "#a855f7"];
+
+  const knownSlugs = JSON.parse(document.getElementById("spec-slugs-data").textContent);
+
+  function register() {
+    Alpine.data("workbenchView", () => ({
+      allOps,
+      opFilter: "",
+      layerFilter: null,
+      selectedOp: null,
+      scaffoldSpec: "",
+      scaffoldLayer: "1",
+      scaffoldTitle: "",
+      copied: false,
+
+      get filteredOps() {
+        const lf = this.layerFilter;
+        let ops = lf !== null ? this.allOps.filter(o => o.layer === lf) : [...this.allOps];
+        const q = this.opFilter.toLowerCase();
+        if (q) ops = ops.filter(o =>
+          o.slug.includes(q) || (o.symbol||"").includes(q) || (o.what_preview||"").toLowerCase().includes(q)
+        );
+        return ops;
+      },
+
+      layerAccent(layer) { return LAYER_ACCENT_JS[layer] || "#0077ff"; },
+
+      selectOp(op) {
+        this.selectedOp = this.selectedOp?.slug === op.slug ? null : op;
+        if (this.selectedOp) this.scaffoldLayer = String(op.layer);
+      },
+
+      scaffoldCommand() {
+        if (!this.selectedOp) return "";
+        const title = this.scaffoldTitle || "[Add title]";
+        const spec = this.scaffoldSpec || "SPEC_SLUG";
+        return `python tools/new_log.py --operator "${this.selectedOp.slug}" --base-spec "${spec}" --layer ${this.scaffoldLayer} --title "${title}"`;
+      },
+
+      isKnownSpec(val) {
+        if (!val) return true;
+        const slug = val.split("/")[0].trim();
+        return knownSlugs.includes(slug);
+      },
+
+      copyCommand() {
+        navigator.clipboard.writeText(this.scaffoldCommand()).then(() => {
+          this.copied = true;
+          setTimeout(() => (this.copied = false), 2000);
+        });
+      },
+    }));
+  }
+
+  if (typeof Alpine !== "undefined" && Alpine.data) {
+    register();
+  } else {
+    document.addEventListener("alpine:init", register);
+  }
+})();
+</script>
+
+<style>
+  .layer-tab {
+    padding: 3px 9px;
+    border-radius: var(--radius-sm);
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    transition: all 0.1s;
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: .05em;
+  }
+  .layer-tab:hover { color: var(--text2); }
+  .layer-tab-active {
+    background: var(--surface3);
+    border-color: var(--border2);
+    color: var(--text);
+  }
+  .op-item {
+    padding: 7px 8px;
+    border-radius: var(--radius);
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 0.1s;
+  }
+  .op-item:hover { background: var(--surface2); }
+  .op-item-active { background: var(--surface2); border-color: var(--border2); }
+  .form-row {
+    display: grid;
+    grid-template-columns: 80px 1fr;
+    align-items: center;
+    gap: 10px;
+  }
+  .form-row label {
+    font-size: 11px;
+    color: var(--muted);
+    text-align: right;
+    font-family: var(--font-mono);
+  }
+  .form-row input, .form-row select { width: 100%; }
+</style>

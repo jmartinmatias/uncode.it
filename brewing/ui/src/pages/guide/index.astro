@@ -1,0 +1,999 @@
+---
+import Base from "../../layouts/Base.astro";
+import specs from "../../data/specs.json";
+import operators from "../../data/operators.json";
+
+const l5 = (specs as any[]).filter((s: any) => s.level === "L5");
+const l7 = (specs as any[]).filter((s: any) => s.level === "L7");
+const l8 = (specs as any[]).filter((s: any) => s.level === "L8");
+const l1ops = (operators as any[]).filter((o: any) => o.layer === 1);
+
+const STARTER_OPS = ["fix", "substitute", "transpose"];
+const starterOps = l1ops.filter((o: any) => STARTER_OPS.includes(o.slug));
+const advancedOps = l1ops.filter((o: any) => !STARTER_OPS.includes(o.slug));
+
+const OP_INTENT: Record<string, { label: string; hint: string; mech_hint: string; delta_hint: string; fail_hint: string }> = {
+  fix:        { label: "Establish a reference", hint: "Nail the style first. Build a clean baseline you can measure everything else against.", mech_hint: "e.g. Precise mash temp (65°C) + WY3787 fermentation produces canonical ester/phenol balance for this style", delta_hint: "e.g. Beer matches style OG, FG, IBU, SRM targets within ±5%", fail_hint: "e.g. FG > 1.012 (underattenuation) or visible haze (protein/yeast)" },
+  substitute: { label: "Swap one ingredient", hint: "Change exactly one thing from a known recipe. Everything else stays identical.", mech_hint: "e.g. WY1214 Belgian Ale produces more isoamyl acetate and less 4VG than WY3787, shifting the ester:phenol ratio toward fruit-forward", delta_hint: "e.g. Banana ester character dominates; spice character recedes; mouthfeel unchanged", fail_hint: "e.g. Attenuation drops below 80% (strain unsuitable for high-gravity wort)" },
+  transpose:  { label: "Apply a technique from another domain", hint: "Take a process that works somewhere else and run it on your beer. The insight travels.", mech_hint: "e.g. Sake ginjo cold fermentation at 10°C suppresses fusel production and elevates ethyl esters in S. cerevisiae via cold metabolic stress", delta_hint: "e.g. Cleaner, more wine-like ester profile; reduced 4VG; 5-week fermentation instead of 2 weeks", fail_hint: "e.g. Attenuation stalls below 80% at cold temperature; banana dominates instead of wine-esters" },
+};
+
+// Brew day checklists per operator (used in result view)
+const BREW_CHECKLISTS: Record<string, string[]> = {
+  fix: [
+    "Water chemistry adjusted to target style profile",
+    "Mash temperature confirmed within ±0.5°C of target",
+    "Pre-boil gravity measured and on-target",
+    "OG hit within ±5% of spec range",
+    "Fermentation temperature logged daily through peak",
+    "FG confirmed stable (same reading 48h apart)",
+    "Sensory at packaging: record baseline",
+    "Sensory at 2 weeks: document changes",
+    "Sensory at 4 weeks: final evaluation vs spec",
+  ],
+  substitute: [
+    "Confirm only one variable changed from reference",
+    "Run identical mash, boil, and fermentation process",
+    "Record substituted ingredient lot/batch number",
+    "OG and FG match reference batch (process validation)",
+    "Side-by-side sensory with reference if available",
+    "Note any unexpected side effects (clarity, head, aroma)",
+    "Triangle test if difference is subtle",
+  ],
+  transpose: [
+    "Document the source technique in full before brew day",
+    "Adapt source technique parameters to your system",
+    "Add at least 50% extra time budget for technique adaptation",
+    "Record every deviation from the source protocol",
+    "Sensory blind: compare vs standard-process reference batch",
+    "Triangle test: is the difference detectable?",
+    "Attribute each sensory difference to a specific step",
+  ],
+};
+---
+<Base title="Brew Guide" activeView="guide">
+
+<div x-data="guideWizard()" style="max-width:860px;margin:0 auto;">
+
+  <!-- Header -->
+  <div style="margin-bottom:20px;">
+    <div class="page-eyebrow">Guided Path</div>
+    <h1 class="page-title">Brew Your First Experiment</h1>
+    <p style="color:var(--muted);font-size:12px;margin-top:5px;line-height:1.6;">
+      Five steps from curiosity to a complete experiment log · takes about 5 minutes
+    </p>
+  </div>
+
+  <!-- Brewer's Story collapsible -->
+  <div x-data="{ open: false }" style="margin-bottom:24px;background:var(--surface);border:1px solid var(--border);border-left:2px solid var(--accent-lo);border-radius:var(--radius-lg);overflow:hidden;">
+    <button
+      x-on:click="open = !open"
+      style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:none;border:none;cursor:pointer;text-align:left;"
+    >
+      <div>
+        <span style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">Why use this system?</span>
+        <div style="font-size:13px;font-weight:600;color:var(--text);margin-top:2px;">The Brewer's Story</div>
+      </div>
+      <span style="font-family:var(--font-mono);font-size:14px;color:var(--muted);" x-text="open ? '↑' : '↓'"></span>
+    </button>
+    <div x-show="open" style="padding:0 16px 16px;border-top:1px solid var(--border);">
+      <div style="font-size:12px;line-height:1.8;color:var(--text2);margin-top:14px;display:flex;flex-direction:column;gap:12px;">
+        <p>You've had Duvel three times and keep noticing the same thing: somewhere behind the carbonation and the spice, there's a clean fruity note that reminds you more of white wine than beer. Pear. Something almost floral. You can't quite find it when you try to focus on it, but it's there.</p>
+        <p>You start reading about ginjo sake. A friend brought back a bottle from Japan and you found yourself going back to it three nights in a row. The aroma is extraordinary — melon, pear, something almost jasmine — and it has nothing to do with hops or malt. It comes from fermentation conducted at cold temperatures with stressed yeast. You learn the word <em>ginjo-ka</em> and spend twenty minutes reading about acyl-CoA ester synthesis in S. cerevisiae at low temperature. The mechanism clicks: cold fermentation makes more ethyl esters. Suppressed fusel load. Slower, cleaner, more aromatic. And then you think: that pear note in Duvel. What if you could build it intentionally?</p>
+        <p>You open the operator workbench and you see <code>transpose</code>. Not <code>substitute</code> — you'd considered that, but this is bigger than a yeast question. You want to move a technique — the entire cold-fermentation approach — from sake into Belgian golden strong. Before you can transpose anything, though, you need an anchor. You don't have a reference batch in the log. Run <code>fix</code> first. Establish the standard. Then depart from it.</p>
+        <p>That's the experiment. That's what a first log in the system feels like: one clear question, one honest prediction, a brew day executed against a documented plan, and a tasting that tells you whether you were right. The answer goes back into the log and becomes the starting point for the next one.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Step indicator -->
+  <div style="display:flex;align-items:center;gap:0;margin-bottom:32px;position:relative;">
+    <div style="position:absolute;top:50%;left:0;right:0;height:1px;background:var(--border);z-index:0;"></div>
+    {[
+      { n: 1, label: "Family" },
+      { n: 2, label: "Style" },
+      { n: 3, label: "Move" },
+      { n: 4, label: "Hypothesis" },
+      { n: 5, label: "Launch" },
+    ].map((s) => (
+      <div style="flex:1;display:flex;flex-direction:column;align-items:center;position:relative;z-index:1;">
+        <div
+          class="step-dot"
+          x-bind:class={`step >= ${s.n} ? 'step-dot-active' : step === ${s.n} ? 'step-dot-current' : ''`}
+          x-on:click={`if (step > ${s.n} && !created) step = ${s.n}`}
+          style={`cursor:pointer;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:11px;font-weight:700;transition:all .15s;`}
+        >{s.n}</div>
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-top:4px;font-family:var(--font-mono);">{s.label}</div>
+      </div>
+    ))}
+  </div>
+
+  <!-- ── Step 1: Choose a beer family ──────────────────────────────────── -->
+  <template x-if="step === 1">
+    <div>
+      <div class="step-heading">What kind of beer are you making?</div>
+      <p class="step-sub">Your answer defines the fermentation biology everything else is built on.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-top:20px;">
+        {l5.map((s: any) => (
+          <div
+            class="choice-card"
+            x-on:click={`selectFamily('${s.slug}', '${s.title.replace(/'/g,"\\'")}', '${(s.role_preview||'').slice(0,120).replace(/'/g,"\\'").replace(/\n/g,' ')}')`}
+            x-bind:class={`family?.slug === '${s.slug}' ? 'choice-card-active' : ''`}
+          >
+            <div style="font-size:13px;font-weight:600;margin-bottom:4px;">{s.title}</div>
+            <div style="font-family:var(--font-mono);font-size:9px;color:var(--muted);">{s.slug} · L5</div>
+            {s.role_preview && (
+              <div style="font-size:10px;color:var(--muted);margin-top:5px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                {s.role_preview}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <div class="step-nav">
+        <span></span>
+        <button class="btn" x-on:click="step = 2" x-bind:disabled="!family">Next: Choose a style →</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- ── Step 2: Choose a style target ─────────────────────────────────── -->
+  <template x-if="step === 2">
+    <div>
+      <div class="step-heading">What specific style are you targeting?</div>
+      <p class="step-sub">
+        Traditions (L7) describe cultural identity. Evolutions (L8) describe commercially-driven style transformations. Both give you a spec to anchor your recipe.
+      </p>
+
+      <div style="margin-top:20px;">
+        <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">L8 Evolutions · named styles with recipe parameters</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-bottom:16px;">
+          {l8.map((s: any) => (
+            <div
+              class="choice-card"
+              x-on:click={`selectStyle('${s.slug}', '${s.title.replace(/'/g,"\\'")}', 'L8', '${(s.role_preview||'').slice(0,120).replace(/'/g,"\\'").replace(/\n/g,' ')}')`}
+              x-bind:class={`style?.slug === '${s.slug}' ? 'choice-card-active' : ''`}
+            >
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">
+                <span style="font-family:var(--font-mono);font-size:9px;padding:1px 5px;background:rgba(239,68,68,0.1);color:#ef4444;border-radius:2px;">L8</span>
+              </div>
+              <div style="font-size:12px;font-weight:600;line-height:1.3;">{s.title.split("—")[0].trim()}</div>
+              {s.role_preview && (
+                <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                  {s.role_preview}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">L7 Traditions · cultural and regional identity</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-bottom:16px;">
+          {l7.map((s: any) => (
+            <div
+              class="choice-card"
+              x-on:click={`selectStyle('${s.slug}', '${s.title.replace(/'/g,"\\'")}', 'L7', '${(s.role_preview||'').slice(0,120).replace(/'/g,"\\'").replace(/\n/g,' ')}')`}
+              x-bind:class={`style?.slug === '${s.slug}' ? 'choice-card-active' : ''`}
+            >
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">
+                <span style="font-family:var(--font-mono);font-size:9px;padding:1px 5px;background:rgba(249,115,22,0.1);color:#f97316;border-radius:2px;">L7</span>
+              </div>
+              <div style="font-size:12px;font-weight:600;line-height:1.3;">{s.title.split("—")[0].trim()}</div>
+              {s.role_preview && (
+                <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                  {s.role_preview}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div
+          class="choice-card"
+          x-on:click="selectStyle('custom', 'My own style', 'custom', 'Define your own style parameters in the log.')"
+          x-bind:class="style?.slug === 'custom' ? 'choice-card-active' : ''"
+          style="border-style:dashed;"
+        >
+          <div style="font-size:12px;font-weight:600;">Define my own style</div>
+          <div style="font-size:10px;color:var(--muted);margin-top:3px;">No existing spec · I know what I want to brew</div>
+        </div>
+      </div>
+
+      <!-- Spec parameter preview if fetched -->
+      <template x-if="styleSpec && styleSpec.ok && Object.keys(styleSpec.params).length > 0">
+        <div style="margin-top:16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">Style recipe parameters</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <template x-for="[key, val] in Object.entries(styleSpec.params)" :key="key">
+              <div style="background:var(--bg);border:1px solid var(--border2);border-radius:var(--radius-sm);padding:4px 8px;font-family:var(--font-mono);font-size:10px;">
+                <span style="color:var(--muted);" x-text="key"></span>
+                <span style="color:var(--text2);margin-left:4px;" x-text="val.range"></span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <div class="step-nav">
+        <button class="btn-ghost" x-on:click="step = 1">← Back</button>
+        <button class="btn" x-on:click="step = 3" x-bind:disabled="!style">Next: Choose your move →</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- ── Step 3: Choose your operator / move ───────────────────────────── -->
+  <template x-if="step === 3">
+    <div>
+      <div class="step-heading">What are you trying to do?</div>
+      <p class="step-sub">
+        Each operator is a named type of change. Choose the one that matches your actual intention — not the most ambitious one.
+      </p>
+
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:20px;margin-bottom:20px;">
+        {starterOps.map((o: any) => {
+          const info = OP_INTENT[o.slug];
+          return (
+            <div
+              class="op-choice"
+              x-on:click={`selectOp('${o.slug}', '${o.symbol}', '${info?.label || o.slug}')`}
+              x-bind:class={`op?.slug === '${o.slug}' ? 'op-choice-active' : ''`}
+            >
+              <div style="font-family:var(--font-mono);font-size:22px;font-weight:700;color:var(--accent-hi);margin-bottom:6px;">{o.symbol}</div>
+              <div style="font-size:13px;font-weight:600;margin-bottom:4px;">{o.slug}</div>
+              <div style="font-size:11px;color:var(--accent-hi);font-weight:500;margin-bottom:6px;">{info?.label}</div>
+              <div style="font-size:10px;color:var(--muted);line-height:1.5;">{info?.hint || o.what_preview?.slice(0,100)}</div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div x-data="{ showAll: false }">
+        <button
+          class="btn-ghost"
+          x-on:click="showAll = !showAll"
+          style="font-size:10px;margin-bottom:12px;"
+          x-text="showAll ? '↑ Show fewer operators' : '↓ Show all operators (advanced)'"
+        ></button>
+        <div x-show="showAll" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px;">
+          {advancedOps.map((o: any) => (
+            <div
+              class="choice-card"
+              x-on:click={`selectOp('${o.slug}', '${o.symbol}', '${o.slug}')`}
+              x-bind:class={`op?.slug === '${o.slug}' ? 'choice-card-active' : ''`}
+            >
+              <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                <span style="font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--accent-hi);">{o.symbol}</span>
+                <span style="font-size:11px;font-weight:600;">{o.slug}</span>
+              </div>
+              <div style="font-size:10px;color:var(--muted);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">{o.what_preview}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div class="step-nav">
+        <button class="btn-ghost" x-on:click="step = 2">← Back</button>
+        <button class="btn" x-on:click="step = 4" x-bind:disabled="!op">Next: Write your hypothesis →</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- ── Step 4: Write the hypothesis ──────────────────────────────────── -->
+  <template x-if="step === 4">
+    <div>
+      <div class="step-heading">What do you expect to happen, and why?</div>
+      <p class="step-sub">
+        These three fields are the core of every experiment. The failure mode is the most important — it forces you to define upfront what "wrong" looks like.
+      </p>
+
+      <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin:16px 0;font-family:var(--font-mono);font-size:11px;">
+        <span style="color:var(--muted);">expression: </span>
+        <span style="color:var(--accent-hi);" x-text="op?.slug + '('"></span>
+        <span style="color:var(--text2);">recipe: </span>
+        <span style="color:var(--amber);" x-text="style?.slug || 'your-style'"></span>
+        <span style="color:var(--text2);">/</span>
+        <span style="color:var(--amber);" x-text="style?.level || 'Ln'"></span>
+        <span style="color:var(--accent-hi);">)</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px;margin-top:16px;">
+        <div>
+          <label class="hypo-label">Mechanism <span style="color:var(--muted);font-weight:400;">· why should this work?</span></label>
+          <textarea
+            x-model="mechanism"
+            x-bind:placeholder="opHints?.mech_hint || 'Describe the specific process or chemical reason this change produces the expected result.'"
+            style="width:100%;height:80px;resize:vertical;"
+          ></textarea>
+        </div>
+        <div>
+          <label class="hypo-label">Expected delta <span style="color:var(--muted);font-weight:400;">· what specifically changes?</span></label>
+          <textarea
+            x-model="expectedDelta"
+            x-bind:placeholder="opHints?.delta_hint || 'Describe the measurable or sensory change you expect compared to the base recipe.'"
+            style="width:100%;height:60px;resize:vertical;"
+          ></textarea>
+        </div>
+        <div>
+          <label class="hypo-label" style="color:#ef4444;">Failure mode <span style="color:var(--muted);font-weight:400;font-size:10px;">· what result would falsify your hypothesis?</span></label>
+          <textarea
+            x-model="failureMode"
+            x-bind:placeholder="opHints?.fail_hint || 'Describe the result that would tell you this approach is wrong or failed.'"
+            style="width:100%;height:60px;resize:vertical;border-color:rgba(239,68,68,0.3);"
+          ></textarea>
+          <div style="font-size:10px;color:var(--muted);margin-top:4px;font-style:italic;">This is not pessimism — it is scientific discipline. Every good hypothesis names its own death condition.</div>
+        </div>
+        <div>
+          <label class="hypo-label" style="color:var(--green);">Success criteria <span style="color:var(--muted);font-weight:400;font-size:10px;">· what observable outcome confirms the hypothesis?</span></label>
+          <textarea
+            x-model="successCriteria"
+            placeholder="e.g. Sensory panel scores pear ester ≥ 3/5; FG ≤ 1.010; no fusel alcohol detected"
+            style="width:100%;height:55px;resize:vertical;border-color:rgba(34,197,94,0.3);"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="step-nav">
+        <button class="btn-ghost" x-on:click="step = 3">← Back</button>
+        <button class="btn" x-on:click="step = 5" x-bind:disabled="!mechanism.trim() || !expectedDelta.trim() || !failureMode.trim()">Next: Launch experiment →</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- ── Step 5: Launch + Result ───────────────────────────────────────── -->
+  <template x-if="step === 5">
+    <div>
+
+      <!-- ── PRE-CREATION VIEW ── -->
+      <template x-if="!created">
+        <div>
+          <div class="step-heading">Your experiment is ready to launch.</div>
+          <p class="step-sub">Review your choices, give the experiment a title, then create the log directly in the system.</p>
+
+          <!-- Summary card -->
+          <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:20px;margin-top:20px;margin-bottom:16px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin-bottom:16px;">
+              <div>
+                <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:4px;">Family</div>
+                <div style="font-family:var(--font-mono);font-size:11px;" x-text="family?.slug"></div>
+                <div style="font-size:10px;color:var(--muted);" x-text="family?.title"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:4px;">Style</div>
+                <div style="font-family:var(--font-mono);font-size:11px;" x-text="style?.slug"></div>
+                <div style="font-size:10px;color:var(--muted);" x-text="style?.level"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:4px;">Operator</div>
+                <div style="font-family:var(--font-mono);font-size:14px;font-weight:700;color:var(--accent-hi);" x-text="op?.symbol + ' ' + op?.slug"></div>
+                <div style="font-size:10px;color:var(--muted);" x-text="op?.label"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:4px;">Layer</div>
+                <div style="font-family:var(--font-mono);font-size:11px;">L1</div>
+                <div style="font-size:10px;color:var(--muted);">Product</div>
+              </div>
+            </div>
+
+            <!-- Style parameters preview -->
+            <template x-if="styleSpec && styleSpec.ok && Object.keys(styleSpec.params).length > 0">
+              <div style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:12px;">
+                <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">Spec target parameters</div>
+                <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                  <template x-for="[key, val] in Object.entries(styleSpec.params)" :key="key">
+                    <div class="param-chip">
+                      <span class="param-key" x-text="key"></span>
+                      <span class="param-val" x-text="val.range"></span>
+                      <template x-if="val.reference">
+                        <span class="param-ref" x-text="'ref: ' + val.reference"></span>
+                      </template>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+
+            <!-- Hypothesis preview -->
+            <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px;">
+              <div>
+                <div style="font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;">Mechanism</div>
+                <div style="font-size:12px;color:var(--text2);line-height:1.55;border-left:2px solid var(--accent);padding-left:10px;" x-text="mechanism"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;">Expected delta</div>
+                <div style="font-size:12px;color:var(--text2);line-height:1.55;border-left:2px solid var(--green);padding-left:10px;" x-text="expectedDelta"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;color:#ef4444;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;">Failure mode</div>
+                <div style="font-size:12px;color:var(--text2);line-height:1.55;border-left:2px solid #ef4444;padding-left:10px;" x-text="failureMode"></div>
+              </div>
+              <template x-if="successCriteria">
+                <div>
+                  <div style="font-size:9px;color:var(--green);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;">Success criteria</div>
+                  <div style="font-size:12px;color:var(--text2);line-height:1.55;border-left:2px solid var(--green);padding-left:10px;" x-text="successCriteria"></div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Title + brewer inputs -->
+          <div style="display:grid;grid-template-columns:1fr auto;gap:10px;margin-bottom:16px;">
+            <div>
+              <label class="hypo-label">Experiment title</label>
+              <input
+                type="text"
+                x-model="expTitle"
+                x-bind:placeholder="mechanism.slice(0,60) || 'Give your experiment a short memorable title'"
+                style="width:100%;padding:8px 12px;font-size:12px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--surface);color:var(--text);"
+              />
+            </div>
+            <div>
+              <label class="hypo-label">Brewer (optional)</label>
+              <input
+                type="text"
+                x-model="brewerName"
+                placeholder="your name"
+                style="width:100%;padding:8px 12px;font-size:12px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--surface);color:var(--text);"
+              />
+            </div>
+          </div>
+
+          <!-- Create button -->
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px;">
+            <button
+              class="btn"
+              style="font-size:13px;padding:10px 24px;"
+              x-on:click="createExperiment()"
+              x-bind:disabled="creating"
+              x-text="creating ? 'Creating…' : 'Create Experiment Log'"
+            ></button>
+            <div x-show="createError" style="font-size:11px;color:#ef4444;" x-text="createError"></div>
+          </div>
+
+          <!-- Scaffold command (collapsible fallback) -->
+          <div x-data="{ showCmd: false }">
+            <button class="btn-ghost" x-on:click="showCmd = !showCmd" style="font-size:10px;margin-bottom:8px;" x-text="showCmd ? '↑ Hide terminal command' : '↓ Create via terminal instead'"></button>
+            <div x-show="showCmd">
+              <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:6px;">Scaffold command</div>
+              <div style="position:relative;">
+                <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 90px 10px 14px;font-family:var(--font-mono);font-size:11px;color:var(--amber);word-break:break-all;line-height:1.6;" x-text="scaffoldCmd()"></div>
+                <button
+                  x-on:click="copyCmd()"
+                  x-bind:style="copied ? 'color:var(--green);border-color:var(--green)' : ''"
+                  x-text="copied ? '✓ copied' : 'copy'"
+                  style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:3px 10px;font-size:10px;color:var(--text2);cursor:pointer;font-family:var(--font-mono);"
+                ></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="step-nav">
+            <button class="btn-ghost" x-on:click="step = 4">← Revise hypothesis</button>
+          </div>
+        </div>
+      </template>
+
+      <!-- ── POST-CREATION RESULT VIEW ── -->
+      <template x-if="created && result">
+        <div>
+
+          <!-- Success banner -->
+          <div style="background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.3);border-radius:var(--radius-lg);padding:14px 18px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;">
+            <div>
+              <div style="font-size:12px;font-weight:600;color:var(--green);">Experiment log created</div>
+              <div style="font-family:var(--font-mono);font-size:12px;color:var(--text2);margin-top:3px;" x-text="result.id"></div>
+              <div style="font-family:var(--font-mono);font-size:10px;color:var(--muted);margin-top:2px;" x-text="result.file"></div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button
+                x-on:click="copyToClipboard(result.id)"
+                style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:5px 10px;font-size:10px;color:var(--text2);cursor:pointer;font-family:var(--font-mono);"
+                x-text="copiedId ? '✓ copied' : 'copy ID'"
+              ></button>
+            </div>
+          </div>
+
+          <!-- 2-col: Identity + Spec params -->
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+
+            <!-- Identity card -->
+            <div class="result-card">
+              <div class="result-card-title">Log identity</div>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+                <div class="result-row">
+                  <span class="result-label">ID</span>
+                  <span class="result-val mono" x-text="result.id"></span>
+                </div>
+                <div class="result-row">
+                  <span class="result-label">Date</span>
+                  <span class="result-val mono" x-text="result.date"></span>
+                </div>
+                <div class="result-row">
+                  <span class="result-label">Operator</span>
+                  <span class="result-val" style="color:var(--accent-hi);font-family:var(--font-mono);font-weight:700;" x-text="op?.symbol + ' ' + result.operator"></span>
+                </div>
+                <div class="result-row">
+                  <span class="result-label">Base spec</span>
+                  <span class="result-val mono" x-text="result.base_spec"></span>
+                </div>
+                <div class="result-row">
+                  <span class="result-label">Layer</span>
+                  <span class="result-val mono">L1 · Product</span>
+                </div>
+                <div class="result-row">
+                  <span class="result-label">Status</span>
+                  <span class="result-val" style="color:var(--amber);font-family:var(--font-mono);">hypothesis</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Spec parameters card -->
+            <div class="result-card">
+              <div class="result-card-title">
+                Style target parameters
+                <span style="font-size:9px;color:var(--muted);font-family:var(--font-mono);margin-left:6px;" x-text="style?.slug"></span>
+              </div>
+              <template x-if="styleSpec && styleSpec.ok && Object.keys(styleSpec.params).length > 0">
+                <div style="margin-top:8px;">
+                  <table style="width:100%;border-collapse:collapse;font-size:11px;">
+                    <thead>
+                      <tr>
+                        <th style="text-align:left;color:var(--muted);font-family:var(--font-mono);font-size:9px;padding:2px 0;font-weight:500;">Param</th>
+                        <th style="text-align:left;color:var(--muted);font-family:var(--font-mono);font-size:9px;padding:2px 6px;font-weight:500;">Target range</th>
+                        <th style="text-align:left;color:var(--muted);font-family:var(--font-mono);font-size:9px;padding:2px 0;font-weight:500;">Reference</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <template x-for="[key, val] in Object.entries(styleSpec.params)" :key="key">
+                        <tr style="border-top:1px solid var(--border);">
+                          <td style="padding:4px 0;font-family:var(--font-mono);color:var(--muted);" x-text="key"></td>
+                          <td style="padding:4px 6px;font-family:var(--font-mono);color:var(--text2);font-weight:500;" x-text="val.range"></td>
+                          <td style="padding:4px 0;font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="val.reference"></td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+              <template x-if="!styleSpec || !styleSpec.ok || Object.keys(styleSpec?.params || {}).length === 0">
+                <div style="margin-top:8px;font-size:11px;color:var(--muted);font-style:italic;">Custom style — define your own parameters in the log.</div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Hypothesis card -->
+          <div class="result-card" style="margin-bottom:12px;">
+            <div class="result-card-title">Hypothesis</div>
+            <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+              <div>
+                <div style="font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">Mechanism</div>
+                <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid var(--accent);padding-left:10px;" x-text="result.mechanism || mechanism"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;color:var(--muted);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">Expected delta</div>
+                <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid var(--green);padding-left:10px;" x-text="result.expected_delta || expectedDelta"></div>
+              </div>
+              <div>
+                <div style="font-size:9px;color:#ef4444;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">Failure mode</div>
+                <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid #ef4444;padding-left:10px;" x-text="result.failure_mode || failureMode"></div>
+              </div>
+              <template x-if="successCriteria">
+                <div>
+                  <div style="font-size:9px;color:var(--green);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">Success criteria</div>
+                  <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid var(--green);padding-left:10px;" x-text="result.success_criteria || successCriteria"></div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Brew day checklist + Notation (2-col) -->
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+
+            <!-- Brew day checklist -->
+            <div class="result-card">
+              <div class="result-card-title">Brew day checklist</div>
+              <div style="margin-top:10px;display:flex;flex-direction:column;gap:5px;" id="brew-checklist">
+                <template x-for="(item, i) in brewChecklist()" :key="i">
+                  <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:11px;color:var(--text2);line-height:1.4;">
+                    <input type="checkbox" style="margin-top:2px;accent-color:var(--accent-hi);flex-shrink:0;" />
+                    <span x-text="item"></span>
+                  </label>
+                </template>
+              </div>
+            </div>
+
+            <!-- Notation + evidence chain -->
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <!-- Formal notation -->
+              <div class="result-card">
+                <div class="result-card-title">Formal expression</div>
+                <div style="margin-top:10px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;font-family:var(--font-mono);font-size:12px;line-height:1.8;">
+                  <div>
+                    <span style="color:var(--accent-hi);" x-text="op?.symbol"></span>
+                    <span style="color:var(--text2);">.</span>
+                    <span style="color:var(--accent-hi);" x-text="op?.slug + '('"></span>
+                  </div>
+                  <div style="padding-left:16px;">
+                    <span style="color:var(--muted);">recipe: </span>
+                    <span style="color:var(--amber);" x-text="result.base_spec"></span>
+                    <span style="color:var(--text2);">,</span>
+                  </div>
+                  <div style="padding-left:16px;">
+                    <span style="color:var(--muted);">layer: </span>
+                    <span style="color:var(--amber);">L1</span>
+                  </div>
+                  <div><span style="color:var(--accent-hi);">)</span></div>
+                  <div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);">
+                    <span style="color:var(--muted);">status: </span>
+                    <span style="color:var(--amber);">hypothesis</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Evidence chain position -->
+              <div class="result-card">
+                <div class="result-card-title">Evidence position</div>
+                <div style="margin-top:8px;font-size:11px;color:var(--text2);line-height:1.6;">
+                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+                    <span style="font-family:var(--font-mono);font-size:9px;padding:1px 5px;background:rgba(249,115,22,0.1);color:#f97316;border-radius:2px;" x-text="style?.level"></span>
+                    <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="style?.slug"></span>
+                    <span style="color:var(--border2);">↓</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+                    <span style="font-family:var(--font-mono);font-size:9px;padding:1px 5px;background:rgba(99,102,241,0.1);color:var(--accent-hi);border-radius:2px;">L1</span>
+                    <span style="font-family:var(--font-mono);font-size:10px;color:var(--text2);" x-text="result.id"></span>
+                    <span style="font-size:9px;color:var(--amber);">← new</span>
+                  </div>
+                  <div style="font-size:10px;color:var(--muted);font-style:italic;margin-top:4px;">
+                    This experiment will produce evidence for or against the <span x-text="style?.slug"></span> spec parameters above. When evaluated, its results can propose a spec amendment.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Actions -->
+          <div style="display:flex;align-items:center;gap:10px;padding-top:16px;border-top:1px solid var(--border);">
+            <a href="/brewing/app/" style="text-decoration:none;">
+              <button class="btn" style="font-size:11px;">View in Pipeline →</button>
+            </a>
+            <button class="btn-ghost" x-on:click="restart()" style="font-size:11px;color:var(--accent-hi);">Start another experiment</button>
+          </div>
+        </div>
+      </template>
+
+    </div>
+  </template>
+
+</div>
+
+</Base>
+
+<script is:inline>
+(function() {
+  const BREW_CHECKLISTS = {
+    fix: [
+      "Water chemistry adjusted to target style profile",
+      "Mash temperature confirmed within ±0.5°C of target",
+      "Pre-boil gravity measured and on-target",
+      "OG hit within ±5% of spec range",
+      "Fermentation temperature logged daily through peak",
+      "FG confirmed stable (same reading 48h apart)",
+      "Sensory at packaging: record baseline",
+      "Sensory at 2 weeks: document changes",
+      "Sensory at 4 weeks: final evaluation vs spec",
+    ],
+    substitute: [
+      "Confirm only one variable changed from reference",
+      "Run identical mash, boil, and fermentation process",
+      "Record substituted ingredient lot/batch number",
+      "OG and FG match reference batch (process validation)",
+      "Side-by-side sensory with reference if available",
+      "Note any unexpected side effects (clarity, head, aroma)",
+      "Triangle test if difference is subtle",
+    ],
+    transpose: [
+      "Document the source technique in full before brew day",
+      "Adapt source technique parameters to your system",
+      "Add at least 50% extra time budget for technique adaptation",
+      "Record every deviation from the source protocol",
+      "Sensory blind: compare vs standard-process reference batch",
+      "Triangle test: is the difference detectable?",
+      "Attribute each sensory difference to a specific step",
+    ],
+    _default: [
+      "Document all actual parameters (vs target)",
+      "Photograph brew day: hop additions, color, clarity",
+      "Fermentation log: gravity and temp daily",
+      "Sensory at packaging, 2 weeks, 4 weeks",
+      "Compare results against hypothesis",
+      "Record what was changed vs the base spec",
+    ],
+  };
+
+  const OP_HINTS = {
+    fix:        { mech_hint: "e.g. Precise mash temp (65°C) + WY3787 fermentation produces canonical ester/phenol balance for this style", delta_hint: "e.g. Beer matches style OG, FG, IBU, SRM targets within ±5%", fail_hint: "e.g. FG > 1.012 (underattenuation) or visible haze (protein/yeast)" },
+    substitute: { mech_hint: "e.g. WY1214 produces more isoamyl acetate and less 4VG than WY3787, shifting the ester:phenol ratio toward fruit-forward", delta_hint: "e.g. Banana ester character dominates; spice character recedes; mouthfeel unchanged", fail_hint: "e.g. Attenuation drops below 80% (strain unsuitable for high-gravity wort)" },
+    transpose:  { mech_hint: "e.g. Sake ginjo cold fermentation at 10°C suppresses fusel production and elevates ethyl esters via cold metabolic stress", delta_hint: "e.g. Cleaner wine-like ester profile; reduced phenol; 5-week fermentation instead of 2 weeks", fail_hint: "e.g. Attenuation stalls below 80% at cold temperature; off-flavour dominates" },
+  };
+
+  function register() {
+    Alpine.data("guideWizard", function() {
+      return {
+        step: 1,
+        family: null,
+        style: null,
+        styleSpec: null,
+        op: null,
+        mechanism: "",
+        expectedDelta: "",
+        failureMode: "",
+        successCriteria: "",
+        expTitle: "",
+        brewerName: "",
+        copied: false,
+        copiedId: false,
+        creating: false,
+        created: false,
+        result: null,
+        createError: "",
+
+        get opHints() {
+          return OP_HINTS[this.op?.slug] || null;
+        },
+
+        selectFamily(slug, title, preview) {
+          this.family = { slug, title, preview };
+        },
+
+        selectStyle(slug, title, level, preview) {
+          this.style = { slug, title, level, preview };
+          this.styleSpec = null;
+          if (slug !== "custom") {
+            fetch("/brewing/api/spec/" + slug)
+              .then(function(r) { return r.json(); })
+              .then((d) => { this.styleSpec = d; })
+              .catch(function() {});
+          }
+        },
+
+        selectOp(slug, symbol, label) {
+          this.op = { slug, symbol, label };
+          this.mechanism = "";
+          this.expectedDelta = "";
+          this.failureMode = "";
+          this.successCriteria = "";
+        },
+
+        brewChecklist() {
+          return BREW_CHECKLISTS[this.op?.slug] || BREW_CHECKLISTS._default;
+        },
+
+        scaffoldCmd() {
+          if (!this.op || !this.style) return "";
+          const spec = this.style.slug !== "custom"
+            ? (this.style.slug + "/" + this.style.level)
+            : (this.family?.slug || "SPEC_SLUG");
+          const title = (this.expTitle || this.mechanism || "New experiment").replace(/"/g, "'");
+          const brewer = this.brewerName ? (' --brewer "' + this.brewerName + '"') : "";
+          return (
+            'python tools/new_log.py' +
+            ' --operator "' + this.op.slug + '"' +
+            ' --base-spec "' + spec + '"' +
+            ' --layer 1' +
+            ' --title "' + title + '"' +
+            brewer
+          );
+        },
+
+        async createExperiment() {
+          this.creating = true;
+          this.createError = "";
+          const spec = this.style.slug !== "custom"
+            ? (this.style.slug + "/" + this.style.level)
+            : (this.family?.slug || "");
+          const title = (this.expTitle.trim() || this.mechanism.slice(0, 60) || "New experiment");
+          try {
+            const resp = await fetch("/brewing/api/experiment/create", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                operator: this.op.slug,
+                base_spec: spec,
+                layer: 1,
+                title: title,
+                brewer: this.brewerName || "house",
+                mechanism: this.mechanism,
+                expected_delta: this.expectedDelta,
+                failure_mode: this.failureMode,
+                success_criteria: this.successCriteria,
+              }),
+            });
+            const data = await resp.json();
+            if (data.ok) {
+              this.result = data;
+              this.created = true;
+            } else {
+              this.createError = data.error || "Creation failed";
+            }
+          } catch (e) {
+            this.createError = String(e);
+          } finally {
+            this.creating = false;
+          }
+        },
+
+        copyCmd() {
+          navigator.clipboard.writeText(this.scaffoldCmd()).then(() => {
+            this.copied = true;
+            setTimeout(() => { this.copied = false; }, 2000);
+          });
+        },
+
+        copyToClipboard(text) {
+          navigator.clipboard.writeText(text).then(() => {
+            this.copiedId = true;
+            setTimeout(() => { this.copiedId = false; }, 2000);
+          });
+        },
+
+        restart() {
+          this.step = 1;
+          this.family = null;
+          this.style = null;
+          this.styleSpec = null;
+          this.op = null;
+          this.mechanism = "";
+          this.expectedDelta = "";
+          this.failureMode = "";
+          this.successCriteria = "";
+          this.expTitle = "";
+          this.brewerName = "";
+          this.created = false;
+          this.result = null;
+          this.createError = "";
+        },
+      };
+    });
+  }
+
+  if (typeof Alpine !== "undefined" && Alpine.data) {
+    register();
+  } else {
+    document.addEventListener("alpine:init", register);
+  }
+})();
+</script>
+
+<style>
+  .step-dot {
+    background: var(--surface2);
+    border: 2px solid var(--border2);
+    color: var(--muted);
+  }
+  .step-dot-current {
+    background: var(--surface2);
+    border-color: var(--accent);
+    color: var(--accent-hi);
+  }
+  .step-dot-active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .step-heading {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 6px;
+    line-height: 1.3;
+  }
+  .step-sub {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .step-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 28px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+  }
+
+  .choice-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: border-color 0.1s, background 0.1s;
+  }
+  .choice-card:hover { background: var(--surface2); border-color: var(--border2); }
+  .choice-card-active { background: var(--surface2) !important; border-color: var(--accent) !important; }
+
+  .op-choice {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 18px 16px;
+    cursor: pointer;
+    transition: border-color 0.1s, background 0.1s;
+  }
+  .op-choice:hover { background: var(--surface2); border-color: var(--accent-lo); }
+  .op-choice-active { background: var(--surface2) !important; border-color: var(--accent) !important; outline: 1px solid var(--accent-lo); }
+
+  .hypo-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    color: var(--text2);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    margin-bottom: 6px;
+  }
+
+  .param-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg);
+    border: 1px solid var(--border2);
+    border-radius: var(--radius-sm);
+    padding: 3px 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+  .param-key { color: var(--muted); }
+  .param-val { color: var(--text2); font-weight: 500; }
+  .param-ref { color: var(--muted); font-size: 9px; border-left: 1px solid var(--border); padding-left: 4px; margin-left: 2px; }
+
+  .result-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 14px 16px;
+  }
+  .result-card-title {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: .1em;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-weight: 600;
+  }
+  .result-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .result-label {
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    flex-shrink: 0;
+    min-width: 64px;
+  }
+  .result-val { color: var(--text2); font-size: 11px; text-align: right; }
+  .result-val.mono { font-family: var(--font-mono); }
+
+  .btn-ghost {
+    padding: 6px 14px;
+    border-radius: var(--radius);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid var(--border2);
+    color: var(--text2);
+    font-family: var(--font-mono);
+    transition: border-color 0.1s, color 0.1s;
+  }
+  .btn-ghost:hover { border-color: var(--border3); color: var(--text); }
+
+  [x-cloak] { display: none !important; }
+</style>

@@ -1,0 +1,690 @@
+---
+import Base from "../layouts/Base.astro";
+import logs from "../data/logs.json";
+import operators from "../data/operators.json";
+
+const STAGES = [
+  { key: "hypothesis", label: "Hypothesis", cls: "badge-hypothesis", desc: "Idea logged, not yet brewed" },
+  { key: "brewed",     label: "Brewed",     cls: "badge-brewed",     desc: "First batch complete" },
+  { key: "assessed",   label: "Assessed",   cls: "badge-assessed",   desc: "Result evaluated" },
+  { key: "confirmed",  label: "Confirmed",  cls: "badge-confirmed",  desc: "≥3 batches, spec candidate" },
+  { key: "closed",     label: "Closed",     cls: "badge-closed",     desc: "Dead end archived" },
+  { key: "abandoned",  label: "Abandoned",  cls: "badge-closed",     desc: "Hypothesis set aside" },
+];
+
+const STAGE_ACCENT: Record<string, string> = {
+  hypothesis: "#0080ff",
+  brewed:     "#e8a020",
+  assessed:   "#1fb860",
+  confirmed:  "#9b6dff",
+  closed:     "#5a5a5a",
+  abandoned:  "#8b4513",
+};
+
+const byStatus: Record<string, typeof logs> = {};
+for (const s of STAGES) {
+  byStatus[s.key] = (logs as any[]).filter((l: any) => l.status === s.key);
+}
+
+const operatorMap = Object.fromEntries((operators as any[]).map((o: any) => [o.slug, o]));
+
+const LAYER_ACCENT = ["", "#0080ff", "#e8a020", "#1fb860", "#9b6dff"];
+
+const VISIBLE_STAGES = STAGES.filter(s => (byStatus[s.key]?.length || 0) > 0 || s.key !== "abandoned");
+
+const active = (byStatus.hypothesis?.length || 0) + (byStatus.brewed?.length || 0);
+const activeOk = active >= 2 && active <= 4;
+---
+<Base title="Pipeline — Brewing Algebra" activeView="kanban">
+
+<div x-data="pipelineView()">
+
+  <!-- Page header -->
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:24px;">
+    <div>
+      <div class="page-eyebrow">Epistemology</div>
+      <h1 class="page-title">Innovation Pipeline</h1>
+      <p style="color:var(--muted);font-size:12px;margin-top:5px;line-height:1.5;">
+        Each card is a derivation log · a hypothesis moving through experimental stages
+      </p>
+    </div>
+    <a href="/workbench" class="btn" style="margin-top:2px;">+ New Experiment</a>
+  </div>
+
+  <!-- View toggle -->
+  <div style="display:flex;gap:6px;margin-bottom:16px;">
+    <button x-on:click="view='kanban'" x-bind:class="view==='kanban'?'view-tab-active':'view-tab'" class="view-tab">Kanban</button>
+    <button x-on:click="view='graph';$nextTick(drawGraph)" x-bind:class="view==='graph'?'view-tab-active':'view-tab'" class="view-tab">Derivation Graph</button>
+  </div>
+
+  <!-- Stage summary row (always visible) -->
+  <div style="display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:28px;">
+    {STAGES.map((s, i) => (
+      <div style={`padding:14px 16px;border-left:${i === 0 ? "none" : "1px solid var(--border)"};border-top:2px solid ${STAGE_ACCENT[s.key]};background:var(--bg1);`}>
+        <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:5px;">
+          <span style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-weight:600;font-family:var(--font-mono);">{s.label}</span>
+          <span style={`font-family:var(--font-mono);font-size:22px;font-weight:700;color:${STAGE_ACCENT[s.key]};line-height:1;`}>
+            {byStatus[s.key].length}
+          </span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);line-height:1.4;">{s.desc}</div>
+      </div>
+    ))}
+  </div>
+
+  <!-- Derivation graph -->
+  <div x-show="view==='graph'" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:14px;margin-bottom:28px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">Derivation graph · prior_log links · click node to inspect</div>
+      <div id="graph-legend" style="display:flex;gap:10px;flex-wrap:wrap;"></div>
+    </div>
+    <div id="graph-container" style="width:100%;height:420px;position:relative;overflow:hidden;border-radius:var(--radius);background:var(--bg);"></div>
+  </div>
+
+  <!-- Kanban columns -->
+  <div x-show="view==='kanban'" style="display:grid;grid-template-columns:repeat(5,1fr);gap:16px;align-items:start;">
+    {STAGES.map(stage => (
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+          <span style={`font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:${STAGE_ACCENT[stage.key]};font-weight:700;font-family:var(--font-mono);`}>
+            {stage.label}
+          </span>
+          <span style={`font-family:var(--font-mono);font-size:11px;font-weight:600;color:${STAGE_ACCENT[stage.key]};opacity:0.7;`}>
+            {byStatus[stage.key].length}
+          </span>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          {byStatus[stage.key].length === 0 && (
+            <div style="border:1px dashed var(--border2);border-radius:var(--radius);height:56px;display:flex;align-items:center;justify-content:center;">
+              <span style="font-family:var(--font-mono);font-size:10px;color:var(--border2);">empty</span>
+            </div>
+          )}
+
+          {byStatus[stage.key].map((log: any) => {
+            const op = operatorMap[log.operator] || null;
+            const layerAccent = LAYER_ACCENT[log.layer] || "#0080ff";
+            return (
+              <div
+                class="log-card"
+                style={`--card-accent:${layerAccent};background:var(--bg1);border:1px solid var(--border);border-left:2px solid transparent;border-radius:var(--radius);padding:11px 12px;cursor:pointer;`}
+                data-id={log.id}
+                @click="selectLog($el.dataset.id)"
+              >
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;">
+                  <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);letter-spacing:.04em;">{log.id}</span>
+                  <span style={`font-family:var(--font-mono);font-size:9px;font-weight:600;padding:2px 6px;border-radius:100px;background:${layerAccent}14;color:${layerAccent};letter-spacing:.04em;`}>
+                    L{log.layer}
+                  </span>
+                </div>
+                <div style="font-weight:500;font-size:12px;line-height:1.35;color:var(--text);margin-bottom:6px;">
+                  {log.title || log.id}
+                </div>
+                {log.mechanism && (
+                  <div style="font-size:11px;color:var(--muted);line-height:1.45;margin-bottom:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                    {log.mechanism}
+                  </div>
+                )}
+                {log.operator && (
+                  <div style={`font-family:var(--font-mono);font-size:10px;color:${layerAccent};margin-bottom:4px;opacity:0.85;`}>
+                    {log.operator}
+                  </div>
+                )}
+                {log.base_spec && (
+                  <div style="font-family:var(--font-mono);font-size:9px;color:var(--muted);margin-bottom:6px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;">
+                    {log.base_spec}
+                  </div>
+                )}
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-top:2px;">
+                  <span style="font-size:10px;color:var(--muted);font-family:var(--font-mono);">{log.date}</span>
+                  {log.sensory_score !== null && log.sensory_score !== undefined && (
+                    <span style="font-family:var(--font-mono);font-size:10px;color:var(--amber);">★ {log.sensory_score}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    ))}
+  </div><!-- /kanban -->
+
+  <!-- SLO footer -->
+  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:28px;padding-top:14px;border-top:1px solid var(--border);">
+    <span style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">SLO</span>
+    <span class={`badge ${activeOk ? "badge-assessed" : "badge-closed"}`}>
+      Active threads: {active} / target 2–4 {activeOk ? "✓" : "✗"}
+    </span>
+    <span style="font-size:11px;color:var(--muted);">
+      Full report: <code>python tools/slo_check.py</code>
+    </span>
+  </div>
+
+  <!-- Detail drawer backdrop -->
+  <div
+    x-show="selectedLog !== null"
+    x-cloak
+    @click="selectedLog = null"
+    style="position:fixed;inset:0;z-index:499;background:rgba(0,0,0,.45);"
+  ></div>
+
+  <!-- Detail drawer -->
+  <div
+    x-show="selectedLog !== null"
+    x-cloak
+    x-transition:enter="transition-drawer-enter"
+    x-transition:enter-start="drawer-hidden"
+    x-transition:enter-end="drawer-visible"
+    x-transition:leave="transition-drawer-leave"
+    x-transition:leave-start="drawer-visible"
+    x-transition:leave-end="drawer-hidden"
+    style="position:fixed;top:40px;right:0;height:calc(100vh - 40px);width:460px;background:var(--surface);border-left:1px solid var(--border2);z-index:500;overflow-y:auto;display:flex;flex-direction:column;"
+  >
+    <!-- Drawer header -->
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--border);flex-shrink:0;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-family:var(--font-mono);font-size:11px;color:var(--muted);" x-text="selectedLog?.id"></span>
+        <span
+          style="font-size:9px;font-weight:600;padding:2px 8px;border-radius:100px;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.06em;"
+          :style="`background:${stageColor(selectedLog?.status)}22;color:${stageColor(selectedLog?.status)};border:1px solid ${stageColor(selectedLog?.status)}44;`"
+          x-text="selectedLog?.status"
+        ></span>
+      </div>
+      <button
+        @click="selectedLog = null"
+        style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:16px;padding:4px 8px;border-radius:var(--radius);transition:color .1s;"
+        onmouseenter="this.style.color='var(--text)'"
+        onmouseleave="this.style.color='var(--muted)'"
+      >✕</button>
+    </div>
+
+    <!-- Drawer body -->
+    <div style="padding:20px;flex:1;overflow-y:auto;">
+      <!-- Title -->
+      <div style="font-size:14px;font-weight:600;line-height:1.4;color:var(--text);margin-bottom:16px;" x-text="selectedLog?.title"></div>
+
+      <!-- Meta grid -->
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:20px;">
+        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Operator</div>
+          <div style="font-family:var(--font-mono);font-size:12px;color:var(--accent-hi);" x-text="selectedLog?.operator || '—'"></div>
+        </div>
+        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Layer</div>
+          <div style="font-family:var(--font-mono);font-size:12px;color:var(--text2);" x-text="'L' + selectedLog?.layer"></div>
+        </div>
+        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Date</div>
+          <div style="font-family:var(--font-mono);font-size:12px;color:var(--text2);" x-text="selectedLog?.date"></div>
+        </div>
+        <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Sensory</div>
+          <div style="font-family:var(--font-mono);font-size:12px;color:var(--amber);" x-text="selectedLog?.sensory_score ? '★ ' + selectedLog.sensory_score : '—'"></div>
+        </div>
+      </div>
+
+      <!-- Base spec — linked chips -->
+      <div style="margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Base Spec</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">
+          <template x-for="spec in baseSpecLinks(selectedLog)" :key="spec.slug">
+            <a
+              x-bind:href="'/brewing/app/ontology/?spec=' + spec.slug"
+              style="font-family:var(--font-mono);font-size:11px;color:var(--accent-hi);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;text-decoration:none;cursor:pointer;transition:border-color .1s;"
+              onmouseenter="this.style.borderColor='var(--accent)'" onmouseleave="this.style.borderColor='var(--border)'"
+              x-text="spec.label"
+            ></a>
+          </template>
+          <div x-show="!selectedLog?.base_spec" style="font-family:var(--font-mono);font-size:11px;color:var(--muted);">—</div>
+        </div>
+      </div>
+
+      <!-- Evidence for -->
+      <div x-show="inferredEvidenceFor(selectedLog)" style="margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Evidence For</div>
+        <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-hi);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;" x-text="inferredEvidenceFor(selectedLog)"></div>
+        <div x-show="!selectedLog?.evidence_for" style="font-size:9px;color:var(--muted);margin-top:3px;font-style:italic;">inferred from base_spec</div>
+      </div>
+
+      <!-- Mechanism -->
+      <div x-show="selectedLog?.mechanism" style="margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Mechanism</div>
+        <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid var(--accent);padding-left:10px;" x-text="selectedLog?.mechanism"></div>
+      </div>
+
+      <!-- Hypothesis preview -->
+      <div x-show="selectedLog?.hypothesis_preview" style="margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Hypothesis</div>
+        <div style="font-size:11px;color:var(--text2);line-height:1.65;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;" x-text="selectedLog?.hypothesis_preview"></div>
+      </div>
+
+      <!-- Prior log -->
+      <div x-show="selectedLog?.prior_log" style="margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Prior Log</div>
+        <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-hi);" x-text="selectedLog?.prior_log"></div>
+      </div>
+
+      <!-- Path -->
+      <div style="padding-top:16px;border-top:1px solid var(--border);margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">File</div>
+        <div style="font-family:var(--font-mono);font-size:10px;color:var(--muted);word-break:break-all;" x-text="selectedLog?.path || '—'"></div>
+      </div>
+
+      <!-- Pipeline status + transition buttons -->
+      <div style="padding-top:12px;border-top:1px solid var(--border);margin-bottom:16px;">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Pipeline Status</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span
+            style="font-family:var(--font-mono);font-size:10px;font-weight:600;padding:3px 10px;border-radius:100px;"
+            x-bind:style="`background:${stageColor(selectedLog?.status)}22;color:${stageColor(selectedLog?.status)};border:1px solid ${stageColor(selectedLog?.status)}44;`"
+            x-text="selectedLog?.status"
+          ></span>
+          <template x-for="ns in nextValidStatuses(selectedLog)" :key="ns">
+            <button
+              x-on:click="initiateTransition(ns)"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);background:none;cursor:pointer;font-family:var(--font-mono);"
+              x-bind:style="`border:1px solid ${stageColor(ns)}44;color:${stageColor(ns)};`"
+              x-text="'→ ' + ns"
+            ></button>
+          </template>
+        </div>
+      </div>
+
+      <!-- Amendment proposal -->
+      <div x-show="amendmentProposal(selectedLog)" style="padding-top:16px;border-top:1px solid var(--border);">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Amendment Proposal</div>
+        <div
+          x-bind:style="'background:var(--surface2);border:1px solid var(--border2);border-left:3px solid ' + (amendmentProposal(selectedLog)?.type === 'promote' ? 'var(--green)' : amendmentProposal(selectedLog)?.type === 'advance' ? 'var(--accent-hi)' : amendmentProposal(selectedLog)?.type === 'refine' ? 'var(--amber)' : 'var(--muted)') + ';border-radius:var(--radius);padding:10px 12px;'"
+        >
+          <div style="font-size:10px;font-weight:600;font-family:var(--font-mono);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em;"
+            x-text="amendmentProposal(selectedLog)?.label"
+          ></div>
+          <div style="font-size:11px;color:var(--text2);line-height:1.6;"
+            x-text="amendmentProposal(selectedLog)?.suggestion"
+          ></div>
+          <div style="display:flex;gap:6px;margin-top:10px;">
+            <button x-show="decisions[selectedLog?.id] !== 'accepted'" x-on:click="handleAmendmentAction('accept')"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--green);color:var(--green);background:none;cursor:pointer;font-family:var(--font-mono);">Accept</button>
+            <span x-show="decisions[selectedLog?.id] === 'accepted'"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--green);color:var(--green);background:rgba(34,197,94,0.08);font-family:var(--font-mono);">✓ Accepted</span>
+            <button x-show="decisions[selectedLog?.id] !== 'deferred'" x-on:click="handleAmendmentAction('defer')"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--border2);color:var(--muted);background:none;cursor:pointer;font-family:var(--font-mono);">Defer</button>
+            <span x-show="decisions[selectedLog?.id] === 'deferred'"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--border2);color:var(--muted);background:var(--surface2);font-family:var(--font-mono);">⏸ Deferred</span>
+            <button x-show="decisions[selectedLog?.id] !== 'rejected'" x-on:click="handleAmendmentAction('reject')"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid rgba(239,68,68,0.3);color:#ef4444;background:none;cursor:pointer;font-family:var(--font-mono);">Reject</button>
+            <span x-show="decisions[selectedLog?.id] === 'rejected'"
+              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid rgba(239,68,68,0.4);color:#ef4444;background:rgba(239,68,68,0.06);font-family:var(--font-mono);">✕ Rejected</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Transition modal backdrop -->
+  <div x-show="showTransitionModal" x-cloak x-on:click="cancelTransition()"
+    style="position:fixed;inset:0;z-index:599;background:rgba(0,0,0,.55);"></div>
+
+  <!-- Transition modal -->
+  <div x-show="showTransitionModal" x-cloak
+    style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:600;width:400px;background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-lg);padding:24px;box-shadow:0 8px 32px rgba(0,0,0,.4);">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+      <div style="font-size:13px;font-weight:600;color:var(--text);">Confirm Status Transition</div>
+      <button x-on:click="cancelTransition()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:18px;line-height:1;padding:0;">×</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
+      <span style="font-family:var(--font-mono);font-size:11px;font-weight:600;padding:3px 10px;border-radius:100px;"
+        x-bind:style="`background:${stageColor(selectedLog?.status)}22;color:${stageColor(selectedLog?.status)};border:1px solid ${stageColor(selectedLog?.status)}44;`"
+        x-text="selectedLog?.status"></span>
+      <span style="color:var(--muted);">→</span>
+      <span style="font-family:var(--font-mono);font-size:11px;font-weight:600;padding:3px 10px;border-radius:100px;"
+        x-bind:style="`background:${stageColor(pendingTransition?.targetStatus)}22;color:${stageColor(pendingTransition?.targetStatus)};border:1px solid ${stageColor(pendingTransition?.targetStatus)}44;`"
+        x-text="pendingTransition?.targetStatus"></span>
+    </div>
+    <div x-show="pendingTransition?.blockers?.length > 0" style="margin-bottom:16px;">
+      <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:#ef4444;margin-bottom:8px;font-family:var(--font-mono);">Blockers</div>
+      <div style="background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.2);border-radius:var(--radius);padding:10px 12px;">
+        <template x-for="(blocker, idx) in (pendingTransition?.blockers || [])" :key="idx">
+          <div style="display:flex;align-items:flex-start;gap:6px;margin-bottom:5px;">
+            <span style="color:#ef4444;flex-shrink:0;">✕</span>
+            <span style="font-size:11px;color:var(--text2);line-height:1.5;" x-text="blocker"></span>
+          </div>
+        </template>
+      </div>
+    </div>
+    <div x-show="pendingTransition?.blockers?.length === 0" style="margin-bottom:16px;">
+      <div style="background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--radius);padding:10px 12px;font-size:11px;color:var(--text2);">
+        All conditions met. This transition will be recorded.
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button x-on:click="cancelTransition()" style="font-size:11px;padding:5px 14px;border-radius:var(--radius-sm);border:1px solid var(--border2);color:var(--muted);background:none;cursor:pointer;font-family:var(--font-mono);">Cancel</button>
+      <button x-on:click="confirmTransition()" x-bind:disabled="pendingTransition?.blockers?.length > 0"
+        style="font-size:11px;padding:5px 14px;border-radius:var(--radius-sm);font-family:var(--font-mono);cursor:pointer;"
+        x-bind:style="pendingTransition?.blockers?.length > 0 ? 'border:1px solid var(--border2);color:var(--muted);background:var(--surface2);opacity:0.5;cursor:not-allowed;' : 'border:1px solid var(--green);color:var(--green);background:rgba(34,197,94,0.08);'"
+      >Confirm Transition</button>
+    </div>
+  </div>
+
+</div>
+
+</Base>
+
+<script type="application/json" id="pipeline-logs" set:html={JSON.stringify(logs)}></script>
+
+<script is:inline>
+  (function() {
+    // Capture d3 before SES lockdown (browser extensions like MetaMask can strip window globals)
+    var d3 = window.d3;
+    var STAGE_ACCENT = {
+      hypothesis: "#0080ff",
+      brewed:     "#e8a020",
+      assessed:   "#1fb860",
+      confirmed:  "#9b6dff",
+      closed:     "#5a5a5a",
+      abandoned:  "#8b4513",
+    };
+
+    var logsData = JSON.parse(document.getElementById("pipeline-logs").textContent);
+
+    // ── Derivation graph ──────────────────────────────────────────────────────
+
+    function drawGraph() {
+      var container = document.getElementById("graph-container");
+      if (!container) return;
+      container.innerHTML = "";
+      if (!logsData.length) { container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--muted);font-size:12px;">No logs</div>'; return; }
+
+      var light = document.documentElement.classList.contains("light");
+      var W = container.offsetWidth || 800;
+      var H = 420;
+
+      var nodes = logsData.map(function(l) { return { id: l.id, status: l.status, operator: l.operator, layer: l.layer, title: l.title }; });
+      var nodeById = {};
+      nodes.forEach(function(n) { nodeById[n.id] = n; });
+
+      var links = [];
+      logsData.forEach(function(l) {
+        if (l.prior_log && l.prior_log !== "null" && nodeById[l.prior_log]) {
+          links.push({ source: l.prior_log, target: l.id });
+        }
+      });
+
+      var svg = d3.select(container).append("svg")
+        .attr("width", W).attr("height", H)
+        .style("font-family", "var(--font-mono)");
+
+      // Arrow marker
+      svg.append("defs").append("marker")
+        .attr("id", "arrow").attr("viewBox", "0 -5 10 10")
+        .attr("refX", 22).attr("refY", 0)
+        .attr("markerWidth", 6).attr("markerHeight", 6)
+        .attr("orient", "auto")
+        .append("path").attr("d", "M0,-5L10,0L0,5")
+        .attr("fill", light ? "#b0b0b0" : "#444444");
+
+      var sim = d3.forceSimulation(nodes)
+        .force("link", d3.forceLink(links).id(function(d) { return d.id; }).distance(110))
+        .force("charge", d3.forceManyBody().strength(-280))
+        .force("center", d3.forceCenter(W / 2, H / 2))
+        .force("collision", d3.forceCollide(38));
+
+      var linkEl = svg.append("g").selectAll("line").data(links).enter().append("line")
+        .attr("stroke", light ? "#c0c0c0" : "#333333")
+        .attr("stroke-width", 1.5)
+        .attr("marker-end", "url(#arrow)");
+
+      var nodeG = svg.append("g").selectAll("g").data(nodes).enter().append("g")
+        .style("cursor", "pointer")
+        .call(d3.drag()
+          .on("start", function(event, d) { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+          .on("drag", function(event, d) { d.fx = event.x; d.fy = event.y; })
+          .on("end", function(event, d) { if (!event.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }))
+        .on("click", function(event, d) {
+          var alpine = document.querySelector("[x-data='pipelineView()']")?.__x;
+          if (alpine) alpine.$data.selectLog(d.id);
+        });
+
+      nodeG.append("circle")
+        .attr("r", 18)
+        .attr("fill", function(d) { return (STAGE_ACCENT[d.status] || "#555555") + "22"; })
+        .attr("stroke", function(d) { return STAGE_ACCENT[d.status] || "#555555"; })
+        .attr("stroke-width", 2);
+
+      nodeG.append("text")
+        .attr("text-anchor", "middle").attr("dy", "0.35em")
+        .attr("font-size", "9px")
+        .attr("fill", function(d) { return STAGE_ACCENT[d.status] || "#555555"; })
+        .attr("font-weight", "600")
+        .text(function(d) { return d.operator ? d.operator.slice(0, 6) : "?"; });
+
+      nodeG.append("text")
+        .attr("text-anchor", "middle").attr("dy", "2.2em")
+        .attr("font-size", "8px")
+        .attr("fill", light ? "#555555" : "#888888")
+        .text(function(d) { return d.id.slice(0, 14); });
+
+      nodeG.append("title").text(function(d) { return d.title || d.id; });
+
+      sim.on("tick", function() {
+        linkEl
+          .attr("x1", function(d) { return d.source.x; })
+          .attr("y1", function(d) { return d.source.y; })
+          .attr("x2", function(d) { return d.target.x; })
+          .attr("y2", function(d) { return d.target.y; });
+        nodeG.attr("transform", function(d) {
+          return "translate(" + Math.max(22, Math.min(W - 22, d.x)) + "," + Math.max(22, Math.min(H - 22, d.y)) + ")";
+        });
+      });
+
+      // Legend
+      var legend = document.getElementById("graph-legend");
+      if (legend) {
+        legend.innerHTML = Object.entries(STAGE_ACCENT).map(function(e) {
+          return '<span style="display:inline-flex;align-items:center;gap:4px;font-size:9px;color:' + e[1] + ';font-family:var(--font-mono);">'
+            + '<span style="width:8px;height:8px;border-radius:50%;background:' + e[1] + ';display:inline-block;"></span>' + e[0] + '</span>';
+        }).join("");
+      }
+    }
+
+    window._pipelineDrawGraph = drawGraph;
+
+    // ── Alpine component ───────────────────────────────────────────────────────
+
+    function canTransitionTo(log, targetStatus) {
+      var blockers = [];
+      if (!targetStatus) { blockers.push("No target status for this proposal type."); return blockers; }
+      var from = log.status;
+      if (from === targetStatus) { blockers.push("Already at status: " + targetStatus); return blockers; }
+      if (from === "hypothesis" && targetStatus === "brewed") {
+        if (!log.mechanism) blockers.push("Mechanism field is empty — describe what was brewed.");
+      } else if (from === "brewed" && targetStatus === "assessed") {
+        if (log.sensory_score == null) blockers.push("sensory_score is required before moving to assessed.");
+      } else if (from === "assessed" && targetStatus === "confirmed") {
+        if (log.sensory_score == null) blockers.push("sensory_score is required.");
+        else if (parseFloat(log.sensory_score) < 4.0) blockers.push("Score " + log.sensory_score + " is below 4.0 threshold for confirmation.");
+        if (!log.prior_log || log.prior_log === "null") blockers.push("A prior_log reference is recommended for confirmed status (implies ≥2 batches).");
+      } else if (from === "closed" || from === "abandoned") {
+        blockers.push("Cannot transition from terminal status: " + from);
+      }
+      if (!log.operator) blockers.push("Operator field is missing.");
+      if (!log.base_spec) blockers.push("base_spec field is missing.");
+      return blockers;
+    }
+
+    function register() {
+      Alpine.data("pipelineView", function() {
+        return {
+          selectedLog: null,
+          view: "kanban",
+          decisions: {},
+          showTransitionModal: false,
+          pendingTransition: null,
+
+          init: function() {
+            var params = new URLSearchParams(window.location.search);
+            var logId = params.get("log");
+            if (logId) {
+              var self = this;
+              this.$nextTick(function() { self.selectLog(logId); });
+            }
+          },
+
+          selectLog: function(id) {
+            this.selectedLog = logsData.find(function(l) { return l.id === id; }) || null;
+          },
+
+          stageColor: function(status) {
+            return STAGE_ACCENT[status] || "#5a5a5a";
+          },
+
+          drawGraph: function() {
+            window._pipelineDrawGraph();
+          },
+
+          nextValidStatuses: function(log) {
+            if (!log) return [];
+            var forward = {
+              hypothesis: ["brewed", "abandoned"],
+              brewed: ["assessed", "closed"],
+              assessed: ["confirmed", "brewed", "closed"],
+              confirmed: ["closed"],
+              closed: [],
+              abandoned: [],
+              "in-progress": ["assessed", "abandoned"],
+              sensory: ["confirmed", "published", "abandoned"],
+              published: [],
+            };
+            return forward[log.status] || [];
+          },
+
+          initiateTransition: function(targetStatus) {
+            var log = this.selectedLog;
+            if (!log) return;
+            var blockers = canTransitionTo(log, targetStatus);
+            this.pendingTransition = { targetStatus: targetStatus, blockers: blockers };
+            this.showTransitionModal = true;
+          },
+
+          confirmTransition: function() {
+            var log = this.selectedLog;
+            if (!log || !this.pendingTransition || this.pendingTransition.blockers.length > 0) return;
+            var idx = logsData.findIndex(function(l) { return l.id === log.id; });
+            if (idx !== -1) logsData[idx] = Object.assign({}, logsData[idx], { status: this.pendingTransition.targetStatus });
+            this.selectedLog = Object.assign({}, log, { status: this.pendingTransition.targetStatus });
+            this.showTransitionModal = false;
+            this.pendingTransition = null;
+          },
+
+          cancelTransition: function() {
+            this.showTransitionModal = false;
+            this.pendingTransition = null;
+          },
+
+          handleAmendmentAction: function(action) {
+            var log = this.selectedLog;
+            if (!log) return;
+            if (action === "accept") {
+              var proposal = this.amendmentProposal(log);
+              if (!proposal) return;
+              var targetMap = { promote: "confirmed", advance: "confirmed", refine: "assessed", revisit: "brewed" };
+              var target = targetMap[proposal.type] || null;
+              var blockers = canTransitionTo(log, target);
+              this.pendingTransition = { targetStatus: target, blockers: blockers };
+              this.showTransitionModal = true;
+            } else if (action === "defer") {
+              this.decisions = Object.assign({}, this.decisions, { [log.id]: "deferred" });
+            } else if (action === "reject") {
+              this.decisions = Object.assign({}, this.decisions, { [log.id]: "rejected" });
+            }
+          },
+
+          baseSpecLinks: function(log) {
+            if (!log || !log.base_spec) return [];
+            return log.base_spec.split(",").map(function(t) {
+              t = t.trim();
+              var slug = t.split("/")[0];
+              return { label: t, slug: slug };
+            });
+          },
+
+          inferredEvidenceFor: function(log) {
+            if (!log) return null;
+            if (log.evidence_for) return log.evidence_for;
+            if (!log.base_spec) return null;
+            var parts = log.base_spec.split(",").map(function(s) { return s.trim(); });
+            var levelNum = function(token) {
+              var m = token.match(/L(\d+)/i);
+              return m ? parseInt(m[1]) : 0;
+            };
+            parts.sort(function(a, b) { return levelNum(b) - levelNum(a); });
+            return parts[0] || null;
+          },
+
+          amendmentProposal: function(log) {
+            if (!log || log.sensory_score == null) return null;
+            var score = parseFloat(log.sensory_score);
+            var status = log.status || "";
+            var baseSpec = (log.base_spec || "").trim();
+            var isSingleSpec = baseSpec && !baseSpec.includes(",");
+            var specRef = isSingleSpec ? baseSpec : "base spec";
+            if (score >= 4.0 && status === "confirmed") {
+              return { type: "promote", label: "Spec Promotion", suggestion: "Score " + score + " at confirmed stage. Consider promoting " + specRef + " to canonical reference — sufficient evidence to update spec parameters." };
+            }
+            if (score >= 4.0) {
+              return { type: "advance", label: "Stage Advance", suggestion: "Score " + score + ". Strong result — ready to move to confirmed with one more replication. Consider updating the spec range if this matches an existing L8/L7 boundary." };
+            }
+            if (score >= 3.0) {
+              return { type: "refine", label: "Spec Refinement", suggestion: "Score " + score + " (3.0–3.9 band). A delta experiment on one variable may push past threshold. Review which spec parameter most influenced this result." };
+            }
+            return { type: "revisit", label: "Hypothesis Revisit", suggestion: "Score " + score + " — below threshold. Consider substitute or branch operator on the failing variable. Spec parameters may need revision if multiple logs score similarly." };
+          },
+        };
+      });
+    }
+
+    if (typeof Alpine !== "undefined" && Alpine.data) {
+      register();
+    } else {
+      document.addEventListener("alpine:init", register);
+    }
+
+    // Re-render graph on theme toggle
+    new MutationObserver(function() {
+      if (document.getElementById("graph-container") && document.getElementById("graph-container").children.length > 0) {
+        drawGraph();
+      }
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+
+  })();
+</script>
+
+<style>
+  .log-card {
+    transition: border-left-color 0.1s, background 0.1s;
+  }
+  .log-card:hover {
+    border-left-color: var(--card-accent) !important;
+    background: var(--surface) !important;
+  }
+  .view-tab {
+    padding: 4px 14px;
+    border-radius: var(--radius-sm);
+    font-size: 10px;
+    font-weight: 500;
+    cursor: pointer;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    transition: all 0.1s;
+  }
+  .view-tab:hover { color: var(--text2); border-color: var(--border2); }
+  .view-tab-active {
+    background: var(--surface3, var(--surface2));
+    border-color: var(--accent);
+    color: var(--accent-hi);
+  }
+</style>
