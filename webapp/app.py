@@ -2432,6 +2432,102 @@ def brewing_spec_get(slug: str):
     })
 
 
+@app.route("/brewing/api/parameter-search", methods=["GET"])
+def brewing_parameter_search():
+    """Cross-entity search: find all logs that tested a specific spec parameter.
+
+    Query params:
+      parameter  — parameter name to search (required)
+      spec       — spec slug to restrict search (optional)
+
+    Returns logs where:
+      - evidence_for field names this parameter (explicit designation)
+      - amendment_proposals has a proposal with this parameter (observed measurement)
+    """
+    param_name = (request.args.get("parameter") or "").strip().lower()
+    spec_filter = (request.args.get("spec") or "").strip().lower()
+
+    if not param_name:
+        return jsonify({"ok": False, "error": "parameter query arg is required"}), 400
+
+    results: list[dict] = {}  # keyed by log_id to deduplicate
+
+    for md_file in BREWING_LOGS_DIR.rglob("*.md"):
+        if md_file.name == "TEMPLATE.md":
+            continue
+        try:
+            text = md_file.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        fm_m = re.match(r"^---\n([\s\S]*?)\n---", text)
+        if not fm_m:
+            continue
+        fm: dict = {}
+        for line in fm_m.group(1).split("\n"):
+            kv = line.split(":", 1)
+            if len(kv) == 2:
+                fm[kv[0].strip()] = kv[1].strip()
+
+        log_id = fm.get("id", "")
+        if not log_id:
+            continue
+
+        # Apply spec filter
+        if spec_filter:
+            base_specs = [s.strip().split("/")[0].lower() for s in fm.get("base_spec", "").split(",")]
+            if spec_filter not in base_specs:
+                continue
+
+        title_m = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+        base_entry = {
+            "id": log_id,
+            "title": title_m.group(1).strip() if title_m else log_id,
+            "status": fm.get("status", ""),
+            "date": fm.get("date", ""),
+            "operator": fm.get("operator", ""),
+            "base_spec": fm.get("base_spec", ""),
+            "sensory_score": fm.get("sensory_score", None),
+            "evidence_types": [],
+        }
+
+        # Check evidence_for (explicit designation)
+        ef_raw = fm.get("evidence_for", "")
+        if ef_raw:
+            ef_params = [p.strip().lower() for p in ef_raw.split(",")]
+            if param_name in ef_params or any(param_name in p for p in ef_params):
+                if log_id not in results:
+                    results[log_id] = dict(base_entry)
+                if "explicit" not in results[log_id]["evidence_types"]:
+                    results[log_id]["evidence_types"].append("explicit")
+
+        # Check amendment_proposals (observed measurement)
+        raw_ap = fm.get("amendment_proposals", "")
+        if raw_ap:
+            try:
+                proposals = json.loads(raw_ap)
+                for p in proposals:
+                    p_name = (p.get("parameter") or "").lower()
+                    if param_name == p_name or param_name in p_name:
+                        if log_id not in results:
+                            results[log_id] = dict(base_entry)
+                        entry = results[log_id]
+                        if "observed" not in entry["evidence_types"]:
+                            entry["evidence_types"].append("observed")
+                        # Surface direction and resolution for the matching proposal
+                        entry.setdefault("proposals", []).append({
+                            "direction": p.get("direction"),
+                            "within_range": p.get("within_range"),
+                            "observed": p.get("observed"),
+                            "suggested_range": p.get("suggested_range"),
+                            "resolution": p.get("resolution"),
+                        })
+            except Exception:
+                pass
+
+    logs_out = sorted(results.values(), key=lambda x: x.get("date", ""), reverse=True)
+    return jsonify({"ok": True, "parameter": param_name, "spec": spec_filter or None, "logs": logs_out})
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------

@@ -167,6 +167,77 @@ for (const level of LEVELS) {
                 </template>
               </div>
 
+              <!-- Parameter evidence (cross-entity search) -->
+              <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+                <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">
+                  <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);">Parameters</div>
+                  <span x-show="specDetailLoading" style="font-size:9px;color:var(--muted);font-family:var(--font-mono);">loading…</span>
+                </div>
+                <template x-if="specDetail && Object.keys(specDetail.params || {}).length > 0">
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <template x-for="[param, entry] in Object.entries(specDetail.params)" :key="param">
+                      <div x-data="{ open: false }"
+                        style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
+                        <div x-on:click="open = !open"
+                          style="display:flex;align-items:center;gap:8px;padding:5px 8px;cursor:pointer;">
+                          <span style="font-family:var(--font-mono);font-size:10px;font-weight:600;color:var(--text);flex:1;" x-text="param"></span>
+                          <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="entry.range"></span>
+                          <!-- evidence_count badge -->
+                          <template x-if="confidenceTier((specDetail.evidence_counts || {})[param] || 0)">
+                            <span style="font-family:var(--font-mono);font-size:9px;padding:1px 5px;border-radius:100px;"
+                              x-bind:style="confidenceTier((specDetail.evidence_counts || {})[param] || 0).style"
+                              x-text="((specDetail.evidence_counts || {})[param] || 0) + '×'"></span>
+                          </template>
+                          <template x-if="!confidenceTier((specDetail.evidence_counts || {})[param] || 0)">
+                            <span style="font-family:var(--font-mono);font-size:9px;padding:1px 5px;border-radius:100px;background:var(--surface2);color:var(--muted);border:1px solid var(--border);">0×</span>
+                          </template>
+                          <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);" x-text="open ? '▲' : '▼'"></span>
+                        </div>
+                        <!-- Expanded: logs that tested this parameter -->
+                        <div x-show="open" style="border-top:1px solid var(--border);padding:6px 8px;background:var(--surface);">
+                          <template x-if="logsForParameter(param, selectedSpec.slug).length === 0 && observationsForParameter(param, selectedSpec.slug).length === 0">
+                            <div style="font-size:10px;color:var(--muted);font-style:italic;">No logs have explicitly tested this parameter yet.</div>
+                          </template>
+                          <!-- Explicit evidence_for links -->
+                          <template x-if="logsForParameter(param, selectedSpec.slug).length > 0">
+                            <div style="margin-bottom:4px;">
+                              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--green);font-family:var(--font-mono);margin-bottom:3px;">Explicit (evidence_for)</div>
+                              <template x-for="log in logsForParameter(param, selectedSpec.slug)" :key="log.id">
+                                <a x-bind:href="'/brewing/app/?log=' + log.id"
+                                  style="display:flex;align-items:center;gap:6px;padding:3px 0;text-decoration:none;">
+                                  <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);" x-text="log.status"></span>
+                                  <span style="font-size:10px;color:var(--accent-hi);" x-text="log.title || log.id"></span>
+                                </a>
+                              </template>
+                            </div>
+                          </template>
+                          <!-- Observed via amendment proposals -->
+                          <template x-if="observationsForParameter(param, selectedSpec.slug).length > 0">
+                            <div>
+                              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--amber);font-family:var(--font-mono);margin-bottom:3px;">Observed (proposals)</div>
+                              <template x-for="log in observationsForParameter(param, selectedSpec.slug)" :key="log.id">
+                                <a x-bind:href="'/brewing/app/?log=' + log.id"
+                                  style="display:flex;align-items:center;gap:6px;padding:3px 0;text-decoration:none;">
+                                  <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);" x-text="log.status"></span>
+                                  <span style="font-size:10px;color:var(--text2);" x-text="log.title || log.id"></span>
+                                  <template x-for="p in (log.amendment_proposals || []).filter(p => (p.parameter||'').toLowerCase().replace(/\s+/g,'_').includes(param.toLowerCase().replace(/\s+/g,'_')))" :key="p.parameter">
+                                    <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);"
+                                      x-text="(p.within_range ? '✓ ' : '⚠ ') + p.observed + (p.resolution ? ' [' + p.resolution + ']' : '')"></span>
+                                  </template>
+                                </a>
+                              </template>
+                            </div>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                  </div>
+                </template>
+                <template x-if="!specDetailLoading && (!specDetail || Object.keys(specDetail?.params || {}).length === 0)">
+                  <div style="font-size:11px;color:var(--muted);font-style:italic;">No Recipe Parameters table in this spec.</div>
+                </template>
+              </div>
+
               <div style="margin-top:12px;">
                 <a
                   class="btn"
@@ -202,6 +273,8 @@ for (const level of LEVELS) {
       filteredSpecs: [],
       specFilter: "",
       selectedSpec: null,
+      specDetail: null,
+      specDetailLoading: false,
       allLogs: [],
 
       selectLevel(key) {
@@ -220,7 +293,52 @@ for (const level of LEVELS) {
       },
 
       selectSpec(spec) {
-        this.selectedSpec = this.selectedSpec?.slug === spec.slug ? null : spec;
+        if (this.selectedSpec?.slug === spec.slug) { this.selectedSpec = null; this.specDetail = null; return; }
+        this.selectedSpec = spec;
+        this.specDetail = null;
+        this.specDetailLoading = true;
+        fetch("/brewing/api/spec/" + spec.slug)
+          .then(r => r.json())
+          .then(d => { this.specDetail = d.ok ? d : null; })
+          .catch(() => { this.specDetail = null; })
+          .finally(() => { this.specDetailLoading = false; });
+      },
+
+      // Return logs that explicitly named this parameter in evidence_for
+      logsForParameter(paramName, specSlug) {
+        const needle = paramName.toLowerCase().replace(/\s+/g, "_");
+        return this.allLogs.filter(log => {
+          if (specSlug) {
+            const specs = (log.base_spec || "").split(",").map(s => s.trim().split("/")[0]);
+            if (!specs.includes(specSlug)) return false;
+          }
+          if (!log.evidence_for) return false;
+          const ef = log.evidence_for.toLowerCase().replace(/\s+/g, "_");
+          return ef.split(",").map(s => s.trim()).some(s => s === needle || s.includes(needle));
+        });
+      },
+
+      // Return logs that observed this parameter (have a matching amendment proposal)
+      observationsForParameter(paramName, specSlug) {
+        const needle = paramName.toLowerCase().replace(/\s+/g, "_");
+        return this.allLogs.filter(log => {
+          if (!log.amendment_proposals) return false;
+          if (specSlug) {
+            const specs = (log.base_spec || "").split(",").map(s => s.trim().split("/")[0]);
+            if (!specs.includes(specSlug)) return false;
+          }
+          return log.amendment_proposals.some(p => {
+            const pn = (p.parameter || "").toLowerCase().replace(/\s+/g, "_");
+            return pn === needle || pn.includes(needle);
+          });
+        });
+      },
+
+      confidenceTier(count) {
+        if (count >= 7) return { label: "high", style: "background:rgba(34,197,94,0.1);color:var(--green);border:1px solid rgba(34,197,94,0.2);" };
+        if (count >= 3) return { label: "med", style: "background:rgba(245,158,11,0.1);color:var(--amber);border:1px solid rgba(245,158,11,0.2);" };
+        if (count >= 1) return { label: "low", style: "background:var(--surface2);color:var(--muted);border:1px solid var(--border);" };
+        return null;
       },
 
       evidenceBaseForSpec(spec) {
