@@ -1707,9 +1707,53 @@ def _get_spec_params_internal(slug: str) -> dict | None:
     return params or None
 
 
+def _scan_accepted_directions() -> dict:
+    """Return {(spec_slug, parameter): [(log_id, direction)]} for all accepted proposals across all logs."""
+    result: dict = {}
+    if not BREWING_LOGS_DIR.exists():
+        return result
+    for md_file in BREWING_LOGS_DIR.rglob("*.md"):
+        if md_file.name == "TEMPLATE.md":
+            continue
+        try:
+            text = md_file.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        fm_m = re.match(r"^---\n([\s\S]*?)\n---", text)
+        if not fm_m:
+            continue
+        fm: dict = {}
+        for line in fm_m.group(1).split("\n"):
+            kv = line.split(":", 1)
+            if len(kv) == 2:
+                fm[kv[0].strip()] = kv[1].strip()
+        raw = fm.get("amendment_proposals", "")
+        if not raw:
+            continue
+        lid = fm.get("id", md_file.stem)
+        try:
+            proposals = json.loads(raw)
+        except Exception:
+            continue
+        for p in proposals:
+            if p.get("resolution") != "accept":
+                continue
+            key = (p.get("spec", ""), p.get("parameter", ""))
+            dir_ = p.get("direction", "")
+            result.setdefault(key, []).append((lid, dir_))
+    return result
+
+
+_CONTRADICTING_DIRS = {
+    "below_lower": {"above_upper"},
+    "above_upper": {"below_lower"},
+}
+
+
 def _generate_proposals(spec_params: dict, observed: dict, spec_slug: str) -> list:
     """Compare observed param values against spec ranges; return amendment proposal list."""
     proposals = []
+    accepted_dirs = _scan_accepted_directions()
     for obs_key, obs_raw in observed.items():
         try:
             obs_val = float(obs_raw)
@@ -1770,6 +1814,13 @@ def _generate_proposals(spec_params: dict, observed: dict, spec_slug: str) -> li
                     f"Observed {obs_val} confirms range ({orig_range}). No update required."
                 )
 
+        # Contradiction detection: flag if prior accepted proposals pulled this param the other way
+        prior_accepted = accepted_dirs.get((spec_slug, spec_key), [])
+        contradicts = [
+            lid for lid, d in prior_accepted
+            if d in _CONTRADICTING_DIRS.get(direction, set())
+        ]
+
         proposals.append({
             "spec": spec_slug,
             "parameter": spec_key,
@@ -1780,6 +1831,7 @@ def _generate_proposals(spec_params: dict, observed: dict, spec_slug: str) -> li
             "direction": direction,
             "suggestion": suggestion,
             "suggested_range": suggested_range,
+            "contradicts": contradicts if contradicts else None,
             "resolution": None,
             "resolved_at": None,
             "rationale": None,
@@ -2000,12 +2052,14 @@ def brewing_log_evaluate(log_id: str):
                         json.dumps(proposals, separators=(",", ":"))
                     )
 
-    # Store criteria outcomes if provided
+    # Store criteria outcomes if provided, with datestamp for drift tracking
     if criteria_outcomes and isinstance(criteria_outcomes, list):
+        from datetime import date as _date
         text = _set_fm_field(
             text, "criteria_outcomes",
             json.dumps(criteria_outcomes, separators=(",", ":"))
         )
+        text = _set_fm_field(text, "criteria_outcomes_date", _date.today().isoformat())
 
     log_file.write_text(text, encoding="utf-8")
     ok, output = _rebuild_brewing_data()
@@ -2076,8 +2130,49 @@ def brewing_amendment_resolve(log_id: str):
                 amended_by=log_id,
             )
 
+    # Triggered consequences: on accept, find related in-progress logs on same spec
+    affected_logs: list = []
+    if resolution == "accept":
+        accepted_spec = proposals[index].get("spec", "")
+        if accepted_spec and BREWING_LOGS_DIR.exists():
+            for md_file in BREWING_LOGS_DIR.rglob("*.md"):
+                if md_file.name == "TEMPLATE.md":
+                    continue
+                try:
+                    t = md_file.read_text(encoding="utf-8")
+                except Exception:
+                    continue
+                afm_m = re.match(r"^---\n([\s\S]*?)\n---", t)
+                if not afm_m:
+                    continue
+                afm: dict = {}
+                for line in afm_m.group(1).split("\n"):
+                    kv = line.split(":", 1)
+                    if len(kv) == 2:
+                        afm[kv[0].strip()] = kv[1].strip()
+                aid = afm.get("id", "")
+                if not aid or aid == log_id:
+                    continue
+                astatus = afm.get("status", "")
+                if astatus in ("closed", "abandoned", "confirmed"):
+                    continue
+                aspec_raw = afm.get("base_spec", "")
+                aspec_slugs = [s.strip().split("/")[0] for s in aspec_raw.split(",")]
+                if accepted_spec in aspec_slugs:
+                    title_m = re.search(r"^#\s+(.+)$", t, re.MULTILINE)
+                    affected_logs.append({
+                        "id": aid,
+                        "title": title_m.group(1).strip() if title_m else aid,
+                        "status": astatus,
+                    })
+
     ok, output = _rebuild_brewing_data()
-    return jsonify({"ok": ok, "proposals": proposals, "output": output[:300] if output else ""})
+    return jsonify({
+        "ok": ok,
+        "proposals": proposals,
+        "affected_logs": affected_logs,
+        "output": output[:300] if output else "",
+    })
 
 
 @app.route("/brewing/api/experiment/create", methods=["POST"])

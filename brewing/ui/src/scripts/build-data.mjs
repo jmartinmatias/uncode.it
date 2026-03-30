@@ -124,6 +124,7 @@ function parseLogs() {
       amendment_proposals: amendmentProposals,
       criteria,
       criteria_outcomes: criteriaOutcomes,
+      criteria_outcomes_date: fm.criteria_outcomes_date || null,
       path: path.replace(BREWING_DIR + "/", ""),
     });
   }

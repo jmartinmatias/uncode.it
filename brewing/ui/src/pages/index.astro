@@ -358,13 +358,17 @@ const activeOk = active >= 2 && active <= 4;
                p.within_range            ? 'var(--accent-hi)' : 'var(--amber)') +
               ';border-radius:var(--radius);padding:10px 12px;'">
             <!-- Parameter header -->
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
               <span style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:var(--text);" x-text="p.parameter"></span>
               <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);" x-text="p.current_range"></span>
               <span style="font-family:var(--font-mono);font-size:9px;" x-text="'→ ' + p.observed"
                 x-bind:style="p.within_range ? 'color:var(--accent-hi)' : 'color:var(--amber)'"></span>
               <span x-show="p.suggested_range"
                 style="font-family:var(--font-mono);font-size:9px;color:var(--green);" x-text="'⟹ ' + p.suggested_range"></span>
+              <span x-show="p.contradicts && p.contradicts.length > 0"
+                style="font-family:var(--font-mono);font-size:9px;color:#ef4444;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.25);border-radius:100px;padding:1px 6px;"
+                x-bind:title="'Contradicts accepted proposal(s): ' + (p.contradicts || []).join(', ')"
+              >⚡ contradicts <span x-text="(p.contradicts || []).join(', ')"></span></span>
             </div>
             <!-- Suggestion text -->
             <div style="font-size:11px;color:var(--text2);line-height:1.5;margin-bottom:8px;" x-text="p.suggestion"></div>
@@ -384,6 +388,29 @@ const activeOk = active >= 2 && active <= 4;
             </div>
           </div>
         </template>
+      </div>
+
+      <!-- Triggered consequences notice — shown after accepting a proposal -->
+      <div x-show="downstreamNotice && downstreamNotice.length > 0"
+        style="padding-top:16px;border-top:1px solid var(--border);">
+        <div style="background:rgba(232,160,32,0.07);border:1px solid rgba(232,160,32,0.3);border-radius:var(--radius);padding:10px 12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+            <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--amber);font-family:var(--font-mono);">
+              ✦ Spec updated — downstream logs affected
+            </div>
+            <button x-on:click="downstreamNotice = null"
+              style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 4px;line-height:1;">×</button>
+          </div>
+          <div style="font-size:11px;color:var(--text2);margin-bottom:6px;">These in-progress logs share the same base spec and may need review:</div>
+          <template x-for="aff in downstreamNotice" :key="aff.id">
+            <a x-bind:href="'/brewing/app/?log=' + aff.id"
+              style="display:flex;align-items:center;gap:8px;padding:4px 0;text-decoration:none;"
+              onmouseenter="this.style.opacity='.75'" onmouseleave="this.style.opacity='1'">
+              <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);" x-text="aff.status"></span>
+              <span style="font-size:11px;color:var(--accent-hi);" x-text="aff.title || aff.id"></span>
+            </a>
+          </template>
+        </div>
       </div>
 
       <!-- Fallback heuristic proposal (no observed data yet) -->
@@ -614,6 +641,7 @@ const activeOk = active >= 2 && active <= 4;
           evalParams: {},
           criteriaOutcomes: {},
           evalError: null,
+          downstreamNotice: null,
 
           init: function() {
             var params = new URLSearchParams(window.location.search);
@@ -630,6 +658,7 @@ const activeOk = active >= 2 && active <= 4;
             this.evalParams = {};
             this.criteriaOutcomes = {};
             this.evalError = null;
+            this.downstreamNotice = null;
           },
 
           stageColor: function(status) {
@@ -711,6 +740,10 @@ const activeOk = active >= 2 && active <= 4;
                 }
                 var log = logsData.find(function(l) { return l.id === logId; });
                 if (log) log.amendment_proposals = result.proposals;
+                // Triggered consequences: show affected logs notice
+                if (resolution === "accept" && result.affected_logs && result.affected_logs.length > 0) {
+                  self.downstreamNotice = result.affected_logs;
+                }
               }
             } catch (e) {
               console.error("resolveProposal error", e);

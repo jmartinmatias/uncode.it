@@ -293,19 +293,33 @@ function shortTitle(title: string) {
           <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">Value Evidence</div>
           <template x-if="valueEvidence(selectedCard) && valueEvidence(selectedCard).defined > 0">
             <div>
-              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                 <span style="font-family:var(--font-mono);font-size:12px;color:var(--green);"
                   x-text="valueEvidence(selectedCard).met + ' / ' + valueEvidence(selectedCard).defined"></span>
                 <span style="font-size:11px;color:var(--muted);">criteria met</span>
                 <template x-if="valueEvidence(selectedCard).defined >= 3 && (valueEvidence(selectedCard).met / valueEvidence(selectedCard).defined) < 0.5">
                   <span style="font-family:var(--font-mono);font-size:9px;color:#ef4444;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.25);border-radius:100px;padding:1px 6px;">⚠ consistently missed</span>
                 </template>
+                <!-- Trend vs historical rate (last 90 days) -->
+                <template x-if="valueEvidence(selectedCard).trend === 'improving'">
+                  <span style="font-family:var(--font-mono);font-size:9px;color:var(--green);background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.25);border-radius:100px;padding:1px 6px;">↑ improving</span>
+                </template>
+                <template x-if="valueEvidence(selectedCard).trend === 'declining'">
+                  <span style="font-family:var(--font-mono);font-size:9px;color:var(--amber);background:rgba(232,160,32,0.1);border:1px solid rgba(232,160,32,0.25);border-radius:100px;padding:1px 6px;">↓ declining</span>
+                </template>
               </div>
-              <div style="height:4px;background:var(--bg);border-radius:100px;overflow:hidden;">
+              <div style="height:4px;background:var(--bg);border-radius:100px;overflow:hidden;margin-bottom:6px;">
                 <div
                   x-bind:style="'width:' + Math.round((valueEvidence(selectedCard).met / valueEvidence(selectedCard).defined) * 100) + '%;height:100%;background:var(--green);border-radius:100px;transition:width .3s;'"
                 ></div>
               </div>
+              <!-- Recent (90-day) breakdown -->
+              <template x-if="valueEvidence(selectedCard).recentDefined > 0">
+                <div style="font-size:10px;color:var(--muted);font-family:var(--font-mono);">
+                  Last 90 days: <span style="color:var(--text2);"
+                    x-text="valueEvidence(selectedCard).recentMet + '/' + valueEvidence(selectedCard).recentDefined"></span>
+                </div>
+              </template>
             </div>
           </template>
           <div x-show="!valueEvidence(selectedCard) || valueEvidence(selectedCard).defined === 0"
@@ -567,23 +581,42 @@ function shortTitle(title: string) {
         });
       },
 
-      // Phase 3: count criteria defined and met for a given philosophy axis slug
+      // Phase 3: count criteria defined and met for a given philosophy axis slug, with drift timeline
       valueEvidence(card) {
         if (!card || card.type !== "phi") return null;
         const slug = card.slug;
-        let defined = 0, met = 0;
+        const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+        let defined = 0, met = 0, recentDefined = 0, recentMet = 0;
         for (const log of this.allLogs) {
           if (!log.criteria || !Array.isArray(log.criteria)) continue;
+          const isRecent = log.criteria_outcomes_date
+            ? new Date(log.criteria_outcomes_date) >= cutoff
+            : false;
           log.criteria.forEach((c, i) => {
             if (c.axis !== slug) return;
             defined++;
+            if (isRecent) recentDefined++;
             if (log.criteria_outcomes && Array.isArray(log.criteria_outcomes)) {
               const outcome = log.criteria_outcomes.find(o => o.index === i);
-              if (outcome && outcome.met) met++;
+              if (outcome && outcome.met) {
+                met++;
+                if (isRecent) recentMet++;
+              }
             }
           });
         }
-        return { defined, met };
+        // Compute trend vs historical rate
+        const recentRate = recentDefined > 0 ? recentMet / recentDefined : null;
+        const histDefined = defined - recentDefined;
+        const histMet = met - recentMet;
+        const histRate = histDefined > 0 ? histMet / histDefined : null;
+        let trend = null;
+        if (recentRate !== null && histRate !== null) {
+          if (recentRate > histRate + 0.2) trend = "improving";
+          else if (recentRate < histRate - 0.2) trend = "declining";
+          else trend = "stable";
+        }
+        return { defined, met, recentDefined, recentMet, trend };
       },
 
       init() {
