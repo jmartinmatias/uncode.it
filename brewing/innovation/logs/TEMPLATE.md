@@ -4,9 +4,11 @@ date: [YYYY-MM-DD]
 brewer: [name]
 layer: [1 | 2 | 3 | 4]
 operator: [operator name(s), e.g. fix | substitute ∘ scale]
-base_spec: [spec slug(s), e.g. ale/L5, dry-hopping/L3]
+base_spec: [spec slug(s), e.g. belgian-golden-strong/L8, dry-hopping/L3]
 prior_log: [id of prior derivation record this builds on, or null]
-status: [hypothesis | brewed | assessed | confirmed | closed]
+batch_id: [physical batch identifier, e.g. BRW-2026-001 — distinct from log id]
+status: [hypothesis | brewed | assessed | confirmed | closed | abandoned]
+abandoned_reason: [required if status is abandoned — one sentence why this path was not taken]
 ---
 
 # [Short descriptive title]
@@ -46,6 +48,23 @@ status: [hypothesis | brewed | assessed | confirmed | closed]
 
 ### Confound controls
 *What was held constant to prevent other variables from affecting the result?*
+
+---
+
+## Brew Day Plan
+
+*(Optional — use for first brews of a new recipe. Omit for process variation experiments on known recipes.)*
+
+- [ ] Prepare yeast starter [X] days ahead
+- [ ] Measure and mill grain
+- [ ] Heat strike water to [°C]
+- [ ] Mash in at [°C], hold [min]
+- [ ] Collect wort, check pre-boil gravity
+- [ ] Boil [min]; add hops per schedule
+- [ ] Chill to pitch temperature [°C]
+- [ ] Transfer, oxygenate, pitch yeast
+- [ ] Move to fermentation chamber, set to [°C]
+- [ ] *Add additional steps as needed*
 
 ---
 
@@ -173,8 +192,13 @@ status: [hypothesis | brewed | assessed | confirmed | closed]
 
 ## Next
 
-*If continuing this thread: what should the next batch change? Be specific.*
+*Must specify at minimum: one concrete operator, one target spec slug, and one parameter to change.*
+*Example: `substitute(yeast, WY3787 → WY1214) on ale/L5 to test fruity-forward profile without phenol character`*
 
-*If dead end: what would a future experimenter need to know?*
+**Operator:** [e.g. substitute | transpose | add | fix]
+**Target spec:** [e.g. ale/L5, dry-hopping/L3]
+**Parameter:** [what changes]
+**Why:** [one sentence — what does this next step test?]
 
-*If significant/candidate: confirmation batch parameters.*
+*If dead end (failure mode triggered):* What should a future experimenter know before attempting this path?
+*If abandoned:* Complete the `abandoned_reason` frontmatter field.
