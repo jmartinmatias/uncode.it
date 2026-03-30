@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{% block title %}Brewing Innovation Algebra — uncode.it{% endblock %}
+{% block nav_brewing %}active{% endblock %}
+
+{% block head %}
+<style>
+/* ── Brewing portal ──────────────────────────────────────────── */
+.brewing-hero {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 32px;
+  margin-bottom: 40px;
+}
+.brewing-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  color: var(--text-2);
+  margin-bottom: 10px;
+}
+.brewing-title {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  color: var(--text-0);
+  margin-bottom: 10px;
+}
+.brewing-subtitle {
+  font-size: 14px;
+  color: var(--text-1);
+  line-height: 1.65;
+  max-width: 640px;
+  margin-bottom: 24px;
+}
+.brewing-cta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* ── View cards ──────────────────────────────────────────────── */
+.views-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin-bottom: 48px;
+}
+.view-card {
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  text-decoration: none;
+  color: var(--text-0);
+  transition: border-color .15s, background .12s;
+  display: block;
+  border-left: 2px solid transparent;
+}
+.view-card:hover {
+  border-color: var(--border2);
+  background: var(--bg-2);
+  border-left-color: var(--card-accent, var(--accent));
+  text-decoration: none;
+}
+.view-card-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  color: var(--card-accent, var(--accent-hi));
+  margin-bottom: 8px;
+}
+.view-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  letter-spacing: -.01em;
+}
+.view-card-desc {
+  font-size: 12px;
+  color: var(--text-1);
+  line-height: 1.55;
+}
+
+/* ── Operator index ──────────────────────────────────────────── */
+.operators-section { margin-bottom: 48px; }
+.section-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.section-header h2 {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: var(--text-2);
+}
+.section-header .section-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
+.layer-group { margin-bottom: 24px; }
+.layer-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  margin-bottom: 8px;
+  padding: 4px 0;
+}
+.op-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.op-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 100px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-1);
+  text-decoration: none;
+  transition: border-color .12s, color .12s;
+}
+.op-chip:hover {
+  border-color: var(--op-color, var(--accent));
+  color: var(--text-0);
+  text-decoration: none;
+}
+.op-chip .op-sym {
+  font-size: 13px;
+  color: var(--op-color, var(--accent-hi));
+}
+
+/* ── Stat row ────────────────────────────────────────────────── */
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin-bottom: 40px;
+}
+.stat-cell {
+  background: var(--bg-1);
+  padding: 14px 16px;
+}
+.stat-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  margin-bottom: 4px;
+}
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--amber);
+  line-height: 1;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- Hero -->
+<div class="brewing-hero">
+  <div class="brewing-eyebrow">unbrew.it · Brewing Innovation Algebra</div>
+  <h1 class="brewing-title">Brewing as a Formal System</h1>
+  <p class="brewing-subtitle">
+    A structured framework for beer innovation — 34 mutation operators across four layers (product, encounter, institution, meta), applied to a library of {{ spec_count }} specifications across 10 ontological levels. Track hypotheses, map unexplored territory, and promote confirmed results to spec.
+  </p>
+  <div class="brewing-cta">
+    <a href="/brewing/app/" class="btn btn-primary">Open Innovation Suite →</a>
+    <a href="/brewing/app/workbench" class="btn">New Experiment</a>
+    <a href="/brewing/app/heatmap" class="btn">Novelty Map</a>
+  </div>
+</div>
+
+<!-- Stats -->
+<div class="stats-row">
+  <div class="stat-cell">
+    <div class="stat-label">Specs</div>
+    <div class="stat-value">{{ spec_count }}</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-label">Operators</div>
+    <div class="stat-value">{{ op_count }}</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-label">Experiments</div>
+    <div class="stat-value">{{ log_count }}</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-label">Levels</div>
+    <div class="stat-value">10</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-label">Coverage</div>
+    <div class="stat-value" style="font-size:18px;">{{ coverage_pct }}%</div>
+  </div>
+</div>
+
+<!-- Views -->
+<div class="section-header">
+  <h2>Innovation Suite</h2>
+  <span class="section-count">5 views</span>
+</div>
+<div class="views-grid" style="margin-bottom:40px;">
+  <a href="/brewing/app/" class="view-card" style="--card-accent:#0080ff;">
+    <div class="view-card-eyebrow">Epistemology</div>
+    <div class="view-card-title">Innovation Pipeline</div>
+    <div class="view-card-desc">Kanban board — each derivation log as a card moving through hypothesis → brewed → assessed → confirmed stages.</div>
+  </a>
+  <a href="/brewing/app/heatmap" class="view-card" style="--card-accent:#e8a020;">
+    <div class="view-card-eyebrow">Navigation</div>
+    <div class="view-card-title">Novelty Map</div>
+    <div class="view-card-desc">Operator × spec heatmap — 556 cells showing explored, partial, and open territory. Click any open cell to scaffold an experiment.</div>
+  </a>
+  <a href="/brewing/app/ontology" class="view-card" style="--card-accent:#1fb860;">
+    <div class="view-card-eyebrow">Ontology</div>
+    <div class="view-card-title">Spec Browser</div>
+    <div class="view-card-desc">Geological cross-section L0–L9 — {{ spec_count }} specs from atoms to philosophies, each with uncode.it analog.</div>
+  </a>
+  <a href="/brewing/app/workbench" class="view-card" style="--card-accent:#3399ff;">
+    <div class="view-card-eyebrow">Praxis</div>
+    <div class="view-card-title">Operator Workbench</div>
+    <div class="view-card-desc">Browse all 34 operators, inspect signatures and composition rules, generate new experiment log commands.</div>
+  </a>
+  <a href="/brewing/app/axiology" class="view-card" style="--card-accent:#9b6dff;">
+    <div class="view-card-eyebrow">Axiology</div>
+    <div class="view-card-title">Value Compass</div>
+    <div class="view-card-desc">L9 philosophy axes as a radar chart — score any beer or tradition, save profiles, compare orientations.</div>
+  </a>
+</div>
+
+<!-- Operator index by layer -->
+<div class="operators-section">
+  <div class="section-header">
+    <h2>Operator Library</h2>
+    <span class="section-count">{{ op_count }} operators · 4 layers</span>
+  </div>
+
+  {% for layer in layers %}
+  <div class="layer-group">
+    <div class="layer-label" style="color: {{ layer.color }};">
+      Layer {{ layer.num }} — {{ layer.label }}
+      <span style="color:var(--text-2);font-weight:400;margin-left:6px;">{{ layer.desc }}</span>
+    </div>
+    <div class="op-chips">
+      {% for op in layer.operators %}
+      <a
+        href="/brewing/app/workbench#{{ op.slug }}"
+        class="op-chip"
+        style="--op-color: {{ layer.color }};"
+        title="{{ op.what_preview }}"
+      >
+        <span class="op-sym">{{ op.symbol }}</span>
+        {{ op.slug }}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Quick reference -->
+<div class="section-header">
+  <h2>Quick Start</h2>
+</div>
+<div style="background:var(--bg-1);border:1px solid var(--border);border-radius:var(--radius);padding:20px;font-family:var(--font-mono);font-size:12px;line-height:1.8;color:var(--text-1);">
+  <div style="color:var(--text-2);margin-bottom:8px;"># New experiment log</div>
+  <div style="color:var(--amber);">python brewing/innovation/tools/new_log.py --operator "fix" --base-spec "pale-ale" --title "Yeast strain comparison"</div>
+  <div style="color:var(--text-2);margin-top:12px;margin-bottom:8px;"># Validate all specs + operators</div>
+  <div style="color:var(--amber);">python brewing/innovation/tools/validate_specs.py</div>
+  <div style="color:var(--text-2);margin-top:12px;margin-bottom:8px;"># SLO pipeline health report</div>
+  <div style="color:var(--amber);">python brewing/innovation/tools/slo_check.py</div>
+  <div style="color:var(--text-2);margin-top:12px;margin-bottom:8px;"># Fermentation curve fit</div>
+  <div style="color:var(--amber);">python brewing/innovation/tools/fermentation_model.py predict --readings "0:1.068,24:1.045,48:1.028"</div>
+</div>
+{% endblock %}

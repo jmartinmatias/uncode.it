@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}uncode.it{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300;0,14..32,400;0,14..32,500;0,14..32,600;0,14..32,700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  {% block head %}{% endblock %}
+  <script>
+    // Apply theme before paint — no flash
+    (function() {
+      var saved = localStorage.getItem('theme-site');
+      var dark = saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (!dark) document.documentElement.classList.add('light');
+    })();
+  </script>
+  <style>
+    /* ── Design tokens — dark (default) ───────────────────────── */
+    :root {
+      --bg-0:   #000000;
+      --bg-1:   #0d0d0d;
+      --bg-2:   #111111;
+      --bg-3:   #181818;
+      --border:  #1e1e1e;
+      --border2: #2a2a2a;
+      --border3: #383838;
+      --text-0:  #efefef;
+      --text-1:  #b0b0b0;
+      --text-2:  #5a5a5a;
+      --accent:      #0080ff;
+      --accent-hi:   #3399ff;
+      --accent-lo:   #001f40;
+      --accent-dim:  rgba(0,128,255,.08);
+      --amber:    #e8a020;
+      --amber-lo: #261600;
+      --green:    #1fb860;
+      --green-lo: #091f11;
+      --red:      #e05050;
+      --yellow:   #f0b840;
+      --purple:   #9b6dff;
+      --font: "Inter", -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", monospace;
+      --radius: 4px;
+      --radius-lg: 6px;
+    }
+    /* ── Light mode — high contrast ───────────────────────────── */
+    html.light {
+      --bg-0:    #ffffff;
+      --bg-1:    #f4f4f4;
+      --bg-2:    #eaeaea;
+      --bg-3:    #dedede;
+      --border:  #d0d0d0;
+      --border2: #b8b8b8;
+      --border3: #8a8a8a;
+      --text-0:  #080808;
+      --text-1:  #2e2e2e;
+      --text-2:  #666666;
+      --accent:      #0055cc;
+      --accent-hi:   #003eaa;
+      --accent-lo:   #ccdeff;
+      --accent-dim:  rgba(0,85,204,.08);
+      --amber:    #9a5000;
+      --amber-lo: #fff3d8;
+      --green:    #0e6e30;
+      --green-lo: #d6f5e3;
+      --red:      #b83030;
+      --yellow:   #8a6200;
+      --purple:   #5030bb;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { color-scheme: dark; }
+    html.light { color-scheme: light; }
+    body {
+      background: var(--bg-0);
+      color: var(--text-0);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.6;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent-hi); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* ── Nav ────────────────────────────────────────────────────── */
+    .site-nav {
+      display: flex;
+      align-items: center;
+      padding: 0 24px;
+      height: 44px;
+      background: var(--bg-0);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 200;
+    }
+    .site-nav::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 1px;
+      background: var(--accent);
+    }
+    .site-nav .logo {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-0);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      margin-right: 32px;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .site-nav .logo span { color: var(--accent-hi); }
+    .site-nav a.nav-link {
+      display: flex;
+      align-items: center;
+      height: 44px;
+      padding: 0 12px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-2);
+      border-bottom: 1px solid transparent;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      transition: color .12s;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .site-nav a.nav-link:hover { color: var(--text-1); text-decoration: none; }
+    .site-nav a.nav-link.active {
+      color: var(--text-0);
+      border-bottom-color: var(--accent);
+    }
+    .site-nav .nav-spacer { flex: 1; }
+    .site-nav .nav-meta {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-2);
+      letter-spacing: .06em;
+    }
+
+    /* ── Main ────────────────────────────────────────────────────── */
+    .site-main {
+      padding: 32px 24px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    /* ── Utilities ───────────────────────────────────────────────── */
+    .card {
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 100px;
+      font-size: 10px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 16px;
+      border-radius: var(--radius);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--border2);
+      background: transparent;
+      color: var(--text-1);
+      text-decoration: none;
+      transition: border-color .12s, color .12s;
+      letter-spacing: .02em;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--text-0); text-decoration: none; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hi); border-color: var(--accent-hi); }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+  </style>
+</head>
+<body>
+  <nav class="site-nav">
+    <a href="/" class="logo">∿ un<span>code</span>.it</a>
+    <a href="/explore" class="nav-link {% block nav_explore %}{% endblock %}">Explore</a>
+    <a href="/reasoning" class="nav-link {% block nav_reasoning %}{% endblock %}">Reasoning</a>
+    <a href="/composition" class="nav-link {% block nav_composition %}{% endblock %}">Composition</a>
+    <a href="/brewing" class="nav-link {% block nav_brewing %}{% endblock %}">Brewing</a>
+    <a href="/tools" class="nav-link {% block nav_tools %}{% endblock %}">Tools</a>
+    <span class="nav-spacer"></span>
+    <button
+      id="theme-toggle"
+      title="Toggle light/dark"
+      style="background:none;border:1px solid var(--border2);border-radius:var(--radius);padding:3px 9px;cursor:pointer;color:var(--text-2);font-size:12px;font-family:var(--font-mono);transition:all .12s;margin-right:4px;"
+    >◑</button>
+    <span class="nav-meta">v0.1</span>
+  </nav>
+  <main class="site-main">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+  <script>
+    (function() {
+      var btn = document.getElementById('theme-toggle');
+      if (!btn) return;
+      function updateBtn() {
+        btn.title = document.documentElement.classList.contains('light') ? 'Switch to dark' : 'Switch to light';
+      }
+      btn.addEventListener('click', function() {
+        document.documentElement.classList.toggle('light');
+        localStorage.setItem('theme-site', document.documentElement.classList.contains('light') ? 'light' : 'dark');
+        updateBtn();
+      });
+      btn.addEventListener('mouseenter', function() { btn.style.borderColor = 'var(--border3)'; btn.style.color = 'var(--text-1)'; });
+      btn.addEventListener('mouseleave', function() { btn.style.borderColor = 'var(--border2)'; btn.style.color = 'var(--text-2)'; });
+      updateBtn();
+    })();
+  </script>
+</body>
+</html>

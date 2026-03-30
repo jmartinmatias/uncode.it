@@ -22,7 +22,7 @@ from typing import Any
 import markdown
 import urllib.request
 import urllib.error
-from flask import Flask, render_template, request, jsonify, abort, Response, stream_with_context
+from flask import Flask, render_template, request, jsonify, abort, Response, stream_with_context, redirect, send_from_directory
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -30,6 +30,7 @@ from flask import Flask, render_template, request, jsonify, abort, Response, str
 
 ROOT = Path(__file__).resolve().parent.parent
 SPECS = ROOT / "specs"
+BREWING_UI_DIST = ROOT / "brewing" / "ui" / "dist"
 IMPL = ROOT / "implementations"
 SCORES_FILE = ROOT / "council-scores" / "scores.json"
 REASONING = IMPL / "reasoning"
@@ -1560,6 +1561,397 @@ def compare_page():
                 break
 
     return render_template("compare.html", primitives=primitives)
+
+
+# ---------------------------------------------------------------------------
+# Brewing Innovation Algebra
+# ---------------------------------------------------------------------------
+
+def _brewing_stats() -> dict:
+    """Load stats from the built brewing data JSON files."""
+    data_dir = BREWING_UI_DIST.parent / "src" / "data"
+    stats: dict = {"spec_count": 0, "op_count": 0, "log_count": 0, "coverage_pct": 0}
+    try:
+        with open(data_dir / "specs.json") as f:
+            specs = json.load(f)
+            stats["spec_count"] = len(specs)
+        with open(data_dir / "operators.json") as f:
+            ops = json.load(f)
+            stats["op_count"] = len(ops)
+        with open(data_dir / "logs.json") as f:
+            logs = json.load(f)
+            stats["log_count"] = len(logs)
+        with open(data_dir / "novelty.json") as f:
+            novelty = json.load(f)
+            cells = novelty.get("cells", [])
+            total = len(cells)
+            explored = sum(1 for c in cells if c.get("status") == "explored")
+            partial = sum(1 for c in cells if c.get("status") == "partial")
+            stats["coverage_pct"] = round(((explored + partial * 0.5) / total) * 100) if total else 0
+        # Build layers for the portal template
+        LAYER_META = [
+            {"num": 1, "label": "Product", "desc": "What's in the glass", "color": "#0080ff"},
+            {"num": 2, "label": "Encounter", "desc": "How it's experienced", "color": "#e8a020"},
+            {"num": 3, "label": "Institution", "desc": "Who makes it and how", "color": "#1fb860"},
+            {"num": 4, "label": "Meta", "desc": "How we know what we know", "color": "#9b6dff"},
+        ]
+        layers = []
+        for lm in LAYER_META:
+            layer_ops = [o for o in ops if o.get("layer") == lm["num"]]
+            layers.append({**lm, "operators": layer_ops})
+        stats["layers"] = layers
+    except Exception:
+        stats["layers"] = []
+    return stats
+
+
+@app.route("/brewing")
+def brewing_portal():
+    """Brewing Innovation Algebra portal page."""
+    stats = _brewing_stats()
+    return render_template("brewing.html", **stats)
+
+
+@app.route("/brewing/app/")
+@app.route("/brewing/app")
+def brewing_app_index():
+    """Serve the Astro static site index."""
+    if not BREWING_UI_DIST.exists():
+        return "Brewing UI not built. Run: cd brewing/ui && npm run build", 503
+    return send_from_directory(str(BREWING_UI_DIST), "index.html")
+
+
+@app.route("/brewing/app/<path:filename>")
+def brewing_app_static(filename: str):
+    """Serve Astro static assets — handles sub-routes like /brewing/app/heatmap/."""
+    if not BREWING_UI_DIST.exists():
+        return "Brewing UI not built.", 503
+    filepath = BREWING_UI_DIST / filename
+    # Directory route (e.g., heatmap/) → serve index.html inside it
+    if filepath.is_dir():
+        return send_from_directory(str(filepath), "index.html")
+    return send_from_directory(str(BREWING_UI_DIST), filename)
+
+
+# ---------------------------------------------------------------------------
+# Brewing API
+# ---------------------------------------------------------------------------
+
+BREWING_INNOVATION_DIR = ROOT / "brewing" / "innovation"
+BREWING_LOGS_DIR = BREWING_INNOVATION_DIR / "logs"
+BREWING_DATA_DIR = ROOT / "brewing" / "ui" / "src" / "data"
+BREWING_BUILD_SCRIPT = ROOT / "brewing" / "ui" / "src" / "scripts" / "build-data.mjs"
+
+
+def _rebuild_brewing_data():
+    """Re-run build-data.mjs to regenerate JSON files."""
+    import subprocess
+    result = subprocess.run(
+        ["node", str(BREWING_BUILD_SCRIPT)],
+        capture_output=True, text=True,
+        cwd=str(ROOT / "brewing" / "ui")
+    )
+    return result.returncode == 0, result.stdout + result.stderr
+
+
+def _find_log_file(log_id: str) -> Path | None:
+    """Find a log markdown file by its frontmatter id field."""
+    for md_file in BREWING_LOGS_DIR.rglob("*.md"):
+        if md_file.name == "TEMPLATE.md":
+            continue
+        text = md_file.read_text(encoding="utf-8")
+        m = re.search(r"^id:\s*(.+)$", text, re.MULTILINE)
+        if m and m.group(1).strip() == log_id:
+            return md_file
+    return None
+
+
+@app.route("/brewing/api/log/<log_id>/evaluate", methods=["PUT"])
+def brewing_log_evaluate(log_id: str):
+    """Update a log's evaluation fields (status, sensory_score, notes) in its frontmatter."""
+    data = request.get_json(force=True, silent=True) or {}
+    status = data.get("status", "").strip()
+    sensory_score = data.get("sensory_score")
+    notes = data.get("notes", "").strip()
+
+    log_file = _find_log_file(log_id)
+    if not log_file:
+        return jsonify({"ok": False, "error": f"Log not found: {log_id}"}), 404
+
+    text = log_file.read_text(encoding="utf-8")
+
+    # Update frontmatter fields
+    def set_fm_field(text: str, key: str, value: str) -> str:
+        pattern = rf"^({key}:\s*)(.*)$"
+        replacement = rf"\g<1>{value}"
+        new_text, n = re.subn(pattern, replacement, text, flags=re.MULTILINE)
+        if n == 0:
+            # Insert after last frontmatter line
+            new_text = re.sub(r"(^---\n[\s\S]*?)(---)", rf"\1{key}: {value}\n\2", text, count=1)
+        return new_text
+
+    if status:
+        text = set_fm_field(text, "status", status)
+    if sensory_score is not None:
+        try:
+            score_val = float(sensory_score)
+            text = set_fm_field(text, "sensory_score", f"{score_val:.1f}")
+        except (ValueError, TypeError):
+            pass
+    if notes:
+        # Append or replace evaluation notes section
+        if "## Evaluation Notes" in text:
+            text = re.sub(
+                r"## Evaluation Notes\n[\s\S]*?(?=\n##|\Z)",
+                f"## Evaluation Notes\n{notes}\n\n",
+                text
+            )
+        else:
+            text = text.rstrip() + f"\n\n## Evaluation Notes\n{notes}\n"
+
+    log_file.write_text(text, encoding="utf-8")
+
+    # Rebuild data JSON
+    ok, output = _rebuild_brewing_data()
+    return jsonify({"ok": ok, "rebuilt": ok, "output": output[:500] if output else ""})
+
+
+@app.route("/brewing/api/experiment/create", methods=["POST"])
+def brewing_experiment_create():
+    """Create a new experiment log file from scaffold parameters."""
+    import uuid
+    from datetime import date
+
+    data = request.get_json(force=True, silent=True) or {}
+    operator = data.get("operator", "").strip()
+    base_spec = data.get("base_spec", "").strip()
+    layer = int(data.get("layer", 1))
+    title = data.get("title", "").strip()
+    brewer = data.get("brewer", "house").strip()
+    mechanism = data.get("mechanism", "").strip()
+    expected_delta = data.get("expected_delta", "").strip()
+    failure_mode = data.get("failure_mode", "").strip()
+    success_criteria = data.get("success_criteria", "").strip()
+    prior_log = data.get("prior_log", "").strip() or "null"
+    batch_size = data.get("batch_size", "").strip()
+
+    if not operator or not title:
+        return jsonify({"ok": False, "error": "operator and title are required"}), 400
+
+    today = date.today().isoformat()
+    short_id = str(uuid.uuid4())[:8]
+    log_id = f"{operator}-{short_id}"
+    safe_title = re.sub(r"[^a-z0-9-]", "-", title.lower())[:48].strip("-")
+    filename = f"{operator}-{safe_title}.md"
+
+    batch_line = f"\nbatch_size: {batch_size}" if batch_size else ""
+
+    mech_block = mechanism or "[How does this operator create the expected change?]"
+    delta_block = expected_delta or "[What specific sensory or measurable change do you expect?]"
+    fail_block = failure_mode or "[What result would falsify this hypothesis?]"
+    success_block = success_criteria or "[Define measurable or sensory criteria for success.]"
+
+    # Determine spec level for reference link
+    spec_parts = base_spec.split("/")
+    spec_slug = spec_parts[0]
+    spec_level = spec_parts[1].lower() if len(spec_parts) > 1 else "ln"
+
+    content = f"""---
+id: {log_id}
+date: {today}
+brewer: {brewer}
+layer: {layer}
+operator: {operator}
+base_spec: {base_spec}
+prior_log: {prior_log}
+status: hypothesis
+sensory_score: null{batch_line}
+---
+
+# {title}
+
+## Hypothesis
+
+**Expression:** `{operator}(recipe: {base_spec})`
+
+**Mechanism:**
+{mech_block}
+
+**Expected delta:**
+{delta_block}
+
+**Failure mode:**
+{fail_block}
+
+**Success criteria:**
+{success_block}
+
+## Brew Day Plan
+
+- [ ] Water chemistry adjusted to style profile
+- [ ] Mash temperature logged at start and end
+- [ ] Pre-boil gravity measured
+- [ ] OG measured and recorded at pitch
+- [ ] Fermentation temperature logged daily
+- [ ] FG confirmed before packaging
+- [ ] Sensory at packaging
+
+## Brew Record
+
+| Parameter | Target | Actual |
+|---|---|---|
+| OG | — | |
+| FG | — | |
+| ABV | — | |
+| Mash temp | — | |
+| Pitch temp | — | |
+| Peak temp | — | |
+
+## Sensory Notes
+
+### Packaging (Day 0)
+
+[First impressions.]
+
+### 2 weeks
+
+[Changes from Day 0.]
+
+### 4 weeks
+
+[Final evaluation. Compare against hypothesis.]
+
+## Evaluation Notes
+
+[Overall conclusion: did the result match the hypothesis? What does this tell us about the spec?]
+
+## Next
+
+- Operator: {operator}
+- Target spec: {base_spec}
+- Parameter: [Which spec parameter did this experiment test?]
+- Why: [What did we learn?]
+"""
+
+    out_dir = BREWING_LOGS_DIR / "examples"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / filename
+    out_file.write_text(content, encoding="utf-8")
+
+    ok, output = _rebuild_brewing_data()
+
+    # Return full experiment data for the result view
+    return jsonify({
+        "ok": ok,
+        "id": log_id,
+        "file": str(out_file.relative_to(ROOT)),
+        "filename": filename,
+        "rebuilt": ok,
+        "title": title,
+        "operator": operator,
+        "base_spec": base_spec,
+        "layer": layer,
+        "brewer": brewer,
+        "date": today,
+        "mechanism": mechanism,
+        "expected_delta": expected_delta,
+        "failure_mode": failure_mode,
+        "success_criteria": success_criteria,
+    })
+
+
+@app.route("/brewing/api/logs", methods=["GET"])
+def brewing_api_logs():
+    """Return the current logs JSON."""
+    logs_file = BREWING_DATA_DIR / "logs.json"
+    if not logs_file.exists():
+        return jsonify([])
+    return jsonify(json.loads(logs_file.read_text()))
+
+
+@app.route("/brewing/api/log/<log_id>", methods=["GET"])
+def brewing_log_get(log_id: str):
+    """Return a single log's full data."""
+    # First check logs.json
+    logs_file = BREWING_DATA_DIR / "logs.json"
+    if logs_file.exists():
+        logs = json.loads(logs_file.read_text())
+        for log in logs:
+            if log.get("id") == log_id:
+                return jsonify({"ok": True, "log": log})
+    # Fall back to scanning markdown
+    log_file = _find_log_file(log_id)
+    if not log_file:
+        return jsonify({"ok": False, "error": f"Log not found: {log_id}"}), 404
+    text = log_file.read_text(encoding="utf-8")
+    # Parse frontmatter
+    fm = {}
+    fm_match = re.match(r"^---\n([\s\S]*?)\n---", text)
+    if fm_match:
+        for line in fm_match.group(1).split("\n"):
+            kv = line.split(":", 1)
+            if len(kv) == 2:
+                fm[kv[0].strip()] = kv[1].strip()
+    return jsonify({"ok": True, "log": fm})
+
+
+@app.route("/brewing/api/spec/<path:slug>", methods=["GET"])
+def brewing_spec_get(slug: str):
+    """Return parsed recipe parameters for a spec slug."""
+    slug_clean = slug.split("/")[0].lower()
+    specs_root = ROOT / "brewing" / "specs"
+
+    spec_file = None
+    for md_file in specs_root.rglob("spec.md"):
+        if md_file.parent.name == slug_clean:
+            spec_file = md_file
+            break
+
+    if not spec_file:
+        return jsonify({"ok": False, "error": f"Spec not found: {slug_clean}"}), 404
+
+    text = spec_file.read_text(encoding="utf-8")
+
+    # Parse Recipe Parameters table rows
+    params: dict[str, dict] = {}
+    table_match = re.search(
+        r"## Recipe Parameters\n\n\|[^\n]+\|\n\|[^\n]+\|\n((?:\|[^\n]+\|\n?)*)",
+        text
+    )
+    if table_match:
+        for row in table_match.group(1).strip().split("\n"):
+            cells = [c.strip() for c in row.split("|") if c.strip()]
+            if len(cells) >= 2:
+                key = cells[0]
+                val_range = cells[1]
+                ref = cells[2] if len(cells) >= 3 else ""
+                params[key] = {"range": val_range, "reference": ref}
+
+    # Parse Properties bullets for short range summaries
+    properties: dict[str, str] = {}
+    props_match = re.search(r"## Properties\n([\s\S]*?)(?=\n##|\Z)", text)
+    if props_match:
+        for line in props_match.group(1).split("\n"):
+            m = re.match(r"^- \*\*(.+?)\*\*\s*[—\-]\s*(.+?)(?:;|$)", line)
+            if m:
+                properties[m.group(1).strip()] = m.group(2).strip()
+
+    # Pull frontmatter fields
+    fm: dict[str, str] = {}
+    fm_match = re.match(r"^---\n([\s\S]*?)\n---", text)
+    if fm_match:
+        for line in fm_match.group(1).split("\n"):
+            kv = line.split(":", 1)
+            if len(kv) == 2:
+                fm[kv[0].strip()] = kv[1].strip()
+
+    return jsonify({
+        "ok": True,
+        "slug": slug_clean,
+        "level": fm.get("level", ""),
+        "params": params,
+        "properties": properties,
+    })
 
 
 # ---------------------------------------------------------------------------
