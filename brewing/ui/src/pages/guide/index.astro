@@ -2,6 +2,7 @@
 import Base from "../../layouts/Base.astro";
 import specs from "../../data/specs.json";
 import operators from "../../data/operators.json";
+import philosophies from "../../data/philosophies.json";
 
 const l5 = (specs as any[]).filter((s: any) => s.level === "L5");
 const l7 = (specs as any[]).filter((s: any) => s.level === "L7");
@@ -323,12 +324,39 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
           <div style="font-size:10px;color:var(--muted);margin-top:4px;font-style:italic;">This is not pessimism — it is scientific discipline. Every good hypothesis names its own death condition.</div>
         </div>
         <div>
-          <label class="hypo-label" style="color:var(--green);">Success criteria <span style="color:var(--muted);font-weight:400;font-size:10px;">· what observable outcome confirms the hypothesis?</span></label>
-          <textarea
-            x-model="successCriteria"
-            placeholder="e.g. Sensory panel scores pear ester ≥ 3/5; FG ≤ 1.010; no fusel alcohol detected"
-            style="width:100%;height:55px;resize:vertical;border-color:rgba(34,197,94,0.3);"
-          ></textarea>
+          <label class="hypo-label" style="color:var(--green);">Success criteria <span style="color:var(--muted);font-weight:400;font-size:10px;">· measurable outcomes that confirm the hypothesis, mapped to value axes</span></label>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+            <template x-for="(c, i) in criteria" :key="i">
+              <div style="display:grid;grid-template-columns:1fr 160px auto;gap:6px;align-items:center;">
+                <input
+                  type="text"
+                  x-model="criteria[i].text"
+                  placeholder="e.g. Pear ester ≥ 3/5 at packaging"
+                  style="padding:7px 10px;font-size:12px;border-radius:var(--radius);border:1px solid rgba(34,197,94,0.3);background:var(--surface);color:var(--text);"
+                />
+                <select
+                  x-model="criteria[i].axis"
+                  style="padding:7px 8px;font-size:11px;font-family:var(--font-mono);border-radius:var(--radius);border:1px solid var(--border2);background:var(--surface);color:var(--text2);"
+                >
+                  <option value="">— no axis —</option>
+                  <template x-for="phi in phiAxes" :key="phi.slug">
+                    <option x-bind:value="phi.slug" x-text="phi.title"></option>
+                  </template>
+                </select>
+                <button
+                  x-on:click="removeCriterion(i)"
+                  x-bind:disabled="criteria.length <= 1"
+                  style="padding:6px 8px;font-size:11px;background:none;border:1px solid var(--border);border-radius:var(--radius);color:var(--muted);cursor:pointer;"
+                  title="Remove criterion"
+                >×</button>
+              </div>
+            </template>
+            <button
+              x-on:click="addCriterion()"
+              class="btn-ghost"
+              style="font-size:11px;align-self:flex-start;margin-top:2px;"
+            >+ Add criterion</button>
+          </div>
         </div>
       </div>
 
@@ -406,10 +434,19 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
                 <div style="font-size:9px;color:#ef4444;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;">Failure mode</div>
                 <div style="font-size:12px;color:var(--text2);line-height:1.55;border-left:2px solid #ef4444;padding-left:10px;" x-text="failureMode"></div>
               </div>
-              <template x-if="successCriteria">
+              <template x-if="validCriteria.length > 0">
                 <div>
                   <div style="font-size:9px;color:var(--green);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:3px;">Success criteria</div>
-                  <div style="font-size:12px;color:var(--text2);line-height:1.55;border-left:2px solid var(--green);padding-left:10px;" x-text="successCriteria"></div>
+                  <div style="border-left:2px solid var(--green);padding-left:10px;display:flex;flex-direction:column;gap:4px;">
+                    <template x-for="(c, i) in validCriteria" :key="i">
+                      <div style="font-size:12px;color:var(--text2);line-height:1.4;">
+                        <span x-text="c.text"></span>
+                        <template x-if="c.axis">
+                          <span style="font-family:var(--font-mono);font-size:10px;color:var(--accent-hi);margin-left:6px;" x-text="'[' + c.axis + ']'"></span>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
                 </div>
               </template>
             </div>
@@ -576,10 +613,19 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
                 <div style="font-size:9px;color:#ef4444;font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">Failure mode</div>
                 <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid #ef4444;padding-left:10px;" x-text="result.failure_mode || failureMode"></div>
               </div>
-              <template x-if="successCriteria">
+              <template x-if="validCriteria.length > 0">
                 <div>
                   <div style="font-size:9px;color:var(--green);font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px;">Success criteria</div>
-                  <div style="font-size:12px;color:var(--text2);line-height:1.6;border-left:2px solid var(--green);padding-left:10px;" x-text="result.success_criteria || successCriteria"></div>
+                  <div style="border-left:2px solid var(--green);padding-left:10px;display:flex;flex-direction:column;gap:4px;">
+                    <template x-for="(c, i) in validCriteria" :key="i">
+                      <div style="font-size:12px;color:var(--text2);line-height:1.4;">
+                        <span x-text="c.text"></span>
+                        <template x-if="c.axis">
+                          <span style="font-family:var(--font-mono);font-size:10px;color:var(--accent-hi);margin-left:6px;" x-text="'[' + c.axis + ']'"></span>
+                        </template>
+                      </div>
+                    </template>
+                  </div>
                 </div>
               </template>
             </div>
@@ -710,6 +756,8 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
     ],
   };
 
+  const PHI_AXES = ${JSON.stringify((philosophies as any[]).map((p: any) => ({ slug: p.slug, title: p.title.split('—')[0].split('(')[0].trim() })))};
+
   const OP_HINTS = {
     fix:        { mech_hint: "e.g. Precise mash temp (65°C) + WY3787 fermentation produces canonical ester/phenol balance for this style", delta_hint: "e.g. Beer matches style OG, FG, IBU, SRM targets within ±5%", fail_hint: "e.g. FG > 1.012 (underattenuation) or visible haze (protein/yeast)" },
     substitute: { mech_hint: "e.g. WY1214 produces more isoamyl acetate and less 4VG than WY3787, shifting the ester:phenol ratio toward fruit-forward", delta_hint: "e.g. Banana ester character dominates; spice character recedes; mouthfeel unchanged", fail_hint: "e.g. Attenuation drops below 80% (strain unsuitable for high-gravity wort)" },
@@ -727,7 +775,8 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
         mechanism: "",
         expectedDelta: "",
         failureMode: "",
-        successCriteria: "",
+        criteria: [{ text: "", axis: "" }],
+        phiAxes: PHI_AXES,
         expTitle: "",
         brewerName: "",
         copied: false,
@@ -761,7 +810,19 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
           this.mechanism = "";
           this.expectedDelta = "";
           this.failureMode = "";
-          this.successCriteria = "";
+          this.criteria = [{ text: "", axis: "" }];
+        },
+
+        addCriterion() {
+          this.criteria.push({ text: "", axis: "" });
+        },
+
+        removeCriterion(i) {
+          if (this.criteria.length > 1) this.criteria.splice(i, 1);
+        },
+
+        get validCriteria() {
+          return this.criteria.filter(c => c.text.trim());
         },
 
         brewChecklist() {
@@ -805,7 +866,7 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
                 mechanism: this.mechanism,
                 expected_delta: this.expectedDelta,
                 failure_mode: this.failureMode,
-                success_criteria: this.successCriteria,
+                criteria: this.validCriteria,
               }),
             });
             const data = await resp.json();

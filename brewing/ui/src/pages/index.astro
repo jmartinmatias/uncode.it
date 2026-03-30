@@ -310,6 +310,28 @@ const activeOk = active >= 2 && active <= 4;
               </label>
             </template>
           </div>
+          <!-- Criteria checkboxes (only when log has structured criteria) -->
+          <template x-if="selectedLog && selectedLog.criteria && selectedLog.criteria.length > 0">
+            <div style="margin-bottom:10px;padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);">
+              <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--green);font-family:var(--font-mono);margin-bottom:6px;">Success Criteria — mark met/unmet</div>
+              <div style="display:flex;flex-direction:column;gap:5px;">
+                <template x-for="(c, i) in selectedLog.criteria" :key="i">
+                  <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
+                    <input type="checkbox"
+                      x-bind:checked="criteriaOutcomes[i] === true"
+                      x-on:change="criteriaOutcomes[i] = $event.target.checked"
+                      style="margin-top:2px;accent-color:var(--green);flex-shrink:0;" />
+                    <div>
+                      <span style="font-size:11px;color:var(--text2);" x-text="c.text"></span>
+                      <template x-if="c.axis">
+                        <span style="font-family:var(--font-mono);font-size:9px;color:var(--accent-hi);margin-left:5px;" x-text="'[' + c.axis + ']'"></span>
+                      </template>
+                    </div>
+                  </label>
+                </template>
+              </div>
+            </div>
+          </template>
           <div style="display:flex;align-items:center;gap:8px;">
             <button x-on:click="submitEvaluation()"
               x-bind:disabled="evaluating"
@@ -590,6 +612,7 @@ const activeOk = active >= 2 && active <= 4;
           showEvalForm: false,
           evaluating: false,
           evalParams: {},
+          criteriaOutcomes: {},
           evalError: null,
 
           init: function() {
@@ -605,6 +628,7 @@ const activeOk = active >= 2 && active <= 4;
             this.selectedLog = logsData.find(function(l) { return l.id === id; }) || null;
             this.showEvalForm = false;
             this.evalParams = {};
+            this.criteriaOutcomes = {};
             this.evalError = null;
           },
 
@@ -706,10 +730,19 @@ const activeOk = active >= 2 && active <= 4;
               if (v !== "" && v != null) params[k] = v;
             });
             try {
+              // Build criteria_outcomes from checkboxes
+              var criteriaOutcomesArr = null;
+              if (log.criteria && log.criteria.length > 0) {
+                criteriaOutcomesArr = log.criteria.map(function(c, i) {
+                  return { index: i, met: self.criteriaOutcomes[i] === true };
+                });
+              }
+              var payload = { observed_params: params };
+              if (criteriaOutcomesArr) payload.criteria_outcomes = criteriaOutcomesArr;
               var resp = await fetch("/brewing/api/log/" + log.id + "/evaluate", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ observed_params: params }),
+                body: JSON.stringify(payload),
               });
               var result = await resp.json();
               if (result.ok && result.amendment_proposals && result.amendment_proposals.length > 0) {

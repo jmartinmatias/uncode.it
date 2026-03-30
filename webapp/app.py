@@ -1941,6 +1941,7 @@ def brewing_log_evaluate(log_id: str):
     sensory_score = data.get("sensory_score")
     notes = data.get("notes", "").strip()
     observed_params = data.get("observed_params") or {}  # {og: 1.074, fg: 1.010, ...}
+    criteria_outcomes = data.get("criteria_outcomes")  # [{index, met}] or None
 
     log_file = _find_log_file(log_id)
     if not log_file:
@@ -1998,6 +1999,13 @@ def brewing_log_evaluate(log_id: str):
                         text, "amendment_proposals",
                         json.dumps(proposals, separators=(",", ":"))
                     )
+
+    # Store criteria outcomes if provided
+    if criteria_outcomes and isinstance(criteria_outcomes, list):
+        text = _set_fm_field(
+            text, "criteria_outcomes",
+            json.dumps(criteria_outcomes, separators=(",", ":"))
+        )
 
     log_file.write_text(text, encoding="utf-8")
     ok, output = _rebuild_brewing_data()
@@ -2088,6 +2096,7 @@ def brewing_experiment_create():
     expected_delta = data.get("expected_delta", "").strip()
     failure_mode = data.get("failure_mode", "").strip()
     success_criteria = data.get("success_criteria", "").strip()
+    criteria = data.get("criteria")  # [{text, axis}] array from guide wizard
     prior_log = data.get("prior_log", "").strip() or "null"
     batch_size = data.get("batch_size", "").strip()
 
@@ -2101,6 +2110,16 @@ def brewing_experiment_create():
     filename = f"{operator}-{safe_title}.md"
 
     batch_line = f"\nbatch_size: {batch_size}" if batch_size else ""
+
+    # Serialize structured criteria to frontmatter JSON; fall back to free-text
+    criteria_line = ""
+    if criteria and isinstance(criteria, list) and len(criteria) > 0:
+        valid_criteria = [c for c in criteria if isinstance(c, dict) and c.get("text", "").strip()]
+        if valid_criteria:
+            criteria_line = f"\ncriteria: {json.dumps(valid_criteria, separators=(',', ':'))}"
+            # If no free-text success_criteria, synthesize from structured list
+            if not success_criteria:
+                success_criteria = "; ".join(c["text"] for c in valid_criteria)
 
     mech_block = mechanism or "[How does this operator create the expected change?]"
     delta_block = expected_delta or "[What specific sensory or measurable change do you expect?]"
@@ -2121,7 +2140,7 @@ operator: {operator}
 base_spec: {base_spec}
 prior_log: {prior_log}
 status: hypothesis
-sensory_score: null{batch_line}
+sensory_score: null{batch_line}{criteria_line}
 ---
 
 # {title}

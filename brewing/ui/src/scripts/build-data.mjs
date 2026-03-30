@@ -93,6 +93,18 @@ function parseLogs() {
       try { amendmentProposals = JSON.parse(fm.amendment_proposals); } catch (_) {}
     }
 
+    // Parse structured criteria [{text, axis}] — may be JSON or absent
+    let criteria = null;
+    if (fm.criteria) {
+      try { criteria = JSON.parse(fm.criteria); } catch (_) {}
+    }
+
+    // Parse criteria outcomes [{index, met}]
+    let criteriaOutcomes = null;
+    if (fm.criteria_outcomes) {
+      try { criteriaOutcomes = JSON.parse(fm.criteria_outcomes); } catch (_) {}
+    }
+
     logs.push({
       id: fm.id,
       date: fm.date || "",
@@ -110,6 +122,8 @@ function parseLogs() {
       success_criteria: fm.success_criteria || null,
       evidence_for: fm.evidence_for || null,
       amendment_proposals: amendmentProposals,
+      criteria,
+      criteria_outcomes: criteriaOutcomes,
       path: path.replace(BREWING_DIR + "/", ""),
     });
   }

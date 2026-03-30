@@ -287,6 +287,34 @@ function shortTitle(title: string) {
         </div>
       </template>
 
+      <!-- Value Evidence (Phase 3) — only for philosophy cards -->
+      <template x-if="selectedCard?.type === 'phi'">
+        <div style="margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--border);">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:8px;">Value Evidence</div>
+          <template x-if="valueEvidence(selectedCard) && valueEvidence(selectedCard).defined > 0">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+                <span style="font-family:var(--font-mono);font-size:12px;color:var(--green);"
+                  x-text="valueEvidence(selectedCard).met + ' / ' + valueEvidence(selectedCard).defined"></span>
+                <span style="font-size:11px;color:var(--muted);">criteria met</span>
+                <template x-if="valueEvidence(selectedCard).defined >= 3 && (valueEvidence(selectedCard).met / valueEvidence(selectedCard).defined) < 0.5">
+                  <span style="font-family:var(--font-mono);font-size:9px;color:#ef4444;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.25);border-radius:100px;padding:1px 6px;">⚠ consistently missed</span>
+                </template>
+              </div>
+              <div style="height:4px;background:var(--bg);border-radius:100px;overflow:hidden;">
+                <div
+                  x-bind:style="'width:' + Math.round((valueEvidence(selectedCard).met / valueEvidence(selectedCard).defined) * 100) + '%;height:100%;background:var(--green);border-radius:100px;transition:width .3s;'"
+                ></div>
+              </div>
+            </div>
+          </template>
+          <div x-show="!valueEvidence(selectedCard) || valueEvidence(selectedCard).defined === 0"
+            style="font-size:11px;color:var(--muted);font-style:italic;">
+            No criteria mapped to this axis yet.
+          </div>
+        </div>
+      </template>
+
       <!-- Role preview -->
       <div>
         <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Role</div>
@@ -537,6 +565,25 @@ function shortTitle(title: string) {
           if (!map) return false;
           return map.primary === axisIndex || map.secondary === axisIndex;
         });
+      },
+
+      // Phase 3: count criteria defined and met for a given philosophy axis slug
+      valueEvidence(card) {
+        if (!card || card.type !== "phi") return null;
+        const slug = card.slug;
+        let defined = 0, met = 0;
+        for (const log of this.allLogs) {
+          if (!log.criteria || !Array.isArray(log.criteria)) continue;
+          log.criteria.forEach((c, i) => {
+            if (c.axis !== slug) return;
+            defined++;
+            if (log.criteria_outcomes && Array.isArray(log.criteria_outcomes)) {
+              const outcome = log.criteria_outcomes.find(o => o.index === i);
+              if (outcome && outcome.met) met++;
+            }
+          });
+        }
+        return { defined, met };
       },
 
       init() {
