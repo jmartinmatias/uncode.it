@@ -1,0 +1,66 @@
+name: Brewing Algebra Validation
+
+on:
+  push:
+    paths:
+      - 'brewing/specs/**'
+      - 'brewing/innovation/operators/**'
+      - 'brewing/innovation/logs/**'
+      - 'brewing/innovation/NOVELTY_MAP.md'
+  pull_request:
+    paths:
+      - 'brewing/specs/**'
+      - 'brewing/innovation/operators/**'
+      - 'brewing/innovation/logs/**'
+      - 'brewing/innovation/NOVELTY_MAP.md'
+
+jobs:
+  validate-specs:
+    name: Validate spec and operator files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run spec validation
+        run: |
+          python brewing/innovation/tools/validate_specs.py
+        working-directory: ${{ github.workspace }}
+
+  validate-novelty-map:
+    name: Check novelty map is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check novelty map
+        run: |
+          python brewing/innovation/tools/rebuild_novelty_map.py --check
+        working-directory: ${{ github.workspace }}
+
+  slo-report:
+    name: Pipeline SLO report (informational)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/repo'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run SLO check
+        # Informational only on main branch — does not fail the build
+        run: |
+          python brewing/innovation/tools/slo_check.py || true
+        working-directory: ${{ github.workspace }}
