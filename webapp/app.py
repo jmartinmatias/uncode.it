@@ -1605,6 +1605,13 @@ def _brewing_stats() -> dict:
     return stats
 
 
+@app.route("/")
+def root_redirect():
+    """Redirect root to the brewing app."""
+    from flask import redirect
+    return redirect("/brewing/app/")
+
+
 @app.route("/brewing")
 def brewing_portal():
     """Brewing Innovation Algebra portal page."""
@@ -1643,6 +1650,172 @@ BREWING_DATA_DIR = ROOT / "brewing" / "ui" / "src" / "data"
 BREWING_BUILD_SCRIPT = ROOT / "brewing" / "ui" / "src" / "scripts" / "build-data.mjs"
 
 
+def _set_fm_field(text: str, key: str, value: str) -> str:
+    """Insert or replace a frontmatter key: value line (single-line values only)."""
+    pattern = rf"^({re.escape(key)}:\s*)(.*)$"
+    new_text, n = re.subn(pattern, rf"\g<1>{value}", text, flags=re.MULTILINE)
+    if n == 0:
+        new_text = re.sub(r"(^---\n[\s\S]*?)(---)", rf"\1{key}: {value}\n\2", text, count=1)
+    return new_text
+
+
+def _parse_range(range_str: str):
+    """Parse a spec range string → (min_val, max_val) floats or (None, None).
+
+    Handles: '1.068–1.082', '25–35', '8.0–9.5%', '3.8–4.5', '64–66°C', '60–90 min'
+    """
+    cleaned = re.sub(r"[%°C\svol]|min$|weeks?$|at.*$", "", range_str.strip(), flags=re.IGNORECASE)
+    cleaned = cleaned.replace("–", "-").replace("—", "-")
+    m = re.match(r"^([\d.]+)-([\d.]+)$", cleaned)
+    if m:
+        try:
+            return float(m.group(1)), float(m.group(2))
+        except ValueError:
+            pass
+    try:
+        v = float(cleaned)
+        return v, v
+    except ValueError:
+        return None, None
+
+
+def _get_spec_params_internal(slug: str) -> dict | None:
+    """Return {param_key: {range, reference}} for a spec slug, or None."""
+    slug_clean = slug.lower().split("/")[0]
+    specs_root = ROOT / "brewing" / "specs"
+    spec_file = None
+    for md_file in specs_root.rglob("spec.md"):
+        if md_file.parent.name == slug_clean:
+            spec_file = md_file
+            break
+    if not spec_file:
+        return None
+    text = spec_file.read_text(encoding="utf-8")
+    params: dict = {}
+    table_match = re.search(
+        r"## Recipe Parameters\n\n\|[^\n]+\|\n\|[^\n]+\|\n((?:\|[^\n]+\|\n?)*)",
+        text
+    )
+    if table_match:
+        for row in table_match.group(1).strip().split("\n"):
+            cells = [c.strip() for c in row.split("|") if c.strip()]
+            if len(cells) >= 2:
+                params[cells[0]] = {
+                    "range": cells[1],
+                    "reference": cells[2] if len(cells) >= 3 else "",
+                }
+    return params or None
+
+
+def _generate_proposals(spec_params: dict, observed: dict, spec_slug: str) -> list:
+    """Compare observed param values against spec ranges; return amendment proposal list."""
+    proposals = []
+    for obs_key, obs_raw in observed.items():
+        try:
+            obs_val = float(obs_raw)
+        except (ValueError, TypeError):
+            continue
+        # Match spec param by case-insensitive key
+        spec_key = spec_entry = None
+        for k, v in spec_params.items():
+            if k.lower().replace(" ", "_") == obs_key.lower().replace(" ", "_") \
+                    or k.lower() == obs_key.lower():
+                spec_key, spec_entry = k, v
+                break
+        if not spec_entry:
+            continue
+        range_min, range_max = _parse_range(spec_entry.get("range", ""))
+        if range_min is None:
+            continue
+
+        within = range_min <= obs_val <= range_max
+        orig_range = spec_entry["range"]
+        # Detect separator
+        sep = "–" if "–" in orig_range else ("-" if "-" in orig_range else "–")
+
+        def same_precision(boundary_str: str, val: float) -> str:
+            decimals = len(boundary_str.split(".")[-1]) if "." in boundary_str else 0
+            return f"{val:.{decimals}f}"
+
+        if not within:
+            parts = orig_range.replace("–", "-").replace("—", "-").split("-")
+            lo_str = parts[0].strip()
+            hi_str = parts[-1].strip() if len(parts) > 1 else lo_str
+            if obs_val < range_min:
+                new_lo = same_precision(lo_str, obs_val)
+                suggested_range = f"{new_lo}{sep}{hi_str}"
+                direction = "below_lower"
+                suggestion = (
+                    f"Observed {obs_val} is below the lower bound of {range_min}. "
+                    f"Consider reducing lower bound. Suggested range: {suggested_range}"
+                )
+            else:
+                new_hi = same_precision(hi_str, obs_val)
+                suggested_range = f"{lo_str}{sep}{new_hi}"
+                direction = "above_upper"
+                suggestion = (
+                    f"Observed {obs_val} exceeds the upper bound of {range_max}. "
+                    f"Consider extending upper bound. Suggested range: {suggested_range}"
+                )
+        else:
+            suggested_range = None
+            mid = (range_min + range_max) / 2
+            if obs_val < mid:
+                direction, suggestion = "lower_half", (
+                    f"Observed {obs_val} is within range ({orig_range}), lower half. "
+                    "Confirms lower bound; upper bound unverified by this observation."
+                )
+            else:
+                direction, suggestion = "upper_half", (
+                    f"Observed {obs_val} confirms range ({orig_range}). No update required."
+                )
+
+        proposals.append({
+            "spec": spec_slug,
+            "parameter": spec_key,
+            "current_range": orig_range,
+            "reference": spec_entry.get("reference", ""),
+            "observed": obs_val,
+            "within_range": within,
+            "direction": direction,
+            "suggestion": suggestion,
+            "suggested_range": suggested_range,
+            "resolution": None,
+            "resolved_at": None,
+            "rationale": None,
+        })
+    return proposals
+
+
+def _update_spec_parameter(spec_slug: str, parameter: str, new_range: str, amended_by: str) -> bool:
+    """Surgical update of a Recipe Parameters table row and last_amended_by in a spec file."""
+    slug_clean = spec_slug.lower()
+    specs_root = ROOT / "brewing" / "specs"
+    spec_file = None
+    for md_file in specs_root.rglob("spec.md"):
+        if md_file.parent.name == slug_clean:
+            spec_file = md_file
+            break
+    if not spec_file:
+        return False
+
+    text = spec_file.read_text(encoding="utf-8")
+
+    # Replace the matching table row's range cell
+    # Row format: | OG | 1.068–1.082 | 1.072 |
+    def replace_row(m: re.Match) -> str:
+        cells = m.group(0).split("|")
+        if len(cells) >= 4 and cells[1].strip().lower() == parameter.lower():
+            cells[2] = f" {new_range} "
+            return "|".join(cells)
+        return m.group(0)
+
+    text = re.sub(r"\|[^\n|]+\|[^\n|]+\|[^\n|]*\|", replace_row, text)
+    text = _set_fm_field(text, "last_amended_by", amended_by)
+    spec_file.write_text(text, encoding="utf-8")
+    return True
+
+
 def _rebuild_brewing_data():
     """Re-run build-data.mjs to regenerate JSON files."""
     import subprocess
@@ -1668,11 +1841,12 @@ def _find_log_file(log_id: str) -> Path | None:
 
 @app.route("/brewing/api/log/<log_id>/evaluate", methods=["PUT"])
 def brewing_log_evaluate(log_id: str):
-    """Update a log's evaluation fields (status, sensory_score, notes) in its frontmatter."""
+    """Update a log's evaluation fields and generate parameter-level amendment proposals."""
     data = request.get_json(force=True, silent=True) or {}
     status = data.get("status", "").strip()
     sensory_score = data.get("sensory_score")
     notes = data.get("notes", "").strip()
+    observed_params = data.get("observed_params") or {}  # {og: 1.074, fg: 1.010, ...}
 
     log_file = _find_log_file(log_id)
     if not log_file:
@@ -1680,26 +1854,15 @@ def brewing_log_evaluate(log_id: str):
 
     text = log_file.read_text(encoding="utf-8")
 
-    # Update frontmatter fields
-    def set_fm_field(text: str, key: str, value: str) -> str:
-        pattern = rf"^({key}:\s*)(.*)$"
-        replacement = rf"\g<1>{value}"
-        new_text, n = re.subn(pattern, replacement, text, flags=re.MULTILINE)
-        if n == 0:
-            # Insert after last frontmatter line
-            new_text = re.sub(r"(^---\n[\s\S]*?)(---)", rf"\1{key}: {value}\n\2", text, count=1)
-        return new_text
-
     if status:
-        text = set_fm_field(text, "status", status)
+        text = _set_fm_field(text, "status", status)
     if sensory_score is not None:
         try:
             score_val = float(sensory_score)
-            text = set_fm_field(text, "sensory_score", f"{score_val:.1f}")
+            text = _set_fm_field(text, "sensory_score", f"{score_val:.1f}")
         except (ValueError, TypeError):
             pass
     if notes:
-        # Append or replace evaluation notes section
         if "## Evaluation Notes" in text:
             text = re.sub(
                 r"## Evaluation Notes\n[\s\S]*?(?=\n##|\Z)",
@@ -1709,11 +1872,97 @@ def brewing_log_evaluate(log_id: str):
         else:
             text = text.rstrip() + f"\n\n## Evaluation Notes\n{notes}\n"
 
+    # Generate parameter-level amendment proposals from observed values
+    proposals: list = []
+    if observed_params and isinstance(observed_params, dict):
+        fm: dict = {}
+        fm_m = re.match(r"^---\n([\s\S]*?)\n---", text)
+        if fm_m:
+            for line in fm_m.group(1).split("\n"):
+                kv = line.split(":", 1)
+                if len(kv) == 2:
+                    fm[kv[0].strip()] = kv[1].strip()
+        base_spec = fm.get("base_spec", "")
+        if base_spec:
+            spec_slug = base_spec.split(",")[0].strip().split("/")[0].lower()
+            spec_params = _get_spec_params_internal(spec_slug)
+            if spec_params:
+                proposals = _generate_proposals(spec_params, observed_params, spec_slug)
+                if proposals:
+                    text = _set_fm_field(
+                        text, "amendment_proposals",
+                        json.dumps(proposals, separators=(",", ":"))
+                    )
+
+    log_file.write_text(text, encoding="utf-8")
+    ok, output = _rebuild_brewing_data()
+    return jsonify({
+        "ok": ok, "rebuilt": ok,
+        "amendment_proposals": proposals,
+        "output": output[:500] if output else "",
+    })
+
+
+@app.route("/brewing/api/log/<log_id>/amendment/resolve", methods=["POST"])
+def brewing_amendment_resolve(log_id: str):
+    """Record accept/reject/defer on a stored amendment proposal; on accept, write back to spec."""
+    from datetime import datetime as _dt
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        index = int(data.get("index", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "index must be an integer"}), 400
+    resolution = data.get("resolution", "").strip()
+    rationale = data.get("rationale", "").strip()
+
+    if resolution not in ("accept", "reject", "defer"):
+        return jsonify({"ok": False, "error": "resolution must be accept|reject|defer"}), 400
+
+    log_file = _find_log_file(log_id)
+    if not log_file:
+        return jsonify({"ok": False, "error": f"Log not found: {log_id}"}), 404
+
+    text = log_file.read_text(encoding="utf-8")
+
+    # Read stored proposals
+    fm_m = re.match(r"^---\n([\s\S]*?)\n---", text)
+    fm: dict = {}
+    if fm_m:
+        for line in fm_m.group(1).split("\n"):
+            kv = line.split(":", 1)
+            if len(kv) == 2:
+                fm[kv[0].strip()] = kv[1].strip()
+
+    raw = fm.get("amendment_proposals", "")
+    try:
+        proposals: list = json.loads(raw) if raw else []
+    except Exception:
+        return jsonify({"ok": False, "error": "No valid amendment proposals found on this log"}), 400
+
+    if index < 0 or index >= len(proposals):
+        return jsonify({"ok": False, "error": f"Proposal index {index} out of range (have {len(proposals)})"}), 400
+
+    proposals[index]["resolution"] = resolution
+    proposals[index]["resolved_at"] = _dt.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    if rationale:
+        proposals[index]["rationale"] = rationale
+
+    text = _set_fm_field(text, "amendment_proposals", json.dumps(proposals, separators=(",", ":")))
     log_file.write_text(text, encoding="utf-8")
 
-    # Rebuild data JSON
+    # Writeback: on accept, update spec file
+    if resolution == "accept":
+        p = proposals[index]
+        if p.get("suggested_range"):
+            _update_spec_parameter(
+                spec_slug=p["spec"],
+                parameter=p["parameter"],
+                new_range=p["suggested_range"],
+                amended_by=log_id,
+            )
+
     ok, output = _rebuild_brewing_data()
-    return jsonify({"ok": ok, "rebuilt": ok, "output": output[:500] if output else ""})
+    return jsonify({"ok": ok, "proposals": proposals, "output": output[:300] if output else ""})
 
 
 @app.route("/brewing/api/experiment/create", methods=["POST"])

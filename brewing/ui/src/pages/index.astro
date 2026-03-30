@@ -290,31 +290,91 @@ const activeOk = active >= 2 && active <= 4;
         </div>
       </div>
 
-      <!-- Amendment proposal -->
-      <div x-show="amendmentProposal(selectedLog)" style="padding-top:16px;border-top:1px solid var(--border);">
-        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Amendment Proposal</div>
-        <div
-          x-bind:style="'background:var(--surface2);border:1px solid var(--border2);border-left:3px solid ' + (amendmentProposal(selectedLog)?.type === 'promote' ? 'var(--green)' : amendmentProposal(selectedLog)?.type === 'advance' ? 'var(--accent-hi)' : amendmentProposal(selectedLog)?.type === 'refine' ? 'var(--amber)' : 'var(--muted)') + ';border-radius:var(--radius);padding:10px 12px;'"
-        >
-          <div style="font-size:10px;font-weight:600;font-family:var(--font-mono);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em;"
-            x-text="amendmentProposal(selectedLog)?.label"
-          ></div>
+      <!-- Evaluate panel: enter observed params when brewed/assessed -->
+      <div x-show="selectedLog && (selectedLog.status === 'brewed' || selectedLog.status === 'assessed')"
+        style="padding-top:16px;border-top:1px solid var(--border);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">Record Observations</div>
+          <button x-on:click="showEvalForm = !showEvalForm"
+            style="font-size:9px;font-family:var(--font-mono);background:none;border:1px solid var(--border2);color:var(--muted);border-radius:var(--radius-sm);padding:2px 8px;cursor:pointer;"
+            x-text="showEvalForm ? 'hide' : 'enter params →'"></button>
+        </div>
+        <div x-show="showEvalForm" style="background:var(--surface2);border:1px solid var(--border2);border-radius:var(--radius);padding:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+            <template x-for="param in ['og','fg','abv','ibu','srm']" :key="param">
+              <label style="display:flex;flex-direction:column;gap:3px;">
+                <span style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);" x-text="param"></span>
+                <input type="number" step="any"
+                  x-model="evalParams[param]"
+                  style="background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius-sm);padding:4px 8px;color:var(--text);font-size:11px;font-family:var(--font-mono);width:100%;" />
+              </label>
+            </template>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button x-on:click="submitEvaluation()"
+              x-bind:disabled="evaluating"
+              style="font-size:10px;padding:4px 14px;border-radius:var(--radius-sm);border:1px solid var(--accent);color:var(--accent);background:none;cursor:pointer;font-family:var(--font-mono);"
+              x-text="evaluating ? 'submitting…' : 'Submit → generate proposals'"></button>
+            <span x-show="evalError" x-text="evalError" style="font-size:10px;color:#ef4444;font-family:var(--font-mono);"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Amendment proposals — real parameter-level (from log data) -->
+      <div x-show="selectedLog && selectedLog.amendment_proposals && selectedLog.amendment_proposals.length > 0"
+        style="padding-top:16px;border-top:1px solid var(--border);">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">
+          Amendment Proposals
+          <span x-text="'(' + (selectedLog?.amendment_proposals?.length || 0) + ')'"></span>
+        </div>
+        <template x-for="(p, idx) in (selectedLog?.amendment_proposals || [])" :key="idx">
+          <div style="margin-bottom:8px;"
+            x-bind:style="'background:var(--surface2);border:1px solid var(--border2);border-left:3px solid ' +
+              (p.resolution === 'accept' ? 'var(--green)' :
+               p.resolution === 'reject' ? '#ef4444' :
+               p.resolution === 'defer'  ? 'var(--border3)' :
+               p.within_range            ? 'var(--accent-hi)' : 'var(--amber)') +
+              ';border-radius:var(--radius);padding:10px 12px;'">
+            <!-- Parameter header -->
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+              <span style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:var(--text);" x-text="p.parameter"></span>
+              <span style="font-family:var(--font-mono);font-size:9px;color:var(--muted);" x-text="p.current_range"></span>
+              <span style="font-family:var(--font-mono);font-size:9px;" x-text="'→ ' + p.observed"
+                x-bind:style="p.within_range ? 'color:var(--accent-hi)' : 'color:var(--amber)'"></span>
+              <span x-show="p.suggested_range"
+                style="font-family:var(--font-mono);font-size:9px;color:var(--green);" x-text="'⟹ ' + p.suggested_range"></span>
+            </div>
+            <!-- Suggestion text -->
+            <div style="font-size:11px;color:var(--text2);line-height:1.5;margin-bottom:8px;" x-text="p.suggestion"></div>
+            <!-- Resolution state or action buttons -->
+            <div x-show="p.resolution" style="font-family:var(--font-mono);font-size:10px;display:flex;align-items:center;gap:6px;">
+              <span x-bind:style="p.resolution === 'accept' ? 'color:var(--green)' : p.resolution === 'reject' ? 'color:#ef4444' : 'color:var(--muted)'"
+                x-text="p.resolution === 'accept' ? '✓ accepted' : p.resolution === 'reject' ? '✕ rejected' : '⏸ deferred'"></span>
+              <span style="color:var(--muted);" x-text="p.resolved_at ? p.resolved_at.slice(0,10) : ''"></span>
+            </div>
+            <div x-show="!p.resolution" style="display:flex;gap:6px;">
+              <button x-on:click="resolveProposal(selectedLog.id, idx, 'accept')"
+                style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--green);color:var(--green);background:none;cursor:pointer;font-family:var(--font-mono);">Accept</button>
+              <button x-on:click="resolveProposal(selectedLog.id, idx, 'defer')"
+                style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--border2);color:var(--muted);background:none;cursor:pointer;font-family:var(--font-mono);">Defer</button>
+              <button x-on:click="resolveProposal(selectedLog.id, idx, 'reject')"
+                style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid rgba(239,68,68,0.3);color:#ef4444;background:none;cursor:pointer;font-family:var(--font-mono);">Reject</button>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <!-- Fallback heuristic proposal (no observed data yet) -->
+      <div x-show="fallbackProposal(selectedLog) && !(selectedLog?.amendment_proposals?.length)"
+        style="padding-top:16px;border-top:1px solid var(--border);">
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Score-Based Suggestion</div>
+        <div style="background:var(--surface2);border:1px solid var(--border2);border-left:3px solid var(--border3);border-radius:var(--radius);padding:10px 12px;">
+          <div style="font-size:10px;font-weight:600;font-family:var(--font-mono);margin-bottom:4px;text-transform:uppercase;letter-spacing:.05em;"
+            x-text="fallbackProposal(selectedLog)?.label"></div>
           <div style="font-size:11px;color:var(--text2);line-height:1.6;"
-            x-text="amendmentProposal(selectedLog)?.suggestion"
-          ></div>
-          <div style="display:flex;gap:6px;margin-top:10px;">
-            <button x-show="decisions[selectedLog?.id] !== 'accepted'" x-on:click="handleAmendmentAction('accept')"
-              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--green);color:var(--green);background:none;cursor:pointer;font-family:var(--font-mono);">Accept</button>
-            <span x-show="decisions[selectedLog?.id] === 'accepted'"
-              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--green);color:var(--green);background:rgba(34,197,94,0.08);font-family:var(--font-mono);">✓ Accepted</span>
-            <button x-show="decisions[selectedLog?.id] !== 'deferred'" x-on:click="handleAmendmentAction('defer')"
-              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--border2);color:var(--muted);background:none;cursor:pointer;font-family:var(--font-mono);">Defer</button>
-            <span x-show="decisions[selectedLog?.id] === 'deferred'"
-              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid var(--border2);color:var(--muted);background:var(--surface2);font-family:var(--font-mono);">⏸ Deferred</span>
-            <button x-show="decisions[selectedLog?.id] !== 'rejected'" x-on:click="handleAmendmentAction('reject')"
-              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid rgba(239,68,68,0.3);color:#ef4444;background:none;cursor:pointer;font-family:var(--font-mono);">Reject</button>
-            <span x-show="decisions[selectedLog?.id] === 'rejected'"
-              style="font-size:10px;padding:3px 10px;border-radius:var(--radius-sm);border:1px solid rgba(239,68,68,0.4);color:#ef4444;background:rgba(239,68,68,0.06);font-family:var(--font-mono);">✕ Rejected</span>
+            x-text="fallbackProposal(selectedLog)?.suggestion"></div>
+          <div style="margin-top:8px;font-size:10px;color:var(--muted);font-family:var(--font-mono);">
+            Enter observed parameters above to generate precise spec proposals.
           </div>
         </div>
       </div>
@@ -520,6 +580,10 @@ const activeOk = active >= 2 && active <= 4;
           decisions: {},
           showTransitionModal: false,
           pendingTransition: null,
+          showEvalForm: false,
+          evaluating: false,
+          evalParams: {},
+          evalError: null,
 
           init: function() {
             var params = new URLSearchParams(window.location.search);
@@ -532,6 +596,9 @@ const activeOk = active >= 2 && active <= 4;
 
           selectLog: function(id) {
             this.selectedLog = logsData.find(function(l) { return l.id === id; }) || null;
+            this.showEvalForm = false;
+            this.evalParams = {};
+            this.evalError = null;
           },
 
           stageColor: function(status) {
@@ -581,22 +648,61 @@ const activeOk = active >= 2 && active <= 4;
             this.pendingTransition = null;
           },
 
-          handleAmendmentAction: function(action) {
+          resolveProposal: async function(logId, index, resolution) {
+            var self = this;
+            try {
+              var resp = await fetch("/brewing/api/log/" + logId + "/amendment/resolve", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ index: index, resolution: resolution }),
+              });
+              var result = await resp.json();
+              if (result.ok && result.proposals) {
+                // Update in-place in selectedLog and allLogs
+                if (self.selectedLog && self.selectedLog.id === logId) {
+                  self.selectedLog = Object.assign({}, self.selectedLog, { amendment_proposals: result.proposals });
+                }
+                var log = logsData.find(function(l) { return l.id === logId; });
+                if (log) log.amendment_proposals = result.proposals;
+              }
+            } catch (e) {
+              console.error("resolveProposal error", e);
+            }
+          },
+
+          submitEvaluation: async function() {
+            var self = this;
             var log = this.selectedLog;
             if (!log) return;
-            if (action === "accept") {
-              var proposal = this.amendmentProposal(log);
-              if (!proposal) return;
-              var targetMap = { promote: "confirmed", advance: "confirmed", refine: "assessed", revisit: "brewed" };
-              var target = targetMap[proposal.type] || null;
-              var blockers = canTransitionTo(log, target);
-              this.pendingTransition = { targetStatus: target, blockers: blockers };
-              this.showTransitionModal = true;
-            } else if (action === "defer") {
-              this.decisions = Object.assign({}, this.decisions, { [log.id]: "deferred" });
-            } else if (action === "reject") {
-              this.decisions = Object.assign({}, this.decisions, { [log.id]: "rejected" });
+            this.evaluating = true;
+            this.evalError = null;
+            // Filter out empty param values
+            var params = {};
+            Object.keys(this.evalParams).forEach(function(k) {
+              var v = self.evalParams[k];
+              if (v !== "" && v != null) params[k] = v;
+            });
+            try {
+              var resp = await fetch("/brewing/api/log/" + log.id + "/evaluate", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ observed_params: params }),
+              });
+              var result = await resp.json();
+              if (result.ok && result.amendment_proposals && result.amendment_proposals.length > 0) {
+                self.selectedLog = Object.assign({}, self.selectedLog, { amendment_proposals: result.amendment_proposals });
+                var l = logsData.find(function(x) { return x.id === log.id; });
+                if (l) l.amendment_proposals = result.amendment_proposals;
+                self.showEvalForm = false;
+              } else if (!result.ok) {
+                self.evalError = result.error || "Evaluation failed";
+              } else {
+                self.evalError = "No matching spec parameters found for observed keys";
+              }
+            } catch (e) {
+              self.evalError = "Network error";
             }
+            this.evaluating = false;
           },
 
           baseSpecLinks: function(log) {
@@ -621,7 +727,7 @@ const activeOk = active >= 2 && active <= 4;
             return parts[0] || null;
           },
 
-          amendmentProposal: function(log) {
+          fallbackProposal: function(log) {
             if (!log || log.sensory_score == null) return null;
             var score = parseFloat(log.sensory_score);
             var status = log.status || "";

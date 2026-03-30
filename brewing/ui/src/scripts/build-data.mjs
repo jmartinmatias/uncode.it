@@ -87,6 +87,12 @@ function parseLogs() {
     const sensoryMatch = text.match(/Overall\s*\|\s*([\d.]+)\s*\|/);
     const sensoryScore = sensoryMatch ? parseFloat(sensoryMatch[1]) : null;
 
+    // Parse amendment_proposals JSON from frontmatter (stored as single-line JSON string)
+    let amendmentProposals = null;
+    if (fm.amendment_proposals) {
+      try { amendmentProposals = JSON.parse(fm.amendment_proposals); } catch (_) {}
+    }
+
     logs.push({
       id: fm.id,
       date: fm.date || "",
@@ -100,6 +106,8 @@ function parseLogs() {
       mechanism,
       hypothesis_preview: hypoText,
       sensory_score: sensoryScore,
+      evidence_for: fm.evidence_for || null,
+      amendment_proposals: amendmentProposals,
       path: path.replace(BREWING_DIR + "/", ""),
     });
   }
