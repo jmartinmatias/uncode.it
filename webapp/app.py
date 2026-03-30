@@ -1787,6 +1787,71 @@ def _generate_proposals(spec_params: dict, observed: dict, spec_slug: str) -> li
     return proposals
 
 
+def _gate_check(fm: dict, target_status: str) -> list[str]:
+    """Return gate blockers for a status transition. Empty list = transition allowed.
+
+    Gates (Phase 4):
+      hypothesis → brewed    : mechanism + failure_mode + success_criteria required
+      brewed     → assessed  : sensory_score required
+      assessed   → confirmed : sensory_score ≥ 4.0 + evidence_for + all proposals reviewed
+      closed / abandoned     : terminal — no further transitions
+    """
+    blockers: list[str] = []
+    from_status = fm.get("status", "")
+
+    if from_status == target_status:
+        return [f"Already at status: {target_status}"]
+    if from_status in ("closed", "abandoned"):
+        return [f"Cannot transition from terminal status: {from_status}"]
+
+    if not fm.get("operator", "").strip():
+        blockers.append("operator field is missing")
+    if not fm.get("base_spec", "").strip():
+        blockers.append("base_spec field is missing")
+
+    if from_status == "hypothesis" and target_status == "brewed":
+        if not fm.get("mechanism", "").strip():
+            blockers.append("mechanism is empty — describe the causal change being brewed")
+        if not fm.get("failure_mode", "").strip():
+            blockers.append("failure_mode is empty — define what result would falsify this hypothesis")
+        if not fm.get("success_criteria", "").strip():
+            blockers.append("success_criteria is empty — define measurable criteria before brewing")
+
+    elif from_status == "brewed" and target_status == "assessed":
+        if not fm.get("sensory_score", "").strip():
+            blockers.append("sensory_score is required before moving to assessed")
+
+    elif from_status == "assessed" and target_status == "confirmed":
+        score_raw = fm.get("sensory_score", "").strip()
+        if not score_raw:
+            blockers.append("sensory_score is required")
+        else:
+            try:
+                if float(score_raw) < 4.0:
+                    blockers.append(f"Score {score_raw} is below the 4.0 threshold for confirmation")
+            except ValueError:
+                blockers.append("sensory_score is not a valid number")
+
+        if not fm.get("evidence_for", "").strip():
+            blockers.append("evidence_for is empty — specify which spec parameters this log tested")
+
+        raw_ap = fm.get("amendment_proposals", "").strip()
+        if raw_ap:
+            try:
+                proposals = json.loads(raw_ap)
+                unreviewed = [p for p in proposals if not p.get("resolution")]
+                if unreviewed:
+                    n = len(unreviewed)
+                    blockers.append(
+                        f"{n} amendment proposal{'s' if n > 1 else ''} still unreviewed — "
+                        "accept, defer, or reject each before confirming"
+                    )
+            except Exception:
+                pass
+
+    return blockers
+
+
 def _update_spec_parameter(spec_slug: str, parameter: str, new_range: str, amended_by: str) -> bool:
     """Surgical update of a Recipe Parameters table row and last_amended_by in a spec file."""
     slug_clean = spec_slug.lower()
@@ -1855,6 +1920,17 @@ def brewing_log_evaluate(log_id: str):
     text = log_file.read_text(encoding="utf-8")
 
     if status:
+        # --- Phase 4: server-side gate enforcement ---
+        fm_current: dict = {}
+        fm_m = re.match(r"^---\n([\s\S]*?)\n---", text)
+        if fm_m:
+            for line in fm_m.group(1).split("\n"):
+                kv = line.split(":", 1)
+                if len(kv) == 2:
+                    fm_current[kv[0].strip()] = kv[1].strip()
+        blockers = _gate_check(fm_current, status)
+        if blockers:
+            return jsonify({"ok": False, "blockers": blockers, "error": "Gate requirements not met"}), 422
         text = _set_fm_field(text, "status", status)
     if sensory_score is not None:
         try:

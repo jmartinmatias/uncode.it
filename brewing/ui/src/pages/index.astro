@@ -553,22 +553,29 @@ const activeOk = active >= 2 && active <= 4;
 
     function canTransitionTo(log, targetStatus) {
       var blockers = [];
-      if (!targetStatus) { blockers.push("No target status for this proposal type."); return blockers; }
+      if (!targetStatus) return blockers;
       var from = log.status;
       if (from === targetStatus) { blockers.push("Already at status: " + targetStatus); return blockers; }
-      if (from === "hypothesis" && targetStatus === "brewed") {
-        if (!log.mechanism) blockers.push("Mechanism field is empty — describe what was brewed.");
-      } else if (from === "brewed" && targetStatus === "assessed") {
-        if (log.sensory_score == null) blockers.push("sensory_score is required before moving to assessed.");
-      } else if (from === "assessed" && targetStatus === "confirmed") {
-        if (log.sensory_score == null) blockers.push("sensory_score is required.");
-        else if (parseFloat(log.sensory_score) < 4.0) blockers.push("Score " + log.sensory_score + " is below 4.0 threshold for confirmation.");
-        if (!log.prior_log || log.prior_log === "null") blockers.push("A prior_log reference is recommended for confirmed status (implies ≥2 batches).");
-      } else if (from === "closed" || from === "abandoned") {
-        blockers.push("Cannot transition from terminal status: " + from);
+      if (from === "closed" || from === "abandoned") {
+        blockers.push("Cannot transition from terminal status: " + from); return blockers;
       }
-      if (!log.operator) blockers.push("Operator field is missing.");
-      if (!log.base_spec) blockers.push("base_spec field is missing.");
+      if (!log.operator) blockers.push("operator field is missing");
+      if (!log.base_spec) blockers.push("base_spec field is missing");
+
+      if (from === "hypothesis" && targetStatus === "brewed") {
+        if (!log.mechanism) blockers.push("mechanism is empty — describe the causal change being brewed");
+        if (!log.failure_mode) blockers.push("failure_mode is empty — define what result would falsify this hypothesis");
+        if (!log.success_criteria) blockers.push("success_criteria is empty — define measurable criteria before brewing");
+      } else if (from === "brewed" && targetStatus === "assessed") {
+        if (log.sensory_score == null) blockers.push("sensory_score is required before moving to assessed");
+      } else if (from === "assessed" && targetStatus === "confirmed") {
+        if (log.sensory_score == null) blockers.push("sensory_score is required");
+        else if (parseFloat(log.sensory_score) < 4.0) blockers.push("Score " + log.sensory_score + " is below the 4.0 threshold for confirmation");
+        if (!log.evidence_for) blockers.push("evidence_for is empty — specify which spec parameters this log tested");
+        var proposals = log.amendment_proposals || [];
+        var unreviewed = proposals.filter(function(p) { return !p.resolution; });
+        if (unreviewed.length > 0) blockers.push(unreviewed.length + " amendment proposal" + (unreviewed.length > 1 ? "s" : "") + " still unreviewed — accept, defer, or reject each before confirming");
+      }
       return blockers;
     }
 
@@ -633,14 +640,30 @@ const activeOk = active >= 2 && active <= 4;
             this.showTransitionModal = true;
           },
 
-          confirmTransition: function() {
+          confirmTransition: async function() {
             var log = this.selectedLog;
             if (!log || !this.pendingTransition || this.pendingTransition.blockers.length > 0) return;
-            var idx = logsData.findIndex(function(l) { return l.id === log.id; });
-            if (idx !== -1) logsData[idx] = Object.assign({}, logsData[idx], { status: this.pendingTransition.targetStatus });
-            this.selectedLog = Object.assign({}, log, { status: this.pendingTransition.targetStatus });
-            this.showTransitionModal = false;
-            this.pendingTransition = null;
+            var self = this;
+            var targetStatus = this.pendingTransition.targetStatus;
+            try {
+              var resp = await fetch("/brewing/api/log/" + log.id + "/evaluate", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ status: targetStatus }),
+              });
+              var result = await resp.json();
+              if (result.ok) {
+                var idx = logsData.findIndex(function(l) { return l.id === log.id; });
+                if (idx !== -1) logsData[idx] = Object.assign({}, logsData[idx], { status: targetStatus });
+                self.selectedLog = Object.assign({}, log, { status: targetStatus });
+                self.showTransitionModal = false;
+                self.pendingTransition = null;
+              } else if (result.blockers) {
+                self.pendingTransition = Object.assign({}, self.pendingTransition, { blockers: result.blockers });
+              }
+            } catch (e) {
+              console.error("confirmTransition error", e);
+            }
           },
 
           cancelTransition: function() {

@@ -106,6 +106,8 @@ function parseLogs() {
       mechanism,
       hypothesis_preview: hypoText,
       sensory_score: sensoryScore,
+      failure_mode: fm.failure_mode || null,
+      success_criteria: fm.success_criteria || null,
       evidence_for: fm.evidence_for || null,
       amendment_proposals: amendmentProposals,
       path: path.replace(BREWING_DIR + "/", ""),
