@@ -57,6 +57,37 @@ const activeOk = active >= 2 && active <= 4;
     <button x-on:click="view='graph';$nextTick(drawGraph)" x-bind:class="view==='graph'?'view-tab-active':'view-tab'" class="view-tab">Derivation Graph</button>
   </div>
 
+  <!-- Filter bar -->
+  <div style="display:flex;align-items:center;gap:6px;margin-bottom:16px;flex-wrap:wrap;">
+    <select x-model="fOperator"
+      style="font-size:11px;font-family:var(--font-mono);padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text2);min-width:110px;">
+      <option value="">all operators</option>
+      {(operators as any[]).map((o: any) => (
+        <option value={o.slug}>{o.slug}</option>
+      ))}
+    </select>
+    <input type="text" x-model="fSpec" placeholder="spec…"
+      style="width:110px;font-size:11px;font-family:var(--font-mono);padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
+    <input type="text" x-model="fQ" placeholder="search…"
+      style="width:130px;font-size:11px;padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
+    <div style="display:flex;align-items:center;gap:4px;">
+      <span style="font-size:10px;color:var(--muted);font-family:var(--font-mono);">★</span>
+      <input type="number" x-model="fScoreMin" placeholder="min" step="0.5" min="0" max="5"
+        style="width:52px;font-size:11px;font-family:var(--font-mono);padding:4px 6px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
+      <span style="font-size:10px;color:var(--muted);">–</span>
+      <input type="number" x-model="fScoreMax" placeholder="max" step="0.5" min="0" max="5"
+        style="width:52px;font-size:11px;font-family:var(--font-mono);padding:4px 6px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
+    </div>
+    <button x-show="activeFilterCount > 0" x-on:click="clearFilters()"
+      style="font-size:10px;font-family:var(--font-mono);padding:4px 10px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:none;color:var(--muted);cursor:pointer;">
+      clear <span x-text="'(' + activeFilterCount + ')'"></span>
+    </button>
+    <span x-show="activeFilterCount > 0"
+      style="font-size:10px;color:var(--muted);font-family:var(--font-mono);"
+      x-text="logsData.filter(l => matchesFilter(l.id)).length + ' result' + (logsData.filter(l => matchesFilter(l.id)).length === 1 ? '' : 's')">
+    </span>
+  </div>
+
   <!-- Stage summary row (always visible) -->
   <div style="display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:28px;">
     {STAGES.map((s, i) => (
@@ -109,6 +140,7 @@ const activeOk = active >= 2 && active <= 4;
                 class="log-card"
                 style={`--card-accent:${layerAccent};background:var(--bg1);border:1px solid var(--border);border-left:2px solid transparent;border-radius:var(--radius);padding:11px 12px;cursor:pointer;`}
                 data-id={log.id}
+                x-show={`matchesFilter('${log.id}')`}
                 @click="selectLog($el.dataset.id)"
               >
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;">
@@ -642,6 +674,11 @@ const activeOk = active >= 2 && active <= 4;
           criteriaOutcomes: {},
           evalError: null,
           downstreamNotice: null,
+          fOperator: "",
+          fSpec: "",
+          fScoreMin: "",
+          fScoreMax: "",
+          fQ: "",
 
           init: function() {
             var params = new URLSearchParams(window.location.search);
@@ -663,6 +700,46 @@ const activeOk = active >= 2 && active <= 4;
 
           stageColor: function(status) {
             return STAGE_ACCENT[status] || "#5a5a5a";
+          },
+
+          matchesFilter: function(logId) {
+            var op = this.fOperator.trim().toLowerCase();
+            var sp = this.fSpec.trim().toLowerCase();
+            var q  = this.fQ.trim().toLowerCase();
+            var sMin = this.fScoreMin !== "" ? parseFloat(this.fScoreMin) : null;
+            var sMax = this.fScoreMax !== "" ? parseFloat(this.fScoreMax) : null;
+            if (!op && !sp && !q && sMin === null && sMax === null) return true;
+            var log = logsData.find(function(l) { return l.id === logId; });
+            if (!log) return false;
+            if (op && (log.operator || "").toLowerCase() !== op) return false;
+            if (sp) {
+              var specMatch = (log.base_spec || "").toLowerCase().split(",").some(function(s) {
+                return s.trim().split("/")[0] === sp || s.trim().includes(sp);
+              });
+              if (!specMatch) return false;
+            }
+            if (sMin !== null && (log.sensory_score == null || parseFloat(log.sensory_score) < sMin)) return false;
+            if (sMax !== null && (log.sensory_score == null || parseFloat(log.sensory_score) > sMax)) return false;
+            if (q) {
+              var haystack = ((log.title || "") + " " + (log.mechanism || "") + " " + (log.operator || "") + " " + (log.base_spec || "")).toLowerCase();
+              if (!haystack.includes(q)) return false;
+            }
+            return true;
+          },
+
+          get activeFilterCount() {
+            var n = 0;
+            if (this.fOperator.trim()) n++;
+            if (this.fSpec.trim()) n++;
+            if (this.fQ.trim()) n++;
+            if (this.fScoreMin !== "") n++;
+            if (this.fScoreMax !== "") n++;
+            return n;
+          },
+
+          clearFilters: function() {
+            this.fOperator = ""; this.fSpec = ""; this.fQ = "";
+            this.fScoreMin = ""; this.fScoreMax = "";
           },
 
           drawGraph: function() {

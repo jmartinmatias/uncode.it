@@ -2432,6 +2432,98 @@ def brewing_spec_get(slug: str):
     })
 
 
+@app.route("/brewing/api/logs/query", methods=["GET"])
+def brewing_logs_query():
+    """Filter query over all logs.
+
+    Query params (all optional, combinable):
+      operator   — exact operator slug
+      status     — comma-separated statuses (e.g. confirmed,assessed)
+      spec       — spec slug present in base_spec
+      score_min  — minimum sensory_score (inclusive)
+      score_max  — maximum sensory_score (inclusive)
+      layer      — layer number
+      brewer     — brewer name
+      q          — free-text match against title + mechanism + hypothesis_preview
+      parameter  — parameter name present in evidence_for
+      sort       — date_asc | date_desc (default) | score_asc | score_desc
+    """
+    logs_file = BREWING_DATA_DIR / "logs.json"
+    if not logs_file.exists():
+        return jsonify({"ok": True, "logs": [], "count": 0})
+    all_logs: list[dict] = json.loads(logs_file.read_text())
+
+    operator  = (request.args.get("operator") or "").strip().lower()
+    statuses  = [s.strip() for s in (request.args.get("status") or "").split(",") if s.strip()]
+    spec      = (request.args.get("spec") or "").strip().lower()
+    score_min = request.args.get("score_min")
+    score_max = request.args.get("score_max")
+    layer     = request.args.get("layer")
+    brewer    = (request.args.get("brewer") or "").strip().lower()
+    q         = (request.args.get("q") or "").strip().lower()
+    parameter = (request.args.get("parameter") or "").strip().lower()
+    sort      = (request.args.get("sort") or "date_desc").strip()
+
+    try: score_min_f = float(score_min) if score_min else None
+    except ValueError: score_min_f = None
+    try: score_max_f = float(score_max) if score_max else None
+    except ValueError: score_max_f = None
+    try: layer_i = int(layer) if layer else None
+    except ValueError: layer_i = None
+
+    results = []
+    for log in all_logs:
+        if operator and (log.get("operator") or "").lower() != operator:
+            continue
+        if statuses and log.get("status") not in statuses:
+            continue
+        if spec:
+            base = log.get("base_spec") or ""
+            slugs = [t.strip().split("/")[0].lower() for t in base.split(",")]
+            if not any(spec in s for s in slugs):
+                continue
+        if score_min_f is not None:
+            sc = log.get("sensory_score")
+            if sc is None or float(sc) < score_min_f:
+                continue
+        if score_max_f is not None:
+            sc = log.get("sensory_score")
+            if sc is None or float(sc) > score_max_f:
+                continue
+        if layer_i is not None and log.get("layer") != layer_i:
+            continue
+        if brewer and (log.get("brewer") or "").lower() != brewer:
+            continue
+        if q:
+            hay = " ".join([
+                log.get("title") or "", log.get("mechanism") or "",
+                log.get("hypothesis_preview") or "", log.get("operator") or "",
+                log.get("base_spec") or "",
+            ]).lower()
+            if q not in hay:
+                continue
+        if parameter:
+            ef = (log.get("evidence_for") or "").lower().replace(" ", "_")
+            if not any(parameter in p.strip() for p in ef.split(",")):
+                continue
+        results.append(log)
+
+    def _score(l):
+        s = l.get("sensory_score")
+        return float(s) if s is not None else -1.0
+
+    if sort == "date_asc":
+        results.sort(key=lambda l: l.get("date") or "")
+    elif sort == "score_desc":
+        results.sort(key=_score, reverse=True)
+    elif sort == "score_asc":
+        results.sort(key=_score)
+    else:
+        results.sort(key=lambda l: l.get("date") or "", reverse=True)
+
+    return jsonify({"ok": True, "count": len(results), "logs": results})
+
+
 @app.route("/brewing/api/parameter-search", methods=["GET"])
 def brewing_parameter_search():
     """Cross-entity search: find all logs that tested a specific spec parameter.
