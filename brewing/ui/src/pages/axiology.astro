@@ -7,7 +7,7 @@ import logsData from "../data/logs.json";
 const traditions = (specs as any[]).filter((s: any) => s.level === "L7");
 
 function shortTitle(title: string) {
-  return title.split("—")[0].split("(")[0].trim();
+  return title.trim();
 }
 ---
 <Base title="Axiology — Brewing Algebra" activeView="axiology">
@@ -358,7 +358,7 @@ function shortTitle(title: string) {
   const phis = JSON.parse(document.getElementById("phi-data").textContent);
   const N = phis.length;
   const AXIS_LABELS = phis.map(p => {
-    const t = (p.title || "").split("—")[0].split("(")[0].trim() || p.slug;
+    const t = (p.title || "").trim() || p.slug;
     return t.length > 16 ? t.slice(0, 16) : t;
   });
 
