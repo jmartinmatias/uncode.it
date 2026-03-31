@@ -421,8 +421,7 @@ const { title = "Brewing Algebra", activeView = "" } = Astro.props;
     // Theme: persist in localStorage, apply before paint to avoid flash
     (function() {
       const saved = localStorage.getItem('theme');
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'light' || (!saved && !prefersDark)) {
+      if (saved !== 'dark') {
         document.documentElement.classList.add('light');
       }
     })();

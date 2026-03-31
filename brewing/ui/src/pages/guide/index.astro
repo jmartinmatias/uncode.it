@@ -719,6 +719,9 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
 
 </div>
 
+<script type="application/json" id="guide-operators-embed" set:html={JSON.stringify(operators)}></script>
+<script type="application/json" id="guide-philosophies-embed" set:html={JSON.stringify(philosophies)}></script>
+
 </Base>
 
 <script is:inline>
@@ -763,9 +766,10 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
     ],
   };
 
-  const PHI_AXES = ${JSON.stringify((philosophies as any[]).map((p: any) => ({ slug: p.slug, title: p.title.split('—')[0].split('(')[0].trim() })))};
-
-  const ALL_L1_OPS = ${JSON.stringify((operators as any[]).filter((o: any) => o.layer === 1).map((o: any) => ({ slug: o.slug, symbol: o.symbol, label: o.slug })))};
+  const _guidePhilos = JSON.parse(document.getElementById('guide-philosophies-embed').textContent);
+  const _guideOps    = JSON.parse(document.getElementById('guide-operators-embed').textContent);
+  const PHI_AXES  = _guidePhilos.map(function(p) { return { slug: p.slug, title: (p.title||'').split('—')[0].split('(')[0].trim() }; });
+  const ALL_L1_OPS = _guideOps.filter(function(o) { return o.layer === 1; }).map(function(o) { return { slug: o.slug, symbol: o.symbol, label: o.slug }; });
 
   const OP_HINTS = {
     fix:        { mech_hint: "e.g. Precise mash temp (65°C) + WY3787 fermentation produces canonical ester/phenol balance for this style", delta_hint: "e.g. Beer matches style OG, FG, IBU, SRM targets within ±5%", fail_hint: "e.g. FG > 1.012 (underattenuation) or visible haze (protein/yeast)" },

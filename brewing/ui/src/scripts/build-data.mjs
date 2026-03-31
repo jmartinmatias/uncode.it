@@ -163,7 +163,7 @@ function parseSpecs() {
     // Extract Role paragraph (first non-empty paragraph after ## Role)
     const roleMatch = text.match(/## Role\n+([\s\S]*?)(?=\n##|\n---)/);
     const rolePreview = roleMatch
-      ? roleMatch[1].trim().split("\n\n")[0].slice(0, 200)
+      ? roleMatch[1].trim().split("\n\n")[0]
       : "";
 
     specs.push({

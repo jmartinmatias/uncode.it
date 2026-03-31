@@ -69,6 +69,28 @@ def get_prefix(operator: str) -> str:
     return OPERATOR_PREFIXES.get(primary, primary[:4])
 
 
+def get_operator_layer(operator_name: str) -> int:
+    """Detect the layer of an operator by checking which subdirectory its file lives in.
+
+    Returns 1 (Product), 2 (Encounter), 3 (Institution), or 4 (Meta).
+    """
+    primary = re.split(r"[∘\s]+", operator_name.strip())[0].lower()
+    operators_dir = INNOVATION_DIR / "operators"
+
+    subdirs = [
+        ("encounter", 2),
+        ("institution", 3),
+        ("meta", 4),
+    ]
+    for subdir, layer in subdirs:
+        candidate = operators_dir / subdir / f"{primary}.md"
+        if candidate.exists():
+            return layer
+
+    # Default: Layer 1 (Product)
+    return 1
+
+
 def next_id(prefix: str) -> str:
     """Find the next available sequential ID for this prefix."""
     existing = []
@@ -87,6 +109,235 @@ def next_id(prefix: str) -> str:
     return f"{prefix}-{n:03d}"
 
 
+def generate_encounter_stub(
+    operator: str,
+    base_spec: str,
+    layer: int,
+    title: str,
+    brewer: str,
+    prior_log: str,
+) -> str:
+    log_id = next_id(get_prefix(operator))
+    today = date.today().isoformat()
+
+    return f"""---
+id: {log_id}
+date: {today}
+brewer: {brewer}
+layer: {layer}
+operator: {operator}
+base_spec: {base_spec}
+prior_log: {prior_log}
+status: hypothesis
+---
+
+# {title}
+
+## Context
+
+*What flight occasion is this for? What tasting context, venue, or audience shapes the sequence design?*
+
+---
+
+## Flight Design
+
+| Position | Beer | Why this position |
+|---|---|---|
+| 1 | | |
+| 2 | | |
+| 3 | | |
+| 4 | | |
+
+---
+
+## Ordering Principle
+
+- [ ] Intensity arc
+- [ ] Contrast arc
+- [ ] Narrative arc
+- [ ] Pairing arc
+
+*Describe the specific arc logic:*
+
+---
+
+## Parameters
+
+| Parameter | Value |
+|---|---|
+| pour_size | |
+| flight_size | |
+| palate_reset_position | |
+| venue_type | |
+
+---
+
+## Execution
+
+*What happened during the tasting? Deviations from planned sequence, audience reactions, service conditions.*
+
+---
+
+## Result
+
+### Per-position sensory
+
+| Position | Beer | Sensory notes |
+|---|---|---|
+| 1 | | |
+| 2 | | |
+| 3 | | |
+| 4 | | |
+
+### Arc evaluation
+
+- [ ] The arc worked as designed
+- [ ] The arc partially worked
+- [ ] The arc did not work
+
+*Did the sequence reveal differences that would be invisible in isolation?*
+
+---
+
+## Assessment
+
+*Was the ordering principle confirmed? What would change in the next iteration of this flight?*
+"""
+
+
+def generate_institution_stub(
+    operator: str,
+    base_spec: str,
+    layer: int,
+    title: str,
+    brewer: str,
+    prior_log: str,
+) -> str:
+    log_id = next_id(get_prefix(operator))
+    today = date.today().isoformat()
+
+    return f"""---
+id: {log_id}
+date: {today}
+brewer: {brewer}
+layer: {layer}
+operator: {operator}
+base_spec: {base_spec}
+prior_log: {prior_log}
+status: hypothesis
+---
+
+# {title}
+
+## Context
+
+*What business or brand decision is this about? What question at the institutional level does this address?*
+
+---
+
+## Decision Design
+
+| Option | Rationale | Risk |
+|---|---|---|
+| | | |
+| | | |
+| | | |
+
+---
+
+## Parameters
+
+| Parameter | Value |
+|---|---|
+| market_channel | |
+| volume_target | |
+| price_point | |
+| brand_positioning | |
+
+---
+
+## Execution
+
+*How was this decision implemented or tested? Timeline, actors, conditions.*
+
+---
+
+## Result
+
+*Did the market respond as expected? What signals (sales, feedback, channel data) confirm or contradict the hypothesis?*
+
+---
+
+## Assessment
+
+*Was the decision validated? What would change in the next institutional move?*
+"""
+
+
+def generate_meta_stub(
+    operator: str,
+    base_spec: str,
+    layer: int,
+    title: str,
+    brewer: str,
+    prior_log: str,
+) -> str:
+    log_id = next_id(get_prefix(operator))
+    today = date.today().isoformat()
+
+    return f"""---
+id: {log_id}
+date: {today}
+brewer: {brewer}
+layer: {layer}
+operator: {operator}
+base_spec: {base_spec}
+prior_log: {prior_log}
+status: hypothesis
+---
+
+# {title}
+
+## Context
+
+*What about the system itself is being examined? What structural question or blind spot prompted this meta-level log?*
+
+---
+
+## Methodology
+
+*How will this be measured or benchmarked? What process, tool, or comparison method is used?*
+
+---
+
+## Parameters
+
+| Parameter | Value |
+|---|---|
+| measurement_approach | |
+| baseline | |
+| target_metric | |
+
+---
+
+## Execution
+
+*How was the measurement carried out? Conditions, scope, any deviations from the planned methodology.*
+
+---
+
+## Result
+
+*What did the measurement reveal about the system? Quantitative or structural findings.*
+
+---
+
+## Assessment
+
+*Does the system need to change? What specific modification to the algebra, process, or documentation would improve outcomes?*
+"""
+
+
 def generate_stub(
     operator: str,
     base_spec: str,
@@ -95,6 +346,16 @@ def generate_stub(
     brewer: str,
     prior_log: str,
 ) -> str:
+    detected_layer = get_operator_layer(operator)
+
+    if detected_layer == 2:
+        return generate_encounter_stub(operator, base_spec, detected_layer, title, brewer, prior_log)
+    elif detected_layer == 3:
+        return generate_institution_stub(operator, base_spec, detected_layer, title, brewer, prior_log)
+    elif detected_layer == 4:
+        return generate_meta_stub(operator, base_spec, detected_layer, title, brewer, prior_log)
+
+    # Layer 1 (Product) — existing template
     log_id = next_id(get_prefix(operator))
     today = date.today().isoformat()
 

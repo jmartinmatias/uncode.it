@@ -305,16 +305,7 @@ app.jinja_env.globals["LANG_LABELS"] = LANG_LABELS
 
 @app.route("/")
 def home():
-    scores = load_scores()
-    stats = compute_dashboard_stats(scores)
-
-    levels = []
-    for lvl in range(11):
-        prims = list_primitives(lvl)
-        if prims:
-            levels.append({"level": lvl, "meta": LEVEL_META.get(lvl, {}), "primitives": prims})
-
-    return render_template("home.html", levels=levels, stats=stats)
+    return redirect("/brewing")
 
 
 @app.route("/explore")
@@ -1612,6 +1603,7 @@ def root_redirect():
     return redirect("/brewing/app/")
 
 
+@app.route("/brewing/")
 @app.route("/brewing")
 def brewing_portal():
     """Brewing Innovation Algebra portal page."""
@@ -2618,6 +2610,64 @@ def brewing_parameter_search():
 
     logs_out = sorted(results.values(), key=lambda x: x.get("date", ""), reverse=True)
     return jsonify({"ok": True, "parameter": param_name, "spec": spec_filter or None, "logs": logs_out})
+
+
+# ---------------------------------------------------------------------------
+# Scaffold runner
+# ---------------------------------------------------------------------------
+
+BREWING_INNOVATION_TOOLS_DIR = BREWING_INNOVATION_DIR / "tools"
+SCAFFOLD_SCRIPT = BREWING_INNOVATION_TOOLS_DIR / "new_log.py"
+
+
+@app.route("/brewing/api/scaffold", methods=["POST"])
+def brewing_scaffold_run():
+    """Run tools/new_log.py with given args and return stdout/stderr.
+
+    Body: {operator, base_spec, title?, brewer?, layer?}
+    """
+    import subprocess
+    data = request.get_json(force=True) or {}
+    operator = (data.get("operator") or "").strip()
+    base_spec = (data.get("base_spec") or "").strip()
+    title = (data.get("title") or "").strip()
+    brewer = (data.get("brewer") or "").strip()
+    layer = str(data.get("layer") or "1")
+
+    if not operator or not base_spec:
+        return jsonify({"ok": False, "error": "operator and base_spec are required"}), 400
+    if not SCAFFOLD_SCRIPT.exists():
+        return jsonify({"ok": False, "error": "tools/new_log.py not found"}), 500
+
+    cmd = [
+        "python3", str(SCAFFOLD_SCRIPT),
+        "--operator", operator,
+        "--base-spec", base_spec,
+        "--layer", layer,
+    ]
+    if title:
+        cmd += ["--title", title]
+    if brewer:
+        cmd += ["--brewer", brewer]
+
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            cwd=str(BREWING_INNOVATION_DIR),
+        )
+        output = result.stdout + (("\n" + result.stderr) if result.stderr.strip() else "")
+        return jsonify({
+            "ok": result.returncode == 0,
+            "output": output.strip(),
+            "returncode": result.returncode,
+        })
+    except subprocess.TimeoutExpired:
+        return jsonify({"ok": False, "error": "Script timed out after 15s"}), 500
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
 
 
 # ---------------------------------------------------------------------------

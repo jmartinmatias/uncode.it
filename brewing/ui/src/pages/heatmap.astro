@@ -103,6 +103,33 @@ const useGrouping = specLabels.length > 60;
     <button id="workbench-clear-selection" style="display:none;padding:4px 10px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);color:var(--muted);cursor:pointer;">Clear selection</button>
   </div>
 
+  <!-- Filter bar: layer + status + spec level -->
+  <div id="heatmap-filter-bar" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px;padding:10px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);">
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">Operator layer</span>
+      <button data-filter-type="layer" data-filter-value="0" id="layer-filter-all" class="filter-chip filter-chip-active">All</button>
+      <button data-filter-type="layer" data-filter-value="1" id="layer-filter-1" class="filter-chip" style="--chip-color:#22c55e;">● L1 Product</button>
+      <button data-filter-type="layer" data-filter-value="2" id="layer-filter-2" class="filter-chip" style="--chip-color:#3b82f6;">● L2 Encounter</button>
+      <button data-filter-type="layer" data-filter-value="3" id="layer-filter-3" class="filter-chip" style="--chip-color:#a855f7;">● L3 Institution</button>
+      <button data-filter-type="layer" data-filter-value="4" id="layer-filter-4" class="filter-chip" style="--chip-color:#f59e0b;">● L4 Meta</button>
+    </div>
+    <div style="width:1px;height:24px;background:var(--border2);"></div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">Status</span>
+      <button data-filter-type="status" data-filter-value="" id="status-filter-all" class="filter-chip filter-chip-active">All</button>
+      <button data-filter-type="status" data-filter-value="confirmed" id="status-filter-confirmed" class="filter-chip">★ Confirmed</button>
+      <button data-filter-type="status" data-filter-value="explored" id="status-filter-explored" class="filter-chip">✓ Explored</button>
+      <button data-filter-type="status" data-filter-value="proposed" id="status-filter-proposed" class="filter-chip">? Proposed</button>
+      <button data-filter-type="status" data-filter-value="open" id="status-filter-open" class="filter-chip">○ Open</button>
+    </div>
+    <div style="width:1px;height:24px;background:var(--border2);"></div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" id="spec-level-filter-row">
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">Spec level</span>
+      <button data-filter-type="speclevel" data-filter-value="" id="speclevel-filter-all" class="filter-chip filter-chip-active">All</button>
+      <!-- Populated dynamically by JS -->
+    </div>
+  </div>
+
   <!-- Heatmap -->
   <div class="card" style="padding:16px;overflow:auto;margin-bottom:8px;" id="heatmap-card">
     <div id="heatmap-container"></div>
@@ -151,6 +178,26 @@ const useGrouping = specLabels.length > 60;
   <script type="application/json" id="specs-embed" set:html={JSON.stringify(specsData)}></script>
   <script type="application/json" id="proposals-embed" set:html={JSON.stringify(proposalsData)}></script>
 </Base>
+
+<style>
+.filter-chip {
+  padding: 2px 9px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  border: 1px solid var(--border2);
+  border-radius: 100px;
+  background: var(--surface2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: all .12s;
+}
+.filter-chip:hover { border-color: var(--border3); color: var(--text2); }
+.filter-chip-active {
+  background: var(--accent-lo);
+  border-color: var(--accent);
+  color: var(--accent-hi);
+}
+</style>
 
 <script>
   declare const d3: any;
@@ -226,10 +273,41 @@ const useGrouping = specLabels.length > 60;
     symbolToSlug[op.slug] = op.slug;
   }
 
+  // ── Operator layer lookup ────────────────────────────────────────────────
+  const opLayerByLabel: Record<string, number> = {};
+  for (const op of allOperators) {
+    if (op.symbol) opLayerByLabel[op.symbol] = op.layer;
+    opLayerByLabel[op.slug] = op.layer;
+  }
+
+  // ── Spec level lookup ────────────────────────────────────────────────────
+  const specBySlug: Record<string, any> = {};
+  for (const s of allSpecs) specBySlug[s.slug] = s;
+  const specLevelByLabel: Record<string, string> = {};
+  for (const c of cells) {
+    if (c.spec && specBySlug[c.spec]) {
+      specLevelByLabel[c.spec_label] = specBySlug[c.spec].level;
+    }
+  }
+
   // ── Mode state ───────────────────────────────────────────────────────────
   type Mode = "explore" | "workbench";
   let mode: Mode = "explore";
   const selectedCells = new Set<string>();
+
+  const activeLayerFilters = new Set<number>();
+  const activeStatusFilters = new Set<string>();
+  const activeSpecLevelFilters = new Set<string>();
+
+  const LAYER_COLORS: Record<number, string> = {
+    1: "#22c55e",  // green — Product
+    2: "#3b82f6",  // blue — Encounter
+    3: "#a855f7",  // purple — Institution
+    4: "#f59e0b",  // amber — Meta
+  };
+  const LAYER_LABELS: Record<number, string> = {
+    1: "Product", 2: "Encounter", 3: "Institution", 4: "Meta"
+  };
 
   // ── Theme colors ─────────────────────────────────────────────────────────
   type CellStatus = "confirmed" | "explored" | "partial" | "open" | "proposed";
@@ -276,7 +354,7 @@ const useGrouping = specLabels.length > 60;
   }
 
   // ── Render params ─────────────────────────────────────────────────────────
-  const CELL_W  = 68;
+  const CELL_W  = 44;
   const CELL_H  = 20;
   const LABEL_W = 196;
   const HEADER_H = 110;
@@ -304,6 +382,32 @@ const useGrouping = specLabels.length > 60;
       if (filteredOps.length === 0)   filteredOps   = opLabels.filter(o => o.toLowerCase().includes(query));
       if (filteredSpecs.length === 0) filteredSpecs = specLabels;
       if (filteredOps.length === 0)   filteredOps   = opLabels;
+    }
+
+    // Layer filter: restrict operator columns
+    if (activeLayerFilters.size > 0) {
+      filteredOps = filteredOps.filter(op => {
+        const layer = opLayerByLabel[op];
+        return layer !== undefined && activeLayerFilters.has(layer);
+      });
+    }
+
+    // Spec level filter: restrict spec rows
+    if (activeSpecLevelFilters.size > 0) {
+      filteredSpecs = filteredSpecs.filter(spec => {
+        const level = specLevelByLabel[spec];
+        return level && activeSpecLevelFilters.has(level);
+      });
+    }
+
+    // Status filter: only show specs with at least one matching cell in visible columns
+    if (activeStatusFilters.size > 0) {
+      filteredSpecs = filteredSpecs.filter(spec =>
+        filteredOps.some(op => {
+          const cell = cellByKey[`${spec}||${op}`];
+          return activeStatusFilters.has(epistemicStatus(cell, logsById));
+        })
+      );
     }
 
     let rowEntries: Array<{ type: "section" | "spec"; label: string }> = [];
@@ -351,12 +455,22 @@ const useGrouping = specLabels.length > 60;
     const headerG = svg.append("g").attr("transform", `translate(${LABEL_W + PAD}, ${HEADER_H})`);
     filteredOps.forEach((op: string, i: number) => {
       headerG.append("text")
-        .attr("transform", `translate(${i * CELL_W + CELL_W / 2}, -6) rotate(-50)`)
+        .attr("transform", `translate(${i * CELL_W + CELL_W / 2}, -4) rotate(-65)`)
         .attr("text-anchor", "start")
         .attr("fill", tc.headerText)
-        .attr("font-size", "10px")
+        .attr("font-size", "9px")
         .attr("font-family", "var(--font-mono)")
-        .text(op.length > 14 ? op.slice(0, 14) + "…" : op);
+        .text(op.length > 10 ? op.slice(0, 10) + "…" : op);
+      const opLayer = opLayerByLabel[op] || 1;
+      const bandColor = LAYER_COLORS[opLayer];
+      headerG.append("rect")
+        .attr("x", i * CELL_W + 2)
+        .attr("y", -3)
+        .attr("width", CELL_W - 4)
+        .attr("height", 3)
+        .attr("rx", 1)
+        .attr("fill", bandColor)
+        .attr("opacity", 0.7);
     });
 
     const bodyG = svg.append("g").attr("transform", `translate(${PAD}, ${HEADER_H})`);
@@ -459,6 +573,51 @@ const useGrouping = specLabels.length > 60;
     document.getElementById("panel-backdrop")!.style.display = "none";
     document.getElementById("heatmap-card")!.style.marginRight = "0";
   }
+
+  // ── Scaffold runner ───────────────────────────────────────────────────────
+  async function runScaffold(opSlug: string, spec: string, runId: string) {
+    const btn = document.getElementById(`run-scaffold-${runId}`) as HTMLButtonElement;
+    const out = document.getElementById(`scaffold-output-${runId}`)!;
+    btn.textContent = "Running…";
+    btn.disabled = true;
+    out.style.display = "block";
+    out.textContent = "Running…";
+    try {
+      const res = await fetch("/brewing/api/scaffold", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operator: opSlug, base_spec: spec }),
+      });
+      const data = await res.json();
+      out.textContent = data.output || data.error || "(no output)";
+      out.style.color = data.ok ? "var(--green)" : "#ef4444";
+      btn.textContent = data.ok ? "✓ Done" : "✗ Error";
+      btn.style.background = data.ok ? "var(--green)" : "#ef4444";
+      if (data.ok && data.output) {
+        const idMatch = data.output.match(/ID:\s*(\S+)/);
+        if (idMatch) {
+          const logId = idMatch[1];
+          const link = document.createElement("a");
+          link.href = `/brewing/app/?log=${logId}`;
+          link.textContent = `Open log ${logId} in pipeline →`;
+          link.style.cssText = "display:block;margin-top:6px;color:var(--green);font-size:11px;text-decoration:underline;";
+          out.appendChild(link);
+        }
+        const fileMatch = data.output.match(/(?:Created|Wrote|File):\s*(\S+\.md)/i);
+        if (fileMatch) {
+          const fileSpan = document.createElement("div");
+          fileSpan.textContent = `File: ${fileMatch[1]}`;
+          fileSpan.style.cssText = "margin-top:4px;color:var(--text2);font-size:10px;opacity:0.8;";
+          out.appendChild(fileSpan);
+        }
+      }
+    } catch (e) {
+      out.textContent = String(e);
+      out.style.color = "#ef4444";
+      btn.textContent = "✗ Error";
+    }
+  }
+  (window as any).runScaffold = runScaffold;
 
   // ── Proposals helpers ─────────────────────────────────────────────────────
   async function proposeCell(spec: string, op: string, note: string, btn: HTMLButtonElement) {
@@ -617,13 +776,18 @@ const useGrouping = specLabels.length > 60;
         `;
       }
 
+      const scaffoldRunId = noteEscId + "_run";
       html += `
         <div style="padding-top:14px;border-top:1px solid var(--border);">
           <div style="font-size:10px;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Scaffold command</div>
           <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;font-family:var(--font-mono);font-size:11px;color:var(--amber);word-break:break-all;margin-bottom:8px;">python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"</div>
-          <button onclick="navigator.clipboard.writeText('python tools/new_log.py --operator &quot;${opSlug}&quot; --base-spec &quot;${spec}&quot;').then(()=>{this.textContent='Copied!';setTimeout(()=>this.textContent='Copy command',1500)})" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;">Copy command</button>
-          <button onclick="switchToWorkbenchWithCell('${spec}', '${op}')" style="margin-left:6px;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--accent);border:1px solid var(--accent);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">Open in Workbench</button>
-          <a href="/brewing/app/guide/?operator=${encodeURIComponent(opSlug)}&spec_hint=${encodeURIComponent(spec)}" style="display:inline-block;margin-left:6px;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--green);border:1px solid var(--green);border-radius:var(--radius-sm);color:#fff;text-decoration:none;cursor:pointer;">Create experiment →</a>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <button onclick="navigator.clipboard.writeText('python tools/new_log.py --operator &quot;${opSlug}&quot; --base-spec &quot;${spec}&quot;').then(()=>{this.textContent='Copied!';setTimeout(()=>this.textContent='Copy command',1500)})" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;">Copy command</button>
+            <button id="run-scaffold-${scaffoldRunId}" onclick="runScaffold('${opSlug.replace(/'/g,"\\'")}','${spec.replace(/'/g,"\\'")}','${scaffoldRunId}')" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--green);border:1px solid var(--green);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">▶ Run</button>
+            <button onclick="switchToWorkbenchWithCell('${spec}', '${op}')" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--accent);border:1px solid var(--accent);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">Open in Workbench</button>
+            <a href="/brewing/app/guide/?operator=${encodeURIComponent(opSlug)}&spec_hint=${encodeURIComponent(spec)}" style="display:inline-block;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);text-decoration:none;">Create experiment →</a>
+          </div>
+          <div id="scaffold-output-${scaffoldRunId}" style="display:none;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px;font-family:var(--font-mono);font-size:11px;color:var(--text2);white-space:pre-wrap;line-height:1.6;max-height:200px;overflow-y:auto;"></div>
         </div>
       `;
     }
@@ -684,7 +848,9 @@ const useGrouping = specLabels.length > 60;
             <div style="font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:5px;font-family:var(--font-mono);">Command</div>
             <div style="font-family:var(--font-mono);font-size:10px;color:var(--amber);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:5px 8px;word-break:break-all;margin-bottom:6px;">python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"</div>
             <button onclick="copyCmd_${safeKey}()" style="padding:3px 8px;font-size:10px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;" id="copy-btn-${safeKey}">Copy</button>
+            <button id="run-wb-${safeKey}" onclick="runScaffold('${opSlug.replace(/'/g,"\\'")}','${spec.replace(/'/g,"\\'")}','wb_${safeKey}')" style="margin-left:4px;padding:3px 8px;font-size:10px;font-family:var(--font-mono);background:var(--green);border:1px solid var(--green);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">▶ Run</button>
             <script>function copyCmd_${safeKey}() { navigator.clipboard.writeText('python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"').then(()=>{ var b=document.getElementById('copy-btn-${safeKey}'); b.textContent='Copied!'; setTimeout(()=>b.textContent='Copy',1500); }); }<\/script>
+            <div id="scaffold-output-wb_${safeKey}" style="display:none;margin-top:8px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:8px;font-family:var(--font-mono);font-size:10px;white-space:pre-wrap;line-height:1.6;max-height:160px;overflow-y:auto;"></div>
       `;
 
       if (linkedLogs.length > 0) {
@@ -866,6 +1032,79 @@ const useGrouping = specLabels.length > 60;
       randomizeBtn.textContent = "Offline";
       (randomizeBtn as HTMLButtonElement).disabled = false;
     }
+  });
+
+  // ── Filter chip wiring ────────────────────────────────────────────────────
+
+  // Build spec level filter buttons dynamically
+  const uniqueSpecLevels = [...new Set(Object.values(specLevelByLabel))].sort();
+  const specLevelRow = document.getElementById("spec-level-filter-row")!;
+  for (const level of uniqueSpecLevels) {
+    const btn = document.createElement("button");
+    btn.className = "filter-chip";
+    btn.dataset.filterType = "speclevel";
+    btn.dataset.filterValue = level;
+    btn.id = `speclevel-filter-${level}`;
+    btn.textContent = level;
+    specLevelRow.appendChild(btn);
+  }
+
+  function updateChipStates() {
+    // Layer chips
+    const layerAllActive = activeLayerFilters.size === 0;
+    document.getElementById("layer-filter-all")!.className = "filter-chip" + (layerAllActive ? " filter-chip-active" : "");
+    for (const l of [1,2,3,4]) {
+      const el = document.getElementById(`layer-filter-${l}`);
+      if (el) el.className = "filter-chip" + (activeLayerFilters.has(l) ? " filter-chip-active" : "");
+    }
+    // Status chips
+    const statusAllActive = activeStatusFilters.size === 0;
+    document.getElementById("status-filter-all")!.className = "filter-chip" + (statusAllActive ? " filter-chip-active" : "");
+    for (const s of ["confirmed","explored","proposed","open"]) {
+      const el = document.getElementById(`status-filter-${s}`);
+      if (el) el.className = "filter-chip" + (activeStatusFilters.has(s) ? " filter-chip-active" : "");
+    }
+    // Spec level chips
+    const levelAllActive = activeSpecLevelFilters.size === 0;
+    document.getElementById("speclevel-filter-all")!.className = "filter-chip" + (levelAllActive ? " filter-chip-active" : "");
+    for (const level of uniqueSpecLevels) {
+      const el = document.getElementById(`speclevel-filter-${level}`);
+      if (el) el.className = "filter-chip" + (activeSpecLevelFilters.has(level) ? " filter-chip-active" : "");
+    }
+  }
+
+  document.getElementById("heatmap-filter-bar")!.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("[data-filter-type]") as HTMLElement;
+    if (!btn) return;
+    const type = btn.dataset.filterType!;
+    const value = btn.dataset.filterValue!;
+
+    if (type === "layer") {
+      if (value === "0") {
+        activeLayerFilters.clear();
+      } else {
+        const n = parseInt(value);
+        if (activeLayerFilters.has(n)) activeLayerFilters.delete(n);
+        else activeLayerFilters.add(n);
+      }
+    } else if (type === "status") {
+      if (value === "") {
+        activeStatusFilters.clear();
+      } else {
+        if (activeStatusFilters.has(value)) activeStatusFilters.delete(value);
+        else activeStatusFilters.add(value);
+      }
+    } else if (type === "speclevel") {
+      if (value === "") {
+        activeSpecLevelFilters.clear();
+      } else {
+        if (activeSpecLevelFilters.has(value)) activeSpecLevelFilters.delete(value);
+        else activeSpecLevelFilters.add(value);
+      }
+    }
+
+    updateChipStates();
+    render(filterInput.value || "");
   });
 
   // ── Theme re-render ───────────────────────────────────────────────────────
