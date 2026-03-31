@@ -76,7 +76,7 @@ function parseLogs() {
     // Extract hypothesis text (first paragraph under ## Hypothesis)
     const hypoMatch = text.match(/## Hypothesis\n+([\s\S]*?)(?=\n##|\n---|\Z)/);
     const hypoText = hypoMatch
-      ? hypoMatch[1].replace(/\*\*/g, "").trim().slice(0, 200)
+      ? hypoMatch[1].replace(/\*\*/g, "").trim()
       : "";
 
     // Extract mechanism line
@@ -217,7 +217,7 @@ function parseOperators() {
       // Extract "What It Does" first paragraph
       const whatMatch = text.match(/## What It Does\n+([\s\S]*?)(?=\n##)/);
       const whatPreview = whatMatch
-        ? whatMatch[1].trim().split("\n\n")[0].slice(0, 180)
+        ? whatMatch[1].trim().split("\n\n")[0]
         : "";
 
       // Extract composes-with list
