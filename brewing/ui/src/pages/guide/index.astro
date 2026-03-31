@@ -52,14 +52,14 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
   ],
 };
 ---
-<Base title="Brew Guide" activeView="guide">
+<Base title="New Experiment" activeView="guide">
 
 <div x-data="guideWizard()" style="max-width:860px;margin:0 auto;">
 
   <!-- Header -->
   <div style="margin-bottom:20px;">
-    <div class="page-eyebrow">Guided Path</div>
-    <h1 class="page-title">Brew Your First Experiment</h1>
+    <div class="page-eyebrow">Start Here</div>
+    <h1 class="page-title">New Experiment</h1>
     <p style="color:var(--muted);font-size:12px;margin-top:5px;line-height:1.6;">
       Five steps from curiosity to a complete experiment log · takes about 5 minutes
     </p>
@@ -67,8 +67,8 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
 
   <!-- Heatmap spec hint banner -->
   <div x-show="specHint" style="margin-bottom:16px;padding:10px 14px;background:var(--amber-lo);border:1px dashed var(--amber);border-radius:var(--radius);display:flex;align-items:center;gap:10px;">
-    <span style="font-size:12px;font-family:var(--font-mono);color:var(--amber);">From heatmap:</span>
-    <span style="font-size:12px;color:var(--text2);">Consider spec <strong x-text="specHint"></strong> · select your family and style below, then continue with the pre-selected operator.</span>
+    <span style="font-size:12px;font-family:var(--font-mono);color:var(--amber);">From Ideas:</span>
+    <span style="font-size:12px;color:var(--text2);">Consider <strong x-text="specHint"></strong> · select your family and style below, then continue with the pre-selected operator.</span>
     <button x-on:click="specHint=''" style="margin-left:auto;background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;">×</button>
   </div>
 

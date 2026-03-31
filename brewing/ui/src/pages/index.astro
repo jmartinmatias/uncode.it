@@ -35,21 +35,69 @@ const VISIBLE_STAGES = STAGES.filter(s => (byStatus[s.key]?.length || 0) > 0 || 
 const active = (byStatus.hypothesis?.length || 0) + (byStatus.brewed?.length || 0);
 const activeOk = active >= 2 && active <= 4;
 ---
-<Base title="Pipeline — Brewing Algebra" activeView="kanban">
+<Base title="Experiments" activeView="kanban">
 
 <div x-data="pipelineView()">
 
   <!-- Page header -->
   <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:24px;">
     <div>
-      <div class="page-eyebrow">Epistemology</div>
-      <h1 class="page-title">Innovation Pipeline</h1>
+      <div class="page-eyebrow">Your Brewery</div>
+      <h1 class="page-title">Experiments</h1>
       <p style="color:var(--muted);font-size:12px;margin-top:5px;line-height:1.5;">
-        Each card is a derivation log · a hypothesis moving through experimental stages
+        Track each experiment from idea to confirmed result.
       </p>
     </div>
-    <a href="/workbench" class="btn" style="margin-top:2px;">+ New Experiment</a>
+    <a href="/brewing/app/guide" class="btn" style="margin-top:2px;">✦ New Experiment</a>
   </div>
+
+  <!-- Stat bar -->
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px;">
+    <div style="background:var(--surface);border:1px solid var(--border);border-top:2px solid var(--accent);border-radius:var(--radius);padding:14px 16px;">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:6px;">Active</div>
+      <div style="font-size:24px;font-weight:700;font-family:var(--font-mono);color:var(--accent);line-height:1;">{active}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px;">in progress{activeOk ? "" : " · "}
+        {!activeOk && active > 4 && <span style="color:var(--amber);font-size:10px;font-family:var(--font-mono);">⚠ over target (4 max)</span>}
+        {!activeOk && active < 2 && <span style="color:var(--muted);font-size:10px;font-family:var(--font-mono);">aim for 2–4</span>}
+      </div>
+    </div>
+    <div style={`background:var(--surface);border:1px solid var(--border);border-top:2px solid ${(byStatus.brewed?.length || 0) > 0 ? 'var(--amber)' : 'var(--border)'};border-radius:var(--radius);padding:14px 16px;`}>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:6px;">Need your attention</div>
+      <div style={`font-size:24px;font-weight:700;font-family:var(--font-mono);line-height:1;color:${(byStatus.brewed?.length || 0) > 0 ? 'var(--amber)' : 'var(--muted)'};`}>{byStatus.brewed?.length || 0}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px;">brewed, not yet tasted</div>
+    </div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-top:2px solid var(--purple);border-radius:var(--radius);padding:14px 16px;">
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);margin-bottom:6px;">Confirmed</div>
+      <div style="font-size:24px;font-weight:700;font-family:var(--font-mono);color:var(--purple);line-height:1;">{byStatus.confirmed?.length || 0}</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px;">findings ready to apply</div>
+    </div>
+  </div>
+
+  <!-- Action banner (conditional) -->
+  {(byStatus.brewed?.length || 0) > 0 && (
+    <div style="background:rgba(232,160,32,0.06);border:1px solid rgba(232,160,32,0.25);border-left:3px solid var(--amber);border-radius:var(--radius);padding:12px 16px;margin-bottom:20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <span style="font-size:12px;color:var(--text2);">You have <strong style="color:var(--amber);">{byStatus.brewed.length} batch{byStatus.brewed.length > 1 ? "es" : ""}</strong> ready to evaluate — open each card and record tasting notes to advance.</span>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        {byStatus.brewed.map((log: any) => (
+          <button onclick={`document.querySelector('[data-id="${log.id}"]')?.click()`}
+            style="font-family:var(--font-mono);font-size:10px;padding:2px 8px;border-radius:var(--radius-sm);border:1px solid rgba(232,160,32,0.35);color:var(--amber);background:none;cursor:pointer;">
+            {log.id}
+          </button>
+        ))}
+      </div>
+    </div>
+  )}
+  {(byStatus.brewed?.length || 0) === 0 && (byStatus.hypothesis?.length || 0) > 0 && (byStatus.assessed?.length || 0) === 0 && (byStatus.confirmed?.length || 0) === 0 && (
+    <div style="background:rgba(0,128,255,0.05);border:1px solid rgba(0,128,255,0.2);border-left:3px solid var(--accent);border-radius:var(--radius);padding:12px 16px;margin-bottom:20px;">
+      <span style="font-size:12px;color:var(--text2);">Your next step is brew day. Pick an experiment from Hypothesis and brew it.</span>
+    </div>
+  )}
+  {(logs as any[]).length === 0 && (
+    <div style="text-align:center;padding:60px 24px;background:var(--surface);border:1px dashed var(--border2);border-radius:var(--radius);margin-bottom:20px;">
+      <div style="font-size:14px;color:var(--text2);margin-bottom:16px;">Nothing here yet. Start your first experiment to begin tracking your brewing knowledge.</div>
+      <a href="/brewing/app/guide" class="btn btn-primary" style="font-size:12px;padding:8px 20px;">✦ New Experiment →</a>
+    </div>
+  )}
 
   <!-- View toggle -->
   <div style="display:flex;gap:6px;margin-bottom:16px;">
@@ -61,14 +109,14 @@ const activeOk = active >= 2 && active <= 4;
   <div style="display:flex;align-items:center;gap:6px;margin-bottom:16px;flex-wrap:wrap;">
     <select x-model="fOperator"
       style="font-size:11px;font-family:var(--font-mono);padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text2);min-width:110px;">
-      <option value="">all operators</option>
+      <option value="">all moves</option>
       {(operators as any[]).map((o: any) => (
         <option value={o.slug}>{o.slug}</option>
       ))}
     </select>
-    <input type="text" x-model="fSpec" placeholder="spec…"
-      style="width:110px;font-size:11px;font-family:var(--font-mono);padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
-    <input type="text" x-model="fQ" placeholder="search…"
+    <input type="text" x-model="fSpec" placeholder="style or ingredient…"
+      style="width:140px;font-size:11px;font-family:var(--font-mono);padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
+    <input type="text" x-model="fQ" placeholder="search experiments…"
       style="width:130px;font-size:11px;padding:4px 8px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--surface);color:var(--text);" />
     <div style="display:flex;align-items:center;gap:4px;">
       <span style="font-size:10px;color:var(--muted);font-family:var(--font-mono);">★</span>
@@ -90,12 +138,12 @@ const activeOk = active >= 2 && active <= 4;
 
   <!-- Stage summary row (always visible) -->
   <div style="display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:28px;">
-    {STAGES.map((s, i) => (
+    {STAGES.filter(s => s.key !== 'abandoned').map((s, i) => (
       <div style={`padding:14px 16px;border-left:${i === 0 ? "none" : "1px solid var(--border)"};border-top:2px solid ${STAGE_ACCENT[s.key]};background:var(--bg1);`}>
         <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:5px;">
           <span style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-weight:600;font-family:var(--font-mono);">{s.label}</span>
           <span style={`font-family:var(--font-mono);font-size:22px;font-weight:700;color:${STAGE_ACCENT[s.key]};line-height:1;`}>
-            {byStatus[s.key].length}
+            {byStatus[s.key]?.length || 0}
           </span>
         </div>
         <div style="font-size:11px;color:var(--muted);line-height:1.4;">{s.desc}</div>
@@ -173,6 +221,14 @@ const activeOk = active >= 2 && active <= 4;
                     <span style="font-family:var(--font-mono);font-size:10px;color:var(--amber);">★ {log.sensory_score}</span>
                   )}
                 </div>
+                <div style={`font-size:10px;margin-top:6px;font-style:italic;color:${log.status === 'brewed' ? 'var(--amber)' : 'var(--muted)'};`}>
+                  {log.status === 'hypothesis' && "Next: brew this batch"}
+                  {log.status === 'brewed' && "Next: taste and record"}
+                  {log.status === 'assessed' && "Next: one confirmation batch"}
+                  {log.status === 'confirmed' && "Complete — no action needed"}
+                  {log.status === 'closed' && "Closed"}
+                  {log.status === 'abandoned' && "Abandoned — see notes"}
+                </div>
               </div>
             );
           })}
@@ -181,15 +237,12 @@ const activeOk = active >= 2 && active <= 4;
     ))}
   </div><!-- /kanban -->
 
-  <!-- SLO footer -->
-  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:28px;padding-top:14px;border-top:1px solid var(--border);">
-    <span style="font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);font-family:var(--font-mono);">SLO</span>
+  <!-- Footer -->
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:28px;padding-top:14px;border-top:1px solid var(--border);">
     <span class={`badge ${activeOk ? "badge-assessed" : "badge-closed"}`}>
-      Active threads: {active} / target 2–4 {activeOk ? "✓" : "✗"}
+      Active experiments: {active} / target 2–4 {activeOk ? "✓" : "✗"}
     </span>
-    <span style="font-size:11px;color:var(--muted);">
-      Full report: <code>python tools/slo_check.py</code>
-    </span>
+    <span style="font-size:12px;color:var(--muted);">Not sure what to try next? <a href="/brewing/app/heatmap" style="color:var(--accent-hi);">→ Ideas</a></span>
   </div>
 
   <!-- Detail drawer backdrop -->
@@ -242,8 +295,8 @@ const activeOk = active >= 2 && active <= 4;
           <div style="font-family:var(--font-mono);font-size:12px;color:var(--accent-hi);" x-text="selectedLog?.operator || '—'"></div>
         </div>
         <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;">
-          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Layer</div>
-          <div style="font-family:var(--font-mono);font-size:12px;color:var(--text2);" x-text="'L' + selectedLog?.layer"></div>
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Type</div>
+          <div style="font-family:var(--font-mono);font-size:12px;color:var(--text2);" x-text="({1:'Product',2:'Encounter',3:'Institution',4:'Meta'}[selectedLog?.layer] || ('L' + selectedLog?.layer))"></div>
         </div>
         <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;">
           <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Date</div>
@@ -257,7 +310,7 @@ const activeOk = active >= 2 && active <= 4;
 
       <!-- Base spec — linked chips -->
       <div style="margin-bottom:16px;">
-        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Base Spec</div>
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Style / Target</div>
         <div style="display:flex;flex-wrap:wrap;gap:4px;">
           <template x-for="spec in baseSpecLinks(selectedLog)" :key="spec.slug">
             <a
@@ -273,7 +326,7 @@ const activeOk = active >= 2 && active <= 4;
 
       <!-- Evidence for -->
       <div x-show="inferredEvidenceFor(selectedLog)" style="margin-bottom:16px;">
-        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Evidence For</div>
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Supports</div>
         <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-hi);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;" x-text="inferredEvidenceFor(selectedLog)"></div>
         <div x-show="!selectedLog?.evidence_for" style="font-size:9px;color:var(--muted);margin-top:3px;font-style:italic;">inferred from base_spec</div>
       </div>
@@ -292,7 +345,7 @@ const activeOk = active >= 2 && active <= 4;
 
       <!-- Prior log -->
       <div x-show="selectedLog?.prior_log" style="margin-bottom:16px;">
-        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Prior Log</div>
+        <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:6px;font-family:var(--font-mono);">Builds on</div>
         <div style="font-family:var(--font-mono);font-size:11px;color:var(--accent-hi);" x-text="selectedLog?.prior_log"></div>
       </div>
 
@@ -378,7 +431,7 @@ const activeOk = active >= 2 && active <= 4;
       <div x-show="selectedLog && selectedLog.amendment_proposals && selectedLog.amendment_proposals.length > 0"
         style="padding-top:16px;border-top:1px solid var(--border);">
         <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">
-          Amendment Proposals
+          Suggested changes
           <span x-text="'(' + (selectedLog?.amendment_proposals?.length || 0) + ')'"></span>
         </div>
         <template x-for="(p, idx) in (selectedLog?.amendment_proposals || [])" :key="idx">
@@ -428,7 +481,7 @@ const activeOk = active >= 2 && active <= 4;
         <div style="background:rgba(232,160,32,0.07);border:1px solid rgba(232,160,32,0.3);border-radius:var(--radius);padding:10px 12px;">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
             <div style="font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:var(--amber);font-family:var(--font-mono);">
-              ✦ Spec updated — downstream logs affected
+              ✦ Spec updated — these experiments may need review
             </div>
             <button x-on:click="downstreamNotice = null"
               style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;padding:0 4px;line-height:1;">×</button>

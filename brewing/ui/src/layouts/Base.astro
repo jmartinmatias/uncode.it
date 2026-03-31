@@ -3,7 +3,7 @@ export interface Props {
   title?: string;
   activeView?: string;
 }
-const { title = "Brewing Algebra", activeView = "" } = Astro.props;
+const { title = "unbrew.it", activeView = "" } = Astro.props;
 ---
 <!doctype html>
 <html lang="en">
@@ -386,22 +386,22 @@ const { title = "Brewing Algebra", activeView = "" } = Astro.props;
       <span class="logo">∿ <span>unbrew</span>.it</span>
     </a>
     <a href={`${import.meta.env.BASE_URL}/`} class:list={["nav-link", { active: activeView === "kanban" }]}>
-      Pipeline
+      Experiments
     </a>
     <a href={`${import.meta.env.BASE_URL}/heatmap`} class:list={["nav-link", { active: activeView === "heatmap" }]}>
-      Novelty Map
+      Ideas
     </a>
     <a href={`${import.meta.env.BASE_URL}/ontology`} class:list={["nav-link", { active: activeView === "ontology" }]}>
-      Ontology
+      Reference
     </a>
     <a href={`${import.meta.env.BASE_URL}/workbench`} class:list={["nav-link", { active: activeView === "workbench" }]}>
-      Workbench
+      Moves
     </a>
     <a href={`${import.meta.env.BASE_URL}/axiology`} class:list={["nav-link", { active: activeView === "axiology" }]}>
-      Axiology
+      Compass
     </a>
     <a href={`${import.meta.env.BASE_URL}/guide`} class:list={["nav-link", { active: activeView === "guide" }]} style="color:var(--accent-hi);">
-      ✦ Brew Guide
+      ✦ New Experiment
     </a>
     <span class="nav-spacer"></span>
     <!-- Theme toggle -->

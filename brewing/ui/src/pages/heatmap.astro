@@ -45,14 +45,14 @@ for (const s of specLabels) {
 const sectionNames = Object.keys(specSections);
 const useGrouping = specLabels.length > 60;
 ---
-<Base title="Novelty Map — Brewing Algebra" activeView="heatmap">
+<Base title="Ideas" activeView="heatmap">
   <!-- Header + mode toggle -->
   <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px;">
     <div>
-      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Navigation</div>
-      <h1 class="page-title">Novelty Map</h1>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Exploration</div>
+      <h1 class="page-title">Ideas — What to Try Next</h1>
       <p style="color:var(--muted);font-size:12px;margin-top:4px;">
-        Operator × spec matrix · heat = territory remaining to explore
+        Each cell is a brewing move applied to a target. White = untried. Try clicking one.
       </p>
     </div>
     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;">
@@ -108,19 +108,19 @@ const useGrouping = specLabels.length > 60;
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
       <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">Operator layer</span>
       <button data-filter-type="layer" data-filter-value="0" id="layer-filter-all" class="filter-chip filter-chip-active">All</button>
-      <button data-filter-type="layer" data-filter-value="1" id="layer-filter-1" class="filter-chip" style="--chip-color:#22c55e;">● L1 Product</button>
-      <button data-filter-type="layer" data-filter-value="2" id="layer-filter-2" class="filter-chip" style="--chip-color:#3b82f6;">● L2 Encounter</button>
-      <button data-filter-type="layer" data-filter-value="3" id="layer-filter-3" class="filter-chip" style="--chip-color:#a855f7;">● L3 Institution</button>
-      <button data-filter-type="layer" data-filter-value="4" id="layer-filter-4" class="filter-chip" style="--chip-color:#f59e0b;">● L4 Meta</button>
+      <button data-filter-type="layer" data-filter-value="1" id="layer-filter-1" class="filter-chip" style="--chip-color:#22c55e;">● Recipe &amp; Ingredients</button>
+      <button data-filter-type="layer" data-filter-value="2" id="layer-filter-2" class="filter-chip" style="--chip-color:#3b82f6;">● Serving</button>
+      <button data-filter-type="layer" data-filter-value="3" id="layer-filter-3" class="filter-chip" style="--chip-color:#a855f7;">● Consistency</button>
+      <button data-filter-type="layer" data-filter-value="4" id="layer-filter-4" class="filter-chip" style="--chip-color:#f59e0b;">● Learning</button>
     </div>
     <div style="width:1px;height:24px;background:var(--border2);"></div>
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
       <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-family:var(--font-mono);white-space:nowrap;">Status</span>
       <button data-filter-type="status" data-filter-value="" id="status-filter-all" class="filter-chip filter-chip-active">All</button>
       <button data-filter-type="status" data-filter-value="confirmed" id="status-filter-confirmed" class="filter-chip">★ Confirmed</button>
-      <button data-filter-type="status" data-filter-value="explored" id="status-filter-explored" class="filter-chip">✓ Explored</button>
+      <button data-filter-type="status" data-filter-value="explored" id="status-filter-explored" class="filter-chip">✓ Attempted</button>
       <button data-filter-type="status" data-filter-value="proposed" id="status-filter-proposed" class="filter-chip">? Proposed</button>
-      <button data-filter-type="status" data-filter-value="open" id="status-filter-open" class="filter-chip">○ Open</button>
+      <button data-filter-type="status" data-filter-value="open" id="status-filter-open" class="filter-chip">○ Try this</button>
     </div>
     <div style="width:1px;height:24px;background:var(--border2);"></div>
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;" id="spec-level-filter-row">
@@ -140,15 +140,15 @@ const useGrouping = specLabels.length > 60;
     <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;">Legend</span>
     <div style="display:flex;align-items:center;gap:5px;">
       <div style="width:10px;height:10px;background:var(--green-lo);border:1px solid var(--green);border-radius:1px;"></div>
-      <span style="font-size:11px;color:var(--muted);">Explored</span>
+      <span style="font-size:11px;color:var(--muted);">Attempted</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px;">
       <div style="width:10px;height:10px;background:var(--amber-lo);border:1px solid var(--amber);border-radius:1px;"></div>
-      <span style="font-size:11px;color:var(--muted);">Partial</span>
+      <span style="font-size:11px;color:var(--muted);">Some evidence</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px;">
       <div style="width:10px;height:10px;background:var(--surface2);border:1px solid var(--border2);border-radius:1px;"></div>
-      <span style="font-size:11px;color:var(--muted);">Open</span>
+      <span style="font-size:11px;color:var(--muted);">Try this</span>
     </div>
     <div style="display:flex;align-items:center;gap:5px;">
       <div style="width:10px;height:10px;background:var(--amber-lo);border:1px dashed var(--amber);border-radius:1px;"></div>

@@ -10,13 +10,13 @@ function shortTitle(title: string) {
   return title.trim();
 }
 ---
-<Base title="Axiology — Brewing Algebra" activeView="axiology">
+<Base title="Compass" activeView="axiology">
   <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:20px;">
     <div>
-      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Axiology</div>
-      <h1 class="page-title">Value Compass</h1>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Brewing Values</div>
+      <h1 class="page-title">Compass</h1>
       <p style="color:var(--muted);font-size:12px;margin-top:4px;">
-        L9 philosophies as value axes · click any card to explore
+        What does your brewery actually optimize for? Each experiment reflects one or more of these axes.
       </p>
     </div>
   </div>
@@ -25,7 +25,7 @@ function shortTitle(title: string) {
 
     <!-- L9 Philosophy axes -->
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:14px;overflow-y:auto;">
-      <h2 class="section-title">L9 Philosophies</h2>
+      <h2 class="section-title">Your brewing values</h2>
       <div style="display:flex;flex-direction:column;gap:4px;">
         {(philosophies as any[]).map((p: any, i: number) => (
           <div
@@ -41,7 +41,7 @@ function shortTitle(title: string) {
               <div style="width:7px;height:7px;border-radius:50%;background:hsl(var(--phi-hue), 60%, 55%);flex-shrink:0;"></div>
             </div>
             <div style="font-size:11px;font-weight:600;line-height:1.3;">{shortTitle(p.title)}</div>
-            <div style="font-family:var(--font-mono);font-size:10px;margin-top:2px;color:hsl(var(--phi-hue), 60%, 60%);">≡ {p.analog}</div>
+            {/* analog field hidden — not useful to brewers */}
             {p.role_preview && (
               <div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
                 {p.role_preview}

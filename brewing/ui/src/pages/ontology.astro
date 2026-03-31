@@ -4,16 +4,16 @@ import specs from "../data/specs.json";
 import logsData from "../data/logs.json";
 
 const LEVELS = [
-  { key: "L9", label: "Philosophy",  type: "philosophy", desc: "Why we brew: first principles", color: "#a855f7" },
-  { key: "L8", label: "Evolution",   type: "evolution",  desc: "How styles change across time", color: "#ef4444" },
-  { key: "L7", label: "Traditions",  type: "tradition",  desc: "Rooted identities: region, culture", color: "#f97316" },
-  { key: "L6", label: "Systems",     type: "system",     desc: "Integrated brewery-scale processes", color: "#f59e0b" },
-  { key: "L5", label: "Families",    type: "family",     desc: "Named beer style outcome spaces", color: "#0077ff" },
-  { key: "L4", label: "Patterns",    type: "pattern",    desc: "Recurring multi-operation configurations", color: "#22c55e" },
-  { key: "L3", label: "Techniques",  type: "technique",  desc: "Deliberate process interventions", color: "#14b8a6" },
-  { key: "L2", label: "Structures",  type: "structure",  desc: "Emergent assemblies with measurable properties", color: "#6366f1" },
-  { key: "L1", label: "Operations",  type: "operation",  desc: "Primitive process steps: the verbs", color: "#8b8b6c" },
-  { key: "L0", label: "Atoms",       type: "atom",       desc: "Physical substances: the irreducible elements", color: "#555" },
+  { key: "L0", label: "Ingredients", type: "atom",       desc: "Water, malt, hops, yeast, adjuncts", color: "#555" },
+  { key: "L1", label: "Brew Steps",  type: "operation",  desc: "Mash, sparge, boil, ferment, condition", color: "#8b8b6c" },
+  { key: "L2", label: "Measurements",type: "structure",  desc: "Gravity, pH, IBU, SRM, carbonation", color: "#6366f1" },
+  { key: "L3", label: "Techniques",  type: "technique",  desc: "Dry-hopping, decoction, kettle souring", color: "#14b8a6" },
+  { key: "L4", label: "Recipes",     type: "pattern",    desc: "Documented multi-step processes", color: "#22c55e" },
+  { key: "L5", label: "Styles",      type: "family",     desc: "Ale, lager, wheat, sour, stout families", color: "#0077ff" },
+  { key: "L6", label: "Systems",     type: "system",     desc: "Fermentation, packaging, water treatment", color: "#f59e0b" },
+  { key: "L7", label: "Traditions",  type: "tradition",  desc: "Belgian, German, British, American culture", color: "#f97316" },
+  { key: "L8", label: "Named Styles",type: "evolution",  desc: "Hazy IPA, Pilsner, Duvel — with targets", color: "#ef4444" },
+  { key: "L9", label: "Philosophy",  type: "philosophy", desc: "Why you brew: first principles", color: "#a855f7" },
 ];
 
 const specsByLevel: Record<string, any[]> = {};
@@ -21,13 +21,13 @@ for (const level of LEVELS) {
   specsByLevel[level.key] = (specs as any[]).filter((s: any) => s.level === level.key);
 }
 ---
-<Base title="Ontology — Brewing Algebra" activeView="ontology">
+<Base title="Reference" activeView="ontology">
   <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:20px;">
     <div>
-      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Ontology</div>
-      <h1 class="page-title">Brewing Ontology</h1>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Reference Library</div>
+      <h1 class="page-title">Brewing Reference</h1>
       <p style="color:var(--muted);font-size:12px;margin-top:4px;">
-        Geological cross-section · L0 bedrock to L9 philosophy · click a stratum to explore
+        Ingredients, techniques, styles, and traditions — from raw materials to brewing philosophy.
       </p>
     </div>
     <div style="font-family:var(--font-mono);font-size:11px;color:var(--muted);">

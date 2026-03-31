@@ -10,13 +10,13 @@ const l5Specs = (specs as any[]).filter((s: any) => s.level === "L5");
 const allSpecs = specs as any[];
 const allSpecSlugs = allSpecs.map((s: any) => s.slug);
 ---
-<Base title="Workbench — Brewing Algebra" activeView="workbench">
+<Base title="Moves" activeView="workbench">
   <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:20px;">
     <div>
-      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Praxis</div>
-      <h1 class="page-title">Operator Workbench</h1>
+      <div style="font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:4px;font-family:var(--font-mono);">Brewing Moves</div>
+      <h1 class="page-title">Moves</h1>
       <p style="color:var(--muted);font-size:12px;margin-top:4px;">
-        Select an operator · inspect its properties · scaffold a new experiment log
+        Each move is an experiment type: Fix nails a reference, Substitute swaps one thing, Transpose borrows a technique from another domain.
       </p>
     </div>
   </div>
@@ -37,13 +37,13 @@ const allSpecSlugs = allSpecs.map((s: any) => s.slug);
           x-bind:class="layerFilter === null ? 'layer-tab-active' : 'layer-tab'"
           class="layer-tab"
         >All</button>
-        {[1,2,3,4].map(l => (
+        {[[1,"Recipe & Ingredients"],[2,"Serving"],[3,"Consistency"],[4,"Learning"]].map(([l, lbl]) => (
           <button
             x-on:click={`layerFilter = ${l}`}
             x-bind:class={`layerFilter === ${l} ? 'layer-tab-active' : 'layer-tab'`}
             class="layer-tab"
-            style={`--la: ${LAYER_ACCENT[l]};`}
-          >{LAYER_LABELS[l]}</button>
+            style={`--la: ${LAYER_ACCENT[l as number]};`}
+          >{lbl}</button>
         ))}
       </div>
       <!-- Operator list -->
