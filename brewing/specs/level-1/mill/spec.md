@@ -5,7 +5,7 @@ type: operation
 uncode_analog: split
 ---
 
-# Mill — L1 Brewing Primitive
+# Mill
 
 ## Primitive
 Crush malt to expose starch granules while preserving the husk; particle size determines extraction efficiency and lauter performance.

@@ -5,7 +5,7 @@ type: family
 uncode_analog: compose
 ---
 
-# Wild Ale — L5 Brewing Primitive
+# Wild Ale
 
 ## Primitive
 Ales where Brettanomyces is the primary or significant flavor organism; barnyard, leather, tropical fruit, and funk; long maturation in wood or neutral vessels; complexity from biological diversity over time.

@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: import
 ---
 
-# Craft Consolidation — L8 Brewing Evolution
+# Craft Consolidation
 
 ## Primitive
 The acquisition of successful independent craft breweries by multinational beverage corporations; the industry's structural evolution from fragmented independent to consolidated portfolio; the simultaneous emergence of independent certification as a counter-signal.

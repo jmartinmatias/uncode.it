@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: extend
 ---
 
-# Hop Revolution — L8 Brewing Primitive
+# Hop Revolution
 
 ## Primitive
 The American hop breeding program (Cascade, Citra, Mosaic) and the IPA's rise from niche style to dominant craft product; the evolution from bitterness-first through aroma to haze as the defining arc.

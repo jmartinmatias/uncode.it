@@ -5,7 +5,7 @@ type: technique
 uncode_analog: async
 ---
 
-# Kveik-Fermentation — L3 Brewing Technique
+# Kveik-Fermentation
 
 ## Primitive
 Fermentation using traditional Norwegian farmhouse yeast strains (kveik) that complete primary fermentation at 35–42°C in 24–72 hours without fusel alcohol production; enabling rapid, clean, high-temperature fermentation followed by immediate yeast harvest for propagation across generations.

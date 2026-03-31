@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: cache
 ---
 
-# Yeast Management — L4 Brewing Primitive
+# Yeast Management
 
 ## Primitive
 The long-term practice of harvesting, storing, maintaining viability, and repitching yeast across multiple batches; the discipline that builds yeast health and brewery character over time.

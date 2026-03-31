@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: context
 ---
 
-# Seasonal Brewing — L4 Brewing Primitive
+# Seasonal Brewing
 
 ## Primitive
 Aligning ingredients, styles, and brewing schedules to seasonal availability, drinking occasion, and environmental conditions; the oldest organizing principle of the brewing calendar.

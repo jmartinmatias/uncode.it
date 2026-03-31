@@ -5,7 +5,7 @@ type: atom
 uncode_analog: eval
 ---
 
-# Yeast — L0 Brewing Primitive
+# Yeast
 
 ## Primitive
 The biological agent that converts sugars into alcohol, CO2, and flavor compounds; the irreplaceable transformation engine of fermentation.

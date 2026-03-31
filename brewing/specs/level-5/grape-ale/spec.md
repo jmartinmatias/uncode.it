@@ -5,7 +5,7 @@ type: family
 uncode_analog: intersect
 ---
 
-# Grape Ale — L5 Brewing Family
+# Grape Ale
 
 ## Primitive
 Fermented beverage using both malted grain and grape must, juice, or skins as co-primary fermentables; the biological intersection of beer and wine production; malt provides structure and body while grape contributes varietal aromatics, acidity, and tannin.

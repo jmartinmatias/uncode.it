@@ -5,7 +5,7 @@ type: technique
 uncode_analog: override
 ---
 
-# Kveik — L3 Brewing Primitive
+# Kveik
 
 ## Primitive
 Ferment with Norwegian farmhouse yeast strains (kveik) at very high temperatures (30–40°C); produces fast, clean or fruity fermentation in days rather than weeks.

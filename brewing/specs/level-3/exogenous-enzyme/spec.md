@@ -5,7 +5,7 @@ type: technique
 uncode_analog: middleware
 ---
 
-# Exogenous Enzyme — L3 Brewing Technique
+# Exogenous Enzyme
 
 ## Primitive
 The deliberate addition of enzyme preparations to wort or beer at defined process points to achieve outcomes beyond endogenous malt enzyme capability: extreme attenuation, gluten reduction, adjunct processing, or fruit clarity.

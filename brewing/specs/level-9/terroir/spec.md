@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: context
 ---
 
-# Terroir — L9 Brewing Primitive
+# Terroir
 
 ## Primitive
 The philosophy that water, grain, local yeast, and the specific character of a place produce beer that tastes of where it was made; brewing as the transformation of place into drink.

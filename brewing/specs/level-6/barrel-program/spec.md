@@ -5,7 +5,7 @@ type: system
 uncode_analog: cache
 ---
 
-# Barrel Program — L6 Brewing System
+# Barrel Program
 
 ## Primitive
 The inventory, rotation, and lifecycle management system for a collection of barrels used in wood-aging and mixed-fermentation production; tracks barrel provenance, fill history, contents age, and character contribution across successive fills.

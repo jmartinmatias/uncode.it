@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: pure
 ---
 
-# Simplicity as Mastery — L9 Brewing Philosophy
+# Simplicity as Mastery
 
 ## Primitive
 The philosophy that the hardest beer to brew is a simple one; that simplicity reveals the brewer while complexity conceals them; that a great helles, Kölsch, or ordinary bitter demonstrates more mastery than a heavily adjuncted specialty beer, because in a simple beer there is nowhere to hide.

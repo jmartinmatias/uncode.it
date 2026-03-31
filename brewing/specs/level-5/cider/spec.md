@@ -5,7 +5,7 @@ type: family
 uncode_analog: identity
 ---
 
-# Cider — L5 Brewing Primitive
+# Cider
 
 ## Primitive
 Fermented apple juice; the fruit wine that uses the apple's sugars and acids as its entire substrate; character driven by apple variety, yeast selection, and fermentation approach; regional traditions across UK, France, and Spain.

@@ -5,7 +5,7 @@ type: system
 uncode_analog: merge
 ---
 
-# Blending Program — L6 Brewing System
+# Blending Program
 
 ## Primitive
 The systematic process of combining batches of beer with different character profiles to produce a target finished product that is more consistent, more complex, or more precisely targeted than any single batch could achieve alone.

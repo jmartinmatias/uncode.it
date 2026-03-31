@@ -5,7 +5,7 @@ type: tradition
 uncode_analog: optimize
 ---
 
-# American Adjunct Lager — L7 Brewing Tradition
+# American Adjunct Lager
 
 ## Primitive
 The dominant global beer tradition by volume: pale, light-bodied, highly carbonated lager brewed with 20–40% rice or corn adjuncts, 6-row barley malt for its high diastatic power, low hop bitterness, and precise industrial process control; a tradition defined by the engineering of consistency, accessibility, and scale rather than by flavor complexity or regional distinctiveness.

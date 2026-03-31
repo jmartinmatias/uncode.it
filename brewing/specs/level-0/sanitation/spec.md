@@ -5,7 +5,7 @@ type: atom
 uncode_analog: guard
 ---
 
-# Sanitation — L0 Brewing Primitive
+# Sanitation
 
 ## Primitive
 The elimination of unwanted microorganisms from all surfaces, vessels, and tools that contact wort or beer; the invariant precondition for every other brewing primitive to function as intended.

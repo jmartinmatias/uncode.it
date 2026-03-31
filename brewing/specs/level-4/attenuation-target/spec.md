@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: constraint
 ---
 
-# Attenuation Target — L4 Brewing Primitive
+# Attenuation Target
 
 ## Primitive
 The deliberate choice of how dry or sweet the finished beer should be; drives mash temperature selection, yeast strain selection, and adjunct choices to achieve a defined body-sweetness-alcohol relationship.

@@ -5,7 +5,7 @@ type: technique
 uncode_analog: decorate
 ---
 
-# Fruit Addition — L3 Brewing Technique
+# Fruit Addition
 
 ## Primitive
 The addition of fruit — in fresh, frozen, puree, juice, or freeze-dried form — to beer at a defined process point to contribute flavor, aroma, color, and fermentable sugar; the technique governing form selection, timing, quantity, and microbial management.

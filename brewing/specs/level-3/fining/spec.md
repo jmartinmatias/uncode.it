@@ -5,7 +5,7 @@ type: technique
 uncode_analog: filter
 ---
 
-# Fining — L3 Brewing Technique
+# Fining
 
 ## Primitive
 The addition of clarifying agents to beer to accelerate the precipitation of suspended yeast, proteins, and polyphenols through chemical attraction, charge neutralization, or enzymatic action — producing clarity faster and more completely than cold-crashing alone.

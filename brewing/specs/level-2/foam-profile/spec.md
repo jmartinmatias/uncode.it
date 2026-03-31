@@ -5,7 +5,7 @@ type: structure
 uncode_analog: render
 ---
 
-# Foam Profile — L2 Brewing Structure
+# Foam Profile
 
 ## Primitive
 The target specification for a beer's head: height, retention time, bubble size, lacing, and hue; the structure that defines acceptable foam character and identifies which ingredient and process variables are responsible for achieving it.

@@ -5,7 +5,7 @@ type: framework
 uncode_analog: refine
 ---
 
-# Japanese Craft — L7 Brewing Primitive
+# Japanese Craft
 
 ## Primitive
 The framework of precision, balance, local ingredients (yuzu, shiso, sake yeast), and high process attention; craft brewing applied to restraint and refinement rather than abundance and intensity.

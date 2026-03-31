@@ -5,7 +5,7 @@ type: atom
 uncode_analog: modifier
 ---
 
-# Adjunct — L0 Brewing Primitive
+# Adjunct
 
 ## Primitive
 Any fermentable or flavor addition beyond the four core ingredients (water, malt, hops, yeast); extends, lightens, flavors, or otherwise modifies the base beer.

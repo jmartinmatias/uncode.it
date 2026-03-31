@@ -5,7 +5,7 @@ type: operation
 uncode_analog: defer
 ---
 
-# Condition — L1 Brewing Primitive
+# Condition
 
 ## Primitive
 Allow beer to mature, clarify, and develop at cold temperature; removes off-compounds, integrates flavors, and prepares beer for packaging.

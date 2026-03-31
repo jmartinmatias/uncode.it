@@ -5,7 +5,7 @@ type: family
 uncode_analog: zip
 ---
 
-# Sake — L5 Brewing Family
+# Sake
 
 ## Primitive
 Fermented rice where koji mold (Aspergillus oryzae) provides saccharification concurrently with Saccharomyces fermentation; the only grain-based fermented beverage family where saccharification and fermentation run in parallel in the same vessel rather than sequentially.

@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: protocol
 ---
 
-# Community and Collaboration — L9 Brewing Philosophy
+# Community and Collaboration
 
 ## Primitive
 The philosophy that brewing knowledge is a commons — developed collectively, transmitted through relationships, and kept alive by the practice of sharing; that the brewer's individual craft exists within and depends on a network of other brewers, suppliers, growers, and drinkers who are also its custodians.

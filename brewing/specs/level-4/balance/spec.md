@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: ratio
 ---
 
-# Balance — L4 Brewing Primitive
+# Balance
 
 ## Primitive
 The designed relationship between bitterness (IBU) and malt sweetness (OG); every beer style occupies a characteristic position on the balance axis; the fundamental design decision of recipe formulation.

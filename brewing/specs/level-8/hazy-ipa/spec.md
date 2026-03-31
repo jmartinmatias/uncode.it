@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: override
 ---
 
-# Hazy IPA — L8 Brewing Primitive
+# Hazy IPA
 
 ## Primitive
 The New England IPA evolution; soft, juicy, visually turbid; biotransformation and high dry-hop rates; disrupted 40 years of clarity-as-quality assumption in brewing.

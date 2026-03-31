@@ -5,7 +5,7 @@ arity: 3
 layer: 1
 ---
 
-# age — Brewing Algebra Operator
+# age
 
 ## Signature
 ```

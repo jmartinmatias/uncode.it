@@ -5,7 +5,7 @@ type: operation
 uncode_analog: loop
 ---
 
-# Ferment — L1 Brewing Primitive
+# Ferment
 
 ## Primitive
 Allow yeast to consume available sugars over days or weeks; the primary biological transformation that converts wort into beer.

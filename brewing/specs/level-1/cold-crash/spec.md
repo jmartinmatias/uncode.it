@@ -5,7 +5,7 @@ type: operation
 uncode_analog: collect
 ---
 
-# Cold-Crash — L1 Brewing Primitive
+# Cold-Crash
 
 ## Primitive
 The rapid reduction of fermented beer temperature to near-freezing (32–38°F / 0–3°C) to force yeast, proteins, and hop particulate out of suspension before packaging; the clarity and stability operation that closes the fermentation phase.

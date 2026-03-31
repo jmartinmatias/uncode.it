@@ -5,7 +5,7 @@ type: structure
 uncode_analog: inspect
 ---
 
-# Malt Bill Analysis — L2 Brewing Structure
+# Malt Bill Analysis
 
 ## Primitive
 The computed analytical view of a grain bill: fermentable vs. unfermentable sugar fraction, color contribution by component, protein contribution by component, diastatic power surplus or deficit, and the implications of each for fermentation behavior and finished beer character.

@@ -5,7 +5,7 @@ type: atom
 uncode_analog: buffer
 ---
 
-# Nitrogen — L0 Brewing Atom
+# Nitrogen
 
 ## Primitive
 N₂ gas used in brewing for nitrogenated serving character, packaging headspace protection, and vessel blanketing; distinct from CO₂ in solubility, bubble physics, and sensory effect; contributes no flavor but fundamentally changes mouthfeel and serving character when used.

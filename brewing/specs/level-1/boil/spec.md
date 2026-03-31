@@ -5,7 +5,7 @@ type: operation
 uncode_analog: execute
 ---
 
-# Boil — L1 Brewing Primitive
+# Boil
 
 ## Primitive
 Heat wort to a vigorous boil to sterilize, concentrate, isomerize hop acids, precipitate proteins, and drive off undesirable volatile compounds.

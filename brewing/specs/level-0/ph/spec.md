@@ -5,7 +5,7 @@ type: atom
 uncode_analog: state
 ---
 
-# pH — L0 Brewing Primitive
+# pH
 
 ## Primitive
 The acidity level of the brewing environment; must be maintained within range at every stage for enzymes to function, yeast to thrive, and flavor to be clean.

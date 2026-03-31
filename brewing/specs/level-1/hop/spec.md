@@ -5,7 +5,7 @@ type: operation
 uncode_analog: push
 ---
 
-# Hop — L1 Brewing Primitive
+# Hop
 
 ## Primitive
 Add hops at a defined point in the brewing process; timing determines whether alpha acid isomerization (bitterness) or aromatic oil retention (aroma) is the primary contribution.

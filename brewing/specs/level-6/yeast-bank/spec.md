@@ -5,7 +5,7 @@ type: system
 uncode_analog: repository
 ---
 
-# Yeast Bank — L6 Brewing Primitive
+# Yeast Bank
 
 ## Primitive
 The stored collection of yeast cultures in various preservation states — active slurry, agar slants, cryopreserved master stocks — that constitutes the brewery's most valuable biological asset.

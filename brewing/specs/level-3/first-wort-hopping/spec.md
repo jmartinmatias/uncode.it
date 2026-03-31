@@ -5,7 +5,7 @@ type: technique
 uncode_analog: before
 ---
 
-# First-Wort-Hopping — L3 Brewing Technique
+# First-Wort-Hopping
 
 ## Primitive
 The addition of hops to the kettle before the boil begins — as warm wort is collected from the lauter — so that hops steep in gradually heating wort for 30–90 minutes before reaching boiling temperature, producing a distinctively smooth, integrated bitterness different from standard kettle additions.

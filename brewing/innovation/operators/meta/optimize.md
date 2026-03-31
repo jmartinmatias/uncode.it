@@ -5,7 +5,7 @@ arity: 3
 layer: 4
 ---
 
-# optimize — Brewing Algebra Operator
+# optimize
 
 ## Signature
 ```

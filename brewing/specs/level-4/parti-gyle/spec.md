@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: split
 ---
 
-# Parti-Gyle — L4 Brewing Pattern
+# Parti-Gyle
 
 ## Primitive
 The practice of collecting wort from a single mash in separate fractions — first runnings at high gravity, second runnings at lower gravity, and optionally third runnings — to brew multiple beers of different strengths from one brew day's grain investment.

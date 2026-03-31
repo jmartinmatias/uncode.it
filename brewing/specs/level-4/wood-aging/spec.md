@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: tap
 ---
 
-# Wood-Aging — L4 Brewing Pattern
+# Wood-Aging
 
 ## Primitive
 The deliberate contact of finished beer with oak or other wood — via spirals, cubes, chips, staves, or barrels — to extract tannin, vanilla, coconut, and toasted wood character, and optionally to absorb the residual flavors of a barrel's previous contents (bourbon, wine, rum, brandy).

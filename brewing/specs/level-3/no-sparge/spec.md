@@ -5,7 +5,7 @@ type: technique
 uncode_analog: simplify
 ---
 
-# No-Sparge — L3 Brewing Primitive
+# No-Sparge
 
 ## Primitive
 Use a single large mash volume without a separate sparging step; deliberately sacrificing efficiency for process simplicity and a characteristic fuller, richer malt expression.

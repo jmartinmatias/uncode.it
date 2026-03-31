@@ -5,7 +5,7 @@ type: system
 uncode_analog: interface
 ---
 
-# Gas Handling System — L6 Brewing System
+# Gas Handling System
 
 ## Primitive
 The integrated brewery infrastructure for CO₂ and N₂ supply, storage, regulation, distribution, and recovery; the system that manages all gas-phase interactions with beer from fermentation through packaging and service.

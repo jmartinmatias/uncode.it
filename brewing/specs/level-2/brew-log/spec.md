@@ -5,7 +5,7 @@ type: structure
 uncode_analog: stream
 ---
 
-# Brew-Log — L2 Brewing Structure
+# Brew-Log
 
 ## Primitive
 The accumulated, time-ordered record of measurements, observations, and decisions made during a brewing batch — from recipe design through finished package — that transforms ephemeral brewing activity into reproducible process knowledge.

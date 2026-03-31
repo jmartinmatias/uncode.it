@@ -5,7 +5,7 @@ type: operation
 uncode_analog: reduce
 ---
 
-# Sparge — L1 Brewing Primitive
+# Sparge
 
 ## Primitive
 Rinse mashed grain with hot water to extract remaining sugars from the grain bed; maximizes efficiency by recovering the full value of the malt.

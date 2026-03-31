@@ -5,7 +5,7 @@ type: operation
 uncode_analog: prime
 ---
 
-# Vorlauf — L1 Brewing Primitive
+# Vorlauf
 
 ## Primitive
 The recirculation of the first cloudy wort runnings back through the grain bed to clarify the liquid before it is sent to the kettle; the filter-establishment step between mash and lauter.

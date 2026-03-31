@@ -5,7 +5,7 @@ type: framework
 uncode_analog: extend
 ---
 
-# American Craft — L7 Brewing Primitive
+# American Craft
 
 ## Primitive
 The post-1978 homebrewing legalization framework; hop-forward, style-boundary-pushing, innovation-first; IPA as the defining product; the movement that rebuilt a monoculture beer market into the most diverse in history.

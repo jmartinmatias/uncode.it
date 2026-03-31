@@ -5,7 +5,7 @@ type: system
 uncode_analog: runtime
 ---
 
-# Brewhouse — L6 Brewing Primitive
+# Brewhouse
 
 ## Primitive
 The mash tun, lauter tun, kettle, and whirlpool; the integrated hot-side system where wort is produced from grain and water through mashing, lautering, boiling, and whirlpool separation.

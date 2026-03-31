@@ -5,7 +5,7 @@ type: framework
 uncode_analog: closure
 ---
 
-# Nordic Farmhouse — L7 Brewing Primitive
+# Nordic Farmhouse
 
 ## Primitive
 The surviving brewing tradition of Norway, Sweden, and Finland built on ancestral kveik yeast cultures, farmhouse-scale production, local ingredients (juniper, raw grain, heather), and the transfer of living yeast as cultural artifact — the oldest continuous brewing tradition in Northern Europe.

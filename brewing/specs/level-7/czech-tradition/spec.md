@@ -5,7 +5,7 @@ type: framework
 uncode_analog: prototype
 ---
 
-# Czech Tradition — L7 Brewing Primitive
+# Czech Tradition
 
 ## Primitive
 The brewing framework originating in Bohemia (modern Czech Republic) that produced the world's first pale lager in 1842; defined by soft Pilsen water, Saaz noble hops, decoction mash, bottom-fermentation, and unpasteurized service from conditioning tank — the reference implementation from which every pale lager in the world derives.

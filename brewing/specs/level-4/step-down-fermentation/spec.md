@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: ramp
 ---
 
-# Step-Down Fermentation — L4 Brewing Pattern
+# Step-Down Fermentation
 
 ## Primitive
 A fermentation pattern in which temperature is deliberately reduced in one or more steps after active primary fermentation; used to stop or slow yeast activity at the right moment, trigger cold conditioning, suppress ester/fusel production in the finishing phase, and crash-precipitate yeast and proteins.

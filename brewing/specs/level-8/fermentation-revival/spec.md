@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: restore
 ---
 
-# Fermentation Revival — L8 Brewing Primitive
+# Fermentation Revival
 
 ## Primitive
 The rediscovery and adaptation of traditional fermentation techniques — kveik, Norwegian farmhouse, natural fermentation, SCOBY drinks — previously marginalized by industrial standardization.

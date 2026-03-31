@@ -5,7 +5,7 @@ type: structure
 uncode_analog: theme
 ---
 
-# Color Profile — L2 Brewing Structure
+# Color Profile
 
 ## Primitive
 The target specification for a beer's visual appearance: SRM range, hue character, clarity expectation, and the grain bill segments responsible for producing them; the structure that links color targets to their causes.

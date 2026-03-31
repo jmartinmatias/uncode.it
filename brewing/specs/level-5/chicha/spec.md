@@ -5,7 +5,7 @@ type: family
 uncode_analog: bootstrap
 ---
 
-# Chicha — L5 Brewing Family
+# Chicha
 
 ## Primitive
 The pre-Columbian South American fermented corn (maize) beverage in which saccharification is achieved through salivary amylase — human saliva — rather than malting, mashing, or exogenous enzyme addition; the only major fermented grain family where the saccharification enzyme source is human biology.

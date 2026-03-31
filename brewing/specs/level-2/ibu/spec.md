@@ -5,7 +5,7 @@ type: structure
 uncode_analog: compare
 ---
 
-# IBU — L2 Brewing Primitive
+# IBU
 
 ## Primitive
 International Bitterness Units; the calculated measure of isomerized alpha acid content in finished beer; meaningful only relative to the malt sweetness it must balance.

@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: isolate
 ---
 
-# Single-Hop — L4 Brewing Pattern
+# Single-Hop
 
 ## Primitive
 A recipe design pattern that constrains all hop additions to a single variety across bittering, flavor, and aroma additions; used to isolate and fully characterize that variety's contribution without confounding variables from blending.

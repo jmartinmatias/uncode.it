@@ -5,7 +5,7 @@ arity: 2
 layer: 1
 ---
 
-# partition — Brewing Algebra Operator
+# partition
 
 ## Signature
 ```

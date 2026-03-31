@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: accumulate
 ---
 
-# Solera — L4 Brewing Pattern
+# Solera
 
 ## Primitive
 A continuous blending system in which a fraction of mature beer is periodically removed from a vessel and the vessel is immediately refilled with young beer; the vessel is never fully emptied; each pull contains a blend of multiple vintages whose proportions converge over time to a statistical steady state.

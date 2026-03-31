@@ -5,7 +5,7 @@ type: atom
 uncode_analog: signal
 ---
 
-# Temperature — L0 Brewing Primitive
+# Temperature
 
 ## Primitive
 The primary process variable controlling enzymatic reactions, yeast activity, and flavor development; always defined relative to a biological or chemical optimum.

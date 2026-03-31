@@ -5,7 +5,7 @@ type: technique
 uncode_analog: pipeline
 ---
 
-# Step-Mashing — L3 Brewing Primitive
+# Step-Mashing
 
 ## Primitive
 A mashing technique using multiple precisely controlled temperature rests to activate different enzymes in sequence, producing specific fermentability and body profiles impossible with single-temperature infusion mashing.

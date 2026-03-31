@@ -5,7 +5,7 @@ type: operation
 uncode_analog: inject
 ---
 
-# Dose — L1 Brewing Operation
+# Dose
 
 ## Primitive
 The precision addition of a reactive ingredient — enzyme, acid, clarifying agent, yeast nutrient, or mineral — at a defined concentration and process point to achieve a specific targeted outcome.

@@ -5,7 +5,7 @@ type: atom
 uncode_analog: resource
 ---
 
-# Sugar — L0 Brewing Primitive
+# Sugar
 
 ## Primitive
 Fermentable carbohydrates that serve as yeast's primary fuel; determine alcohol content, body, and the balance between dryness and residual sweetness.

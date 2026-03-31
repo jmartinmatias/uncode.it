@@ -5,7 +5,7 @@ type: operation
 uncode_analog: adjust
 ---
 
-# Acidify — L1 Brewing Primitive
+# Acidify
 
 ## Primitive
 The deliberate addition of acid or acidulated material to brewing liquor, mash, or wort to lower pH toward a target value; the operation that makes the `ph` atom controllable rather than merely observable.

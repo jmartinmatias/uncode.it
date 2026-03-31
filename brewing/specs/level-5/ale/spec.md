@@ -5,7 +5,7 @@ type: family
 uncode_analog: apply
 ---
 
-# Ale — L5 Brewing Primitive
+# Ale
 
 ## Primitive
 Beers warm-fermented with top-fermenting yeast at 15–24°C; the broadest, most diverse beer category encompassing the majority of craft beer styles.

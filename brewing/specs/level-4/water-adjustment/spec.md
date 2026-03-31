@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: configure
 ---
 
-# Water Adjustment — L4 Brewing Primitive
+# Water Adjustment
 
 ## Primitive
 Modify the mineral content of source water through addition or dilution to match the target water profile for a given recipe and style; the practice that enables any brewery to replicate any regional water character.

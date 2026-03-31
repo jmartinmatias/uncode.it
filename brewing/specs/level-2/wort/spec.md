@@ -5,7 +5,7 @@ type: structure
 uncode_analog: state
 ---
 
-# Wort — L2 Brewing Primitive
+# Wort
 
 ## Primitive
 The sweet, unfermented liquid extracted from malted grain; the intermediate form produced by mashing and lautering that awaits fermentation.

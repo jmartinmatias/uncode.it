@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: filter
 ---
 
-# Low-and-No — L8 Brewing Primitive
+# Low-and-No
 
 ## Primitive
 The evolution pattern of alcohol-free and low-alcohol beer achieved through arrested fermentation, dealcoholization, or specialized yeast strains; flavor without intoxication; the fastest-growing segment in brewing.

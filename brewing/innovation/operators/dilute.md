@@ -5,7 +5,7 @@ arity: 2
 layer: 1
 ---
 
-# dilute — Brewing Algebra Operator
+# dilute
 
 ## Signature
 ```

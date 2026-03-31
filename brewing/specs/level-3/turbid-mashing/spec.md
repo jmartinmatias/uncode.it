@@ -5,7 +5,7 @@ type: technique
 uncode_analog: intentional-leak
 ---
 
-# Turbid Mashing — L3 Brewing Primitive
+# Turbid Mashing
 
 ## Primitive
 A deliberately inefficient mashing technique used for traditional lambic that leaves ungelatinized starch in the wort to serve as nutrition for wild microorganisms during the long multi-year fermentation.

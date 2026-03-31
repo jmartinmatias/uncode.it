@@ -5,7 +5,7 @@ type: structure
 uncode_analog: reduce
 ---
 
-# Attenuation — L2 Brewing Primitive
+# Attenuation
 
 ## Primitive
 The percentage of fermentable sugars consumed by yeast; the measure of how completely the wort was fermented; determines dryness, body, and alcohol content.

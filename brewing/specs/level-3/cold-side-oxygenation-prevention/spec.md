@@ -5,7 +5,7 @@ type: technique
 uncode_analog: guard
 ---
 
-# Cold-Side Oxygenation Prevention — L3 Brewing Technique
+# Cold-Side Oxygenation Prevention
 
 ## Primitive
 The suite of practices applied after fermentation is complete to minimize dissolved oxygen pickup during transfers, conditioning, filtration, and packaging; a defensive technique that maintains the beer's redox state and extended shelf life.

@@ -5,7 +5,7 @@ type: family
 uncode_analog: reduce
 ---
 
-# Mead — L5 Brewing Primitive
+# Mead
 
 ## Primitive
 Fermented honey; the oldest fermented beverage; character determined by honey variety, yeast selection, and additions; ranges from traditional (honey only) to metheglin (spiced) to melomel (fruit) to braggot (with malt).

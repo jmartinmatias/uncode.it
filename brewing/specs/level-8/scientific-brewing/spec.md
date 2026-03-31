@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: debug
 ---
 
-# Scientific Brewing — L8 Brewing Evolution
+# Scientific Brewing
 
 ## Primitive
 The 19th-century transformation of brewing from empirical tradition to biological science; Pasteur's proof that fermentation is caused by living microorganisms (1857); Hansen's isolation of the first pure yeast culture (1883); the elimination of batch inconsistency through biological understanding and process control.

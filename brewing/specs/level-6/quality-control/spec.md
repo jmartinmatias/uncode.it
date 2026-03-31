@@ -5,7 +5,7 @@ type: system
 uncode_analog: test-suite
 ---
 
-# Quality Control — L6 Brewing Primitive
+# Quality Control
 
 ## Primitive
 The integrated system of sensory evaluation, analytical measurement, and microbiological testing that ensures every batch of beer meets specification before leaving the brewery.

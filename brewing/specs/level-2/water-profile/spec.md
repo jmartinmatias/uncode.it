@@ -5,7 +5,7 @@ type: structure
 uncode_analog: config
 ---
 
-# Water Profile — L2 Brewing Primitive
+# Water Profile
 
 ## Primitive
 The mineral composition of brewing water specified in ppm for each ion; the environmental constant that historically defined regional beer styles and is actively managed in modern brewing.

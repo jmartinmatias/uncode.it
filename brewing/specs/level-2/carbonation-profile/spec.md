@@ -5,7 +5,7 @@ type: structure
 uncode_analog: result
 ---
 
-# Carbonation-Profile — L2 Brewing Structure
+# Carbonation-Profile
 
 ## Primitive
 The complete specification for achieving target CO2 volumes in finished beer: the style-appropriate carbonation target, the chosen method (forced carbonation or natural conditioning), and the calculated parameters required to reach that target reliably.

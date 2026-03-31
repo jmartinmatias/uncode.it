@@ -5,7 +5,7 @@ type: operation
 uncode_analog: flush
 ---
 
-# Sanitize — L1 Brewing Operation
+# Sanitize
 
 ## Primitive
 Apply a chemical or thermal agent to a clean surface for sufficient contact time to eliminate microbial populations that could compete with or contaminate the pitched yeast.

@@ -5,7 +5,7 @@ arity: 2
 layer: 1
 ---
 
-# terroir — Brewing Algebra Operator
+# terroir
 
 ## Signature
 ```

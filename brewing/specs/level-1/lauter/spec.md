@@ -5,7 +5,7 @@ type: operation
 uncode_analog: filter
 ---
 
-# Lauter — L1 Brewing Primitive
+# Lauter
 
 ## Primitive
 Separate the sweet wort from the grain solids using the grain husk bed as a natural filter medium.

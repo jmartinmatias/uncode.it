@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: invariant
 ---
 
-# Process Integrity — L9 Brewing Primitive
+# Process Integrity
 
 ## Primitive
 The philosophy that small compromises in process compound into large flavor defects; quality lives in the details that are hardest to see; the discipline of doing every step correctly even when cutting corners is invisible.

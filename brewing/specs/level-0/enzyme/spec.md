@@ -5,7 +5,7 @@ type: atom
 uncode_analog: call
 ---
 
-# Enzyme — L0 Brewing Atom
+# Enzyme
 
 ## Primitive
 Exogenous enzyme preparations added to wort or beer to catalyze specific biochemical reactions beyond what malt's endogenous amylases and proteases can achieve; biological catalysts that accelerate defined reactions without being consumed, inactivated by heat.

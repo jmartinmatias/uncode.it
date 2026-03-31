@@ -5,7 +5,7 @@ type: operation
 uncode_analog: spawn
 ---
 
-# Pitch — L1 Brewing Primitive
+# Pitch
 
 ## Primitive
 Add yeast to chilled wort at a defined rate and temperature; the operation that initiates fermentation and determines its character.

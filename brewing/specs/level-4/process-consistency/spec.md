@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: idempotent
 ---
 
-# Process Consistency — L4 Brewing Primitive
+# Process Consistency
 
 ## Primitive
 The discipline of repeating the same process precisely to produce the same beer batch after batch; the practice that builds a brewery's reputation and defines the meaning of a brand.

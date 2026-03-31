@@ -5,7 +5,7 @@ type: framework
 uncode_analog: defer
 ---
 
-# British Real Ale — L7 Brewing Primitive
+# British Real Ale
 
 ## Primitive
 The tradition of cask-conditioned, living beer served at cellar temperature with minimal carbonation; the framework that treats active yeast in the cask as a quality standard rather than a defect to be removed.

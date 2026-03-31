@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: apply
 ---
 
-# Yeast as Partner — L9 Brewing Primitive
+# Yeast as Partner
 
 ## Primitive
 The philosophy that the brewer creates conditions; yeast makes the beer; humility about the biological process that is ultimately not fully controlled; collaboration with a living organism rather than command of a machine.

@@ -5,7 +5,7 @@ type: structure
 uncode_analog: schema
 ---
 
-# Bitterness Profile — L2 Brewing Structure
+# Bitterness Profile
 
 ## Primitive
 The target specification for a beer's bitterness: IBU target, BU:GU ratio, bitterness character (onset, persistence, harshness/softness), and the hop additions responsible for producing each dimension; the structure that links bitterness targets to their causes and validates bitterness against gravity.

@@ -5,7 +5,7 @@ type: system
 uncode_analog: version-control
 ---
 
-# Recipe Management — L6 Brewing Primitive
+# Recipe Management
 
 ## Primitive
 The system for documenting, scaling, iterating, and maintaining the history of every recipe brewed; the knowledge management infrastructure that preserves brewing intent across batches and personnel.

@@ -5,7 +5,7 @@ type: atom
 uncode_analog: defer
 ---
 
-# Time — L0 Brewing Primitive
+# Time
 
 ## Primitive
 The invisible ingredient; fermentation, conditioning, and maturation all require time; cannot be shortcut without quality loss.

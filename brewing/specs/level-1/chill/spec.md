@@ -5,7 +5,7 @@ type: operation
 uncode_analog: timeout
 ---
 
-# Chill — L1 Brewing Primitive
+# Chill
 
 ## Primitive
 Rapidly cool boiled wort to yeast pitching temperature; stops all heat-driven reactions and prevents contamination during the vulnerable cooling window.

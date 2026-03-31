@@ -5,7 +5,7 @@ type: technique
 uncode_analog: slice
 ---
 
-# Parti-Gyle Splitting — L3 Brewing Technique
+# Parti-Gyle Splitting
 
 ## Primitive
 The physical technique of collecting wort runnings into separate vessels by sequence or gravity cut, producing two or more worts of different strength from a single grain bill; the operation that makes parti-gyle production possible.

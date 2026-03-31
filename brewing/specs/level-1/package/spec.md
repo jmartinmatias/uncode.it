@@ -5,7 +5,7 @@ type: operation
 uncode_analog: result
 ---
 
-# Package — L1 Brewing Primitive
+# Package
 
 ## Primitive
 Fill conditioned beer into its final vessel — bottle, can, or keg — under conditions that preserve quality, exclude oxygen, and prepare it for serving or distribution.

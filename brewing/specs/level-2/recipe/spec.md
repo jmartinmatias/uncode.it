@@ -5,7 +5,7 @@ type: structure
 uncode_analog: pipe
 ---
 
-# Recipe — L2 Brewing Primitive
+# Recipe
 
 ## Primitive
 The complete specification of ingredients, quantities, temperatures, timing, and process from grain to glass; the plan that encodes a brewer's intention as an executable sequence.

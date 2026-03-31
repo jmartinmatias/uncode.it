@@ -5,7 +5,7 @@ type: operation
 uncode_analog: dissolve
 ---
 
-# Nitrogenate — L1 Brewing Operation
+# Nitrogenate
 
 ## Primitive
 The operation of introducing nitrogen (N₂) into beer — either by dissolving it under high pressure for serving character, or by flushing headspace to displace oxygen — transforming the beer's gas environment from CO₂-only to a defined N₂/CO₂ blend or pure-N₂ protection state.

@@ -5,7 +5,7 @@ type: atom
 uncode_analog: identity
 ---
 
-# Malt — L0 Brewing Primitive
+# Malt
 
 ## Primitive
 Kilned barley (or other grain) that provides fermentable sugars, color, flavor foundation, and husk structure for lautering.

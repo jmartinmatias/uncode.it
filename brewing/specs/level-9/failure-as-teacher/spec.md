@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: catch
 ---
 
-# Failure as Teacher — L9 Brewing Philosophy
+# Failure as Teacher
 
 ## Primitive
 The philosophy that ruined batches, off-flavors, stuck fermentations, and infected beers are the most instructive events in a brewer's education; that the brewer who has never had a bad batch knows less than the brewer who has, diagnosed it, understood it, and changed their practice.

@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: defer
 ---
 
-# Patience — L9 Brewing Primitive
+# Patience
 
 ## Primitive
 The philosophy that time is not a cost in brewing but an ingredient; fermentation takes what it takes; conditioning takes what it takes; the brewer who rushes produces beer that knows it was rushed.

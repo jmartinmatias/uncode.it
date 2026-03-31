@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: debug
 ---
 
-# Off-Flavor Diagnosis — L4 Brewing Primitive
+# Off-Flavor Diagnosis
 
 ## Primitive
 Identifying specific flavor defects in finished beer and tracing them to their process cause through sensory analysis and systematic reasoning; the quality control feedback loop that converts failures into learning.

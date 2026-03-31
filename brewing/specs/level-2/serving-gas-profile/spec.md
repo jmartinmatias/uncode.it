@@ -5,7 +5,7 @@ type: structure
 uncode_analog: spec
 ---
 
-# Serving Gas Profile — L2 Brewing Structure
+# Serving Gas Profile
 
 ## Primitive
 The defined specification of gas blend (CO₂ percentage, N₂ percentage), serving pressure, serving temperature, and required dispense hardware for a finished beer; the complete gas contract between the packaged beer and the point of service.

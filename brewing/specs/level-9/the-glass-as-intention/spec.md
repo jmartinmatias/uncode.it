@@ -5,7 +5,7 @@ type: philosophy
 uncode_analog: result
 ---
 
-# The Glass as Intention — L9 Brewing Primitive
+# The Glass as Intention
 
 ## Primitive
 The philosophy that every brewing decision should be evaluated against what ends up in the glass and how it makes the person feel; the beer is for drinking, not for displaying technique.

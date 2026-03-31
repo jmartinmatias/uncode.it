@@ -5,7 +5,7 @@ type: family
 uncode_analog: result
 ---
 
-# Sour — L5 Brewing Primitive
+# Sour
 
 ## Primitive
 Beers with intentional lactic acid character produced through wild or mixed fermentation or controlled acidification; range from subtly tart to intensely acidic; include lambic, Flanders red, Berliner Weisse, Gose, and kettle sours.

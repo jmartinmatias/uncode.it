@@ -5,7 +5,7 @@ type: atom
 uncode_analog: compare
 ---
 
-# Gravity — L0 Brewing Primitive
+# Gravity
 
 ## Primitive
 The measure of dissolved sugars in the wort; the before-and-after comparison that quantifies fermentation progress, predicts alcohol content, and reveals attenuation.

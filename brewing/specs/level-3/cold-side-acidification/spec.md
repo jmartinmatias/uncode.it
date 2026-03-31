@@ -5,7 +5,7 @@ type: technique
 uncode_analog: inject
 ---
 
-# Cold-Side Acidification — L3 Brewing Primitive
+# Cold-Side Acidification
 
 ## Primitive
 Add lactic acid or use a brief Lactobacillus fermentation to achieve target acidity in finished beer without full sour fermentation; a faster, more controlled pathway to tart character.

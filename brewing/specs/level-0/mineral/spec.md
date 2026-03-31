@@ -5,7 +5,7 @@ type: atom
 uncode_analog: constant
 ---
 
-# Mineral — L0 Brewing Primitive
+# Mineral
 
 ## Primitive
 The dissolved ionic compounds in brewing water — primarily calcium, magnesium, sulfate, chloride, sodium, and bicarbonate — that determine the chemical character of the brewing liquor and shape enzyme activity, yeast health, flavor perception, and beer style.

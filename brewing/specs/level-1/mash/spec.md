@@ -5,7 +5,7 @@ type: operation
 uncode_analog: apply
 ---
 
-# Mash — L1 Brewing Primitive
+# Mash
 
 ## Primitive
 Steep milled malt in hot water at a defined temperature to activate enzymes that convert starch to fermentable and unfermentable sugars.

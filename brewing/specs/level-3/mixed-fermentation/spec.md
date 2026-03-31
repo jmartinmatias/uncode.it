@@ -5,7 +5,7 @@ type: technique
 uncode_analog: compose
 ---
 
-# Mixed Fermentation — L3 Brewing Primitive
+# Mixed Fermentation
 
 ## Primitive
 Combine Saccharomyces with Brettanomyces, Lactobacillus, Pediococcus, or other wild organisms to produce complex sour, funky, and evolved character through multi-organism fermentation over months or years.

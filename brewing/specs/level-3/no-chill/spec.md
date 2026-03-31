@@ -5,7 +5,7 @@ type: technique
 uncode_analog: lazy
 ---
 
-# No-Chill — L3 Brewing Technique
+# No-Chill
 
 ## Primitive
 The technique of transferring hot wort directly into a sealed, food-safe cube or vessel after the boil and allowing it to cool naturally to pitching temperature over 12–24 hours, rather than using an immersion chiller, plate chiller, or counterflow chiller.

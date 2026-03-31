@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: bootstrap
 ---
 
-# Homebrewing to Craft — L8 Brewing Primitive
+# Homebrewing to Craft
 
 ## Primitive
 The pattern by which the legalization of homebrewing (US 1978) produced the generation that founded the craft beer movement; the causal chain from amateur experimentation to industry transformation.

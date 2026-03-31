@@ -5,7 +5,7 @@ type: system
 uncode_analog: state-machine
 ---
 
-# Fermentation Cellar — L6 Brewing Primitive
+# Fermentation Cellar
 
 ## Primitive
 The cold-side system of fermentation vessels, temperature control equipment, conditioning tanks, and monitoring infrastructure where wort becomes beer and beer matures.

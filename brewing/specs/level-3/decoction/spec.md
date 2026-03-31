@@ -5,7 +5,7 @@ type: technique
 uncode_analog: fork
 ---
 
-# Decoction — L3 Brewing Primitive
+# Decoction
 
 ## Primitive
 Remove a defined portion of the mash, boil it separately, then return it to the main mash body to raise temperature; the traditional German method for step-mashing without external heat.

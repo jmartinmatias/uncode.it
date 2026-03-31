@@ -5,7 +5,7 @@ type: operation
 uncode_analog: sleep
 ---
 
-# Rest — L1 Brewing Operation
+# Rest
 
 ## Primitive
 Hold at a defined temperature for a defined duration; the unit operation that gives enzymes, proteins, or organisms time to act at a specific thermal equilibrium.

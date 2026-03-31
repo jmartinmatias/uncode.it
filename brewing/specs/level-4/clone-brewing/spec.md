@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: retry
 ---
 
-# Clone-Brewing — L4 Brewing Pattern
+# Clone-Brewing
 
 ## Primitive
 The structured practice of reverse-engineering a target commercial or craft beer through sensory analysis, recipe hypothesis, iterative brewing, and blind comparative tasting — converging on a recipe that reproduces the target beer's character within acceptable tolerance.

@@ -5,7 +5,7 @@ arity: 2
 layer: 3
 ---
 
-# certify — Brewing Algebra Operator
+# certify
 
 ## Signature
 ```

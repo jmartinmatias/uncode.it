@@ -5,7 +5,7 @@ type: technique
 uncode_analog: checkpoint
 ---
 
-# Spunding — L3 Brewing Technique
+# Spunding
 
 ## Primitive
 The technique of sealing the fermentation vessel at a calculated gravity point during active fermentation to capture the CO2 produced by residual yeast activity, naturally carbonating the beer in the same vessel without external CO2 or priming sugar.

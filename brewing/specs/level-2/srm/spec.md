@@ -5,7 +5,7 @@ type: structure
 uncode_analog: observe
 ---
 
-# SRM — L2 Brewing Primitive
+# SRM
 
 ## Primitive
 Standard Reference Method; the numeric color scale for beer from pale straw to opaque black; calculated from grain bill composition and batch volume.

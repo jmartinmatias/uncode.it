@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: dependency
 ---
 
-# Local Grain — L8 Brewing Primitive
+# Local Grain
 
 ## Primitive
 The revival of regional malting and heritage grain varieties; rye, emmer, spelt, landrace barleys; place-specific flavor character through the grain rather than the hop.

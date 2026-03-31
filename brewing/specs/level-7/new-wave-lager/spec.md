@@ -5,7 +5,7 @@ type: framework
 uncode_analog: refactor
 ---
 
-# New-Wave Lager — L7 Brewing Primitive
+# New-Wave Lager
 
 ## Primitive
 The application of craft attention, premium ingredients, and careful lagering to lager styles; simple recipes executed with exceptional precision; the framework that rehabilitates lager as a craft form.

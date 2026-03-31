@@ -5,7 +5,7 @@ layer: 1
 arity: 3
 ---
 
-# scale — Brewing Algebra Operator
+# scale
 
 ## Signature
 ```

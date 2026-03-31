@@ -5,7 +5,7 @@ type: structure
 uncode_analog: constant
 ---
 
-# Efficiency — L2 Brewing Structure
+# Efficiency
 
 ## Primitive
 The ratio of sugars actually extracted from the grain bill to the theoretical maximum extractable, expressed as a percentage; the system-level constant that characterizes how well a brewery's equipment and process converts grain into fermentable wort.

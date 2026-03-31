@@ -5,7 +5,7 @@ type: operation
 uncode_analog: partition
 ---
 
-# Whirlpool — L1 Brewing Primitive
+# Whirlpool
 
 ## Primitive
 The centrifugal rotation of hot wort to concentrate hop material, hot break proteins, and other kettle trub into a compact cone at the center of the kettle bottom, enabling clear wort to be drawn from the outer edge; also used as a temperature-controlled hop addition stage for aroma and biotransformation.

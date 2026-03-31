@@ -5,7 +5,7 @@ type: technique
 uncode_analog: shield
 ---
 
-# CO2-Purging — L3 Brewing Technique
+# CO2-Purging
 
 ## Primitive
 The deliberate displacement of atmospheric oxygen from vessels, lines, and packaging with CO2 before beer contact — the cross-cutting technique that prevents oxidation at every transfer, packaging, and serving point in the post-fermentation process.

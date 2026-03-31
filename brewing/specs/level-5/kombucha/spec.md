@@ -5,7 +5,7 @@ type: family
 uncode_analog: generator
 ---
 
-# Kombucha — L5 Brewing Primitive
+# Kombucha
 
 ## Primitive
 Fermented sweet tea using a SCOBY (symbiotic culture of bacteria and yeast); produces an acidic, lightly effervescent beverage with complex organic acid character from the bacteria-yeast co-fermentation.

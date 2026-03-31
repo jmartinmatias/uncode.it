@@ -5,7 +5,7 @@ type: tradition
 uncode_analog: encapsulate
 ---
 
-# Monastic Tradition — L7 Brewing Tradition
+# Monastic Tradition
 
 ## Primitive
 The tradition of brewing within a self-sustaining religious community — primarily Trappist and Benedictine monasteries — where the brewery is an integral part of the monastery's economy, the beer is produced under the authority of the monastic community, and profits support the monastery's charitable works and community needs rather than external shareholders.

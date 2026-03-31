@@ -5,7 +5,7 @@ arity: 2
 layer: 3
 ---
 
-# collab — Brewing Algebra Operator
+# collab
 
 ## Signature
 ```

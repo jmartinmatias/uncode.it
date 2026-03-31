@@ -5,7 +5,7 @@ layer: 1
 arity: 1
 ---
 
-# invert — Brewing Algebra Operator
+# invert
 
 ## Signature
 ```

@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: compose
 ---
 
-# Brett-Aging — L4 Brewing Pattern
+# Brett-Aging
 
 ## Primitive
 The deliberate introduction of Brettanomyces after primary Saccharomyces fermentation is complete, followed by extended aging that allows Brett to develop its characteristic flavor compounds — leather, barnyard, tropical fruit, spice — as a secondary transformation layer on an otherwise finished beer.

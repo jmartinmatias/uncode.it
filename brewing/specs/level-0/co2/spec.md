@@ -5,7 +5,7 @@ type: atom
 uncode_analog: emitter
 ---
 
-# CO2 — L0 Brewing Primitive
+# CO2
 
 ## Primitive
 The carbonation agent produced as a fermentation byproduct; retained or force-added for carbonation; the ongoing release that defines the drinking experience.

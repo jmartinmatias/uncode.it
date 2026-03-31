@@ -5,7 +5,7 @@ type: structure
 uncode_analog: scheduler
 ---
 
-# Hop Schedule — L2 Brewing Primitive
+# Hop Schedule
 
 ## Primitive
 The structured plan of hop additions through the brewing process specifying variety, quantity, timing, and purpose for each addition; determines the beer's bitterness level and aromatic profile.

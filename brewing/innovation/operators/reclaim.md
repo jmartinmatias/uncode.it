@@ -5,7 +5,7 @@ arity: 1
 layer: 1
 ---
 
-# reclaim — Brewing Algebra Operator
+# reclaim
 
 ## Signature
 ```

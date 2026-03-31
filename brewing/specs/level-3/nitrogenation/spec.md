@@ -5,7 +5,7 @@ type: technique
 uncode_analog: wrap
 ---
 
-# Nitrogenation — L3 Brewing Technique
+# Nitrogenation
 
 ## Primitive
 The complete practice of designing, conditioning, packaging, and serving beer intended for nitrogen-based dispensing; encompasses gas blend selection, carbonation target modification, equipment specification, and serving protocol for beers whose defining character is produced by nitrogen's physical properties.

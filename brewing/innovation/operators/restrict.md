@@ -5,7 +5,7 @@ arity: 2
 layer: 1
 ---
 
-# restrict — Brewing Algebra Operator
+# restrict
 
 ## Signature
 ```

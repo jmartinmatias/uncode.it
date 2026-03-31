@@ -5,7 +5,7 @@ type: structure
 uncode_analog: type
 ---
 
-# Yeast Profile — L2 Brewing Primitive
+# Yeast Profile
 
 ## Primitive
 The characterization of a yeast strain's fermentation behavior: attenuation range, temperature range, flocculation, and flavor compound production; an invariant set of strain-specific properties.

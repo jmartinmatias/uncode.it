@@ -5,7 +5,7 @@ type: technique
 uncode_analog: clamp
 ---
 
-# Pressure Fermentation — L3 Brewing Technique
+# Pressure Fermentation
 
 ## Primitive
 Fermenting beer in a sealed vessel under CO₂ back-pressure (typically 10–15 PSI) to suppress ester and fusel alcohol production, enabling lager-character fermentation at ale temperatures (15–20°C) and dramatically compressing the lager production timeline.

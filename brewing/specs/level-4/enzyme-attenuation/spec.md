@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: intercept
 ---
 
-# Enzyme Attenuation — L4 Brewing Pattern
+# Enzyme Attenuation
 
 ## Primitive
 The pattern of using exogenous amyloglucosidase (glucoamylase) to achieve fermentability beyond what mash temperature can produce — converting residual dextrins to glucose during fermentation to reach target gravities of 1.000–1.003 that yeast alone cannot achieve from a standard mash.

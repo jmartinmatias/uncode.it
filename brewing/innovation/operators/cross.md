@@ -5,7 +5,7 @@ layer: 1
 arity: 2
 ---
 
-# cross — Brewing Algebra Operator
+# cross
 
 ## Signature
 ```

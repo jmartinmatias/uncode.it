@@ -5,7 +5,7 @@ arity: 2
 layer: 3
 ---
 
-# community — Brewing Algebra Operator
+# community
 
 ## Signature
 ```

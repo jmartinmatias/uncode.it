@@ -5,7 +5,7 @@ type: family
 uncode_analog: reuse
 ---
 
-# Kvass — L5 Brewing Family
+# Kvass
 
 ## Primitive
 The Eastern European and Russian fermented grain beverage made from bread — particularly dark rye bread — using the bread itself as the fermentable substrate; the only major fermented grain family where the primary substrate is a pre-cooked, pre-processed grain product rather than fresh grain.

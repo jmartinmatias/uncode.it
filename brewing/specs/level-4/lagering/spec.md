@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: pipe
 ---
 
-# Lagering — L4 Brewing Pattern
+# Lagering
 
 ## Primitive
 The multi-stage cold production pattern that defines lager brewing: primary fermentation at low temperature with cold-tolerant yeast, followed by diacetyl rest, gradual cooling, and extended cold conditioning that transforms raw green beer into the clean, crisp, brilliantly clear finished product the style requires.

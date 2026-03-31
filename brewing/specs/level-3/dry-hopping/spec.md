@@ -5,7 +5,7 @@ type: technique
 uncode_analog: tap
 ---
 
-# Dry-Hopping — L3 Brewing Primitive
+# Dry-Hopping
 
 ## Primitive
 Add hops directly to fermenting or conditioned beer without heat; produces intense aroma compounds without bitterness; the technique that defines modern IPA culture.

@@ -5,7 +5,7 @@ arity: 2
 layer: 2
 ---
 
-# narrate — Brewing Algebra Operator
+# narrate
 
 ## Signature
 ```

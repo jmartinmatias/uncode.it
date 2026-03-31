@@ -5,7 +5,7 @@ type: atom
 uncode_analog: apply
 ---
 
-# Heat — L0 Brewing Primitive
+# Heat
 
 ## Primitive
 The thermal energy applied to brewing materials to drive enzymatic conversion, chemical transformation, sterilization, and evaporation; the active agent that enables every hot-side process in brewing.

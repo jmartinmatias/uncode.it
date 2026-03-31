@@ -5,7 +5,7 @@ type: system
 uncode_analog: configure
 ---
 
-# Water Treatment System — L6 Brewing Primitive
+# Water Treatment System
 
 ## Primitive
 The integrated system of reverse osmosis filtration, mineral addition, pH management, and monitoring that builds brewing water to specification from any source water; the environmental foundation of the brewery.

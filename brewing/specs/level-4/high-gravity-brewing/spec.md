@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: map
 ---
 
-# High-Gravity-Brewing — L4 Brewing Pattern
+# High-Gravity-Brewing
 
 ## Primitive
 The practice of fermenting wort at significantly higher original gravity than the target finished beer strength, then diluting post-fermentation with precisely adjusted water to reach the intended alcohol content, flavor balance, and volume.

@@ -5,7 +5,7 @@ type: technique
 uncode_analog: seal
 ---
 
-# Bottle Conditioning — L3 Brewing Technique
+# Bottle Conditioning
 
 ## Primitive
 Packaging beer with a measured quantity of fermentable sugar (or with residual fermentables) and sufficient viable yeast so that a secondary fermentation inside the sealed bottle produces natural carbonation and a layer of conditioning yeast sediment.

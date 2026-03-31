@@ -5,7 +5,7 @@ type: atom
 uncode_analog: result
 ---
 
-# Oxygen — L0 Brewing Primitive
+# Oxygen
 
 ## Primitive
 The dual-role element: essential for yeast health at pitch; the primary enemy of finished beer from packaging onward.

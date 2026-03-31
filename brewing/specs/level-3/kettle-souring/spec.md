@@ -5,7 +5,7 @@ type: technique
 uncode_analog: loop
 ---
 
-# Kettle-Souring — L3 Brewing Technique
+# Kettle-Souring
 
 ## Primitive
 A pre-boil biological acidification technique in which wort is inoculated with Lactobacillus and held at 100–115°F for 24–48 hours to produce lactic acid, then boiled to sterilize and fix the acidity before standard fermentation proceeds.

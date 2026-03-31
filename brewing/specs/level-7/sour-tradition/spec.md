@@ -5,7 +5,7 @@ type: framework
 uncode_analog: fold
 ---
 
-# Sour Tradition — L7 Brewing Primitive
+# Sour Tradition
 
 ## Primitive
 The Belgian lambic, gueuze, and Flemish ale tradition; spontaneous fermentation, barrel aging, years of patience; flavor from microbiological complexity that no controlled fermentation can replicate.

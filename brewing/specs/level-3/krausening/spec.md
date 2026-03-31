@@ -5,7 +5,7 @@ type: technique
 uncode_analog: merge
 ---
 
-# Krausening — L3 Brewing Primitive
+# Krausening
 
 ## Primitive
 Add a calculated quantity of actively fermenting young beer (krausen) to finished beer; naturally carbonates, removes off-compounds, and refines flavor through the addition of vigorous biological activity.

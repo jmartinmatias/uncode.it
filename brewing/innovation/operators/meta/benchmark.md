@@ -5,7 +5,7 @@ arity: 2
 layer: 4
 ---
 
-# benchmark — Brewing Algebra Operator
+# benchmark
 
 ## Signature
 ```

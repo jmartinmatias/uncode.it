@@ -5,7 +5,7 @@ type: family
 uncode_analog: loop
 ---
 
-# Lager — L5 Brewing Primitive
+# Lager
 
 ## Primitive
 Beers cold-fermented with bottom-fermenting yeast and cold-conditioned for extended periods; clean, crisp, malt-forward; the most widely consumed beer category in the world.

@@ -5,7 +5,7 @@ type: pattern
 uncode_analog: scale
 ---
 
-# Recipe Scaling — L4 Brewing Primitive
+# Recipe Scaling
 
 ## Primitive
 Converting a recipe from one batch size to another while accounting for the non-linear changes in hop utilization, yeast pitch rate, evaporation rate, and equipment efficiency that accompany scale change.

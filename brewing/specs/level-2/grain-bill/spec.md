@@ -5,7 +5,7 @@ type: structure
 uncode_analog: list
 ---
 
-# Grain Bill — L2 Brewing Primitive
+# Grain Bill
 
 ## Primitive
 The combination and proportions of malts and adjuncts that define a beer's color, body, malt flavor character, and fermentability profile.

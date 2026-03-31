@@ -5,7 +5,7 @@ type: structure
 uncode_analog: environment
 ---
 
-# Mash (Structure) — L2 Brewing Primitive
+# Mash (Structure)
 
 ## Primitive
 The physical mixture of milled grain and hot water that constitutes the enzymatic conversion environment; the container where the starch-to-sugar transformation executes.

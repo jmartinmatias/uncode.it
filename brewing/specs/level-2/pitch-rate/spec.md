@@ -5,7 +5,7 @@ type: structure
 uncode_analog: normalize
 ---
 
-# Pitch-Rate — L2 Brewing Structure
+# Pitch-Rate
 
 ## Primitive
 The calculated quantity of viable yeast cells required to ferment a given volume of wort at a given gravity, expressed as million cells per milliliter per degree Plato (M cells/mL/°P); the structure that links yeast-profile, wort composition, and fermentation outcome.

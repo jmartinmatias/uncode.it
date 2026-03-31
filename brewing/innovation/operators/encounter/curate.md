@@ -5,7 +5,7 @@ arity: 2
 layer: 2
 ---
 
-# curate — Brewing Algebra Operator
+# curate
 
 ## Signature
 ```

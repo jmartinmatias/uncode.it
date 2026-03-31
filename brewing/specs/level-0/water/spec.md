@@ -5,7 +5,7 @@ type: atom
 uncode_analog: nothing
 ---
 
-# Water — L0 Brewing Primitive
+# Water
 
 ## Primitive
 The primary ingredient by volume; mineral composition shapes every aspect of the beer's flavor, chemistry, and biological environment.

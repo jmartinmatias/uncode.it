@@ -5,7 +5,7 @@ type: operation
 uncode_analog: route
 ---
 
-# Transfer — L1 Brewing Primitive
+# Transfer
 
 ## Primitive
 Move beer from one vessel to another, separating it from yeast sediment, trub, or other solids; a separation operation with the critical constraint of oxygen exclusion.

@@ -5,7 +5,7 @@ type: technique
 uncode_analog: yield
 ---
 
-# Open Fermentation — L3 Brewing Technique
+# Open Fermentation
 
 ## Primitive
 Fermenting beer in a vessel without a sealed airlock, allowing CO2 to escape freely and the fermenting wort to be open to the cellar atmosphere; a technique that produces distinct yeast character through CO2 volatility, temperature dynamics, and controlled low-level wild exposure.

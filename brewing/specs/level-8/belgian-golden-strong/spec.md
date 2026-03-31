@@ -5,7 +5,7 @@ type: evolution
 uncode_analog: evolve
 ---
 
-# Belgian Golden Strong — L8 Brewing Evolution
+# Belgian Golden Strong
 
 ## Primitive
 The emergence of the Belgian golden strong ale category as a commercially driven counter-tradition to pilsner's market dominance; pale, dry, high-gravity ales designed to attract lager drinkers through visual similarity while delivering profound Belgian yeast complexity; Duvel (Moortgat, 1970) as the canonical founding instance.

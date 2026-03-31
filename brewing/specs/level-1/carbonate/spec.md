@@ -5,7 +5,7 @@ type: operation
 uncode_analog: emitter
 ---
 
-# Carbonate — L1 Brewing Primitive
+# Carbonate
 
 ## Primitive
 Introduce CO2 into finished beer to achieve target volumes of carbonation; either through natural refermentation with priming sugar or forced CO2 injection.

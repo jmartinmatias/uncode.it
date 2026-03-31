@@ -5,7 +5,7 @@ type: system
 uncode_analog: deploy
 ---
 
-# Packaging Line — L6 Brewing Primitive
+# Packaging Line
 
 ## Primitive
 The integrated system of canning, bottling, or kegging equipment that fills, seals, labels, and prepares finished beer for distribution; where process quality is locked in and beer becomes product.

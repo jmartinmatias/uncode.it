@@ -5,7 +5,7 @@ type: technique
 uncode_analog: extract
 ---
 
-# Whirlpool Hopping — L3 Brewing Primitive
+# Whirlpool Hopping
 
 ## Primitive
 Add hops after flame-out during a whirlpool rest at 70–85°C; extracts maximum aromatic oil while limiting isomerization, enabling high-aroma additions without proportional bitterness increase.

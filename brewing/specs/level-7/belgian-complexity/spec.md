@@ -5,7 +5,7 @@ type: framework
 uncode_analog: compose
 ---
 
-# Belgian Complexity — L7 Brewing Primitive
+# Belgian Complexity
 
 ## Primitive
 The framework of wild yeast, spice additions, multi-strain fermentation, abbey and farmhouse traditions; complexity through biological and ingredient diversity over process purity.

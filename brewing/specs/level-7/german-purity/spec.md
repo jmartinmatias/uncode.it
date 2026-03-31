@@ -5,7 +5,7 @@ type: framework
 uncode_analog: constraint
 ---
 
-# German Purity — L7 Brewing Primitive
+# German Purity
 
 ## Primitive
 The framework built on the Reinheitsgebot (1516): water, malt, hops, and yeast only; restraint over innovation; perfection of the simple over elaboration of the complex.

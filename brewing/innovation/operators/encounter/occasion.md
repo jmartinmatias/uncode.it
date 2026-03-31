@@ -5,7 +5,7 @@ arity: 2
 layer: 2
 ---
 
-# occasion — Brewing Algebra Operator
+# occasion
 
 ## Signature
 ```

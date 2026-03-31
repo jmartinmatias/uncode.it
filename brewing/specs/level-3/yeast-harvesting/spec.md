@@ -5,7 +5,7 @@ type: technique
 uncode_analog: memoize
 ---
 
-# Yeast-Harvesting — L3 Brewing Technique
+# Yeast-Harvesting
 
 ## Primitive
 The collection, washing, storage, and viability assessment of yeast from a completed fermentation for re-use in subsequent batches; the technique that transforms a single yeast purchase into a sustained, generation-tracked culture.

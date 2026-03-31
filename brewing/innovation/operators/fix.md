@@ -5,7 +5,7 @@ layer: 1
 arity: 1
 ---
 
-# fix — Brewing Algebra Operator
+# fix
 
 ## Signature
 ```

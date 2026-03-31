@@ -5,7 +5,7 @@ type: atom
 uncode_analog: not
 ---
 
-# Hops — L0 Brewing Primitive
+# Hops
 
 ## Primitive
 The bittering, aroma, and preservation agent; balances malt sweetness with bitterness, contributes aromatic complexity, and provides antimicrobial protection.

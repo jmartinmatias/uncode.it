@@ -5,7 +5,7 @@ type: structure
 uncode_analog: continuation
 ---
 
-# Fermentation-Profile — L2 Brewing Structure
+# Fermentation-Profile
 
 ## Primitive
 The designed temporal plan for fermentation: the sequence of temperature targets, hold durations, and transition points from pitching through crash that define the conditions under which yeast transforms wort into beer.

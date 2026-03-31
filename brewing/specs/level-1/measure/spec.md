@@ -5,7 +5,7 @@ type: operation
 uncode_analog: tap
 ---
 
-# Measure — L1 Brewing Primitive
+# Measure
 
 ## Primitive
 The observation and recording of quantitative brewing parameters — gravity, pH, temperature, volume, dissolved oxygen, IBU, color — at defined points in the brewing process; the feedback operation that converts the brewer's intent into verifiable state.
