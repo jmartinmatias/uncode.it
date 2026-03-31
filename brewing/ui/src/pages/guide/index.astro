@@ -65,6 +65,13 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
     </p>
   </div>
 
+  <!-- Heatmap spec hint banner -->
+  <div x-show="specHint" style="margin-bottom:16px;padding:10px 14px;background:var(--amber-lo);border:1px dashed var(--amber);border-radius:var(--radius);display:flex;align-items:center;gap:10px;">
+    <span style="font-size:12px;font-family:var(--font-mono);color:var(--amber);">From heatmap:</span>
+    <span style="font-size:12px;color:var(--text2);">Consider spec <strong x-text="specHint"></strong> · select your family and style below, then continue with the pre-selected operator.</span>
+    <button x-on:click="specHint=''" style="margin-left:auto;background:none;border:none;color:var(--muted);cursor:pointer;font-size:13px;">×</button>
+  </div>
+
   <!-- Brewer's Story collapsible -->
   <div x-data="{ open: false }" style="margin-bottom:24px;background:var(--surface);border:1px solid var(--border);border-left:2px solid var(--accent-lo);border-radius:var(--radius-lg);overflow:hidden;">
     <button
@@ -758,6 +765,8 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
 
   const PHI_AXES = ${JSON.stringify((philosophies as any[]).map((p: any) => ({ slug: p.slug, title: p.title.split('—')[0].split('(')[0].trim() })))};
 
+  const ALL_L1_OPS = ${JSON.stringify((operators as any[]).filter((o: any) => o.layer === 1).map((o: any) => ({ slug: o.slug, symbol: o.symbol, label: o.slug })))};
+
   const OP_HINTS = {
     fix:        { mech_hint: "e.g. Precise mash temp (65°C) + WY3787 fermentation produces canonical ester/phenol balance for this style", delta_hint: "e.g. Beer matches style OG, FG, IBU, SRM targets within ±5%", fail_hint: "e.g. FG > 1.012 (underattenuation) or visible haze (protein/yeast)" },
     substitute: { mech_hint: "e.g. WY1214 produces more isoamyl acetate and less 4VG than WY3787, shifting the ester:phenol ratio toward fruit-forward", delta_hint: "e.g. Banana ester character dominates; spice character recedes; mouthfeel unchanged", fail_hint: "e.g. Attenuation drops below 80% (strain unsuitable for high-gravity wort)" },
@@ -777,6 +786,7 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
         failureMode: "",
         criteria: [{ text: "", axis: "" }],
         phiAxes: PHI_AXES,
+        specHint: "",
         expTitle: "",
         brewerName: "",
         copied: false,
@@ -785,6 +795,20 @@ const BREW_CHECKLISTS: Record<string, string[]> = {
         created: false,
         result: null,
         createError: "",
+
+        init() {
+          const params = new URLSearchParams(location.search);
+          const opSlug = params.get("operator") || "";
+          const hint = params.get("spec_hint") || "";
+          if (hint) this.specHint = hint;
+          if (opSlug) {
+            const opData = ALL_L1_OPS.find(function(o) { return o.slug === opSlug; });
+            if (opData) {
+              this.selectOp(opData.slug, opData.symbol, opData.slug);
+              this.step = 3;
+            }
+          }
+        },
 
         get opHints() {
           return OP_HINTS[this.op?.slug] || null;

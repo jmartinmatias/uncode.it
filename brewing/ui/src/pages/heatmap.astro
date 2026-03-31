@@ -4,6 +4,7 @@ import noveltyRaw from "../data/novelty.json";
 import operators from "../data/operators.json";
 import logsData from "../data/logs.json";
 import specsData from "../data/specs.json";
+import proposalsData from "../data/proposals.json";
 
 const allCells: any[] = (noveltyRaw as any).cells || [];
 
@@ -59,11 +60,13 @@ const useGrouping = specLabels.length > 60;
         <span id="badge-confirmed" class="badge" style="background:rgba(0,128,255,.12);color:var(--accent-hi);border:1px solid rgba(0,128,255,.25);">0 confirmed</span>
         <span class="badge badge-explored">{exploredCells} uncertain</span>
         <span class="badge badge-open">{openCells} open</span>
+        <span id="badge-proposed" class="badge" style="background:rgba(217,119,6,.12);color:var(--amber);border:1px solid rgba(217,119,6,.3);">0 proposed</span>
       </div>
       <!-- Mode toggle -->
-      <div style="display:flex;gap:4px;">
+      <div style="display:flex;gap:4px;align-items:center;">
         <button id="btn-explore" class="btn btn-primary" style="font-size:11px;padding:5px 12px;">Exploration Map</button>
         <button id="btn-workbench" class="btn" style="font-size:11px;padding:5px 12px;">Innovation Workbench</button>
+        <button id="btn-randomize" style="padding:5px 12px;font-size:11px;font-family:var(--font-mono);background:var(--amber-lo);border:1px solid var(--amber);border-radius:var(--radius);color:var(--amber);cursor:pointer;" title="Add 3 random open cells as proposals">Randomize 3</button>
       </div>
     </div>
   </div>
@@ -120,6 +123,10 @@ const useGrouping = specLabels.length > 60;
       <div style="width:10px;height:10px;background:var(--surface2);border:1px solid var(--border2);border-radius:1px;"></div>
       <span style="font-size:11px;color:var(--muted);">Open</span>
     </div>
+    <div style="display:flex;align-items:center;gap:5px;">
+      <div style="width:10px;height:10px;background:var(--amber-lo);border:1px dashed var(--amber);border-radius:1px;"></div>
+      <span style="font-size:11px;color:var(--muted);">Proposed</span>
+    </div>
     <span id="legend-hint" style="font-size:11px;color:var(--muted);margin-left:8px;">Click any cell for details</span>
   </div>
 
@@ -142,6 +149,7 @@ const useGrouping = specLabels.length > 60;
   <script type="application/json" id="logs-embed" set:html={JSON.stringify(logsData)}></script>
   <script type="application/json" id="operators-embed" set:html={JSON.stringify(operators)}></script>
   <script type="application/json" id="specs-embed" set:html={JSON.stringify(specsData)}></script>
+  <script type="application/json" id="proposals-embed" set:html={JSON.stringify(proposalsData)}></script>
 </Base>
 
 <script>
@@ -156,6 +164,33 @@ const useGrouping = specLabels.length > 60;
   const allLogs: any[] = JSON.parse(document.getElementById("logs-embed")!.textContent!);
   const allOperators: any[] = JSON.parse(document.getElementById("operators-embed")!.textContent!);
   const allSpecs: any[] = JSON.parse(document.getElementById("specs-embed")!.textContent!);
+
+  // ── Proposals state (live-fetched to get updates since last build) ────────
+  let proposalsByKey: Record<string, any> = {};
+
+  function buildProposalIndex(proposals: any[]) {
+    proposalsByKey = {};
+    for (const p of proposals) {
+      proposalsByKey[`${p.spec_label}||${p.operator_label}`] = p;
+    }
+    const badge = document.getElementById("badge-proposed");
+    if (badge) badge.textContent = proposals.length + " proposed";
+  }
+
+  // Seed from static build, then refresh from API
+  buildProposalIndex(JSON.parse(document.getElementById("proposals-embed")!.textContent!) as any[]);
+
+  async function refreshProposals() {
+    try {
+      const res = await fetch("/brewing/api/heatmap/proposals");
+      if (res.ok) {
+        const data = await res.json();
+        buildProposalIndex(data.proposals || []);
+        render(filterInput?.value || "");
+      }
+    } catch { /* offline */ }
+  }
+  refreshProposals();
 
   // ── Cell lookup ──────────────────────────────────────────────────────────
   const cellByKey: Record<string, any> = {};
@@ -197,18 +232,23 @@ const useGrouping = specLabels.length > 60;
   const selectedCells = new Set<string>();
 
   // ── Theme colors ─────────────────────────────────────────────────────────
-  type CellStatus = "confirmed" | "explored" | "partial" | "open";
-  interface CellStyle { fill: string; stroke: string; icon: string; }
+  type CellStatus = "confirmed" | "explored" | "partial" | "open" | "proposed";
+  interface CellStyle { fill: string; stroke: string; icon: string; dashed?: boolean; }
   interface ThemeColors {
     statusStyle: Record<CellStatus, CellStyle>;
     rowEven: string; rowOdd: string; sectionBg: string; sectionText: string;
     specText: string; headerText: string; separator: string; gridLine: string;
   }
 
-  // Derive epistemic 3-state from linked logs — overrides NOVELTY_MAP status
+  // Derive epistemic status from linked logs + proposal state
   function epistemicStatus(cell: any, logsById: Record<string, any>): CellStatus {
     const ids: string[] = cell?.log_ids || [];
-    if (ids.length === 0) return cell?.status === "explored" ? "explored" : "open";
+    if (ids.length === 0) {
+      // Check if this open cell has been proposed
+      const cellKey = cell ? `${cell.spec_label}||${cell.operator_label}` : null;
+      if (cellKey && proposalsByKey[cellKey]) return "proposed";
+      return cell?.status === "explored" ? "explored" : "open";
+    }
     const linked = ids.map((id: string) => logsById[id]).filter(Boolean);
     if (linked.some((l: any) => l.status === "confirmed")) return "confirmed";
     return "explored"; // explored-uncertain: has logs but none confirmed
@@ -222,6 +262,7 @@ const useGrouping = specLabels.length > 60;
         explored: { fill: light ? "#c8f0dc" : "#0d2b17", stroke: light ? "#0c5e28" : "#22c55e", icon: "✓" },
         partial:  { fill: light ? "#ffecc8" : "#2d1f00", stroke: light ? "#7a3c00" : "#f59e0b", icon: "~" },
         open:     { fill: light ? "#f3f3f3" : "#0a0a0a", stroke: light ? "#b0b0b0" : "#1a1a1a", icon: "" },
+        proposed: { fill: light ? "#fff8e8" : "#1e1200", stroke: light ? "#d97706" : "#f59e0b", icon: "?", dashed: true },
       },
       rowEven: light ? "#ffffff" : "#0a0a0a",
       rowOdd:  light ? "#f3f3f3" : "#0d0d0d",
@@ -358,6 +399,7 @@ const useGrouping = specLabels.length > 60;
             .attr("fill", isSelected ? "rgba(0,128,255,0.18)" : style.fill)
             .attr("stroke", isSelected ? "#0080ff" : style.stroke)
             .attr("stroke-width", isSelected ? 1.5 : (status === "open" ? 0.3 : 0.8))
+            .attr("stroke-dasharray", !isSelected && style.dashed ? "3,2" : null)
             .attr("opacity", mode === "workbench" && selectedCells.size > 0 && !isSelected ? 0.6 : 1);
 
           if (style.icon) {
@@ -418,6 +460,40 @@ const useGrouping = specLabels.length > 60;
     document.getElementById("heatmap-card")!.style.marginRight = "0";
   }
 
+  // ── Proposals helpers ─────────────────────────────────────────────────────
+  async function proposeCell(spec: string, op: string, note: string, btn: HTMLButtonElement) {
+    btn.disabled = true;
+    btn.textContent = "Saving…";
+    try {
+      const res = await fetch("/brewing/api/heatmap/propose", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spec_label: spec, operator_label: op, note }),
+      });
+      if (res.ok) {
+        await refreshProposals();
+        showExplorePanel(spec, op, cellByKey[`${spec}||${op}`]);
+      } else {
+        btn.textContent = "Error";
+        btn.disabled = false;
+      }
+    } catch {
+      btn.textContent = "Offline";
+      btn.disabled = false;
+    }
+  }
+
+  async function removeProposal(propId: string, spec: string, op: string) {
+    try {
+      await fetch(`/brewing/api/heatmap/proposal/${propId}`, { method: "DELETE" });
+      await refreshProposals();
+      showExplorePanel(spec, op, cellByKey[`${spec}||${op}`]);
+    } catch { /* offline */ }
+  }
+
+  (window as any).proposeCell = proposeCell;
+  (window as any).removeProposal = removeProposal;
+
   // ── Explore panel ────────────────────────────────────────────────────────
   function showExplorePanel(spec: string, op: string, cell: any) {
     const content = document.getElementById("cell-side-panel-content")!;
@@ -425,6 +501,7 @@ const useGrouping = specLabels.length > 60;
     const opData = allOperators.find((o: any) => o.symbol === op || o.slug === op);
     const specData = allSpecs.find((s: any) => s.slug === spec);
     const opSlug = symbolToSlug[op] || op;
+    const existingProposal = proposalsByKey[`${spec}||${op}`];
 
     const statusColors: Record<string, string> = { confirmed: "var(--accent-hi)", explored: "var(--green)", partial: "var(--amber)", open: "var(--muted)" };
     const epStatus = epistemicStatus(cell, logsById);
@@ -487,6 +564,11 @@ const useGrouping = specLabels.length > 60;
           </div>
         `;
       }
+      html += `
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+          <a href="/brewing/app/guide/?operator=${encodeURIComponent(opSlug)}&spec_hint=${encodeURIComponent(spec)}" style="display:inline-block;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--green);border:1px solid var(--green);border-radius:var(--radius-sm);color:#fff;text-decoration:none;">Create next experiment →</a>
+        </div>
+      `;
     } else {
       // Open territory — show operator + spec description
       html += `
@@ -513,12 +595,35 @@ const useGrouping = specLabels.length > 60;
           </div>
         `;
       }
+      // Proposal section
+      const propKey = `${spec}||${op}`;
+      const noteEscId = propKey.replace(/[^a-z0-9]/gi, "_");
+      if (existingProposal) {
+        html += `
+          <div style="margin-bottom:16px;padding:10px 12px;background:var(--amber-lo);border:1px dashed var(--amber);border-radius:var(--radius);">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+              <span style="font-size:10px;font-family:var(--font-mono);color:var(--amber);text-transform:uppercase;letter-spacing:.06em;">Proposed · ${existingProposal.proposed_at}</span>
+              <button onclick="removeProposal('${existingProposal.id}','${spec.replace(/'/g, "\\'")}','${op.replace(/'/g, "\\'")}');" style="font-size:10px;font-family:var(--font-mono);background:none;border:none;color:var(--muted);cursor:pointer;padding:0;">Remove ×</button>
+            </div>
+            ${existingProposal.note ? `<div style="font-size:11px;color:var(--text2);">${existingProposal.note}</div>` : `<div style="font-size:11px;color:var(--muted);font-style:italic;">No note</div>`}
+          </div>
+        `;
+      } else {
+        html += `
+          <div style="margin-bottom:16px;">
+            <textarea id="propose-note-${noteEscId}" placeholder="Optional note for this proposal…" style="width:100%;height:48px;font-size:11px;font-family:var(--font-sans);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:6px 8px;color:var(--text);resize:vertical;margin-bottom:6px;box-sizing:border-box;"></textarea>
+            <button id="propose-btn-${noteEscId}" onclick="(function(btn){const note=document.getElementById('propose-note-${noteEscId}').value;proposeCell('${spec.replace(/'/g, "\\'")}','${op.replace(/'/g, "\\'")}',note,btn);})(this)" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--amber-lo);border:1px solid var(--amber);border-radius:var(--radius-sm);color:var(--amber);cursor:pointer;">+ Propose this cell</button>
+          </div>
+        `;
+      }
+
       html += `
         <div style="padding-top:14px;border-top:1px solid var(--border);">
           <div style="font-size:10px;color:var(--muted);margin-bottom:8px;font-family:var(--font-mono);">Scaffold command</div>
           <div style="background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;font-family:var(--font-mono);font-size:11px;color:var(--amber);word-break:break-all;margin-bottom:8px;">python tools/new_log.py --operator "${opSlug}" --base-spec "${spec}"</div>
           <button onclick="navigator.clipboard.writeText('python tools/new_log.py --operator &quot;${opSlug}&quot; --base-spec &quot;${spec}&quot;').then(()=>{this.textContent='Copied!';setTimeout(()=>this.textContent='Copy command',1500)})" style="padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);cursor:pointer;">Copy command</button>
           <button onclick="switchToWorkbenchWithCell('${spec}', '${op}')" style="margin-left:6px;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--accent);border:1px solid var(--accent);border-radius:var(--radius-sm);color:#fff;cursor:pointer;">Open in Workbench</button>
+          <a href="/brewing/app/guide/?operator=${encodeURIComponent(opSlug)}&spec_hint=${encodeURIComponent(spec)}" style="display:inline-block;margin-left:6px;padding:4px 12px;font-size:11px;font-family:var(--font-mono);background:var(--green);border:1px solid var(--green);border-radius:var(--radius-sm);color:#fff;text-decoration:none;cursor:pointer;">Create experiment →</a>
         </div>
       `;
     }
@@ -735,6 +840,32 @@ const useGrouping = specLabels.length > 60;
     document.getElementById("legend-hint")!.textContent = "Click cells to select · multi-select supported";
     closePanel();
     render(filterInput.value || "");
+  });
+
+  // ── Randomize button ──────────────────────────────────────────────────────
+  const randomizeBtn = document.getElementById("btn-randomize")!;
+  randomizeBtn.addEventListener("click", async () => {
+    randomizeBtn.textContent = "Working…";
+    (randomizeBtn as HTMLButtonElement).disabled = true;
+    try {
+      const res = await fetch("/brewing/api/heatmap/propose/random?n=3");
+      if (res.ok) {
+        const data = await res.json();
+        await refreshProposals();
+        const n = (data.proposals || []).length;
+        randomizeBtn.textContent = n > 0 ? `Added ${n} proposals` : "None available";
+        setTimeout(() => {
+          randomizeBtn.textContent = "Randomize 3";
+          (randomizeBtn as HTMLButtonElement).disabled = false;
+        }, 2000);
+      } else {
+        randomizeBtn.textContent = "Error";
+        (randomizeBtn as HTMLButtonElement).disabled = false;
+      }
+    } catch {
+      randomizeBtn.textContent = "Offline";
+      (randomizeBtn as HTMLButtonElement).disabled = false;
+    }
   });
 
   // ── Theme re-render ───────────────────────────────────────────────────────

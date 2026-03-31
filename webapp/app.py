@@ -2621,6 +2621,122 @@ def brewing_parameter_search():
 
 
 # ---------------------------------------------------------------------------
+# Heatmap proposals
+# ---------------------------------------------------------------------------
+
+BREWING_PROPOSALS_FILE = BREWING_INNOVATION_DIR / "proposals.json"
+
+
+def _load_proposals() -> list[dict]:
+    if BREWING_PROPOSALS_FILE.exists():
+        try:
+            return json.loads(BREWING_PROPOSALS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return []
+
+
+def _save_proposals(proposals: list[dict]) -> None:
+    BREWING_PROPOSALS_FILE.write_text(json.dumps(proposals, indent=2), encoding="utf-8")
+
+
+def _parse_novelty_cells() -> list[dict]:
+    """Parse NOVELTY_MAP.md into [{spec_label, operator_label, status}]."""
+    novelty_path = BREWING_INNOVATION_DIR / "NOVELTY_MAP.md"
+    if not novelty_path.exists():
+        return []
+    cells: list[dict] = []
+    headers: list[str] = []
+    for line in novelty_path.read_text(encoding="utf-8").split("\n"):
+        if not line.startswith("|"):
+            headers = []
+            continue
+        if re.match(r"^\|[-| ]+\|$", line):
+            continue
+        cols = [c.strip() for c in line.split("|")[1:-1]]
+        if not headers:
+            headers = cols
+        else:
+            spec_label = cols[0] if cols else ""
+            if not spec_label or spec_label.startswith("---"):
+                continue
+            for i in range(1, min(len(headers), len(cols))):
+                op_label = headers[i]
+                if not op_label:
+                    continue
+                val = cols[i] if i < len(cols) else ""
+                status = "open"
+                if re.search(r"explored", val, re.IGNORECASE):
+                    status = "explored"
+                elif re.search(r"partial", val, re.IGNORECASE):
+                    status = "partial"
+                cells.append({"spec_label": spec_label, "operator_label": op_label, "status": status})
+    return cells
+
+
+@app.route("/brewing/api/heatmap/proposals", methods=["GET"])
+def brewing_heatmap_proposals_list():
+    return jsonify({"ok": True, "proposals": _load_proposals()})
+
+
+@app.route("/brewing/api/heatmap/propose", methods=["POST"])
+def brewing_heatmap_propose():
+    data = request.get_json(force=True) or {}
+    spec_label = (data.get("spec_label") or "").strip()
+    operator_label = (data.get("operator_label") or "").strip()
+    note = (data.get("note") or "").strip()
+    if not spec_label or not operator_label:
+        return jsonify({"ok": False, "error": "spec_label and operator_label are required"}), 400
+    proposals = _load_proposals()
+    cell_key = f"{spec_label}||{operator_label}"
+    if any(f"{p['spec_label']}||{p['operator_label']}" == cell_key for p in proposals):
+        return jsonify({"ok": False, "error": "proposal already exists for this cell"}), 409
+    import datetime as _dt
+    proposal = {
+        "id": f"prop-{int(time.time() * 1000) % 100000000:08d}",
+        "spec_label": spec_label,
+        "operator_label": operator_label,
+        "proposed_at": _dt.date.today().isoformat(),
+        "note": note,
+    }
+    proposals.append(proposal)
+    _save_proposals(proposals)
+    return jsonify({"ok": True, "proposal": proposal})
+
+
+@app.route("/brewing/api/heatmap/proposal/<prop_id>", methods=["DELETE"])
+def brewing_heatmap_proposal_delete(prop_id: str):
+    proposals = _load_proposals()
+    new_proposals = [p for p in proposals if p.get("id") != prop_id]
+    if len(new_proposals) == len(proposals):
+        return jsonify({"ok": False, "error": "proposal not found"}), 404
+    _save_proposals(new_proposals)
+    return jsonify({"ok": True})
+
+
+@app.route("/brewing/api/heatmap/propose/random", methods=["GET"])
+def brewing_heatmap_propose_random():
+    import random as _random
+    n = min(int(request.args.get("n", 3)), 20)
+    cells = _parse_novelty_cells()
+    proposals = _load_proposals()
+    proposed_keys = {f"{p['spec_label']}||{p['operator_label']}" for p in proposals}
+    open_cells = [c for c in cells if c["status"] == "open" and f"{c['spec_label']}||{c['operator_label']}" not in proposed_keys]
+    picked = _random.sample(open_cells, min(n, len(open_cells)))
+    # Save picked as proposals with empty notes
+    import datetime as _dt
+    today = _dt.date.today().isoformat()
+    new_proposals = []
+    for c in picked:
+        pid = f"prop-{int(time.time() * 1000 + _random.randint(0, 9999)) % 100000000:08d}"
+        p = {"id": pid, "spec_label": c["spec_label"], "operator_label": c["operator_label"], "proposed_at": today, "note": ""}
+        proposals.append(p)
+        new_proposals.append(p)
+    _save_proposals(proposals)
+    return jsonify({"ok": True, "proposals": new_proposals})
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 

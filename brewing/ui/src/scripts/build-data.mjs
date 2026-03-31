@@ -337,6 +337,20 @@ function parsePhilosophies(specs) {
 }
 
 // ---------------------------------------------------------------------------
+// Parse heatmap proposals
+// ---------------------------------------------------------------------------
+
+function parseProposals() {
+  const proposalsPath = join(INNOVATION_DIR, "proposals.json");
+  if (!existsSync(proposalsPath)) return [];
+  try {
+    return JSON.parse(readFileSync(proposalsPath, "utf8"));
+  } catch (_) {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Write output
 // ---------------------------------------------------------------------------
 
@@ -353,6 +367,7 @@ const specs = parseSpecs();
 const operators = parseOperators();
 const novelty = parseNoveltyMap();
 const philosophies = parsePhilosophies(specs);
+const proposals = parseProposals();
 
 // ── Link logs to novelty cells ─────────────────────────────────────────────
 // Build slug→symbol map (log.operator is slug; cell.operator_label is symbol)
@@ -398,6 +413,7 @@ write("operators", operators);
 write("novelty", novelty);
 write("philosophies", philosophies);
 write("pipeline", pipeline);
+write("proposals", proposals);
 
 console.log(
   `Done: ${logs.length} logs, ${specs.length} specs, ${operators.length} operators, ${novelty.cells.length} novelty cells`
