@@ -1,0 +1,10 @@
+# A model call at run time, with a typed answer, a permission and a budget.
+needs model
+budget 2
+
+fn urgency(message) = ask("How urgent is this support message? " + message, ["low", "medium", "high"])
+fn route(message) = if urgency(message) == "high" then "page the on-call engineer" else "add to the queue"
+
+test "an outage pages someone" = route("The site is down for every customer") == "page the on-call engineer"
+test "a typo goes to the queue" = route("There is a typo on the pricing page") == "add to the queue"
+test "the answer is always one of the three" = any(["low", "medium", "high"], u => u == urgency("The site is down for every customer"))

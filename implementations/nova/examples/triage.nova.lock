@@ -1,0 +1,15 @@
+{
+ "answers": {
+  "c2b47ee86db86024": {
+   "answer": "high",
+   "model": "claude -p --model claude-haiku-5-5",
+   "question": "How urgent is this support message? The site is down for every customer"
+  },
+  "e0c069875a9a2baf": {
+   "answer": "low",
+   "model": "claude -p --model claude-haiku-5-5",
+   "question": "How urgent is this support message? There is a typo on the pricing page"
+  }
+ },
+ "intents": {}
+}

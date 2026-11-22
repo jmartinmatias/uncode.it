@@ -1,0 +1,12 @@
+{
+ "answers": {},
+ "intents": {
+  "median": {
+   "attempts": 1,
+   "code": "fn median(xs) = if len(xs) == 0 then nothing else let s = sort(xs, compare) in let n = len(xs) in let h = floor(n / 2) in if n == 2 * h + 1 then at(s, h) else (at(s, h - 1) + at(s, h)) / 2",
+   "hash": "0ddfdfc17f8cd5cf",
+   "model": "claude -p --model claude-haiku-5-5",
+   "rejected": []
+  }
+ }
+}
