@@ -37,3 +37,9 @@ jobs:
           find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read d; do
             (cd "$d" && go test ./...) || exit 1
           done
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --manifest-path implementations/rust/Cargo.toml

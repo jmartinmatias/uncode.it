@@ -44,6 +44,20 @@ already did, the same as UTF-8 byte order, and what Unicode calls binary order. 
 compares with `codePointAt` instead of `<`. The probe above still records JavaScript's own `<`, so
 the reason for the extra code stays visible.
 
+## Rust (added 22 Nov 2026, Rust 1.97)
+
+Probe: `implementations/rust/level-neg1/tests/substrate.rs` (14 checks).
+
+| Fact | Rust |
+|---|---|
+| Recursion depth | bounded by the thread's stack, which does not grow (2 MB for spawned threads); overflow aborts the process and cannot be caught |
+| Largest exact integer | 2^63 − 1 for i64 (i128 exists); plain `+` panics on overflow in debug builds and wraps in release builds; `checked_add` and `wrapping_add` make the choice explicit |
+| NaN equals itself | no |
+| `true == 1`, `1 == 1.0` | do not compile: several level 0 bugs cannot be written |
+| Map key order | `HashMap`: random per map; `BTreeMap`: sorted |
+| String order | UTF-8 bytes, which is code point order: already what level 0 chose |
+| Length of "😀" | 4 bytes with `len()`, 1 with `chars().count()` |
+
 ## What is not tested here
 
 Hardware (level −2): registers, clock, I/O. uncode never touches them; the only hardware facts that

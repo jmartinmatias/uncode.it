@@ -1,0 +1,3 @@
+[workspace]
+resolver = "2"
+members = ["level-0", "level-neg1"]

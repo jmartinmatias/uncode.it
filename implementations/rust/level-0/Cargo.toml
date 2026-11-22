@@ -1,0 +1,8 @@
+[package]
+name = "uncode-level0"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level 0: the 18 axioms, in Rust"
+license = "MIT"
+
+[dependencies]

@@ -1,0 +1,8 @@
+[package]
+name = "uncode-substrate"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level -1 probe: what uncode needs from Rust"
+license = "MIT"
+
+[dependencies]
