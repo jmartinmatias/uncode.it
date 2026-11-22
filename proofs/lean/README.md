@@ -2,13 +2,16 @@
 
 **Decision, 22 Nov 2026: NaN goes last** (as Java, Rust's `total_cmp`, NumPy, pandas and PostgreSQL do). Python and Go now follow it; TypeScript already did.
 
-`Uncode/Level0.lean` writes the 18 level 0 primitives as Lean functions and proves the laws their specs state: 95 theorems. `Uncode/Level1.lean` starts level 1 with tap and memo: 7 theorems. `Uncode/LevelNeg3.lean` checks the four law files of level −3 (boolean algebra, category theory, lambda calculus, set theory): 53 theorems, two of which show a stated law false. Lean 4.33, core only (no Mathlib), no `sorry`; the proofs use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`), checked with `#print axioms`.
+`Uncode/Level0.lean` writes the 18 level 0 primitives as Lean functions and proves the laws their specs state: 95 theorems. `Uncode/Level1.lean` starts level 1 with tap and memo: 7 theorems. `Uncode/LevelNeg3.lean` checks the five law files of level −3 (boolean algebra, category theory, lambda calculus, set theory, relations): 60 theorems, two of which show a stated law false. Lean 4.33, core only (no Mathlib), no `sorry`; the proofs use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`), checked with `#print axioms`.
 
 ```sh
 lake build        # builds both files
 ```
 
 ## Changes of 22 Nov 2026
+
+- **Relations added to level −3.** `specs/level-neg3/relations/LAWS.md` states what equals and compare must be: equals and deepEquals are equivalence relations, compare is a total order that agrees with equals. Proved in `LevelNeg3.lean`, section relations.
+- **Level −1 made real.** `specs/level-neg1/SUBSTRATE.md` lists 10 contracts and the facts where TypeScript, Python and Go differ; probe tests in each language check them. Not in Lean: these are facts about runtimes, measured, not proved. One finding is open: compare on strings sorts "😀" before "｡" in TypeScript (UTF-16 code units) and after it in Python and Go (code points), which is why strings are not modelled here.
 
 - **Level −3 checked.** Every law in `specs/level-neg3/*/LAWS.md` is a theorem about the real level 0 and level 1 blocks. Two were false and are corrected in the specs: "pipe(f, g) ≡ compose(g, f)" (level 0's compose runs left to right, so pipe is compose itself), and "there exists a fixed point where f(x) = x" (`not` has none). The `implementations/*/level-neg3/*proof*` files only try laws on sample values; the Python ones define their own compose, right to left, so they test a different function from level 0's, and none of them tested the pipe law.
 

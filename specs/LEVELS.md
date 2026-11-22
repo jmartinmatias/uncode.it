@@ -43,7 +43,7 @@ category theory     — composition, morphisms, functors (Mac Lane)
 ---
 
 ## Level -2: Hardware (the physical contract)
-The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists.
+The machine beneath the language. Compilers translate Level -1 into this. We never touch it, but we acknowledge it exists. Documentation only: nothing here is specified or tested, because the hardware facts that matter (number formats) reach uncode through Level -1, where they are tested.
 
 ```
 registers    — store/retrieve bits
@@ -72,7 +72,14 @@ memory          — values persist within scope lifetime
 exception       — throw/catch mechanism (for try-catch to wrap)
 concurrency     — async/await or equivalent (for race, defer, debounce)
 collection      — ordered iterable structure (for map, filter, reduce)
+key order       — maps list their keys in some order (random in Go)
+numbers         — integer range, float rounding, NaN, -0, int and float equality
+text            — strings compare in a fixed order (differs: UTF-16 units in JavaScript, code points in Python, bytes in Go)
 ```
+
+Specified and probed since 22 Nov 2026: specs/level-neg1/SUBSTRATE.md, with a probe test per language
+in implementations/<lang>/level-neg1/substrate/ that checks what uncode relies on and records where
+the languages differ.
 
 **Below this line is your language's problem. Above it is ours.**
 
@@ -264,9 +271,9 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 
 | Level | Name | Count | What |
 |-------|------|-------|------|
-| -3 | Mathematics | 20 | Theoretical foundations |
-| -2 | Hardware | 6 | Physical primitives |
-| -1 | Substrate | 10 | Runtime contract |
+| -3 | Mathematics | 5 | Theoretical foundations: 5 law files checked in Lean (20 topics listed above) |
+| -2 | Hardware | 6 | Physical primitives (documentation only) |
+| -1 | Substrate | 12 | Runtime contract, probed in each language |
 | 0 | Axioms | 18 | Irreducible primitives |
 | 1 | Molecules | 21 | Single-purpose compositions |
 | 2 | Proteins | 15 | Functional building blocks |

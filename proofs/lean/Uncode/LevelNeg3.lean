@@ -7,6 +7,9 @@ The four law files in `specs/level-neg3/*/LAWS.md`, each law a theorem about the
 level 1 blocks it names. The files `implementations/*/level-neg3/*proof*` in each language try
 these laws on a few sample values; here they hold for every value, or are shown false.
 
+The relations section (equivalence for equals, total order for compare) was added on
+22 Nov 2026 with specs/level-neg3/relations/LAWS.md.
+
 Two stated laws are false as written and are proved false below, with the corrected law
 proved beside them:
 - category theory, "pipe(f, g)(x) ≡ compose(g, f)(x)": level 0's compose already runs left to
@@ -144,5 +147,44 @@ theorem merge_total : (merge xs ys).length = xs.length + ys.length := by simp [m
 theorem merge_empty_right : merge xs [] = xs := by simp [merge]
 theorem merge_empty_left : merge [] xs = xs := rfl
 end sets
+
+/-! ## Relations: what equals and compare must be -/
+section relations
+
+/-- equals is an equivalence relation, NaN included. -/
+theorem equals_is_equivalence :
+    (∀ a, specEq a a = true) ∧ (∀ a b, specEq a b = specEq b a) ∧
+    (∀ a b c, specEq a b = true → specEq b c = true → specEq a c = true) :=
+  ⟨specEq_reflexive, specEq_symmetric, specEq_transitive⟩
+
+/-- deepEquals is an equivalence relation on nested data. -/
+theorem deepEquals_is_equivalence :
+    (∀ a, deepEq a a = true) ∧ (∀ a b, deepEq a b = deepEq b a) ∧
+    (∀ a b c, deepEq a b = true → deepEq b c = true → deepEq a c = true) :=
+  ⟨deepEq_reflexive, deepEq_symmetric, deepEq_transitive⟩
+
+theorem deepEquals_agrees_with_equals (a b : Num) : deepEq (.num a) (.num b) = specEq a b := rfl
+
+theorem cmpInt_answers (a b : Int) : cmpInt a b = -1 ∨ cmpInt a b = 0 ∨ cmpInt a b = 1 := by
+  unfold cmpInt; split <;> (try split) <;> simp
+
+/-- L0.compare always answers -1, 0 or 1. -/
+theorem compare_total (a b : Num) : L0.compare a b = -1 ∨ L0.compare a b = 0 ∨ L0.compare a b = 1 := by
+  cases a <;> cases b <;> simp [L0.compare, compareNaNLast, cmpInt_answers]
+
+theorem compare_reflexive (a : Num) : L0.compare a a = 0 := by
+  cases a <;> simp [L0.compare, compareNaNLast, cmpInt_zero]
+
+/-- compare is a total order: it answers for every pair, is reflexive, consistent and
+    transitive, and calls two things equal exactly when equals does. -/
+theorem compare_is_total_order :
+    (∀ a b, L0.compare a b = -1 ∨ L0.compare a b = 0 ∨ L0.compare a b = 1) ∧
+    (∀ a, L0.compare a a = 0) ∧
+    (∀ a b, L0.compare a b = -1 ↔ L0.compare b a = 1) ∧
+    (∀ a b c, L0.compare a b = -1 → L0.compare b c = -1 → L0.compare a c = -1) ∧
+    (∀ a b, L0.compare a b = 0 ↔ specEq a b = true) :=
+  ⟨compare_total, compare_reflexive, compare_consistent, compare_transitive, compare_agrees_with_equals⟩
+
+end relations
 
 end Uncode.LNeg3

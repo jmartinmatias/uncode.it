@@ -1,0 +1,49 @@
+# Level −1: Substrate (the runtime contract)
+
+What uncode.it expects each language to provide, and does not build itself. Made a real level on
+22 Nov 2026: each contract below has a probe test in TypeScript, Python and Go
+(`implementations/<lang>/level-neg1/substrate/`). A probe checks the part uncode relies on, and
+records the language facts that differ, so that a change in a runtime shows up as a failing test.
+
+Measured on 22 Nov 2026 with Node 22, Python 3.13 and Go 1.22 or later.
+
+## The contracts
+
+| # | Contract | What uncode relies on | Used by |
+|---|---|---|---|
+| 1 | Function values | functions are values: passed, returned, stored | every level 0 block |
+| 2 | Closures | a returned function keeps the variables it was made with | constant, curry, partial, memo |
+| 3 | Recursion | a function can call itself; at least 500 levels deep | loop, reduce on nested data, deepEquals |
+| 4 | Short-circuit | `and` and `or` skip the second operand when the first decides | and, or, guard |
+| 5 | Exceptions | an error thrown deep inside propagates to the caller and can be caught | try-catch, fallback, retry, tap |
+| 6 | Concurrency | a task can wait without blocking others | race, timeout, defer, debounce |
+| 7 | Ordered lists | a list keeps the order its items were added in | map, filter, reduce, pipe |
+| 8 | Key order | iterating a map gives its keys in some order | anything that lists keys |
+| 9 | Numbers | integers and floats behave as below | equals, compare, every number block |
+| 10 | Text | strings compare in some fixed order | compare on strings |
+
+## Where the three languages differ
+
+| Fact | TypeScript (Node) | Python | Go | What level 0 must do |
+|---|---|---|---|---|
+| Recursion depth before failure | about 10,000 | about 1,000 (`sys.getrecursionlimit()`) | grows its stack; 200,000 is fine | deep data must stay under 1,000 levels in Python, or the block must loop instead of recursing |
+| Largest exact integer | 2^53 − 1 (`Number.MAX_SAFE_INTEGER`); 2^53 + 1 rounds to 2^53 | unbounded | 2^63 − 1; one more silently wraps to −2^63 | never assume integers are exact past 2^53 across languages |
+| NaN equals itself (language `==`) | no | no | no | equals and compare handle NaN themselves (done) |
+| −0 equals 0 | yes | yes | yes | nothing to do |
+| 0.1 + 0.2 equals 0.3 at run time | no | no | no | never compare computed floats with `==` |
+| `true == 1` | no (`===`) | **yes** | does not compile | level 0 says no in every language (done, 22 Nov) |
+| `1 == 1.0` | yes (one number type) | yes | does not compile (two types) | level 0 says yes where the language allows the question |
+| Map key order | insertion order | insertion order | **random on every run** | never rely on key order; sort keys when order matters |
+| String order of "｡" (U+FF61) and "😀" (U+1F600) | "😀" first: compares UTF-16 code units | "｡" first: compares code points | "｡" first: compares UTF-8 bytes | **open**: level 0's compare on strings disagrees between TypeScript and the other two for characters beyond U+FFFF (emoji, some CJK) |
+| Length of "😀" | 2 (UTF-16 units) | 1 (code point) | 4 (bytes) | never use length as a character count across languages |
+
+## Open decision for level 0
+
+compare on strings must pick one order. Code point order is what Python and Go already do, it is
+the same as UTF-8 byte order, and it is what Unicode calls binary order. TypeScript would compare
+with `Array.from` or `codePointAt` instead of `<`. Not changed yet.
+
+## What is not tested here
+
+Hardware (level −2): registers, clock, I/O. uncode never touches them; the only hardware facts that
+matter, number formats, reach it through this level and are tested above.
