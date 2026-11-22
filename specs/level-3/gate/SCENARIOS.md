@@ -1,0 +1,59 @@
+# SCENARIOS: gate
+# ⚠️ HOLDOUT
+
+Rules used below:
+- "refunds-under-50": no approval
+- "refunds-over-50": approval by "person:ana" or "person:ben"
+- "delete-account": approval by anyone else
+
+The story, five steps:
+1. request by "agent:support-1": "refund order 1042", rule "refunds-under-50", 2026-11-22T10:00:00Z, data {amount: 12.5}
+2. done, 10:00:01
+3. request by "agent:support-1": "refund order 1043", rule "refunds-over-50", 10:01:00, data {amount: 80}
+4. approve by "person:ana", 10:05:00
+5. done, 10:05:01
+
+## S1: Statuses along the way
+- the small request: allowed after step 1, done after step 2
+- the large request: waiting after 3, allowed after 4, done after 5; an id nobody issued: unknown
+
+## S2: The whole log passes the audit
+- audit(rules, log after 5) is { ok: true, at: -1, reason: "" }
+
+## S3: Waiting means it cannot run
+- done on the large request after step 3: "gate: not allowed"
+
+## S4: Four eyes
+- the agent approving its own large request: "gate: self approval"
+- "person:eve" approving it: "gate: not an approver"
+- under "delete-account", "person:eve" may approve, the requester may not
+
+## S5: A denial is final
+- after deny by "person:ben": status denied; done: "gate: not allowed"; approve: "gate: already decided"
+
+## S6: Once
+- done twice: "gate: not allowed"; a second approval: "gate: already decided"
+
+## S7: Unknown things
+- a request under "made-up-rule": "gate: unknown rule"; approving an id nobody issued: "gate: no such request"
+- approving the small request: "gate: no approval needed"
+
+## S8: The audit finds what went around the gate
+Each entry below is added with the record brick directly, not through the gate:
+- a done for the waiting large request: { ok: false, at: 3, reason: "not allowed" }
+- an approval of it by the agent itself: at 3, "self approval"
+- after step 4, a done written by "person:eve": at 4, "wrong actor"
+- after step 5, a plain record with no kind: at 5, "not a gate record"
+- step 4's approver edited to "person:ben": at 3, "broken link"
+
+## S9: Audit against other rules
+- with "refunds-over-50" approvable only by "person:ben", the same log fails at 3, "not an approver"
+
+## S10: A bad log is not built on
+- with free text appended through the chain, request and status both fail: "gate: the log does not check out"
+
+## S11: Shared vectors (the same in every language)
+| What | Value |
+|---|---|
+| id of the large request (head after step 3) | `38e7b62611f954362340a647867974ff795a649109b0a707194483be7ac10898` |
+| head after step 5 | `4e139733498607a455f33d558511f1a1ba323b8a644c81357a4c01a017d3864f` |

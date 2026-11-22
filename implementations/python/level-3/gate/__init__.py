@@ -1,0 +1,126 @@
+"""
+gate — Level 3 Primitive
+
+An action runs only when its rule allows it. A rule may demand an approval from someone other
+than the requester. Every request, approval, denial and completion is a level 2 record
+(specs/level-3/gate/SPEC.md; proofs in proofs/lean/Uncode/Level3.lean).
+"""
+
+import importlib.util
+import os
+from typing import Any, Dict, Optional, Tuple
+
+__all__ = ["request", "approve", "deny", "done", "status", "audit"]
+
+_spec = importlib.util.spec_from_file_location(
+    "uncode_level2_record",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "level-2", "record", "__init__.py"))
+_record = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_record)
+_chain = _record._chain
+
+Rules = Dict[str, dict]  # rule id -> {"approval": bool, "approvers": [who, ...]}; an empty list means anyone else
+
+
+def _needs(rules: Rules, rule: str) -> bool:
+    return rules.get(rule, {}).get("approval", False) is True
+
+
+def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
+    """Apply one record to the state. Returns the reason it is refused, or "" when accepted."""
+    d = r["detail"]
+    kind = d.get("kind") if isinstance(d, dict) else None
+    if kind == "request":
+        if r["rule"] not in rules:
+            return "unknown rule"
+        state[seal] = [r["who"], r["rule"], "waiting" if _needs(rules, r["rule"]) else "allowed"]
+        return ""
+    if kind not in ("approval", "denial", "done"):
+        return "not a gate record"
+    q = state.get(d.get("ref")) if isinstance(d.get("ref"), str) else None
+    if q is None:
+        return "no such request"
+    if kind == "done":
+        if q[2] != "allowed":
+            return "not allowed"
+        if r["who"] != q[0]:
+            return "wrong actor"
+        q[2] = "done"
+        return ""
+    if not _needs(rules, q[1]):
+        return "no approval needed"
+    if q[2] != "waiting":
+        return "already decided"
+    if r["who"] == q[0]:
+        return "self approval"
+    approvers = rules[q[1]].get("approvers") or []
+    if approvers and r["who"] not in approvers:
+        return "not an approver"
+    q[2] = "allowed" if kind == "approval" else "denied"
+    return ""
+
+
+def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
+    state: dict = {}
+    for at, link in enumerate(log):
+        reason = _step(rules, state, link["entry"], link["seal"])
+        if reason:
+            return state, at, reason
+    return state, len(log), ""
+
+
+def audit(rules: Rules, log) -> dict:
+    """Replay the whole log against the rules: {ok, at, reason} for the first entry that should not be there."""
+    c = _record.check(log)
+    if not c["ok"]:
+        return c
+    _, at, reason = _replay(rules, log)
+    return {"ok": False, "at": at, "reason": reason} if reason else {"ok": True, "at": -1, "reason": ""}
+
+
+def _state(rules: Rules, log) -> dict:
+    if not audit(rules, log)["ok"]:
+        raise ValueError("gate: the log does not check out")
+    return _replay(rules, log)[0]
+
+
+def _put(rules: Rules, log, r: dict):
+    reason = _step(rules, _state(rules, log), r, "")
+    if reason:
+        raise ValueError("gate: " + reason)
+    return _record.add(log, r)
+
+
+def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: Any = None):
+    """Ask to do something under a rule. The id of the request is the head of the log returned."""
+    return _put(rules, log, _record.make(who, what, rule, when, {"kind": "request", "data": data}))
+
+
+def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str):
+    q = _state(rules, log).get(request_id)
+    if q is None:
+        raise ValueError("gate: no such request")
+    what = "approve" if kind == "approval" else "deny"
+    return _put(rules, log, _record.make(who, what, q[1], when, {"kind": kind, "ref": request_id}))
+
+
+def approve(rules: Rules, log, who: str, request_id: str, when: str):
+    return _answer(rules, log, who, request_id, when, "approval")
+
+
+def deny(rules: Rules, log, who: str, request_id: str, when: str):
+    return _answer(rules, log, who, request_id, when, "denial")
+
+
+def done(rules: Rules, log, request_id: str, when: str):
+    """Record that the requester carried the action out. Refused unless the request is allowed."""
+    q = _state(rules, log).get(request_id)
+    if q is None:
+        raise ValueError("gate: no such request")
+    return _put(rules, log, _record.make(q[0], "done", q[1], when, {"kind": "done", "ref": request_id}))
+
+
+def status(rules: Rules, log, request_id: str) -> str:
+    """allowed, waiting, denied, done, or unknown."""
+    q: Optional[list] = _state(rules, log).get(request_id)
+    return q[2] if q else "unknown"

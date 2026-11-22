@@ -1,0 +1,35 @@
+---
+reviewed: 2026-11-22
+---
+
+# Gate — Reasoning Pattern
+
+## Pattern
+Before acting, name the rule that covers the action and ask whether it allows it now. If the rule wants a second person, stop and wait for them. Act only on "allowed", and write down that you did.
+
+## Structure
+```
+Given: [a set of rules + the log so far + an action someone wants to take]
+Apply: [record the request under its rule; if the rule needs approval, wait for a record from a permitted other actor; then record done]
+Yield: [a log in which every completed action is preceded by its request and, where the rule asks, an approval by someone else]
+```
+
+## When to Use
+- The action is hard to undo or spends something: money, data, a message in someone's name.
+- The actor is an agent and a person must stay answerable for a class of actions.
+- A regulator or customer may later ask "who allowed this".
+
+## Composition
+- Built from level 2 `record`: every request, approval, denial and completion is a record.
+- Feeds agents: a tool call becomes request, then (if needed) approval, then done.
+
+## Failure Modes
+- **Acting first, asking after.** The log then shows the approval after the action, or no request at all.
+- **Approving yourself under another name.** The gate compares names. Two names for one actor defeat it; signatures do not have this hole.
+- **One rule for everything.** A rule so broad that it never asks for approval is no gate.
+- **Reading "allowed" as "wise".** The gate checks that the rule was followed, not that the rule is good.
+
+## Antidotes
+- Make the gate the only path to the tool, not a step the actor remembers.
+- Give each actor one identity and sign with it.
+- Replay old logs against new rules when rules change, to see what would no longer pass.

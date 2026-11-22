@@ -227,6 +227,7 @@ record      — decision record in a chain: who, what, which rule, when (chain +
 ```
 api-client      — resilient HTTP client (fetcher + result + circuit-breaker + transformer)
 worker          — background task processor (stream + result + emitter + circuit-breaker)
+gate            — an action runs only when its rule allows it, with approval by someone else (record + validator)
 pipeline        — multi-stage processing with rollback (transformer + result + emitter + validator)
 ```
 
@@ -245,7 +246,7 @@ middleware      — composable interceptor chain (transformer + result + validat
 monitor         — threshold-based watchdog with alerts (stream + validator + emitter + circuit-breaker)
 ```
 
-**Total: 10 cells** across 3 categories
+**Total: 11 cells** across 3 categories
 
 ## Level 4: Organs (combine 2-3 cells into systems)
 
@@ -290,10 +291,10 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | 0 | Axioms | 19 | Irreducible primitives |
 | 1 | Molecules | 22 | Single-purpose compositions |
 | 2 | Proteins | 16 | Functional building blocks |
-| 3 | Cells | 10 | Standalone services |
+| 3 | Cells | 11 | Standalone services |
 | 4 | Organs | 6 | Multi-cell systems |
 | 5 | Organisms | 3 | Complete applications |
-| **Total** | | **110** | **From Turing to apps** |
+| **Total** | | **111** | **From Turing to apps** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.

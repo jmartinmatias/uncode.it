@@ -1,0 +1,99 @@
+/**
+ * gate — Level 3 Primitive
+ *
+ * An action runs only when its rule allows it. A rule may demand an approval from someone other
+ * than the requester. Every request, approval, denial and completion is a level 2 record
+ * (specs/level-3/gate/SPEC.md; proofs in proofs/lean/Uncode/Level3.lean).
+ */
+import { Chain } from '../../level-1/chain/index';
+import { Check, DecisionRecord, add, check, make } from '../../level-2/record/index';
+
+/** approvers: who may approve; empty or absent means anyone other than the requester. */
+export interface Rule { approval: boolean; approvers?: readonly string[] }
+export type Rules = Readonly<Record<string, Rule>>;
+export type Status = 'allowed' | 'waiting' | 'denied' | 'done' | 'unknown';
+export interface Audit { ok: boolean; at: number; reason: string }
+
+interface Req { who: string; rule: string; status: Status }
+type State = Map<string, Req>;
+
+const has = (rules: Rules, rule: string): boolean => Object.prototype.hasOwnProperty.call(rules, rule);
+const needs = (rules: Rules, rule: string): boolean => has(rules, rule) && rules[rule].approval === true;
+
+/** Apply one record to the state. Returns the reason it is refused, or '' when accepted. */
+function step(rules: Rules, state: State, r: DecisionRecord, seal: string): string {
+  const d = r.detail as { kind?: unknown; ref?: unknown } | null;
+  const kind = typeof d === 'object' && d !== null ? d.kind : undefined;
+  if (kind === 'request') {
+    if (!has(rules, r.rule)) return 'unknown rule';
+    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) ? 'waiting' : 'allowed' });
+    return '';
+  }
+  if (kind !== 'approval' && kind !== 'denial' && kind !== 'done') return 'not a gate record';
+  const q = typeof d!.ref === 'string' ? state.get(d!.ref) : undefined;
+  if (!q) return 'no such request';
+  if (kind === 'done') {
+    if (q.status !== 'allowed') return 'not allowed';
+    if (r.who !== q.who) return 'wrong actor';
+    q.status = 'done';
+    return '';
+  }
+  if (!needs(rules, q.rule)) return 'no approval needed';
+  if (q.status !== 'waiting') return 'already decided';
+  if (r.who === q.who) return 'self approval';
+  const approvers = rules[q.rule].approvers ?? [];
+  if (approvers.length > 0 && !approvers.includes(r.who)) return 'not an approver';
+  q.status = kind === 'approval' ? 'allowed' : 'denied';
+  return '';
+}
+
+function replay(rules: Rules, log: Chain): { state: State; at: number; reason: string } {
+  const state: State = new Map();
+  for (let at = 0; at < log.length; at++) {
+    const reason = step(rules, state, log[at].entry as DecisionRecord, log[at].seal);
+    if (reason) return { state, at, reason };
+  }
+  return { state, at: log.length, reason: '' };
+}
+
+/** Replay the whole log against the rules: the first entry that should not be there. */
+export function audit(rules: Rules, log: Chain): Audit {
+  const c: Check = check(log);
+  if (!c.ok) return c;
+  const { at, reason } = replay(rules, log);
+  return reason ? { ok: false, at, reason } : { ok: true, at: -1, reason: '' };
+}
+
+function stateOf(rules: Rules, log: Chain): State {
+  if (!audit(rules, log).ok) throw new Error('gate: the log does not check out');
+  return replay(rules, log).state;
+}
+
+function put(rules: Rules, log: Chain, r: DecisionRecord): Chain {
+  const reason = step(rules, stateOf(rules, log), r, '');
+  if (reason) throw new Error('gate: ' + reason);
+  return add(log, r);
+}
+
+/** Ask to do something under a rule. The id of the request is the head of the log returned. */
+export const request = (rules: Rules, log: Chain, who: string, what: string, rule: string, when: string, data: unknown = null): Chain =>
+  put(rules, log, make(who, what, rule, when, { kind: 'request', data }));
+
+function answer(rules: Rules, log: Chain, who: string, id: string, when: string, kind: 'approval' | 'denial'): Chain {
+  const q = stateOf(rules, log).get(id);
+  if (!q) throw new Error('gate: no such request');
+  return put(rules, log, make(who, kind === 'approval' ? 'approve' : 'deny', q.rule, when, { kind, ref: id }));
+}
+export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string): Chain => answer(rules, log, who, id, when, 'approval');
+export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string): Chain => answer(rules, log, who, id, when, 'denial');
+
+/** Record that the requester carried the action out. Refused unless the request is allowed. */
+export function done(rules: Rules, log: Chain, id: string, when: string): Chain {
+  const q = stateOf(rules, log).get(id);
+  if (!q) throw new Error('gate: no such request');
+  return put(rules, log, make(q.who, 'done', q.rule, when, { kind: 'done', ref: id }));
+}
+
+export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(rules, log).get(id)?.status ?? 'unknown';
+
+export default { request, approve, deny, done, status, audit };

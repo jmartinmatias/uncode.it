@@ -1,0 +1,61 @@
+# gate: an action runs only when its rule allows it. A rule may demand an approval from someone
+# other than the requester. Every request, approval, denial and completion is a record in the log.
+use record
+fn kind_of(r) = if type(r.detail) == "object" then get(r.detail, "kind", "") else ""
+fn ref_of(r) = get(r.detail, "ref", "")
+fn needs(rules, rule) = get(get(rules, rule, {}), "approval", false) == true
+fn approvers(rules, rule) = get(get(rules, rule, {}), "approvers", [])
+fn find(state, id) = fold(state, nothing, (acc, q) => if q.id == id then q else acc)
+fn set_status(state, id, st) = map(state, q => if q.id == id then {id: q.id, rule: q.rule, status: st, who: q.who} else q)
+fn good(state) = {reason: "", state: state}
+fn bad(state, reason) = {reason: reason, state: state}
+fn open_request(rules, state, r, seal) = if !has(rules, r.rule) then bad(state, "unknown rule") else good(state + [{id: seal, rule: r.rule, status: if needs(rules, r.rule) then "waiting" else "allowed", who: r.who}])
+fn decide(rules, state, r, k) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !needs(rules, q.rule) then bad(state, "no approval needed") else if q.status != "waiting" then bad(state, "already decided") else if r.who == q.who then bad(state, "self approval") else if len(approvers(rules, q.rule)) > 0 && !any(approvers(rules, q.rule), a => a == r.who) then bad(state, "not an approver") else good(set_status(state, q.id, if k == "approval" then "allowed" else "denied"))
+fn finish(state, r) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if q.status != "allowed" then bad(state, "not allowed") else if r.who != q.who then bad(state, "wrong actor") else good(set_status(state, q.id, "done"))
+fn step(rules, state, r, seal) = let k = kind_of(r) in if k == "request" then open_request(rules, state, r, seal) else if k == "approval" || k == "denial" then decide(rules, state, r, k) else if k == "done" then finish(state, r) else bad(state, "not a gate record")
+fn replay(rules, log) = fold(log, {at: 0, reason: "", state: []}, (s, link) => if s.reason != "" then s else let n = step(rules, s.state, link.entry, link.seal) in if n.reason != "" then {at: s.at, reason: n.reason, state: s.state} else {at: s.at + 1, reason: "", state: n.state})
+fn audit(rules, log) = let c = check(log) in if !c.ok then c else let s = replay(rules, log) in if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
+fn state_of(rules, log) = if !audit(rules, log).ok then fail("gate: the log does not check out") else replay(rules, log).state
+fn put(rules, log, r) = let n = step(rules, state_of(rules, log), r, "") in if n.reason != "" then fail("gate: " + n.reason) else add(log, r)
+fn request(rules, log, who, what, rule, when, data) = put(rules, log, make(who, what, rule, when, {data: data, kind: "request"}))
+fn answer(rules, log, who, id, when, k) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(who, if k == "approval" then "approve" else "deny", q.rule, when, {kind: k, ref: id}))
+fn approve(rules, log, who, id, when) = answer(rules, log, who, id, when, "approval")
+fn deny(rules, log, who, id, when) = answer(rules, log, who, id, when, "denial")
+fn done(rules, log, id, when) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(q.who, "done", q.rule, when, {kind: "done", ref: id}))
+fn status(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then "unknown" else q.status
+# For the tests: a small refund needs nobody, a large one needs ana or ben.
+let rules = {"delete-account": {approval: true, approvers: []}, "refunds-over-50": {approval: true, approvers: ["person:ana", "person:ben"]}, "refunds-under-50": {approval: false, approvers: []}}
+let bot = "agent:support-1"
+let a1 = request(rules, [], bot, "refund order 1042", "refunds-under-50", "2026-11-22T10:00:00Z", {amount: 12.5})
+let small = head(a1)
+let a2 = done(rules, a1, small, "2026-11-22T10:00:01Z")
+let a3 = request(rules, a2, bot, "refund order 1043", "refunds-over-50", "2026-11-22T10:01:00Z", {amount: 80})
+let big = head(a3)
+let a4 = approve(rules, a3, "person:ana", big, "2026-11-22T10:05:00Z")
+let a5 = done(rules, a4, big, "2026-11-22T10:05:01Z")
+fn why(f) = try(f, m => m)
+
+test "shared vector: the head after five steps" = head(a5) == "4e139733498607a455f33d558511f1a1ba323b8a644c81357a4c01a017d3864f"
+test "shared vector: the id of the large request" = big == "38e7b62611f954362340a647867974ff795a649109b0a707194483be7ac10898"
+test "the whole log passes the audit" = audit(rules, a5) == {at: -1, ok: true, reason: ""} && audit(rules, []).ok
+test "a rule without approval is allowed at once" = status(rules, a1, small) == "allowed" && status(rules, a2, small) == "done"
+test "a rule with approval waits, then is allowed, then done" = status(rules, a3, big) == "waiting" && status(rules, a4, big) == "allowed" && status(rules, a5, big) == "done"
+test "waiting means it cannot run" = why(() => done(rules, a3, big, "2026-11-22T10:02:00Z")) == "gate: not allowed"
+test "nobody approves their own request" = why(() => approve(rules, a3, bot, big, "2026-11-22T10:02:00Z")) == "gate: self approval"
+test "only a listed approver counts" = why(() => approve(rules, a3, "person:eve", big, "2026-11-22T10:02:00Z")) == "gate: not an approver"
+test "an empty approver list means anyone else" = let l = request(rules, [], bot, "delete account 7", "delete-account", "2026-11-22T10:00:00Z", nothing) in status(rules, approve(rules, l, "person:eve", head(l), "2026-11-22T10:00:05Z"), head(l)) == "allowed"
+test "a denial is final" = let l = deny(rules, a3, "person:ben", big, "2026-11-22T10:02:00Z") in status(rules, l, big) == "denied" && why(() => done(rules, l, big, "2026-11-22T10:03:00Z")) == "gate: not allowed" && why(() => approve(rules, l, "person:ana", big, "2026-11-22T10:03:00Z")) == "gate: already decided"
+test "an action runs once" = why(() => done(rules, a5, big, "2026-11-22T10:06:00Z")) == "gate: not allowed" && why(() => done(rules, a2, small, "2026-11-22T10:06:00Z")) == "gate: not allowed"
+test "one approval, not two" = why(() => approve(rules, a4, "person:ben", big, "2026-11-22T10:06:00Z")) == "gate: already decided"
+test "an unknown rule or request is refused" = why(() => request(rules, [], bot, "x", "made-up-rule", "2026-11-22T10:00:00Z", nothing)) == "gate: unknown rule" && why(() => approve(rules, a3, "person:ana", small + "x", "2026-11-22T10:02:00Z")) == "gate: no such request" && status(rules, a3, "nope") == "unknown"
+test "approving what needs no approval is refused" = why(() => approve(rules, a1, "person:ana", small, "2026-11-22T10:00:01Z")) == "gate: no approval needed"
+test "audit: a done slipped in past the gate is found" = audit(rules, add(a3, make(bot, "done", "refunds-over-50", "2026-11-22T10:02:00Z", {kind: "done", ref: big}))) == {at: 3, ok: false, reason: "not allowed"}
+test "audit: a self approval slipped in is found" = audit(rules, add(a3, make(bot, "approve", "refunds-over-50", "2026-11-22T10:02:00Z", {kind: "approval", ref: big}))) == {at: 3, ok: false, reason: "self approval"}
+test "audit: someone else finishing the action is found" = audit(rules, add(a4, make("person:eve", "done", "refunds-over-50", "2026-11-22T10:06:00Z", {kind: "done", ref: big}))) == {at: 4, ok: false, reason: "wrong actor"}
+test "audit: a plain record is not a gate record" = audit(rules, add(a5, make(bot, "note", "none", "2026-11-22T10:06:00Z", nothing))) == {at: 5, ok: false, reason: "not a gate record"}
+test "audit: an edited approver is a broken link" = audit(rules, with_entry(a5, 3, make("person:ben", "approve", "refunds-over-50", "2026-11-22T10:05:00Z", {kind: "approval", ref: big}))) == {at: 3, ok: false, reason: "broken link"}
+test "audit: stricter rules later show what would not pass today" = audit({"refunds-over-50": {approval: true, approvers: ["person:ben"]}, "refunds-under-50": {approval: false, approvers: []}}, a5) == {at: 3, ok: false, reason: "not an approver"}
+test "the gate will not build on a bad log" = why(() => request(rules, append(a5, "free text"), bot, "x", "refunds-under-50", "2026-11-22T10:07:00Z", nothing)) == "gate: the log does not check out"
+law every_request_is_judged(who: Str, what: Str, d: Any) = !(is_text(who) && is_text(what)) || (let l = request(rules, a5, who, what, "refunds-over-50", "2026-11-22T11:00:00Z", d) in status(rules, l, head(l)) == "waiting" && audit(rules, l).ok)
+law no_self_approval(who: Str) = !is_text(who) || (let l = request(rules, a5, who, "x", "delete-account", "2026-11-22T11:00:00Z", nothing) in why(() => approve(rules, l, who, head(l), "2026-11-22T11:00:01Z")) == "gate: self approval") proved "gate_no_self_approval"
+law done_needs_approval(who: Str) = !is_text(who) || (let l = request(rules, a5, who, "x", "delete-account", "2026-11-22T11:00:00Z", nothing) in why(() => done(rules, l, head(l), "2026-11-22T11:00:01Z")) == "gate: not allowed") proved "gate_done_needs_approval"
