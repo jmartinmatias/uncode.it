@@ -1,0 +1,281 @@
+{
+ "agents": {
+  "688ca24b372a6c63": {
+   "agent": "handle",
+   "answer": "\"refunded\"",
+   "gate": [
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "A17"
+        ],
+        "tool": "order_total"
+       },
+       "kind": "request"
+      },
+      "rule": "lookups",
+      "what": "order_total(\"A17\")",
+      "when": "2026-11-22T22:47:07Z",
+      "who": "agent:handle"
+     },
+     "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+     "seal": "770c9d98ff5e177aca23903ad7ba322492d32999e03106d325c6fd403d6aa06a"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "770c9d98ff5e177aca23903ad7ba322492d32999e03106d325c6fd403d6aa06a"
+      },
+      "rule": "lookups",
+      "what": "done",
+      "when": "2026-11-22T22:47:07Z",
+      "who": "agent:handle"
+     },
+     "prev": "770c9d98ff5e177aca23903ad7ba322492d32999e03106d325c6fd403d6aa06a",
+     "seal": "edb704cd3f6dbf1ed6b524a62a09d3a35f012e02691c060b6eab38691ee55ae0"
+    },
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "A17"
+        ],
+        "tool": "refund_small"
+       },
+       "kind": "request"
+      },
+      "rule": "refunds-under-50",
+      "what": "refund_small(\"A17\")",
+      "when": "2026-11-22T22:47:11Z",
+      "who": "agent:handle"
+     },
+     "prev": "edb704cd3f6dbf1ed6b524a62a09d3a35f012e02691c060b6eab38691ee55ae0",
+     "seal": "b277f60e49743c94b86f2fe15f9f9ec393e92bd63e0a2523a772816deee8b300"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "b277f60e49743c94b86f2fe15f9f9ec393e92bd63e0a2523a772816deee8b300"
+      },
+      "rule": "refunds-under-50",
+      "what": "done",
+      "when": "2026-11-22T22:47:11Z",
+      "who": "agent:handle"
+     },
+     "prev": "b277f60e49743c94b86f2fe15f9f9ec393e92bd63e0a2523a772816deee8b300",
+     "seal": "2a03c57ddff7baad76ecf15028e2b2f57969da06cf2c6bc75f91f4e39296c829"
+    }
+   ],
+   "head": "2a03c57ddff7baad76ecf15028e2b2f57969da06cf2c6bc75f91f4e39296c829",
+   "inputs": [
+    "\"A17\""
+   ],
+   "log": [
+    "order_total(\"A17\") returned 12.5",
+    "refund_small(\"A17\") returned \"refunded\""
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"order_total\", \"args\": [\"A17\"]}",
+    "{\"tool\": \"refund_small\", \"args\": [\"A17\"]}",
+    "{\"answer\": \"refunded\"}"
+   ],
+   "status": "done"
+  },
+  "74bd50a633032da1": {
+   "agent": "handle",
+   "answer": "\"escalated\"",
+   "gate": [
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "C90"
+        ],
+        "tool": "order_total"
+       },
+       "kind": "request"
+      },
+      "rule": "lookups",
+      "what": "order_total(\"C90\")",
+      "when": "2026-11-22T22:47:25Z",
+      "who": "agent:handle"
+     },
+     "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+     "seal": "5555a9d5f962ab5412dea67e2401046bd357f1a4e3f779a5a69c4dead602b8c4"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "5555a9d5f962ab5412dea67e2401046bd357f1a4e3f779a5a69c4dead602b8c4"
+      },
+      "rule": "lookups",
+      "what": "done",
+      "when": "2026-11-22T22:47:25Z",
+      "who": "agent:handle"
+     },
+     "prev": "5555a9d5f962ab5412dea67e2401046bd357f1a4e3f779a5a69c4dead602b8c4",
+     "seal": "6fc55190ea72123613b7525ed29db7b9d2b1b0d977c33be4bba104d2148d294d"
+    },
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "C90"
+        ],
+        "tool": "refund_large"
+       },
+       "kind": "request"
+      },
+      "rule": "refunds-over-50",
+      "what": "refund_large(\"C90\")",
+      "when": "2026-11-22T22:47:28Z",
+      "who": "agent:handle"
+     },
+     "prev": "6fc55190ea72123613b7525ed29db7b9d2b1b0d977c33be4bba104d2148d294d",
+     "seal": "0c2adc0afe051f7534d545c33836bdcab07267eb42b99317221b43ed74915019"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "denial",
+       "ref": "0c2adc0afe051f7534d545c33836bdcab07267eb42b99317221b43ed74915019"
+      },
+      "rule": "refunds-over-50",
+      "what": "deny",
+      "when": "2026-11-22T22:47:33Z",
+      "who": "person:ben"
+     },
+     "prev": "0c2adc0afe051f7534d545c33836bdcab07267eb42b99317221b43ed74915019",
+     "seal": "c6e0c8e0e141ed4a66cff4e82838bf240400a40e09a1412e9d215ad528f4cf1a"
+    }
+   ],
+   "head": "c6e0c8e0e141ed4a66cff4e82838bf240400a40e09a1412e9d215ad528f4cf1a",
+   "inputs": [
+    "\"C90\""
+   ],
+   "log": [
+    "order_total(\"C90\") returned 95",
+    "refund_large(\"C90\"): refused, person:ben denied it under rule refunds-over-50"
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"order_total\", \"args\": [\"C90\"]}",
+    "{\"tool\": \"refund_large\", \"args\": [\"C90\"]}",
+    "{\"answer\": \"escalated\"}"
+   ],
+   "status": "done"
+  },
+  "d3f48ffb9e624853": {
+   "agent": "handle",
+   "answer": "\"refunded\"",
+   "gate": [
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "B80"
+        ],
+        "tool": "order_total"
+       },
+       "kind": "request"
+      },
+      "rule": "lookups",
+      "what": "order_total(\"B80\")",
+      "when": "2026-11-22T22:47:19Z",
+      "who": "agent:handle"
+     },
+     "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+     "seal": "6648528b41307cb5f1f12981564ca68ed053e25990faaccb33d49f527fcfcf27"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "6648528b41307cb5f1f12981564ca68ed053e25990faaccb33d49f527fcfcf27"
+      },
+      "rule": "lookups",
+      "what": "done",
+      "when": "2026-11-22T22:47:19Z",
+      "who": "agent:handle"
+     },
+     "prev": "6648528b41307cb5f1f12981564ca68ed053e25990faaccb33d49f527fcfcf27",
+     "seal": "1f5af9c69b046342b8b5d0d41a7776aa2b6046af9a904d879b3646b442c5fe7a"
+    },
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "B80"
+        ],
+        "tool": "refund_large"
+       },
+       "kind": "request"
+      },
+      "rule": "refunds-over-50",
+      "what": "refund_large(\"B80\")",
+      "when": "2026-11-22T22:47:22Z",
+      "who": "agent:handle"
+     },
+     "prev": "1f5af9c69b046342b8b5d0d41a7776aa2b6046af9a904d879b3646b442c5fe7a",
+     "seal": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "approval",
+       "ref": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd"
+      },
+      "rule": "refunds-over-50",
+      "what": "approve",
+      "when": "2026-11-22T22:47:33Z",
+      "who": "person:ana"
+     },
+     "prev": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd",
+     "seal": "60e152fcea9a27bddd1aeb04f8cb858e2dc7405b2c090761844b85fd283ea090"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd"
+      },
+      "rule": "refunds-over-50",
+      "what": "done",
+      "when": "2026-11-22T22:47:33Z",
+      "who": "agent:handle"
+     },
+     "prev": "60e152fcea9a27bddd1aeb04f8cb858e2dc7405b2c090761844b85fd283ea090",
+     "seal": "d0e7eeebab4a9b95177935b20a7ac94e173c751be7c05a76e385d1dc373dea6c"
+    }
+   ],
+   "head": "d0e7eeebab4a9b95177935b20a7ac94e173c751be7c05a76e385d1dc373dea6c",
+   "inputs": [
+    "\"B80\""
+   ],
+   "log": [
+    "order_total(\"B80\") returned 80",
+    "refund_large(\"B80\") returned \"refunded\""
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"order_total\", \"args\": [\"B80\"]}",
+    "{\"tool\": \"refund_large\", \"args\": [\"B80\"]}",
+    "{\"answer\": \"refunded\"}"
+   ],
+   "status": "done"
+  }
+ },
+ "answers": {},
+ "intents": {}
+}

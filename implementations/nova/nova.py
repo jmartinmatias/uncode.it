@@ -6,6 +6,9 @@
   python3 nova.py format <file>... [--check]     rewrite each file in the one standard layout
   python3 nova.py ast <file>                     the program as a JSON tree
   python3 nova.py edit <file> '<json operations>' [--verify]   change the program by operations
+  python3 nova.py pending <file>                 agent runs waiting for an approval
+  python3 nova.py approve|deny <file> <request id> --as <who>   answer a waiting request
+  python3 nova.py audit <file>...                replay every recorded gate log against the file's rules
 
 Text is the source of truth; ast and edit are the structured view of the same program, for agents.
 An edit cannot produce broken syntax: every piece is parsed before anything is written, the file
@@ -39,6 +42,20 @@ answer) is true; a refused answer goes back to the model with the reason. `steps
 (default 6) and every model reply counts against the budget. The whole run is recorded in the lock
 file and replayed by `nova test`, which executes the tool calls again.
 
+The gate (uncode level 3) for every tool call:
+
+  rule "lookups" free                                    no approval needed
+  rule "refunds-over-50" approval by "person:ana"        someone on the list must approve; never the agent
+  rule "delete-account" approval                         anyone other than the agent must approve
+  tool refund_large = "Refund an order over 50" under "refunds-over-50"
+
+When a file declares rules, every tool an agent uses must be `under` one. Each call is then written
+to a sealed log as a request before it runs and as done after. A call whose rule needs approval
+stops the run: `nova pending` lists it, `nova approve` or `nova deny` answers it, and `nova test
+--live` continues the run from where it stopped. A denial goes back to the model as a refusal.
+`nova test` rebuilds the log and fails if it differs from the recorded one; `nova audit` checks
+the recorded logs against the rules as they are now.
+
 build: for each intent the model proposes a body; nova runs the examples and laws; failures go
 back to the model with the counterexample, up to 4 attempts; a body that passes is frozen in
 <file>.lock. test: runs with the frozen bodies and recorded answers, so it needs no model and
@@ -47,6 +64,7 @@ gives the same result every time (--live calls the model for answers not yet rec
 The model is any command that reads a prompt on stdin and prints its answer (for example
 `claude -p`), given with --model-cmd or the NOVA_MODEL_CMD variable. Zero dependencies.
 """
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -62,6 +80,10 @@ _spec = importlib.util.spec_from_file_location("clai", os.path.join(HERE, "..", 
 clai = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(clai)
 ClaiError = clai.ClaiError
+_gspec = importlib.util.spec_from_file_location("uncode_gate", os.path.join(HERE, "..", "python", "level-3", "gate", "__init__.py"))
+gate = importlib.util.module_from_spec(_gspec)
+_gspec.loader.exec_module(gate)
+chain = gate._chain
 MAX_ATTEMPTS = 4
 
 
@@ -109,7 +131,7 @@ class Source:
     def __init__(self, path):
         self.path = os.path.abspath(path)
         self.needs_model, self.budget, self.intents, self.examples, self.rest = False, 0, [], [], []
-        self.tools, self.agents, self.dirty = {}, [], False
+        self.tools, self.agents, self.dirty, self.rules, self.tool_rules = {}, [], False, {}, {}
         self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.clai")
         with open(path, encoding="utf-8") as fh:
             for n, line in enumerate(fh.read().split("\n"), 1):
@@ -125,10 +147,16 @@ class Source:
                     raise ClaiError(f'{path}:{n}: write an intent as: intent name(a, b) = "what it does"')
                 elif s.startswith("example "):
                     self.examples.append(s[len("example "):])
-                elif s.startswith("tool ") or s.startswith("agent "):
+                elif s.startswith("tool ") or s.startswith("agent ") or s.startswith("rule "):
                     item = make_item(s, f"{path}:{n}")
                     if item["kind"] == "tool":
                         self.tools[item["name"]] = item["what"]
+                        if item["under"]:
+                            self.tool_rules[item["name"]] = item["under"]
+                    elif item["kind"] == "rule":
+                        if item["name"] in self.rules:
+                            raise ClaiError(f"{path}:{n}: rule {item['name']!r} is declared twice")
+                        self.rules[item["name"]] = {"approval": item["approval"], "approvers": list(item["approvers"])}
                     else:
                         self.agents.append(item)
                 else:
@@ -142,6 +170,11 @@ class Source:
             for t in a["uses"]:
                 if t not in self.tools:
                     raise ClaiError(f"{path}: agent {a['name']} uses {t!r}, which is not declared with a tool line")
+                if self.rules and t not in self.tool_rules:
+                    raise ClaiError(f'{path}: this file declares rules, so tool {t!r} must say which one it runs under: tool {t} = "..." under "<rule>"')
+        for t, r in self.tool_rules.items():
+            if r not in self.rules:
+                raise ClaiError(f"{path}: tool {t!r} runs under {r!r}, which is not declared with a rule line")
 
     def key(self, intent):
         mine = [e for e in self.examples if re.search(rf"\b{intent['name']}\(", e)]
@@ -315,12 +348,70 @@ def typed_answer(v, returns):
     return v
 
 
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def plain(v):
+    """A clai value as plain data the gate can hash and the lock file can hold."""
+    if isinstance(v, (tuple, list)):
+        return [plain(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): plain(x) for k, x in v.items()}
+    if v is None or isinstance(v, (bool, int, str)) or (isinstance(v, float) and math.isfinite(v)):
+        return v
+    return clai.show(v)
+
+
+def waiting_runs(src):
+    return [{"agent": r["agent"], "inputs": r["inputs"], **r["waiting"]}
+            for r in src.lock["agents"].values() if r.get("status") == "waiting"]
+
+
+def cmd_answer(src, prefix, who, kind):
+    """Write an approval or a denial of a waiting request into its run's gate log. The gate decides if who may."""
+    hits = [r for r in src.lock["agents"].values() if r.get("status") == "waiting" and r["waiting"]["id"].startswith(prefix)]
+    if len(hits) != 1:
+        raise ClaiError(f"{'no' if not hits else 'more than one'} waiting request starts with {prefix!r}; see nova pending")
+    r, log = hits[0], tuple(hits[0]["gate"])
+    rid = r["waiting"]["id"]
+    if chain.head(log) != rid:
+        raise ClaiError("this request was already answered; run the file again with --live")
+    at = max(utc_now(), log[-1]["entry"]["when"])
+    try:
+        log = (gate.approve if kind == "approve" else gate.deny)(src.rules, log, who, rid, at)
+    except ValueError as err:
+        raise ClaiError(str(err))
+    r["gate"], r["head"] = list(log), chain.head(log)
+    src.save()
+    return {"ok": True, "request": rid, "what": r["waiting"]["what"], "rule": r["waiting"]["rule"], "by": who,
+            "decision": "approved" if kind == "approve" else "denied"}
+
+
+def cmd_audit(src):
+    """Check every recorded gate log against the rules of the file as it is now."""
+    out = []
+    for r in src.lock["agents"].values():
+        if "gate" not in r:
+            continue
+        log = tuple(r["gate"])
+        try:
+            verdict = gate.audit(src.rules, log)
+            if verdict["ok"] and chain.head(log) != r.get("head"):
+                verdict = {"ok": False, "at": len(log), "reason": "the log was cut or the recorded head changed"}
+        except Exception as err:  # a lock file edited into a shape the gate cannot read
+            verdict = {"ok": False, "at": 0, "reason": f"unreadable log: {err}"}
+        out.append({"agent": r["agent"], "inputs": r["inputs"], "status": r.get("status"), "records": len(log), "head": r.get("head"), **verdict})
+    return out
+
+
 def agent_prompt(src, a, args, log):
     form = ("one of " + ", ".join(json.dumps(o, ensure_ascii=False) for o in a["returns"])) if isinstance(a["returns"], tuple) else {"Num": "a number", "Str": "a text", "Bool": "true or false"}[a["returns"]]
     lines = [f"You are the agent {a['name']}. Goal: {a['what']}", "Inputs:"]
     lines += [f"  {n} = {clai.show(v)}" for n, v in zip(a["params"], args)]
     lines.append("Tools, one call per reply:")
-    lines += [f"  {t}: {src.tools[t]}" for t in a["uses"]]
+    lines += [f"  {t}: {src.tools[t]}" + (" (a person must approve each call)" if gate._needs(src.rules, src.tool_rules.get(t, "")) else "")
+              for t in a["uses"]]
     lines.append('Reply with one JSON object and nothing else: {"tool": "<name>", "args": [...]} to call a tool, '
                  f'or {{"answer": ...}} to finish. The answer must be {form}.')
     if log:
@@ -338,9 +429,32 @@ def make_agent(src, a, model, live, used, runs):
             raise ClaiError(f"agent {a['name']}: no recorded run for these inputs; run again with --live")
         env = clai.MODULES[os.path.abspath(src.build_path)].env
         log, replies, tool_calls = [], [], 0
+        actor, glog, rec_gate = "agent:" + a["name"], (), (record or {}).get("gate", [])
+        waiting = bool(record) and record.get("status") == "waiting"
+
+        def when():
+            """The time of the next gate record: the recorded one on a replay, the clock on a live run."""
+            if len(glog) < len(rec_gate):
+                return rec_gate[len(glog)]["entry"]["when"]
+            if not live:
+                raise ClaiError(f"agent {a['name']}: the recorded run has no time for this step; run again with --live")
+            return max(utc_now(), glog[-1]["entry"]["when"] if glog else "")
+
+        def entry(status, **more):
+            out = {"agent": a["name"], "inputs": [clai.show(x) for x in args], "replies": replies, "log": log, "model": model.label,
+                   "status": status}
+            if src.rules:
+                out.update(gate=list(glog), head=chain.head(glog))
+            out.update(more)
+            return out
+
         for _ in range(a["steps"]):
+            if replay is not None and not replay and waiting and live:
+                replay = None  # the recorded part of a run that stopped for an approval is over: carry on with the model
             if replay is not None:
                 if not replay:
+                    if waiting:
+                        raise ClaiError(f"agent {a['name']}: this run stopped for an approval and has more to do; run again with --live")
                     raise ClaiError(f"agent {a['name']}: the recorded run no longer fits the program; delete it from the lock file and run with --live")
                 reply = replay.pop(0)
             else:
@@ -360,11 +474,38 @@ def make_agent(src, a, model, live, used, runs):
                 if name not in a["uses"]:
                     log.append(f"{shown}: refused, {name} is not one of your tools")
                     continue
+                rid = None
+                if src.rules:
+                    rule = src.tool_rules[name]
+                    try:
+                        glog = gate.request(src.rules, glog, actor, shown, rule, when(), {"tool": name, "args": [plain(x) for x in targs]})
+                        rid = chain.head(glog)
+                        nxt = rec_gate[len(glog)]["entry"] if len(glog) < len(rec_gate) else None
+                        if nxt and isinstance(nxt.get("detail"), dict) and nxt["detail"].get("ref") == rid:
+                            if nxt["detail"].get("kind") == "approval":
+                                glog = gate.approve(src.rules, glog, nxt["who"], rid, nxt["when"])
+                            elif nxt["detail"].get("kind") == "denial":
+                                glog = gate.deny(src.rules, glog, nxt["who"], rid, nxt["when"])
+                        standing = gate.status(src.rules, glog, rid)
+                    except ValueError as err:
+                        raise ClaiError(f"agent {a['name']}: {err}")
+                    if standing == "waiting":
+                        src.lock["agents"][key] = entry("waiting", waiting={"id": rid, "what": shown, "rule": rule})
+                        src.dirty = True
+                        raise ClaiError(f"agent {a['name']}: {shown} waits for an approval under rule {rule!r}. "
+                                        f"Answer with: nova approve <file> {rid[:12]} --as <who>, then run again with --live")
+                    if standing == "denied":
+                        log.append(f"{shown}: refused, {glog[-1]['entry']['who']} denied it under rule {rule}")
+                        continue
                 tool_calls += 1
                 try:
-                    log.append(f"{shown} returned {clai.show(clai.call(clai.lookup(env, name, 0), targs))}")
+                    result = clai.call(clai.lookup(env, name, 0), targs)
                 except ClaiError as err:
                     log.append(f"{shown} failed: {err}")
+                    continue
+                if rid:
+                    glog = gate.done(src.rules, glog, rid, when())
+                log.append(f"{shown} returned {clai.show(result)}")
             elif "answer" in msg:
                 try:
                     value = typed_answer(to_value(msg["answer"]), a["returns"])
@@ -374,12 +515,15 @@ def make_agent(src, a, model, live, used, runs):
                 if a["check"] and clai.call(clai.lookup(env, a["check"], 0), list(args) + [value]) is not True:
                     log.append(f"answer {clai.show(value)} refused: it breaks the rule {a['check']}")
                     continue
-                if record is None:
-                    src.lock["agents"][key] = {"agent": a["name"], "inputs": [clai.show(x) for x in args], "replies": replies,
-                                               "log": log, "answer": clai.show(value), "model": model.label}
+                if src.rules and record is not None and not waiting and chain.head(glog) != record.get("head"):
+                    raise ClaiError(f"agent {a['name']}: the gate log of this run no longer matches the recorded one "
+                                    "(the program, the rules or the lock file changed)")
+                if record is None or waiting:
+                    src.lock["agents"][key] = entry("done", answer=clai.show(value))
                     src.dirty = True
                 runs.append({"agent": a["name"], "inputs": [clai.show(x) for x in args], "steps": len(replies),
-                             "tool_calls": tool_calls, "refused": sum("refused" in entry for entry in log), "answer": clai.show(value)})
+                             "tool_calls": tool_calls, "refused": sum("refused" in e for e in log), "answer": clai.show(value),
+                             **({"gate_records": len(glog), "head": chain.head(glog)} if src.rules else {})})
                 return value
             else:
                 log.append('your reply had neither "tool" nor "answer"')
@@ -415,7 +559,7 @@ def cmd_test(src, model, live):
 
 # ---------------------------------------------------------------- the structured view
 
-STARTS = ("needs", "budget", "intent", "example", "tool", "agent", "use", "let", "fn", "law", "test")
+STARTS = ("needs", "budget", "intent", "example", "tool", "agent", "rule", "use", "let", "fn", "law", "test")
 PREC = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
 
 
@@ -563,11 +707,22 @@ def make_item(chunk, where):
         item.update(kind="intent", name=m.group(1), params=params, what=what,
                     text=f"intent {m.group(1)}({', '.join(params)}) = {quote(what)}")
     elif word == "tool":
-        m = re.fullmatch(r'tool\s+(\w+)\s*=\s*("(?:\\.|[^"\\])*")', code, re.S)
+        m = re.fullmatch(r'tool\s+(\w+)\s*=\s*("(?:\\.|[^"\\])*")(?:\s+under\s+("(?:\\.|[^"\\])*"))?', code, re.S)
         if not m:
-            raise ClaiError(f'{where}: write a tool as: tool name = "what it does"')
-        what = clai.unescape(m.group(2))
-        item.update(kind="tool", name=m.group(1), what=what, text=f"tool {m.group(1)} = {quote(what)}")
+            raise ClaiError(f'{where}: write a tool as: tool name = "what it does", optionally followed by: under "rule"')
+        what, under = clai.unescape(m.group(2)), clai.unescape(m.group(3)) if m.group(3) else None
+        item.update(kind="tool", name=m.group(1), what=what, under=under,
+                    text=f"tool {m.group(1)} = {quote(what)}" + (f" under {quote(under)}" if under else ""))
+    elif word == "rule":
+        q = r'"(?:\\.|[^"\\])*"'
+        m = re.fullmatch(rf'rule\s+({q})\s+(free|approval)(?:\s+by\s+({q}(?:\s*,\s*{q})*))?', code, re.S)
+        if not m or (m.group(2) == "free" and m.group(3)):
+            raise ClaiError(f'{where}: write a rule as: rule "id" free, rule "id" approval, or rule "id" approval by "who", "who"')
+        approvers = [clai.unescape(x) for x in re.findall(q, m.group(3) or "")]
+        if not clai.unescape(m.group(1)) or not all(approvers):
+            raise ClaiError(f"{where}: a rule id and an approver cannot be empty")
+        item.update(kind="rule", name=clai.unescape(m.group(1)), approval=m.group(2) == "approval", approvers=approvers,
+                    text=f"rule {quote(clai.unescape(m.group(1)))} {m.group(2)}" + (" by " + ", ".join(quote(x) for x in approvers) if approvers else ""))
     elif word == "agent":
         m = re.fullmatch(r'agent\s+(\w+)\s*\(([^)]*)\)\s*=\s*("(?:\\.|[^"\\])*")\s+uses\s+([\w\s,]+?)\s+returns\s+(\[.*?\]|Num|Str|Bool)'
                          r'(?:\s+steps\s+(\d+))?(?:\s+check\s+(\w+))?', code, re.S)
@@ -656,7 +811,7 @@ def render(items):
 
 def signature(items):
     return [(i["kind"], i["name"], i.get("value"), i.get("what"), i.get("params"), i.get("proved"), i.get("uses"),
-             i.get("returns"), i.get("steps"), i.get("check"),
+             i.get("returns"), i.get("steps"), i.get("check"), i.get("under"), i.get("approval"), tuple(i.get("approvers") or ()),
              shape(i["expr"]) if "expr" in i else None) for i in items if i["kind"] != "comment"]
 
 
@@ -693,7 +848,7 @@ def cmd_ast(path):
         _, items = formatted(fh.read(), path)
     decls = []
     for i in items:
-        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check")}
+        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check", "under", "approval", "approvers")}
         if "expr" in i:
             d["body"] = tree(i["expr"])
         if i["comments"]:
@@ -817,10 +972,10 @@ def apply_ops(items, ops):
                 if i["kind"] == "intent":
                     params = [new if x == old else x for x in i["params"]]
                     text = f"intent {new if i['name'] == old else i['name']}({', '.join(params)}) = {quote(i['what'])}"
-                elif i["kind"] in ("needs", "budget", "use"):
+                elif i["kind"] in ("needs", "budget", "use", "rule"):
                     continue
                 elif i["kind"] == "tool":
-                    text = f"tool {new if i['name'] == old else i['name']} = {quote(i['what'])}"
+                    text = f"tool {new if i['name'] == old else i['name']} = {quote(i['what'])}" + (f" under {quote(i['under'])}" if i["under"] else "")
                 elif i["kind"] == "agent":
                     sw = lambda x: new if x == old else x
                     text = re.sub(r"^agent \w+\([^)]*\)", f"agent {sw(i['name'])}({', '.join(sw(x) for x in i['params'])})", i["text"])
@@ -903,6 +1058,35 @@ def main(argv):
             out = cmd_edit(argv[1], argv[2], verify, model)
             print(json.dumps(out, ensure_ascii=False, indent=1))
             return 0 if out["ok"] else 1
+        who = clai.take_flag(argv, "--as", True)
+        if len(argv) == 2 and argv[0] == "pending":
+            runs = waiting_runs(Source(argv[1]))
+            if as_json:
+                print(json.dumps({"ok": True, "waiting": runs}, ensure_ascii=False, indent=1))
+            else:
+                for w in runs:
+                    print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}")
+                print(f"{len(runs)} request(s) waiting for an approval")
+            return 0
+        if len(argv) == 3 and argv[0] in ("approve", "deny"):
+            if not who:
+                raise ClaiError(f"say who answers: nova {argv[0]} <file> <request id> --as <who>")
+            out = cmd_answer(Source(argv[1]), argv[2], who, argv[0])
+            print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
+                  f"{out['decision']} by {who}: {out['what']} under rule {out['rule']!r}. Continue the run with: nova test <file> --live")
+            return 0
+        if len(argv) >= 2 and argv[0] == "audit":
+            reports = [{"file": os.path.relpath(p), "runs": cmd_audit(Source(p))} for p in argv[1:]]
+            ok = all(r["ok"] for f in reports for r in f["runs"])
+            if as_json:
+                print(json.dumps({"ok": ok, "files": reports}, ensure_ascii=False, indent=1))
+            else:
+                for f in reports:
+                    for r in f["runs"]:
+                        print(f"{'ok  ' if r['ok'] else 'FAIL'} {f['file']} {r['agent']}({', '.join(r['inputs'])}): {r['records']} gate record(s)"
+                              + ("" if r["ok"] else f", record {r['at']}: {r['reason']}") + (", waiting for an approval" if r["status"] == "waiting" else ""))
+                    print(f"{f['file']}: {len(f['runs'])} run(s) with a gate log, {sum(not r['ok'] for r in f['runs'])} with a problem")
+            return 0 if ok else 1
         if len(argv) < 2 or argv[0] not in ("build", "test"):
             print(__doc__)
             return 2

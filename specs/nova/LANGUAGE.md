@@ -67,12 +67,50 @@ complaints, 7 model calls, three accepted answers. With a scripted model that tr
 refund, a tool that does not exist, an answer outside the list and a reply that was not JSON, each
 was refused and the run still ended on an allowed answer.
 
+## The gate: every tool call asks first
+
+```
+rule "lookups" free
+rule "refunds-over-50" approval by "person:ana", "person:ben"
+rule "delete-account" approval                                  # anyone other than the agent
+tool refund_large = "Refund an order over 50, by its id" under "refunds-over-50"
+```
+
+This is uncode's level 3 `gate` (specs/level-3/gate/SPEC.md), built into the agent loop. When a
+file declares rules, every tool an agent uses must be `under` one. Then, for each tool call:
+
+1. nova writes a request to the run's log: who (`agent:<name>`), what (the call), which rule, when.
+2. If the rule is free, the tool runs and nova writes "done".
+3. If the rule needs approval, the run stops. `nova pending <file>` lists what is waiting.
+   `nova approve <file> <id> --as <who>` or `nova deny ...` writes the answer into the same log;
+   the gate refuses the agent itself and anyone the rule does not list. `nova test --live` then
+   continues the run from where it stopped. A denial goes back to the model as a refusal, and it
+   has to answer without that tool.
+
+The log is a level 1 chain of level 2 records, kept in the lock file with its head.
+
+| Command | What it checks |
+|---|---|
+| `nova test` | rebuilds each run's log from the recorded replies and fails if its head differs from the recorded one |
+| `nova audit <files>` | replays each recorded log against the rules as they are now: an edited record, a cut log, an approval the rules no longer allow |
+
+`examples/refunds.nova` was run on 22 Nov 2026 with `claude -p --model claude-haiku-5-5`: a small
+refund went straight through, a large one waited and ran after ana's approval, another was denied
+by ben and the agent escalated. `gate_selftest.py` repeats that with a scripted model and then
+tampers with the lock file three ways; CI runs it.
+
+Limits: the time comes from the machine's clock on a live run and from the lock file on a replay.
+`--as` is a name typed by whoever runs the command, not a proof of identity: that needs a
+signature. The lock file holds the log, so whoever can rewrite the whole lock file can forge a
+consistent one; keep the head somewhere else. Tools are still pure functions, so the gate guards
+decisions, not yet effects on the outside world.
+
 ## What is checked, and what is not
 
 | Construct | Guarantee |
 |---|---|
 | `intent` | the frozen body passed every example and every law naming it. It is tested, not proved: a law covers the edge cases and seeded random cases clai generates, not every input |
-| `agent` | the answer has the stated type and passes its `check` rule; only declared tools ran; steps and budget held. Whether it was the best answer is the model's judgement |
+| `agent` | the answer has the stated type and passes its `check` rule; only declared tools ran; with rules declared, every tool call was requested, allowed and recorded; steps and budget held. Whether it was the best answer is the model's judgement |
 | `ask` | the answer has the stated type, the file declared `needs model`, the budget was not exceeded. Whether the answer is right is not checked: that is the model's judgement |
 | everything else | clai: pure, immutable, one equality, one order (specs/clai/LANGUAGE.md) |
 
@@ -101,5 +139,5 @@ lock files are committed, which is why CI needs no model.
 ## Not there yet
 
 Tools that act on the world (files, network, messages) and the permissions they would need,
-agents calling agents, memory between runs, human approval steps, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
+agents calling agents, memory between runs, signed approvals, rules that need two approvers, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
 pure functions, anything with files, network or time. Levels of uncode are not written in nova.

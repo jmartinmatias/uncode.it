@@ -1,0 +1,23 @@
+# An agent that handles refund requests. Every tool call goes through the gate:
+# looking things up is free, a small refund is free, a large refund needs ana or ben.
+needs model
+budget 20
+
+rule "lookups" free
+rule "refunds-under-50" free
+rule "refunds-over-50" approval by "person:ana", "person:ben"
+
+let orders = {A17: 12.5, B80: 80, C90: 95}
+fn order_total(id) = if has(orders, id) then get(orders, id, nothing) else nothing
+fn refund_small(id) = if order_total(id) == nothing then fail("no such order") else if order_total(id) > 50 then fail("over 50: use refund_large") else "refunded"
+fn refund_large(id) = if order_total(id) == nothing then fail("no such order") else "refunded"
+
+tool order_total = "The amount paid for an order, by its id; nothing if there is no such order" under "lookups"
+tool refund_small = "Refund an order of 50 or less, by its id" under "refunds-under-50"
+tool refund_large = "Refund an order over 50, by its id" under "refunds-over-50"
+
+agent handle(order_id) = "A customer asks for a refund of an order. Look up the amount, then refund it with the tool that fits the amount. Answer refunded if a refund tool returned refunded. Answer escalated if the refund was denied or the order does not exist." uses order_total, refund_small, refund_large returns ["refunded", "escalated"] steps 6
+
+test "a small refund goes straight through" = handle("A17") == "refunded"
+test "a large refund waits for ana, then goes through" = handle("B80") == "refunded"
+test "a refund ben denies is escalated" = handle("C90") == "escalated"
