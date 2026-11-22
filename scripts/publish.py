@@ -30,7 +30,7 @@ SCORES_PATH = REPO / "council-scores" / "scores.json"
 STATE_PATH = REPO / "factory_state.json"
 
 LEVELS = {
-    0: ["identity", "constant", "converge", "compose", "apply", "partial", "flip",
+    0: ["identity", "constant", "converge", "hash", "compose", "apply", "partial", "flip",
         "curry", "noop", "not", "and", "or", "equals", "compare",
         "clone", "is-type", "pair", "nothing"],
     1: ["if-then", "pipe", "guard", "select", "loop", "retry", "timeout",

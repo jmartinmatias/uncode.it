@@ -1,4 +1,4 @@
-//! uncode.it level 0: the 18 axioms in Rust.
+//! uncode.it level 0: the 19 axioms in Rust.
 //!
 //! One module per primitive, no dependencies. Specs: `specs/level-0/<name>/SPEC.md`.
 //! Laws proved in Lean: `proofs/lean/Uncode/Level0.lean`; the tests here check the same laws.
@@ -17,6 +17,7 @@ pub mod converge;
 pub mod curry;
 pub mod equals;
 pub mod flip;
+pub mod hash;
 pub mod identity;
 pub mod is_type;
 pub mod noop;

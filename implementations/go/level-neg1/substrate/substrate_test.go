@@ -3,6 +3,9 @@
 package substrate
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"math"
 	"testing"
@@ -138,5 +141,42 @@ func TestTextComparesBytes(t *testing.T) {
 	}
 	if len("😀") != 4 {
 		t.Error("len counts bytes: 4 for U+1F600")
+	}
+}
+
+// Contracts 11 and 12, added 22 Nov 2026 for the governance column
+
+func TestMonotonicClock(t *testing.T) {
+	a := time.Now()
+	b := a
+	for i := 0; i < 1000; i++ {
+		b = time.Now()
+	}
+	if b.Sub(a) < 0 {
+		t.Error("the monotonic clock went backwards")
+	}
+}
+
+func TestWallTimeUTC(t *testing.T) {
+	if !time.Now().UTC().After(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Error("wall time is before 1 Jan 2026")
+	}
+	if got := time.Unix(0, 0).UTC().Format(time.RFC3339); got != "1970-01-01T00:00:00Z" {
+		t.Errorf("epoch = %s", got)
+	}
+}
+
+func TestSHA256InStandardLibrary(t *testing.T) {
+	sum := sha256.Sum256([]byte("abc"))
+	if hex.EncodeToString(sum[:]) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Error("SHA-256 of abc is wrong")
+	}
+}
+
+func TestHMACInStandardLibrary(t *testing.T) {
+	mac := hmac.New(sha256.New, []byte("Jefe"))
+	mac.Write([]byte("what do ya want for nothing?"))
+	if hex.EncodeToString(mac.Sum(nil)) != "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" {
+		t.Error("HMAC-SHA-256 (RFC 4231, case 2) is wrong")
 	}
 }

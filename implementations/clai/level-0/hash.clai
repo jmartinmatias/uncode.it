@@ -1,0 +1,36 @@
+# hash: a fingerprint of a value, 64 hex characters. hash and canonical are built in.
+# The same value gives the same hash in TypeScript, Python, Go, Rust and clai.
+fn fingerprint(x) = hash(x)
+fn same_content(a, b) = hash(a) == hash(b)
+
+test "shared vector: nothing" = hash(nothing) == "1b16b1df538ba12dc3f97edbb85caa7050d46c148134290feba80f8236c83db9"
+test "shared vector: true" = hash(true) == "e3b98a4da31a127d4bde6e43033f66ba274cab0eb7eb1c70ec41402bf6273dd8"
+test "shared vector: false" = hash(false) == "252f10c83610ebca1a059c0bae8255eba2f95be4d1d7bcfa89d7248a82d9f111"
+test "shared vector: 0" = hash(0) == "594cdd4d44336a3b3af1162fc497a9212f155694ba57f07e9ea518277c54e6c9"
+test "shared vector: 1" = hash(1) == "612223e1497fdc9a85bfb92bfc9fb26c02cd58c3598d956d207386ea77ca1027"
+test "shared vector: -1" = hash(-1) == "7eadebe40c38c0aa8e4932b8a83b2dbcc47dfc30ec4e8a3e50e5eeed4e149921"
+test "shared vector: 1.0" = hash(1.0) == "612223e1497fdc9a85bfb92bfc9fb26c02cd58c3598d956d207386ea77ca1027"
+test "shared vector: -0.0" = hash(-0.0) == "594cdd4d44336a3b3af1162fc497a9212f155694ba57f07e9ea518277c54e6c9"
+test "shared vector: 0.5" = hash(0.5) == "41c49501208f08286c5ccc26f6446c38ac83002cf6e984dfb13d97008ba9761f"
+test "shared vector: -2.5" = hash(-2.5) == "9b8d474243120232ea589f07c8a547e81c843a3d46ff30c404511c1d9e126119"
+test "shared vector: nan" = hash(nan) == "bbec6ee580df2035986c9efb13e0bb1cd3dd46781ba11dd2f86af29abf88ec38"
+test "shared vector: inf" = hash(inf) == "c5b0c71bd7997d9698ae1436cba567e54c7fd1a2be449fed468c7c83576589a8"
+test "shared vector: -inf" = hash(-inf) == "3a6f3154f0c7261706bf44ea4b21886822961425cdbb23e1f601492cc34f3be6"
+test "shared vector: 2^53" = hash(9007199254740992) == "9178a7eb4d6185b311ac02e50d0f5c9bb0df22a319cede0a7223b1496b0a9a82"
+test "shared vector: 1e300" = hash(1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160.0) == "d893d209719d8cb003b8c679220b12d30f000b9844ec3087d4e819a949684031"
+test "shared vector: empty text" = hash("") == "fb912574cecad54c6a0bc75b46172350b6374929d602d5fbcb4ca0ec831fd532"
+test "shared vector: a" = hash("a") == "e34d1fb77f49bbb61fc021a215de81cfc20d1bc08b902d51638e62ddd44e50eb"
+test "shared vector: e acute" = hash("é") == "0566c2f70ee0c7b722fdbd0dae5e0e79e0e84ab169d7956b688da7823e471650"
+test "shared vector: emoji" = hash("😀") == "81509bcc027debace3d85bf16263e065852bf1b58825c19c0a06e04a88d63a24"
+test "shared vector: empty list" = hash([]) == "0db2e8105005bd716261bab87ab0dafb638c42e4ff9c41bec5c39a735053dfc8"
+test "shared vector: mixed list" = hash([1, "a", nothing]) == "1f5592de1caf1a767db39d3cd59ac007c377f86abd5671fc62aed1485a870e41"
+test "shared vector: empty object" = hash({}) == "6ca6486412ffd97e14bd93d83faa44cc5b39ddf8a945875c3dc9192193db2bad"
+test "shared vector: object" = hash({a: [true], b: 1}) == "b723bf4f504f78728c9554c8de65acfd4a207e1245f04cde0f5ae5efa11dfec2"
+test "shared vector: nested" = hash({k: [{x: 0.5}, []], "😀": "｡"}) == "ae58d9582bfd88f9e0ebe68460b55a9db4a4511a39534f25986e6b627dae4d66"
+test "1 and 1.0, 0 and -0.0, key order" = same_content(1, 1.0) && same_content(0, -0.0) && same_content({a: 1, b: 2}, {a: 1, b: 2})
+test "true is not 1, text is not a number, a list is not an object" = !same_content(true, 1) && !same_content("1", 1) && !same_content([], {})
+test "a function has no fingerprint" = try(() => hash(x => x), msg => msg) == "hash: a function has no fingerprint"
+law deterministic(x: Any) = hash(x) == hash(x) proved "hash_deterministic"
+law respects_equals(a: Any, b: Any) = !(a == b) || hash(a) == hash(b) proved "hash_respects_equals"
+law sixty_four_characters(x: Any) = len(hash(x)) == 64
+law different_values_differ(a: Any, b: Any) = a == b || hash(a) != hash(b)

@@ -142,3 +142,30 @@ fn c10_text_compares_bytes_which_is_code_point_order() {
     assert_eq!("😀".len(), 4);
     assert_eq!("😀".chars().count(), 1);
 }
+
+// Contracts 11 and 12, added 22 Nov 2026 for the governance column
+
+#[test]
+fn c11a_monotonic_clock_never_goes_backwards() {
+    let a = std::time::Instant::now();
+    let mut b = a;
+    for _ in 0..1000 {
+        b = std::time::Instant::now();
+    }
+    assert!(b >= a);
+}
+
+#[test]
+fn c11b_wall_time_since_the_epoch() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert!(
+        now.as_secs() > 1_767_225_600,
+        "wall time is before 1 Jan 2026"
+    );
+}
+
+// Contract 12, hashing and signing: Rust's standard library provides neither SHA-256 nor HMAC.
+// uncode's level 0 crate therefore carries its own SHA-256 (implementations/rust/level-0/src/hash.rs,
+// checked against the published vectors); signing would need the same, or a crate.

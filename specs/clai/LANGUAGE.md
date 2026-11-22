@@ -51,7 +51,7 @@ lists `[1, 2]`, records `{a: 1}` with `r.a`, `if c then a else b`, `let x = e in
 and the operators `|| && == != < <= > >= + - * / %`, unary `!` and `-`.
 
 Built in: `len map filter fold all any range keys get has type compare show fail try pair first
-second sort is_nan codepoints`.
+second sort is_nan codepoints hash canonical`.
 
 Law parameter types: `Int Num Bool Str List Any Fn Fn2 Pred`. Each has a fixed pool of edge cases
 (`Num` includes NaN, −0.0, infinities and 2^53 + 1; `Str` includes "" and "😀"; `Any` mixes all).

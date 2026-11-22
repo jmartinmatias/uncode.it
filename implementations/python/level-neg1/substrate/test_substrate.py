@@ -120,3 +120,33 @@ def test_10b_text_length_counts_code_points():
 def test_recursion_limit_is_about_1000():
     limit = sys.getrecursionlimit()
     assert 500 <= limit <= 10_000
+
+
+# Contracts 11 and 12, added 22 Nov 2026 for the governance column
+
+def test_11a_monotonic_clock_never_goes_backwards():
+    import time
+    a = time.monotonic()
+    b = a
+    for _ in range(1000):
+        b = time.monotonic()
+    assert b >= a
+
+
+def test_11b_wall_time_in_utc():
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
+    assert now > datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    assert datetime.datetime.fromtimestamp(0, datetime.timezone.utc).isoformat() == "1970-01-01T00:00:00+00:00"
+
+
+def test_12a_sha256_in_the_standard_library():
+    import hashlib
+    assert hashlib.sha256(b"abc").hexdigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+
+def test_12b_hmac_sha256_in_the_standard_library():
+    import hashlib
+    import hmac
+    got = hmac.new(b"Jefe", b"what do ya want for nothing?", hashlib.sha256).hexdigest()
+    assert got == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"

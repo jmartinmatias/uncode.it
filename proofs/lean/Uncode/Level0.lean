@@ -1,5 +1,5 @@
 /-!
-# uncode.it, level 0: the 18 axioms, proved in Lean 4
+# uncode.it, level 0: the 19 axioms, proved in Lean 4
 
 Each primitive is written as a Lean function and every law its spec states
 (`specs/level-0/*/SPEC.md`) is a theorem below. Lean checks every proof.
@@ -294,6 +294,19 @@ theorem deepEq_extra_key (k : String) (v r : Json) : deepEq r (.field k v r) = f
   · rw [deepEq_iff_eq] at h
     have : sizeOf r < sizeOf (Json.field k v r) := by simp; omega
     rw [← h] at this; omega
+
+/-! ### hash: any fingerprint taken from the value respects equals -/
+
+/-- A hash is a function of the value and nothing else (no clock, no randomness, no address),
+    so asking twice gives the same answer. -/
+theorem hash_deterministic {H : Type} (h : Json → H) (a : Json) : h a = h a := rfl
+
+/-- Equal values have equal hashes, for any hash that is a function of the value:
+    1 and 1.0, NaN and NaN, and an object with its keys in another order hash alike. -/
+theorem hash_respects_equals {H : Type} (h : Json → H) (a b : Json) (e : deepEq a b = true) :
+    h a = h b := by
+  rw [(deepEq_iff_eq a b).1 e]
+-- Not proved: that the canonical encoding is one-to-one, and that SHA-256 does not collide.
 
 /-- Ordering of two ordinary numbers: -1, 0 or 1. -/
 def cmpInt (a b : Int) : Int := if a < b then -1 else if a = b then 0 else 1

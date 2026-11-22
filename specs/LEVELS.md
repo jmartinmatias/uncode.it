@@ -75,6 +75,8 @@ collection      — ordered iterable structure (for map, filter, reduce)
 key order       — maps list their keys in some order (random in Go)
 numbers         — integer range, float rounding, NaN, -0, int and float equality
 text            — strings compare in a fixed order (differs: UTF-16 units in JavaScript, code points in Python, bytes in Go)
+clock           — a monotonic clock and wall time in UTC
+hashing         — SHA-256 and HMAC-SHA-256 (not in Rust's standard library)
 ```
 
 Specified and probed since 22 Nov 2026: specs/level-neg1/SUBSTRATE.md, with a probe test per language
@@ -118,6 +120,7 @@ or          — (bool, bool) → bool (disjunction, short-circuit)
 ### Comparison
 ```
 equals      — (a, b) → bool (structural equality)
+hash        — value → 64 hex characters (the same for equal values, the same in every language)
 compare     — (a, b) → -1 | 0 | 1 (ordering)
 ```
 
@@ -126,7 +129,7 @@ compare     — (a, b) → -1 | 0 | 1 (ordering)
 is-type     — value → type name (runtime type inspection)
 ```
 
-These 18 are the foundation (converge added 22 Nov 2026: with identity and constant it completes the I, K, S base; tap and memoize live in level 1, since level 0 allows no side effects and no hidden state). {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
+These 19 are the foundation (converge added 22 Nov 2026: with identity and constant it completes the I, K, S base; tap and memoize live in level 1, since level 0 allows no side effects and no hidden state). {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
 
 ## Level 1: Molecules (built from Level 0)
 
@@ -273,8 +276,8 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 |-------|------|-------|------|
 | -3 | Mathematics | 5 | Theoretical foundations: 5 law files checked in Lean (20 topics listed above) |
 | -2 | Hardware | 6 | Physical primitives (documentation only) |
-| -1 | Substrate | 12 | Runtime contract, probed in each language |
-| 0 | Axioms | 18 | Irreducible primitives |
+| -1 | Substrate | 14 | Runtime contract, probed in each language |
+| 0 | Axioms | 19 | Irreducible primitives |
 | 1 | Molecules | 21 | Single-purpose compositions |
 | 2 | Proteins | 15 | Functional building blocks |
 | 3 | Cells | 10 | Standalone services |

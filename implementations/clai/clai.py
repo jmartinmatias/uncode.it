@@ -512,7 +512,43 @@ def b_get(r, key, default):
     return r[key] if key in r else default
 
 
+def canonical(v):
+    """The canonical encoding of a value (specs/level-0/hash/SPEC.md): equal values, equal bytes."""
+    import struct
+    t = type_name(v)
+    if t == "nothing":
+        return b"n"
+    if t == "boolean":
+        return b"t" if v else b"f"
+    if t == "number":
+        if isinstance(v, float):
+            if is_nan(v):
+                return b"dnan"
+            if v in (math.inf, -math.inf):
+                return b"dinf" if v > 0 else b"d-inf"
+            if v != math.floor(v):
+                return b"dx" + struct.pack(">d", v).hex().encode()
+        return b"di" + str(int(v)).encode()
+    if t == "string":
+        raw = v.encode("utf-8")
+        return b"s" + str(len(raw)).encode() + b":" + raw
+    if t == "list":
+        return b"l" + str(len(v)).encode() + b":" + b"".join(canonical(x) for x in v)
+    if t == "pair":
+        return b"p" + canonical(v.a) + canonical(v.b)
+    if t == "object":
+        return b"o" + str(len(v)).encode() + b":" + b"".join(canonical(k) + canonical(v[k]) for k in sorted(v))
+    raise ClaiError("hash: a function has no fingerprint")
+
+
+def b_hash(v):
+    import hashlib
+    return hashlib.sha256(canonical(v)).hexdigest()
+
+
 BUILTINS = {
+    "hash": Builtin(b_hash, 1, "hash"),
+    "canonical": Builtin(lambda v: canonical(v).decode("utf-8"), 1, "canonical"),
     "len": Builtin(lambda x: len(x), 1, "len"),
     "map": Builtin(lambda xs, f: tuple(call(f, [x]) for x in xs), 2, "map"),
     "filter": Builtin(lambda xs, p: tuple(x for x in xs if call(p, [x]) is True), 2, "filter"),

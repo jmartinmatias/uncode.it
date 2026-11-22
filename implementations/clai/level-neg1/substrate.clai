@@ -21,3 +21,6 @@ test "10a text compares by code point" = "｡" < "😀"
 test "10b length counts characters" = len("😀") == 1
 # Contract 6, concurrency: clai has none. Every clai function is pure and runs to completion;
 # level 1's timing blocks (race, timeout, debounce, defer) cannot be written in clai yet.
+test "12a hashing is built in" = hash("abc") == hash("abc") && len(hash("abc")) == 64
+# Contract 11, clock: clai has none; a clai program cannot know what time it is, which is what
+# keeps every run repeatable. Contract 12b, signing with a secret key: not provided.

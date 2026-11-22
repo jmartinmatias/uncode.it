@@ -21,6 +21,8 @@ Measured on 22 Nov 2026 with Node 22, Python 3.13 and Go 1.22 or later.
 | 8 | Key order | iterating a map gives its keys in some order | anything that lists keys |
 | 9 | Numbers | integers and floats behave as below | equals, compare, every number block |
 | 10 | Text | strings compare in some fixed order | compare on strings |
+| 11 | Clock | a monotonic clock that never goes backwards, and wall time in UTC | every record that says when; timeouts |
+| 12 | Hashing and signing | SHA-256, and HMAC-SHA-256 to sign with a secret key | hash (level 0), the log and chain above it |
 
 ## Where the three languages differ
 
@@ -36,6 +38,8 @@ Measured on 22 Nov 2026 with Node 22, Python 3.13 and Go 1.22 or later.
 | Map key order | insertion order | insertion order | **random on every run** | never rely on key order; sort keys when order matters |
 | String order of "｡" (U+FF61) and "😀" (U+1F600) | "😀" first: compares UTF-16 code units | "｡" first: compares code points | "｡" first: compares UTF-8 bytes | level 0 compares by code point in every language (decided and fixed 22 Nov 2026) |
 | Length of "😀" | 2 (UTF-16 units) | 1 (code point) | 4 (bytes) | never use length as a character count across languages |
+| Monotonic clock | `performance.now()` | `time.monotonic()` | `time.Now()` carries one | use it for durations, never wall time |
+| SHA-256 and HMAC in the standard library | yes (`node:crypto`) | yes (`hashlib`, `hmac`) | yes (`crypto/sha256`, `crypto/hmac`) | level 0's hash gives the same result everywhere (24 shared vectors) |
 
 ## Decided for level 0
 
@@ -57,13 +61,17 @@ Probe: `implementations/rust/level-neg1/tests/substrate.rs` (14 checks).
 | Map key order | `HashMap`: random per map; `BTreeMap`: sorted |
 | String order | UTF-8 bytes, which is code point order: already what level 0 chose |
 | Length of "😀" | 4 bytes with `len()`, 1 with `chars().count()` |
+| Clock | `Instant` (monotonic) and `SystemTime` (wall) |
+| SHA-256 and HMAC | **not in the standard library**: level 0's hash carries its own SHA-256, checked against the published vectors |
 
 ## clai (added 22 Nov 2026)
 
 Probe: `implementations/clai/level-neg1/substrate.clai` (15 checks). clai is uncode's own language
 (specs/clai/LANGUAGE.md), built so that the differences in the table above cannot occur: NaN equals
 itself, whole numbers are exact at any size, record keys are sorted, text compares by code point,
-`true` is not 1. Contract 6, concurrency, is not provided: clai has no notion of time yet.
+`true` is not 1. Hashing is built in. Contracts 6 (concurrency) and 11 (clock) are not provided: a
+clai program cannot know what time it is, which keeps every run repeatable. Signing with a secret
+key is not provided either. nova, which runs on clai, inherits all of this.
 
 ## What is not tested here
 

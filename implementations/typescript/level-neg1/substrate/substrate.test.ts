@@ -80,5 +80,18 @@ test('Recursion: depth before failure is at least 5,000', () => {
   return d >= 5000;
 });
 
+// Contracts 11 and 12, added 22 Nov 2026 for the governance column
+test('11a Clock: a monotonic clock that never goes backwards', () => {
+  const a = performance.now();
+  let b = a;
+  for (let i = 0; i < 1000; i++) b = performance.now();
+  return b >= a;
+});
+test('11b Clock: wall time in UTC, after 1 Jan 2026', () => Date.now() > Date.UTC(2026, 0, 1) && new Date(0).toISOString() === '1970-01-01T00:00:00.000Z');
+test('12a Hashing: SHA-256 in the standard library', () =>
+  require('node:crypto').createHash('sha256').update('abc').digest('hex') === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+test('12b Signing: HMAC-SHA-256 in the standard library (RFC 4231, case 2)', () =>
+  require('node:crypto').createHmac('sha256', 'Jefe').update('what do ya want for nothing?').digest('hex') === '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);
