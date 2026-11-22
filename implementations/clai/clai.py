@@ -639,7 +639,15 @@ def load(path):
         decls = Parser(tokenize(fh.read(), path), path).program()
     for d in decls:
         if d[0] == "use":
-            dep = load(os.path.join(os.path.dirname(path), d[1] + ".clai"))
+            here = os.path.dirname(path)
+            target = os.path.join(here, d[1] + ".clai")
+            if not os.path.exists(target):  # not a sibling: look in the other level folders beside this one
+                up = os.path.dirname(here)
+                found = sorted(os.path.join(up, lv, d[1] + ".clai") for lv in os.listdir(up)
+                               if os.path.exists(os.path.join(up, lv, d[1] + ".clai")))
+                need(len(found) == 1, f"use {d[1]}: {'no such file' if not found else 'found in more than one level'}")
+                target = found[0]
+            dep = load(target)
             m.env.update({k: v for k, v in dep.env.items() if k != "__parent__"})
         elif d[0] == "let":
             m.env[d[1]] = ev(d[2], m.env)

@@ -37,7 +37,7 @@ probes found in uncode on 22 Nov 2026.
 
 ```
 # comment
-use compose                              # load compose.clai from the same folder
+use compose                              # load compose.clai: same folder, else a level folder beside it
 let limit = 10
 fn add(a, b) = a + b
 fn compose(f, g) = x => g(f(x))          # lambdas: x => e, (a, b) => e, () => e
@@ -58,5 +58,5 @@ Law parameter types: `Int Num Bool Str List Any Fn Fn2 Pred`. Each has a fixed p
 
 ## Not there yet
 
-Levels 1 to 8, except `chain` at level 1; concurrency and time (so no race, timeout or debounce); user-defined law types;
-a type checker; modules beyond `use` of a sibling file; speed (it is a tree-walking interpreter).
+Levels 1 to 8, except `chain` at level 1 and `record` at level 2; concurrency and time (so no race, timeout or debounce); user-defined law types;
+a type checker; modules beyond `use` of a file in this or a neighbouring level folder; speed (it is a tree-walking interpreter).

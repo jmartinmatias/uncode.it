@@ -214,7 +214,12 @@ scheduler       — priority queue with rate limiting and timing
 lens            — composable getter/setter for immutable deep updates
 ```
 
-**Total: 15 proteins** across 3 categories
+### Records
+```
+record      — decision record in a chain: who, what, which rule, when (chain + guard)
+```
+
+**Total: 16 proteins** across 4 categories
 
 ## Level 3: Cells (combine 2-3 proteins)
 
@@ -284,11 +289,11 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | -1 | Substrate | 14 | Runtime contract, probed in each language |
 | 0 | Axioms | 19 | Irreducible primitives |
 | 1 | Molecules | 22 | Single-purpose compositions |
-| 2 | Proteins | 15 | Functional building blocks |
+| 2 | Proteins | 16 | Functional building blocks |
 | 3 | Cells | 10 | Standalone services |
 | 4 | Organs | 6 | Multi-cell systems |
 | 5 | Organisms | 3 | Complete applications |
-| **Total** | | **109** | **From Turing to apps** |
+| **Total** | | **110** | **From Turing to apps** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.

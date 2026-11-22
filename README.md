@@ -10,7 +10,7 @@ An AI-driven software factory that builds software from the absolute bottom up:
 
 1. **Axioms (L0)** — 19 irreducible primitives (identity, constant, converge, compose, equals, hash...)
 2. **Molecules (L1)** — 22 control flow primitives built from axioms (map, filter, retry, pipe...)
-3. **Proteins (L2)** — 15 composition patterns built from molecules (result, option, stream, pool...)
+3. **Proteins (L2)** — 16 composition patterns built from molecules (result, option, stream, pool...)
 4. **Cells (L3)** — 10 functional units built from proteins (api-client, router, state-machine...)
 5. **Organs (L4)** — 7 system components built from cells (api-gateway, auth-system, event-bus...)
 6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent)
@@ -37,8 +37,8 @@ Level 1: Molecules (22)           if-then, pipe, guard, select, loop, retry, tim
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
                                    throttle, defer, try-catch, chain
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 2: Proteins (15)            option, result, list, iterator, validator, transformer, matcher,
-                                   fetcher, stream, emitter, circuit-breaker, scheduler, pool, lens, batch
+Level 2: Proteins (16)            option, result, list, iterator, validator, transformer, matcher,
+                                   fetcher, stream, emitter, circuit-breaker, scheduler, pool, lens, batch, record
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 3: Cells (10)               api-client, cache, middleware, monitor, pipeline, queue, router,
                                    state-machine, store, worker
@@ -64,9 +64,9 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 85 |
-| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and clai at level 0, plus chain at level 1) |
-| **Total implementations** | 380 |
+| **Unique primitives** | 86 |
+| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and clai at level 0, plus chain at level 1 and record at level 2) |
+| **Total implementations** | 386 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 all 256 scored primitives, all 5 dimensions |
@@ -78,13 +78,13 @@ One spec. Three idiomatic implementations. Each language on its own terms:
 
 | Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | Total |
 |----------|----|----|----|----|----|----|-----|-----|-----|-------|
-| **TypeScript** | 19 | 22 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **85** |
-| **Python** | 19 | 22 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **85** |
-| **Go** | 19 | 22 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **85** |
-| **Reasoning** | 19 | 22 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **85** |
-| **Rust** | 19 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **20** |
-| **clai** | 19 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **20** |
-| **Total** | 114 | 90 | 60 | 40 | 28 | 12 | 12 | 12 | 12 | **380** |
+| **TypeScript** | 19 | 22 | 16 | 10 | 7 | 3 | 3 | 3 | 3 | **86** |
+| **Python** | 19 | 22 | 16 | 10 | 7 | 3 | 3 | 3 | 3 | **86** |
+| **Go** | 19 | 22 | 16 | 10 | 7 | 3 | 3 | 3 | 3 | **86** |
+| **Reasoning** | 19 | 22 | 16 | 10 | 7 | 3 | 3 | 3 | 3 | **86** |
+| **Rust** | 19 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | **21** |
+| **clai** | 19 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | **21** |
+| **Total** | 114 | 90 | 66 | 40 | 28 | 12 | 12 | 12 | 12 | **386** |
 
 ### Language-Native Patterns
 

@@ -1,0 +1,10 @@
+[package]
+name = "uncode-level2"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level 2 in Rust, started: record"
+license = "MIT"
+
+[dependencies]
+uncode-level0 = { path = "../level-0" }
+uncode-level1 = { path = "../level-1" }

@@ -11,7 +11,7 @@ Rules of the language
 - `<` and `compare` are one total order: NaN after every number, text by code point.
 - Whole numbers are exact at any size. `/` by zero is an error.
 - `&&`, `||`, `!` and `if` take only `true` or `false`.
-- A file is a list of declarations: `use name`, `let x = e`, `fn f(a, b) = e`,
+- A file is a list of declarations: `use name` (a file in this folder or a level folder beside it), `let x = e`, `fn f(a, b) = e`,
   `test "name" = e`, `law name(x: Type) = e` optionally followed by `proved "LeanTheorem"`.
 - Lambdas: `x => e`, `(a, b) => e`, `() => e`. Functions are not curried automatically.
 - Law types: Int, Num, Bool, Str, List, Any, Fn (number to number), Fn2, Pred (number to boolean).

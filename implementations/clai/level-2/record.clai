@@ -1,0 +1,41 @@
+# record: a decision record, kept in a chain. Who did what, under which rule, and when.
+# The time is handed in by the caller as UTC text, "2026-11-22T10:00:00Z": clai has no clock.
+use chain
+let fields = ["detail", "rule", "what", "when", "who"]
+fn is_text(x) = type(x) == "string" && len(x) > 0
+fn char_ok(i, c) = if i == 4 || i == 7 then c == 45 else if i == 10 then c == 84 else if i == 13 || i == 16 then c == 58 else if i == 19 then c == 90 else c >= 48 && c <= 57
+fn is_when(x) = type(x) == "string" && len(x) == 20 && fold(codepoints(x), {i: 0, ok: true}, (s, c) => {i: s.i + 1, ok: s.ok && char_ok(s.i, c)}).ok
+fn is_record(x) = type(x) == "object" && keys(x) == fields && is_text(x.who) && is_text(x.what) && is_text(x.rule) && is_when(x.when)
+fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if is_record(r) then r else fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
+fn last_when(log) = fold(log, "", (acc, link) => link.entry.when)
+fn add(log, r) = if !is_record(r) then fail("record: not a record") else if compare(r.when, last_when(log)) < 0 then fail("record: time goes backwards") else append(log, r)
+fn scan(log) = fold(log, {at: 0, last: "", reason: ""}, (s, link) => if s.reason != "" then s else if !is_record(link.entry) then {at: s.at, last: s.last, reason: "not a record"} else if compare(link.entry.when, s.last) < 0 then {at: s.at, last: s.last, reason: "time goes backwards"} else {at: s.at + 1, last: link.entry.when, reason: ""})
+fn check(log) = let b = first_broken(log) in let s = scan(log) in if b >= 0 && (s.reason == "" || b <= s.at) then {at: b, ok: false, reason: "broken link"} else if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
+fn by(log, field, value) = filter(entries(log), r => get(r, field, nothing) == value)
+fn receipt(log) = {count: len(log), from: if len(log) == 0 then nothing else first_when(log), head: head(log), to: if len(log) == 0 then nothing else last_when(log)}
+fn first_when(log) = fold(log, "", (acc, link) => if acc == "" then link.entry.when else acc)
+# For the tests: three records of one refund.
+let r1 = make("agent:support-1", "refund order 1042", "refunds-under-50", "2026-11-22T10:00:00Z", {amount: 12.5})
+let r2 = make("person:ana", "approve refund 1042", "four-eyes", "2026-11-22T10:05:00Z", nothing)
+let r3 = make("agent:support-1", "send refund 1042", "approved-refunds", "2026-11-22T10:05:00Z", {amount: 12.5})
+let demo = add(add(add([], r1), r2), r3)
+
+test "a record has exactly five fields" = keys(r1) == fields && is_record(r1)
+test "shared vector: the hash of one record" = hash(r1) == "4f8a66b2be788b97984439f4e17f0005c296cd207e19fb93e353914d2edd5193"
+test "shared vector: the head of the three-record log" = head(demo) == "8daa09edd8120bdd7e668ad95b054e7928b0d8521c0f8d278567f5326a346d34"
+test "shared vector: the hash of its receipt" = hash(receipt(demo)) == "5af59cef1042e9a9382a9fcf4e1b54a25d1eca12a17c182f3c776c80a8d96a49"
+test "the log checks out" = check(demo) == {at: -1, ok: true, reason: ""} && check([]).ok
+test "the receipt says how many, from when to when, and the head" = receipt(demo) == {count: 3, from: "2026-11-22T10:00:00Z", head: head(demo), to: "2026-11-22T10:05:00Z"}
+test "an empty who, what or rule is refused" = try(() => make("", "x", "r", "2026-11-22T10:00:00Z", nothing), m => "refused") == "refused" && try(() => make("a", "", "r", "2026-11-22T10:00:00Z", nothing), m => "refused") == "refused" && try(() => make("a", "x", 7, "2026-11-22T10:00:00Z", nothing), m => "refused") == "refused"
+test "a time in another shape is refused" = !is_when("2026-11-22 10:00:00") && !is_when("2026-11-22T10:00:00+01:00") && !is_when("22/11/2026") && !is_when(0) && !is_when("2026-11-22T10:00:0aZ")
+test "a record dated before the last one is refused" = try(() => add(demo, make("a", "x", "r", "2026-11-22T09:59:59Z", nothing)), m => m) == "record: time goes backwards"
+test "the same second is allowed" = check(add(demo, make("a", "x", "r", "2026-11-22T10:05:00Z", nothing))).ok
+test "something that is not a record is refused" = try(() => add(demo, {who: "a"}), m => m) == "record: not a record" && try(() => add(demo, "note"), m => m) == "record: not a record"
+test "an edited record is found" = check(with_entry(demo, 1, make("person:eve", "approve refund 1042", "four-eyes", "2026-11-22T10:05:00Z", nothing))) == {at: 1, ok: false, reason: "broken link"}
+test "a plain chain entry that is not a record is found" = check(append(demo, "free text")) == {at: 3, ok: false, reason: "not a record"}
+test "a record slipped in out of order through the chain is found" = check(append(demo, make("a", "x", "r", "2026-11-22T09:00:00Z", nothing))) == {at: 3, ok: false, reason: "time goes backwards"}
+test "who did what" = len(by(demo, "who", "agent:support-1")) == 2 && by(demo, "rule", "four-eyes") == [r2] && by(demo, "who", "nobody") == []
+law made_records_are_records(who: Str, what: Str, rule: Str, d: Any) = !(is_text(who) && is_text(what) && is_text(rule)) || is_record(make(who, what, rule, "2026-11-22T10:00:00Z", d))
+law add_keeps_the_log_good(d: Any) = check(add(demo, make("a", "x", "r", "2026-11-22T11:00:00Z", d))).ok proved "record_add_keeps_good"
+law add_keeps_the_past(d: Any) = let l = add(demo, make("a", "x", "r", "2026-11-22T11:00:00Z", d)) in len(l) == 4 && by(l, "who", "person:ana") == [r2] proved "record_add_appends"
+law anything_else_is_refused(x: Any) = is_record(x) || try(() => add(demo, x), m => m) == "record: not a record" proved "record_add_refuses"
