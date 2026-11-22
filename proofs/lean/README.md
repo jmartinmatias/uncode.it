@@ -2,13 +2,15 @@
 
 **Decision, 22 Nov 2026: NaN goes last** (as Java, Rust's `total_cmp`, NumPy, pandas and PostgreSQL do). Python and Go now follow it; TypeScript already did.
 
-`Uncode/Level0.lean` writes the 18 level 0 primitives as Lean functions and proves the laws their specs state: 95 theorems. `Uncode/Level1.lean` starts level 1 with tap and memo: 7 theorems. Lean 4.33, core only (no Mathlib), no `sorry`; the proofs use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`), checked with `#print axioms`.
+`Uncode/Level0.lean` writes the 18 level 0 primitives as Lean functions and proves the laws their specs state: 95 theorems. `Uncode/Level1.lean` starts level 1 with tap and memo: 7 theorems. `Uncode/LevelNeg3.lean` checks the four law files of level −3 (boolean algebra, category theory, lambda calculus, set theory): 53 theorems, two of which show a stated law false. Lean 4.33, core only (no Mathlib), no `sorry`; the proofs use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`), checked with `#print axioms`.
 
 ```sh
 lake build        # builds both files
 ```
 
 ## Changes of 22 Nov 2026
+
+- **Level −3 checked.** Every law in `specs/level-neg3/*/LAWS.md` is a theorem about the real level 0 and level 1 blocks. Two were false and are corrected in the specs: "pipe(f, g) ≡ compose(g, f)" (level 0's compose runs left to right, so pipe is compose itself), and "there exists a fixed point where f(x) = x" (`not` has none). The `implementations/*/level-neg3/*proof*` files only try laws on sample values; the Python ones define their own compose, right to left, so they test a different function from level 0's, and none of them tested the pipe law.
 
 - **converge added (the S combinator).** Level 0 had I (identity) and K (constant) but not S, the third block of the base every function can be built from. `converge(combine, f, g)(x) = combine(f(x), g(x))`; `SKK_is_identity` and `SK_builds_compose` show the base at work. New spec and implementations in TypeScript, Python, Go and reasoning.
 - **deepEquals proved.** On a model of JSON data (null, undefined, numbers with NaN, strings, booleans, lists, objects), `deepEq_iff_eq` proves deepEquals is exactly "the same data", so it is reflexive, symmetric and transitive; NaN inside a list is equal; null is not undefined; a list is not an object; an extra key on either side is not equal. Objects are modelled with keys in a fixed order, which is what comparing them regardless of order amounts to. Circular references cannot be built in Lean and are left to each language's tests.
