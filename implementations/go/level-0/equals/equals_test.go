@@ -114,3 +114,33 @@ func TestEqualsToComposable(t *testing.T) {
 		}
 	})
 }
+
+// Rules proved in proofs/lean (deepEq_*), checked against this code
+func TestLeanDeepEqualsRules(t *testing.T) {
+	nan := math.NaN()
+	vals := []any{1, 1.0, true, false, 0, 0.0, nan, "1", nil}
+	for _, a := range vals {
+		for _, b := range vals {
+			if DeepEquals(a, b) != Equals(a, b) {
+				t.Errorf("deepEq_agrees_with_equals: DeepEquals(%v,%v)=%v, Equals=%v", a, b, DeepEquals(a, b), Equals(a, b))
+			}
+		}
+	}
+	objs := []any{
+		map[string]any{"a": 1}, map[string]any{"a": 1, "b": 2},
+		[]any{1, []any{2}}, map[string]any{"x": []any{nan}}, nil, "s",
+	}
+	for _, a := range objs {
+		for _, b := range objs {
+			if DeepEquals(a, b) != DeepEquals(b, a) {
+				t.Errorf("deepEq_symmetric fails for %v and %v", a, b)
+			}
+		}
+	}
+	if DeepEquals(map[string]any{"a": 1}, map[string]any{"a": 1, "b": 2}) || DeepEquals(map[string]any{"a": 1, "b": 2}, map[string]any{"a": 1}) {
+		t.Error("deepEq_extra_key: an extra key on either side must not be equal")
+	}
+	if !DeepEquals(map[string]any{"x": []any{nan}}, map[string]any{"x": []any{nan}}) {
+		t.Error("deepEq_nan_inside_a_list: NaN inside a list must be equal")
+	}
+}

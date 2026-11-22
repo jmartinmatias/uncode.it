@@ -1,5 +1,5 @@
 /-!
-# uncode.it, level 0: the 19 axioms, proved in Lean 4
+# uncode.it, level 0: the 18 axioms, proved in Lean 4
 
 Each primitive is written as a Lean function and every law its spec states
 (`specs/level-0/*/SPEC.md`) is a theorem below. Lean checks every proof.
@@ -8,8 +8,10 @@ What this proves: the *spec* is consistent, for every possible input.
 What it does not prove: that the TypeScript, Python and Go code follow it.
 That link is made by tests in each language (see README.md here).
 
-Primitives whose meaning depends on memory or run-time types (memoize, tap,
-clone, is-type, noop) are modelled in the smallest pure form that keeps the
+tap and memoize moved to level 1 on 22 Nov 2026 (they break level 0's own rule of
+no side effects and no hidden state); their proofs are in Level1.lean.
+
+Primitives whose meaning depends on memory or run-time types (clone, is-type, noop) are modelled in the smallest pure form that keeps the
 law the spec cares about. `equals` and `compare` are modelled with a number
 type that has NaN, because that is where the spec leaves a gap.
 -/
@@ -55,6 +57,26 @@ def constant (c : α) : β → α := fun _ => c
 
 theorem constant_ignores_input (c : α) (a b : β) : constant c a = constant c b := rfl
 theorem constant_returns_value (c : α) (b : β) : constant c b = c := rfl
+
+/-! ## converge: one input, two functions, one combined answer (the S combinator) -/
+/-- `converge combine f g x = combine (f x) (g x)`. -/
+def converge (combine : β → γ → δ) (f : α → β) (g : α → γ) : α → δ := fun a => combine (f a) (g a)
+/-- The classic S combinator: `S f g x = f x (g x)`. -/
+def S (f : α → β → γ) (g : α → β) : α → γ := fun a => f a (g a)
+
+theorem converge_applies_both (combine : β → γ → δ) (f : α → β) (g : α → γ) (a : α) :
+    converge combine f g a = combine (f a) (g a) := rfl
+/-- S is converge with identity as its first branch. -/
+theorem S_is_converge_with_identity (f : α → β → γ) (g : α → β) : S f g = converge f identity g := rfl
+/-- converge into a pair runs two functions side by side on one input. -/
+theorem converge_pair_fork (f : α → β) (g : α → γ) (a : α) : converge Prod.mk f g a = (f a, g a) := rfl
+/-- converge after compose: preparing the input first is the same as preparing it in each branch. -/
+theorem converge_compose (combine : β → γ → δ) (f : α → β) (g : α → γ) {ε : Type u} (h : ε → α) :
+    compose h (converge combine f g) = converge combine (compose h f) (compose h g) := rfl
+/-- S, K and nothing else rebuild identity: S K K = I, for any second branch. -/
+theorem SKK_is_identity (g : α → β) : S (fun a (_ : β) => constant a ()) g = identity := rfl
+/-- With K and S, constant and converge are a complete base: S (K f) g = f ∘ g (composition). -/
+theorem SK_builds_compose (f : β → γ) (g : α → β) : S (fun _ => f) g = compose g f := rfl
 
 /-! ## apply -/
 def apply (f : α → β) (a : α) : β := f a
@@ -148,74 +170,6 @@ def noop (_ : α) : Unit := ()
 
 theorem noop_unique (f : α → Unit) : f = noop := by funext a; rfl
 
-/-! ## tap: the side effect is recorded beside the value, the value passes through -/
-/-- A tap returns the value and the effects it produced (as a log). -/
-def tap (effect : α → List String) (a : α) : α × List String := (a, effect a)
-
-theorem tap_passes_value_through (effect : α → List String) (a : α) : (tap effect a).1 = a := rfl
-theorem tap_with_no_effect (a : α) : tap (fun _ => []) a = (a, []) := rfl
-/-- Two taps in a row: the value is unchanged and both effects happen, in order. -/
-theorem two_taps (e₁ e₂ : α → List String) (a : α) :
-    let r₁ := tap e₁ a; let r₂ := tap e₂ r₁.1
-    r₂.1 = a ∧ r₁.2 ++ r₂.2 = e₁ a ++ e₂ a := ⟨rfl, rfl⟩
-
-/-! ## memoize: a cache never changes the answer of a pure function -/
-section memo
-variable [DecidableEq α]
-
-/-- The cache is a list of (input, output) entries. -/
-def lookup (a : α) : List (α × β) → Option β
-  | [] => none
-  | (k, v) :: rest => if k = a then some v else lookup a rest
-
-/-- One call: answer from the cache, or compute and remember. -/
-def memoCall (f : α → β) (cache : List (α × β)) (a : α) : β × List (α × β) :=
-  match lookup a cache with
-  | some b => (b, cache)
-  | none => (f a, (a, f a) :: cache)
-
-/-- A cache is honest when every entry it holds is what `f` would return. -/
-def Honest (f : α → β) (cache : List (α × β)) : Prop := ∀ e ∈ cache, e.2 = f e.1
-
-theorem lookup_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) (b : β)
-    (hl : lookup a cache = some b) : b = f a := by
-  induction cache with
-  | nil => simp [lookup] at hl
-  | cons e rest ih =>
-    obtain ⟨k, v⟩ := e
-    simp only [lookup] at hl
-    split at hl
-    · rename_i hk
-      have := h (k, v) (List.mem_cons_self ..)
-      simp at this hl; subst hk; rw [← hl]; exact this
-    · exact ih (fun e he => h e (List.mem_cons_of_mem _ he)) hl
-
-/-- The memoized answer is always `f a`, whatever is in an honest cache. -/
-theorem memo_answer_is_f (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) :
-    (memoCall f cache a).1 = f a := by
-  unfold memoCall
-  split
-  · rename_i b hl; exact lookup_honest f cache h a b hl
-  · rfl
-
-/-- After a call the cache is still honest, so the next call is right too. -/
-theorem memo_keeps_cache_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) :
-    Honest f (memoCall f cache a).2 := by
-  unfold memoCall
-  split
-  · exact h
-  · intro e he
-    simp only [List.mem_cons] at he
-    rcases he with rfl | he
-    · rfl
-    · exact h e he
-
-omit [DecidableEq α] in
-/-- Evicting entries (the spec's maxSize) keeps a cache honest. -/
-theorem evict_keeps_cache_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (n : Nat) :
-    Honest f (cache.take n) := fun e he => h e (List.mem_of_mem_take he)
-end memo
-
 /-! ## clone: on immutable data a copy equals the original -/
 def clone (a : α) : α := a
 theorem clone_equals_original (a : α) : clone a = a := rfl
@@ -283,6 +237,63 @@ theorem specEq_transitive (a b c : Num) (h₁ : specEq a b = true) (h₂ : specE
 /-- The spec's equality is exactly "is the same number". -/
 theorem specEq_is_identity (a b : Num) : specEq a b = true ↔ a = b := by
   cases a <;> cases b <;> simp [specEq]
+
+/-! ### deepEquals on nested data -/
+
+/-- Data as JSON has it. Lists and objects are written cell by cell, so Lean can recurse on
+    them directly. Objects are compared in a fixed key order: the implementations compare keys
+    regardless of order, which is the same as comparing both objects with their keys sorted. -/
+inductive Json where
+  | null
+  | undef
+  | num (n : Num)
+  | str (s : String)
+  | bool (b : Bool)
+  | nil
+  | cons (head tail : Json)
+  | empty
+  | field (key : String) (value rest : Json)
+  deriving DecidableEq
+
+def deepEq : Json → Json → Bool
+  | .null, .null => true
+  | .undef, .undef => true
+  | .num a, .num b => specEq a b
+  | .str a, .str b => a == b
+  | .bool a, .bool b => a == b
+  | .nil, .nil => true
+  | .cons h t, .cons h' t' => deepEq h h' && deepEq t t'
+  | .empty, .empty => true
+  | .field k v r, .field k' v' r' => k == k' && deepEq v v' && deepEq r r'
+  | _, _ => false
+
+/-- deepEquals is exactly "the same data": nothing more is equal, nothing less. -/
+theorem deepEq_iff_eq (a b : Json) : deepEq a b = true ↔ a = b := by
+  induction a generalizing b with
+  | num n => cases b <;> simp [deepEq, specEq_is_identity]
+  | cons h t ih₁ ih₂ => cases b <;> simp [deepEq, ih₁, ih₂]
+  | field k v r ih₁ ih₂ => cases b <;> simp [deepEq, ih₁, ih₂, and_assoc]
+  | _ => cases b <;> simp [deepEq]
+
+theorem deepEq_reflexive (a : Json) : deepEq a a = true := (deepEq_iff_eq a a).2 rfl
+theorem deepEq_symmetric (a b : Json) : deepEq a b = deepEq b a := by
+  rw [Bool.eq_iff_iff, deepEq_iff_eq, deepEq_iff_eq]; exact ⟨Eq.symm, Eq.symm⟩
+theorem deepEq_transitive (a b c : Json) (h₁ : deepEq a b = true) (h₂ : deepEq b c = true) :
+    deepEq a c = true := by
+  rw [deepEq_iff_eq] at *; rw [h₁, h₂]
+/-- On single values deepEquals is equals: the two must never disagree. -/
+theorem deepEq_agrees_with_equals (a b : Num) : deepEq (.num a) (.num b) = specEq a b := rfl
+theorem deepEq_nan_inside_a_list :
+    deepEq (.cons (.num .nan) .nil) (.cons (.num .nan) .nil) = true := rfl
+theorem deepEq_null_is_not_undefined : deepEq .null .undef = false := rfl
+theorem deepEq_list_is_not_object : deepEq .nil .empty = false := rfl
+/-- An object with an extra key is not equal, whichever side it is on. -/
+theorem deepEq_extra_key (k : String) (v r : Json) : deepEq r (.field k v r) = false := by
+  cases h : deepEq r (.field k v r)
+  · rfl
+  · rw [deepEq_iff_eq] at h
+    have : sizeOf r < sizeOf (Json.field k v r) := by simp; omega
+    rw [← h] at this; omega
 
 /-- Ordering of two ordinary numbers: -1, 0 or 1. -/
 def cmpInt (a b : Int) : Int := if a < b then -1 else if a = b then 0 else 1

@@ -86,5 +86,18 @@ test('S12: equalsTo composable with filter', () => {
   return arraysEqual(result, [0, 0]);
 });
 
+// Rules proved in proofs/lean (deepEq_*), checked against this code
+test('Lean: deepEquals agrees with equals on single values', () => {
+  const vs: unknown[] = [1, 1.0, true, false, 0, -0, NaN, '1', null, undefined];
+  return vs.every(a => vs.every(b => deepEquals(a, b) === equals(a, b)));
+});
+test('Lean: deepEquals is symmetric', () => {
+  const xs: unknown[] = [{a: 1}, {a: 1, b: 2}, [1, [2]], {x: [NaN]}, null, undefined, 's', [1]];
+  return xs.every(a => xs.every(b => deepEquals(a, b) === deepEquals(b, a)));
+});
+test('Lean: an extra key on either side is not equal', () => !deepEquals({a: 1}, {a: 1, b: 2}) && !deepEquals({a: 1, b: 2}, {a: 1}));
+test('Lean: NaN inside a list, and key order does not matter', () => deepEquals({x: [NaN]}, {x: [NaN]}) && deepEquals({a: 1, b: 2}, {b: 2, a: 1}));
+test('Lean: null is not undefined, a list is not an object', () => !deepEquals(null, undefined) && !deepEquals([], {}));
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

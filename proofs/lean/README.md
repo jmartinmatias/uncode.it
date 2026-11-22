@@ -2,17 +2,25 @@
 
 **Decision, 22 Nov 2026: NaN goes last** (as Java, Rust's `total_cmp`, NumPy, pandas and PostgreSQL do). Python and Go now follow it; TypeScript already did.
 
-`Uncode/Level0.lean` writes the 19 level 0 primitives as Lean functions and proves the laws their specs state. Lean 4.33, core only (no Mathlib). 87 theorems, no `sorry`; the proofs use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`), checked with `#print axioms`.
+`Uncode/Level0.lean` writes the 18 level 0 primitives as Lean functions and proves the laws their specs state: 95 theorems. `Uncode/Level1.lean` starts level 1 with tap and memo: 7 theorems. Lean 4.33, core only (no Mathlib), no `sorry`; the proofs use only Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`), checked with `#print axioms`.
 
 ```sh
-lake build        # or: lean Uncode/Level0.lean
+lake build        # builds both files
 ```
+
+## Changes of 22 Nov 2026
+
+- **converge added (the S combinator).** Level 0 had I (identity) and K (constant) but not S, the third block of the base every function can be built from. `converge(combine, f, g)(x) = combine(f(x), g(x))`; `SKK_is_identity` and `SK_builds_compose` show the base at work. New spec and implementations in TypeScript, Python, Go and reasoning.
+- **deepEquals proved.** On a model of JSON data (null, undefined, numbers with NaN, strings, booleans, lists, objects), `deepEq_iff_eq` proves deepEquals is exactly "the same data", so it is reflexive, symmetric and transitive; NaN inside a list is equal; null is not undefined; a list is not an object; an extra key on either side is not equal. Objects are modelled with keys in a fixed order, which is what comparing them regardless of order amounts to. Circular references cannot be built in Lean and are left to each language's tests.
+- **deepEquals and equals must agree on single values** (`deepEq_agrees_with_equals`). Python broke this: `equals(1, 1.0)` was true but `deep_equals(1, 1.0)` false, and `equals(True, 1)` was true but `deep_equals(True, 1)` false. Both now share one rule: 1 equals 1.0 (both are numbers), True does not equal 1 (a boolean is not a number), as in TypeScript and Go.
+- **tap and memoize moved to level 1.** Level 0's constraints forbid side effects and hidden state, which are what tap and memoize are for; `specs/LEVELS.md` already listed 17 axioms without them, and level 1 already had tap and memo covering everything they did. Their level 0 folders are removed; their proofs are in `Level1.lean`.
 
 ## What is proved, and what is not
 
-- **Proved exactly:** identity, compose, constant, apply, flip, curry, partial, not, and, or, pair, nothing. These are pure functions, so the Lean version is the spec.
-- **Proved on a model:** tap (effects as a log beside the value), memoize (a cache of input and output pairs; the answer is always `f a`, and eviction keeps it so), clone (a copy equals the original), is-type (every value has exactly one of eight type names), noop (all such functions are the same), equals and compare (on numbers that include NaN).
-- **Not provable here:** that a clone shares no memory with the original, and that each language's code follows these laws. Those need tests in each language.
+- **Proved exactly:** identity, constant, converge, compose, apply, flip, curry, partial, not, and, or, pair, nothing.
+- **Proved on a model:** clone (a copy equals the original), is-type (every value has exactly one of eight type names), noop (all such functions are the same), equals, deepEquals and compare (on numbers that include NaN, and on JSON-like data). In level 1: tap (effects as a log beside the value) and memo (a cache of input and output pairs; the answer is always `f a`, and eviction keeps it so).
+- **Not proved yet:** `applyAll`, `equalsTo`, compare on strings, curry and partial beyond two arguments.
+- **Not provable here:** that a clone shares no memory with the original, and that each language's code follows these laws. Those are checked by tests in each language, which now include the deepEquals rules above.
 
 ## What the proofs found: NaN in compare
 

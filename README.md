@@ -8,7 +8,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 An AI-driven software factory that builds software from the absolute bottom up:
 
-1. **Axioms (L0)** — 19 irreducible primitives (identity, compose, curry, equals...)
+1. **Axioms (L0)** — 18 irreducible primitives (identity, constant, converge, compose, equals...)
 2. **Molecules (L1)** — 21 control flow primitives built from axioms (map, filter, retry, pipe...)
 3. **Proteins (L2)** — 15 composition patterns built from molecules (result, option, stream, pool...)
 4. **Cells (L3)** — 10 functional units built from proteins (api-client, router, state-machine...)
@@ -29,9 +29,9 @@ Every primitive is:
 ## The Inheritance Chain
 
 ```
-Level 0: Axioms (19)              identity, compose, curry, partial, flip, tap, memoize, noop,
-                                   not, and, or, equals, compare, clone, is-type, pair, nothing,
-                                   constant, apply
+Level 0: Axioms (18)              identity, constant, converge, compose, curry, partial, flip,
+                                   noop, not, and, or, equals, compare, clone, is-type, pair,
+                                   nothing, apply
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 1: Molecules (21)           if-then, pipe, guard, select, loop, retry, timeout, filter, map,
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
@@ -64,9 +64,9 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 84 |
+| **Unique primitives** | 83 |
 | **Languages** | 4 (TypeScript, Python, Go, Reasoning) |
-| **Total implementations** | 336 |
+| **Total implementations** | 332 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 all 256 scored primitives, all 5 dimensions |
@@ -78,11 +78,11 @@ One spec. Three idiomatic implementations. Each language on its own terms:
 
 | Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | Total |
 |----------|----|----|----|----|----|----|-----|-----|-----|-------|
-| **TypeScript** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
-| **Python** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
-| **Go** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
-| **Reasoning** | 19 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **84** |
-| **Total** | 76 | 84 | 60 | 40 | 28 | 12 | 12 | 12 | 12 | **336** |
+| **TypeScript** | 18 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **83** |
+| **Python** | 18 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **83** |
+| **Go** | 18 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **83** |
+| **Reasoning** | 18 | 21 | 15 | 10 | 7 | 3 | 3 | 3 | 3 | **83** |
+| **Total** | 72 | 84 | 60 | 40 | 28 | 12 | 12 | 12 | 12 | **332** |
 
 ### Language-Native Patterns
 

@@ -90,6 +90,7 @@ apply       — (f, x) → f(x) (function application made explicit)
 partial     — (f, ...args) → f with some args fixed (manual)
 curry       — f(a,b,c) → a → b → c → result (structural auto-currying)
 flip        — f(a,b) → f(b,a) (argument reordering)
+converge    — (combine, f, g) → x → combine(f(x), g(x)) (the S combinator; with identity and constant, a complete base)
 noop        — (...args) → void (the zero of side effects)
 ```
 
@@ -118,7 +119,7 @@ compare     — (a, b) → -1 | 0 | 1 (ordering)
 is-type     — value → type name (runtime type inspection)
 ```
 
-These 17 are the foundation. {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
+These 18 are the foundation (converge added 22 Nov 2026: with identity and constant it completes the I, K, S base; tap and memoize live in level 1, since level 0 allows no side effects and no hidden state). {NOT, AND, OR} = complete boolean algebra. compose + apply + partial = complete function manipulation. pair + nothing = complete data construction. is-type = runtime dispatch.
 
 ## Level 1: Molecules (built from Level 0)
 
@@ -266,7 +267,7 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | -3 | Mathematics | 20 | Theoretical foundations |
 | -2 | Hardware | 6 | Physical primitives |
 | -1 | Substrate | 10 | Runtime contract |
-| 0 | Axioms | 17 | Irreducible primitives |
+| 0 | Axioms | 18 | Irreducible primitives |
 | 1 | Molecules | 21 | Single-purpose compositions |
 | 2 | Proteins | 15 | Functional building blocks |
 | 3 | Cells | 10 | Standalone services |

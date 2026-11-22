@@ -28,6 +28,27 @@ def _is_nan(v: Any) -> bool:
     return isinstance(v, float) and math.isnan(v)
 
 
+def _kind(v: Any) -> object:
+    """The type that decides equality: booleans are their own kind, int and float are one
+    kind, "number" (is-type spec), and anything else is its own type."""
+    if isinstance(v, bool):
+        return bool
+    if isinstance(v, (int, float)):
+        return "number"
+    return type(v)
+
+
+def _leaf_equal(a: Any, b: Any) -> bool:
+    """Equality of two single values, shared by equals and deep_equals so they never disagree
+    (proved as deepEq_agrees_with_equals in proofs/lean): NaN equals NaN, 1 equals 1.0, and
+    True does not equal 1."""
+    if _is_nan(a) and _is_nan(b):
+        return True
+    if _kind(a) != _kind(b):
+        return False
+    return a == b
+
+
 # -- equals ------------------------------------------------------------------
 
 def equals(a: Any, b: Any) -> bool:
@@ -42,10 +63,8 @@ def equals(a: Any, b: Any) -> bool:
     Returns:
         True if equal, False otherwise.
     """
-    if _is_nan(a) and _is_nan(b):
-        return True
     if isinstance(a, _PRIMITIVE_TYPES) and isinstance(b, _PRIMITIVE_TYPES):
-        return a == b
+        return _leaf_equal(a, b)
     return a is b
 
 
@@ -101,13 +120,13 @@ def deep_equals(a: Any, b: Any, _seen: set[tuple[int, int]] | None = None) -> bo
     if a is None or b is None:
         return False
 
-    # Exact type match (bool vs int distinction)
+    # Single values: the same rule as equals (1 equals 1.0; True does not equal 1)
+    if isinstance(a, _PRIMITIVE_TYPES) and isinstance(b, _PRIMITIVE_TYPES):
+        return _leaf_equal(a, b)
+
+    # Containers: exact type match (a list is not a tuple, a dict is not an object)
     if type(a) is not type(b):
         return False
-
-    # Primitives -- value equality
-    if isinstance(a, _PRIMITIVE_TYPES):
-        return a == b
 
     # Circular-reference guard
     if _seen is None:

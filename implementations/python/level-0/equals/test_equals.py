@@ -153,9 +153,11 @@ def test_equals_different_objects_same_attrs():
 # ===========================================================================
 
 def test_equals_int_vs_bool():
-    # True == 1 in Python via ==, but equals treats bool and int as primitives
-    # and uses ==, so True == 1 → True. This is consistent with Python semantics.
-    assert equals(True, 1) is True  # bool is subclass of int
+    # A boolean is not a number (is-type spec), as in TypeScript (true !== 1) and Go
+    # (different types), even though Python's own == says True == 1. Changed 22 Nov 2026
+    # so equals and deep_equals agree (deepEq_agrees_with_equals in proofs/lean).
+    assert equals(True, 1) is False
+    assert equals(1, 1.0) is True
 
 
 def test_equals_int_vs_float():
@@ -527,3 +529,38 @@ def test_deepEquals_alias_equal():
 
 def test_deepEquals_alias_different():
     assert deepEquals({"a": 1}, {"a": 2}) is False
+
+
+# Rules proved in proofs/lean (deepEq_*), checked against this code
+NAN = float("nan")
+
+
+def test_lean_deep_equals_agrees_with_equals_on_single_values():
+    """deepEq_agrees_with_equals: the two must never disagree on one value."""
+    values = [1, 1.0, True, False, 0, 0.0, NAN, "1", None, -0.0]
+    for a in values:
+        for b in values:
+            assert deep_equals(a, b) == equals(a, b), (a, b)
+
+
+def test_lean_one_equals_one_point_zero_but_not_true():
+    assert equals(1, 1.0) and deep_equals(1, 1.0)
+    assert not equals(True, 1) and not deep_equals(True, 1)
+    assert not deep_equals([True], [1]) and deep_equals([1], [1.0])
+
+
+def test_lean_deep_equals_is_symmetric():
+    samples = [{"a": 1}, {"a": 1, "b": 2}, [1, [2]], [1, [2.0]], {"x": [NAN]}, None, "s", (1,)]
+    for a in samples:
+        for b in samples:
+            assert deep_equals(a, b) == deep_equals(b, a), (a, b)
+
+
+def test_lean_extra_key_on_either_side_is_not_equal():
+    assert not deep_equals({"a": 1}, {"a": 1, "b": 2})
+    assert not deep_equals({"a": 1, "b": 2}, {"a": 1})
+
+
+def test_lean_nan_inside_a_list_and_key_order():
+    assert deep_equals({"x": [NAN]}, {"x": [NAN]})
+    assert deep_equals({"a": 1, "b": 2}, {"b": 2, "a": 1})
