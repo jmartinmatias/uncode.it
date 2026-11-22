@@ -86,5 +86,27 @@ test('S10: sort people by age', () => {
   return sorted[0].age === 20 && sorted[1].age === 25 && sorted[2].age === 30;
 });
 
+// S11 and S12: NaN goes last (spec, 22 Nov 2026; proved sound in proofs/lean, nanLast_*)
+test('S11a: compare(NaN, 1) → 1', () => compare(NaN, 1) === 1);
+test('S11b: compare(1, NaN) → -1', () => compare(1, NaN) === -1);
+test('S11c: compare(NaN, Infinity) → 1', () => compare(NaN, Infinity) === 1);
+test('S11d: compare(NaN, NaN) → 0', () => compare(NaN, NaN) === 0);
+test('S11e: consistent with NaN in every pair', () => {
+  const xs = [NaN, -1.5, 0, 2, Infinity];
+  return xs.every(a => xs.every(b => compare(a, b) === -compare(b, a) || (compare(a, b) === 0 && compare(b, a) === 0)));
+});
+test('S12a: sort([3, NaN, 1, 2], compare) → [1, 2, 3, NaN]', () => {
+  const r = [3, NaN, 1, 2].sort(compare);
+  return r[0] === 1 && r[1] === 2 && r[2] === 3 && Number.isNaN(r[3]);
+});
+test('S12b: sort([NaN, 2, NaN, 1], compare) → [1, 2, NaN, NaN]', () => {
+  const r = [NaN, 2, NaN, 1].sort(compare);
+  return r[0] === 1 && r[1] === 2 && Number.isNaN(r[2]) && Number.isNaN(r[3]);
+});
+test('S12c: sort([3, NaN, 1], reverseCompare(compare)) → [NaN, 3, 1]', () => {
+  const r = [3, NaN, 1].sort(reverseCompare(compare));
+  return Number.isNaN(r[0]) && r[1] === 3 && r[2] === 1;
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

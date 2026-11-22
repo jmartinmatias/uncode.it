@@ -36,3 +36,14 @@
 
 ## S10: compareBy composable
 - sort(people, compareBy(p → p.age)) → sorted by age ascending
+
+## S11: NaN goes last
+- compare(NaN, 1) → 1
+- compare(1, NaN) → -1
+- compare(NaN, +infinity) → 1
+- compare(NaN, NaN) → 0
+
+## S12: Sorting with NaN
+- sort([3, NaN, 1, 2], compare) → [1, 2, 3, NaN]
+- sort([NaN, 2, NaN, 1], compare) → [1, 2, NaN, NaN]
+- sort([3, NaN, 1], reverseCompare(compare)) → [NaN, 3, 1]

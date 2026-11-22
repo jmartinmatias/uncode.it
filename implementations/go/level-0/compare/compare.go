@@ -6,13 +6,30 @@ import (
 	"fmt"
 )
 
+// order compares two values of an ordered type, putting NaN after every number.
+// cmp.Compare puts NaN first; the spec puts it last (see specs/level-0/compare/SPEC.md),
+// so a NaN is checked for here before the ordinary comparison. A value is NaN
+// exactly when it is not equal to itself, which only floats can be.
+func order[T cmp.Ordered](a, b T) int {
+	aNaN, bNaN := a != a, b != b
+	switch {
+	case aNaN && bNaN:
+		return 0
+	case aNaN:
+		return 1
+	case bNaN:
+		return -1
+	}
+	return cmp.Compare(a, b)
+}
+
 // Comparator compares two values and returns -1, 0, or 1.
 type Comparator = func(any, any) int
 
 // Ordered compares two values of the same ordered type.
 // Returns -1 if a < b, 0 if a == b, 1 if a > b.
 func Ordered[T cmp.Ordered](a, b T) int {
-	return cmp.Compare(a, b)
+	return order(a, b)
 }
 
 // By returns a typed comparator that extracts a key and compares by it.
@@ -20,7 +37,7 @@ func Ordered[T cmp.Ordered](a, b T) int {
 //	byAge := By(func(p Person) int { return p.Age })
 func By[T any, K cmp.Ordered](key func(T) K) func(T, T) int {
 	return func(a, b T) int {
-		return cmp.Compare(key(a), key(b))
+		return order(key(a), key(b))
 	}
 }
 
@@ -44,55 +61,55 @@ func CompareAny(a, b any) (int, error) {
 	switch va := a.(type) {
 	case int:
 		if vb, ok := b.(int); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case int8:
 		if vb, ok := b.(int8); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case int16:
 		if vb, ok := b.(int16); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case int32:
 		if vb, ok := b.(int32); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case int64:
 		if vb, ok := b.(int64); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case uint:
 		if vb, ok := b.(uint); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case uint8:
 		if vb, ok := b.(uint8); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case uint16:
 		if vb, ok := b.(uint16); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case uint32:
 		if vb, ok := b.(uint32); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case uint64:
 		if vb, ok := b.(uint64); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case float32:
 		if vb, ok := b.(float32); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case float64:
 		if vb, ok := b.(float64); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	case string:
 		if vb, ok := b.(string); ok {
-			return cmp.Compare(va, vb), nil
+			return order(va, vb), nil
 		}
 	}
 	return 0, &TypeMismatchError{A: a, B: b}

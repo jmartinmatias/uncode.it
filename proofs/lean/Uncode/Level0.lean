@@ -361,6 +361,16 @@ theorem nanFirst_transitive (a b c : Num) (h₁ : compareNaNFirst a b = -1) (h�
 /-- Both fixes are sound, and they disagree: so the spec has to choose one. -/
 theorem the_two_fixes_disagree : compareNaNLast .nan (.val 0) ≠ compareNaNFirst .nan (.val 0) := by decide
 
+/-- THE CHOICE (owner, 22 Nov 2026): NaN goes last. This is the spec's compare on numbers. -/
+def compare : Num → Num → Int := compareNaNLast
+
+theorem compare_consistent (a b : Num) : compare a b = -1 ↔ compare b a = 1 := nanLast_consistent a b
+theorem compare_transitive (a b c : Num) (h₁ : compare a b = -1) (h₂ : compare b c = -1) :
+    compare a c = -1 := nanLast_transitive a b c h₁ h₂
+theorem compare_agrees_with_equals (a b : Num) : compare a b = 0 ↔ specEq a b = true :=
+  nanLast_agrees_with_equals a b
+theorem compare_nan_last (q : Int) : compare .nan (.val q) = 1 ∧ compare (.val q) .nan = -1 := ⟨rfl, rfl⟩
+
 /-! ## compareBy and reverseCompare -/
 def compareBy (cmp : β → β → Int) (key : α → β) : α → α → Int := fun a b => cmp (key a) (key b)
 def reverseCompare (cmp : α → α → Int) : α → α → Int := fun a b => cmp b a

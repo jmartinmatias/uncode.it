@@ -15,6 +15,11 @@ Ordering = Literal[-1, 0, 1]
 Comparator = Callable[[T, T], Ordering]  # type: ignore[type-arg]
 
 
+def _is_nan(value: object) -> bool:
+    """True for a float NaN (the only value not equal to itself)."""
+    return isinstance(value, float) and value != value
+
+
 def compare(a: T, b: T) -> Ordering:
     """Return -1 if a < b, 0 if a == b, 1 if a > b.
 
@@ -27,6 +32,13 @@ def compare(a: T, b: T) -> Ordering:
     Returns:
         -1, 0, or 1 representing the relative order of *a* to *b*.
     """
+    # NaN goes after every number and equals itself (specs/level-0/compare/SPEC.md).
+    # Without this, NaN answers 1 against everything, both ways round, and sorting breaks.
+    a_nan, b_nan = _is_nan(a), _is_nan(b)
+    if a_nan or b_nan:
+        if a_nan and b_nan:
+            return 0
+        return 1 if a_nan else -1
     if a < b:   # type: ignore[operator]
         return -1
     if a == b:

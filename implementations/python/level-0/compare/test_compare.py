@@ -219,3 +219,40 @@ def test_should_combine_compare_by_and_reverse_compare():
     by_score_desc = reverse_compare(compare_by(lambda x: x["score"]))
     result = sorted(items, key=cmp_to_key(by_score_desc))
     assert [x["score"] for x in result] == [30, 20, 10]
+
+
+# S11 and S12: NaN goes last (spec, 22 Nov 2026; proved sound in proofs/lean, nanLast_*)
+NAN = float("nan")
+
+
+@pytest.mark.parametrize("a, b, expected", [
+    (NAN, 1, 1),
+    (1, NAN, -1),
+    (NAN, float("inf"), 1),
+    (float("-inf"), NAN, -1),
+    (NAN, NAN, 0),
+    (NAN, 0.5, 1),
+])
+def test_should_put_nan_after_every_number(a, b, expected):
+    assert compare(a, b) == expected
+
+
+def test_should_stay_consistent_with_nan():
+    """If compare(a, b) is -1 then compare(b, a) is 1, NaN included."""
+    for a in [NAN, -1.5, 0, 2, float("inf")]:
+        for b in [NAN, -1.5, 0, 2, float("inf")]:
+            assert compare(a, b) == -compare(b, a)
+
+
+def test_should_sort_a_list_holding_nan():
+    from functools import cmp_to_key
+    result = sorted([3, NAN, 1, 2], key=cmp_to_key(compare))
+    assert result[:3] == [1, 2, 3] and result[3] != result[3]
+    result = sorted([NAN, 2, NAN, 1], key=cmp_to_key(compare))
+    assert result[:2] == [1, 2] and all(x != x for x in result[2:])
+
+
+def test_should_put_nan_first_when_reversed():
+    from functools import cmp_to_key
+    result = sorted([3, NAN, 1], key=cmp_to_key(reverse_compare(compare)))
+    assert result[0] != result[0] and result[1:] == [3, 1]
