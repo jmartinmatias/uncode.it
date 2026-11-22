@@ -13,6 +13,7 @@ reverseCompare(comparator) → comparator        // flip ordering
 ## Behavior
 - compare returns: -1 if a < b, 0 if a equals b, 1 if a > b
 - Default ordering: numeric for numbers, lexicographic for strings
+- Strings compare by Unicode code point, character by character; a string that is a prefix of another comes first. This is Python's and Go's order (and UTF-8 byte order). JavaScript's own < compares UTF-16 code units and must not be used: it puts "😀" (U+1F600) before "｡" (U+FF61). Chosen 22 Nov 2026; see specs/level-neg1/SUBSTRATE.md, "Text"
 - compareBy(fn)(a, b) ≡ compare(fn(a), fn(b))
 - reverseCompare(cmp)(a, b) ≡ cmp(b, a)
 - Must be consistent: if compare(a,b) = -1 then compare(b,a) = 1

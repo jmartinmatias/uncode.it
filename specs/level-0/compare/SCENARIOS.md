@@ -47,3 +47,10 @@
 - sort([3, NaN, 1, 2], compare) → [1, 2, 3, NaN]
 - sort([NaN, 2, NaN, 1], compare) → [1, 2, NaN, NaN]
 - sort([3, NaN, 1], reverseCompare(compare)) → [NaN, 3, 1]
+
+## S13: Strings by code point
+- compare("｡", "😀") → -1 (U+FF61 before U+1F600)
+- compare("😀", "｡") → 1
+- compare("a😀", "a😀b") → -1 (a prefix comes first)
+- compare("😀", "😀") → 0
+- sort(["😀", "｡", "a"], compare) → ["a", "｡", "😀"]

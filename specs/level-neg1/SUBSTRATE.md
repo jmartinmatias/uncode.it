@@ -34,14 +34,15 @@ Measured on 22 Nov 2026 with Node 22, Python 3.13 and Go 1.22 or later.
 | `true == 1` | no (`===`) | **yes** | does not compile | level 0 says no in every language (done, 22 Nov) |
 | `1 == 1.0` | yes (one number type) | yes | does not compile (two types) | level 0 says yes where the language allows the question |
 | Map key order | insertion order | insertion order | **random on every run** | never rely on key order; sort keys when order matters |
-| String order of "｡" (U+FF61) and "😀" (U+1F600) | "😀" first: compares UTF-16 code units | "｡" first: compares code points | "｡" first: compares UTF-8 bytes | **open**: level 0's compare on strings disagrees between TypeScript and the other two for characters beyond U+FFFF (emoji, some CJK) |
+| String order of "｡" (U+FF61) and "😀" (U+1F600) | "😀" first: compares UTF-16 code units | "｡" first: compares code points | "｡" first: compares UTF-8 bytes | level 0 compares by code point in every language (decided and fixed 22 Nov 2026) |
 | Length of "😀" | 2 (UTF-16 units) | 1 (code point) | 4 (bytes) | never use length as a character count across languages |
 
-## Open decision for level 0
+## Decided for level 0
 
-compare on strings must pick one order. Code point order is what Python and Go already do, it is
-the same as UTF-8 byte order, and it is what Unicode calls binary order. TypeScript would compare
-with `Array.from` or `codePointAt` instead of `<`. Not changed yet.
+compare on strings uses code point order in every language (owner, 22 Nov 2026): what Python and Go
+already did, the same as UTF-8 byte order, and what Unicode calls binary order. TypeScript now
+compares with `codePointAt` instead of `<`. The probe above still records JavaScript's own `<`, so
+the reason for the extra code stays visible.
 
 ## What is not tested here
 

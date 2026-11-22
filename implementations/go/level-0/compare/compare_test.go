@@ -153,3 +153,21 @@ func TestCompareSortsWithNaN(t *testing.T) {
 		t.Errorf("S12a: sorted = %v, want [1 2 3 NaN]", nums)
 	}
 }
+
+// S13: strings by code point (Go compares UTF-8 bytes, which is the same order)
+func TestCompareStringsByCodePoint(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"\uff61", "😀", -1},
+		{"😀", "\uff61", 1},
+		{"a😀", "a😀b", -1},
+		{"😀", "😀", 0},
+	}
+	for _, c := range cases {
+		if got := Compare(c.a, c.b); got != c.want {
+			t.Errorf("Compare(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}

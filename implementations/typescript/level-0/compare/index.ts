@@ -30,9 +30,31 @@ export function compare<T extends string | number>(a: T, b: T): CompareResult {
     if (aNaN) return 1;
     if (bNaN) return -1;
   }
+  if (typeof a === 'string' && typeof b === 'string') return compareCodePoints(a, b);
   if (a < b) return -1;
   if (a > b) return 1;
   return 0;
+}
+
+/**
+ * Compare two strings by Unicode code point, as Python and Go do (and as UTF-8 bytes sort).
+ * JavaScript's own < compares UTF-16 code units, which puts characters above U+FFFF (emoji,
+ * some CJK) before U+E000 to U+FFFF. Spec: specs/level-0/compare/SPEC.md, 22 Nov 2026.
+ */
+function compareCodePoints(a: string, b: string): CompareResult {
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    const x = a.codePointAt(i) as number;
+    const y = b.codePointAt(j) as number;
+    if (x !== y) return x < y ? -1 : 1;
+    i += x > 0xffff ? 2 : 1;
+    j += y > 0xffff ? 2 : 1;
+  }
+  const aLeft = i < a.length;
+  const bLeft = j < b.length;
+  if (aLeft === bLeft) return 0;
+  return aLeft ? 1 : -1;
 }
 
 /**

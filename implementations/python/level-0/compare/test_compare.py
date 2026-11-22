@@ -256,3 +256,20 @@ def test_should_put_nan_first_when_reversed():
     from functools import cmp_to_key
     result = sorted([3, NAN, 1], key=cmp_to_key(reverse_compare(compare)))
     assert result[0] != result[0] and result[1:] == [3, 1]
+
+
+# S13: strings by code point (shared with TypeScript and Go, 22 Nov 2026)
+@pytest.mark.parametrize("a, b, expected", [
+    ("\uff61", "\U0001F600", -1),
+    ("\U0001F600", "\uff61", 1),
+    ("a\U0001F600", "a\U0001F600b", -1),
+    ("\U0001F600", "\U0001F600", 0),
+])
+def test_should_compare_strings_by_code_point(a, b, expected):
+    assert compare(a, b) == expected
+
+
+def test_should_sort_strings_by_code_point():
+    from functools import cmp_to_key
+    assert sorted(["\U0001F600", "\uff61", "a"], key=cmp_to_key(compare)) == ["a", "\uff61", "\U0001F600"]
+

@@ -108,5 +108,13 @@ test('S12c: sort([3, NaN, 1], reverseCompare(compare)) → [NaN, 3, 1]', () => {
   return Number.isNaN(r[0]) && r[1] === 3 && r[2] === 1;
 });
 
+// S13: strings by code point (as Python and Go)
+test('S13a: compare("｡", "😀") → -1', () => compare('｡', '😀') === -1);
+test('S13b: compare("😀", "｡") → 1', () => compare('😀', '｡') === 1);
+test('S13c: a prefix comes first', () => compare('a😀', 'a😀b') === -1 && compare('a😀b', 'a😀') === 1);
+test('S13d: equal strings with emoji', () => compare('😀', '😀') === 0);
+test('S13e: sort(["😀", "｡", "a"]) → ["a", "｡", "😀"]', () => ['😀', '｡', 'a'].sort(compare).join('') === 'a｡😀');
+test('S13f: ASCII order unchanged', () => compare('apple', 'banana') === -1 && compare('B', 'a') === -1);
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);
