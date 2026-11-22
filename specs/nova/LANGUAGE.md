@@ -45,6 +45,20 @@ file's `budget`.
 | `ask` | the answer has the stated type, the file declared `needs model`, the budget was not exceeded. Whether the answer is right is not checked: that is the model's judgement |
 | everything else | clai: pure, immutable, one equality, one order (specs/clai/LANGUAGE.md) |
 
+## Text and structure: one program, two views
+
+Text is the source of truth: it is what is stored, reviewed and versioned. For agents the same
+program is also a tree, and changes are operations.
+
+| Command | What it does |
+|---|---|
+| `nova format <files> [--check]` | rewrites a file in the one standard layout (one declaration per line, fixed spacing, fewest brackets, record keys sorted), so one program has one text. It refuses to write if the result would parse differently. Works on `.clai` files too |
+| `nova ast <file>` | the program as JSON: each declaration with its kind, name, standard text and expression tree |
+| `nova edit <file> '<operations>' [--verify]` | `add`, `replace`, `remove`, `rename`, `set_budget`. Every piece is parsed before anything is written and all operations apply or none does, so an edit cannot leave broken syntax. `--verify` runs the tests and puts the file back if one fails |
+
+A comment on its own line stays where it is. A comment at the end of a code line moves to the
+line above that declaration.
+
 ## The model
 
 Any command that reads a prompt on stdin and prints the answer, given with `--model-cmd` or

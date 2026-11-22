@@ -3,6 +3,19 @@
 
   python3 nova.py build <file.nova> [--model-cmd CMD | --model-script replies.json] [--json]
   python3 nova.py test  <file.nova>... [--live] [--model-cmd CMD | --model-script replies.json] [--json]
+  python3 nova.py format <file>... [--check]     rewrite each file in the one standard layout
+  python3 nova.py ast <file>                     the program as a JSON tree
+  python3 nova.py edit <file> '<json operations>' [--verify]   change the program by operations
+
+Text is the source of truth; ast and edit are the structured view of the same program, for agents.
+An edit cannot produce broken syntax: every piece is parsed before anything is written, the file
+is rewritten in the standard layout, and all operations apply or none does. Operations:
+  {"op": "add", "text": "<one declaration>"}                    append (law, test, fn, example, ...)
+  {"op": "replace", "kind": "fn", "name": "f", "text": "..."}   replace one declaration in place
+  {"op": "remove", "kind": "law", "name": "l"}
+  {"op": "rename", "from": "old", "to": "new"}                  every use, refused if "new" exists
+  {"op": "set_budget", "value": 3}
+--verify runs the tests after the edit and puts the file back if any fails.
 
 A .nova file is clai (pure, checked by laws; see specs/clai/LANGUAGE.md) plus four lines:
 
@@ -276,6 +289,433 @@ def cmd_test(src, model, live):
     return result
 
 
+# ---------------------------------------------------------------- the structured view
+
+STARTS = ("needs", "budget", "intent", "example", "use", "let", "fn", "law", "test")
+PREC = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
+
+
+def quote(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
+
+
+def fmt_lit(v):
+    if v is None:
+        return "nothing"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return quote(v)
+    if isinstance(v, float):
+        if v != v:
+            return "nan"
+        if v == math.inf:
+            return "inf"
+        r = repr(v)
+        if "e" in r or "E" in r:
+            r = format(v, "f").rstrip("0")
+            r += "0" if r.endswith(".") else ""
+        return r
+    return str(v)
+
+
+def fmt(e, p=0):
+    k = e[0]
+    if k == "lit":
+        return fmt_lit(e[1])
+    if k == "var":
+        return e[1]
+    if k == "call":
+        return fmt(e[1], 8) + "(" + ", ".join(fmt(a) for a in e[2]) + ")"
+    if k == "field":
+        return fmt(e[1], 8) + "." + e[2]
+    if k == "list":
+        return "[" + ", ".join(fmt(x) for x in e[1]) + "]"
+    if k == "rec":
+        def key(name):
+            return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name not in clai.KEYWORDS else quote(name)
+        return "{" + ", ".join(f"{key(n)}: {fmt(v)}" for n, v in sorted(e[1], key=lambda f: f[0])) + "}"
+    if k == "un":
+        out, mine = e[1] + fmt(e[2], 7), 7
+    elif k == "bin":
+        mine = PREC[e[1]]
+        out = f"{fmt(e[2], mine)} {e[1]} {fmt(e[3], mine + 1)}"
+    else:
+        mine = 0
+        if k == "lam":
+            params = e[1][0] if len(e[1]) == 1 else "(" + ", ".join(e[1]) + ")"
+            out = f"{params} => {fmt(e[2])}"
+        elif k == "if":
+            out = f"if {fmt(e[1])} then {fmt(e[2])} else {fmt(e[3])}"
+        else:
+            out = f"let {e[1]} = {fmt(e[2])} in {fmt(e[3])}"
+        return f"({out})" if p > 0 else out
+    return f"({out})" if p > mine else out
+
+
+def tree(e):
+    k = e[0]
+    if k == "lit":
+        v = e[1]
+        special = isinstance(v, float) and (v != v or v in (math.inf, -math.inf))
+        return {"k": "lit", "v": fmt_lit(v) if special else v, "type": clai.type_name(v)}
+    if k == "var":
+        return {"k": "var", "name": e[1]}
+    if k == "call":
+        return {"k": "call", "fn": tree(e[1]), "args": [tree(a) for a in e[2]]}
+    if k == "field":
+        return {"k": "field", "of": tree(e[1]), "name": e[2]}
+    if k == "list":
+        return {"k": "list", "items": [tree(x) for x in e[1]]}
+    if k == "rec":
+        return {"k": "record", "fields": {n: tree(v) for n, v in sorted(e[1], key=lambda f: f[0])}}
+    if k == "un":
+        return {"k": "unary", "op": e[1], "of": tree(e[2])}
+    if k == "bin":
+        return {"k": "binary", "op": e[1], "left": tree(e[2]), "right": tree(e[3])}
+    if k == "lam":
+        return {"k": "lambda", "params": e[1], "body": tree(e[2])}
+    if k == "if":
+        return {"k": "if", "cond": tree(e[1]), "then": tree(e[2]), "else": tree(e[3])}
+    return {"k": "let", "name": e[1], "value": tree(e[2]), "in": tree(e[3])}
+
+
+def shape(e):
+    """An expression with line numbers dropped and record fields sorted, to compare two parses."""
+    if isinstance(e, tuple):
+        if e and e[0] == "var":
+            return ("var", e[1])
+        if e and e[0] == "rec":
+            return ("rec", [(n, shape(v)) for n, v in sorted(e[1], key=lambda f: f[0])])
+        if e and e[0] == "lam":
+            return ("lam", list(e[1]), shape(e[2]))
+        return tuple(shape(x) for x in e)
+    if isinstance(e, list):
+        return [shape(x) for x in e]
+    return repr(e)
+
+
+def parse_expr(text, where):
+    parser = clai.Parser(clai.tokenize(text, where), where)
+    e = parser.expr()
+    if parser.peek()[0] != "eof":
+        raise ClaiError(f"{where}: unexpected {parser.peek()[1]!r}")
+    return e
+
+
+def split_comments(chunk):
+    code, comments, i = [], [], 0
+    while i < len(chunk):
+        m = clai.TOKEN.match(chunk, i)
+        if not m:
+            raise ClaiError(f"unexpected character {chunk[i]!r}")
+        if m.lastgroup == "ws" and m.group().startswith("#"):
+            comments.append(m.group().rstrip())
+            code.append(" ")
+        else:
+            code.append(m.group())
+        i = m.end()
+    return "".join(code).strip(), comments
+
+
+def make_item(chunk, where):
+    code, comments = split_comments(chunk)
+    word = code.split(None, 1)[0]
+    item = {"comments": comments}
+    if word == "needs":
+        if code.split() != ["needs", "model"]:
+            raise ClaiError(f"{where}: the only permission is: needs model")
+        item.update(kind="needs", name="model", text="needs model")
+    elif word == "budget":
+        if not re.fullmatch(r"budget\s+\d+", code):
+            raise ClaiError(f"{where}: write a budget as: budget 3")
+        item.update(kind="budget", name="", value=int(code.split()[1]), text=f"budget {int(code.split()[1])}")
+    elif word == "intent":
+        m = re.fullmatch(r'intent\s+(\w+)\s*\(([^)]*)\)\s*=\s*("(?:\\.|[^"\\])*")', code, re.S)
+        if not m:
+            raise ClaiError(f'{where}: write an intent as: intent name(a, b) = "what it does"')
+        params = [x.strip() for x in m.group(2).split(",") if x.strip()]
+        what = clai.unescape(m.group(3))
+        item.update(kind="intent", name=m.group(1), params=params, what=what,
+                    text=f"intent {m.group(1)}({', '.join(params)}) = {quote(what)}")
+    elif word == "example":
+        e = parse_expr(code[len("example"):], where)
+        item.update(kind="example", name=fmt(e), expr=e, text="example " + fmt(e))
+    else:
+        decls = clai.Parser(clai.tokenize(code, where), where).program()
+        if len(decls) != 1:
+            raise ClaiError(f"{where}: expected one declaration, found {len(decls)}")
+        d = decls[0]
+        if d[0] == "use":
+            item.update(kind="use", name=d[1], text=f"use {d[1]}")
+        elif d[0] == "test":
+            item.update(kind="test", name=d[1], expr=d[2], text=f"test {quote(d[1])} = {fmt(d[2])}")
+        elif d[0] == "law":
+            ps = ", ".join(f"{n}: {t}" for n, t in d[2])
+            item.update(kind="law", name=d[1], params=[{"name": n, "type": t} for n, t in d[2]], expr=d[3], proved=d[4],
+                        text=f"law {d[1]}({ps}) = {fmt(d[3])}" + (f" proved {quote(d[4])}" if d[4] else ""))
+        elif d[2][0] == "lam" and d[2][3] == d[1]:
+            item.update(kind="fn", name=d[1], params=list(d[2][1]), expr=d[2][2],
+                        text=f"fn {d[1]}({', '.join(d[2][1])}) = {fmt(d[2][2])}")
+        else:
+            item.update(kind="let", name=d[1], expr=d[2], text=f"let {d[1]} = {fmt(d[2])}")
+    return item
+
+
+def parse_items(text, where):
+    items, chunk, start, blank = [], [], 0, False
+
+    def flush():
+        nonlocal chunk
+        if chunk:
+            item = make_item("\n".join(chunk), f"{where}:{start}")
+            item["blank_before"] = chunk_blank
+            items.append(item)
+            chunk = []
+
+    chunk_blank = False
+    for n, line in enumerate(text.split("\n"), 1):
+        first = line.split(None, 1)[0] if line.strip() else ""
+        top = bool(line) and not line[0].isspace()
+        if not line.strip():
+            flush()
+            blank = True
+        elif top and line.startswith("#"):
+            flush()
+            items.append({"kind": "comment", "name": "", "text": line.rstrip(), "comments": [], "blank_before": blank})
+            blank = False
+        elif top and first in STARTS:
+            flush()
+            chunk, start, chunk_blank, blank = [line], n, blank, False
+        elif chunk:
+            chunk.append(line)
+        else:
+            raise ClaiError(f"{where}:{n}: expected a declaration ({', '.join(STARTS)}) or a comment")
+    flush()
+    return items
+
+
+def render(items):
+    out = []
+    for i, item in enumerate(items):
+        if i and item.get("blank_before"):
+            out.append("")
+        out.extend(item["comments"])
+        out.append(item["text"])
+    return "\n".join(out) + "\n"
+
+
+def signature(items):
+    return [(i["kind"], i["name"], i.get("value"), i.get("what"), i.get("params"), i.get("proved"),
+             shape(i["expr"]) if "expr" in i else None) for i in items if i["kind"] != "comment"]
+
+
+def formatted(text, where):
+    items = parse_items(text, where)
+    out = render(items)
+    if signature(parse_items(out, where)) != signature(items):
+        raise ClaiError(f"{where}: formatting would change the program; nothing was written (please report this)")
+    return out, items
+
+
+def cmd_format(paths, check):
+    files, changed = [], []
+    for p in paths:
+        if os.path.isdir(p):
+            for root, _, names in sorted(os.walk(p)):
+                files += [os.path.join(root, n) for n in sorted(names) if n.endswith((".nova", ".clai")) and not n.startswith(".")]
+        else:
+            files.append(p)
+    for f in files:
+        with open(f, encoding="utf-8") as fh:
+            text = fh.read()
+        out, _ = formatted(text, f)
+        if out != text:
+            changed.append(os.path.relpath(f))
+            if not check:
+                with open(f, "w", encoding="utf-8") as fh:
+                    fh.write(out)
+    return files, changed
+
+
+def cmd_ast(path):
+    with open(path, encoding="utf-8") as fh:
+        _, items = formatted(fh.read(), path)
+    decls = []
+    for i in items:
+        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved")}
+        if "expr" in i:
+            d["body"] = tree(i["expr"])
+        if i["comments"]:
+            d["comments"] = i["comments"]
+        decls.append(d)
+    return {"file": os.path.relpath(path), "needs_model": any(i["kind"] == "needs" for i in items),
+            "budget": next((i["value"] for i in items if i["kind"] == "budget"), 0), "declarations": decls}
+
+
+def rename_expr(e, old, new):
+    if isinstance(e, tuple):
+        if e and e[0] == "var":
+            return ("var", new if e[1] == old else e[1], e[2])
+        if e and e[0] == "lam":
+            return ("lam", [new if x == old else x for x in e[1]], rename_expr(e[2], old, new), new if e[3] == old else e[3])
+        if e and e[0] == "letin":
+            return ("letin", new if e[1] == old else e[1], rename_expr(e[2], old, new), rename_expr(e[3], old, new))
+        if e and e[0] in ("lit", "field"):
+            return (e[0], rename_expr(e[1], old, new), e[2]) if e[0] == "field" else e
+        if e and e[0] == "rec":
+            return ("rec", [(n, rename_expr(v, old, new)) for n, v in e[1]])
+        return tuple(rename_expr(x, old, new) if isinstance(x, (tuple, list)) else x for x in e)
+    if isinstance(e, list):
+        return [rename_expr(x, old, new) for x in e]
+    return e
+
+
+def names_in(e, acc):
+    if isinstance(e, tuple):
+        if e and e[0] == "var":
+            acc.add(e[1])
+        elif e and e[0] == "lam":
+            acc.update(e[1])
+            names_in(e[2], acc)
+        elif e and e[0] == "letin":
+            acc.add(e[1])
+            names_in(e[2], acc)
+            names_in(e[3], acc)
+        elif e and e[0] == "rec":
+            for _, v in e[1]:
+                names_in(v, acc)
+        elif e and e[0] != "lit":
+            for x in e[1:]:
+                names_in(x, acc)
+    elif isinstance(e, list):
+        for x in e:
+            names_in(x, acc)
+    return acc
+
+
+def one_item(text, where):
+    got = [i for i in parse_items(text, where) if i["kind"] != "comment"]
+    if len(got) != 1:
+        raise ClaiError(f"{where}: 'text' must hold exactly one declaration, found {len(got)}")
+    return got[0]
+
+
+def find(items, kind, name, where):
+    hits = [n for n, i in enumerate(items) if i["kind"] == kind and i["name"] == name]
+    if len(hits) != 1:
+        raise ClaiError(f"{where}: found {len(hits)} declaration(s) of kind {kind!r} named {name!r}")
+    return hits[0]
+
+
+def apply_ops(items, ops):
+    done = []
+    for n, op in enumerate(ops, 1):
+        where = f"operation {n}"
+        kind = op.get("op")
+        if kind == "add":
+            item = one_item(op.get("text", ""), where)
+            if any(i["kind"] == item["kind"] and i["name"] == item["name"] for i in items):
+                raise ClaiError(f"{where}: a {item['kind']} named {item['name']!r} already exists; use replace")
+            item["blank_before"] = False
+            items.append(item)
+            done.append(f"added {item['kind']} {item['name']}".strip())
+        elif kind == "replace":
+            at = find(items, op.get("kind"), op.get("name"), where)
+            item = one_item(op.get("text", ""), where)
+            if item["kind"] != op.get("kind"):
+                raise ClaiError(f"{where}: the new text is a {item['kind']}, not a {op.get('kind')}")
+            item["blank_before"], item["comments"] = items[at].get("blank_before", False), items[at]["comments"] + item["comments"]
+            items[at] = item
+            done.append(f"replaced {item['kind']} {op.get('name')}")
+        elif kind == "remove":
+            at = find(items, op.get("kind"), op.get("name"), where)
+            del items[at]
+            done.append(f"removed {op.get('kind')} {op.get('name')}")
+        elif kind == "set_budget":
+            value = op.get("value")
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ClaiError(f"{where}: the budget must be a whole number, 0 or more")
+            new = {"kind": "budget", "name": "", "value": value, "text": f"budget {value}", "comments": [], "blank_before": False}
+            hits = [i for i, it in enumerate(items) if it["kind"] == "budget"]
+            if hits:
+                new["blank_before"], new["comments"] = items[hits[0]].get("blank_before", False), items[hits[0]]["comments"]
+                items[hits[0]] = new
+            else:
+                after = max([i for i, it in enumerate(items) if it["kind"] == "needs"], default=-1)
+                items.insert(after + 1, new)
+            done.append(f"budget set to {value}")
+        elif kind == "rename":
+            old, new = op.get("from"), op.get("to")
+            if not (isinstance(new, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new)) or new in clai.KEYWORDS:
+                raise ClaiError(f"{where}: {new!r} is not a valid name")
+            used = set()
+            for i in items:
+                if i["kind"] in ("fn", "let", "intent"):
+                    used.add(i["name"])
+                used.update(i.get("params") or [] if i["kind"] in ("fn", "intent") else [])
+                used.update(p["name"] for p in i.get("params") or [] if i["kind"] == "law")
+                if "expr" in i:
+                    names_in(i["expr"], used)
+            if new in used or new in clai.BUILTINS:
+                raise ClaiError(f"{where}: the name {new!r} is already in use")
+            if old not in used:
+                raise ClaiError(f"{where}: the name {old!r} is not used in this file")
+            for at, i in enumerate(items):
+                if i["kind"] == "comment":
+                    continue
+                if i["kind"] == "intent":
+                    params = [new if x == old else x for x in i["params"]]
+                    text = f"intent {new if i['name'] == old else i['name']}({', '.join(params)}) = {quote(i['what'])}"
+                elif i["kind"] in ("needs", "budget", "use"):
+                    continue
+                else:
+                    e = rename_expr(i["expr"], old, new)
+                    nm = new if i["name"] == old else i["name"]
+                    if i["kind"] == "fn":
+                        text = f"fn {nm}({', '.join(new if x == old else x for x in i['params'])}) = {fmt(e)}"
+                    elif i["kind"] == "let":
+                        text = f"let {nm} = {fmt(e)}"
+                    elif i["kind"] == "example":
+                        text = "example " + fmt(e)
+                    elif i["kind"] == "test":
+                        text = f"test {quote(i['name'])} = {fmt(e)}"
+                    else:
+                        ps = ", ".join(f"{new if q['name'] == old else q['name']}: {q['type']}" for q in i["params"])
+                        text = f"law {i['name']}({ps}) = {fmt(e)}" + (f" proved {quote(i['proved'])}" if i["proved"] else "")
+                fresh = one_item(text, where)
+                fresh["blank_before"], fresh["comments"] = i.get("blank_before", False), i["comments"]
+                items[at] = fresh
+            done.append(f"renamed {old} to {new}")
+        else:
+            raise ClaiError(f"{where}: unknown op {kind!r} (use add, replace, remove, rename or set_budget)")
+    return done
+
+
+def cmd_edit(path, ops_text, verify, model):
+    try:
+        ops = json.loads(ops_text)
+    except json.JSONDecodeError as err:
+        raise ClaiError(f"the operations are not valid JSON: {err}")
+    ops = ops if isinstance(ops, list) else [ops]
+    with open(path, encoding="utf-8") as fh:
+        before = fh.read()
+    _, items = formatted(before, path)
+    done = apply_ops(items, ops)
+    after, _ = formatted(render(items), path)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(after)
+    out = {"ok": True, "file": os.path.relpath(path), "changes": done, "verified": False}
+    if verify:
+        result = cmd_test(Source(path), model, False)
+        out["verified"] = True
+        if result["failures"]:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(before)
+            out.update(ok=False, reverted=True, failures=[clai.describe(f) for f in result["failures"]])
+    return out
+
+
 def main(argv):
     argv = list(argv)
     try:
@@ -287,6 +727,24 @@ def main(argv):
             with open(script, encoding="utf-8") as fh:
                 script = json.load(fh)
         model = Model(cmd, script)
+        check = bool(clai.take_flag(argv, "--check"))
+        verify = bool(clai.take_flag(argv, "--verify"))
+        if len(argv) >= 2 and argv[0] == "format":
+            files, changed = cmd_format(argv[1:], check)
+            if as_json:
+                print(json.dumps({"ok": not (check and changed), "files": len(files), "changed": changed}))
+            else:
+                for f in changed:
+                    print(("would change " if check else "formatted ") + f)
+                print(f"{len(files)} file(s), {len(changed)} {'not in the standard layout' if check else 'changed'}")
+            return 1 if (check and changed) else 0
+        if len(argv) == 2 and argv[0] == "ast":
+            print(json.dumps(cmd_ast(argv[1]), ensure_ascii=False, indent=1))
+            return 0
+        if len(argv) == 3 and argv[0] == "edit":
+            out = cmd_edit(argv[1], argv[2], verify, model)
+            print(json.dumps(out, ensure_ascii=False, indent=1))
+            return 0 if out["ok"] else 1
         if len(argv) < 2 or argv[0] not in ("build", "test"):
             print(__doc__)
             return 2

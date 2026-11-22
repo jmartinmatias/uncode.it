@@ -8,12 +8,12 @@ fn reverse_compare(cmp) = (a, b) => cmp(b, a)
 test "numbers" = compare(1, 2) == -1 && compare(5, 3) == 1 && compare(4, 4) == 0
 test "nan goes last" = compare(nan, 1) == 1 && compare(1, nan) == -1 && compare(nan, inf) == 1 && compare(nan, nan) == 0
 test "sorting with nan" = sort([3, nan, 1, 2], compare) == [1, 2, 3, nan]
-test "text by code point" = compare("\u{FF61}", "\u{1F600}") == -1 && sort(["\u{1F600}", "\u{FF61}", "a"], compare) == ["a", "\u{FF61}", "\u{1F600}"]
+test "text by code point" = compare("｡", "😀") == -1 && sort(["😀", "｡", "a"], compare) == ["a", "｡", "😀"]
 test "a prefix comes first" = compare("ab", "abc") == -1
 law answers(a: Any, b: Any) = any([-1, 0, 1], r => r == compare(a, b))
 law reflexive(a: Any) = compare(a, a) == 0
-law consistent(a: Any, b: Any) = (compare(a, b) == -1) == (compare(b, a) == 1) proved "compare_consistent"
+law consistent(a: Any, b: Any) = compare(a, b) == -1 == (compare(b, a) == 1) proved "compare_consistent"
 law transitive(a: Any, b: Any, c: Any) = !(compare(a, b) == -1 && compare(b, c) == -1) || compare(a, c) == -1 proved "compare_transitive"
-law agrees_with_equals(a: Any, b: Any) = (compare(a, b) == 0) == equals(a, b) proved "compare_agrees_with_equals"
+law agrees_with_equals(a: Any, b: Any) = compare(a, b) == 0 == equals(a, b) proved "compare_agrees_with_equals"
 law by_key(f: Fn, a: Int, b: Int) = compare_by(f)(a, b) == compare(f(a), f(b)) proved "compareBy_uses_key"
 law reverse_twice(a: Num, b: Num) = reverse_compare(reverse_compare(compare))(a, b) == compare(a, b) proved "reverse_reverse"

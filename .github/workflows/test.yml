@@ -61,3 +61,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python implementations/nova/nova.py test implementations/nova/examples/median.nova implementations/nova/examples/triage.nova
+      - run: python implementations/nova/nova.py format --check implementations/nova/examples implementations/clai
