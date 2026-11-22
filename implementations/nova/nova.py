@@ -27,6 +27,18 @@ A .nova file is clai (pure, checked by laws; see specs/clai/LANGUAGE.md) plus fo
 and one function, ask(question, type): a model call at run time whose answer must have the stated
 type ("Num", "Str", "Bool", or a list of allowed answers).
 
+Agents: a model that works in steps, calling tools, until it gives an answer nova accepts.
+
+  tool order_status = "Look up the status of an order by its id"     expose the fn order_status
+  agent decide(order_id, complaint) = "goal" uses order_status returns ["refund", "wait"] steps 5 check allowed
+
+A tool is a pure function of the file, so an agent cannot read files, use the network or change
+anything. Each step the model replies {"tool": name, "args": [...]} or {"answer": value}. An answer
+is accepted only if it has the type after `returns` and, when `check f` is given, f(inputs...,
+answer) is true; a refused answer goes back to the model with the reason. `steps` bounds the loop
+(default 6) and every model reply counts against the budget. The whole run is recorded in the lock
+file and replayed by `nova test`, which executes the tool calls again.
+
 build: for each intent the model proposes a body; nova runs the examples and laws; failures go
 back to the model with the counterexample, up to 4 attempts; a body that passes is frozen in
 <file>.lock. test: runs with the frozen bodies and recorded answers, so it needs no model and
@@ -97,6 +109,8 @@ class Source:
     def __init__(self, path):
         self.path = os.path.abspath(path)
         self.needs_model, self.budget, self.intents, self.examples, self.rest = False, 0, [], [], []
+        self.tools, self.agents, self.dirty = {}, [], False
+        self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.clai")
         with open(path, encoding="utf-8") as fh:
             for n, line in enumerate(fh.read().split("\n"), 1):
                 s = line.strip()
@@ -111,13 +125,23 @@ class Source:
                     raise ClaiError(f'{path}:{n}: write an intent as: intent name(a, b) = "what it does"')
                 elif s.startswith("example "):
                     self.examples.append(s[len("example "):])
+                elif s.startswith("tool ") or s.startswith("agent "):
+                    item = make_item(s, f"{path}:{n}")
+                    if item["kind"] == "tool":
+                        self.tools[item["name"]] = item["what"]
+                    else:
+                        self.agents.append(item)
                 else:
                     self.rest.append(line)
         self.lock_path = self.path + ".lock"
-        self.lock = {"intents": {}, "answers": {}}
+        self.lock = {"intents": {}, "answers": {}, "agents": {}}
         if os.path.exists(self.lock_path):
             with open(self.lock_path, encoding="utf-8") as fh:
-                self.lock = json.load(fh)
+                self.lock.update(json.load(fh))
+        for a in self.agents:
+            for t in a["uses"]:
+                if t not in self.tools:
+                    raise ClaiError(f"{path}: agent {a['name']} uses {t!r}, which is not declared with a tool line")
 
     def key(self, intent):
         mine = [e for e in self.examples if re.search(rf"\b{intent['name']}\(", e)]
@@ -138,7 +162,7 @@ class Source:
         return "\n".join(bodies + self.rest + tests) + "\n"
 
     def run(self, bodies):
-        build = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.clai")
+        build = self.build_path
         with open(build, "w", encoding="utf-8") as fh:
             fh.write(self.compose(bodies))
         try:
@@ -210,6 +234,7 @@ def cmd_build(src, model):
     if src.intents and not src.needs_model:
         raise ClaiError(f"{src.path}: it has intents but no 'needs model' line")
     report, bodies = [], []
+    install(src, model, True, [0], [])
     for intent in src.intents:
         code = src.frozen(intent)
         if code is not None:
@@ -271,6 +296,103 @@ def make_ask(src, model, live, used):
     return ask
 
 
+def to_value(v):
+    if isinstance(v, list):
+        return tuple(to_value(x) for x in v)
+    if isinstance(v, dict):
+        return {str(k): to_value(x) for k, x in v.items()}
+    return v
+
+
+def typed_answer(v, returns):
+    if isinstance(returns, tuple):
+        if isinstance(v, str) and v in returns:
+            return v
+        raise ClaiError(f"it must be one of {clai.show(returns)}")
+    ok = {"Num": clai.is_num(v), "Str": isinstance(v, str), "Bool": isinstance(v, bool)}[returns]
+    if not ok:
+        raise ClaiError({"Num": "it must be a number", "Str": "it must be a text", "Bool": "it must be true or false"}[returns])
+    return v
+
+
+def agent_prompt(src, a, args, log):
+    form = ("one of " + ", ".join(json.dumps(o, ensure_ascii=False) for o in a["returns"])) if isinstance(a["returns"], tuple) else {"Num": "a number", "Str": "a text", "Bool": "true or false"}[a["returns"]]
+    lines = [f"You are the agent {a['name']}. Goal: {a['what']}", "Inputs:"]
+    lines += [f"  {n} = {clai.show(v)}" for n, v in zip(a["params"], args)]
+    lines.append("Tools, one call per reply:")
+    lines += [f"  {t}: {src.tools[t]}" for t in a["uses"]]
+    lines.append('Reply with one JSON object and nothing else: {"tool": "<name>", "args": [...]} to call a tool, '
+                 f'or {{"answer": ...}} to finish. The answer must be {form}.')
+    if log:
+        lines.append("What happened so far:")
+        lines += [f"  {i}. {entry}" for i, entry in enumerate(log, 1)]
+    return "\n".join(lines) + "\n"
+
+
+def make_agent(src, a, model, live, used, runs):
+    def run(*args):
+        key = hashlib.sha256(json.dumps([a["name"], [clai.show(x) for x in args]], ensure_ascii=False).encode()).hexdigest()[:16]
+        record = src.lock["agents"].get(key)
+        replay = list(record["replies"]) if record else None
+        if replay is None and not live:
+            raise ClaiError(f"agent {a['name']}: no recorded run for these inputs; run again with --live")
+        env = clai.MODULES[os.path.abspath(src.build_path)].env
+        log, replies, tool_calls = [], [], 0
+        for _ in range(a["steps"]):
+            if replay is not None:
+                if not replay:
+                    raise ClaiError(f"agent {a['name']}: the recorded run no longer fits the program; delete it from the lock file and run with --live")
+                reply = replay.pop(0)
+            else:
+                if used[0] >= src.budget:
+                    raise ClaiError(f"agent {a['name']}: the budget of {src.budget} model call(s) is spent")
+                used[0] += 1
+                reply = model.ask(agent_prompt(src, a, args, log))
+            replies.append(reply.strip())
+            try:
+                msg = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+            except ValueError:
+                log.append("your reply was not one JSON object")
+                continue
+            if "tool" in msg:
+                name, targs = msg["tool"], [to_value(x) for x in msg.get("args", [])]
+                shown = f"{name}({', '.join(clai.show(x) for x in targs)})"
+                if name not in a["uses"]:
+                    log.append(f"{shown}: refused, {name} is not one of your tools")
+                    continue
+                tool_calls += 1
+                try:
+                    log.append(f"{shown} returned {clai.show(clai.call(clai.lookup(env, name, 0), targs))}")
+                except ClaiError as err:
+                    log.append(f"{shown} failed: {err}")
+            elif "answer" in msg:
+                try:
+                    value = typed_answer(to_value(msg["answer"]), a["returns"])
+                except ClaiError as err:
+                    log.append(f"answer {json.dumps(msg['answer'], ensure_ascii=False)} refused: {err}")
+                    continue
+                if a["check"] and clai.call(clai.lookup(env, a["check"], 0), list(args) + [value]) is not True:
+                    log.append(f"answer {clai.show(value)} refused: it breaks the rule {a['check']}")
+                    continue
+                if record is None:
+                    src.lock["agents"][key] = {"agent": a["name"], "inputs": [clai.show(x) for x in args], "replies": replies,
+                                               "log": log, "answer": clai.show(value), "model": model.label}
+                    src.dirty = True
+                runs.append({"agent": a["name"], "inputs": [clai.show(x) for x in args], "steps": len(replies),
+                             "tool_calls": tool_calls, "refused": sum("refused" in entry for entry in log), "answer": clai.show(value)})
+                return value
+            else:
+                log.append('your reply had neither "tool" nor "answer"')
+        raise ClaiError(f"agent {a['name']}: no accepted answer within {a['steps']} steps. Log: " + " | ".join(log)[:400])
+    return run
+
+
+def install(src, model, live, used, runs):
+    clai.BUILTINS["ask"] = clai.Builtin(make_ask(src, model, live, used), 2, "ask")
+    for a in src.agents:
+        clai.BUILTINS[a["name"]] = clai.Builtin(make_agent(src, a, model, live, used, runs), len(a["params"]), a["name"])
+
+
 def cmd_test(src, model, live):
     bodies = []
     for intent in src.intents:
@@ -280,18 +402,20 @@ def cmd_test(src, model, live):
                     "failures": [{"kind": "error", "name": intent["name"], "line": intent["line"],
                                   "message": f"intent {intent['name']} has no frozen body, or its text or examples changed: run nova build"}]}
         bodies.append(code)
-    used, before = [0], len(src.lock["answers"])
-    clai.BUILTINS["ask"] = clai.Builtin(make_ask(src, model, live, used), 2, "ask")
+    used, runs, before = [0], [], len(src.lock["answers"])
+    install(src, model, live, used, runs)
     result = src.run(bodies)
-    if len(src.lock["answers"]) != before:
+    for a in src.agents:
+        clai.BUILTINS.pop(a["name"], None)
+    if len(src.lock["answers"]) != before or src.dirty:
         src.save()
-    result.update(file=os.path.relpath(src.path), model_calls=used[0])
+    result.update(file=os.path.relpath(src.path), model_calls=used[0], agent_runs=runs)
     return result
 
 
 # ---------------------------------------------------------------- the structured view
 
-STARTS = ("needs", "budget", "intent", "example", "use", "let", "fn", "law", "test")
+STARTS = ("needs", "budget", "intent", "example", "tool", "agent", "use", "let", "fn", "law", "test")
 PREC = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
 
 
@@ -438,6 +562,31 @@ def make_item(chunk, where):
         what = clai.unescape(m.group(3))
         item.update(kind="intent", name=m.group(1), params=params, what=what,
                     text=f"intent {m.group(1)}({', '.join(params)}) = {quote(what)}")
+    elif word == "tool":
+        m = re.fullmatch(r'tool\s+(\w+)\s*=\s*("(?:\\.|[^"\\])*")', code, re.S)
+        if not m:
+            raise ClaiError(f'{where}: write a tool as: tool name = "what it does"')
+        what = clai.unescape(m.group(2))
+        item.update(kind="tool", name=m.group(1), what=what, text=f"tool {m.group(1)} = {quote(what)}")
+    elif word == "agent":
+        m = re.fullmatch(r'agent\s+(\w+)\s*\(([^)]*)\)\s*=\s*("(?:\\.|[^"\\])*")\s+uses\s+([\w\s,]+?)\s+returns\s+(\[.*?\]|Num|Str|Bool)'
+                         r'(?:\s+steps\s+(\d+))?(?:\s+check\s+(\w+))?', code, re.S)
+        if not m:
+            raise ClaiError(f'{where}: write an agent as: agent name(a) = "goal" uses tool1, tool2 returns ["x", "y"] steps 5 check rule')
+        params = [x.strip() for x in m.group(2).split(",") if x.strip()]
+        uses = [x.strip() for x in m.group(4).split(",") if x.strip()]
+        returns = m.group(5)
+        if returns.startswith("["):
+            options = json.loads(returns)
+            if not options or not all(isinstance(o, str) for o in options):
+                raise ClaiError(f"{where}: the allowed answers must be a list of texts")
+            returns, shown = tuple(options), "[" + ", ".join(quote(o) for o in options) + "]"
+        else:
+            shown = returns
+        steps, what = int(m.group(6) or 6), clai.unescape(m.group(3))
+        item.update(kind="agent", name=m.group(1), params=params, what=what, uses=uses, returns=returns, steps=steps, check=m.group(7),
+                    text=f"agent {m.group(1)}({', '.join(params)}) = {quote(what)} uses {', '.join(uses)} returns {shown} steps {steps}"
+                         + (f" check {m.group(7)}" if m.group(7) else ""))
     elif word == "example":
         e = parse_expr(code[len("example"):], where)
         item.update(kind="example", name=fmt(e), expr=e, text="example " + fmt(e))
@@ -506,7 +655,8 @@ def render(items):
 
 
 def signature(items):
-    return [(i["kind"], i["name"], i.get("value"), i.get("what"), i.get("params"), i.get("proved"),
+    return [(i["kind"], i["name"], i.get("value"), i.get("what"), i.get("params"), i.get("proved"), i.get("uses"),
+             i.get("returns"), i.get("steps"), i.get("check"),
              shape(i["expr"]) if "expr" in i else None) for i in items if i["kind"] != "comment"]
 
 
@@ -543,7 +693,7 @@ def cmd_ast(path):
         _, items = formatted(fh.read(), path)
     decls = []
     for i in items:
-        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved")}
+        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check")}
         if "expr" in i:
             d["body"] = tree(i["expr"])
         if i["comments"]:
@@ -651,7 +801,7 @@ def apply_ops(items, ops):
                 raise ClaiError(f"{where}: {new!r} is not a valid name")
             used = set()
             for i in items:
-                if i["kind"] in ("fn", "let", "intent"):
+                if i["kind"] in ("fn", "let", "intent", "agent"):
                     used.add(i["name"])
                 used.update(i.get("params") or [] if i["kind"] in ("fn", "intent") else [])
                 used.update(p["name"] for p in i.get("params") or [] if i["kind"] == "law")
@@ -669,6 +819,14 @@ def apply_ops(items, ops):
                     text = f"intent {new if i['name'] == old else i['name']}({', '.join(params)}) = {quote(i['what'])}"
                 elif i["kind"] in ("needs", "budget", "use"):
                     continue
+                elif i["kind"] == "tool":
+                    text = f"tool {new if i['name'] == old else i['name']} = {quote(i['what'])}"
+                elif i["kind"] == "agent":
+                    sw = lambda x: new if x == old else x
+                    text = re.sub(r"^agent \w+\([^)]*\)", f"agent {sw(i['name'])}({', '.join(sw(x) for x in i['params'])})", i["text"])
+                    text = re.sub(r" uses [\w, ]+ returns ", " uses " + ", ".join(sw(x) for x in i["uses"]) + " returns ", text)
+                    if i["check"]:
+                        text = re.sub(r" check \w+$", " check " + sw(i["check"]), text)
                 else:
                     e = rename_expr(i["expr"], old, new)
                     nm = new if i["name"] == old else i["name"]

@@ -1,0 +1,56 @@
+{
+ "agents": {
+  "0b06adb1a101a27a": {
+   "agent": "decide",
+   "answer": "\"refund\"",
+   "inputs": [
+    "\"A17\"",
+    "\"My parcel never arrived\""
+   ],
+   "log": [
+    "order_status(\"A17\") returned \"lost\""
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"order_status\", \"args\": [\"A17\"]}",
+    "{\"answer\": \"refund\"}"
+   ]
+  },
+  "16d2827b6326c166": {
+   "agent": "decide",
+   "answer": "\"escalate\"",
+   "inputs": [
+    "\"Z99\"",
+    "\"I want my money back\""
+   ],
+   "log": [
+    "order_status(\"Z99\") returned \"unknown\""
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"order_status\", \"args\": [\"Z99\"]}",
+    "{\"answer\": \"escalate\"}"
+   ]
+  },
+  "78ee5bdf35dd3c75": {
+   "agent": "decide",
+   "answer": "\"wait\"",
+   "inputs": [
+    "\"B02\"",
+    "\"Where is my order?\""
+   ],
+   "log": [
+    "order_status(\"B02\") returned \"in transit\"",
+    "days_since_order(\"B02\") returned 2"
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"order_status\", \"args\": [\"B02\"]}",
+    "{\"tool\": \"days_since_order\", \"args\": [\"B02\"]}",
+    "{\"answer\": \"wait\"}"
+   ]
+  }
+ },
+ "answers": {},
+ "intents": {}
+}

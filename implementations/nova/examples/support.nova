@@ -1,0 +1,23 @@
+# An agent that decides what to do with a customer complaint.
+# It may only look things up through its tools, and its answer must pass the rule `allowed`.
+needs model
+budget 15
+
+let orders = {A17: {days: 12, status: "lost"}, B02: {days: 2, status: "in transit"}, C40: {days: 45, status: "delivered"}}
+fn order_status(id) = if has(orders, id) then get(orders, id, nothing).status else "unknown"
+fn days_since_order(id) = if has(orders, id) then get(orders, id, nothing).days else nothing
+
+tool order_status = "The status of an order, by its id: lost, in transit, delivered, or unknown if there is no such order"
+tool days_since_order = "How many days ago an order was placed, by its id; nothing if there is no such order"
+
+# The company rule, enforced by the language whatever the model says:
+# a refund needs a real order placed at most 30 days ago.
+fn allowed(order_id, complaint, answer) = answer != "refund" || order_status(order_id) != "unknown" && days_since_order(order_id) <= 30
+
+agent decide(order_id, complaint) = "Decide what to do with a customer complaint about an order. Refund a lost order. Ask the customer to wait if it is still in transit and recent. Escalate to a person in every other case, including when the order does not exist." uses order_status, days_since_order returns ["refund", "wait", "escalate"] steps 6 check allowed
+
+test "a lost parcel is refunded" = decide("A17", "My parcel never arrived") == "refund"
+test "a parcel on its way waits" = decide("B02", "Where is my order?") == "wait"
+test "an unknown order goes to a person" = decide("Z99", "I want my money back") == "escalate"
+law the_rule_blocks_refunds_for_unknown_orders(c: Str) = !allowed("Z99", c, "refund")
+law the_rule_blocks_late_refunds(c: Str) = !allowed("C40", c, "refund")
