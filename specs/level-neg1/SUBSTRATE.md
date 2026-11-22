@@ -58,6 +58,13 @@ Probe: `implementations/rust/level-neg1/tests/substrate.rs` (14 checks).
 | String order | UTF-8 bytes, which is code point order: already what level 0 chose |
 | Length of "😀" | 4 bytes with `len()`, 1 with `chars().count()` |
 
+## clai (added 22 Nov 2026)
+
+Probe: `implementations/clai/level-neg1/substrate.clai` (15 checks). clai is uncode's own language
+(specs/clai/LANGUAGE.md), built so that the differences in the table above cannot occur: NaN equals
+itself, whole numbers are exact at any size, record keys are sorted, text compares by code point,
+`true` is not 1. Contract 6, concurrency, is not provided: clai has no notion of time yet.
+
 ## What is not tested here
 
 Hardware (level −2): registers, clock, I/O. uncode never touches them; the only hardware facts that

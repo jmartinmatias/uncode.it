@@ -1,0 +1,7 @@
+# nothing: absence as a value of its own, distinct from 0, "" and false.
+fn is_nothing(x) = x == nothing
+fn with_default(x, fallback) = if x == nothing then fallback else x
+
+test "zero, empty text and false are values" = !is_nothing(0) && !is_nothing("") && !is_nothing(false)
+law default_for_nothing(d: Any) = with_default(nothing, d) == d proved "withDefault_nothing"
+law value_wins(x: Int, d: Any) = with_default(x, d) == x proved "withDefault_value"

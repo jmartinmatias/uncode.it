@@ -1,0 +1,6 @@
+# constant: x → (anything → x) (K).
+fn constant(value) = ignored => value
+
+test "ignores its input" = constant(5)("a") == 5 && constant(5)(nothing) == 5
+law returns_value(c: Any, x: Any) = constant(c)(x) == c proved "constant_returns_value"
+law ignores_input(c: Any, x: Any) = constant(c)(x) == constant(c)(nothing) proved "constant_ignores_input"

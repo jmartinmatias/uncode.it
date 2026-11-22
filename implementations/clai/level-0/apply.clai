@@ -1,0 +1,13 @@
+# apply: (f, x) → f(x).
+use identity
+use constant
+fn apply(f, x) = f(x)
+fn apply_to(x) = f => f(x)
+fn apply_later(f, x) = () => f(x)
+
+test "calls the function" = apply(x => x + 1, 5) == 6
+test "later is lazy" = let t = apply_later(x => fail("ran"), 1) in true
+law of_identity(x: Any) = apply(identity, x) == x proved "apply_identity"
+law of_constant(c: Any, x: Any) = apply(constant(c), x) == c proved "apply_constant"
+law apply_to_is_apply(f: Fn, x: Num) = apply_to(x)(f) == apply(f, x) proved "applyTo_is_apply"
+law later_runs_when_called(f: Fn, x: Num) = apply_later(f, x)() == f(x) proved "applyLater_runs_when_called"

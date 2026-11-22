@@ -1,0 +1,7 @@
+# curry: f(a, b) → a → b → result, and back.
+fn curry(f) = a => b => f(a, b)
+fn uncurry(f) = (a, b) => f(a)(b)
+
+test "one at a time" = curry((a, b) => a * 10 + b)(5)(3) == 53
+law there_and_back(f: Fn2, a: Int, b: Int) = uncurry(curry(f))(a, b) == f(a, b) proved "curry_then_uncurry"
+law one_at_a_time(f: Fn2, a: Int, b: Int) = curry(f)(a)(b) == f(a, b) proved "curry_one_at_a_time"

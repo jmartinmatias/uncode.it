@@ -1,0 +1,14 @@
+# compose: (f, g) → x → g(f(x)), left to right.
+use identity
+fn compose(f, g) = x => g(f(x))
+fn compose_right(f, g) = x => f(g(x))
+fn compose_all(fns) = x => fold(fns, x, (acc, f) => f(acc))
+
+test "left to right" = compose(x => x + 1, x => x * 2)(5) == 12
+test "right to left" = compose_right(x => x + 1, x => x * 2)(5) == 11
+test "three in a row" = compose_all([x => x + 1, x => x * 2, x => x - 3])(5) == 9
+law left_identity(f: Fn, x: Num) = compose(identity, f)(x) == f(x) proved "compose_left_identity"
+law right_identity(f: Fn, x: Num) = compose(f, identity)(x) == f(x) proved "compose_right_identity"
+law associative(f: Fn, g: Fn, h: Fn, x: Num) = compose(compose(f, g), h)(x) == compose(f, compose(g, h))(x) proved "compose_assoc"
+law all_of_none_is_identity(x: Any) = compose_all([])(x) == x proved "composeAll_empty"
+law all_of_one(f: Fn, x: Num) = compose_all([f])(x) == f(x) proved "composeAll_single"

@@ -1,0 +1,6 @@
+# identity: x → x, the zero of composition (I).
+fn identity(x) = x
+
+test "returns its input" = identity(42) == 42 && identity("hi") == "hi"
+test "identity of identity" = identity(identity)(7) == 7
+law returns_input(x: Any) = identity(x) == x proved "identity_returns_input"

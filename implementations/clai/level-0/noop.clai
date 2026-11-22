@@ -1,0 +1,4 @@
+# noop: takes anything, returns nothing, does nothing.
+fn noop(x) = nothing
+
+law always_nothing(x: Any) = noop(x) == nothing proved "noop_unique"

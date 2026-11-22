@@ -1,0 +1,62 @@
+# clai
+
+A small language for code that an AI writes and a person has to trust. Version 0.1, 22 Nov 2026.
+Interpreter: `implementations/clai/clai.py` (one Python file, no dependencies).
+
+clai is not fast, has no type checker and no concurrency. What it has is the list below: each
+item closes a trap that the other languages left open and that the Lean proofs or the level −1
+probes found in uncode on 22 Nov 2026.
+
+## What the language guarantees
+
+| Trap found in uncode | In clai |
+|---|---|
+| NaN is not equal to itself; sorting a list with NaN breaks | `nan == nan`; NaN sorts after every number |
+| Python: `True == 1`; equals and deepEquals disagreed | one `==`, structural; a boolean is never a number; `1 == 1.0` |
+| JavaScript loses whole numbers past 2^53; Go wraps at 2^63 | whole numbers are exact at any size |
+| Text order differs (UTF-16 units, code points, bytes) | text compares by code point; `len` counts characters |
+| Go lists map keys in random order | `keys` of a record are always sorted |
+| Division by zero gives infinity or NaN silently | division by zero is an error |
+| Hidden state and side effects (why tap and memoize left level 0) | every value is immutable, every function pure; there is no I/O |
+| A law is tested on the few values someone thought of | `law` is a keyword: every law runs on built-in edge cases plus random ones |
+| A proof and the code can drift apart | a law can cite its Lean theorem; the runner fails if that theorem does not exist |
+
+## For agents
+
+- **Safe to run.** clai code cannot read or write files, open the network, keep state between runs
+  or loop forever: every test and every law case has a step budget (`--max-steps`, default 2,000,000).
+- **Machine-readable.** `--json` returns one object: totals, and for each failure its kind, name,
+  line, message and, for a law, the counterexample as named values.
+- **Deterministic.** The same file gives the same result on every run and every machine; random
+  law cases are seeded by the law's name.
+- **One call to try an idea.** `clai.py eval '<expression>' --use file.clai --json`.
+- **Small enough to hold in a prompt.** The whole language is on `implementations/clai/AGENTS.md`.
+- Exit codes: 0 all passed, 1 a failure, 2 bad usage.
+
+## Syntax in one screen
+
+```
+# comment
+use compose                              # load compose.clai from the same folder
+let limit = 10
+fn add(a, b) = a + b
+fn compose(f, g) = x => g(f(x))          # lambdas: x => e, (a, b) => e, () => e
+test "adds" = add(2, 3) == 5
+law commutes(a: Int, b: Int) = add(a, b) == add(b, a)
+law assoc(f: Fn, g: Fn, h: Fn, x: Num) = ... proved "compose_assoc"   # a theorem in proofs/lean
+```
+
+Expressions: numbers, `"text"` (with `\u{1F600}`), `true`, `false`, `nothing`, `nan`, `inf`,
+lists `[1, 2]`, records `{a: 1}` with `r.a`, `if c then a else b`, `let x = e in e`, calls `f(x)`,
+and the operators `|| && == != < <= > >= + - * / %`, unary `!` and `-`.
+
+Built in: `len map filter fold all any range keys get has type compare show fail try pair first
+second sort is_nan codepoints`.
+
+Law parameter types: `Int Num Bool Str List Any Fn Fn2 Pred`. Each has a fixed pool of edge cases
+(`Num` includes NaN, −0.0, infinities and 2^53 + 1; `Str` includes "" and "😀"; `Any` mixes all).
+
+## Not there yet
+
+Levels 1 to 8; concurrency and time (so no race, timeout or debounce); user-defined law types;
+a type checker; modules beyond `use` of a sibling file; speed (it is a tree-walking interpreter).

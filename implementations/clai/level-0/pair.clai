@@ -1,0 +1,7 @@
+# pair: the simplest container. pair, first and second are built in.
+use identity
+fn map_pair(f, g, p) = pair(f(first(p)), g(second(p)))
+
+law first_of_pair(a: Any, b: Any) = first(pair(a, b)) == a proved "first_of_pair"
+law second_of_pair(a: Any, b: Any) = second(pair(a, b)) == b proved "second_of_pair"
+law map_identity(a: Any, b: Any) = map_pair(identity, identity, pair(a, b)) == pair(a, b) proved "mapPair_identity"

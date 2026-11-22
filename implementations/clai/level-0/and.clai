@@ -1,0 +1,10 @@
+# and: conjunction, short-circuit, and the predicate forms.
+use not
+fn and(a, b) = a && b
+fn and_fn(p, q) = x => p(x) && q(x)
+fn and_all(ps) = x => all(ps, p => p(x))
+
+test "short-circuit: the second is never run" = (false && fail("ran")) == false
+law empty_is_true(x: Any) = and_all([])(x) == true proved "andAll_empty_is_true"
+law two_is_all(p: Pred, q: Pred, x: Int) = and_fn(p, q)(x) == and_all([p, q])(x) proved "andFn_is_andAll"
+law de_morgan(p: Pred, q: Pred, x: Int) = not_fn(and_all([p, q]))(x) == any([not_fn(p), not_fn(q)], r => r(x)) proved "not_andAll"

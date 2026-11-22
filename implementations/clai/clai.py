@@ -1,0 +1,772 @@
+#!/usr/bin/env python3
+"""clai: a small language for code that AI writes and people must be able to trust.
+
+Run:  python3 clai.py test <file-or-folder>... [--json] [--max-steps N]
+      python3 clai.py eval '<expression>' [--use file.clai] [--json] [--max-steps N]
+
+For agents: clai code cannot read files, use the network, keep state or run forever (every
+evaluation has a step budget), so it is safe to run code an agent wrote. With --json the result
+is one JSON object: for each failure its kind, name, line, message and, for a law, the exact
+counterexample. Exit code 0 means everything passed, 1 means a failure, 2 means bad usage.
+
+Design (see specs/clai/LANGUAGE.md):
+- every value is immutable and every function is pure: no hidden state, no side effects
+- one equality (==): structural, NaN equals NaN, 1 equals 1.0, a boolean is never a number
+- one total order (compare, <): NaN after every number, strings by code point
+- records list their keys in sorted order, always
+- integers are exact at any size; division by zero is an error, never a silent infinity
+- laws are part of the language: `law name(x: Type, ...) = expr` is checked on built-in edge
+  cases (NaN, -0, 2^53 + 1, "", emoji, ...) plus random ones, and may cite its Lean proof
+Zero dependencies; Python 3.9 or later.
+"""
+import math
+import os
+import random
+import re
+import sys
+import threading
+
+KEYWORDS = {"fn", "let", "law", "test", "use", "in", "if", "then", "else", "true", "false",
+            "nothing", "nan", "inf", "proved"}
+TOKEN = re.compile(r"""
+    (?P<ws>[ \t\r\n]+|\#[^\n]*)
+  | (?P<num>\d+\.\d+|\d+)
+  | (?P<str>"(?:\\.|[^"\\])*")
+  | (?P<id>[A-Za-z_][A-Za-z0-9_]*)
+  | (?P<op>=>|==|!=|<=|>=|&&|\|\||[-+*/%<>!=(){}\[\],.:])
+""", re.X)
+
+
+class ClaiError(Exception):
+    pass
+
+
+class Pair:
+    __slots__ = ("a", "b")
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+
+class Closure:
+    __slots__ = ("params", "body", "env", "name")
+
+    def __init__(self, params, body, env, name="fn"):
+        self.params, self.body, self.env, self.name = params, body, env, name
+
+
+class Builtin:
+    __slots__ = ("fn", "arity", "name")
+
+    def __init__(self, fn, arity, name):
+        self.fn, self.arity, self.name = fn, arity, name
+
+
+def unescape(s):
+    def u(m):
+        c = m.group(1)
+        if c.startswith("u{"):
+            return chr(int(c[2:-1], 16))
+        return {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(c, c)
+    return re.sub(r"\\(u\{[0-9A-Fa-f]+\}|.)", u, s[1:-1])
+
+
+def tokenize(src, path):
+    out, i = [], 0
+    while i < len(src):
+        m = TOKEN.match(src, i)
+        if not m:
+            line = src.count("\n", 0, i) + 1
+            raise ClaiError(f"{path}:{line}: unexpected character {src[i]!r}")
+        i = m.end()
+        kind = m.lastgroup
+        if kind == "ws":
+            continue
+        text = m.group()
+        line = src.count("\n", 0, m.start()) + 1
+        if kind == "id" and text in KEYWORDS:
+            kind = "kw"
+        out.append((kind, text, line))
+    out.append(("eof", "", src.count("\n") + 1))
+    return out
+
+
+class Parser:
+    def __init__(self, toks, path):
+        self.t, self.i, self.path = toks, 0, path
+
+    def peek(self, k=0):
+        return self.t[min(self.i + k, len(self.t) - 1)]
+
+    def at(self, text, k=0):
+        tok = self.peek(k)
+        return tok[0] in ("op", "kw") and tok[1] == text
+
+    def next(self):
+        tok = self.t[self.i]
+        self.i += 1
+        return tok
+
+    def expect(self, text):
+        tok = self.next()
+        if tok[0] not in ("op", "kw") or tok[1] != text:
+            raise ClaiError(f"{self.path}:{tok[2]}: expected {text!r}, found {tok[1]!r}")
+        return tok
+
+    def ident(self):
+        tok = self.next()
+        if tok[0] != "id":
+            raise ClaiError(f"{self.path}:{tok[2]}: expected a name, found {tok[1]!r}")
+        return tok[1]
+
+    def program(self):
+        decls = []
+        while self.peek()[0] != "eof":
+            tok = self.next()
+            line = tok[2]
+            if tok[0] != "kw" or tok[1] not in ("fn", "let", "law", "test", "use"):
+                raise ClaiError(f"{self.path}:{line}: expected fn, let, law, test or use, found {tok[1]!r}")
+            if tok[1] == "use":
+                decls.append(("use", self.ident(), line))
+            elif tok[1] == "let":
+                name = self.ident()
+                self.expect("=")
+                decls.append(("let", name, self.expr(), line))
+            elif tok[1] == "fn":
+                name = self.ident()
+                self.expect("(")
+                params = self.names(")")
+                self.expect("=")
+                decls.append(("let", name, ("lam", params, self.expr(), name), line))
+            elif tok[1] == "test":
+                s = self.next()
+                if s[0] != "str":
+                    raise ClaiError(f"{self.path}:{line}: test needs a name in quotes")
+                self.expect("=")
+                decls.append(("test", unescape(s[1]), self.expr(), line))
+            else:
+                name = self.ident()
+                self.expect("(")
+                params = []
+                while not self.at(")"):
+                    p = self.ident()
+                    self.expect(":")
+                    params.append((p, self.ident()))
+                    if not self.at(")"):
+                        self.expect(",")
+                self.expect(")")
+                self.expect("=")
+                body = self.expr()
+                proof = None
+                if self.at("proved"):
+                    self.next()
+                    proof = unescape(self.next()[1])
+                decls.append(("law", name, params, body, proof, line))
+        return decls
+
+    def names(self, close):
+        out = []
+        while not self.at(close):
+            out.append(self.ident())
+            if not self.at(close):
+                self.expect(",")
+        self.expect(close)
+        return out
+
+    def expr(self):
+        if self.at("if"):
+            self.next()
+            c = self.expr()
+            self.expect("then")
+            a = self.expr()
+            self.expect("else")
+            return ("if", c, a, self.expr())
+        if self.at("let"):
+            self.next()
+            name = self.ident()
+            self.expect("=")
+            v = self.expr()
+            self.expect("in")
+            return ("letin", name, v, self.expr())
+        if self.peek()[0] == "id" and self.at("=>", 1):
+            name = self.ident()
+            self.next()
+            return ("lam", [name], self.expr(), "fn")
+        if self.at("(") and self.lambda_ahead():
+            self.next()
+            params = self.names(")")
+            self.expect("=>")
+            return ("lam", params, self.expr(), "fn")
+        return self.binary(0)
+
+    def lambda_ahead(self):
+        k = 1
+        if self.at(")", k):
+            return self.at("=>", k + 1)
+        while True:
+            if self.peek(k)[0] != "id":
+                return False
+            k += 1
+            if self.at(")", k):
+                return self.at("=>", k + 1)
+            if not self.at(",", k):
+                return False
+            k += 1
+
+    LEVELS = [["||"], ["&&"], ["==", "!="], ["<", "<=", ">", ">="], ["+", "-"], ["*", "/", "%"]]
+
+    def binary(self, lvl):
+        if lvl == len(self.LEVELS):
+            return self.unary()
+        left = self.binary(lvl + 1)
+        while self.peek()[0] == "op" and self.peek()[1] in self.LEVELS[lvl]:
+            op = self.next()[1]
+            left = ("bin", op, left, self.binary(lvl + 1))
+        return left
+
+    def unary(self):
+        if self.at("!") or self.at("-"):
+            return ("un", self.next()[1], self.unary())
+        return self.postfix()
+
+    def postfix(self):
+        e = self.primary()
+        while True:
+            if self.at("("):
+                self.next()
+                args = []
+                while not self.at(")"):
+                    args.append(self.expr())
+                    if not self.at(")"):
+                        self.expect(",")
+                self.next()
+                e = ("call", e, args)
+            elif self.at("."):
+                self.next()
+                e = ("field", e, self.ident())
+            else:
+                return e
+
+    def primary(self):
+        tok = self.next()
+        kind, text, line = tok
+        if kind == "num":
+            return ("lit", float(text) if "." in text else int(text))
+        if kind == "str":
+            return ("lit", unescape(text))
+        if kind == "id":
+            return ("var", text, line)
+        if kind == "kw" and text in ("true", "false", "nothing", "nan", "inf"):
+            return ("lit", {"true": True, "false": False, "nothing": None, "nan": math.nan, "inf": math.inf}[text])
+        if text == "(":
+            e = self.expr()
+            self.expect(")")
+            return e
+        if text == "[":
+            items = []
+            while not self.at("]"):
+                items.append(self.expr())
+                if not self.at("]"):
+                    self.expect(",")
+            self.next()
+            return ("list", items)
+        if text == "{":
+            fields = []
+            while not self.at("}"):
+                k = self.next()
+                key = unescape(k[1]) if k[0] == "str" else k[1]
+                self.expect(":")
+                fields.append((key, self.expr()))
+                if not self.at("}"):
+                    self.expect(",")
+            self.next()
+            return ("rec", fields)
+        raise ClaiError(f"{self.path}:{line}: unexpected {text!r}")
+
+
+# ---------------------------------------------------------------- values
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def is_nan(v):
+    return isinstance(v, float) and v != v
+
+
+def type_name(v):
+    if v is None:
+        return "nothing"
+    if isinstance(v, bool):
+        return "boolean"
+    if is_num(v):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, tuple):
+        return "list"
+    if isinstance(v, Pair):
+        return "pair"
+    if isinstance(v, dict):
+        return "object"
+    return "function"
+
+
+RANK = {"nothing": 0, "boolean": 1, "number": 2, "string": 3, "list": 4, "pair": 5, "object": 6, "function": 7}
+
+
+def eq(a, b):
+    ta, tb = type_name(a), type_name(b)
+    if ta != tb:
+        return False
+    if ta == "number":
+        return (is_nan(a) and is_nan(b)) or a == b
+    if ta == "list":
+        return len(a) == len(b) and all(eq(x, y) for x, y in zip(a, b))
+    if ta == "pair":
+        return eq(a.a, b.a) and eq(a.b, b.b)
+    if ta == "object":
+        return a.keys() == b.keys() and all(eq(a[k], b[k]) for k in a)
+    if ta == "function":
+        return a is b
+    return a == b
+
+
+def cmp(a, b):
+    ta, tb = type_name(a), type_name(b)
+    if ta != tb:
+        return -1 if RANK[ta] < RANK[tb] else 1
+    if ta == "number":
+        if is_nan(a) or is_nan(b):
+            return 0 if (is_nan(a) and is_nan(b)) else (1 if is_nan(a) else -1)
+        return (a > b) - (a < b)
+    if ta in ("string", "boolean"):
+        return (a > b) - (a < b)
+    if ta == "list":
+        for x, y in zip(a, b):
+            c = cmp(x, y)
+            if c:
+                return c
+        return (len(a) > len(b)) - (len(a) < len(b))
+    if ta == "pair":
+        return cmp(a.a, b.a) or cmp(a.b, b.b)
+    if ta == "object":
+        return cmp(tuple(Pair(k, a[k]) for k in sorted(a)), tuple(Pair(k, b[k]) for k in sorted(b)))
+    if ta == "function" and a is not b:
+        raise ClaiError("two different functions cannot be ordered")
+    return 0
+
+
+def show(v):
+    t = type_name(v)
+    if t == "nothing":
+        return "nothing"
+    if t == "boolean":
+        return "true" if v else "false"
+    if t == "number":
+        return "nan" if is_nan(v) else repr(v)
+    if t == "string":
+        return '"' + v + '"'
+    if t == "list":
+        return "[" + ", ".join(show(x) for x in v) + "]"
+    if t == "pair":
+        return f"pair({show(v.a)}, {show(v.b)})"
+    if t == "object":
+        return "{" + ", ".join(f"{k}: {show(v[k])}" for k in sorted(v)) + "}"
+    return f"<{getattr(v, 'name', 'fn')}>"
+
+
+# ---------------------------------------------------------------- evaluation
+
+def need(cond, msg):
+    if not cond:
+        raise ClaiError(msg)
+
+
+def call(f, args):
+    if isinstance(f, Builtin):
+        need(f.arity is None or f.arity == len(args), f"{f.name} takes {f.arity} argument(s), got {len(args)}")
+        return f.fn(*args)
+    need(isinstance(f, Closure), f"{show(f)} is not a function")
+    need(len(f.params) == len(args), f"{f.name} takes {len(f.params)} argument(s), got {len(args)}")
+    env = dict(zip(f.params, args))
+    env["__parent__"] = f.env
+    return ev(f.body, env)
+
+
+def lookup(env, name, line):
+    while env is not None:
+        if name in env:
+            return env[name]
+        env = env.get("__parent__")
+    raise ClaiError(f"line {line}: unknown name {name!r}")
+
+
+def arith(op, a, b):
+    if op == "+" and isinstance(a, str) and isinstance(b, str):
+        return a + b
+    if op == "+" and isinstance(a, tuple) and isinstance(b, tuple):
+        return a + b
+    need(is_num(a) and is_num(b), f"{op} needs two numbers, got {show(a)} and {show(b)}")
+    if op == "+":
+        return a + b
+    if op == "-":
+        return a - b
+    if op == "*":
+        return a * b
+    need(b != 0, "division by zero")
+    if op == "%":
+        need(isinstance(a, int) and isinstance(b, int), "% needs two whole numbers")
+        return a % b
+    if isinstance(a, int) and isinstance(b, int) and a % b == 0:
+        return a // b
+    return a / b
+
+
+STEPS = [0]
+LIMIT = [2_000_000]
+
+
+def ev(e, env):
+    STEPS[0] += 1
+    if STEPS[0] > LIMIT[0]:
+        raise ClaiError(f"step budget exceeded ({LIMIT[0]} steps): the code runs too long or never ends")
+    k = e[0]
+    if k == "lit":
+        return e[1]
+    if k == "var":
+        return lookup(env, e[1], e[2])
+    if k == "call":
+        return call(ev(e[1], env), [ev(a, env) for a in e[2]])
+    if k == "lam":
+        return Closure(e[1], e[2], env, e[3])
+    if k == "if":
+        c = ev(e[1], env)
+        need(isinstance(c, bool), f"if needs true or false, got {show(c)}")
+        return ev(e[2] if c else e[3], env)
+    if k == "letin":
+        return ev(e[3], {e[1]: ev(e[2], env), "__parent__": env})
+    if k == "bin":
+        op = e[1]
+        if op in ("&&", "||"):
+            a = ev(e[2], env)
+            need(isinstance(a, bool), f"{op} needs true or false, got {show(a)}")
+            if a == (op == "||"):
+                return a
+            b = ev(e[3], env)
+            need(isinstance(b, bool), f"{op} needs true or false, got {show(b)}")
+            return b
+        a, b = ev(e[2], env), ev(e[3], env)
+        if op == "==":
+            return eq(a, b)
+        if op == "!=":
+            return not eq(a, b)
+        if op in ("<", "<=", ">", ">="):
+            c = cmp(a, b)
+            return {"<": c < 0, "<=": c <= 0, ">": c > 0, ">=": c >= 0}[op]
+        return arith(op, a, b)
+    if k == "un":
+        v = ev(e[2], env)
+        if e[1] == "!":
+            need(isinstance(v, bool), f"! needs true or false, got {show(v)}")
+            return not v
+        need(is_num(v), f"- needs a number, got {show(v)}")
+        return -v
+    if k == "list":
+        return tuple(ev(x, env) for x in e[1])
+    if k == "rec":
+        return {key: ev(v, env) for key, v in e[1]}
+    if k == "field":
+        r = ev(e[1], env)
+        need(isinstance(r, dict) and e[2] in r, f"no field {e[2]!r} in {show(r)}")
+        return r[e[2]]
+    raise ClaiError(f"cannot evaluate {k}")
+
+
+def b_try(f, handler):
+    try:
+        return call(f, [])
+    except ClaiError as err:
+        return call(handler, [str(err)])
+    except RecursionError:
+        return call(handler, ["recursion too deep"])
+
+
+def b_fail(msg):
+    raise ClaiError(msg if isinstance(msg, str) else show(msg))
+
+
+def b_sort(xs, c):
+    import functools
+    return tuple(sorted(xs, key=functools.cmp_to_key(lambda a, b: call(c, [a, b]))))
+
+
+def b_fold(xs, init, f):
+    acc = init
+    for x in xs:
+        acc = call(f, [acc, x])
+    return acc
+
+
+def b_get(r, key, default):
+    return r[key] if key in r else default
+
+
+BUILTINS = {
+    "len": Builtin(lambda x: len(x), 1, "len"),
+    "map": Builtin(lambda xs, f: tuple(call(f, [x]) for x in xs), 2, "map"),
+    "filter": Builtin(lambda xs, p: tuple(x for x in xs if call(p, [x]) is True), 2, "filter"),
+    "fold": Builtin(b_fold, 3, "fold"),
+    "all": Builtin(lambda xs, p: all(call(p, [x]) is True for x in xs), 2, "all"),
+    "any": Builtin(lambda xs, p: any(call(p, [x]) is True for x in xs), 2, "any"),
+    "range": Builtin(lambda n: tuple(range(n)), 1, "range"),
+    "keys": Builtin(lambda r: tuple(sorted(r)), 1, "keys"),
+    "get": Builtin(b_get, 3, "get"),
+    "has": Builtin(lambda r, key: key in r, 2, "has"),
+    "type": Builtin(type_name, 1, "type"),
+    "compare": Builtin(cmp, 2, "compare"),
+    "show": Builtin(show, 1, "show"),
+    "fail": Builtin(b_fail, 1, "fail"),
+    "try": Builtin(b_try, 2, "try"),
+    "pair": Builtin(Pair, 2, "pair"),
+    "first": Builtin(lambda p: p.a, 1, "first"),
+    "second": Builtin(lambda p: p.b, 1, "second"),
+    "sort": Builtin(b_sort, 2, "sort"),
+    "is_nan": Builtin(is_nan, 1, "is_nan"),
+    "codepoints": Builtin(lambda s: tuple(ord(c) for c in s), 1, "codepoints"),
+}
+
+# ---------------------------------------------------------------- laws
+
+NAN = math.nan
+INT_EDGE = [0, 1, -1, 2, 7, -13, 2**53, 2**53 + 1, -(2**63), 10**30]
+NUM_EDGE = [0, 1, -1, 2, 7, 0.0, -0.0, 0.1, 1.5, -2.5, math.inf, -math.inf, NAN, 2**53 + 1]
+STR_EDGE = ["", "a", "b", "ab", "A", "\uff61", "\U0001F600", "a\U0001F600", "\u00e9"]
+LIST_EDGE = [(), (1,), (3, 1, 2), (NAN, 1.0), ((1, 2), ()), ("a", "\U0001F600"), (0, -0.0)]
+ANY_EDGE = ([None, True, False] + NUM_EDGE[:3] + [0.0, 1.0, NAN] + STR_EDGE[:3] + ["\U0001F600"]
+            + LIST_EDGE[:4] + [{}, {"a": 1}, {"a": 1, "b": (NAN,)}, Pair(1, "x")])
+
+
+def _fn(name, f, n=1):
+    return Builtin(f, n, name)
+
+
+POOLS = {
+    "Int": INT_EDGE,
+    "Num": NUM_EDGE,
+    "Bool": [True, False],
+    "Str": STR_EDGE,
+    "List": LIST_EDGE,
+    "Any": ANY_EDGE,
+    "Fn": [_fn("x+1", lambda x: arith("+", x, 1)), _fn("x*2", lambda x: arith("*", x, 2)),
+           _fn("x-3", lambda x: arith("-", x, 3)), _fn("const 7", lambda x: 7), _fn("id", lambda x: x)],
+    "Fn2": [_fn("a+b", lambda a, b: arith("+", a, b), 2), _fn("a-b", lambda a, b: arith("-", a, b), 2),
+            _fn("a*b", lambda a, b: arith("*", a, b), 2), _fn("pair", Pair, 2)],
+    "Pred": [_fn("x>0", lambda x: cmp(x, 0) > 0), _fn("even", lambda x: isinstance(x, int) and x % 2 == 0),
+             _fn("always", lambda x: True), _fn("never", lambda x: False)],
+}
+
+
+def law_cases(name, params):
+    pools = []
+    for p, t in params:
+        need(t in POOLS, f"law {name}: unknown type {t!r} (use one of {', '.join(POOLS)})")
+        pools.append(POOLS[t])
+    total = 1
+    for p in pools:
+        total *= len(p)
+    if total <= 600:
+        import itertools
+        return list(itertools.product(*pools))
+    rng = random.Random(name)
+    cases = [tuple(p[i % len(p)] for p in pools) for i in range(max(len(p) for p in pools))]
+    cases += [tuple(rng.choice(p) for p in pools) for _ in range(400)]
+    return cases
+
+
+# ---------------------------------------------------------------- modules and the test runner
+
+class Module:
+    def __init__(self, path):
+        self.path, self.env, self.tests, self.laws = path, {"__parent__": dict(BUILTINS)}, [], []
+
+
+MODULES = {}
+
+
+def load(path):
+    path = os.path.abspath(path)
+    if path in MODULES:
+        return MODULES[path]
+    m = MODULES[path] = Module(path)
+    with open(path, encoding="utf-8") as fh:
+        decls = Parser(tokenize(fh.read(), path), path).program()
+    for d in decls:
+        if d[0] == "use":
+            dep = load(os.path.join(os.path.dirname(path), d[1] + ".clai"))
+            m.env.update({k: v for k, v in dep.env.items() if k != "__parent__"})
+        elif d[0] == "let":
+            m.env[d[1]] = ev(d[2], m.env)
+        elif d[0] == "test":
+            m.tests.append(d)
+        else:
+            m.laws.append(d)
+    return m
+
+
+def lean_theorems(start):
+    d = os.path.abspath(start)
+    while d != os.path.dirname(d):
+        cand = os.path.join(d, "proofs", "lean", "Uncode")
+        if os.path.isdir(cand):
+            names = set()
+            for f in os.listdir(cand):
+                if f.endswith(".lean"):
+                    with open(os.path.join(cand, f), encoding="utf-8") as fh:
+                        names.update(re.findall(r"^theorem\s+([^\s(:{\[]+)", fh.read(), re.M))
+            return names
+        d = os.path.dirname(d)
+    return None
+
+
+def run_file(path, theorems):
+    m = load(path)
+    fails, cases, cited = [], 0, 0
+    for _, name, body, line in m.tests:
+        STEPS[0] = 0
+        try:
+            r = ev(body, m.env)
+            if r is not True:
+                fails.append({"kind": "test", "name": name, "line": line, "message": f"got {show(r)}, expected true"})
+        except (ClaiError, RecursionError) as err:
+            fails.append({"kind": "test", "name": name, "line": line, "message": str(err)})
+    for _, name, params, body, proof, line in m.laws:
+        if proof is not None:
+            if theorems is not None and proof not in theorems:
+                fails.append({"kind": "law", "name": name, "line": line,
+                              "message": f"cites Lean theorem {proof!r}, which does not exist"})
+            else:
+                cited += 1
+        for case in law_cases(name, params):
+            cases += 1
+            STEPS[0] = 0
+            env = {p: v for (p, _), v in zip(params, case)}
+            env["__parent__"] = m.env
+            try:
+                r = ev(body, env)
+                ok, why = r is True, f"got {show(r)}"
+            except (ClaiError, RecursionError) as err:
+                ok, why = False, str(err)
+            if not ok:
+                fails.append({"kind": "law", "name": name, "line": line, "message": why,
+                              "counterexample": {p: show(v) for (p, _), v in zip(params, case)}})
+                break
+    return {"file": os.path.relpath(path), "tests": len(m.tests), "laws": len(m.laws), "cases": cases,
+            "cite_lean": cited, "failures": fails}
+
+
+def describe(f):
+    where = f"{f['kind']} {f['name']!r} (line {f['line']})" if f["kind"] != "error" else "error"
+    cx = f.get("counterexample")
+    if cx:
+        return f"{where} fails for " + ", ".join(f"{k} = {v}" for k, v in cx.items()) + f": {f['message']}"
+    return f"{where}: {f['message']}"
+
+
+def take_flag(argv, flag, has_value=False):
+    if flag not in argv:
+        return None
+    i = argv.index(flag)
+    if has_value:
+        if i + 1 >= len(argv):
+            raise ClaiError(f"{flag} needs a value")
+        value = argv[i + 1]
+        del argv[i:i + 2]
+        return value
+    del argv[i]
+    return True
+
+
+def cmd_eval(argv, as_json):
+    use = take_flag(argv, "--use", True)
+    if len(argv) != 1:
+        raise ClaiError("eval takes one expression in quotes")
+    env = {"__parent__": dict(BUILTINS)}
+    if use:
+        env.update({k: v for k, v in load(use).env.items() if k != "__parent__"})
+    out = {"ok": True}
+    try:
+        parser = Parser(tokenize(argv[0], "<eval>"), "<eval>")
+        tree = parser.expr()
+        if parser.peek()[0] != "eof":
+            raise ClaiError(f"unexpected {parser.peek()[1]!r} after the expression")
+        STEPS[0] = 0
+        v = ev(tree, env)
+        out.update(value=show(v), type=type_name(v), steps=STEPS[0])
+    except (ClaiError, RecursionError) as err:
+        out = {"ok": False, "error": str(err)}
+    if as_json:
+        import json
+        print(json.dumps(out, ensure_ascii=False))
+    else:
+        print(out["value"] if out["ok"] else "error: " + out["error"])
+    return 0 if out["ok"] else 1
+
+
+def main(argv):
+    argv = list(argv)
+    try:
+        as_json = bool(take_flag(argv, "--json"))
+        steps = take_flag(argv, "--max-steps", True)
+        if steps is not None:
+            LIMIT[0] = int(steps)
+        if argv and argv[0] == "eval":
+            return cmd_eval(argv[1:], as_json)
+    except (ClaiError, ValueError) as err:
+        print(f"usage error: {err}", file=sys.stderr)
+        return 2
+    if len(argv) < 2 or argv[0] != "test":
+        print(__doc__)
+        return 2
+    files = []
+    for p in argv[1:]:
+        if os.path.isdir(p):
+            for root, _, names in sorted(os.walk(p)):
+                files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".clai")]
+        else:
+            files.append(p)
+    theorems = lean_theorems(files[0]) if files else None
+    results = []
+    for f in files:
+        try:
+            results.append(run_file(f, theorems))
+        except (ClaiError, OSError) as err:
+            results.append({"file": os.path.relpath(f), "tests": 0, "laws": 0, "cases": 0, "cite_lean": 0,
+                            "failures": [{"kind": "error", "name": "", "line": 0, "message": str(err)}]})
+    totals = {k: sum(r[k] for r in results) for k in ("tests", "laws", "cases", "cite_lean")}
+    totals["failures"] = sum(len(r["failures"]) for r in results)
+    ok = totals["failures"] == 0
+    if as_json:
+        import json
+        print(json.dumps({"ok": ok, "lean_names_checked": theorems is not None, "totals": totals, "files": results},
+                         ensure_ascii=False, indent=1))
+        return 0 if ok else 1
+    for r in results:
+        print(f"{'FAIL' if r['failures'] else 'ok  '} {r['file']}: {r['tests']} tests, {r['laws']} laws on "
+              f"{r['cases']} cases, {r['cite_lean']} cite a Lean proof")
+        for f in r["failures"]:
+            print("     " + describe(f))
+    lean = "Lean theorem names checked" if theorems is not None else "no proofs/lean folder found: citations not checked"
+    print(f"\n{len(files)} files, {totals['tests']} tests, {totals['laws']} laws on {totals['cases']} cases, "
+          f"{totals['cite_lean']} laws cite a Lean proof ({lean}), {totals['failures']} failure(s)")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.setrecursionlimit(1_000_000)
+    threading.stack_size(512 * 1024 * 1024)
+    result = []
+    t = threading.Thread(target=lambda: result.append(main(sys.argv[1:])))
+    t.start()
+    t.join()
+    sys.exit(result[0] if result else 1)

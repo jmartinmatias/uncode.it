@@ -1,0 +1,16 @@
+# equals: in clai, == is already the spec's equality, on single values and nested data alike.
+fn equals(a, b) = a == b
+fn deep_equals(a, b) = a == b
+fn equals_to(value) = x => x == value
+
+test "nan equals nan" = equals(nan, nan)
+test "one is one point zero" = equals(1, 1.0)
+test "true is not one" = !equals(true, 1)
+test "exact past 2^53" = !equals(9007199254740993, 9007199254740992)
+test "key order does not matter" = deep_equals({a: 1, b: 2}, {b: 2, a: 1})
+test "an extra key on either side" = !deep_equals({a: 1}, {a: 1, b: 2}) && !deep_equals({a: 1, b: 2}, {a: 1})
+test "nan inside a list" = deep_equals([nan], [nan])
+law reflexive(a: Any) = equals(a, a) proved "specEq_reflexive"
+law symmetric(a: Any, b: Any) = equals(a, b) == equals(b, a) proved "specEq_symmetric"
+law transitive(a: Any, b: Any, c: Any) = !(equals(a, b) && equals(b, c)) || equals(a, c) proved "specEq_transitive"
+law deep_agrees(a: Any, b: Any) = deep_equals(a, b) == equals(a, b) proved "deepEq_agrees_with_equals"

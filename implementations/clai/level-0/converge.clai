@@ -1,0 +1,11 @@
+# converge: one input, two functions, one combined answer (S).
+use identity
+use constant
+use compose
+fn converge(combine, f, g) = x => combine(f(x), g(x))
+
+test "average" = converge((s, n) => s / n, xs => fold(xs, 0, (a, b) => a + b), len)([2, 4, 6]) == 4
+test "side by side" = converge(pair, x => x + 1, x => x * 2)(5) == pair(6, 10)
+law applies_both(c: Fn2, f: Fn, g: Fn, x: Int) = converge(c, f, g)(x) == c(f(x), g(x)) proved "converge_applies_both"
+law s_k_k_is_identity(g: Fn, x: Num) = converge((a, b) => constant(a)(b), identity, g)(x) == x proved "SKK_is_identity"
+law s_k_builds_compose(f: Fn, g: Fn, x: Num) = converge((a, b) => f(b), identity, g)(x) == compose(g, f)(x) proved "SK_builds_compose"

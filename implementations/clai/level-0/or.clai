@@ -1,0 +1,8 @@
+# or: disjunction, short-circuit, and the predicate forms.
+fn or(a, b) = a || b
+fn or_fn(p, q) = x => p(x) || q(x)
+fn or_all(ps) = x => any(ps, p => p(x))
+
+test "short-circuit: the second is never run" = (true || fail("ran")) == true
+law empty_is_false(x: Any) = or_all([])(x) == false proved "orAll_empty_is_false"
+law two_is_all(p: Pred, q: Pred, x: Int) = or_fn(p, q)(x) == or_all([p, q])(x) proved "orFn_is_orAll"

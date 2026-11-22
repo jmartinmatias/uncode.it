@@ -1,0 +1,12 @@
+# is_type: the type name of a value. type is built in.
+fn is_type(x) = type(x)
+fn is_number(x) = type(x) == "number"
+fn is_string(x) = type(x) == "string"
+fn is_bool(x) = type(x) == "boolean"
+fn is_function(x) = type(x) == "function"
+fn is_list(x) = type(x) == "list"
+fn is_pair(x) = type(x) == "pair"
+
+test "names" = is_type(42) == "number" && is_type("hi") == "string" && is_type(true) == "boolean" && is_type(nothing) == "nothing" && is_type(pair(1, 2)) == "pair" && is_type(x => x) == "function" && is_type({a: 1}) == "object"
+test "a boolean is not a number" = !is_number(true) && is_bool(true)
+law one_of_eight(x: Any) = any(["number", "string", "boolean", "function", "pair", "list", "nothing", "object"], n => n == is_type(x)) proved "isType_one_of_eight"

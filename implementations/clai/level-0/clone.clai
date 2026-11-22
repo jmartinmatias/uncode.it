@@ -1,0 +1,4 @@
+# clone: every clai value is immutable, so a value is already its own safe copy.
+fn clone(x) = x
+
+law equals_original(x: Any) = clone(x) == x proved "clone_equals_original"

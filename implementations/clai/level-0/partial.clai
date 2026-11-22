@@ -1,0 +1,7 @@
+# partial: fix the first argument.
+use curry
+fn partial(f, a) = b => f(a, b)
+
+test "fixes the first" = partial((a, b) => a + b, 5)(3) == 8
+law fixes_first(f: Fn2, a: Int, b: Int) = partial(f, a)(b) == f(a, b) proved "partial_fixes_first"
+law agrees_with_curry(f: Fn2, a: Int, b: Int) = partial(f, a)(b) == curry(f)(a)(b)

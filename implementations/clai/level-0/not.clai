@@ -1,0 +1,6 @@
+# not: negation, and the predicate inverter.
+fn not(b) = !b
+fn not_fn(p) = x => !p(x)
+
+law double_negation(b: Bool) = not(not(b)) == b proved "not_not"
+law double_inversion(p: Pred, x: Int) = not_fn(not_fn(p))(x) == p(x) proved "notFn_notFn"

@@ -1,0 +1,6 @@
+# flip: f(a, b) → f(b, a).
+fn flip(f) = (b, a) => f(a, b)
+
+test "swaps" = flip((a, b) => a - b)(1, 10) == 9
+law swaps(f: Fn2, a: Int, b: Int) = flip(f)(b, a) == f(a, b) proved "flip_swaps"
+law twice_restores(f: Fn2, a: Int, b: Int) = flip(flip(f))(a, b) == f(a, b) proved "flip_flip"
