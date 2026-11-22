@@ -162,6 +162,11 @@ tap         — observe/log without altering data flow
 memo        — cache results for same inputs
 ```
 
+### Records
+```
+chain       — append-only log sealed by hashes; a changed past entry is found (hash + reduce)
+```
+
 ### Timing & Async
 ```
 retry       — repeat on failure with backoff
@@ -178,7 +183,7 @@ split       — send one input to multiple functions (broadcast)
 join        — combine multiple results into one (merge point)
 ```
 
-**Total: 21 molecules** (7 original + 14 new)
+**Total: 22 molecules** (7 original + 14 new + chain)
 
 ## Level 2: Proteins (combine 2-3 molecules)
 
@@ -278,12 +283,12 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | -2 | Hardware | 6 | Physical primitives (documentation only) |
 | -1 | Substrate | 14 | Runtime contract, probed in each language |
 | 0 | Axioms | 19 | Irreducible primitives |
-| 1 | Molecules | 21 | Single-purpose compositions |
+| 1 | Molecules | 22 | Single-purpose compositions |
 | 2 | Proteins | 15 | Functional building blocks |
 | 3 | Cells | 10 | Standalone services |
 | 4 | Organs | 6 | Multi-cell systems |
 | 5 | Organisms | 3 | Complete applications |
-| **Total** | | **108** | **From Turing to apps** |
+| **Total** | | **109** | **From Turing to apps** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.

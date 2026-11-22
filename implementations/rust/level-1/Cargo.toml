@@ -1,0 +1,9 @@
+[package]
+name = "uncode-level1"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level 1 in Rust, started: chain"
+license = "MIT"
+
+[dependencies]
+uncode-level0 = { path = "../level-0" }

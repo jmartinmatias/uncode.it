@@ -1,0 +1,31 @@
+# chain: a log you can only add to. Each link stores its entry, the seal of the link before it,
+# and its own seal: the hash of those two. Change any past entry and its seal no longer matches.
+let genesis = "0000000000000000000000000000000000000000000000000000000000000000"
+fn seal_of(prev, entry) = hash([prev, entry])
+fn head(chain) = fold(chain, genesis, (acc, link) => link.seal)
+fn append(chain, entry) = let prev = head(chain) in chain + [{entry: entry, prev: prev, seal: seal_of(prev, entry)}]
+fn build(entries) = fold(entries, [], append)
+fn entries(chain) = map(chain, link => link.entry)
+fn link_ok(prev, link) = link.prev == prev && link.seal == seal_of(link.prev, link.entry)
+fn check(chain) = fold(chain, {at: 0, broken: -1, prev: genesis}, (s, link) => if s.broken >= 0 then s else if link_ok(s.prev, link) then {at: s.at + 1, broken: -1, prev: link.seal} else {at: s.at, broken: s.at, prev: s.prev})
+fn first_broken(chain) = check(chain).broken
+fn verify(chain) = first_broken(chain) == -1
+# For the laws only: rewrite history without re-sealing, the way a tamperer would.
+fn with_entry(chain, i, e) = fold(chain, [], (acc, link) => acc + [if len(acc) == i then {entry: e, prev: link.prev, seal: link.seal} else link])
+fn without(chain, i) = fold(chain, {n: 0, out: []}, (s, link) => {n: s.n + 1, out: if s.n == i then s.out else s.out + [link]}).out
+
+test "the empty chain verifies and its head is genesis" = verify([]) && head([]) == genesis && len(genesis) == 64
+test "shared vector: one entry" = head(build(["a"])) == "3352a73659d1372837b988390ded252fb31954a696aba8c549089d9886c49300"
+test "shared vector: three entries" = head(build([1, "a", nothing])) == "483eb17c65f7d8c4f77c73c1cc9cde32b670a0cb49be980182b8ad8922c8fdc2"
+test "shared vector: a decision record" = head(build([{amount: 12.5, did: "refund", who: "agent"}, {did: "approve", who: "ana"}])) == "dce5a30d7df8649e2012f0c7fe5d6d6e392980bf80caecde2dee9ca26b19d599"
+test "append does not change the chain it was given" = let c = build([1, 2]) in let d = append(c, 3) in len(c) == 2 && len(d) == 3 && entries(d) == [1, 2, 3]
+test "a changed entry is found, and where" = first_broken(with_entry(build(["a", "b", "c"]), 1, "B")) == 1
+test "a removed middle entry is found" = first_broken(without(build(["a", "b", "c"]), 1)) == 1
+test "a cut tail still verifies: only the head, kept elsewhere, shows it" = let c = build(["a", "b", "c"]) in verify(without(c, 2)) && head(without(c, 2)) != head(c)
+test "order matters" = head(build(["a", "b"])) != head(build(["b", "a"]))
+law built_chains_verify(xs: List) = verify(build(xs)) proved "chain_build_valid"
+law entries_come_back(xs: List) = entries(build(xs)) == xs proved "chain_entries_build"
+law append_keeps_the_past(xs: List, e: Any) = entries(append(build(xs), e)) == xs + [e] && verify(append(build(xs), e))
+law tampering_is_detected(xs: List, e: Any) = let c = build(xs) in all(range(len(xs)), i => with_entry(c, i, e) == c || !verify(with_entry(c, i, e))) proved "chain_tamper_breaks"
+law removal_is_detected(xs: List) = let c = build(xs) in all(range(len(xs)), i => i == len(xs) - 1 || !verify(without(c, i)))
+law same_head_same_entries(xs: List, ys: List) = head(build(xs)) != head(build(ys)) || xs == ys proved "chain_head_injective"

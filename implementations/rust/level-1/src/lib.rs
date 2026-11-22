@@ -1,0 +1,4 @@
+//! uncode.it level 1 in Rust, started. One module per primitive; each may use level 0.
+//! Specs: `specs/level-1/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level1.lean`.
+
+pub mod chain;
