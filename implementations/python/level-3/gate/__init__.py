@@ -10,7 +10,7 @@ import importlib.util
 import os
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "done", "status", "audit"]
+__all__ = ["request", "approve", "deny", "done", "status", "audit", "approval_message"]
 
 _spec = importlib.util.spec_from_file_location(
     "uncode_level2_record",
@@ -18,8 +18,21 @@ _spec = importlib.util.spec_from_file_location(
 _record = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_record)
 _chain = _record._chain
+_sspec = importlib.util.spec_from_file_location(
+    "uncode_level1_signature",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "level-1", "signature", "__init__.py"))
+_signature = importlib.util.module_from_spec(_sspec)
+_sspec.loader.exec_module(_signature)
 
-Rules = Dict[str, dict]  # rule id -> {"approval": bool, "approvers": [who, ...]}; an empty list means anyone else
+# rule id -> {"approval": bool, "approvers": [who, ...], "keys": {who: public key}}
+# approvers empty: anyone other than the requester. keys given: every approval or denial must be
+# signed by an approver whose public key is listed.
+Rules = Dict[str, dict]
+
+
+def approval_message(kind: str, request_id: str, who: str, when: str) -> list:
+    """What an approver signs: the decision, the request it answers, who they are, and when."""
+    return ["uncode-gate", kind, request_id, who, when]
 
 
 def _needs(rules: Rules, rule: str) -> bool:
@@ -56,6 +69,12 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
     approvers = rules[q[1]].get("approvers") or []
     if approvers and r["who"] not in approvers:
         return "not an approver"
+    keys = rules[q[1]].get("keys") or {}
+    if keys:
+        if r["who"] not in keys:
+            return "no key for approver"
+        if not _signature.verify(approval_message(kind, d["ref"], r["who"], r["when"]), d.get("sig"), keys[r["who"]]):
+            return "bad signature"
     q[2] = "allowed" if kind == "approval" else "denied"
     return ""
 
@@ -96,20 +115,24 @@ def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: 
     return _put(rules, log, _record.make(who, what, rule, when, {"kind": "request", "data": data}))
 
 
-def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str):
+def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str, sig: Optional[str]):
     q = _state(rules, log).get(request_id)
     if q is None:
         raise ValueError("gate: no such request")
     what = "approve" if kind == "approval" else "deny"
-    return _put(rules, log, _record.make(who, what, q[1], when, {"kind": kind, "ref": request_id}))
+    detail = {"kind": kind, "ref": request_id}
+    if sig is not None:
+        detail["sig"] = sig
+    return _put(rules, log, _record.make(who, what, q[1], when, detail))
 
 
-def approve(rules: Rules, log, who: str, request_id: str, when: str):
-    return _answer(rules, log, who, request_id, when, "approval")
+def approve(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
+    """sig: the approver's signature of approval_message("approval", request_id, who, when), when the rule lists keys."""
+    return _answer(rules, log, who, request_id, when, "approval", sig)
 
 
-def deny(rules: Rules, log, who: str, request_id: str, when: str):
-    return _answer(rules, log, who, request_id, when, "denial")
+def deny(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
+    return _answer(rules, log, who, request_id, when, "denial", sig)
 
 
 def done(rules: Rules, log, request_id: str, when: str):

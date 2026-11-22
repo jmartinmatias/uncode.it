@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/go/level-2/record"
 )
 
@@ -153,5 +154,53 @@ func TestBadLogAndPurity(t *testing.T) {
 	must(t)(Approve(rules, a[3], "person:ana", big, "2026-11-22T10:05:00Z"))
 	if len(a[3]) != 3 || chain.Head(a[3]) != before || st(t, a[3], big) != Waiting {
 		t.Error("the gate changed the log it was given")
+	}
+}
+
+// Signed approvals. The key pair is the public test key of RFC 8032, test 1, not a secret.
+const (
+	sk  = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+	pk  = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+	pk2 = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+	t5  = "2026-11-22T10:05:00Z"
+)
+
+func TestSignedApprovals(t *testing.T) {
+	signed := Rules{"wire-transfer": {Approval: true, Approvers: []string{"person:ana", "person:ben"}, Keys: map[string]string{"person:ana": pk}}}
+	m := must(t)
+	w1 := m(Request(signed, chain.Empty(), "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", map[string]any{"amount": 9000}))
+	wire := chain.Head(w1)
+	yes, _ := signature.Sign(ApprovalMessage("approval", wire, "person:ana", t5), sk)
+	no, _ := signature.Sign(ApprovalMessage("denial", wire, "person:ana", t5), sk)
+	w2 := m(Approve(signed, w1, "person:ana", wire, t5, yes))
+	w3 := m(Finish(signed, w2, wire, "2026-11-22T10:05:01Z"))
+	if wire != "6f21277d2e49547860a93afb92c53e1643a8c980620893855db4f2e28381a059" || yes != "a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c" || no != "5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807" || chain.Head(w3) != "cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38" {
+		t.Fatalf("shared vectors differ: %s %s %s %s", wire, yes, no, chain.Head(w3))
+	}
+	if s, _ := Status(signed, w2, wire); s != Allowed || !Audit(signed, w3).Ok {
+		t.Fatal("a signed approval must be accepted and pass the audit")
+	}
+	other := m(Request(signed, w3, "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T11:00:00Z", map[string]any{"amount": 9000}))
+	cases := []struct{ name, got, want string }{
+		{"no signature", why(Approve(signed, w1, "person:ana", wire, t5)), "gate: bad signature"},
+		{"empty signature", why(Approve(signed, w1, "person:ana", wire, t5, "")), "gate: bad signature"},
+		{"a no used as a yes", why(Approve(signed, w1, "person:ana", wire, t5, no)), "gate: bad signature"},
+		{"a no as a no", why(Deny(signed, w1, "person:ana", wire, t5, no)), "accepted"},
+		{"another time", why(Approve(signed, w1, "person:ana", wire, "2026-11-22T10:05:01Z", yes)), "gate: bad signature"},
+		{"another person", why(Approve(signed, w1, "person:ben", wire, t5, yes)), "gate: no key for approver"},
+		{"another request", why(Approve(signed, other, "person:ana", chain.Head(other), "2026-11-22T11:05:00Z", yes)), "gate: bad signature"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+		}
+	}
+	swapped := Rules{"wire-transfer": {Approval: true, Approvers: []string{"person:ana"}, Keys: map[string]string{"person:ana": pk2}}}
+	if c := Audit(swapped, w3); c != (record.Check{At: 1, Reason: "bad signature"}) {
+		t.Errorf("swapped key: %+v", c)
+	}
+	unsigned := slip(t, w1, "person:ana", "approve", "wire-transfer", t5, map[string]any{"kind": "approval", "ref": wire})
+	if c := Audit(signed, unsigned); c != (record.Check{At: 1, Reason: "bad signature"}) {
+		t.Errorf("unsigned approval slipped in: %+v", c)
 	}
 }

@@ -23,6 +23,7 @@ Measured on 22 Nov 2026 with Node 22, Python 3.13 and Go 1.22 or later.
 | 10 | Text | strings compare in some fixed order | compare on strings |
 | 11 | Clock | a monotonic clock that never goes backwards, and wall time in UTC | every record that says when; timeouts |
 | 12 | Hashing and signing | SHA-256, and HMAC-SHA-256 to sign with a secret key | hash (level 0), the log and chain above it |
+| 13 | Public-key signatures | Ed25519 (RFC 8032): sign with a secret key, check with the public one. Built into Node and Go. Not in the standard library of Python or Rust, so written out in the level 1 `signature` brick and checked against the RFC vectors and against Node and Go. clai can check a signature, not make one | signature (level 1), signed approvals in gate (level 3) |
 
 ## Where the three languages differ
 

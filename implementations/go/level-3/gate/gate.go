@@ -7,14 +7,24 @@ import (
 	"errors"
 
 	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/go/level-2/record"
 )
 
 // Rule says whether an action needs an approval and who may give it.
 // An empty Approvers list means anyone other than the requester.
+// Keys maps an approver to a public key; when given, every approval or denial must be signed
+// by a listed approver.
 type Rule struct {
 	Approval  bool
 	Approvers []string
+	Keys      map[string]string
+}
+
+// ApprovalMessage is what an approver signs: the decision ("approval" or "denial"), the request
+// it answers, who they are, and when.
+func ApprovalMessage(kind, id, who, when string) []any {
+	return []any{"uncode-gate", kind, id, who, when}
 }
 
 // Rules maps a rule id to its rule.
@@ -84,6 +94,16 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 			return "not an approver"
 		}
 	}
+	if len(rule.Keys) > 0 {
+		key, has := rule.Keys[r.Who]
+		if !has {
+			return "no key for approver"
+		}
+		sig, _ := d["sig"].(string)
+		if !signature.Verify(ApprovalMessage(kind, ref, r.Who, r.When), sig, key) {
+			return "bad signature"
+		}
+	}
 	if kind == "approval" {
 		q.status = Allowed
 	} else {
@@ -144,7 +164,7 @@ func Request(rules Rules, log []chain.Link, who, what, rule, when string, data a
 	return put(rules, log, r, err)
 }
 
-func answer(rules Rules, log []chain.Link, who, id, when, kind, what string) ([]chain.Link, error) {
+func answer(rules Rules, log []chain.Link, who, id, when, kind, what string, sig []string) ([]chain.Link, error) {
 	state, err := stateOf(rules, log)
 	if err != nil {
 		return nil, err
@@ -153,18 +173,23 @@ func answer(rules Rules, log []chain.Link, who, id, when, kind, what string) ([]
 	if !found {
 		return nil, errors.New("gate: no such request")
 	}
-	r, err := record.Make(who, what, q.rule, when, map[string]any{"kind": kind, "ref": id})
+	detail := map[string]any{"kind": kind, "ref": id}
+	if len(sig) > 0 {
+		detail["sig"] = sig[0]
+	}
+	r, err := record.Make(who, what, q.rule, when, detail)
 	return put(rules, log, r, err)
 }
 
-// Approve records an approval of the request by who.
-func Approve(rules Rules, log []chain.Link, who, id, when string) ([]chain.Link, error) {
-	return answer(rules, log, who, id, when, "approval", "approve")
+// Approve records an approval of the request by who. When the rule lists keys, pass the
+// approver's signature of ApprovalMessage("approval", id, who, when) as sig.
+func Approve(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
+	return answer(rules, log, who, id, when, "approval", "approve", sig)
 }
 
 // Deny records a denial of the request by who. A denial is final.
-func Deny(rules Rules, log []chain.Link, who, id, when string) ([]chain.Link, error) {
-	return answer(rules, log, who, id, when, "denial", "deny")
+func Deny(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
+	return answer(rules, log, who, id, when, "denial", "deny", sig)
 }
 
 // Finish records that the requester carried the action out. Refused unless the request is allowed.

@@ -7,7 +7,8 @@
   python3 nova.py ast <file>                     the program as a JSON tree
   python3 nova.py edit <file> '<json operations>' [--verify]   change the program by operations
   python3 nova.py pending <file>                 agent runs waiting for an approval
-  python3 nova.py approve|deny <file> <request id> --as <who>   answer a waiting request
+  python3 nova.py approve|deny <file> <request id> --as <who> [--key <keyfile>]   answer a waiting request
+  python3 nova.py keygen <keyfile> [--as <who>]  make a signing key: the secret goes to the file, the public key is printed
   python3 nova.py audit <file>...                replay every recorded gate log against the file's rules
 
 Text is the source of truth; ast and edit are the structured view of the same program, for agents.
@@ -49,7 +50,12 @@ The gate (uncode level 3) for every tool call:
   rule "delete-account" approval                         anyone other than the agent must approve
   tool refund_large = "Refund an order over 50" under "refunds-over-50"
 
-When a file declares rules, every tool an agent uses must be `under` one. Each call is then written
+  key "person:ana" = "d75a98...511a"                     ana's public key: her approvals must be signed
+
+Once a file declares keys, an approval or denial counts only if it carries the approver's
+signature (Ed25519) over the decision, the request, their name and the time. `nova keygen` makes a
+key pair; `nova approve ... --key <keyfile>` signs with the secret in that file. nova never prints
+a secret key. When a file declares rules, every tool an agent uses must be `under` one. Each call is then written
 to a sealed log as a request before it runs and as done after. A call whose rule needs approval
 stops the run: `nova pending` lists it, `nova approve` or `nova deny` answers it, and `nova test
 --live` continues the run from where it stopped. A denial goes back to the model as a refusal.
@@ -131,7 +137,7 @@ class Source:
     def __init__(self, path):
         self.path = os.path.abspath(path)
         self.needs_model, self.budget, self.intents, self.examples, self.rest = False, 0, [], [], []
-        self.tools, self.agents, self.dirty, self.rules, self.tool_rules = {}, [], False, {}, {}
+        self.tools, self.agents, self.dirty, self.rules, self.tool_rules, self.keys = {}, [], False, {}, {}, {}
         self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.clai")
         with open(path, encoding="utf-8") as fh:
             for n, line in enumerate(fh.read().split("\n"), 1):
@@ -147,12 +153,16 @@ class Source:
                     raise ClaiError(f'{path}:{n}: write an intent as: intent name(a, b) = "what it does"')
                 elif s.startswith("example "):
                     self.examples.append(s[len("example "):])
-                elif s.startswith("tool ") or s.startswith("agent ") or s.startswith("rule "):
+                elif s.startswith("tool ") or s.startswith("agent ") or s.startswith("rule ") or s.startswith("key "):
                     item = make_item(s, f"{path}:{n}")
                     if item["kind"] == "tool":
                         self.tools[item["name"]] = item["what"]
                         if item["under"]:
                             self.tool_rules[item["name"]] = item["under"]
+                    elif item["kind"] == "key":
+                        if item["name"] in self.keys:
+                            raise ClaiError(f"{path}:{n}: {item['name']!r} has two keys")
+                        self.keys[item["name"]] = item["value"]
                     elif item["kind"] == "rule":
                         if item["name"] in self.rules:
                             raise ClaiError(f"{path}:{n}: rule {item['name']!r} is declared twice")
@@ -172,6 +182,9 @@ class Source:
                     raise ClaiError(f"{path}: agent {a['name']} uses {t!r}, which is not declared with a tool line")
                 if self.rules and t not in self.tool_rules:
                     raise ClaiError(f'{path}: this file declares rules, so tool {t!r} must say which one it runs under: tool {t} = "..." under "<rule>"')
+        for rule in self.rules.values():  # once keys are declared, an approval counts only when signed by a key holder
+            if rule["approval"] and self.keys:
+                rule["keys"] = {w: k for w, k in self.keys.items() if not rule["approvers"] or w in rule["approvers"]} or dict(self.keys)
         for t, r in self.tool_rules.items():
             if r not in self.rules:
                 raise ClaiError(f"{path}: tool {t!r} runs under {r!r}, which is not declared with a rule line")
@@ -368,7 +381,32 @@ def waiting_runs(src):
             for r in src.lock["agents"].values() if r.get("status") == "waiting"]
 
 
-def cmd_answer(src, prefix, who, kind):
+def cmd_keygen(path, who):
+    """A new Ed25519 key pair. The secret is written to the file, readable by its owner only, and never shown."""
+    if os.path.exists(path):
+        raise ClaiError(f"{path} exists; a key file is never overwritten")
+    secret = os.urandom(32).hex()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(secret + "\n")
+    public = gate._signature.public_key(secret)
+    return {"ok": True, "keyfile": path, "public_key": public, "declare": f'key {quote(who or "person:<name>")} = "{public}"'}
+
+
+def read_secret(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            secret = fh.read().strip()
+    except OSError:
+        raise ClaiError(f"cannot read the key file {path}")
+    try:
+        gate._signature.public_key(secret)
+    except ValueError:
+        raise ClaiError(f"{path} does not hold a signing key (64 hex characters)")
+    return secret
+
+
+def cmd_answer(src, prefix, who, kind, keyfile=None):
     """Write an approval or a denial of a waiting request into its run's gate log. The gate decides if who may."""
     hits = [r for r in src.lock["agents"].values() if r.get("status") == "waiting" and r["waiting"]["id"].startswith(prefix)]
     if len(hits) != 1:
@@ -378,14 +416,22 @@ def cmd_answer(src, prefix, who, kind):
     if chain.head(log) != rid:
         raise ClaiError("this request was already answered; run the file again with --live")
     at = max(utc_now(), log[-1]["entry"]["when"])
+    signed = bool(src.rules.get(r["waiting"]["rule"], {}).get("keys"))
+    if signed and not keyfile:
+        raise ClaiError(f"rule {r['waiting']['rule']!r} needs a signed answer: add --key <your key file>")
+    sig = None
+    if keyfile:
+        sig = gate._signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", rid, who, at), read_secret(keyfile))
     try:
-        log = (gate.approve if kind == "approve" else gate.deny)(src.rules, log, who, rid, at)
+        log = (gate.approve if kind == "approve" else gate.deny)(src.rules, log, who, rid, at, sig)
     except ValueError as err:
+        if "bad signature" in str(err):
+            raise ClaiError(f"gate: bad signature: the key in {keyfile} is not the one this file declares for {who}")
         raise ClaiError(str(err))
     r["gate"], r["head"] = list(log), chain.head(log)
     src.save()
     return {"ok": True, "request": rid, "what": r["waiting"]["what"], "rule": r["waiting"]["rule"], "by": who,
-            "decision": "approved" if kind == "approve" else "denied"}
+            "decision": "approved" if kind == "approve" else "denied", "signed": sig is not None}
 
 
 def cmd_audit(src):
@@ -483,9 +529,9 @@ def make_agent(src, a, model, live, used, runs):
                         nxt = rec_gate[len(glog)]["entry"] if len(glog) < len(rec_gate) else None
                         if nxt and isinstance(nxt.get("detail"), dict) and nxt["detail"].get("ref") == rid:
                             if nxt["detail"].get("kind") == "approval":
-                                glog = gate.approve(src.rules, glog, nxt["who"], rid, nxt["when"])
+                                glog = gate.approve(src.rules, glog, nxt["who"], rid, nxt["when"], nxt["detail"].get("sig"))
                             elif nxt["detail"].get("kind") == "denial":
-                                glog = gate.deny(src.rules, glog, nxt["who"], rid, nxt["when"])
+                                glog = gate.deny(src.rules, glog, nxt["who"], rid, nxt["when"], nxt["detail"].get("sig"))
                         standing = gate.status(src.rules, glog, rid)
                     except ValueError as err:
                         raise ClaiError(f"agent {a['name']}: {err}")
@@ -559,7 +605,7 @@ def cmd_test(src, model, live):
 
 # ---------------------------------------------------------------- the structured view
 
-STARTS = ("needs", "budget", "intent", "example", "tool", "agent", "rule", "use", "let", "fn", "law", "test")
+STARTS = ("needs", "budget", "intent", "example", "tool", "agent", "rule", "key", "use", "let", "fn", "law", "test")
 PREC = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
 
 
@@ -713,6 +759,11 @@ def make_item(chunk, where):
         what, under = clai.unescape(m.group(2)), clai.unescape(m.group(3)) if m.group(3) else None
         item.update(kind="tool", name=m.group(1), what=what, under=under,
                     text=f"tool {m.group(1)} = {quote(what)}" + (f" under {quote(under)}" if under else ""))
+    elif word == "key":
+        m = re.fullmatch(r'key\s+("(?:\\.|[^"\\])*")\s*=\s*"([0-9a-f]{64})"', code, re.S)
+        if not m or not clai.unescape(m.group(1)):
+            raise ClaiError(f'{where}: write a key as: key "who" = "<public key, 64 hex characters>"')
+        item.update(kind="key", name=clai.unescape(m.group(1)), value=m.group(2), text=f'key {quote(clai.unescape(m.group(1)))} = "{m.group(2)}"')
     elif word == "rule":
         q = r'"(?:\\.|[^"\\])*"'
         m = re.fullmatch(rf'rule\s+({q})\s+(free|approval)(?:\s+by\s+({q}(?:\s*,\s*{q})*))?', code, re.S)
@@ -972,7 +1023,7 @@ def apply_ops(items, ops):
                 if i["kind"] == "intent":
                     params = [new if x == old else x for x in i["params"]]
                     text = f"intent {new if i['name'] == old else i['name']}({', '.join(params)}) = {quote(i['what'])}"
-                elif i["kind"] in ("needs", "budget", "use", "rule"):
+                elif i["kind"] in ("needs", "budget", "use", "rule", "key"):
                     continue
                 elif i["kind"] == "tool":
                     text = f"tool {new if i['name'] == old else i['name']} = {quote(i['what'])}" + (f" under {quote(i['under'])}" if i["under"] else "")
@@ -1068,12 +1119,18 @@ def main(argv):
                     print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}")
                 print(f"{len(runs)} request(s) waiting for an approval")
             return 0
+        keyfile = clai.take_flag(argv, "--key", True)
+        if len(argv) == 2 and argv[0] == "keygen":
+            out = cmd_keygen(argv[1], who)
+            print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
+                  f"secret key written to {out['keyfile']} (keep it private; nova never shows it)\nadd this line to the program:\n{out['declare']}")
+            return 0
         if len(argv) == 3 and argv[0] in ("approve", "deny"):
             if not who:
                 raise ClaiError(f"say who answers: nova {argv[0]} <file> <request id> --as <who>")
-            out = cmd_answer(Source(argv[1]), argv[2], who, argv[0])
+            out = cmd_answer(Source(argv[1]), argv[2], who, argv[0], keyfile)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
-                  f"{out['decision']} by {who}: {out['what']} under rule {out['rule']!r}. Continue the run with: nova test <file> --live")
+                  f"{out['decision']} by {who}{', signed' if out['signed'] else ''}: {out['what']} under rule {out['rule']!r}. Continue the run with: nova test <file> --live")
             return 0
         if len(argv) >= 2 and argv[0] == "audit":
             reports = [{"file": os.path.relpath(p), "runs": cmd_audit(Source(p))} for p in argv[1:]]

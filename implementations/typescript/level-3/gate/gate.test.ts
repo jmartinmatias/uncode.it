@@ -1,7 +1,8 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, done, status, audit, Rules } from './index';
+import { request, approve, deny, done, status, audit, approvalMessage, Rules } from './index';
+import { sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
 import { append, head, Chain } from '../../level-1/chain/index';
 
@@ -82,6 +83,30 @@ test('the gate does not change the log it was given', () => {
   const before = head(A3); approve(RULES, A3, 'person:ana', BIG, '2026-11-22T10:05:00Z');
   return A3.length === 3 && head(A3) === before && status(RULES, A3, BIG) === 'waiting';
 });
+
+// ---- signed approvals. The key pair is the public test key of RFC 8032, test 1, not a secret.
+const SK = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', PK = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
+const SIGNED: Rules = { 'wire-transfer': { approval: true, approvers: ['person:ana', 'person:ben'], keys: { 'person:ana': PK } } };
+const W1 = request(SIGNED, [], 'agent:pay-1', 'wire 9000 to ACME', 'wire-transfer', '2026-11-22T10:00:00Z', { amount: 9000 });
+const WIRE = head(W1), T5 = '2026-11-22T10:05:00Z';
+const YES = sign(approvalMessage('approval', WIRE, 'person:ana', T5), SK), NO = sign(approvalMessage('denial', WIRE, 'person:ana', T5), SK);
+const W2 = approve(SIGNED, W1, 'person:ana', WIRE, T5, YES);
+const W3 = done(SIGNED, W2, WIRE, '2026-11-22T10:05:01Z');
+test('signed: shared vectors', () => WIRE === '6f21277d2e49547860a93afb92c53e1643a8c980620893855db4f2e28381a059' && YES === 'a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c' && NO === '5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807' && head(W3) === 'cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38');
+test('signed: the approval is accepted and the log passes the audit', () => status(SIGNED, W2, WIRE) === 'allowed' && audit(SIGNED, W3).ok);
+test('signed: no signature, no approval', () => why(() => approve(SIGNED, W1, 'person:ana', WIRE, T5)) === 'gate: bad signature' &&
+  why(() => approve(SIGNED, W1, 'person:ana', WIRE, T5, '')) === 'gate: bad signature');
+test('signed: a signature for no is not a yes', () => why(() => approve(SIGNED, W1, 'person:ana', WIRE, T5, NO)) === 'gate: bad signature' &&
+  status(SIGNED, deny(SIGNED, W1, 'person:ana', WIRE, T5, NO), WIRE) === 'denied');
+test('signed: a signature does not move to another time, person or request', () => {
+  const other = request(SIGNED, W3, 'agent:pay-1', 'wire 9000 to ACME', 'wire-transfer', '2026-11-22T11:00:00Z', { amount: 9000 });
+  return why(() => approve(SIGNED, W1, 'person:ana', WIRE, '2026-11-22T10:05:01Z', YES)) === 'gate: bad signature' &&
+    why(() => approve(SIGNED, W1, 'person:ben', WIRE, T5, YES)) === 'gate: no key for approver' &&
+    why(() => approve(SIGNED, other, 'person:ana', head(other), '2026-11-22T11:05:00Z', YES)) === 'gate: bad signature';
+});
+test('signed: audit finds a swapped key and an unsigned approval slipped in', () =>
+  is(audit({ 'wire-transfer': { approval: true, approvers: ['person:ana'], keys: { 'person:ana': '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c' } } }, W3), 1, 'bad signature') &&
+  is(audit(SIGNED, slip(W1, 'person:ana', 'approve', T5, { kind: 'approval', ref: WIRE }, 'wire-transfer')), 1, 'bad signature'));
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -5,12 +5,14 @@ fn kind_of(r) = if type(r.detail) == "object" then get(r.detail, "kind", "") els
 fn ref_of(r) = get(r.detail, "ref", "")
 fn needs(rules, rule) = get(get(rules, rule, {}), "approval", false) == true
 fn approvers(rules, rule) = get(get(rules, rule, {}), "approvers", [])
+fn keys_of(rules, rule) = get(get(rules, rule, {}), "keys", {})
+fn approval_message(kind, id, who, when) = ["uncode-gate", kind, id, who, when]
 fn find(state, id) = fold(state, nothing, (acc, q) => if q.id == id then q else acc)
 fn set_status(state, id, st) = map(state, q => if q.id == id then {id: q.id, rule: q.rule, status: st, who: q.who} else q)
 fn good(state) = {reason: "", state: state}
 fn bad(state, reason) = {reason: reason, state: state}
 fn open_request(rules, state, r, seal) = if !has(rules, r.rule) then bad(state, "unknown rule") else good(state + [{id: seal, rule: r.rule, status: if needs(rules, r.rule) then "waiting" else "allowed", who: r.who}])
-fn decide(rules, state, r, k) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !needs(rules, q.rule) then bad(state, "no approval needed") else if q.status != "waiting" then bad(state, "already decided") else if r.who == q.who then bad(state, "self approval") else if len(approvers(rules, q.rule)) > 0 && !any(approvers(rules, q.rule), a => a == r.who) then bad(state, "not an approver") else good(set_status(state, q.id, if k == "approval" then "allowed" else "denied"))
+fn decide(rules, state, r, k) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !needs(rules, q.rule) then bad(state, "no approval needed") else if q.status != "waiting" then bad(state, "already decided") else if r.who == q.who then bad(state, "self approval") else if len(approvers(rules, q.rule)) > 0 && !any(approvers(rules, q.rule), a => a == r.who) then bad(state, "not an approver") else if len(keys(keys_of(rules, q.rule))) > 0 && !has(keys_of(rules, q.rule), r.who) then bad(state, "no key for approver") else if len(keys(keys_of(rules, q.rule))) > 0 && !verify_signature(approval_message(k, q.id, r.who, r.when), get(r.detail, "sig", ""), get(keys_of(rules, q.rule), r.who, "")) then bad(state, "bad signature") else good(set_status(state, q.id, if k == "approval" then "allowed" else "denied"))
 fn finish(state, r) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if q.status != "allowed" then bad(state, "not allowed") else if r.who != q.who then bad(state, "wrong actor") else good(set_status(state, q.id, "done"))
 fn step(rules, state, r, seal) = let k = kind_of(r) in if k == "request" then open_request(rules, state, r, seal) else if k == "approval" || k == "denial" then decide(rules, state, r, k) else if k == "done" then finish(state, r) else bad(state, "not a gate record")
 fn replay(rules, log) = fold(log, {at: 0, reason: "", state: []}, (s, link) => if s.reason != "" then s else let n = step(rules, s.state, link.entry, link.seal) in if n.reason != "" then {at: s.at, reason: n.reason, state: s.state} else {at: s.at + 1, reason: "", state: n.state})
@@ -20,6 +22,9 @@ fn put(rules, log, r) = let n = step(rules, state_of(rules, log), r, "") in if n
 fn request(rules, log, who, what, rule, when, data) = put(rules, log, make(who, what, rule, when, {data: data, kind: "request"}))
 fn answer(rules, log, who, id, when, k) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(who, if k == "approval" then "approve" else "deny", q.rule, when, {kind: k, ref: id}))
 fn approve(rules, log, who, id, when) = answer(rules, log, who, id, when, "approval")
+fn answer_signed(rules, log, who, id, when, k, sig) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(who, if k == "approval" then "approve" else "deny", q.rule, when, {kind: k, ref: id, sig: sig}))
+fn approve_signed(rules, log, who, id, when, sig) = answer_signed(rules, log, who, id, when, "approval", sig)
+fn deny_signed(rules, log, who, id, when, sig) = answer_signed(rules, log, who, id, when, "denial", sig)
 fn deny(rules, log, who, id, when) = answer(rules, log, who, id, when, "denial")
 fn done(rules, log, id, when) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(q.who, "done", q.rule, when, {kind: "done", ref: id}))
 fn status(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then "unknown" else q.status
@@ -34,9 +39,24 @@ let big = head(a3)
 let a4 = approve(rules, a3, "person:ana", big, "2026-11-22T10:05:00Z")
 let a5 = done(rules, a4, big, "2026-11-22T10:05:01Z")
 fn why(f) = try(f, m => m)
+# Signed approvals. The key is the public test key of RFC 8032, test 1; the signatures were made by the host.
+let signed_rules = {"wire-transfer": {approval: true, approvers: ["person:ana", "person:ben"], keys: {"person:ana": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"}}}
+let w1 = request(signed_rules, [], "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", {amount: 9000})
+let wire = head(w1)
+let ana_yes = "a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c"
+let ana_no = "5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807"
+let w2 = approve_signed(signed_rules, w1, "person:ana", wire, "2026-11-22T10:05:00Z", ana_yes)
+let w3 = done(signed_rules, w2, wire, "2026-11-22T10:05:01Z")
 
 test "shared vector: the head after five steps" = head(a5) == "4e139733498607a455f33d558511f1a1ba323b8a644c81357a4c01a017d3864f"
 test "shared vector: the id of the large request" = big == "38e7b62611f954362340a647867974ff795a649109b0a707194483be7ac10898"
+test "signed: shared vectors for the request id and the head" = wire == "6f21277d2e49547860a93afb92c53e1643a8c980620893855db4f2e28381a059" && head(w3) == "cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38"
+test "signed: the approval is accepted and the log passes the audit" = status(signed_rules, w2, wire) == "allowed" && audit(signed_rules, w3).ok
+test "signed: no signature, no approval" = why(() => approve(signed_rules, w1, "person:ana", wire, "2026-11-22T10:05:00Z")) == "gate: bad signature"
+test "signed: a signature for no is not a yes" = why(() => approve_signed(signed_rules, w1, "person:ana", wire, "2026-11-22T10:05:00Z", ana_no)) == "gate: bad signature" && status(signed_rules, deny_signed(signed_rules, w1, "person:ana", wire, "2026-11-22T10:05:00Z", ana_no), wire) == "denied"
+test "signed: a signature does not move to another time or person" = why(() => approve_signed(signed_rules, w1, "person:ana", wire, "2026-11-22T10:05:01Z", ana_yes)) == "gate: bad signature" && why(() => approve_signed(signed_rules, w1, "person:ben", wire, "2026-11-22T10:05:00Z", ana_yes)) == "gate: no key for approver"
+test "signed: a signature does not move to another request" = let other = request(signed_rules, w3, "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T11:00:00Z", {amount: 9000}) in why(() => approve_signed(signed_rules, other, "person:ana", head(other), "2026-11-22T10:05:00Z", ana_yes)) != "accepted" && why(() => approve_signed(signed_rules, other, "person:ana", head(other), "2026-11-22T11:05:00Z", ana_yes)) == "gate: bad signature"
+test "signed: audit with another public key rejects the old approval" = audit({"wire-transfer": {approval: true, approvers: ["person:ana"], keys: {"person:ana": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"}}}, w3) == {at: 1, ok: false, reason: "bad signature"}
 test "the whole log passes the audit" = audit(rules, a5) == {at: -1, ok: true, reason: ""} && audit(rules, []).ok
 test "a rule without approval is allowed at once" = status(rules, a1, small) == "allowed" && status(rules, a2, small) == "done"
 test "a rule with approval waits, then is allowed, then done" = status(rules, a3, big) == "waiting" && status(rules, a4, big) == "allowed" && status(rules, a5, big) == "done"

@@ -1,0 +1,16 @@
+# signature: check that a value was signed by the holder of a secret key. verify_signature is built in.
+# clai cannot sign: it holds no secrets, so signing is done by the host. The signatures below were
+# made with the public test key of RFC 8032, test 1.
+let pk = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+let pk2 = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+let sig_a = "65bbff138b20f7558b31dbc75d90ae68d51fb5f39bbd0d25724929ef509658b25ce917a76a9c5585efab0d193c2d1c9127eacd3af0c88d184a1fc2ec61e6a708"
+let sig_obj = "732355f894353da179584f13094ad323d063498542ee30ec6beda6b4982cb27c2c493d58eeb548cb221a7df23de0cf94fd07968aea6373d86c620362e6c76508"
+fn verify(value, sig, public) = verify_signature(value, sig, public)
+
+test "shared vector: the signature of a text" = verify("a", sig_a, pk)
+test "shared vector: the signature of a record" = verify({who: "person:ana"}, sig_obj, pk)
+test "another value or another key fails" = !verify("b", sig_a, pk) && !verify("a", sig_a, pk2) && !verify({who: "person:eve"}, sig_obj, pk)
+test "a signature for one value does not fit another" = !verify("a", sig_obj, pk) && !verify({who: "person:ana"}, sig_a, pk)
+test "malformed input is false, not an error" = !verify("a", "", pk) && !verify("a", sig_a, "") && !verify("a", 7, pk) && !verify("a", sig_a, nothing) && !verify(x => x, sig_a, pk)
+law nothing_else_carries_this_signature(x: Any) = x == "a" || !verify(x, sig_a, pk)
+law no_text_is_a_signature_of_a(s: Str) = !verify("a", s, pk)

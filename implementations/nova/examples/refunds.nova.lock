@@ -17,25 +17,25 @@
       },
       "rule": "lookups",
       "what": "order_total(\"A17\")",
-      "when": "2026-11-22T22:47:07Z",
+      "when": "2026-11-22T22:58:39Z",
       "who": "agent:handle"
      },
      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
-     "seal": "770c9d98ff5e177aca23903ad7ba322492d32999e03106d325c6fd403d6aa06a"
+     "seal": "d2b669bf7b85d68b29fe0f64143ed8ced45570df02e52b42f95e400278436af2"
     },
     {
      "entry": {
       "detail": {
        "kind": "done",
-       "ref": "770c9d98ff5e177aca23903ad7ba322492d32999e03106d325c6fd403d6aa06a"
+       "ref": "d2b669bf7b85d68b29fe0f64143ed8ced45570df02e52b42f95e400278436af2"
       },
       "rule": "lookups",
       "what": "done",
-      "when": "2026-11-22T22:47:07Z",
+      "when": "2026-11-22T22:58:39Z",
       "who": "agent:handle"
      },
-     "prev": "770c9d98ff5e177aca23903ad7ba322492d32999e03106d325c6fd403d6aa06a",
-     "seal": "edb704cd3f6dbf1ed6b524a62a09d3a35f012e02691c060b6eab38691ee55ae0"
+     "prev": "d2b669bf7b85d68b29fe0f64143ed8ced45570df02e52b42f95e400278436af2",
+     "seal": "ba0d396861ed67f7fa5eeae9d3eb152facb4411471b2598739ea7a0770d01d8e"
     },
     {
      "entry": {
@@ -50,28 +50,28 @@
       },
       "rule": "refunds-under-50",
       "what": "refund_small(\"A17\")",
-      "when": "2026-11-22T22:47:11Z",
+      "when": "2026-11-22T22:58:43Z",
       "who": "agent:handle"
      },
-     "prev": "edb704cd3f6dbf1ed6b524a62a09d3a35f012e02691c060b6eab38691ee55ae0",
-     "seal": "b277f60e49743c94b86f2fe15f9f9ec393e92bd63e0a2523a772816deee8b300"
+     "prev": "ba0d396861ed67f7fa5eeae9d3eb152facb4411471b2598739ea7a0770d01d8e",
+     "seal": "384614b48f0321b8aca15f9bd28bbff17198c13524189dd365f3573f8f009120"
     },
     {
      "entry": {
       "detail": {
        "kind": "done",
-       "ref": "b277f60e49743c94b86f2fe15f9f9ec393e92bd63e0a2523a772816deee8b300"
+       "ref": "384614b48f0321b8aca15f9bd28bbff17198c13524189dd365f3573f8f009120"
       },
       "rule": "refunds-under-50",
       "what": "done",
-      "when": "2026-11-22T22:47:11Z",
+      "when": "2026-11-22T22:58:43Z",
       "who": "agent:handle"
      },
-     "prev": "b277f60e49743c94b86f2fe15f9f9ec393e92bd63e0a2523a772816deee8b300",
-     "seal": "2a03c57ddff7baad76ecf15028e2b2f57969da06cf2c6bc75f91f4e39296c829"
+     "prev": "384614b48f0321b8aca15f9bd28bbff17198c13524189dd365f3573f8f009120",
+     "seal": "0344ab9697d60ad2dc4fbb765207f3150c5d57ce97063b38890a9bc07431e74e"
     }
    ],
-   "head": "2a03c57ddff7baad76ecf15028e2b2f57969da06cf2c6bc75f91f4e39296c829",
+   "head": "0344ab9697d60ad2dc4fbb765207f3150c5d57ce97063b38890a9bc07431e74e",
    "inputs": [
     "\"A17\""
    ],
@@ -104,25 +104,25 @@
       },
       "rule": "lookups",
       "what": "order_total(\"C90\")",
-      "when": "2026-11-22T22:47:25Z",
+      "when": "2026-11-22T22:58:55Z",
       "who": "agent:handle"
      },
      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
-     "seal": "5555a9d5f962ab5412dea67e2401046bd357f1a4e3f779a5a69c4dead602b8c4"
+     "seal": "585251dcb8543631c54493dc76f01351c0afe924808309460648711381724263"
     },
     {
      "entry": {
       "detail": {
        "kind": "done",
-       "ref": "5555a9d5f962ab5412dea67e2401046bd357f1a4e3f779a5a69c4dead602b8c4"
+       "ref": "585251dcb8543631c54493dc76f01351c0afe924808309460648711381724263"
       },
       "rule": "lookups",
       "what": "done",
-      "when": "2026-11-22T22:47:25Z",
+      "when": "2026-11-22T22:58:55Z",
       "who": "agent:handle"
      },
-     "prev": "5555a9d5f962ab5412dea67e2401046bd357f1a4e3f779a5a69c4dead602b8c4",
-     "seal": "6fc55190ea72123613b7525ed29db7b9d2b1b0d977c33be4bba104d2148d294d"
+     "prev": "585251dcb8543631c54493dc76f01351c0afe924808309460648711381724263",
+     "seal": "2ad0d978c76cc497c4bc7e92b6bbc1fdc31f51fa9293f2683036549959751ce8"
     },
     {
      "entry": {
@@ -137,28 +137,29 @@
       },
       "rule": "refunds-over-50",
       "what": "refund_large(\"C90\")",
-      "when": "2026-11-22T22:47:28Z",
+      "when": "2026-11-22T22:58:58Z",
       "who": "agent:handle"
      },
-     "prev": "6fc55190ea72123613b7525ed29db7b9d2b1b0d977c33be4bba104d2148d294d",
-     "seal": "0c2adc0afe051f7534d545c33836bdcab07267eb42b99317221b43ed74915019"
+     "prev": "2ad0d978c76cc497c4bc7e92b6bbc1fdc31f51fa9293f2683036549959751ce8",
+     "seal": "32a2674e0ad1492a13f2619ca8ddc1a2b16097630cd94b4149947245b39f0dad"
     },
     {
      "entry": {
       "detail": {
        "kind": "denial",
-       "ref": "0c2adc0afe051f7534d545c33836bdcab07267eb42b99317221b43ed74915019"
+       "ref": "32a2674e0ad1492a13f2619ca8ddc1a2b16097630cd94b4149947245b39f0dad",
+       "sig": "cd552e5f0a1c9cacacd7b25845b0dcdb0dba491f38194a18927e21f489ced2a1c60b08b11e2336ec6aa399da7c997571d712ab856c5d3335421ec66123c5b505"
       },
       "rule": "refunds-over-50",
       "what": "deny",
-      "when": "2026-11-22T22:47:33Z",
+      "when": "2026-11-22T22:59:04Z",
       "who": "person:ben"
      },
-     "prev": "0c2adc0afe051f7534d545c33836bdcab07267eb42b99317221b43ed74915019",
-     "seal": "c6e0c8e0e141ed4a66cff4e82838bf240400a40e09a1412e9d215ad528f4cf1a"
+     "prev": "32a2674e0ad1492a13f2619ca8ddc1a2b16097630cd94b4149947245b39f0dad",
+     "seal": "9978da89b870ed9c3b26defba1f7cd6595424cfdb985657d88ae1230ce62159b"
     }
    ],
-   "head": "c6e0c8e0e141ed4a66cff4e82838bf240400a40e09a1412e9d215ad528f4cf1a",
+   "head": "9978da89b870ed9c3b26defba1f7cd6595424cfdb985657d88ae1230ce62159b",
    "inputs": [
     "\"C90\""
    ],
@@ -191,25 +192,25 @@
       },
       "rule": "lookups",
       "what": "order_total(\"B80\")",
-      "when": "2026-11-22T22:47:19Z",
+      "when": "2026-11-22T22:58:49Z",
       "who": "agent:handle"
      },
      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
-     "seal": "6648528b41307cb5f1f12981564ca68ed053e25990faaccb33d49f527fcfcf27"
+     "seal": "d8af76db4df1a4803a14b1f2c28f59960ec6a338898b59810d8045aa7623203c"
     },
     {
      "entry": {
       "detail": {
        "kind": "done",
-       "ref": "6648528b41307cb5f1f12981564ca68ed053e25990faaccb33d49f527fcfcf27"
+       "ref": "d8af76db4df1a4803a14b1f2c28f59960ec6a338898b59810d8045aa7623203c"
       },
       "rule": "lookups",
       "what": "done",
-      "when": "2026-11-22T22:47:19Z",
+      "when": "2026-11-22T22:58:49Z",
       "who": "agent:handle"
      },
-     "prev": "6648528b41307cb5f1f12981564ca68ed053e25990faaccb33d49f527fcfcf27",
-     "seal": "1f5af9c69b046342b8b5d0d41a7776aa2b6046af9a904d879b3646b442c5fe7a"
+     "prev": "d8af76db4df1a4803a14b1f2c28f59960ec6a338898b59810d8045aa7623203c",
+     "seal": "733734e483cbc0c3355c63eb3864aced6ea7ff0264570ce1f8fe468d0b9c2a00"
     },
     {
      "entry": {
@@ -224,42 +225,43 @@
       },
       "rule": "refunds-over-50",
       "what": "refund_large(\"B80\")",
-      "when": "2026-11-22T22:47:22Z",
+      "when": "2026-11-22T22:58:52Z",
       "who": "agent:handle"
      },
-     "prev": "1f5af9c69b046342b8b5d0d41a7776aa2b6046af9a904d879b3646b442c5fe7a",
-     "seal": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd"
+     "prev": "733734e483cbc0c3355c63eb3864aced6ea7ff0264570ce1f8fe468d0b9c2a00",
+     "seal": "c36d6f7fbed38a33cd43fb14d5638519a8fe77b0afcaf8ba50d09df902b34ad0"
     },
     {
      "entry": {
       "detail": {
        "kind": "approval",
-       "ref": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd"
+       "ref": "c36d6f7fbed38a33cd43fb14d5638519a8fe77b0afcaf8ba50d09df902b34ad0",
+       "sig": "4fb844f8f321b192b36985f5e05206a1ed5b5b4c96f9af2b7817efa44a434465a9afe12c4654607e22dbc90e6d741aee2a89d4affdf6d4319d6e52757839ba06"
       },
       "rule": "refunds-over-50",
       "what": "approve",
-      "when": "2026-11-22T22:47:33Z",
+      "when": "2026-11-22T22:59:04Z",
       "who": "person:ana"
      },
-     "prev": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd",
-     "seal": "60e152fcea9a27bddd1aeb04f8cb858e2dc7405b2c090761844b85fd283ea090"
+     "prev": "c36d6f7fbed38a33cd43fb14d5638519a8fe77b0afcaf8ba50d09df902b34ad0",
+     "seal": "c912606ff0be82758278cfaa09d873579a9ce325a17d083551bc62213a527d2c"
     },
     {
      "entry": {
       "detail": {
        "kind": "done",
-       "ref": "39813a736df2d478ea1ffe7aa6ee05541943b9d4609ac0aff5cc51772ed393cd"
+       "ref": "c36d6f7fbed38a33cd43fb14d5638519a8fe77b0afcaf8ba50d09df902b34ad0"
       },
       "rule": "refunds-over-50",
       "what": "done",
-      "when": "2026-11-22T22:47:33Z",
+      "when": "2026-11-22T22:59:04Z",
       "who": "agent:handle"
      },
-     "prev": "60e152fcea9a27bddd1aeb04f8cb858e2dc7405b2c090761844b85fd283ea090",
-     "seal": "d0e7eeebab4a9b95177935b20a7ac94e173c751be7c05a76e385d1dc373dea6c"
+     "prev": "c912606ff0be82758278cfaa09d873579a9ce325a17d083551bc62213a527d2c",
+     "seal": "31c257e3cb91dd2f3de36947873b3e5be16ba6c165eb86b269d695bc93542ef2"
     }
    ],
-   "head": "d0e7eeebab4a9b95177935b20a7ac94e173c751be7c05a76e385d1dc373dea6c",
+   "head": "31c257e3cb91dd2f3de36947873b3e5be16ba6c165eb86b269d695bc93542ef2",
    "inputs": [
     "\"B80\""
    ],

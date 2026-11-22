@@ -57,3 +57,22 @@ Each entry below is added with the record brick directly, not through the gate:
 |---|---|
 | id of the large request (head after step 3) | `38e7b62611f954362340a647867974ff795a649109b0a707194483be7ac10898` |
 | head after step 5 | `4e139733498607a455f33d558511f1a1ba323b8a644c81357a4c01a017d3864f` |
+
+## S12: Signed approvals
+Rules: "wire-transfer": approval by "person:ana" or "person:ben", keys { "person:ana": RFC 8032 public key 1 }.
+Request by "agent:pay-1": "wire 9000 to ACME", 2026-11-22T10:00:00Z, data {amount: 9000}. Ana signs her approval at 10:05:00 with RFC 8032 secret key 1 (a published test key).
+- with her signature: allowed; after done at 10:05:01 the audit passes
+- with no signature, or an empty one: "gate: bad signature"
+- with her signature of a denial used as an approval: "gate: bad signature"; used as a denial: denied
+- with her approval signature but another time: "gate: bad signature"
+- "person:ben", on the list but with no key: "gate: no key for approver"
+- her signature offered for a second, identical-looking request: "gate: bad signature"
+- audit with a different public key listed for ana: { ok: false, at: 1, reason: "bad signature" }
+- an unsigned approval record added around the gate: audit fails at 1, "bad signature"
+
+| What | Value |
+|---|---|
+| request id | `6f21277d2e49547860a93afb92c53e1643a8c980620893855db4f2e28381a059` |
+| ana's approval signature | `a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c` |
+| ana's denial signature | `5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807` |
+| head after done | `cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38` |

@@ -1,11 +1,16 @@
 # An agent that handles refund requests. Every tool call goes through the gate:
-# looking things up is free, a small refund is free, a large refund needs ana or ben.
+# looking things up is free, a small refund is free, a large refund needs the signature of ana or ben.
 needs model
 budget 20
 
 rule "lookups" free
 rule "refunds-under-50" free
 rule "refunds-over-50" approval by "person:ana", "person:ben"
+
+# The public keys of the two approvers. An approval counts only when signed with the matching secret key.
+# (The secret keys used to record this example were thrown away after the run.)
+key "person:ana" = "20900c0fc732754303ac8f686a1948369fc2c3b84a9f9a9d5fd8ab2fd0f4a196"
+key "person:ben" = "d68045dba61bc06d3fc00919e2ee1d6753442d859d25bf16874ab041d8956099"
 
 let orders = {A17: 12.5, B80: 80, C90: 95}
 fn order_total(id) = if has(orders, id) then get(orders, id, nothing) else nothing

@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Self-test of nova's gate, with a scripted model: wait, refuse wrong approvers, approve, deny,
-resume, replay, audit, and three ways of tampering. Run: python3 implementations/nova/gate_selftest.py"""
+"""Self-test of nova's gate, with a scripted model: wait, refuse wrong approvers and wrong keys,
+sign an approval and a denial, resume, replay, audit, and four ways of tampering, including a
+rewritten log with a forged approval. The keys are made for the test and deleted with it.
+Run: python3 implementations/nova/gate_selftest.py"""
+import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +35,21 @@ with tempfile.TemporaryDirectory() as tmp:
     # nova finds clai and the gate relative to itself, so only the program moves
     f = os.path.join(tmp, "refunds.nova")
     shutil.copy(os.path.join(HERE, "examples", "refunds.nova"), f)
+    keyfile, declared = {}, {}
+    for name in ("ana", "ben", "eve"):
+        keyfile[name] = os.path.join(tmp, name + ".key")
+        code, out = nova("keygen", keyfile[name], "--as", "person:" + name, "--json")
+        declared[name] = json.loads(out)["declare"]
+    with open(keyfile["ana"]) as fh:
+        secret = fh.read().strip()
+    check("keygen keeps the secret out of its output and locks the file", secret not in out and oct(os.stat(keyfile["ana"]).st_mode)[-3:] == "600")
+    with open(f) as fh:
+        text = fh.read()
+    text = re.sub(r'key "person:ana" = "[0-9a-f]{64}"', declared["ana"], text)
+    text = re.sub(r'key "person:ben" = "[0-9a-f]{64}"', declared["ben"], text)
+    check("the test program declares the test keys", declared["ana"] in text and declared["ben"] in text)
+    with open(f, "w") as fh:
+        fh.write(text)
     lock = f + ".lock"
     script = os.path.join(tmp, "replies.json")
 
@@ -48,18 +67,24 @@ with tempfile.TemporaryDirectory() as tmp:
     check("pending lists both requests", sorted(waiting) == ['"B80"', '"C90"'], out)
     b80, c90 = waiting['"B80"'], waiting['"C90"']
 
-    code, out = nova("approve", f, b80[:12], "--as", "agent:handle")
+    code, out = nova("approve", f, b80[:12], "--as", "agent:handle", "--key", keyfile["eve"])
     check("the agent cannot approve its own request", code == 1 and "self approval" in out, out)
-    code, out = nova("approve", f, b80[:12], "--as", "person:eve")
-    check("someone not on the list cannot approve", code == 1 and "not an approver" in out, out)
+    code, out = nova("approve", f, b80[:12], "--as", "person:eve", "--key", keyfile["eve"])
+    check("someone not on the list cannot approve, even with a key", code == 1 and "not an approver" in out, out)
+    code, out = nova("approve", f, b80[:12], "--as", "person:ana")
+    check("ana's name without her key is refused", code == 1 and "needs a signed answer" in out, out)
+    code, out = nova("approve", f, b80[:12], "--as", "person:ana", "--key", keyfile["ben"])
+    check("ana's name with ben's key is refused", code == 1 and "bad signature" in out, out)
     code, out = nova("test", f)
     check("without an approval the run stays stopped", code == 1 and "waits for an approval" in out, out)
-    code, out = nova("approve", f, b80[:12], "--as", "person:ana")
-    check("ana approves", code == 0 and "approved by person:ana" in out, out)
-    code, out = nova("approve", f, b80[:12], "--as", "person:ben")
+    with open(lock) as fh:
+        before_answer = fh.read()
+    code, out = nova("approve", f, b80[:12], "--as", "person:ana", "--key", keyfile["ana"])
+    check("ana approves with her key", code == 0 and "approved by person:ana, signed" in out, out)
+    code, out = nova("approve", f, b80[:12], "--as", "person:ben", "--key", keyfile["ben"])
     check("a request is answered once", code == 1, out)
-    code, out = nova("deny", f, c90[:12], "--as", "person:ben")
-    check("ben denies", code == 0 and "denied by person:ben" in out, out)
+    code, out = nova("deny", f, c90[:12], "--as", "person:ben", "--key", keyfile["ben"])
+    check("ben denies with his key", code == 0 and "denied by person:ben, signed" in out, out)
 
     code, out = run_live(['{"answer": "refunded"}', '{"answer": "escalated"}'])
     check("both runs continue from where they stopped and finish", code == 0, out)
@@ -88,6 +113,25 @@ with tempfile.TemporaryDirectory() as tmp:
         json.dump(data, fh)
     code, out = nova("audit", f)
     check("tamper 2: a cut log fails the audit", code == 1 and "cut" in out, out)
+
+    # The strongest forger: can rewrite the whole lock file and recompute every seal, but has no key.
+    spec = importlib.util.spec_from_file_location("gate_for_selftest", os.path.join(HERE, "..", "python", "level-3", "gate", "__init__.py"))
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    data = json.loads(before_answer)
+    for r in data["agents"].values():
+        if r["inputs"] == ['"B80"']:
+            log = tuple(r["gate"])
+            when = log[-1]["entry"]["when"]
+            for sig in (None, "00" * 64):
+                detail = {"kind": "approval", "ref": b80} if sig is None else {"kind": "approval", "ref": b80, "sig": sig}
+                forged = g._record.add(log, g._record.make("person:ana", "approve", "refunds-over-50", when, detail))
+                r["gate"], r["head"] = list(forged), g._chain.head(forged)
+                with open(lock, "w") as fh:
+                    json.dump(data, fh)
+                code, out = nova("audit", f)
+                check(f"tamper 3: a rewritten log with {'an unsigned' if sig is None else 'a made-up'} approval by ana fails the audit",
+                      code == 1 and "bad signature" in out, out)
 
     with open(lock, "w") as fh:
         fh.write(good)

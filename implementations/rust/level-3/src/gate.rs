@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use uncode_level0::is_type::Value;
 use uncode_level1::chain::Link;
+use uncode_level1::signature;
 use uncode_level2::record::{self, Check, Record};
 
 /// Whether an action needs an approval and who may give it.
@@ -13,6 +14,13 @@ use uncode_level2::record::{self, Check, Record};
 pub struct Rule {
     pub approval: bool,
     pub approvers: Vec<String>,
+    /// who -> public key; when not empty, every approval or denial must be signed by a listed approver.
+    pub keys: BTreeMap<String, String>,
+}
+
+/// What an approver signs: the decision ("approval" or "denial"), the request it answers, who they are, and when.
+pub fn approval_message(kind: &str, id: &str, who: &str, when: &str) -> Value {
+    Value::List(["uncode-gate", kind, id, who, when].iter().map(|x| Value::Str(x.to_string())).collect())
 }
 
 pub type Rules = BTreeMap<String, Rule>;
@@ -77,6 +85,13 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     if !rule.approvers.is_empty() && !rule.approvers.contains(&r.who) {
         return "not an approver";
     }
+    if !rule.keys.is_empty() {
+        let Some(key) = rule.keys.get(&r.who) else { return "no key for approver" };
+        let sig = if let Some(Value::Str(s)) = d.get("sig") { s.as_str() } else { "" };
+        if !signature::verify(&approval_message(kind, id, &r.who, &r.when), sig, key) {
+            return "bad signature";
+        }
+    }
     q.status = if kind == "approval" { Status::Allowed } else { Status::Denied };
     ""
 }
@@ -126,19 +141,32 @@ pub fn request(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, w
     put(rules, log, record::make(who, what, rule, when, detail("request", "data", data))?)
 }
 
-fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &str, what: &str) -> Result<Vec<Link>, String> {
+fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &str, what: &str, sig: Option<&str>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
-    put(rules, log, record::make(who, what, &q.rule, when, detail(kind, "ref", Value::Str(id.to_string())))?)
+    let mut d = detail(kind, "ref", Value::Str(id.to_string()));
+    if let (Value::Object(m), Some(sig)) = (&mut d, sig) {
+        m.insert("sig".to_string(), Value::Str(sig.to_string()));
+    }
+    put(rules, log, record::make(who, what, &q.rule, when, d)?)
 }
 
 pub fn approve(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "approval", "approve")
+    answer(rules, log, who, id, when, "approval", "approve", None)
 }
 
 /// A denial is final.
 pub fn deny(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
-    answer(rules, log, who, id, when, "denial", "deny")
+    answer(rules, log, who, id, when, "denial", "deny", None)
+}
+
+/// For a rule that lists keys: sig is the approver's signature of approval_message("approval", id, who, when).
+pub fn approve_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, sig: &str) -> Result<Vec<Link>, String> {
+    answer(rules, log, who, id, when, "approval", "approve", Some(sig))
+}
+
+pub fn deny_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, sig: &str) -> Result<Vec<Link>, String> {
+    answer(rules, log, who, id, when, "denial", "deny", Some(sig))
 }
 
 /// Record that the requester carried the action out. Refused unless the request is allowed.
@@ -164,9 +192,9 @@ mod tests {
 
     fn rules() -> Rules {
         Rules::from([
-            (OVER.to_string(), Rule { approval: true, approvers: vec!["person:ana".into(), "person:ben".into()] }),
+            (OVER.to_string(), Rule { approval: true, approvers: vec!["person:ana".into(), "person:ben".into()], ..Rule::default() }),
             ("refunds-under-50".to_string(), Rule::default()),
-            ("delete-account".to_string(), Rule { approval: true, approvers: vec![] }),
+            ("delete-account".to_string(), Rule { approval: true, ..Rule::default() }),
         ])
     }
     fn amount(x: f64) -> Value {
@@ -254,8 +282,44 @@ mod tests {
         forged[3].entry = ben.value();
         assert_eq!(audit(&r, &forged), found(3, "broken link"));
         let mut strict = rules();
-        strict.insert(OVER.into(), Rule { approval: true, approvers: vec!["person:ben".into()] });
+        strict.insert(OVER.into(), Rule { approval: true, approvers: vec!["person:ben".into()], ..Rule::default() });
         assert_eq!(audit(&strict, &a[5]), found(3, "not an approver"));
+    }
+
+    // Signed approvals. The key pair is the public test key of RFC 8032, test 1, not a secret.
+    #[test]
+    fn signed_approvals() {
+        const SK: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+        const PK: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+        const T5: &str = "2026-11-22T10:05:00Z";
+        let rule = |approvers: &[&str], key: &str| Rule {
+            approval: true,
+            approvers: approvers.iter().map(|x| x.to_string()).collect(),
+            keys: BTreeMap::from([("person:ana".to_string(), key.to_string())]),
+        };
+        let signed = Rules::from([("wire-transfer".to_string(), rule(&["person:ana", "person:ben"], PK))]);
+        let w1 = request(&signed, &[], "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", amount(9000.0)).unwrap();
+        let wire = chain::head(&w1);
+        let yes = signature::sign(&approval_message("approval", &wire, "person:ana", T5), SK).unwrap();
+        let no = signature::sign(&approval_message("denial", &wire, "person:ana", T5), SK).unwrap();
+        let w2 = approve_signed(&signed, &w1, "person:ana", &wire, T5, &yes).unwrap();
+        let w3 = done(&signed, &w2, &wire, "2026-11-22T10:05:01Z").unwrap();
+        assert_eq!(wire, "6f21277d2e49547860a93afb92c53e1643a8c980620893855db4f2e28381a059");
+        assert_eq!(yes, "a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c");
+        assert_eq!(no, "5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807");
+        assert_eq!(chain::head(&w3), "cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38");
+        assert!(status(&signed, &w2, &wire) == Ok(Status::Allowed) && audit(&signed, &w3).ok);
+        assert_eq!(why(approve(&signed, &w1, "person:ana", &wire, T5)), "gate: bad signature");
+        assert_eq!(why(approve_signed(&signed, &w1, "person:ana", &wire, T5, &no)), "gate: bad signature");
+        assert_eq!(why(deny_signed(&signed, &w1, "person:ana", &wire, T5, &no)), "accepted");
+        assert_eq!(why(approve_signed(&signed, &w1, "person:ana", &wire, "2026-11-22T10:05:01Z", &yes)), "gate: bad signature");
+        assert_eq!(why(approve_signed(&signed, &w1, "person:ben", &wire, T5, &yes)), "gate: no key for approver");
+        let other = request(&signed, &w3, "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T11:00:00Z", amount(9000.0)).unwrap();
+        assert_eq!(why(approve_signed(&signed, &other, "person:ana", &chain::head(&other), "2026-11-22T11:05:00Z", &yes)), "gate: bad signature");
+        let swapped = Rules::from([("wire-transfer".to_string(), rule(&["person:ana"], "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"))]);
+        assert_eq!(audit(&swapped, &w3), found(1, "bad signature"));
+        let unsigned = slip(&w1, "person:ana", "approve", "wire-transfer", T5, detail("approval", "ref", Value::Str(wire.clone())));
+        assert_eq!(audit(&signed, &unsigned), found(1, "bad signature"));
     }
 
     #[test]

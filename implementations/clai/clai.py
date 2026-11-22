@@ -546,8 +546,32 @@ def b_hash(v):
     return hashlib.sha256(canonical(v)).hexdigest()
 
 
+_ED = []
+
+
+def b_verify_signature(value, sig, public):
+    """Ed25519 check of a signature over hash(value). The arithmetic lives in the Python level 1
+    signature brick; clai itself cannot sign, because it holds no secrets."""
+    if not _ED:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "level-1", "signature", "__init__.py")
+        need(os.path.exists(path), "verify_signature: the signature brick is not installed beside clai")
+        spec = importlib.util.spec_from_file_location("uncode_signature_for_clai", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _ED.append(mod)
+    ok = lambda t, n: isinstance(t, str) and len(t) == n and all(c in "0123456789abcdef" for c in t)
+    if not (ok(sig, 128) and ok(public, 64)):
+        return False
+    try:
+        return _ED[0].ed25519_verify(bytes.fromhex(public), b_hash(value).encode("ascii"), bytes.fromhex(sig))
+    except ClaiError:
+        return False
+
+
 BUILTINS = {
     "hash": Builtin(b_hash, 1, "hash"),
+    "verify_signature": Builtin(b_verify_signature, 3, "verify_signature"),
     "canonical": Builtin(lambda v: canonical(v).decode("utf-8"), 1, "canonical"),
     "len": Builtin(lambda x: len(x), 1, "len"),
     "map": Builtin(lambda xs, f: tuple(call(f, [x]) for x in xs), 2, "map"),

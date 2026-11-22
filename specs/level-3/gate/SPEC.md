@@ -17,6 +17,8 @@ audit(rules, log)                                  → { ok, at, reason }
 Where:
   rules: { <rule id>: { approval: boolean, approvers: list of who } }
          approvers empty: anyone other than the requester may approve
+         keys (optional): { who: public key }. When given, an approval or denial counts only if it is
+         signed by an approver whose key is listed
   log:   a level 2 record log
   The records written carry, in detail:
     { kind: "request", data }   { kind: "approval", ref: id }   { kind: "denial", ref: id }   { kind: "done", ref: id }
@@ -31,6 +33,13 @@ Where:
 - `done` is refused unless the request is allowed ("not allowed"). After `done` the request is
   done, so an action is recorded once.
 - A denial is final.
+- **Signed approvals.** When the rule lists keys, `approve` and `deny` take a signature: the level 1
+  signature, by the approver, of `["uncode-gate", kind, id, who, when]` with kind "approval" or
+  "denial". It is stored in the record's detail as `sig`. Refused: an approver with no listed key
+  ("no key for approver"), a missing or wrong signature ("bad signature"). Because the message
+  names the decision, the request, the person and the time, a signature cannot be reused for
+  another of any of them. `audit` checks every signature again, so someone who rewrites the whole
+  log and recomputes every seal still cannot add an approval.
 - A request under a rule that is not in `rules` is refused ("unknown rule").
 - Errors read "gate: " followed by the reason. Errors from the record below pass through
   (for example "record: time goes backwards").
@@ -48,8 +57,9 @@ Where:
 ## What it does not do
 - **It does not run the action.** `done` records that the requester says it ran. The caller must
   call the gate before acting; the next step up (agents) makes that automatic.
-- **It does not prove who approved.** "person:ana" is a claim in a record. Proving it needs her
-  signature (level −1, contract 12) on the record.
+- **Without keys, it does not prove who approved.** "person:ana" is then a claim in a record. List
+  keys on the rule to require signatures. With keys, the proof is as good as the secrecy of ana's
+  key and the protection of the place where her public key is listed.
 - **It does not version the rules.** The rules are an input. Keep them where the log's keeper
   cannot change them, or log each change of rules as a record.
 - **One approval, not several.** A rule cannot ask for two approvers yet.

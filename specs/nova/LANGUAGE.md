@@ -87,6 +87,18 @@ file declares rules, every tool an agent uses must be `under` one. Then, for eac
    continues the run from where it stopped. A denial goes back to the model as a refusal, and it
    has to answer without that tool.
 
+**Signed answers.** Declare the approvers' public keys and an answer counts only when signed:
+
+```
+key "person:ana" = "20900c0f...f4a196"
+```
+
+`nova keygen <keyfile> --as person:ana` makes a key pair: the secret goes into the file (readable
+by its owner only) and nova prints the `key` line to add. `nova approve <file> <id> --as person:ana
+--key <keyfile>` signs the decision, the request id, the name and the time (Ed25519, uncode's level
+1 `signature`). Refused: no key file, a key that is not the one declared for that name, a person
+not on the rule's list. `nova audit` checks every signature again. nova never prints a secret key.
+
 The log is a level 1 chain of level 2 records, kept in the lock file with its head.
 
 | Command | What it checks |
@@ -96,13 +108,16 @@ The log is a level 1 chain of level 2 records, kept in the lock file with its he
 
 `examples/refunds.nova` was run on 22 Nov 2026 with `claude -p --model claude-haiku-5-5`: a small
 refund went straight through, a large one waited and ran after ana's approval, another was denied
-by ben and the agent escalated. `gate_selftest.py` repeats that with a scripted model and then
-tampers with the lock file three ways; CI runs it.
+by ben and the agent escalated. The approval and the denial were signed with keys made for the run; the secret halves were deleted
+afterwards. `gate_selftest.py` repeats that with a scripted model and its own keys, then tampers
+with the lock file four ways, including a rewritten log with a forged approval; CI runs it.
 
 Limits: the time comes from the machine's clock on a live run and from the lock file on a replay.
-`--as` is a name typed by whoever runs the command, not a proof of identity: that needs a
-signature. The lock file holds the log, so whoever can rewrite the whole lock file can forge a
-consistent one; keep the head somewhere else. Tools are still pure functions, so the gate guards
+Without `key` lines, `--as` is a name typed by whoever runs the command. With them, an answer is
+as trustworthy as the secrecy of the key file and the protection of the program file, where the
+public keys are declared: whoever can edit the program can declare their own key. Whoever can
+rewrite the whole lock file can still cut a log short or drop a run, so keep the heads somewhere
+else; what they can no longer do is add an approval. Tools are still pure functions, so the gate guards
 decisions, not yet effects on the outside world.
 
 ## What is checked, and what is not
@@ -139,5 +154,5 @@ lock files are committed, which is why CI needs no model.
 ## Not there yet
 
 Tools that act on the world (files, network, messages) and the permissions they would need,
-agents calling agents, memory between runs, signed approvals, rules that need two approvers, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
+agents calling agents, memory between runs, rules that need two approvers, key expiry and revocation, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
 pure functions, anything with files, network or time. Levels of uncode are not written in nova.

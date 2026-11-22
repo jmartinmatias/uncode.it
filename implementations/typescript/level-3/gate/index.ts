@@ -6,13 +6,18 @@
  * (specs/level-3/gate/SPEC.md; proofs in proofs/lean/Uncode/Level3.lean).
  */
 import { Chain } from '../../level-1/chain/index';
+import { verify } from '../../level-1/signature/index';
 import { Check, DecisionRecord, add, check, make } from '../../level-2/record/index';
 
-/** approvers: who may approve; empty or absent means anyone other than the requester. */
-export interface Rule { approval: boolean; approvers?: readonly string[] }
+/** approvers: who may approve; empty or absent means anyone other than the requester.
+ *  keys: who -> public key; when given, every approval or denial must be signed by a listed approver. */
+export interface Rule { approval: boolean; approvers?: readonly string[]; keys?: Readonly<Record<string, string>> }
 export type Rules = Readonly<Record<string, Rule>>;
 export type Status = 'allowed' | 'waiting' | 'denied' | 'done' | 'unknown';
 export interface Audit { ok: boolean; at: number; reason: string }
+
+/** What an approver signs: the decision, the request it answers, who they are, and when. */
+export const approvalMessage = (kind: 'approval' | 'denial', id: string, who: string, when: string): string[] => ['uncode-gate', kind, id, who, when];
 
 interface Req { who: string; rule: string; status: Status }
 type State = Map<string, Req>;
@@ -22,7 +27,7 @@ const needs = (rules: Rules, rule: string): boolean => has(rules, rule) && rules
 
 /** Apply one record to the state. Returns the reason it is refused, or '' when accepted. */
 function step(rules: Rules, state: State, r: DecisionRecord, seal: string): string {
-  const d = r.detail as { kind?: unknown; ref?: unknown } | null;
+  const d = r.detail as { kind?: unknown; ref?: unknown; sig?: unknown } | null;
   const kind = typeof d === 'object' && d !== null ? d.kind : undefined;
   if (kind === 'request') {
     if (!has(rules, r.rule)) return 'unknown rule';
@@ -43,6 +48,11 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string): stri
   if (r.who === q.who) return 'self approval';
   const approvers = rules[q.rule].approvers ?? [];
   if (approvers.length > 0 && !approvers.includes(r.who)) return 'not an approver';
+  const keys = rules[q.rule].keys ?? {};
+  if (Object.keys(keys).length > 0) {
+    if (!Object.prototype.hasOwnProperty.call(keys, r.who)) return 'no key for approver';
+    if (!verify(approvalMessage(kind, d!.ref as string, r.who, r.when), d!.sig, keys[r.who])) return 'bad signature';
+  }
   q.status = kind === 'approval' ? 'allowed' : 'denied';
   return '';
 }
@@ -79,13 +89,14 @@ function put(rules: Rules, log: Chain, r: DecisionRecord): Chain {
 export const request = (rules: Rules, log: Chain, who: string, what: string, rule: string, when: string, data: unknown = null): Chain =>
   put(rules, log, make(who, what, rule, when, { kind: 'request', data }));
 
-function answer(rules: Rules, log: Chain, who: string, id: string, when: string, kind: 'approval' | 'denial'): Chain {
+function answer(rules: Rules, log: Chain, who: string, id: string, when: string, kind: 'approval' | 'denial', sig?: string): Chain {
   const q = stateOf(rules, log).get(id);
   if (!q) throw new Error('gate: no such request');
-  return put(rules, log, make(who, kind === 'approval' ? 'approve' : 'deny', q.rule, when, { kind, ref: id }));
+  return put(rules, log, make(who, kind === 'approval' ? 'approve' : 'deny', q.rule, when, sig === undefined ? { kind, ref: id } : { kind, ref: id, sig }));
 }
-export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string): Chain => answer(rules, log, who, id, when, 'approval');
-export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string): Chain => answer(rules, log, who, id, when, 'denial');
+/** sig: the approver's signature of approvalMessage('approval', id, who, when), when the rule lists keys. */
+export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'approval', sig);
+export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'denial', sig);
 
 /** Record that the requester carried the action out. Refused unless the request is allowed. */
 export function done(rules: Rules, log: Chain, id: string, when: string): Chain {
@@ -96,4 +107,4 @@ export function done(rules: Rules, log: Chain, id: string, when: string): Chain 
 
 export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(rules, log).get(id)?.status ?? 'unknown';
 
-export default { request, approve, deny, done, status, audit };
+export default { request, approve, deny, done, status, audit, approvalMessage };

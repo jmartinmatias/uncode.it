@@ -115,3 +115,51 @@ def test_the_gate_does_not_change_the_log_it_was_given():
     before = chain.head(A3)
     g.approve(RULES, A3, "person:ana", BIG, "2026-11-22T10:05:00Z")
     assert len(A3) == 3 and chain.head(A3) == before and g.status(RULES, A3, BIG) == "waiting"
+
+
+# ---- signed approvals. The key pair is the public test key of RFC 8032, test 1, not a secret.
+SK, PK = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+PK2 = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+SIGNED = {"wire-transfer": {"approval": True, "approvers": ["person:ana", "person:ben"], "keys": {"person:ana": PK}}}
+W1 = g.request(SIGNED, (), "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", {"amount": 9000})
+WIRE, T5 = chain.head(W1), "2026-11-22T10:05:00Z"
+YES = g._signature.sign(g.approval_message("approval", WIRE, "person:ana", T5), SK)
+NO = g._signature.sign(g.approval_message("denial", WIRE, "person:ana", T5), SK)
+W2 = g.approve(SIGNED, W1, "person:ana", WIRE, T5, YES)
+W3 = g.done(SIGNED, W2, WIRE, "2026-11-22T10:05:01Z")
+
+
+def test_signed_shared_vectors():
+    assert WIRE == "6f21277d2e49547860a93afb92c53e1643a8c980620893855db4f2e28381a059"
+    assert YES == "a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c"
+    assert NO == "5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807"
+    assert chain.head(W3) == "cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38"
+
+
+def test_signed_approval_is_accepted_and_audited():
+    assert g.status(SIGNED, W2, WIRE) == "allowed" and g.audit(SIGNED, W3) == OK
+
+
+def test_no_signature_no_approval():
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5)) == "gate: bad signature"
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5, "")) == "gate: bad signature"
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5, 7)) == "gate: bad signature"
+
+
+def test_a_signature_for_no_is_not_a_yes():
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, T5, NO)) == "gate: bad signature"
+    assert g.status(SIGNED, g.deny(SIGNED, W1, "person:ana", WIRE, T5, NO), WIRE) == "denied"
+
+
+def test_a_signature_does_not_move_to_another_time_person_or_request():
+    assert why(lambda: g.approve(SIGNED, W1, "person:ana", WIRE, "2026-11-22T10:05:01Z", YES)) == "gate: bad signature"
+    assert why(lambda: g.approve(SIGNED, W1, "person:ben", WIRE, T5, YES)) == "gate: no key for approver"
+    other = g.request(SIGNED, W3, "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T11:00:00Z", {"amount": 9000})
+    assert why(lambda: g.approve(SIGNED, other, "person:ana", chain.head(other), "2026-11-22T11:05:00Z", YES)) == "gate: bad signature"
+
+
+def test_audit_finds_a_forged_or_swapped_signature():
+    other_key = {"wire-transfer": {**SIGNED["wire-transfer"], "keys": {"person:ana": PK2}}}
+    assert g.audit(other_key, W3) == {"ok": False, "at": 1, "reason": "bad signature"}
+    slipped = record.add(W1, record.make("person:ana", "approve", "wire-transfer", T5, {"kind": "approval", "ref": WIRE}))
+    assert g.audit(SIGNED, slipped) == {"ok": False, "at": 1, "reason": "bad signature"}

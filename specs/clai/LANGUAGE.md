@@ -51,12 +51,12 @@ lists `[1, 2]`, records `{a: 1}` with `r.a`, `if c then a else b`, `let x = e in
 and the operators `|| && == != < <= > >= + - * / %`, unary `!` and `-`.
 
 Built in: `len map filter fold all any range keys get has type compare show fail try pair first
-second sort is_nan codepoints hash canonical`.
+second sort is_nan codepoints hash canonical verify_signature`.
 
 Law parameter types: `Int Num Bool Str List Any Fn Fn2 Pred`. Each has a fixed pool of edge cases
 (`Num` includes NaN, −0.0, infinities and 2^53 + 1; `Str` includes "" and "😀"; `Any` mixes all).
 
 ## Not there yet
 
-Levels 1 to 8, except `chain` (level 1), `record` (level 2) and `gate` (level 3); concurrency and time (so no race, timeout or debounce); user-defined law types;
+Levels 1 to 8, except `chain` and `signature` (level 1), `record` (level 2) and `gate` (level 3); concurrency and time (so no race, timeout or debounce); user-defined law types;
 a type checker; modules beyond `use` of a file in this or a neighbouring level folder; speed (it is a tree-walking interpreter).
