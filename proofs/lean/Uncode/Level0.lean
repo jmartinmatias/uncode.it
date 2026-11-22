@@ -1,0 +1,373 @@
+/-!
+# uncode.it, level 0: the 19 axioms, proved in Lean 4
+
+Each primitive is written as a Lean function and every law its spec states
+(`specs/level-0/*/SPEC.md`) is a theorem below. Lean checks every proof.
+
+What this proves: the *spec* is consistent, for every possible input.
+What it does not prove: that the TypeScript, Python and Go code follow it.
+That link is made by tests in each language (see README.md here).
+
+Primitives whose meaning depends on memory or run-time types (memoize, tap,
+clone, is-type, noop) are modelled in the smallest pure form that keeps the
+law the spec cares about. `equals` and `compare` are modelled with a number
+type that has NaN, because that is where the spec leaves a gap.
+-/
+
+namespace Uncode.L0
+
+universe u v w x
+variable {α : Type u} {β : Type v} {γ : Type w} {δ : Type x}
+
+/-! ## identity -/
+def identity (a : α) : α := a
+
+theorem identity_returns_input (a : α) : identity a = a := rfl
+theorem identity_of_identity : identity (identity : α → α) = identity := rfl
+
+/-! ## compose (left to right: f first, then g) -/
+def compose (f : α → β) (g : β → γ) : α → γ := fun a => g (f a)
+def composeRight (f : β → γ) (g : α → β) : α → γ := fun a => f (g a)
+
+theorem compose_left_identity (f : α → β) : compose identity f = f := rfl
+theorem compose_right_identity (f : α → β) : compose f identity = f := rfl
+theorem compose_assoc (f : α → β) (g : β → γ) (h : γ → δ) :
+    compose (compose f g) h = compose f (compose g h) := rfl
+theorem composeRight_is_compose_flipped (f : β → γ) (g : α → β) :
+    composeRight f g = compose g f := rfl
+
+/-- `composeAll f g h = h ∘ g ∘ f`, for functions of one type (as the spec's examples are). -/
+def composeAll : List (α → α) → α → α
+  | [] => identity
+  | f :: fs => compose f (composeAll fs)
+
+theorem composeAll_empty : composeAll ([] : List (α → α)) = identity := rfl
+theorem composeAll_single (f : α → α) : composeAll [f] = f := rfl
+theorem composeAll_three (f g h : α → α) (a : α) : composeAll [f, g, h] a = h (g (f a)) := rfl
+theorem composeAll_append (fs gs : List (α → α)) :
+    composeAll (fs ++ gs) = compose (composeAll fs) (composeAll gs) := by
+  induction fs with
+  | nil => rfl
+  | cons f fs ih => simp only [List.cons_append, composeAll, ih]; rfl
+
+/-! ## constant -/
+def constant (c : α) : β → α := fun _ => c
+
+theorem constant_ignores_input (c : α) (a b : β) : constant c a = constant c b := rfl
+theorem constant_returns_value (c : α) (b : β) : constant c b = c := rfl
+
+/-! ## apply -/
+def apply (f : α → β) (a : α) : β := f a
+def applyTo (a : α) (f : α → β) : β := f a
+def applyLater (f : α → β) (a : α) : Unit → β := fun _ => f a
+
+theorem applyTo_is_apply (f : α → β) (a : α) : applyTo a f = apply f a := rfl
+theorem apply_identity (a : α) : apply identity a = a := rfl
+theorem apply_constant (c : β) (a : α) : apply (constant c) a = c := rfl
+theorem applyLater_runs_when_called (f : α → β) (a : α) : applyLater f a () = apply f a := rfl
+
+/-! ## flip -/
+def flip (f : α → β → γ) : β → α → γ := fun b a => f a b
+
+theorem flip_swaps (f : α → β → γ) (a : α) (b : β) : flip f b a = f a b := rfl
+theorem flip_flip (f : α → β → γ) : flip (flip f) = f := rfl
+
+/-! ## curry and partial -/
+def curry (f : α × β → γ) : α → β → γ := fun a b => f (a, b)
+def uncurry (f : α → β → γ) : α × β → γ := fun p => f p.1 p.2
+def «partial» (f : α → β → γ) (a : α) : β → γ := f a
+
+theorem curry_then_uncurry (f : α × β → γ) : uncurry (curry f) = f := by
+  funext p; cases p; rfl
+theorem uncurry_then_curry (f : α → β → γ) : curry (uncurry f) = f := rfl
+theorem curry_one_at_a_time (f : α × β → γ) (a : α) (b : β) : curry f a b = f (a, b) := rfl
+theorem flip_of_curry (f : α × β → γ) (a : α) (b : β) : flip (curry f) b a = f (a, b) := rfl
+theorem partial_fixes_first (f : α → β → γ) (a : α) (b : β) : «partial» f a b = f a b := rfl
+theorem partial_is_curry (f : α × β → γ) (a : α) (b : β) : «partial» (curry f) a b = f (a, b) := rfl
+
+/-! ## not, and, or (with the predicate forms) -/
+def notFn (p : α → Bool) : α → Bool := fun a => !p a
+def andFn (p q : α → Bool) : α → Bool := fun a => p a && q a
+def orFn (p q : α → Bool) : α → Bool := fun a => p a || q a
+def andAll (ps : List (α → Bool)) (a : α) : Bool := ps.all (fun p => p a)
+def orAll (ps : List (α → Bool)) (a : α) : Bool := ps.any (fun p => p a)
+
+/-- Short-circuit: the second argument is a thunk that is never forced when the first decides. -/
+def andLazy (a : Bool) (b : Unit → Bool) : Bool := if a then b () else false
+def orLazy (a : Bool) (b : Unit → Bool) : Bool := if a then true else b ()
+
+theorem not_not (b : Bool) : (!!b) = b := by cases b <;> rfl
+theorem notFn_notFn (p : α → Bool) : notFn (notFn p) = p := by
+  funext a; simp [notFn]
+theorem and_false_skips_second (b : Unit → Bool) : andLazy false b = false := rfl
+theorem or_true_skips_second (b : Unit → Bool) : orLazy true b = true := rfl
+theorem andLazy_is_and (a b : Bool) : andLazy a (fun _ => b) = (a && b) := by cases a <;> rfl
+theorem orLazy_is_or (a b : Bool) : orLazy a (fun _ => b) = (a || b) := by cases a <;> rfl
+theorem andAll_empty_is_true (a : α) : andAll ([] : List (α → Bool)) a = true := rfl
+theorem orAll_empty_is_false (a : α) : orAll ([] : List (α → Bool)) a = false := rfl
+theorem andFn_is_andAll (p q : α → Bool) (a : α) : andFn p q a = andAll [p, q] a := by
+  simp [andFn, andAll]
+theorem orFn_is_orAll (p q : α → Bool) (a : α) : orFn p q a = orAll [p, q] a := by
+  simp [orFn, orAll]
+/-- De Morgan: "not all" is "at least one is not". -/
+theorem not_andAll (ps : List (α → Bool)) (a : α) :
+    notFn (andAll ps) a = orAll (ps.map notFn) a := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [notFn, andAll, orAll, List.all_cons, List.map_cons, List.any_cons] at *
+    rw [Bool.not_and, ih]
+
+/-! ## pair -/
+def pair (a : α) (b : β) : α × β := (a, b)
+def mapPair (f : α → γ) (g : β → δ) (p : α × β) : γ × δ := (f p.1, g p.2)
+
+theorem first_of_pair (a : α) (b : β) : (pair a b).1 = a := rfl
+theorem second_of_pair (a : α) (b : β) : (pair a b).2 = b := rfl
+theorem mapPair_identity (p : α × β) : mapPair identity identity p = p := rfl
+theorem mapPair_compose {ε : Type u} {ζ : Type v} (f₁ : α → γ) (f₂ : γ → ε) (g₁ : β → δ) (g₂ : δ → ζ)
+    (p : α × β) : mapPair (compose f₁ f₂) (compose g₁ g₂) p = mapPair f₂ g₂ (mapPair f₁ g₁ p) := rfl
+
+/-! ## nothing (absence is a value of its own, distinct from 0, "" and false) -/
+def nothing : Option α := none
+def isNothing : Option α → Bool
+  | none => true
+  | some _ => false
+def withDefault (o : Option α) (d : α) : α := o.getD d
+
+theorem isNothing_nothing : isNothing (nothing : Option α) = true := rfl
+theorem isNothing_value (a : α) : isNothing (some a) = false := rfl
+theorem zero_is_not_nothing : isNothing (some (0 : Nat)) = false := rfl
+theorem empty_string_is_not_nothing : isNothing (some "") = false := rfl
+theorem false_is_not_nothing : isNothing (some false) = false := rfl
+theorem withDefault_nothing (d : α) : withDefault nothing d = d := rfl
+theorem withDefault_value (a d : α) : withDefault (some a) d = a := rfl
+
+/-! ## noop: every function that returns nothing useful is the same function -/
+def noop (_ : α) : Unit := ()
+
+theorem noop_unique (f : α → Unit) : f = noop := by funext a; rfl
+
+/-! ## tap: the side effect is recorded beside the value, the value passes through -/
+/-- A tap returns the value and the effects it produced (as a log). -/
+def tap (effect : α → List String) (a : α) : α × List String := (a, effect a)
+
+theorem tap_passes_value_through (effect : α → List String) (a : α) : (tap effect a).1 = a := rfl
+theorem tap_with_no_effect (a : α) : tap (fun _ => []) a = (a, []) := rfl
+/-- Two taps in a row: the value is unchanged and both effects happen, in order. -/
+theorem two_taps (e₁ e₂ : α → List String) (a : α) :
+    let r₁ := tap e₁ a; let r₂ := tap e₂ r₁.1
+    r₂.1 = a ∧ r₁.2 ++ r₂.2 = e₁ a ++ e₂ a := ⟨rfl, rfl⟩
+
+/-! ## memoize: a cache never changes the answer of a pure function -/
+section memo
+variable [DecidableEq α]
+
+/-- The cache is a list of (input, output) entries. -/
+def lookup (a : α) : List (α × β) → Option β
+  | [] => none
+  | (k, v) :: rest => if k = a then some v else lookup a rest
+
+/-- One call: answer from the cache, or compute and remember. -/
+def memoCall (f : α → β) (cache : List (α × β)) (a : α) : β × List (α × β) :=
+  match lookup a cache with
+  | some b => (b, cache)
+  | none => (f a, (a, f a) :: cache)
+
+/-- A cache is honest when every entry it holds is what `f` would return. -/
+def Honest (f : α → β) (cache : List (α × β)) : Prop := ∀ e ∈ cache, e.2 = f e.1
+
+theorem lookup_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) (b : β)
+    (hl : lookup a cache = some b) : b = f a := by
+  induction cache with
+  | nil => simp [lookup] at hl
+  | cons e rest ih =>
+    obtain ⟨k, v⟩ := e
+    simp only [lookup] at hl
+    split at hl
+    · rename_i hk
+      have := h (k, v) (List.mem_cons_self ..)
+      simp at this hl; subst hk; rw [← hl]; exact this
+    · exact ih (fun e he => h e (List.mem_cons_of_mem _ he)) hl
+
+/-- The memoized answer is always `f a`, whatever is in an honest cache. -/
+theorem memo_answer_is_f (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) :
+    (memoCall f cache a).1 = f a := by
+  unfold memoCall
+  split
+  · rename_i b hl; exact lookup_honest f cache h a b hl
+  · rfl
+
+/-- After a call the cache is still honest, so the next call is right too. -/
+theorem memo_keeps_cache_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (a : α) :
+    Honest f (memoCall f cache a).2 := by
+  unfold memoCall
+  split
+  · exact h
+  · intro e he
+    simp only [List.mem_cons] at he
+    rcases he with rfl | he
+    · rfl
+    · exact h e he
+
+omit [DecidableEq α] in
+/-- Evicting entries (the spec's maxSize) keeps a cache honest. -/
+theorem evict_keeps_cache_honest (f : α → β) (cache : List (α × β)) (h : Honest f cache) (n : Nat) :
+    Honest f (cache.take n) := fun e he => h e (List.mem_of_mem_take he)
+end memo
+
+/-! ## clone: on immutable data a copy equals the original -/
+def clone (a : α) : α := a
+theorem clone_equals_original (a : α) : clone a = a := rfl
+-- That the copy shares no memory with the original cannot be stated in pure Lean:
+-- it is a fact about each language's heap, checked by that language's tests.
+
+/-! ## is-type: every value has exactly one type name -/
+inductive Value where
+  | number (n : Int)
+  | string (s : String)
+  | boolean (b : Bool)
+  | function
+  | pair (a b : Value)
+  | list (xs : List Value)
+  | nothing
+  | object
+
+def isType : Value → String
+  | .number _ => "number" | .string _ => "string" | .boolean _ => "boolean"
+  | .function => "function" | .pair _ _ => "pair" | .list _ => "list"
+  | .nothing => "nothing" | .object => "object"
+
+def isNumber (v : Value) : Bool := isType v == "number"
+def isNothingType (v : Value) : Bool := isType v == "nothing"
+
+theorem isNumber_matches_isType (v : Value) : isNumber v = (isType v == "number") := rfl
+theorem isType_nothing : isType .nothing = "nothing" := rfl
+theorem isType_pair (a b : Value) : isType (.pair a b) = "pair" := rfl
+theorem isType_one_of_eight (v : Value) :
+    isType v ∈ ["number", "string", "boolean", "function", "pair", "list", "nothing", "object"] := by
+  cases v <;> simp [isType]
+
+/-! ## equals and compare, on numbers that include NaN -/
+
+/-- A floating-point number as far as ordering is concerned: NaN, or an ordinary value. -/
+inductive Num where
+  | nan
+  | val (q : Int)
+  deriving DecidableEq
+
+/-- IEEE 754 equality, the language default: NaN is not equal to itself. -/
+def ieeeEq : Num → Num → Bool
+  | .val a, .val b => a == b
+  | _, _ => false
+
+/-- The spec's equality: like IEEE, except NaN equals NaN. -/
+def specEq : Num → Num → Bool
+  | .nan, .nan => true
+  | .val a, .val b => a == b
+  | _, _ => false
+
+theorem ieee_nan_not_equal_to_itself : ieeeEq .nan .nan = false := rfl
+theorem specEq_reflexive (a : Num) : specEq a a = true := by cases a <;> simp [specEq]
+theorem specEq_symmetric (a b : Num) : specEq a b = specEq b a := by
+  cases a <;> cases b <;> simp only [specEq]
+  rename_i x y
+  by_cases h : x = y
+  · subst h; rfl
+  · have h2 : (x == y) = false := by simpa using h
+    have h3 : (y == x) = false := by simpa using Ne.symm h
+    rw [h2, h3]
+theorem specEq_transitive (a b c : Num) (h₁ : specEq a b = true) (h₂ : specEq b c = true) :
+    specEq a c = true := by
+  cases a <;> cases b <;> cases c <;> simp_all [specEq]
+/-- The spec's equality is exactly "is the same number". -/
+theorem specEq_is_identity (a b : Num) : specEq a b = true ↔ a = b := by
+  cases a <;> cases b <;> simp [specEq]
+
+/-- Ordering of two ordinary numbers: -1, 0 or 1. -/
+def cmpInt (a b : Int) : Int := if a < b then -1 else if a = b then 0 else 1
+
+theorem cmpInt_neg (a b : Int) : cmpInt a b = -1 ↔ a < b := by
+  unfold cmpInt; split <;> (try split) <;> omega
+theorem cmpInt_pos (a b : Int) : cmpInt a b = 1 ↔ b < a := by
+  unfold cmpInt; split <;> (try split) <;> omega
+theorem cmpInt_zero (a b : Int) : cmpInt a b = 0 ↔ a = b := by
+  unfold cmpInt; split <;> (try split) <;> omega
+
+/-- On ordinary numbers, ordering is consistent and transitive. -/
+theorem cmpInt_consistent (a b : Int) : cmpInt a b = -1 ↔ cmpInt b a = 1 := by
+  rw [cmpInt_neg, cmpInt_pos]
+theorem cmpInt_transitive (a b c : Int) (h₁ : cmpInt a b = -1) (h₂ : cmpInt b c = -1) :
+    cmpInt a c = -1 := by
+  rw [cmpInt_neg] at *; omega
+
+/-- Ordering as the spec states it, read literally: -1 if a < b, 0 if equal, 1 otherwise. -/
+def lessThan : Num → Num → Bool
+  | .val a, .val b => decide (a < b)
+  | _, _ => false
+def compareLiteral (a b : Num) : Int :=
+  if lessThan a b then -1 else if specEq a b then 0 else 1
+
+theorem compareLiteral_on_numbers (a b : Int) : compareLiteral (.val a) (.val b) = cmpInt a b := by
+  simp [compareLiteral, lessThan, specEq, cmpInt]
+
+/-- THE GAP: read literally, the spec breaks its own consistency rule once NaN is in play.
+    NaN compared with 1 says "greater", and 1 compared with NaN also says "greater". -/
+theorem spec_compare_inconsistent_with_nan :
+    compareLiteral .nan (.val 1) = 1 ∧ compareLiteral (.val 1) .nan = 1 := by decide
+
+/-- Code that orders with the language's own `<` and `==` (as the Python code does)
+    also disagrees with equals: NaN equals NaN, yet compares as "greater" than itself. -/
+def compareIEEE (a b : Num) : Int :=
+  if lessThan a b then -1 else if ieeeEq a b then 0 else 1
+
+theorem ieee_compare_disagrees_with_equals :
+    specEq .nan .nan = true ∧ compareIEEE .nan .nan = 1 := by decide
+theorem ieee_compare_inconsistent_with_nan :
+    compareIEEE .nan (.val 1) = 1 ∧ compareIEEE (.val 1) .nan = 1 := by decide
+
+/-- One fix: put NaN after every number (what the TypeScript code does). -/
+def compareNaNLast : Num → Num → Int
+  | .nan, .nan => 0
+  | .nan, .val _ => 1
+  | .val _, .nan => -1
+  | .val a, .val b => cmpInt a b
+
+/-- The other fix: put NaN before every number (what Go's `cmp.Compare` does). -/
+def compareNaNFirst : Num → Num → Int
+  | .nan, .nan => 0
+  | .nan, .val _ => -1
+  | .val _, .nan => 1
+  | .val a, .val b => cmpInt a b
+
+theorem nanLast_consistent (a b : Num) : compareNaNLast a b = -1 ↔ compareNaNLast b a = 1 := by
+  cases a <;> cases b <;> simp [compareNaNLast, cmpInt_consistent]
+theorem nanLast_agrees_with_equals (a b : Num) : compareNaNLast a b = 0 ↔ specEq a b = true := by
+  cases a <;> cases b <;> simp [compareNaNLast, specEq, cmpInt_zero]
+theorem nanLast_transitive (a b c : Num) (h₁ : compareNaNLast a b = -1) (h₂ : compareNaNLast b c = -1) :
+    compareNaNLast a c = -1 := by
+  cases a <;> cases b <;> cases c <;> simp_all [compareNaNLast]
+  exact cmpInt_transitive _ _ _ h₁ h₂
+
+theorem nanFirst_consistent (a b : Num) : compareNaNFirst a b = -1 ↔ compareNaNFirst b a = 1 := by
+  cases a <;> cases b <;> simp [compareNaNFirst, cmpInt_consistent]
+theorem nanFirst_agrees_with_equals (a b : Num) : compareNaNFirst a b = 0 ↔ specEq a b = true := by
+  cases a <;> cases b <;> simp [compareNaNFirst, specEq, cmpInt_zero]
+theorem nanFirst_transitive (a b c : Num) (h₁ : compareNaNFirst a b = -1) (h₂ : compareNaNFirst b c = -1) :
+    compareNaNFirst a c = -1 := by
+  cases a <;> cases b <;> cases c <;> simp_all [compareNaNFirst]
+  exact cmpInt_transitive _ _ _ h₁ h₂
+
+/-- Both fixes are sound, and they disagree: so the spec has to choose one. -/
+theorem the_two_fixes_disagree : compareNaNLast .nan (.val 0) ≠ compareNaNFirst .nan (.val 0) := by decide
+
+/-! ## compareBy and reverseCompare -/
+def compareBy (cmp : β → β → Int) (key : α → β) : α → α → Int := fun a b => cmp (key a) (key b)
+def reverseCompare (cmp : α → α → Int) : α → α → Int := fun a b => cmp b a
+
+theorem compareBy_uses_key (cmp : β → β → Int) (key : α → β) (a b : α) :
+    compareBy cmp key a b = cmp (key a) (key b) := rfl
+theorem reverse_reverse (cmp : α → α → Int) : reverseCompare (reverseCompare cmp) = cmp := rfl
+theorem reverse_swaps (cmp : α → α → Int) (a b : α) : reverseCompare cmp a b = cmp b a := rfl
+
+end Uncode.L0

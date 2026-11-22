@@ -1,0 +1,5 @@
+name = "uncode"
+defaultTargets = ["Uncode"]
+
+[[lean_lib]]
+name = "Uncode"
