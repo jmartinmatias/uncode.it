@@ -1,0 +1,19 @@
+# try-catch: when the work fails, hand the error and the original input to a handler.
+# A result passes through and the handler is not run. On failure what the handler gives comes out;
+# a handler that fails is not hidden. A function fails by calling fail(message).
+fn try_catch(f, handler) = x => try(() => f(x), e => handler(e, x))
+# How often the handler runs for one call: once on failure, never on success.
+fn handler_runs(f, x) = try(() => let r = f(x) in 0, e => 1)
+fn half(x) = if x % 2 != 0 then fail("odd: " + show(x)) else x / 2
+
+test "S1: a result passes through" = try_catch(half, (e, x) => -1)(10) == 5
+test "S2, S4: an error goes to the handler, which gets the error" = try_catch(half, (e, x) => e)(7) == "odd: 7"
+test "S3: the handler gets the original input" = try_catch(half, (e, x) => x)(7) == 7
+test "S5: a handler that fails is what comes out" = try(() => try_catch(half, (e, x) => fail("handler failed"))(7), e => e) == "handler failed"
+test "S11: nothing, zero and false are results, not failures" = all([nothing, 0, false, ""], v => try_catch(x => v, (e, x) => "handled")(1) == v)
+test "S12: the handler runs once on failure and never on success" = handler_runs(half, 7) == 1 && handler_runs(half, 8) == 0
+test "S13: a handler that passes the error on changes nothing" = try(() => try_catch(half, (e, x) => fail(e))(7), e => e) == try(() => half(7), e => e)
+law a_result_passes_through(x: Int) = try_catch(half, (e, y) => "handled")(x * 2) == x && handler_runs(half, x * 2) == 0 proved "tryCatch_success_passes_through"
+law a_failure_gives_what_the_handler_gives(x: Int, h: Fn) = try_catch(half, (e, y) => h(y))(x * 2 + 1) == h(x * 2 + 1) && handler_runs(half, x * 2 + 1) == 1 proved "tryCatch_failure_gives_handler"
+law a_handler_that_always_recovers_never_fails(x: Int) = try(() => let r = try_catch(half, (e, y) => 0)(x) in true, e => false) proved "tryCatch_total_handler_never_fails"
+law passing_the_error_on_changes_nothing(x: Int) = try(() => try_catch(half, (e, y) => fail(e))(x), e => e) == try(() => half(x), e => e) proved "tryCatch_rethrow_is_identity"

@@ -36,3 +36,15 @@
 ## S11: Null/undefined return from fn is NOT an error
 - tryCatch(x => null, (e, x) => "caught")(1) → null
 - tryCatch(x => undefined, (e, x) => "caught")(1) → undefined
+
+## S12: The handler runs exactly once on failure and never on success
+- count the handler's calls over one failing and one succeeding call
+- Expected: 1, then still 1
+
+## S13: A handler that passes the error on changes nothing
+- handler rethrows/returns the same error
+- Expected: the original error comes out
+
+## S14: A plain function that returns a promise is waited for (async variant)
+- fn: a plain function returning a promise/coroutine that fails; handler: a plain function returning a promise/coroutine with "handled"
+- Expected: "handled" (not an un-run promise, and not an unhandled failure)

@@ -11,7 +11,7 @@ Exports:
 
 from __future__ import annotations
 
-import asyncio
+import inspect
 from typing import Any, Awaitable, Callable, TypeVar, Union
 
 __all__ = ["try_catch", "try_catch_async"]
@@ -66,13 +66,18 @@ def try_catch_async(
     """
 
     async def _guarded(input_value: A) -> Union[B, C]:
+        # Await whatever comes back if it can be awaited, for fn and for the handler. A plain
+        # function that returns a coroutine (lambda x: fetch(x)) used to be handed back un-run:
+        # its failure then happened outside this guard and the handler never saw it.
         try:
-            return await fn(input_value) if asyncio.iscoroutinefunction(fn) else fn(input_value)
+            result = fn(input_value)
+            if inspect.isawaitable(result):
+                result = await result
+            return result
         except Exception as exc:
-            return (
-                await handler(exc, input_value)
-                if asyncio.iscoroutinefunction(handler)
-                else handler(exc, input_value)
-            )
+            recovered = handler(exc, input_value)
+            if inspect.isawaitable(recovered):
+                recovered = await recovered
+            return recovered
 
     return _guarded

@@ -171,3 +171,33 @@ func TestTryCatchAny(t *testing.T) {
 		}
 	})
 }
+
+// Spec S12 and S13: the rules proved in Lean (23 Nov 2026). S14 is about promises and does not apply in Go.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S12: the handler runs once on failure and never on success", func(t *testing.T) {
+		handled := 0
+		guarded := TryCatch(func(x int) (int, error) {
+			if x < 0 {
+				return 0, errors.New("neg")
+			}
+			return x, nil
+		}, func(error, int) int { handled++; return -1 })
+		if guarded(-5) != -1 || handled != 1 || guarded(5) != 5 || handled != 1 {
+			t.Fatalf("handled %d", handled)
+		}
+	})
+	t.Run("spec S13: a handler that passes the error on changes nothing", func(t *testing.T) {
+		boom := errors.New("boom")
+		guarded := TryCatchErr(func(int) (int, error) { return 0, boom }, func(e error, _ int) (int, error) { return 0, e })
+		if _, err := guarded(1); err != boom {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("a handler that fails is what comes out", func(t *testing.T) {
+		worse := errors.New("handler failed")
+		guarded := TryCatchErr(func(int) (int, error) { return 0, errors.New("first") }, func(error, int) (int, error) { return 0, worse })
+		if _, err := guarded(1); err != worse {
+			t.Fatalf("err %v", err)
+		}
+	})
+}

@@ -1,0 +1,30 @@
+# fallback: try the first function; if it fails, try the next, with the same input.
+# The first success wins and nothing after it is run. When all fail, the last error comes out.
+# A function fails by calling fail(message). attempt gives {ok, value} for one function on one input.
+fn attempt(f, x) = try(() => {ok: true, value: f(x)}, e => {ok: false, value: e})
+fn outcomes(fns, x) = map(fns, f => attempt(f, x))
+# The outcome and how many functions were run, from the outcomes each function would give.
+fn first_ok(outs) = fold(outs, {done: false, out: nothing, ran: 0}, (s, o) => if s.done then s else {done: o.ok, out: o, ran: s.ran + 1})
+fn run(fns, x) = fold(fns, {done: false, out: nothing, ran: 0}, (s, f) => if s.done then s else let o = attempt(f, x) in {done: o.ok, out: o, ran: s.ran + 1})
+fn fallback(fns) = if len(fns) == 0 then fail("fallback requires at least one function") else x => let r = run(fns, x) in if r.out.ok then r.out.value else fail(r.out.value)
+# For the laws: a list of any values as outcomes (a string succeeds, anything else fails).
+fn as_outs(xs) = map(xs, x => {ok: type(x) == "string", value: x})
+fn firsts(xs, n) = fold(xs, {i: 0, out: []}, (s, x) => {i: s.i + 1, out: if s.i < n then s.out + [x] else s.out}).out
+fn last_of(xs) = fold(xs, nothing, (acc, x) => x)
+fn down(name) = x => fail(name + " is down")
+fn up(name) = x => name + ":" + show(x)
+
+test "S1: the first succeeds, the others do not run" = run([up("a"), up("b")], 1) == {done: true, out: {ok: true, value: "a:1"}, ran: 1}
+test "S2, S3: it moves on until one succeeds" = fallback([down("a"), down("b"), up("c")])(1) == "c:1" && run([down("a"), down("b"), up("c"), up("d")], 1).ran == 3
+test "S4: when all fail, the last error comes out" = try(() => fallback([down("a"), down("b")])(1), e => e) == "b is down"
+test "S5: every function gets the same input" = outcomes([x => fail(show(x)), x => fail(show(x)), x => show(x)], 7) == [{ok: false, value: "7"}, {ok: false, value: "7"}, {ok: true, value: "7"}]
+test "S7, S8: one function is that function" = fallback([up("a")])(2) == "a:2" && try(() => fallback([down("a")])(2), e => e) == "a is down"
+test "S9: an empty fallback is refused" = try(() => fallback([]), e => e) == "fallback requires at least one function"
+test "S14: nothing, zero and false are results, not failures" = all([nothing, 0, false, ""], v => run([x => v, up("backup")], 1) == {done: true, out: {ok: true, value: v}, ran: 1})
+law a_first_success_runs_one_function(v: Str, xs: List) = first_ok([{ok: true, value: v}] + as_outs(xs)) == {done: true, out: {ok: true, value: v}, ran: 1} proved "fallback_first_success"
+law one_function_is_that_function(x: Any) = first_ok(as_outs([x])) == {done: type(x) == "string", out: {ok: type(x) == "string", value: x}, ran: 1} proved "fallback_single"
+law at_least_one_and_never_more_than_there_are(x: Any, xs: List) = let r = first_ok(as_outs([x] + xs)) in r.ran >= 1 && r.ran <= len(xs) + 1 proved "fallback_runs_bounds"
+law everything_before_the_last_one_run_failed(x: Any, xs: List) = let o = as_outs([x] + xs) in all(firsts(o, first_ok(o).ran - 1), y => !y.ok) proved "fallback_earlier_failed"
+law what_comes_out_is_the_last_one_run(x: Any, xs: List) = let o = as_outs([x] + xs) in last_of(firsts(o, first_ok(o).ran)) == first_ok(o).out proved "fallback_result_is_last_run"
+law it_succeeds_exactly_when_one_of_them_does(x: Any, xs: List) = let o = as_outs([x] + xs) in first_ok(o).out.ok == any(o, y => y.ok) proved "fallback_succeeds_iff"
+law when_all_fail_all_were_run(x: Any, xs: List) = let o = as_outs([x] + xs) in any(o, y => y.ok) || first_ok(o).ran == len(o) proved "fallback_all_fail_runs_all"

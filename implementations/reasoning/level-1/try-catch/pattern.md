@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Try-Catch — Reasoning Pattern
@@ -55,6 +55,14 @@ When working across systems that use different error models, try-catch is the tr
 
 ## Async Execution
 Try-catch applies equally to async operations. The only difference is that the failure may arrive later — after an awaited operation resolves. The handler is invoked with the same contract: the error and the original input. The result is an async value that resolves to either the primary outcome or the recovered alternative.
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`tryCatch_*`).
+- **A result passes through untouched**, and the recovery step is not run. An empty, zero or "no" result is still a result.
+- **On failure, what comes out is exactly what the recovery step gives**, for that error and the original input. It runs once.
+- **A recovery step that fails is not hidden**: its failure is what comes out, not the original one.
+- **A recovery step that only passes the error on changes nothing**; one that always recovers means the whole never fails.
+- Work that hands back a promise of a result has not finished: if it fails later, a plain try-catch never sees it. Wait for the work before judging it.
 
 ## Antidote
 **guard** — When try-catch is being used to recover from foreseeable problems, guard prevents those problems from occurring in the first place.

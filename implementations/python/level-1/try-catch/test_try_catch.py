@@ -206,3 +206,42 @@ class TestTryCatchAsync:
         await safe(99)
 
         assert received == [("oops", 99)]
+
+
+class TestProvedRules:
+    """Spec S12 to S14: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s12_the_handler_runs_once_on_failure_and_never_on_success(self):
+        handled = []
+
+        def fn(x):
+            if x < 0:
+                raise ValueError("neg")
+            return x
+
+        guarded = try_catch(fn, lambda e, x: handled.append(1) or -1)
+        assert guarded(-5) == -1 and len(handled) == 1
+        assert guarded(5) == 5 and len(handled) == 1
+
+    def test_s13_a_handler_that_passes_the_error_on_changes_nothing(self):
+        boom = ValueError("boom")
+
+        def fn(x):
+            raise boom
+
+        def rethrow(e, x):
+            raise e
+
+        with pytest.raises(ValueError) as caught:
+            try_catch(fn, rethrow)(1)
+        assert caught.value is boom
+
+    def test_s14_a_plain_function_returning_a_coroutine_reaches_the_handler(self):
+        async def down(x):
+            raise ValueError("primary down")
+
+        async def handle(e, x):
+            return "handled:" + str(e)
+
+        result = asyncio.run(try_catch_async(lambda x: down(x), lambda e, x: handle(e, x))("in"))
+        assert result == "handled:primary down"

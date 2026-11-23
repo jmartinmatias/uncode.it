@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Fallback — Reasoning Pattern
@@ -41,6 +41,15 @@ Resolving a disagreement: Approach 1: Direct conversation with the other party. 
 - **try-catch**: Each approach in a fallback chain is wrapped in error handling
 - **constant**: The ultimate fallback is often a constant default value
 - **guard**: Validate the fallback result — a degraded answer might not meet all requirements
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the fallback section).
+- **The first approach that works wins.** Stop there; the remaining alternatives are not tried.
+- **Each alternative is tried at most once, in the order given**, on the same original problem. An earlier attempt must not change the problem the next one sees.
+- **If every alternative fails, report the last failure**, not the first: it is the most recent evidence.
+- **The whole succeeds exactly when at least one alternative does.**
+- **A result that is empty, zero or "no" is still a result.** Only a failure moves on to the next alternative. Do not treat a disappointing answer as a failed attempt.
+- A fallback of two is a try-catch whose handler ignores the error. Retry is a fallback onto the same approach again.
 
 ## Antidote
 **retry** — When fallback keeps switching strategies too quickly, retry forces you to give the primary approach another honest attempt before giving up on it.

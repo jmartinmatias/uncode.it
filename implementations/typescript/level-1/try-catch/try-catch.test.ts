@@ -194,6 +194,22 @@ async function run() {
     return !handlerCalled
   })
 
+  // Spec S12 to S14: the rules proved in Lean (23 Nov 2026)
+  await test('spec S12: the handler runs once on failure and never on success', () => {
+    let handled = 0
+    const guarded = tryCatch((x: number) => { if (x < 0) throw new Error('neg'); return x }, () => { handled++; return -1 })
+    return guarded(-5) === -1 && handled === 1 && guarded(5) === 5 && handled === 1
+  })
+  await test('spec S13: a handler that passes the error on changes nothing', () => {
+    const boom = new Error('boom')
+    try { tryCatch((): number => { throw boom }, (e) => { throw e })(undefined as never); return false }
+    catch (e) { return e === boom }
+  })
+  await test('spec S14: a plain function returning a rejected promise reaches the handler (async)', async () => {
+    const fn = (_x: number): Promise<string> => Promise.reject(new Error('down'))
+    return (await tryCatchAsync(fn, (_e, _x) => Promise.resolve('handled'))(1)) === 'handled'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`try-catch: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

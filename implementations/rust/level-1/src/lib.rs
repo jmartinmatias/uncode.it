@@ -2,9 +2,11 @@
 //! Specs: `specs/level-1/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level1.lean`.
 
 pub mod chain;
+pub mod fallback;
 pub mod memo;
 pub mod retry;
 mod sha512;
 pub mod signature;
 pub mod tap;
 pub mod timeout;
+pub mod try_catch;

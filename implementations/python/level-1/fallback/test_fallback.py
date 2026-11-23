@@ -204,3 +204,37 @@ class TestFallbackAsync:
         """Should raise TypeError when no functions provided."""
         with pytest.raises(TypeError):
             fallback_async()
+
+
+class TestProvedRules:
+    """Spec S13 to S15: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_each_function_at_most_once_and_none_after_the_first_success(self):
+        calls = [0, 0, 0, 0]
+
+        def f(i, ok):
+            def run(x):
+                calls[i] += 1
+                if not ok:
+                    raise ValueError(f"e{i}")
+                return f"{x}{i}"
+            return run
+
+        assert fallback(f(0, False), f(1, False), f(2, True), f(3, True))("v") == "v2"
+        assert calls == [1, 1, 1, 0]
+
+    @pytest.mark.parametrize("empty", [None, 0, False, ""])
+    def test_s14_an_empty_result_is_a_success(self, empty):
+        ran = []
+        result = fallback(lambda x: empty, lambda x: ran.append(1) or "backup")(1)
+        assert result is empty and not ran
+
+    def test_s15_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def down(x):
+            raise ValueError("primary down")
+
+        async def backup(x):
+            return "backup:" + x
+
+        result = asyncio.run(fallback_async(lambda x: down(x), lambda x: backup(x))("in"))
+        assert result == "backup:in"

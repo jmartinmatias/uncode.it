@@ -202,6 +202,24 @@ async function run() {
     return result === 'async-result'
   })
 
+  // Spec S13 to S15: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: each function at most once, in order, none after the first success', () => {
+    const calls = [0, 0, 0, 0]
+    const f = (i: number, ok: boolean) => (x: string) => { calls[i]++; if (!ok) throw new Error('e' + i); return x + i }
+    return fallback(f(0, false), f(1, false), f(2, true), f(3, true))('v') === 'v2' && calls.join(',') === '1,1,1,0'
+  })
+  await test('spec S14: an empty, zero or false result is a success', () => {
+    let ran = false
+    const backup = () => { ran = true; return 'backup' as unknown }
+    return fallback<number, unknown>(() => undefined, backup)(1) === undefined
+      && fallback<number, unknown>(() => 0, backup)(1) === 0
+      && fallback<number, unknown>(() => false, backup)(1) === false && !ran
+  })
+  await test('spec S15: a plain function that returns a rejected promise moves on (async)', async () => {
+    const primary = (_x: number): Promise<string> => Promise.reject(new Error('down'))
+    return (await fallbackAsync(primary, (_x: number) => Promise.resolve('backup'))(1)) === 'backup'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`fallback: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

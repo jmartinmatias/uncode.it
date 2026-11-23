@@ -39,3 +39,15 @@
 
 ## S12: Different return types across fallbacks
 - fallback(x => { throw "A" }, x => 42, x => "hello")(1) → 42
+
+## S13: Every function is run at most once, in order, and none after the first success
+- four functions: fail, fail, succeed, succeed (each counts its calls)
+- Expected: the third's result; call counts 1, 1, 1, 0
+
+## S14: An empty, zero or false result is a success
+- first function returns nothing/zero/false, second would return "backup"
+- Expected: the first function's result; the second is not run
+
+## S15: A plain function that returns a promise is waited for (async variant)
+- first: a plain function returning a promise/coroutine that fails; second: one returning "backup"
+- Expected: "backup"

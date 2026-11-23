@@ -189,3 +189,44 @@ func TestFallbackAny(t *testing.T) {
 		fn(1)
 	})
 }
+
+// Spec S13 and S14: the rules proved in Lean (23 Nov 2026). S15 is about promises and does not apply in Go.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S13: each function at most once, in order, none after the first success", func(t *testing.T) {
+		calls := []int{0, 0, 0, 0}
+		f := func(i int, ok bool) func(any) (string, error) {
+			return func(x any) (string, error) {
+				calls[i]++
+				if !ok {
+					return "", errors.New("e")
+				}
+				return x.(string) + string(rune('0'+i)), nil
+			}
+		}
+		got, err := Fallback(f(0, false), f(1, false), f(2, true), f(3, true))("v")
+		if err != nil || got != "v2" || calls[0] != 1 || calls[1] != 1 || calls[2] != 1 || calls[3] != 0 {
+			t.Fatalf("got %q %v calls %v", got, err, calls)
+		}
+	})
+	t.Run("spec S14: a zero result is a success", func(t *testing.T) {
+		ran := false
+		got, err := Fallback(
+			func(any) (int, error) { return 0, nil },
+			func(any) (int, error) { ran = true; return 7, nil },
+		)(1)
+		if err != nil || got != 0 || ran {
+			t.Fatalf("got %d %v ran %v", got, err, ran)
+		}
+	})
+	t.Run("all fail: the last error comes out and every function ran once", func(t *testing.T) {
+		last := errors.New("last")
+		calls := 0
+		_, err := Fallback(
+			func(any) (int, error) { calls++; return 0, errors.New("first") },
+			func(any) (int, error) { calls++; return 0, last },
+		)(1)
+		if err != last || calls != 2 {
+			t.Fatalf("err %v calls %d", err, calls)
+		}
+	})
+}

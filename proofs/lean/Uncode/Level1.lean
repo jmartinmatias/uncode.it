@@ -593,4 +593,190 @@ theorem waits_total_exponential (base attempts : Nat) :
 
 end retry
 
+/-! ## fallback and try-catch: what to do when the work fails
+
+Both are modelled by outcomes, as retry is. For one input, each function of a fallback gives a
+result or an error; `fallbackFrom o rest` is what the caller gets from the first function's
+outcome `o` and the outcomes of the others, with how many functions were run.
+`tryCatch o handler` is the outcome of the work, with the handler applied to an error.
+
+What is not modelled: functions that change their input, and work that fails later, after it has
+already handed back something that looks like a result (a promise that rejects). -/
+
+section fallback
+variable {ε : Type u}
+
+/-- The outcome and the number of functions run. -/
+def fallbackFrom (o : Except ε α) : List (Except ε α) → Except ε α × Nat
+  | [] => (o, 1)
+  | o' :: rest =>
+    match o with
+    | .ok a => (.ok a, 1)
+    | .error _ => ((fallbackFrom o' rest).1, (fallbackFrom o' rest).2 + 1)
+
+/-- A fallback of one function is that function. -/
+theorem fallback_single (o : Except ε α) : fallbackFrom o [] = (o, 1) := rfl
+
+/-- If the first function succeeds, its result comes out and nothing else is run. -/
+theorem fallback_first_success (a : α) (rest : List (Except ε α)) :
+    fallbackFrom (.ok a : Except ε α) rest = (.ok a, 1) := by
+  cases rest <;> rfl
+
+/-- If the first function fails, the answer is that of the fallback over the others. -/
+theorem fallback_first_fails (e : ε) (o' : Except ε α) (rest : List (Except ε α)) :
+    (fallbackFrom (.error e) (o' :: rest)).1 = (fallbackFrom o' rest).1 := rfl
+
+/-- At least one function is run, and never more than there are. -/
+theorem fallback_runs_bounds (o : Except ε α) (rest : List (Except ε α)) :
+    1 ≤ (fallbackFrom o rest).2 ∧ (fallbackFrom o rest).2 ≤ rest.length + 1 := by
+  induction rest generalizing o with
+  | nil => simp [fallbackFrom]
+  | cons o' rest ih =>
+    cases o with
+    | ok a => simp [fallbackFrom]
+    | error e =>
+      have := ih o'
+      simp only [fallbackFrom, List.length_cons]
+      omega
+
+/-- Every function run before the last one failed: the first success wins. -/
+theorem fallback_earlier_failed (o : Except ε α) (rest : List (Except ε α)) :
+    ∀ x ∈ (o :: rest).take ((fallbackFrom o rest).2 - 1), ∃ e, x = .error e := by
+  induction rest generalizing o with
+  | nil => simp [fallbackFrom]
+  | cons o' rest ih =>
+    cases o with
+    | ok a => simp [fallbackFrom]
+    | error e =>
+      intro x hx
+      simp only [fallbackFrom, Nat.add_sub_cancel] at hx
+      have hb := (fallback_runs_bounds o' rest).1
+      have hk : (fallbackFrom o' rest).2 = ((fallbackFrom o' rest).2 - 1) + 1 := by omega
+      rw [hk, List.take_succ_cons] at hx
+      rcases List.mem_cons.mp hx with h | h
+      · exact ⟨e, h⟩
+      · exact ih o' x h
+
+/-- What comes out is the outcome of the last function run: never an invented result, and when
+all fail, the last error, not the first. -/
+theorem fallback_result_is_last_run (o : Except ε α) (rest : List (Except ε α)) :
+    ((o :: rest).take (fallbackFrom o rest).2).getLast? = some (fallbackFrom o rest).1 := by
+  induction rest generalizing o with
+  | nil => simp [fallbackFrom]
+  | cons o' rest ih =>
+    cases o with
+    | ok a => simp [fallbackFrom]
+    | error e =>
+      simp only [fallbackFrom, List.take_succ_cons]
+      have hb := (fallback_runs_bounds o' rest).1
+      have hne : (o' :: rest).take (fallbackFrom o' rest).2 ≠ [] := by
+        intro h
+        have := congrArg List.length h
+        simp at this
+        omega
+      rw [List.getLast?_cons_of_ne_nil hne]
+      exact ih o'
+
+/-- When every function fails, all of them were run. -/
+theorem fallback_all_fail_runs_all (o : Except ε α) (rest : List (Except ε α))
+    (h : ∀ x ∈ o :: rest, ∃ e, x = .error e) : (fallbackFrom o rest).2 = rest.length + 1 := by
+  induction rest generalizing o with
+  | nil => rfl
+  | cons o' rest ih =>
+    obtain ⟨e, he⟩ := h o (List.mem_cons_self ..)
+    subst he
+    simp only [fallbackFrom, List.length_cons]
+    rw [ih o' (fun x hx => h x (List.mem_cons_of_mem _ hx))]
+
+/-- The fallback succeeds exactly when at least one of its functions does. -/
+theorem fallback_succeeds_iff (o : Except ε α) (rest : List (Except ε α)) :
+    (∃ a, (fallbackFrom o rest).1 = .ok a) ↔ ∃ a, (.ok a : Except ε α) ∈ o :: rest := by
+  induction rest generalizing o with
+  | nil =>
+    simp only [fallbackFrom, List.mem_singleton]
+    constructor
+    · rintro ⟨a, h⟩; exact ⟨a, h.symm⟩
+    · rintro ⟨a, h⟩; exact ⟨a, h.symm⟩
+  | cons o' rest ih =>
+    cases o with
+    | ok a =>
+      simp only [fallbackFrom]
+      exact ⟨fun _ => ⟨a, List.mem_cons_self ..⟩, fun _ => ⟨a, rfl⟩⟩
+    | error e =>
+      simp only [fallbackFrom]
+      rw [ih o']
+      constructor
+      · rintro ⟨a, h⟩; exact ⟨a, List.mem_cons_of_mem _ h⟩
+      · rintro ⟨a, h⟩
+        rcases List.mem_cons.mp h with h | h
+        · cases h
+        · exact ⟨a, h⟩
+
+/-- try-catch: a result passes through; an error goes to the handler, whose outcome comes out. -/
+def tryCatch {ε' : Type u} (o : Except ε α) (handler : ε → Except ε' α) : Except ε' α :=
+  match o with
+  | .ok a => .ok a
+  | .error e => handler e
+
+/-- How many times the handler runs: once on failure, never on success. -/
+def tryCatchHandlerRuns (o : Except ε α) : Nat :=
+  match o with
+  | .ok _ => 0
+  | .error _ => 1
+
+theorem tryCatch_success_passes_through {ε' : Type u} (a : α) (handler : ε → Except ε' α) :
+    tryCatch (.ok a) handler = .ok a ∧ tryCatchHandlerRuns (.ok a : Except ε α) = 0 := ⟨rfl, rfl⟩
+
+/-- On failure the caller gets exactly what the handler gives for that error, including the
+handler's own failure: a handler that fails is not hidden. -/
+theorem tryCatch_failure_gives_handler {ε' : Type u} (e : ε) (handler : ε → Except ε' α) :
+    tryCatch (.error e : Except ε α) handler = handler e ∧ tryCatchHandlerRuns (.error e : Except ε α) = 1 :=
+  ⟨rfl, rfl⟩
+
+/-- A handler that passes the error on changes nothing. -/
+theorem tryCatch_rethrow_is_identity (o : Except ε α) : tryCatch o (fun e => .error e) = o := by
+  cases o <;> rfl
+
+/-- A handler that always recovers means the call never fails. -/
+theorem tryCatch_total_handler_never_fails {ε' : Type u} (o : Except ε α) (recover : ε → α) :
+    ∃ a, tryCatch o (fun e => (.ok (recover e) : Except ε' α)) = .ok a := by
+  cases o with
+  | ok a => exact ⟨a, rfl⟩
+  | error e => exact ⟨recover e, rfl⟩
+
+/-- A fallback of two functions is a try-catch whose handler ignores the error and runs the second. -/
+theorem fallback_two_is_tryCatch (o o' : Except ε α) :
+    (fallbackFrom o [o']).1 = tryCatch o (fun _ => o') := by
+  cases o <;> rfl
+
+/-- Retry is a fallback onto the same work again: with a caller that always retries, `n + 1`
+attempts give what a fallback over those attempts' outcomes gives, after as many runs. -/
+theorem retry_is_fallback_over_attempts (outs : Nat → Except ε α) (fuel k : Nat) :
+    (retryFrom (fun _ _ => true) outs fuel k).1
+        = (fallbackFrom (outs k) ((List.range fuel).map (fun i => outs (k + 1 + i)))).1
+      ∧ (retryFrom (fun _ _ => true) outs fuel k).2 + 1
+        = k + (fallbackFrom (outs k) ((List.range fuel).map (fun i => outs (k + 1 + i)))).2 := by
+  induction fuel generalizing k with
+  | zero => simp [retryFrom, fallbackFrom]
+  | succ n ih =>
+    have hr : (List.range (n + 1)).map (fun i => outs (k + 1 + i))
+        = outs (k + 1) :: (List.range n).map (fun i => outs (k + 1 + 1 + i)) := by
+      rw [List.range_succ_eq_map, List.map_cons, List.map_map]
+      congr 1
+      apply List.map_congr_left
+      intro i _
+      simp only [Function.comp]
+      congr 1
+      omega
+    rw [hr]
+    unfold retryFrom
+    cases ho : outs k with
+    | ok a => simp [fallbackFrom]
+    | error e =>
+      simp only [if_true, fallbackFrom]
+      obtain ⟨h1, h2⟩ := ih (k + 1)
+      exact ⟨h1, by omega⟩
+
+end fallback
+
 end Uncode.L1

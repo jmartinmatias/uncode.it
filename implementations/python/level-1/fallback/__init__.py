@@ -10,7 +10,7 @@ Exports:
 
 from __future__ import annotations
 
-import asyncio
+import inspect
 from typing import Any, Awaitable, Callable, TypeVar, Union
 
 __all__ = ["fallback", "fallback_async"]
@@ -72,7 +72,12 @@ def fallback_async(
         last_error: Exception | None = None
         for fn in fns:
             try:
-                result = await fn(input_value) if asyncio.iscoroutinefunction(fn) else fn(input_value)
+                # Await whatever comes back if it can be awaited. Asking "is fn a coroutine function?"
+                # misses a plain function that returns a coroutine (lambda x: fetch(x)): its coroutine
+                # was handed back un-run, as a success, and the next function was never tried.
+                result = fn(input_value)
+                if inspect.isawaitable(result):
+                    result = await result
                 return result
             except Exception as exc:
                 last_error = exc
