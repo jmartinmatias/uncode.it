@@ -19,6 +19,10 @@ check(path, rules, id, who, run, secret?, at?)          → request            r
 act(path, rules, id, effect, at?)                       → { ok, result } or { ok, reason }
 resolve(path, rules, id, who, done or failed, at?)      → request
 
+submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
+slips(inbox)                                            → the slips waiting
+ingest(path, rules, inbox, accept?, at?)                → { taken, refused, known }   the keeper takes the slips into the log
+
 requests(path, rules)              → list of requests  (as level 3 gate `requests`)
 pending(path, rules)               → those waiting, allowed or started
 find(path, rules, id prefix)       → the one request whose id starts with it (at least 6 characters)
@@ -48,6 +52,17 @@ Where:
   4. its result is saved as "done", or its error as "fail".
   If the process dies in step 3, the request stays started. A person finds out what happened and
   calls `resolve`, which records done (with who resolved it) or failed.
+- **Slips: asking from somewhere else.** The lock orders writers on one disk. A party on another
+  machine, or on another branch of a repository, does not write the log at all: it writes a slip
+  with `submit`. A slip is a JSON file {who, what, rule, data, asked_at} named after the first 16
+  characters of the level 0 hash of its content. So two parties never write the same file, the
+  same slip written twice is one file, and copies of a folder of slips merge without conflict.
+  Only the keeper of the log calls `ingest`: each slip becomes one request whose data is
+  {slip, asked_at, payload}, dated when it was taken in, and its file is removed. A slip already
+  in the log is not taken twice. A slip is refused, renamed `<name>.refused.json` with the reason
+  inside, when it is not a slip, when its name no longer matches its content (it was edited),
+  when the gate refuses it (unknown rule), or when `accept` returns a reason. `ingest` stops
+  without touching the inbox when the log itself cannot be read or was cut.
 - `check` runs `run` outside the lock, then records what it returned as a gate check by `who`.
   Python also has `run_command(command, cwd?, timeout?)`: it runs a shell command and returns
   (exit code is 0, evidence), the evidence being the command, the exit code, the SHA-256 of all it
@@ -59,14 +74,17 @@ Where:
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick, and a command: `init`, `request`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
+| Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
 | TypeScript, Go | the brick |
 | Rust | not written: the standard library has no JSON, and this workspace takes no dependencies |
 | lunna | not written: lunna cannot read or write files, by design |
 
 ## What it does not do
-- **The lock is a file on one disk.** It orders writers on one machine or one shared folder. Two
-  machines with their own copies need to merge by hand; the keeper does not sync.
+- **One keeper.** The lock orders writers on one disk, and slips let any number of others ask. But
+  the log itself is written in one place. Two keepers writing two copies of the same log is not
+  supported: one of them must become an asker.
+- **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
+  approval) is signed at the keeper's end.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
   together. Keep a copy of the head elsewhere (a git history that is pushed does this).
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the

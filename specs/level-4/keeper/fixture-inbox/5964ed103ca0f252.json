@@ -1,0 +1,9 @@
+{
+ "asked_at": "2026-11-22T10:00:01Z",
+ "data": {
+  "amount": 9000
+ },
+ "rule": "wires",
+ "what": "wire 9000",
+ "who": "agent:b"
+}

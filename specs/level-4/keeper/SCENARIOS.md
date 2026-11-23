@@ -65,3 +65,15 @@ Request by "agent:a": "close a task", data {check: "exit 0"}, at 10:00:00.
 - "echo no >&2; exit 3" fails: exit 3, output tail "no"
 - "sleep 5" with a timeout of 0.3 s fails: exit −1
 - the command runs in the folder given
+
+## S14: Slips
+`fixture-inbox` holds two slips, written at 10:00:00 and 10:00:01: "agent:a" asks "write a note" under "notes" with data {text: "hi"}; "agent:b" asks "wire 9000" under "wires" with data {amount: 9000}.
+- every language writes the same two file names for these two slips
+- ingest at 10:00:05 into an empty log: two requests, taken in name order, the inbox is empty, and the head is the one in `fixture-slips-head.txt`
+- each request's data is {slip, asked_at, payload}; the note is allowed, the wire waits
+- the same slip submitted twice is one file; after it was taken in, submitting it again and ingesting adds nothing ("known")
+- twenty slips from four parties are twenty files
+- refused, each renamed with its reason, while good slips still go in: a slip under an unknown rule, a slip whose content was changed after it was written, a file that is not a slip, a slip `accept` gives a reason for
+- other files in the inbox are left alone; refused slips are not tried again
+- submit without who, what or rule, or with data that is not plain data: an error
+- ingest into a log that cannot be read or was cut: an error, and the slips stay where they are

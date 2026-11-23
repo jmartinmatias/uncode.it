@@ -1,0 +1,9 @@
+{
+ "asked_at": "2026-11-22T10:00:00Z",
+ "data": {
+  "text": "hi"
+ },
+ "rule": "notes",
+ "what": "write a note",
+ "who": "agent:a"
+}

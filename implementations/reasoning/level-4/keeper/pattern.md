@@ -28,6 +28,7 @@ Yield: [one record everyone can read and continue, with no step lost or half wri
 - **Acting before writing.** If the action runs before "start" is saved, an interruption leaves no trace and the action is repeated.
 - **Breaking a lock to get on with it.** A lock left behind means a writer died mid-step. Look at the record first.
 - **One copy.** A record kept in one place can be cut by whoever keeps it. Give the head to someone else.
+- **Two records of the same thing.** When two parties far apart each keep their own copy and add to it, the copies cannot be put back together. Let one keep the record; the others hand in slips.
 
 ## Antidotes
 - Write "start", save, then act; write the outcome after.

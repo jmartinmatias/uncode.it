@@ -280,3 +280,97 @@ def test_the_check_command(tmp_path):
     assert "check passed, waiting" in run(log, rules, "check", rid, "--as", "person:ana", "--command", "exit 0", "--key", keyfile)[1]
     assert run(log, rules, "approve", rid, "--as", "person:ana", "--key", keyfile)[1].split()[1] == "allowed"
     assert run(log, rules, "audit")[0] == 0
+
+
+# ---- slips: asking from a machine that does not hold the log
+SLIP_HEAD = open(os.path.join(FIXTURE, "fixture-slips-head.txt")).read().strip() if os.path.exists(os.path.join(FIXTURE, "fixture-slips-head.txt")) else ""
+
+
+def two_slips(inbox):
+    a = k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
+    b = k.submit(inbox, "agent:b", "wire 9000", "wires", {"amount": 9000}, at=T[1])
+    return a, b
+
+
+def test_slips_are_taken_in_and_give_the_shared_head(path, tmp_path):
+    inbox = str(tmp_path / "inbox")
+    a, b = two_slips(inbox)
+    assert sorted(os.listdir(inbox)) == sorted([a[:16] + ".json", b[:16] + ".json"])
+    report = k.ingest(path, RULES, inbox, at=T[5])
+    assert [t["slip"] for t in report["taken"]] == sorted([a, b]) and report["refused"] == [] and os.listdir(inbox) == []
+    reqs = k.requests(path, RULES)
+    assert sorted((q["who"], q["status"], q["data"]["slip"], q["data"]["asked_at"]) for q in reqs) == sorted(
+        [("agent:a", "allowed", a, T[0]), ("agent:b", "waiting", b, T[1])])
+    assert [q["data"]["payload"] for q in reqs if q["who"] == "agent:a"] == [{"text": "hi"}]
+    assert chain.head(k.load(path)) == SLIP_HEAD and k.audit(path, RULES)["ok"]
+
+
+def test_the_same_slip_twice_is_one_file_and_one_request(path, tmp_path):
+    inbox = str(tmp_path / "inbox")
+    a1 = k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
+    a2 = k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
+    assert a1 == a2 and len(os.listdir(inbox)) == 1
+    assert len(k.ingest(path, RULES, inbox, at=T[5])["taken"]) == 1
+    k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])  # it comes back, as after a merge
+    report = k.ingest(path, RULES, inbox, at=T[6])
+    assert report == {"taken": [], "refused": [], "known": 1} and len(k.load(path)) == 1 and os.listdir(inbox) == []
+
+
+def test_two_parties_never_write_the_same_file(tmp_path):
+    inbox = str(tmp_path / "inbox")
+    ids = {k.submit(inbox, f"agent:{n}", "write a note", "notes", {"n": i}, at=T[0]) for n in "abcd" for i in range(5)}
+    assert len(ids) == 20 and len(os.listdir(inbox)) == 20
+
+
+def test_bad_slips_are_refused_with_the_reason_and_the_rest_go_in(path, tmp_path):
+    inbox = str(tmp_path / "inbox")
+    good, _ = two_slips(inbox)
+    unknown = k.submit(inbox, "agent:a", "x", "made-up", at=T[2])
+    edited = k.submit(inbox, "agent:a", "wire 1", "wires", {"amount": 1}, at=T[3])
+    slip = json.load(open(os.path.join(inbox, edited[:16] + ".json")))
+    slip["data"]["amount"] = 1000000
+    json.dump(slip, open(os.path.join(inbox, edited[:16] + ".json"), "w"))
+    open(os.path.join(inbox, "junk.json"), "w").write("not json")
+    open(os.path.join(inbox, "notes.txt"), "w").write("left alone")
+    report = k.ingest(path, RULES, inbox, accept=lambda s: "we take no notes today" if s["rule"] == "notes" else None, at=T[5])
+    reasons = sorted(r["reason"] for r in report["refused"])
+    assert len(report["taken"]) == 1 and len(reasons) == 4
+    assert any("unknown rule" in r for r in reasons) and any("edited" in r for r in reasons) and "not a slip" in reasons and "we take no notes today" in reasons
+    left = sorted(os.listdir(inbox))
+    assert "notes.txt" in left and sum(n.endswith(".refused.json") for n in left) == 4 and len(left) == 5
+    assert json.load(open(os.path.join(inbox, unknown[:16] + ".refused.json")))["reason"].endswith("unknown rule")
+    assert k.ingest(path, RULES, inbox, at=T[6]) == {"taken": [], "refused": [], "known": 0} and len(k.load(path)) == 1
+
+
+def test_a_slip_needs_who_what_and_rule(tmp_path):
+    inbox = str(tmp_path / "inbox")
+    for args in (("", "x", "notes"), ("agent:a", "", "notes"), ("agent:a", "x", ""), ("agent:a", "x", 7)):
+        with pytest.raises(k.KeeperError, match="a slip needs"):
+            k.submit(inbox, *args)
+    with pytest.raises(k.KeeperError, match="plain data"):
+        k.submit(inbox, "agent:a", "x", "notes", lambda: 1)
+    assert k.slips(str(tmp_path / "nowhere")) == []
+
+
+def test_ingest_does_not_touch_a_bad_log(tmp_path):
+    inbox, bad = str(tmp_path / "inbox"), str(tmp_path / "bad.json")
+    two_slips(inbox)
+    open(bad, "w").write('{"log": [], "head": "x"}')
+    with pytest.raises(k.KeeperError):
+        k.ingest(bad, RULES, inbox, at=T[5])
+    assert len(os.listdir(inbox)) == 2
+
+
+def test_the_slip_commands(tmp_path):
+    log, rules, inbox = str(tmp_path / "log.json"), str(tmp_path / "rules.json"), str(tmp_path / "inbox")
+
+    def run(*args):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "__init__.py")] + list(args), capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    json.dump({"notes": {"approval": False}}, open(rules, "w"))
+    run(log, rules, "init")
+    assert "slip " in run(log, rules, "submit", inbox, "--as", "agent:a", "--what", "write a note", "--rule", "notes", "--data", '{"text": "hi"}')[1]
+    assert open(log).read().count('"entry"') == 0
+    assert "1 taken, 0 refused, 0 already in the log" in run(log, rules, "ingest", inbox)[1]
+    assert "1 request(s)" in run(log, rules, "pending")[1] and run(log, rules, "audit")[0] == 0

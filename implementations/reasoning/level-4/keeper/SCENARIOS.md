@@ -19,5 +19,8 @@ A step found started, with no outcome, is not run again. A person records what t
 ## S5: A refused step leaves no trace
 A step the rules refuse changes nothing in the record.
 
-## S6: A cut record is not continued
+## S6: Asking from far away
+A party that cannot reach the record hands in a slip. The keeper copies it into the record once, however many times the slip arrives.
+
+## S7: A cut record is not continued
 Nobody adds to a record that fails its own check.

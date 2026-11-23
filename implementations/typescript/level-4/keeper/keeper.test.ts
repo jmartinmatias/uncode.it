@@ -4,7 +4,8 @@
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, KeeperError, Rules } from './index';
+import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, KeeperError, Rules } from './index';
+import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
 
 let passed = 0;
@@ -106,6 +107,45 @@ test('tampering with the file is found', () => {
 test('a stale lock is reported, not broken', () => {
   const p = fresh(); writeFileSync(p + '.lock', '');
   return why(() => update(p, (log) => log, 200)).includes('locked by another writer') && existsSync(p + '.lock');
+});
+
+// ---- slips
+test('slips written by another language are taken in and give the shared head', () => {
+  const p = fresh(); const inbox = join(mkdtempSync(join(tmpdir(), 'inbox-')), 'inbox');
+  cpSync(join(FIXTURE, 'fixture-inbox'), inbox, { recursive: true });
+  const report = ingest(p, RULES, inbox, undefined, T[5]);
+  return report.taken.length === 2 && report.refused.length === 0 && readdirSync(inbox).length === 0 &&
+    head(load(p)) === readFileSync(join(FIXTURE, 'fixture-slips-head.txt'), 'utf8').trim() && audit(p, RULES).ok &&
+    requests(p, RULES).map((q) => q.status).sort().join() === 'allowed,waiting';
+});
+test('this language writes the same slip files', () => {
+  const inbox = join(mkdtempSync(join(tmpdir(), 'inbox-')), 'inbox');
+  submit(inbox, 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]); submit(inbox, 'agent:b', 'wire 9000', 'wires', { amount: 9000 }, T[1]);
+  submit(inbox, 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]);
+  return readdirSync(inbox).sort().join() === readdirSync(join(FIXTURE, 'fixture-inbox')).sort().join() && slips(inbox).every((s) => 'slip' in s);
+});
+test('a slip is not taken twice, and bad slips are refused with the reason', () => {
+  const p = fresh(); const inbox = join(mkdtempSync(join(tmpdir(), 'inbox-')), 'inbox');
+  const a = submit(inbox, 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]);
+  const first = ingest(p, RULES, inbox, undefined, T[5]);
+  submit(inbox, 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]);
+  const again = ingest(p, RULES, inbox, undefined, T[6]);
+  submit(inbox, 'agent:a', 'x', 'made-up', null, T[2]);
+  const edited = submit(inbox, 'agent:a', 'wire 1', 'wires', { amount: 1 }, T[3]);
+  writeFileSync(join(inbox, edited.slice(0, 16) + '.json'), JSON.stringify({ who: 'agent:a', what: 'wire 1', rule: 'wires', data: { amount: 1000000 }, asked_at: T[3] }));
+  writeFileSync(join(inbox, 'junk.json'), 'not json');
+  submit(inbox, 'agent:c', 'write a note', 'notes', null, T[4]);
+  const mixed = ingest(p, RULES, inbox, (s) => (s.who === 'agent:c' ? 'not today' : null), T[7]);
+  const reasons = mixed.refused.map((r) => r.reason).join(' | ');
+  return first.taken.length === 1 && first.taken[0].slip === a && again.known === 1 && again.taken.length === 0 && load(p).length === 1 &&
+    mixed.taken.length === 0 && mixed.refused.length === 4 && reasons.includes('unknown rule') && reasons.includes('edited') && reasons.includes('not a slip') && reasons.includes('not today') &&
+    readdirSync(inbox).every((n) => n.endsWith('.refused.json'));
+});
+test('a slip needs who, what and rule; ingest leaves a bad log alone', () => {
+  const inbox = join(mkdtempSync(join(tmpdir(), 'inbox-')), 'inbox'); const bad = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'bad.json');
+  submit(inbox, 'agent:a', 'write a note', 'notes', null, T[0]); writeFileSync(bad, '{"log": [], "head": "x"}');
+  return why(() => submit(inbox, '', 'x', 'notes')).includes('a slip needs') && why(() => submit(inbox, 'agent:a', 'x', '')).includes('a slip needs') &&
+    why(() => ingest(bad, RULES, inbox, undefined, T[5])).includes('cut') && readdirSync(inbox).length === 1 && slips(join(inbox, 'nowhere')).length === 0;
 });
 
 const CHECK_RULES: Rules = JSON.parse(readFileSync(join(FIXTURE, 'fixture-check-rules.json'), 'utf8'));

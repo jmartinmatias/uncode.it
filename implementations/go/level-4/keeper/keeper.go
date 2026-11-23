@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/go/level-3/gate"
@@ -329,6 +332,171 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 		return gate.RequestInfo{}, err
 	}
 	return findIn(rules, log, prefix)
+}
+
+// Slip is a request written by a party that does not hold the log.
+type Slip struct {
+	Who     string
+	What    string
+	Rule    string
+	Data    any
+	AskedAt string
+}
+
+func (s Slip) value() map[string]any {
+	return map[string]any{"who": s.Who, "what": s.What, "rule": s.Rule, "data": s.Data, "asked_at": s.AskedAt}
+}
+
+// SlipFile is one file found in an inbox: a slip with its id, or a problem.
+type SlipFile struct {
+	ID      string
+	File    string
+	Slip    Slip
+	Problem string
+}
+
+// Submit writes a request slip into the inbox folder and returns its id. A slip is one small
+// file named after its own content, so two parties writing slips never touch the same file. The
+// keeper of the log takes slips in with Ingest. Pass at to fix the time asked; otherwise the clock.
+func Submit(inbox, who, what, rule string, data any, at ...string) (string, error) {
+	slip := Slip{who, what, rule, data, time.Now().UTC().Format("2006-01-02T15:04:05Z")}
+	if len(at) > 0 && at[0] != "" {
+		slip.AskedAt = at[0]
+	}
+	for name, v := range map[string]string{"who": who, "what": what, "rule": rule} {
+		if v == "" {
+			return "", fmt.Errorf("keeper: a slip needs %s", name)
+		}
+	}
+	id, err := hash.Hash(slip.value())
+	if err != nil {
+		return "", errors.New("keeper: the data of a slip must be plain data")
+	}
+	if err := os.MkdirAll(inbox, 0o755); err != nil {
+		return "", err
+	}
+	body, err := json.MarshalIndent(slip.value(), "", " ")
+	if err != nil {
+		return "", errors.New("keeper: the data of a slip must be plain data")
+	}
+	target := filepath.Join(inbox, id[:16]+".json")
+	if err := os.WriteFile(target+".tmp", append(body, '\n'), 0o644); err != nil {
+		return "", err
+	}
+	return id, os.Rename(target+".tmp", target)
+}
+
+// Slips lists the slips waiting in the inbox, in name order.
+func Slips(inbox string) []SlipFile {
+	entries, err := os.ReadDir(inbox)
+	if err != nil {
+		return nil
+	}
+	names := []string{}
+	for _, e := range entries {
+		if n := e.Name(); !e.IsDir() && strings.HasSuffix(n, ".json") && !strings.HasSuffix(n, ".refused.json") {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	out := []SlipFile{}
+	for _, name := range names {
+		file := filepath.Join(inbox, name)
+		var v map[string]any
+		data, _ := os.ReadFile(file)
+		who, a := "", false
+		what, b := "", false
+		rule, c := "", false
+		asked, d := "", false
+		if json.Unmarshal(data, &v) == nil && len(v) == 5 {
+			who, a = v["who"].(string)
+			what, b = v["what"].(string)
+			rule, c = v["rule"].(string)
+			asked, d = v["asked_at"].(string)
+		}
+		_, hasData := v["data"]
+		if !(a && b && c && d && hasData) {
+			out = append(out, SlipFile{File: file, Problem: "not a slip"})
+			continue
+		}
+		slip := Slip{who, what, rule, v["data"], asked}
+		id, err := hash.Hash(slip.value())
+		if err != nil || id[:16]+".json" != name {
+			out = append(out, SlipFile{File: file, Problem: "the name does not match the content: the slip was edited"})
+			continue
+		}
+		out = append(out, SlipFile{ID: id, File: file, Slip: slip})
+	}
+	return out
+}
+
+// IngestReport says what Ingest did with each slip.
+type IngestReport struct {
+	Taken   []Taken
+	Refused []Refusal
+	Known   int
+}
+
+// Taken pairs a slip with the request it became.
+type Taken struct{ Slip, ID string }
+
+// Refusal names the file a refused slip was renamed to, and why.
+type Refusal struct{ File, Reason string }
+
+// Ingest takes every slip in the inbox into the log, one request each, and removes its file.
+// Only the keeper of the log calls this, so the log has one writer however many parties ask. The
+// request's data is {slip, asked_at, payload}. A slip already in the log is not taken twice.
+// accept may return a reason to refuse a slip (pass nil to accept all); a refused slip is renamed
+// <name>.refused.json with the reason inside.
+func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) string, at ...string) (IngestReport, error) {
+	report := IngestReport{}
+	for _, item := range Slips(inbox) {
+		reason := item.Problem
+		if reason == "" && accept != nil {
+			reason = accept(item.Slip)
+		}
+		if reason == "" {
+			before, err := Load(path)
+			if err != nil {
+				return report, err
+			}
+			log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+				for _, l := range log {
+					e, _ := l.Entry.(map[string]any)
+					d, _ := e["detail"].(map[string]any)
+					data, _ := d["data"].(map[string]any)
+					if d["kind"] == "request" && data["slip"] == item.ID {
+						return log, nil
+					}
+				}
+				data := map[string]any{"slip": item.ID, "asked_at": item.Slip.AskedAt, "payload": item.Slip.Data}
+				return gate.Request(rules, log, item.Slip.Who, item.Slip.What, item.Slip.Rule, Now(log, at...), data)
+			})
+			if err == nil {
+				if len(log) == len(before) {
+					report.Known++
+				} else {
+					report.Taken = append(report.Taken, Taken{item.ID, chain.Head(log)})
+				}
+				os.Remove(item.File)
+				continue
+			}
+			if msg := err.Error(); strings.Contains(msg, "locked by another writer") || strings.Contains(msg, "cannot read a log") || strings.Contains(msg, "was cut") {
+				return report, err
+			}
+			reason = err.Error()
+		}
+		refused := strings.TrimSuffix(item.File, ".json") + ".refused.json"
+		var slip any
+		if item.Problem == "" {
+			slip = item.Slip.value()
+		}
+		body, _ := json.MarshalIndent(map[string]any{"reason": reason, "slip": slip}, "", " ")
+		os.WriteFile(refused, append(body, '\n'), 0o644)
+		os.Remove(item.File)
+		report.Refused = append(report.Refused, Refusal{refused, reason})
+	}
+	return report, nil
 }
 
 // ReadRules reads gate rules from a JSON file: {rule: {approval, approvers, needs, keys}}.

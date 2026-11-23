@@ -9,6 +9,8 @@ As a command:
   python3 keeper/__init__.py <log.json> <rules.json> init
   ...  request --as <who> --what "<text>" --rule <rule> [--data '<json>']
   ...  pending | requests | audit
+  ...  submit <inbox folder> --as <who> --what "<text>" --rule <rule> [--data '<json>']    ask from another machine: writes a slip
+  ...  ingest <inbox folder>                                                             the keeper takes the slips in
   ...  approve|deny <request id> --as <who> [--key <key file>]
   ...  check <request id> --as <who> --command "<shell command>" [--key <key file>]     runs it; exit code 0 is a pass
   ...  start <request id> | done <request id> [--result '<json>'] | fail <request id> --reason "<text>"
@@ -24,6 +26,7 @@ import time
 from typing import Any, Callable, Optional, Tuple
 
 __all__ = ["KeeperError", "init", "load", "save", "update", "now", "request", "answer", "check", "run_command", "act", "resolve",
+           "submit", "slips", "ingest",
            "requests", "pending", "find", "audit", "keygen", "read_key", "gate"]
 
 _spec = importlib.util.spec_from_file_location(
@@ -250,6 +253,104 @@ def resolve(path: str, rules, prefix: str, who: str, done: Any = None, failed: O
     return _find_in(rules, update(path, change), prefix)
 
 
+# ---- slips: asking from a machine that does not hold the log ----
+def _slip_id(slip: dict) -> str:
+    return gate._record._hash.hash_value(slip)
+
+
+def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Optional[str] = None) -> str:
+    """Write a request slip into the inbox folder and return its id. A slip is one small file named
+    after its own content, so two parties writing slips never touch the same file, and the same
+    slip written twice is one file. The keeper of the log takes slips in with ingest."""
+    slip = {"who": who, "what": what, "rule": rule, "data": data,
+            "asked_at": at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    for key in ("who", "what", "rule"):
+        if not isinstance(slip[key], str) or not slip[key]:
+            raise KeeperError(f"keeper: a slip needs {key}")
+    try:
+        sid = _slip_id(slip)
+    except Exception:
+        raise KeeperError("keeper: the data of a slip must be plain data")
+    os.makedirs(inbox, exist_ok=True)
+    target = os.path.join(inbox, sid[:16] + ".json")
+    tmp = target + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(slip, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, target)
+    return sid
+
+
+def slips(inbox: str) -> list:
+    """The slips waiting in the inbox, in name order: [{id, file, slip}] or [{file, problem}]."""
+    out = []
+    if not os.path.isdir(inbox):
+        return out
+    for name in sorted(os.listdir(inbox)):
+        path = os.path.join(inbox, name)
+        if not name.endswith(".json") or name.endswith(".refused.json") or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                slip = json.load(fh)
+            ok = isinstance(slip, dict) and sorted(slip) == ["asked_at", "data", "rule", "what", "who"]
+            sid = _slip_id(slip) if ok else ""
+        except Exception:
+            ok, sid, slip = False, "", None
+        if not ok:
+            out.append({"file": path, "problem": "not a slip"})
+        elif sid[:16] + ".json" != name:
+            out.append({"file": path, "problem": "the name does not match the content: the slip was edited"})
+        else:
+            out.append({"id": sid, "file": path, "slip": slip})
+    return out
+
+
+def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optional[str]]] = None, at: Optional[str] = None) -> dict:
+    """Take every slip in the inbox into the log, one request each, and remove its file.
+    Only the keeper of the log calls this, so the log has one writer however many parties ask.
+
+    The request's data is {slip, asked_at, payload}. A slip already in the log is not taken twice.
+    accept(slip) may return a reason to refuse one. A refused slip is renamed <name>.refused.json
+    with the reason inside. Returns {taken: [{slip, id}], refused: [{file, reason}], known: n}."""
+    report = {"taken": [], "refused": [], "known": 0}
+    for item in slips(inbox):
+        reason = item.get("problem")
+        if reason is None and accept is not None:
+            reason = accept(item["slip"])
+        if reason is None:
+            slip, sid = item["slip"], item["id"]
+
+            def change(log, slip=slip, sid=sid):
+                for link in log:
+                    d = link["entry"]["detail"]
+                    if d.get("kind") == "request" and isinstance(d.get("data"), dict) and d["data"].get("slip") == sid:
+                        return None
+                data = {"slip": sid, "asked_at": slip["asked_at"], "payload": slip["data"]}
+                return _gate(lambda: gate.request(rules, log, slip["who"], slip["what"], slip["rule"], now(log, at), data))
+
+            try:
+                before = load(path)
+                log = update(path, lambda log: change(log) or log)
+                if len(log) == len(before):
+                    report["known"] += 1
+                else:
+                    report["taken"].append({"slip": sid, "id": _chain.head(log)})
+                os.remove(item["file"])
+                continue
+            except KeeperError as err:
+                if "locked by another writer" in str(err) or "cannot read a log" in str(err) or "was cut" in str(err):
+                    raise
+                reason = str(err)
+        refused = item["file"][:-len(".json")] + ".refused.json"
+        with open(refused, "w", encoding="utf-8") as fh:
+            json.dump({"reason": reason, "slip": item.get("slip")}, fh, ensure_ascii=False, indent=1, sort_keys=True)
+            fh.write("\n")
+        os.remove(item["file"])
+        report["refused"].append({"file": refused, "reason": reason})
+    return report
+
+
 # ---- keys ----
 def keygen(keyfile: str) -> str:
     """Make a signing key. The secret goes into the file, readable by its owner only; the public key is returned."""
@@ -319,6 +420,18 @@ def main(argv) -> int:
                 raise KeeperError('keeper: request --as <who> --what "<text>" --rule <rule>')
             rid = request(path, rules, who, what, rule, data)
             print(f"{rid[:12]} {find(path, rules, rid)['status']}")
+        elif cmd == "submit" and len(rest) >= 1:
+            what, rule, data = _flag(rest, "--what"), _flag(rest, "--rule"), _json(_flag(rest, "--data"))
+            if not (who and what and rule and len(rest) == 1):
+                raise KeeperError('keeper: submit <inbox folder> --as <who> --what "<text>" --rule <rule>')
+            print(f"slip {submit(rest[0], who, what, rule, data)[:16]} written to {rest[0]}")
+        elif cmd == "ingest" and len(rest) == 1:
+            report = ingest(path, rules, rest[0])
+            for t in report["taken"]:
+                print(f"taken: slip {t['slip'][:16]} is request {t['id'][:12]}")
+            for r in report["refused"]:
+                print(f"refused: {os.path.basename(r['file'])}: {r['reason']}")
+            print(f"{len(report['taken'])} taken, {len(report['refused'])} refused, {report['known']} already in the log")
         elif cmd in ("pending", "requests"):
             rows = pending(path, rules) if cmd == "pending" else requests(path, rules)
             for q in rows:

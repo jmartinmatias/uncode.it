@@ -6,7 +6,9 @@
  * acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
  * The file is the same in every language: {"log": [...], "head": "..."}.
  */
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+import { hash } from '../../level-0/hash/index';
 import { Chain, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
 import * as gate from '../../level-3/gate/index';
@@ -192,4 +194,83 @@ export function resolve(path: string, rules: Rules, prefix: string, who: string,
   return findIn(rules, log, prefix);
 }
 
-export default { init, load, save, update, now, requests, pending, find, audit, request, answer, check, act, resolve };
+// ---- slips: asking from a machine that does not hold the log ----
+export interface Slip { who: string; what: string; rule: string; data: unknown; asked_at: string }
+export type SlipFile = { id: string; file: string; slip: Slip } | { file: string; problem: string };
+export interface IngestReport { taken: { slip: string; id: string }[]; refused: { file: string; reason: string }[]; known: number }
+
+/** Write a request slip into the inbox folder and return its id. A slip is one small file named
+ *  after its own content, so two parties writing slips never touch the same file. The keeper of
+ *  the log takes slips in with ingest. */
+export function submit(inbox: string, who: string, what: string, rule: string, data: unknown = null, at?: string): string {
+  const slip: Slip = { who, what, rule, data: data ?? null, asked_at: at ?? new Date().toISOString().slice(0, 19) + 'Z' };
+  for (const key of ['who', 'what', 'rule'] as const) {
+    if (typeof slip[key] !== 'string' || !slip[key]) throw new KeeperError(`keeper: a slip needs ${key}`);
+  }
+  let id: string;
+  try {
+    id = hash(slip);
+  } catch {
+    throw new KeeperError('keeper: the data of a slip must be plain data');
+  }
+  mkdirSync(inbox, { recursive: true });
+  const target = join(inbox, id.slice(0, 16) + '.json');
+  writeFileSync(target + '.tmp', JSON.stringify(slip, null, 1) + '\n');
+  renameSync(target + '.tmp', target);
+  return id;
+}
+
+/** The slips waiting in the inbox, in name order. */
+export function slips(inbox: string): SlipFile[] {
+  if (!existsSync(inbox)) return [];
+  const out: SlipFile[] = [];
+  for (const name of readdirSync(inbox).sort()) {
+    const file = join(inbox, name);
+    if (!name.endsWith('.json') || name.endsWith('.refused.json') || !statSync(file).isFile()) continue;
+    let slip: Slip | undefined, id = '';
+    try {
+      const v = JSON.parse(readFileSync(file, 'utf8'));
+      if (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).sort().join() === 'asked_at,data,rule,what,who') { slip = v; id = hash(v); }
+    } catch { /* not a slip */ }
+    if (!slip) out.push({ file, problem: 'not a slip' });
+    else if (id.slice(0, 16) + '.json' !== name) out.push({ file, problem: 'the name does not match the content: the slip was edited' });
+    else out.push({ id, file, slip });
+  }
+  return out;
+}
+
+/** Take every slip in the inbox into the log, one request each, and remove its file. Only the
+ *  keeper of the log calls this, so the log has one writer however many parties ask. The request's
+ *  data is {slip, asked_at, payload}. A slip already in the log is not taken twice. accept(slip)
+ *  may return a reason to refuse one; a refused slip is renamed <name>.refused.json. */
+export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip: Slip) => string | null | undefined, at?: string): IngestReport {
+  const report: IngestReport = { taken: [], refused: [], known: 0 };
+  for (const item of slips(inbox)) {
+    let reason: string | null | undefined = 'problem' in item ? item.problem : accept ? accept(item.slip) : null;
+    if (!reason && 'slip' in item) {
+      const { slip, id } = item;
+      try {
+        const before = load(path).length;
+        const log = update(path, (log) => {
+          const known = log.some((l) => { const d = (l.entry as { detail: { kind?: string; data?: { slip?: string } } }).detail; return d.kind === 'request' && d.data?.slip === id; });
+          return known ? log : gate.request(rules, log, slip.who, slip.what, slip.rule, now(log, at), { slip: id, asked_at: slip.asked_at, payload: slip.data });
+        });
+        if (log.length === before) report.known++;
+        else report.taken.push({ slip: id, id: head(log) });
+        unlinkSync(item.file);
+        continue;
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (msg.includes('locked by another writer') || msg.includes('cannot read a log') || msg.includes('was cut')) throw e;
+        reason = msg;
+      }
+    }
+    const refused = item.file.slice(0, -'.json'.length) + '.refused.json';
+    writeFileSync(refused, JSON.stringify({ reason, slip: 'slip' in item ? item.slip : null }, null, 1) + '\n');
+    unlinkSync(item.file);
+    report.refused.push({ file: refused, reason: reason as string });
+  }
+  return report;
+}
+
+export default { init, load, save, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest };

@@ -301,3 +301,88 @@ func TestAFailedCheckBlocksApprovalAndWhoMayCheck(t *testing.T) {
 		t.Fatalf("approval after a pass: %+v %v", q, err)
 	}
 }
+
+func copyInbox(t *testing.T) string {
+	t.Helper()
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	os.MkdirAll(inbox, 0o755)
+	files, _ := os.ReadDir(filepath.Join(fixture, "fixture-inbox"))
+	for _, f := range files {
+		data, _ := os.ReadFile(filepath.Join(fixture, "fixture-inbox", f.Name()))
+		os.WriteFile(filepath.Join(inbox, f.Name()), data, 0o644)
+	}
+	return inbox
+}
+
+func TestSlipsFromAnotherLanguageGiveTheSharedHead(t *testing.T) {
+	p, r, inbox := fresh(t), rules(t), copyInbox(t)
+	report, err := Ingest(p, r, inbox, nil, ts(5))
+	left, _ := os.ReadDir(inbox)
+	want, _ := os.ReadFile(filepath.Join(fixture, "fixture-slips-head.txt"))
+	log, _ := Load(p)
+	if err != nil || len(report.Taken) != 2 || len(report.Refused) != 0 || len(left) != 0 || chain.Head(log) != strings.TrimSpace(string(want)) || !Audit(p, r).Ok {
+		t.Fatalf("report %+v, head %s, err %v", report, chain.Head(log), err)
+	}
+}
+
+func TestThisLanguageWritesTheSameSlipFiles(t *testing.T) {
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	Submit(inbox, "agent:a", "write a note", "notes", map[string]any{"text": "hi"}, ts(0))
+	Submit(inbox, "agent:b", "wire 9000", "wires", map[string]any{"amount": 9000}, ts(1))
+	Submit(inbox, "agent:a", "write a note", "notes", map[string]any{"text": "hi"}, ts(0))
+	mine, _ := os.ReadDir(inbox)
+	theirs, _ := os.ReadDir(filepath.Join(fixture, "fixture-inbox"))
+	if len(mine) != 2 || mine[0].Name() != theirs[0].Name() || mine[1].Name() != theirs[1].Name() {
+		t.Fatalf("slip files differ: %v vs %v", mine, theirs)
+	}
+}
+
+func TestASlipIsNotTakenTwiceAndBadSlipsAreRefused(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	note := map[string]any{"text": "hi"}
+	a, _ := Submit(inbox, "agent:a", "write a note", "notes", note, ts(0))
+	first, _ := Ingest(p, r, inbox, nil, ts(5))
+	Submit(inbox, "agent:a", "write a note", "notes", note, ts(0))
+	again, _ := Ingest(p, r, inbox, nil, ts(6))
+	log, _ := Load(p)
+	if len(first.Taken) != 1 || first.Taken[0].Slip != a || again.Known != 1 || len(again.Taken) != 0 || len(log) != 1 {
+		t.Fatalf("first %+v, again %+v, %d records", first, again, len(log))
+	}
+	Submit(inbox, "agent:a", "x", "made-up", nil, ts(2))
+	edited, _ := Submit(inbox, "agent:a", "wire 1", "wires", map[string]any{"amount": 1}, ts(3))
+	os.WriteFile(filepath.Join(inbox, edited[:16]+".json"), []byte(`{"who":"agent:a","what":"wire 1","rule":"wires","data":{"amount":1000000},"asked_at":"`+ts(3)+`"}`), 0o644)
+	os.WriteFile(filepath.Join(inbox, "junk.json"), []byte("not json"), 0o644)
+	Submit(inbox, "agent:c", "write a note", "notes", nil, ts(4))
+	mixed, err := Ingest(p, r, inbox, func(s Slip) string {
+		if s.Who == "agent:c" {
+			return "not today"
+		}
+		return ""
+	}, ts(7))
+	reasons := ""
+	for _, x := range mixed.Refused {
+		reasons += x.Reason + " | "
+	}
+	for _, word := range []string{"unknown rule", "edited", "not a slip", "not today"} {
+		if !strings.Contains(reasons, word) {
+			t.Errorf("missing refusal %q in %q", word, reasons)
+		}
+	}
+	if err != nil || len(mixed.Taken) != 0 || len(mixed.Refused) != 4 {
+		t.Fatalf("mixed %+v %v", mixed, err)
+	}
+	if _, err := Submit(inbox, "", "x", "notes", nil); !strings.Contains(why(err), "a slip needs") {
+		t.Error(err)
+	}
+}
+
+func TestIngestLeavesABadLogAlone(t *testing.T) {
+	r, inbox := rules(t), copyInbox(t)
+	bad := filepath.Join(t.TempDir(), "bad.json")
+	os.WriteFile(bad, []byte(`{"log": [], "head": "x"}`), 0o644)
+	_, err := Ingest(bad, r, inbox, nil, ts(5))
+	if left, _ := os.ReadDir(inbox); err == nil || len(left) != 2 {
+		t.Fatalf("a bad log must stop ingest and keep the slips: %v", err)
+	}
+}
