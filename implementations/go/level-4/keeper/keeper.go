@@ -443,6 +443,18 @@ type Taken struct{ Slip, ID string }
 // Refusal names the file a refused slip was renamed to, and why.
 type Refusal struct{ File, Reason string }
 
+func hasSlip(log []chain.Link, id string) bool {
+	for _, l := range log {
+		e, _ := l.Entry.(map[string]any)
+		d, _ := e["detail"].(map[string]any)
+		data, _ := d["data"].(map[string]any)
+		if d["kind"] == "request" && data["slip"] == id {
+			return true
+		}
+	}
+	return false
+}
+
 // Ingest takes every slip in the inbox into the log, one request each, and removes its file.
 // Only the keeper of the log calls this, so the log has one writer however many parties ask. The
 // request's data is {slip, asked_at, payload}. A slip already in the log is not taken twice.
@@ -452,6 +464,17 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 	report := IngestReport{}
 	for _, item := range Slips(inbox) {
 		reason := item.Problem
+		if reason == "" {
+			log, err := Load(path)
+			if err != nil {
+				return report, err
+			}
+			if hasSlip(log, item.ID) { // it came round again: drop it quietly, before judging it
+				report.Known++
+				os.Remove(item.File)
+				continue
+			}
+		}
 		if reason == "" && accept != nil {
 			reason = accept(item.Slip)
 		}

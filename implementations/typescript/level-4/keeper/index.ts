@@ -239,6 +239,9 @@ export function slips(inbox: string): SlipFile[] {
   return out;
 }
 
+const hasSlip = (log: Chain, id: string): boolean =>
+  log.some((l) => { const d = (l.entry as { detail: { kind?: string; data?: { slip?: string } | null } }).detail; return d.kind === 'request' && d.data?.slip === id; });
+
 /** Take every slip in the inbox into the log, one request each, and remove its file. Only the
  *  keeper of the log calls this, so the log has one writer however many parties ask. The request's
  *  data is {slip, asked_at, payload}. A slip already in the log is not taken twice. accept(slip)
@@ -246,6 +249,11 @@ export function slips(inbox: string): SlipFile[] {
 export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip: Slip) => string | null | undefined, at?: string): IngestReport {
   const report: IngestReport = { taken: [], refused: [], known: 0 };
   for (const item of slips(inbox)) {
+    if ('slip' in item && hasSlip(load(path), item.id)) { // it came round again: drop it quietly, before judging it
+      report.known++;
+      unlinkSync(item.file);
+      continue;
+    }
     let reason: string | null | undefined = 'problem' in item ? item.problem : accept ? accept(item.slip) : null;
     if (!reason && 'slip' in item) {
       const { slip, id } = item;

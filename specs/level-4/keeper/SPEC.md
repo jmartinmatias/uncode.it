@@ -59,7 +59,8 @@ Where:
   same slip written twice is one file, and copies of a folder of slips merge without conflict.
   Only the keeper of the log calls `ingest`: each slip becomes one request whose data is
   {slip, asked_at, payload}, dated when it was taken in, and its file is removed. A slip already
-  in the log is not taken twice. A slip is refused, renamed `<name>.refused.json` with the reason
+  in the log is not taken twice: it is dropped before `accept` is asked, so a slip that comes
+  round again after a merge is not reported as a refusal. A slip is refused, renamed `<name>.refused.json` with the reason
   inside, when it is not a slip, when its name no longer matches its content (it was edited),
   when the gate refuses it (unknown rule), or when `accept` returns a reason. `ingest` stops
   without touching the inbox when the log itself cannot be read or was cut.

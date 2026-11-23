@@ -374,3 +374,12 @@ def test_the_slip_commands(tmp_path):
     assert open(log).read().count('"entry"') == 0
     assert "1 taken, 0 refused, 0 already in the log" in run(log, rules, "ingest", inbox)[1]
     assert "1 request(s)" in run(log, rules, "pending")[1] and run(log, rules, "audit")[0] == 0
+
+
+def test_a_slip_that_comes_round_again_is_dropped_before_it_is_judged(path, tmp_path):
+    inbox = str(tmp_path / "inbox")
+    k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
+    k.ingest(path, RULES, inbox, at=T[5])
+    k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
+    report = k.ingest(path, RULES, inbox, accept=lambda s: "we would refuse it now", at=T[6])
+    assert report == {"taken": [], "refused": [], "known": 1} and os.listdir(inbox) == []

@@ -306,6 +306,11 @@ def slips(inbox: str) -> list:
     return out
 
 
+def _has_slip(log, sid: str) -> bool:
+    return any(link["entry"]["detail"].get("kind") == "request" and isinstance(link["entry"]["detail"].get("data"), dict)
+               and link["entry"]["detail"]["data"].get("slip") == sid for link in log)
+
+
 def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optional[str]]] = None, at: Optional[str] = None) -> dict:
     """Take every slip in the inbox into the log, one request each, and remove its file.
     Only the keeper of the log calls this, so the log has one writer however many parties ask.
@@ -316,6 +321,10 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
     report = {"taken": [], "refused": [], "known": 0}
     for item in slips(inbox):
         reason = item.get("problem")
+        if reason is None and _has_slip(load(path), item["id"]):  # it came round again: drop it quietly, before judging it
+            report["known"] += 1
+            os.remove(item["file"])
+            continue
         if reason is None and accept is not None:
             reason = accept(item["slip"])
         if reason is None:
