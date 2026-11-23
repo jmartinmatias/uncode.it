@@ -141,14 +141,14 @@ Run the full factory: `python3 scripts/orchestrator.py build --auto`
 ## Running Tests
 
 ```bash
-# TypeScript — all levels
-for dir in implementations/typescript/level-*/*/; do npx tsx "$dir"*.test.ts; done
+# Everything: TypeScript, Python, Go, Rust, lunna, nolo and the README count check.
+# A language whose toolchain is not installed is skipped and listed as SKIP.
+npm test
 
-# Python — all levels
-python3 -m pytest implementations/python/ -q
+# One or two languages only
+scripts/test_all.sh python go
 
-# Go — all levels
-find implementations/go -name "go.mod" -execdir go test ./... \;
+# Python needs: pip install pytest pytest-asyncio. TypeScript needs: npm ci.
 
 # Cross-language verification
 python3 scripts/cross_verify.py --all

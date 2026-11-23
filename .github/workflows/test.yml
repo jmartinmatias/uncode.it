@@ -9,12 +9,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
-      - run: |
-          for dir in implementations/typescript/level-*/*/; do
-            if ls "$dir"*.test.ts 1>/dev/null 2>&1; then
-              npx tsx "$dir"*.test.ts || exit 1
-            fi
-          done
+      - run: scripts/test_all.sh typescript
 
   python:
     runs-on: ubuntu-latest
@@ -24,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install pytest pytest-asyncio
-      - run: python -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap --ignore=implementations/python/level-3/queue --ignore=implementations/python/level-1/select
+      - run: scripts/test_all.sh python
 
   go:
     runs-on: ubuntu-latest
@@ -33,16 +28,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
-      - run: |
-          find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read d; do
-            (cd "$d" && go test ./...) || exit 1
-          done
+      - run: scripts/test_all.sh go
 
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --manifest-path implementations/rust/Cargo.toml
+      - run: scripts/test_all.sh rust
 
   lunna:
     runs-on: ubuntu-latest
@@ -51,7 +43,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python implementations/lunna/lunna.py test implementations/lunna
+      - run: scripts/test_all.sh lunna
 
   readme:
     runs-on: ubuntu-latest
@@ -60,7 +52,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python scripts/check_readme_counts.py
+      - run: scripts/test_all.sh readme
 
   nolo:
     runs-on: ubuntu-latest
@@ -69,9 +61,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python implementations/nolo/nolo.py test implementations/nolo/examples/median.nolo implementations/nolo/examples/triage.nolo implementations/nolo/examples/support.nolo implementations/nolo/examples/refunds.nolo implementations/nolo/examples/wires.nolo implementations/nolo/examples/notify.nolo
-      - run: python implementations/nolo/nolo.py audit implementations/nolo/examples/refunds.nolo implementations/nolo/examples/wires.nolo implementations/nolo/examples/notify.nolo
-      - run: python implementations/nolo/gate_selftest.py
-      - run: python implementations/nolo/effects_selftest.py
-      - run: python implementations/nolo/nolo.py test implementations/lunna/level-0/*.lunna implementations/lunna/level-1/*.lunna implementations/lunna/level-2/*.lunna implementations/lunna/level-3/*.lunna implementations/lunna/level-neg1/substrate.lunna
-      - run: python implementations/nolo/nolo.py format --check implementations/nolo/examples implementations/lunna
+      - run: scripts/test_all.sh nolo
