@@ -101,7 +101,13 @@ def select_async(
     normalized = _normalize(cases)
 
     async def _call(fn: Callable[..., Any], value: Any) -> Any:
-        return await fn(value) if inspect.iscoroutinefunction(fn) else fn(value)
+        # Await whatever comes back if it can be awaited. Asking "is fn a coroutine function?" misses
+        # a plain function that returns a coroutine (lambda x: check(x)): the un-run coroutine counts
+        # as true, so the first case always matched.
+        result = fn(value)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
 
     async def _selector(input_value: T) -> Optional[U]:
         for case in normalized:

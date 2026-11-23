@@ -1,0 +1,23 @@
+# select: the first case that matches decides. A case is {when, give}: a test and what to give
+# when it passes (`then` is a word of the language, so the field is called give). With no match the default decides; with no default the result is nothing.
+fn select(cases) = x => fold(cases, {done: false, out: nothing}, (s, c) => if s.done then s else if c.when(x) then {done: true, out: c.give(x)} else s).out
+fn select_or(cases, otherwise) = x => let r = fold(cases, {done: false, out: nothing}, (s, c) => if s.done then s else if c.when(x) then {done: true, out: c.give(x)} else s) in if r.done then r.out else otherwise(x)
+# How many tests are looked at before the answer is known.
+fn tests_run(cases, x) = fold(cases, {done: false, n: 0}, (s, c) => if s.done then s else {done: c.when(x), n: s.n + 1}).n
+fn when_then(p, f) = {give: f, when: p}
+fn size(x) = select_or([when_then(n => n < 0, n => "negative"), when_then(n => n < 10, n => "small"), when_then(n => n < 100, n => "medium")], n => "large")(x)
+fn is_string(x) = type(x) == "string"
+
+test "S1: the first case that matches decides" = size(-5) == "negative" && size(5) == "small" && size(50) == "medium"
+test "no match: the default, or nothing without one" = size(1000) == "large" && select([when_then(n => n < 0, n => "negative")])(5) == nothing
+test "no cases: the default decides" = select_or([], x => x * 2)(4) == 8 && select([])(4) == nothing
+test "S11: after the first match no later test is looked at" = tests_run([when_then(x => true, x => 0), when_then(x => true, x => 1), when_then(x => false, x => 2)], 1) == 1
+test "S11: a later test that would fail is never run" = select([when_then(x => true, x => "first"), when_then(x => fail("looked at"), x => "second")])(1) == "first"
+law a_first_case_that_matches_decides(x: Any, y: Any) = select_or([when_then(v => true, v => [v]), when_then(v => fail("later test"), v => y)], v => fail("default"))(x) == [x] proved "select_first_case_matches"
+law a_first_case_that_does_not_match_is_skipped(x: Any, p: Pred) = select_or([when_then(v => false, v => "skipped"), when_then(p, v => "hit")], v => "default")(x) == select_or([when_then(p, v => "hit")], v => "default")(x) proved "select_first_case_skipped"
+law the_first_match_wins(x: Any, p: Pred) = select_or([when_then(v => false, v => 0), when_then(p, v => 1), when_then(v => true, v => 2)], v => 3)(x) == (if p(x) then 1 else 2) proved "select_first_match_wins"
+law when_nothing_matches_the_default_decides(x: Any) = select_or([when_then(v => false, v => 0), when_then(v => false, v => 1)], v => [v])(x) == [x] && select([when_then(v => false, v => 0)])(x) == nothing proved "select_nothing_matches"
+law two_lists_one_after_the_other(x: Any, p: Pred) = let a = [when_then(p, v => "a")] in let b = [when_then(is_string, v => "b")] in select_or(a + b, v => "d")(x) == (if select(a)(x) != nothing then select(a)(x) else select_or(b, v => "d")(x)) proved "select_joins"
+law never_more_tests_than_cases(x: Any, p: Pred) = tests_run([when_then(p, v => 0), when_then(is_string, v => 1), when_then(p, v => 2)], x) <= 3 proved "select_tests_run_bounds"
+law a_catch_all_hides_the_default(x: Any, p: Pred) = select_or([when_then(p, v => "hit"), when_then(v => true, v => "rest")], v => fail("default reached"))(x) == (if p(x) then "hit" else "rest") proved "select_catch_all_hides_default"
+law one_case_is_if_then_else(x: Any, p: Pred) = select_or([when_then(p, v => "yes")], v => "no")(x) == (if p(x) then "yes" else "no") proved "select_one_case_is_if_then_else"

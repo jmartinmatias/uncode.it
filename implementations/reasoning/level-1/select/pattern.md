@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Select — Reasoning Pattern
@@ -41,6 +41,14 @@ Responding to customer feedback. Case 1: If the message contains a safety issue,
 - **guard**: Guard within each branch to validate before handling
 - **pipe**: Select is a routing step within a pipeline
 - **if-then**: If-then is the degenerate two-case version of select
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`select_*`).
+- **The first case that fits decides.** Order the cases with that in mind: put the specific before the general.
+- **Once a case fits, stop.** Later cases are not weighed and the fallback is not consulted.
+- **If nothing fits, the fallback decides; with no fallback there is no answer.** With a fallback there is always an answer.
+- **A case that fits everything hides whatever comes after it**, the fallback included.
+- **One case and a fallback is a plain if-then-else.**
 
 ## Antidote
 **reduce** — When select creates too many branches, reduce asks whether the cases can be collapsed into a single accumulating rule.

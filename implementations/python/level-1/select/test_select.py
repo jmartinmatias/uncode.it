@@ -168,3 +168,46 @@ async def test_select_async_should_return_none_for_no_match():
         SelectCase(when=lambda x: x > 100, then=lambda x: "big"),
     ])
     assert await fn(5) is None
+
+
+class TestProvedRules:
+    """Spec S11 to S13: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s11_after_the_first_match_no_later_test_is_looked_at(self):
+        calls = [0, 0, 0]
+        defaulted = []
+
+        def case(i, hit):
+            def when(x):
+                calls[i] += 1
+                return hit
+            return {"when": when, "then": lambda x: f"case{i}"}
+
+        result = select([case(0, True), case(1, True), case(2, False)], lambda x: defaulted.append(1) or "default")(1)
+        assert result == "case0" and calls == [1, 0, 0] and not defaulted
+
+    def test_s12_two_lists_of_cases_one_after_the_other(self):
+        a = [{"when": lambda x: x < 0, "then": lambda x: "negative"}]
+        b = [{"when": lambda x: x > 100, "then": lambda x: "big"}]
+        default = lambda x: "other"  # noqa: E731
+        for x in (-5, 500, 7):
+            first = select(a)(x)
+            assert select(a + b, default)(x) == (first if first is not None else select(b, default)(x))
+
+    def test_s13_a_plain_function_returning_a_coroutine_is_awaited(self):
+        import asyncio
+
+        async def no(x):
+            return False
+
+        async def yes(x):
+            return True
+
+        async def second(x):
+            return "second"
+
+        cases = [
+            {"when": lambda x: no(x), "then": lambda x: "first"},
+            {"when": lambda x: yes(x), "then": lambda x: second(x)},
+        ]
+        assert asyncio.run(select_async(cases)(1)) == "second"

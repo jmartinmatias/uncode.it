@@ -74,7 +74,7 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 |--------|-------|
 | **Unique primitives** | 95 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 3) |
-| **Total implementations** | 448 |
+| **Total implementations** | 450 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
@@ -90,11 +90,11 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 | **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
-| **Rust** | 19 | 13 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **34** |
-| **lunna** | 19 | 13 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **34** |
-| **Total** | 114 | 118 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **448** |
+| **Rust** | 19 | 14 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **35** |
+| **lunna** | 19 | 14 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **35** |
+| **Total** | 114 | 120 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **450** |
 
-Rust and lunna hold level 0 and, above it, the bricks that are proved in Lean: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce and pipe (level 1), record (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
+Rust and lunna hold level 0 and, above it, the bricks that are proved in Lean: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe and select (level 1), record (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
 ### Language-Native Patterns
 

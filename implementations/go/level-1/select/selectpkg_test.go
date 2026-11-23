@@ -136,3 +136,43 @@ func TestSelect(t *testing.T) {
 		}
 	})
 }
+
+// Spec S11 and S12: the rules proved in Lean (23 Nov 2026). S13 is about promises and does not apply in Go.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S11: after the first match no later test is looked at", func(t *testing.T) {
+		calls := []int{0, 0, 0}
+		defaulted := false
+		c := func(i int, hit bool) TypedCase[int, string] {
+			return TypedCase[int, string]{
+				When: func(int) bool { calls[i]++; return hit },
+				Then: func(int) string { return "case" + string(rune('0'+i)) },
+			}
+		}
+		got := SelectTyped([]TypedCase[int, string]{c(0, true), c(1, true), c(2, false)}, func(int) string { defaulted = true; return "default" })(1)
+		if got != "case0" || calls[0] != 1 || calls[1] != 0 || calls[2] != 0 || defaulted {
+			t.Fatalf("got %q calls %v defaulted %v", got, calls, defaulted)
+		}
+	})
+	t.Run("spec S12: two lists of cases, one after the other", func(t *testing.T) {
+		a := []TypedCase[int, string]{{When: func(x int) bool { return x < 0 }, Then: func(int) string { return "negative" }}}
+		b := []TypedCase[int, string]{{When: func(x int) bool { return x > 100 }, Then: func(int) string { return "big" }}}
+		d := func(int) string { return "other" }
+		for _, x := range []int{-5, 500, 7} {
+			want := SelectTyped(a)(x)
+			if want == "" {
+				want = SelectTyped(b, d)(x)
+			}
+			if got := SelectTyped(append(append([]TypedCase[int, string]{}, a...), b...), d)(x); got != want {
+				t.Fatalf("x %d: got %q want %q", x, got, want)
+			}
+		}
+	})
+	t.Run("no match and no default: nil, and the zero value in the typed form", func(t *testing.T) {
+		if Select([]Case{{When: func(any) bool { return false }, Then: func(any) any { return 1 }}})(1) != nil {
+			t.Fatal("expected nil")
+		}
+		if SelectTyped([]TypedCase[int, int]{})(1) != 0 {
+			t.Fatal("expected zero")
+		}
+	})
+}

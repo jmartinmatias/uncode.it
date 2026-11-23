@@ -10,6 +10,7 @@ pub mod pipe;
 pub mod race;
 pub mod reduce;
 pub mod retry;
+pub mod select;
 mod sha512;
 pub mod signature;
 pub mod tap;

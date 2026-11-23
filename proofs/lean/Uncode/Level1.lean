@@ -1144,4 +1144,107 @@ theorem pipeE_without_failures {ε : Type u} (steps : List (α → α)) (x : α)
 
 end collections
 
+/-! ## select: the first case that matches decides
+
+A case is a test and what to do when it passes. `select` goes through the cases in order and
+gives the result of the first one whose test passes; if none does, the default's result when
+there is a default, and nothing otherwise. -/
+
+section select
+
+/-- `none` means: no case matched and there was no default. -/
+def select (cases : List ((α → Bool) × (α → β))) (dflt : Option (α → β)) (x : α) : Option β :=
+  match cases with
+  | [] => dflt.map (fun d => d x)
+  | c :: rest => if c.1 x then some (c.2 x) else select rest dflt x
+
+/-- How many tests were looked at before the answer was known. -/
+def selectTestsRun (cases : List ((α → Bool) × (α → β))) (x : α) : Nat :=
+  match cases with
+  | [] => 0
+  | c :: rest => if c.1 x then 1 else 1 + selectTestsRun rest x
+
+/-- With no cases, the default decides; with no default either, there is no answer. -/
+theorem select_no_cases (d : α → β) (x : α) :
+    select [] (some d) x = some (d x) ∧ select ([] : List ((α → Bool) × (α → β))) none x = none := ⟨rfl, rfl⟩
+
+/-- A first case that matches decides, whatever comes after it: the later cases and the default
+do not matter, and only one test is looked at. -/
+theorem select_first_case_matches (c : (α → Bool) × (α → β)) (rest other : List ((α → Bool) × (α → β)))
+    (d d' : Option (α → β)) (x : α) (h : c.1 x = true) :
+    select (c :: rest) d x = some (c.2 x) ∧ select (c :: rest) d x = select (c :: other) d' x
+      ∧ selectTestsRun (c :: rest) x = 1 := by
+  simp [select, selectTestsRun, h]
+
+/-- A first case that does not match is skipped. -/
+theorem select_first_case_skipped (c : (α → Bool) × (α → β)) (rest : List ((α → Bool) × (α → β)))
+    (d : Option (α → β)) (x : α) (h : c.1 x = false) : select (c :: rest) d x = select rest d x := by
+  simp [select, h]
+
+/-- The general statement: if nothing before a case matches and it does, it decides. -/
+theorem select_first_match_wins (before after : List ((α → Bool) × (α → β))) (c : (α → Bool) × (α → β))
+    (d : Option (α → β)) (x : α) (hb : ∀ b ∈ before, b.1 x = false) (hc : c.1 x = true) :
+    select (before ++ c :: after) d x = some (c.2 x) := by
+  induction before with
+  | nil => simp [select, hc]
+  | cons b bs ih =>
+    have hb0 : b.1 x = false := hb b (List.mem_cons_self ..)
+    simp only [List.cons_append, select, hb0]
+    exact ih (fun y hy => hb y (List.mem_cons_of_mem _ hy))
+
+/-- If no case matches, the default decides; with no default there is no answer. -/
+theorem select_nothing_matches (cases : List ((α → Bool) × (α → β))) (d : Option (α → β)) (x : α)
+    (h : ∀ c ∈ cases, c.1 x = false) : select cases d x = d.map (fun f => f x) := by
+  induction cases with
+  | nil => rfl
+  | cons c rest ih =>
+    have h0 : c.1 x = false := h c (List.mem_cons_self ..)
+    simp only [select, h0]
+    exact ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+
+/-- With a default there is always an answer. -/
+theorem select_with_default_always_answers (cases : List ((α → Bool) × (α → β))) (d : α → β) (x : α) :
+    ∃ r, select cases (some d) x = some r := by
+  induction cases with
+  | nil => exact ⟨d x, rfl⟩
+  | cons c rest ih =>
+    by_cases h : c.1 x
+    · exact ⟨c.2 x, by simp [select, h]⟩
+    · simpa [select, h] using ih
+
+/-- Two lists of cases, one after the other: the first list decides if it can, otherwise the second. -/
+theorem select_joins (first second : List ((α → Bool) × (α → β))) (d : Option (α → β)) (x : α) :
+    select (first ++ second) d x =
+      match select first none x with
+      | some r => some r
+      | none => select second d x := by
+  induction first with
+  | nil => rfl
+  | cons c rest ih =>
+    by_cases h : c.1 x
+    · simp [select, h]
+    · simpa [select, h] using ih
+
+/-- The tests are looked at one by one until the first match: never more than there are cases. -/
+theorem select_tests_run_bounds (cases : List ((α → Bool) × (α → β))) (x : α) :
+    selectTestsRun cases x ≤ cases.length := by
+  induction cases with
+  | nil => simp [selectTestsRun]
+  | cons c rest ih => by_cases h : c.1 x <;> simp [selectTestsRun, h] <;> omega
+
+/-- A case whose test always passes catches everything after it: the default is never reached. -/
+theorem select_catch_all_hides_default (before : List ((α → Bool) × (α → β))) (f : α → β)
+    (d d' : Option (α → β)) (x : α) :
+    select (before ++ [((fun _ => true), f)]) d x = select (before ++ [((fun _ => true), f)]) d' x := by
+  induction before with
+  | nil => simp [select]
+  | cons c rest ih => by_cases h : c.1 x <;> simp [select, h, ih]
+
+/-- One case and a default is "if the test passes then this, otherwise that". -/
+theorem select_one_case_is_if_then_else (p : α → Bool) (f g : α → β) (x : α) :
+    select [(p, f)] (some g) x = some (if p x then f x else g x) := by
+  by_cases h : p x <;> simp [select, h]
+
+end select
+
 end Uncode.L1

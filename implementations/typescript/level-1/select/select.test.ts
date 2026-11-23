@@ -216,6 +216,28 @@ async function run() {
     }
   })
 
+  // Spec S11 to S13: the rules proved in Lean (23 Nov 2026)
+  await test('spec S11: after the first match no later test is looked at', () => {
+    const calls = [0, 0, 0]
+    let defaulted = false
+    const c = (i: number, hit: boolean) => ({ when: (_x: number) => { calls[i]++; return hit }, then: (_x: number) => 'case' + i })
+    const r = select([c(0, true), c(1, true), c(2, false)], () => { defaulted = true; return 'default' })(1)
+    return r === 'case0' && calls.join(',') === '1,0,0' && !defaulted
+  })
+  await test('spec S12: two lists of cases, one after the other', () => {
+    const a = [{ when: (x: number) => x < 0, then: () => 'negative' }]
+    const b = [{ when: (x: number) => x > 100, then: () => 'big' }]
+    const d = () => 'other'
+    return [-5, 500, 7].every((x) => select([...a, ...b], d)(x) === (select(a)(x) ?? select(b, d)(x)))
+  })
+  await test('spec S13: a plain function that returns a promise is waited for', async () => {
+    const r = await selectAsync([
+      { when: (_x: number) => Promise.resolve(false), then: () => 'first' },
+      { when: (_x: number) => Promise.resolve(true), then: () => Promise.resolve('second') },
+    ])(1)
+    return r === 'second'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`select: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

@@ -42,3 +42,15 @@
 
 ## S10: Composable with pipe
 - select(...)(input) output can feed into another select or ifThen
+
+## S11: After the first match, no later test is looked at
+- three cases; the first matches; count how often each test is called
+- Expected: the first case's result; call counts 1, 0, 0; the default is not called
+
+## S12: Two lists of cases, one after the other
+- select(a ++ b, d)(x), against "select(a)(x) if it gives a result, otherwise select(b, d)(x)"
+- Expected: the same, for an x matched in a, one matched in b, and one matched nowhere
+
+## S13: A plain function that returns a promise is waited for (async variant)
+- first case: when = x => promise of false, second case: when = x => promise of true
+- Expected: the second case's result (not the first's: an un-run promise is not "true")

@@ -11,7 +11,12 @@ t_typescript() { for dir in implementations/typescript/level-*/*/; do
     if ls "$dir"*.test.ts >/dev/null 2>&1; then npx tsx "$dir"*.test.ts || return 1; fi; done; }
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio"; return 1; }
     "$PY" -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap \
-    --ignore=implementations/python/level-3/queue --ignore=implementations/python/level-1/select; }
+    --ignore=implementations/python/level-3/queue --ignore=implementations/python/level-1/select || return 1
+    # tap, select and queue share their names with other modules (select and queue with Python's own),
+    # so the run above cannot import their tests. Until 23 Nov 2026 they were left out and never ran.
+    for d in level-1/tap level-1/select level-3/queue; do
+        (cd implementations/python/$d && "$PY" -m pytest -q --import-mode=importlib) || return 1
+    done; }
 t_go() { find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go test ./...) || exit 1; done; }
 t_rust() { cargo test --manifest-path implementations/rust/Cargo.toml; }
