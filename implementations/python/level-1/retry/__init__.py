@@ -11,6 +11,7 @@ Exports:
 """
 
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -67,7 +68,7 @@ def _delay_seconds(base_ms: int, strategy: BackoffStrategy, attempt: int) -> flo
         ms = base_ms * attempt
     else:  # EXPONENTIAL
         ms = base_ms * (2 ** (attempt - 1))
-    return ms / 1000.0
+    return max(0.0, ms / 1000.0)  # a negative delay means no delay; time.sleep(-x) would raise and hide the real error
 
 
 # -- sync retry --------------------------------------------------------------
@@ -91,14 +92,15 @@ def retry(
     opts = options or RetryOptions()
     last_error: Optional[Exception] = None
 
-    for attempt in range(1, opts.max_attempts + 1):
+    max_attempts = max(1, int(opts.max_attempts))  # at least one attempt is always made
+    for attempt in range(1, max_attempts + 1):
         try:
             return operation()
         except Exception as exc:
             last_error = exc
             if opts.should_retry is not None and not opts.should_retry(exc, attempt):
                 raise
-            if attempt == opts.max_attempts:
+            if attempt == max_attempts:
                 break
             if opts.on_retry is not None:
                 opts.on_retry(exc, attempt)
@@ -128,14 +130,20 @@ async def retry_async(
     opts = options or RetryOptions()
     last_error: Optional[Exception] = None
 
-    for attempt in range(1, opts.max_attempts + 1):
+    max_attempts = max(1, int(opts.max_attempts))  # at least one attempt is always made
+    for attempt in range(1, max_attempts + 1):
         try:
-            return await operation() if asyncio.iscoroutinefunction(operation) else operation()
+            # Await whatever comes back if it can be awaited: a plain function that returns a coroutine
+            # (lambda: fetch()) used to be handed back un-run, as if it had succeeded.
+            result = operation()
+            if inspect.isawaitable(result):
+                result = await result
+            return result
         except Exception as exc:
             last_error = exc
             if opts.should_retry is not None and not opts.should_retry(exc, attempt):
                 raise
-            if attempt == opts.max_attempts:
+            if attempt == max_attempts:
                 break
             if opts.on_retry is not None:
                 opts.on_retry(exc, attempt)

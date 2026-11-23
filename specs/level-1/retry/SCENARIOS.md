@@ -14,8 +14,8 @@
 - Expected: throws last error
 
 ## S4: Exponential backoff timing
-- maxAttempts: 3, delayMs: 100, backoff: exponential
-- Delays should be ~100, ~200, ~400 (within tolerance)
+- maxAttempts: 4, delayMs: 100, backoff: exponential
+- The three waits should be ~100, ~200, ~400 (within tolerance); there is no wait after the last attempt
 
 ## S5: Linear backoff
 - delayMs: 100, backoff: linear
@@ -47,3 +47,19 @@
 
 ## S12: Handles both throw and Promise.reject
 - throw new Error("x") and Promise.reject("x") both trigger retry
+
+## S13: At least one attempt is always made
+- maxAttempts: 0 (and, where the language has one, a value that is not a number)
+- Expected: the operation runs; its result or its own error comes out, never an error of the brick's
+
+## S14: Waits and callbacks are one fewer than attempts
+- operation always fails, maxAttempts: 4
+- Expected: 4 attempts, onRetry called 3 times with attempts 1, 2, 3
+
+## S15: A plain function that returns a promise is waited for
+- operation is a plain function returning a promise/coroutine that fails twice, then succeeds
+- Expected: the final value, after 3 attempts (not the un-run promise)
+
+## S16: A negative delay never hides the error
+- delayMs: -5, operation always fails with "boom", maxAttempts: 2
+- Expected: 2 attempts, the error is "boom"

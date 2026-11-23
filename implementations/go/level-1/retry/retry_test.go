@@ -219,3 +219,65 @@ func TestRetry(t *testing.T) {
 		}
 	})
 }
+
+// Spec S4 (corrected), S13, S14, S16 and the default delay: the rules proved in Lean (23 Nov 2026).
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S4: exponential waits are 40, 80, 160 and none after the last", func(t *testing.T) {
+		var at []time.Time
+		_, _ = Retry(func() (int, error) { at = append(at, time.Now()); return 0, errors.New("x") },
+			Options{MaxAttempts: 4, DelayMs: 40})
+		ended := time.Now()
+		if len(at) != 4 {
+			t.Fatalf("attempts %d", len(at))
+		}
+		for i, want := range []int{40, 80, 160} {
+			got := int(at[i+1].Sub(at[i]) / time.Millisecond)
+			if got < want-5 || got >= want+35 {
+				t.Errorf("wait %d: got %d ms, want about %d", i+1, got, want)
+			}
+		}
+		if ended.Sub(at[3]) > 30*time.Millisecond {
+			t.Errorf("waited %v after the last attempt", ended.Sub(at[3]))
+		}
+	})
+	t.Run("spec S13: at least one attempt (0 and below mean the default 3 in Go)", func(t *testing.T) {
+		for _, max := range []int{0, -3} {
+			calls := 0
+			v, err := Retry(func() (string, error) { calls++; return "ran", nil }, Options{MaxAttempts: max})
+			if v != "ran" || err != nil || calls != 1 {
+				t.Errorf("max %d: %v %v %d", max, v, err, calls)
+			}
+		}
+	})
+	t.Run("spec S14: 4 attempts mean 3 OnRetry calls, numbered 1 to 3", func(t *testing.T) {
+		calls := 0
+		var seen []int
+		_, _ = Retry(func() (int, error) { calls++; return 0, errors.New("x") },
+			Options{MaxAttempts: 4, OnRetry: func(_ error, n int) { seen = append(seen, n) }})
+		if calls != 4 || len(seen) != 3 || seen[0] != 1 || seen[2] != 3 {
+			t.Errorf("calls %d seen %v", calls, seen)
+		}
+	})
+	t.Run("spec S16: a negative delay never hides the error", func(t *testing.T) {
+		boom := errors.New("boom")
+		calls := 0
+		_, err := Retry(func() (int, error) { calls++; return 0, boom }, Options{MaxAttempts: 2, DelayMs: -5, Backoff: BackoffFixed})
+		if calls != 2 || !errors.Is(err, boom) {
+			t.Errorf("calls %d err %v", calls, err)
+		}
+	})
+	t.Run("no options at all: the default base delay is 1000 ms", func(t *testing.T) {
+		start := time.Now()
+		calls := 0
+		_, _ = Retry(func() (int, error) {
+			calls++
+			if calls == 2 {
+				return 1, nil
+			}
+			return 0, errors.New("x")
+		})
+		if waited := time.Since(start); calls != 2 || waited < 900*time.Millisecond || waited > 1500*time.Millisecond {
+			t.Errorf("calls %d, waited %v", calls, waited)
+		}
+	})
+}

@@ -10,7 +10,7 @@ const MAX_ATTEMPTS_CAP = 50
 
 /** Configuration for retry behavior. */
 export interface RetryOptions {
-  /** Maximum number of attempts (default: 3, capped at 50). */
+  /** Maximum number of attempts (default: 3, at least 1, capped at 50). */
   readonly maxAttempts?: number
   /** Base delay in milliseconds between retries (default: 1000). */
   readonly delayMs?: number
@@ -25,7 +25,8 @@ export interface RetryOptions {
 /** Backoff strategies: compute delay for a given attempt. */
 const backoffStrategies: Record<string, (base: number, attempt: number) => number> = {
   fixed: (base) => base,
-  exponential: (base, attempt) => base * 2 ** attempt,
+  // the wait after attempt k is base * 2^(k-1): base, 2 base, 4 base (spec, and the same in Python and Go)
+  exponential: (base, attempt) => base * 2 ** (attempt - 1),
   linear: (base, attempt) => base * attempt,
 }
 
@@ -52,7 +53,10 @@ export const retry = async <T>(
     onRetry,
   } = options
 
-  const maxAttempts = Math.min(Math.max(1, rawMax), MAX_ATTEMPTS_CAP)
+  // At least one attempt is always made. A value that is not a number (NaN) falls back to the
+  // default; before, it made the loop run zero times and the call threw `undefined`.
+  const wanted = Number.isFinite(rawMax) ? Math.floor(rawMax) : 3
+  const maxAttempts = Math.min(Math.max(1, wanted), MAX_ATTEMPTS_CAP)
   const computeDelay = backoffStrategies[backoff] ?? backoffStrategies.exponential
   let lastError: unknown
 

@@ -19,7 +19,8 @@ const (
 type Options struct {
 	// MaxAttempts is the total number of attempts (default 3).
 	MaxAttempts int
-	// DelayMs is the base delay in milliseconds between attempts (default 1000).
+	// DelayMs is the base delay in milliseconds between attempts. With no Options at all the
+	// default is 1000. In an Options value, 0 means no delay (Go cannot tell 0 from unset).
 	DelayMs int
 	// Backoff is one of "fixed", "exponential", "linear" (default "exponential").
 	Backoff string
@@ -134,5 +135,7 @@ func optFrom(opts []Options) Options {
 	if len(opts) > 0 {
 		return opts[0]
 	}
-	return Options{}
+	// No options at all: the spec's defaults, including the 1000 ms base delay. Before, the
+	// delay was 0 here, so a bare Retry(op) retried at once, three times in a row.
+	return Options{DelayMs: 1000}
 }

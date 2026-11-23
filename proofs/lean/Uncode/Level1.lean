@@ -380,4 +380,217 @@ theorem settle_late_arrivals_ignored (arrivals more : List (Outcome ε α)) (h :
 
 end timeout
 
+/-! ## retry: try again when the work fails
+
+The work is modelled by what each attempt would give: `outs k` is the outcome of attempt `k`
+(attempts count from 1), a result or an error. `should e k` is the caller's "is it worth trying
+again after error `e` on attempt `k`?". `retryRun` returns the outcome and how many attempts
+were made.
+
+What is not modelled: the real clock (the waits are numbers), and work whose outcome depends on
+when it is tried. -/
+
+section retry
+variable {ε : Type u}
+
+/-- From attempt `k`, with `fuel` further attempts allowed after it. -/
+def retryFrom (should : ε → Nat → Bool) (outs : Nat → Except ε α) : Nat → Nat → Except ε α × Nat
+  | 0, k => (outs k, k)
+  | fuel + 1, k =>
+    match outs k with
+    | .ok a => (.ok a, k)
+    | .error e => if should e k then retryFrom should outs fuel (k + 1) else (.error e, k)
+
+/-- `retry` with a limit of `max` attempts. A limit below 1 still makes one attempt. -/
+def retryRun (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) : Except ε α × Nat :=
+  retryFrom should outs (max - 1) 1
+
+/-- The attempts made lie between the first one and the last one allowed. -/
+theorem retryFrom_attempts (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k : Nat) :
+    k ≤ (retryFrom should outs fuel k).2 ∧ (retryFrom should outs fuel k).2 ≤ k + fuel := by
+  induction fuel generalizing k with
+  | zero => simp [retryFrom]
+  | succ n ih =>
+    unfold retryFrom
+    cases h : outs k with
+    | ok a => simp
+    | error e =>
+      by_cases hs : should e k
+      · simp only [hs, if_true]
+        have := ih (k + 1)
+        omega
+      · simp [hs]
+
+/-- At least one attempt is always made, and never more than the limit. -/
+theorem retry_attempts_bounds (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    1 ≤ (retryRun max should outs).2 ∧ (1 ≤ max → (retryRun max should outs).2 ≤ max) := by
+  have h := retryFrom_attempts should outs (max - 1) 1
+  unfold retryRun
+  exact ⟨h.1, fun hm => by omega⟩
+
+/-- A limit of zero is treated as one: exactly one attempt. -/
+theorem retry_limit_zero_attempts (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    (retryRun 0 should outs).2 = 1 := rfl
+
+/-- What comes out is the outcome of the last attempt made: a result is never invented, and an
+error is the last attempt's own, not an earlier one. -/
+theorem retryFrom_result_is_last (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k : Nat) :
+    (retryFrom should outs fuel k).1 = outs (retryFrom should outs fuel k).2 := by
+  induction fuel generalizing k with
+  | zero => simp [retryFrom]
+  | succ n ih =>
+    unfold retryFrom
+    cases h : outs k with
+    | ok a => simp [h]
+    | error e =>
+      by_cases hs : should e k
+      · simp only [hs, if_true]; exact ih (k + 1)
+      · simp [hs, h]
+
+theorem retry_result_is_last (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    (retryRun max should outs).1 = outs (retryRun max should outs).2 :=
+  retryFrom_result_is_last should outs (max - 1) 1
+
+/-- Every attempt before the last one failed, with an error the caller said was worth retrying.
+So the first success wins: no attempt is ever made after one that succeeded. -/
+theorem retryFrom_earlier_failed (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k j : Nat)
+    (hk : k ≤ j) (hj : j < (retryFrom should outs fuel k).2) :
+    ∃ e, outs j = .error e ∧ should e j = true := by
+  induction fuel generalizing k with
+  | zero => simp [retryFrom] at hj; omega
+  | succ n ih =>
+    unfold retryFrom at hj
+    cases h : outs k with
+    | ok a => simp [h] at hj; omega
+    | error e =>
+      by_cases hs : should e k
+      · simp only [h, hs, if_true] at hj
+        rcases Nat.eq_or_lt_of_le hk with heq | hlt
+        · subst heq; exact ⟨e, h, hs⟩
+        · exact ih (k + 1) hlt hj
+      · simp [h, hs] at hj; omega
+
+theorem retry_earlier_failed (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) (j : Nat)
+    (h1 : 1 ≤ j) (hj : j < (retryRun max should outs).2) :
+    ∃ e, outs j = .error e ∧ should e j = true :=
+  retryFrom_earlier_failed should outs (max - 1) 1 j h1 hj
+
+/-- Work that succeeds on the first attempt is run once. -/
+theorem retry_first_success (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) (a : α)
+    (h : outs 1 = .ok a) : retryRun max should outs = (.ok a, 1) := by
+  unfold retryRun
+  cases hm : max - 1 with
+  | zero => simp [retryFrom, h]
+  | succ n => simp [retryFrom, h]
+
+/-- A limit of one, or of zero, is the work itself, run once. -/
+theorem retry_limit_one (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    retryRun 1 should outs = (outs 1, 1) ∧ retryRun 0 should outs = (outs 1, 1) := by
+  constructor <;> rfl
+
+/-- When an error comes out, it is for one of two reasons only: the attempts ran out, or the
+caller said not to try again. -/
+theorem retryFrom_error_reason (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k : Nat) (e : ε)
+    (h : (retryFrom should outs fuel k).1 = .error e) :
+    (retryFrom should outs fuel k).2 = k + fuel ∨ should e (retryFrom should outs fuel k).2 = false := by
+  induction fuel generalizing k with
+  | zero => left; simp [retryFrom]
+  | succ n ih =>
+    unfold retryFrom at h ⊢
+    cases ho : outs k with
+    | ok a => simp [ho] at h
+    | error e' =>
+      by_cases hs : should e' k
+      · simp only [ho, hs, if_true] at h ⊢
+        rcases ih (k + 1) h with hfull | hstop
+        · left; omega
+        · right; exact hstop
+      · simp only [ho, hs] at h ⊢
+        right
+        simp at h ⊢
+        subst h
+        simpa using hs
+
+/-- When the caller says "do not retry" on attempt `k`, that is the last attempt: no wait, no more. -/
+theorem retryFrom_stops_when_told (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k : Nat) (e : ε)
+    (ho : outs k = .error e) (hs : should e k = false) :
+    retryFrom should outs fuel k = (.error e, k) := by
+  cases fuel with
+  | zero => simp [retryFrom, ho]
+  | succ n => simp [retryFrom, ho, hs]
+
+/-- Work that always fails, with a caller that always retries: exactly `max` attempts. -/
+theorem retryFrom_all_fail (should : ε → Nat → Bool) (outs : Nat → Except ε α) (fuel k : Nat)
+    (h : ∀ j, ∃ e, outs j = .error e ∧ should e j = true) :
+    (retryFrom should outs fuel k).2 = k + fuel := by
+  induction fuel generalizing k with
+  | zero => simp [retryFrom]
+  | succ n ih =>
+    obtain ⟨e, ho, hs⟩ := h k
+    unfold retryFrom
+    simp only [ho, hs, if_true]
+    rw [ih (k + 1)]; omega
+
+/-- The waits. One between two attempts, none after the last: `attempts - 1` of them. -/
+inductive Backoff where
+  | fixed | linear | exponential
+
+/-- The wait after attempt `k` (counting from 1), for a base delay. -/
+def waitAfter (b : Backoff) (base k : Nat) : Nat :=
+  match b with
+  | .fixed => base
+  | .linear => base * k
+  | .exponential => base * 2 ^ (k - 1)
+
+/-- All the waits of a run that made `attempts` attempts. -/
+def waits (b : Backoff) (base attempts : Nat) : List Nat :=
+  (List.range (attempts - 1)).map (fun i => waitAfter b base (i + 1))
+
+theorem waits_count (b : Backoff) (base attempts : Nat) :
+    (waits b base attempts).length = attempts - 1 := by
+  simp [waits]
+
+/-- One attempt means no waiting at all. -/
+theorem waits_none_for_one_attempt (b : Backoff) (base : Nat) : waits b base 1 = [] := rfl
+
+/-- The first wait is the base delay, under every strategy. -/
+theorem waitAfter_first (b : Backoff) (base : Nat) : waitAfter b base 1 = base := by
+  cases b <;> simp [waitAfter]
+
+/-- Exponential waits double each time. -/
+theorem waitAfter_exponential_doubles (base k : Nat) (hk : 1 ≤ k) :
+    waitAfter .exponential base (k + 1) = 2 * waitAfter .exponential base k := by
+  simp only [waitAfter]
+  have : k + 1 - 1 = (k - 1) + 1 := by omega
+  rw [this, Nat.pow_succ]
+  rw [Nat.mul_comm (2 ^ (k - 1)) 2, ← Nat.mul_assoc, Nat.mul_comm base 2, Nat.mul_assoc]
+
+private theorem sum_range_map_succ (f : Nat → Nat) (n : Nat) :
+    ((List.range (n + 1)).map f).sum = ((List.range n).map f).sum + f n := by
+  rw [List.range_succ, List.map_append, List.sum_append]
+  simp
+
+/-- Total time spent waiting with a fixed delay. -/
+theorem waits_total_fixed (base attempts : Nat) :
+    (waits .fixed base attempts).sum = base * (attempts - 1) := by
+  unfold waits
+  induction (attempts - 1) with
+  | zero => simp
+  | succ n ih => rw [sum_range_map_succ, ih]; simp [waitAfter, Nat.mul_succ]
+
+/-- Total time spent waiting with exponential backoff: one base delay short of the next wait. -/
+theorem waits_total_exponential (base attempts : Nat) :
+    (waits .exponential base attempts).sum + base = base * 2 ^ (attempts - 1) := by
+  unfold waits
+  induction (attempts - 1) with
+  | zero => simp
+  | succ n ih =>
+    rw [sum_range_map_succ]
+    simp only [waitAfter, Nat.add_sub_cancel] at ih ⊢
+    have h2 : base * 2 ^ (n + 1) = base * 2 ^ n + base * 2 ^ n := by
+      rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_two]
+    omega
+
+end retry
+
 end Uncode.L1

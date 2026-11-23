@@ -232,6 +232,43 @@ async function run() {
     return result === 'finally' && calls === 3
   })
 
+  // Spec S4 (corrected 23 Nov 2026): the waits are base, 2 base, 4 base, and none after the last attempt
+  await test('spec S4: exponential waits are 40, 80, 160 for base 40', async () => {
+    const at: number[] = []
+    const start = Date.now()
+    try { await retry(() => { at.push(Date.now()); throw new Error('x') }, { maxAttempts: 4, delayMs: 40, backoff: 'exponential' }) } catch { /* expected */ }
+    const waits = at.slice(1).map((t, i) => t - at[i])
+    const near = (got: number, want: number) => got >= want - 5 && got < want + 35
+    return at.length === 4 && near(waits[0], 40) && near(waits[1], 80) && near(waits[2], 160) && Date.now() - at[3] < 30 && start <= at[0]
+  })
+
+  // Spec S13: at least one attempt is always made
+  await test('spec S13: maxAttempts 0, negative or NaN still runs the operation', async () => {
+    let ok = true
+    for (const maxAttempts of [0, -3, NaN]) {
+      let calls = 0
+      ok = ok && (await retry(() => { calls++; return 'ran' }, { maxAttempts })) === 'ran' && calls === 1
+      const boom = new Error('boom')
+      try { await retry(() => { throw boom }, { maxAttempts, delayMs: 0 }); ok = false } catch (e) { ok = ok && e === boom }
+    }
+    return ok
+  })
+
+  // Spec S14: waits and callbacks are one fewer than attempts
+  await test('spec S14: 4 attempts mean 3 onRetry calls, numbered 1 to 3', async () => {
+    let calls = 0
+    const seen: number[] = []
+    try { await retry(() => { calls++; throw new Error('x') }, { maxAttempts: 4, delayMs: 0, onRetry: (_e, n) => { seen.push(n) } }) } catch { /* expected */ }
+    return calls === 4 && seen.join(',') === '1,2,3'
+  })
+
+  // Spec S16: a negative delay never hides the error
+  await test('spec S16: a negative delay means no delay and the error is the operation\'s', async () => {
+    let calls = 0
+    try { await retry(() => { calls++; throw new Error('boom') }, { maxAttempts: 2, delayMs: -5 }); return false }
+    catch (e) { return calls === 2 && (e as Error).message === 'boom' }
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`retry: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

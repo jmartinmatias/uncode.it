@@ -386,3 +386,71 @@ class TestRealWorldScenarios:
         # Should fail immediately on PermissionError
         with pytest.raises(PermissionError):
             retry(file_operation_with_permission_error, options)
+
+
+class TestProvedRules:
+    """Spec S4 (corrected) and S13 to S16: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s4_exponential_waits_and_none_after_the_last(self):
+        at = []
+
+        def fails():
+            at.append(time.time())
+            raise ValueError("x")
+
+        with pytest.raises(ValueError):
+            retry(fails, RetryOptions(max_attempts=4, delay_ms=40))
+        ended = time.time()
+        waits = [(b - a) * 1000 for a, b in zip(at, at[1:])]
+        assert len(at) == 4
+        for got, want in zip(waits, (40, 80, 160)):
+            assert want - 5 <= got < want + 35
+        assert (ended - at[-1]) * 1000 < 30
+
+    @pytest.mark.parametrize("max_attempts", [0, -3])
+    def test_s13_at_least_one_attempt(self, max_attempts):
+        calls = []
+        assert retry(lambda: calls.append(1) or "ran", RetryOptions(max_attempts=max_attempts)) == "ran"
+        assert len(calls) == 1
+        boom = ValueError("boom")
+
+        def fails():
+            raise boom
+
+        with pytest.raises(ValueError) as caught:
+            retry(fails, RetryOptions(max_attempts=max_attempts, delay_ms=0))
+        assert caught.value is boom
+
+    def test_s14_callbacks_are_one_fewer_than_attempts(self):
+        calls, seen = [], []
+
+        def fails():
+            calls.append(1)
+            raise ValueError("x")
+
+        with pytest.raises(ValueError):
+            retry(fails, RetryOptions(max_attempts=4, delay_ms=0, on_retry=lambda _e, n: seen.append(n)))
+        assert len(calls) == 4 and seen == [1, 2, 3]
+
+    def test_s15_a_plain_function_returning_a_coroutine_is_awaited(self):
+        attempts = []
+
+        async def flaky():
+            attempts.append(1)
+            if len(attempts) < 3:
+                raise ValueError("not yet")
+            return "ok"
+
+        result = asyncio.run(retry_async(lambda: flaky(), RetryOptions(max_attempts=5, delay_ms=1)))
+        assert result == "ok" and len(attempts) == 3
+
+    def test_s16_a_negative_delay_never_hides_the_error(self):
+        calls = []
+
+        def fails():
+            calls.append(1)
+            raise ValueError("boom")
+
+        with pytest.raises(ValueError, match="boom"):
+            retry(fails, RetryOptions(max_attempts=2, delay_ms=-5))
+        assert len(calls) == 2
