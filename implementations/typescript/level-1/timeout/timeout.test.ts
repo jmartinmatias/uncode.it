@@ -162,6 +162,28 @@ async function run() {
     }
   })
 
+  // Spec S11: the limit is a limit
+  await test('spec S11: the caller is released at the limit, not when the work ends', async () => {
+    const start = Date.now()
+    try { await timeout(() => delay(1000), 100); return false }
+    catch (e) { return e instanceof TimeoutError && Date.now() - start < 500 }
+  })
+
+  // Spec S12: the operation's own timeout error is not renamed
+  await test("spec S12: the work's own timeout error comes out unchanged, no cleanup", async () => {
+    const own = Object.assign(new Error('socket timed out'), { name: 'TimeoutError', code: 'ETIMEDOUT' })
+    let cleaned = false
+    try { await timeout(async () => { throw own }, 500, { onTimeout: () => { cleaned = true } }); return false }
+    catch (e) { return e === own && !(e instanceof TimeoutError) && !cleaned }
+  })
+
+  // Spec S13: a failing onTimeout still ends the call
+  await test('spec S13: a cleanup that throws still ends the call', async () => {
+    const p = timeout(() => new Promise<never>(() => {}), 50, { onTimeout: () => { throw new Error('cleanup failed') } })
+    const r = await Promise.race([p.then(() => 'resolved', (e: Error) => e.message), delay(500).then(() => 'no outcome')])
+    return r === 'cleanup failed'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`timeout: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

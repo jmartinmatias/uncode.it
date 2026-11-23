@@ -14,7 +14,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
+import threading
 from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
@@ -100,15 +100,30 @@ def timeout(
     if asyncio.iscoroutinefunction(operation):
         return asyncio.run(timeout_async(operation, ms, options))
 
-    timeout_s = ms / 1000.0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(operation)  # type: ignore[arg-type]
+    # The work runs on a daemon thread and this call waits for it no longer than the limit.
+    # (A thread pool used as a context manager waits for the work on the way out, so the caller
+    # got its TimeoutError only once the work had finished: the limit was not a limit.)
+    # Whether the limit passed is read from the wait, never from the kind of error, so the
+    # work's own TimeoutError (what sockets raise) comes out unchanged.
+    box: list = []
+    finished = threading.Event()
+
+    def _work() -> None:
         try:
-            return future.result(timeout_s)
-        except concurrent.futures.TimeoutError:
-            future.cancel()
-            _fire_cleanup(options)
-            raise TimeoutError(_error_msg(ms, options))  # noqa: B904
+            box.append((True, operation()))
+        except BaseException as err:  # noqa: BLE001 - handed to the caller below, unchanged
+            box.append((False, err))
+        finally:
+            finished.set()
+
+    threading.Thread(target=_work, daemon=True).start()
+    if not finished.wait(ms / 1000.0):
+        _fire_cleanup(options)
+        raise TimeoutError(_error_msg(ms, options))
+    ok, value = box[0]
+    if ok:
+        return value
+    raise value
 
 
 # -- async timeout -----------------------------------------------------------
@@ -137,15 +152,18 @@ async def timeout_async(
             options.message if options and options.message else "Immediate timeout (ms <= 0)"
         )
 
-    timeout_s = ms / 1000.0
-    try:
-        if asyncio.iscoroutinefunction(operation):
-            return await asyncio.wait_for(operation(), timeout_s)
-        loop = asyncio.get_event_loop()
-        return await asyncio.wait_for(loop.run_in_executor(None, operation), timeout_s)
-    except asyncio.TimeoutError:
+    # Whether the limit passed is read from the wait, never from the kind of error:
+    # asyncio.TimeoutError is the builtin TimeoutError, which the work itself may raise.
+    if asyncio.iscoroutinefunction(operation):
+        task = asyncio.ensure_future(operation())
+    else:
+        task = asyncio.ensure_future(asyncio.get_running_loop().run_in_executor(None, operation))
+    done, _ = await asyncio.wait({task}, timeout=ms / 1000.0)
+    if not done:
+        task.cancel()
         _fire_cleanup(options)
-        raise TimeoutError(_error_msg(ms, options))  # noqa: B904
+        raise TimeoutError(_error_msg(ms, options))
+    return task.result()
 
 
 # -- decorator ---------------------------------------------------------------

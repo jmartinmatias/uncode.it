@@ -36,3 +36,15 @@
 ## S10: Composable with retry
 - retry(() => timeout(fetchData, 1000))
 - Should retry on timeout, succeed when fast enough
+
+## S11: The limit is a limit
+- operation: takes 1000ms, timeout: 100ms
+- Expected: TimeoutError, and the call returns well before 1000ms (within 500ms)
+
+## S12: The operation's own timeout error is not renamed
+- operation fails at once with its own timeout-like error (the platform's, not this brick's), timeout: 500ms
+- Expected: that same error comes out; onTimeout is not called
+
+## S13: A failing onTimeout still ends the call
+- operation never finishes, timeout: 50ms, onTimeout throws "cleanup failed"
+- Expected: the call fails with "cleanup failed" (not applicable in Go, where a panic propagates)

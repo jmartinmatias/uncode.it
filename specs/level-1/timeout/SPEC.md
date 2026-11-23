@@ -24,3 +24,11 @@ Where:
 - Must not suppress the operation's own errors
 - ms <= 0: fails immediately with TimeoutError
 - Composable with retry: retry(() => timeout(op, 1000)) should work naturally
+
+## Rules proved in Lean and checked in every language (23 Nov 2026)
+- **One outcome.** Every call ends in exactly one of: the operation's result, the operation's own error, or TimeoutError. Whichever comes first wins; anything that arrives later changes nothing.
+- **The limit is a limit.** The caller gets its TimeoutError at about `ms`, even when the operation is still running. The operation is not stopped: it keeps running in the background unless the caller cancels it (Go: TimeoutWithContext).
+- **The operation's own error is never renamed.** Whether the limit passed is decided by the clock, never by the kind of error. An operation that fails in time with its own timeout error (a socket timeout, say) fails with that error, and onTimeout is not called.
+- **ms <= 0 does not start the operation.**
+- **A failing onTimeout still ends the call.** The call then fails with onTimeout's error. (Go: a panic in onTimeout propagates, as panics do.)
+- A tie, the operation finishing at the very instant of the limit, may go either way.

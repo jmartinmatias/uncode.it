@@ -360,3 +360,55 @@ class TestRealWorldScenarios:
         result = retry_with_fixed_delay(timed_operation, max_attempts=5, delay_ms=10)
         assert result == "success after retries"
         assert attempts[0] == 3
+
+
+class TestProvedRules:
+    """Spec S11 to S13: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s11_the_limit_is_a_limit_sync(self):
+        start = time.time()
+        with pytest.raises(TimeoutError):
+            timeout(lambda: time.sleep(1.0), 100)
+        assert time.time() - start < 0.5
+
+    def test_s11_the_limit_is_a_limit_async(self):
+        async def slow():
+            await asyncio.sleep(1.0)
+
+        start = time.time()
+        with pytest.raises(TimeoutError):
+            asyncio.run(timeout_async(slow, 100))
+        assert time.time() - start < 0.5
+
+    def test_s12_own_timeout_error_is_not_renamed_sync(self):
+        import builtins
+        own = builtins.TimeoutError("socket timed out")
+        cleaned = []
+
+        def work():
+            raise own
+
+        with pytest.raises(builtins.TimeoutError) as caught:
+            timeout(work, 500, TimeoutOptions(on_timeout=lambda: cleaned.append(1)))
+        assert caught.value is own and not isinstance(caught.value, TimeoutError) and not cleaned
+
+    def test_s12_own_timeout_error_is_not_renamed_async(self):
+        import builtins
+        own = builtins.TimeoutError("socket timed out")
+        cleaned = []
+
+        async def work():
+            raise own
+
+        with pytest.raises(builtins.TimeoutError) as caught:
+            asyncio.run(timeout_async(work, 500, TimeoutOptions(on_timeout=lambda: cleaned.append(1))))
+        assert caught.value is own and not cleaned
+
+    def test_s13_failing_cleanup_still_ends_the_call(self):
+        def cleanup():
+            raise RuntimeError("cleanup failed")
+
+        start = time.time()
+        with pytest.raises(RuntimeError, match="cleanup failed"):
+            timeout(lambda: time.sleep(1.0), 50, TimeoutOptions(on_timeout=cleanup))
+        assert time.time() - start < 0.5

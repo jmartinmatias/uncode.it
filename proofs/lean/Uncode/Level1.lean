@@ -201,4 +201,183 @@ theorem chain_head_injective (sealOf : H → E → H)
 
 end chain
 
+/-! ## timeout: give work a time limit
+
+Two models, for the two things that can go wrong.
+
+1. **By the clock.** The work either never finishes, or finishes at some time `t` with a result or
+   with its own error. `timeoutAt ms run` is what the caller gets under a limit of `ms`.
+2. **By arrival.** The work and the timer are two events that arrive in some order, possibly more
+   than once. `settle` is the `settled` flag every implementation carries: the first arrival wins.
+
+What is not modelled: the real clock, and whether the abandoned work stops. It does not stop.
+A tie (`t = ms`) is counted as too late here; real implementations may go either way. -/
+
+section timeout
+variable {ε : Type u}
+
+/-- What a caller of `timeout` can get. -/
+inductive Outcome (ε : Type u) (α : Type v) where
+  | value (a : α)        -- the work's result
+  | failed (e : ε)       -- the work's own error
+  | timedOut             -- this brick's TimeoutError
+  deriving DecidableEq
+
+/-- How the work behaves if left alone: `none` is "never finishes"; `some (t, r)` is "finishes at
+time `t` with `r`", where `r` is its result or its own error. -/
+abbrev Run (ε : Type u) (α : Type v) := Option (Nat × Except ε α)
+
+/-- Is the work started at all? Only when the limit is positive. -/
+def timeoutStarts (ms : Int) : Bool := decide (0 < ms)
+
+/-- The outcome by the clock. -/
+def timeoutAt (ms : Int) (run : Run ε α) : Outcome ε α :=
+  if ms ≤ 0 then .timedOut
+  else match run with
+    | none => .timedOut
+    | some (t, r) =>
+      if (t : Int) < ms then (match r with | .ok a => .value a | .error e => .failed e)
+      else .timedOut
+
+/-- A limit of zero or less fails at once, whatever the work would have done... -/
+theorem timeout_nonpositive (ms : Int) (h : ms ≤ 0) (run : Run ε α) :
+    timeoutAt ms run = .timedOut := by
+  simp [timeoutAt, h]
+
+/-- ...and the work is not even started. -/
+theorem timeout_nonpositive_not_started (ms : Int) (h : ms ≤ 0) : timeoutStarts ms = false := by
+  simp [timeoutStarts]; omega
+
+/-- Work that finishes in time: the caller gets its result, unchanged. -/
+theorem timeout_in_time_value (ms : Int) (t : Nat) (a : α) (h : (t : Int) < ms) :
+    timeoutAt ms (some (t, (.ok a : Except ε α))) = .value a := by
+  have : ¬ ms ≤ 0 := by omega
+  simp [timeoutAt, this, h]
+
+/-- Work that fails in time: the caller gets the work's own error, unchanged. It is never turned
+into a timeout, whatever kind of error it is. -/
+theorem timeout_in_time_own_error (ms : Int) (t : Nat) (e : ε) (h : (t : Int) < ms) :
+    timeoutAt ms (some (t, (.error e : Except ε α))) = .failed e := by
+  have : ¬ ms ≤ 0 := by omega
+  simp [timeoutAt, this, h]
+
+/-- Work that would finish too late: the caller gets a timeout, and the late result is dropped. -/
+theorem timeout_late (ms : Int) (t : Nat) (r : Except ε α) (h : ms ≤ (t : Int)) :
+    timeoutAt ms (some (t, r)) = .timedOut := by
+  by_cases h0 : ms ≤ 0
+  · simp [timeoutAt, h0]
+  · have : ¬ (t : Int) < ms := by omega
+    simp [timeoutAt, h0, this]
+
+/-- Work that never finishes: the caller still gets an answer. -/
+theorem timeout_never (ms : Int) : timeoutAt ms (none : Run ε α) = .timedOut := by
+  by_cases h0 : ms ≤ 0 <;> simp [timeoutAt, h0]
+
+/-- A value is never invented: if the caller got `a`, the work really produced `a`, in time. -/
+theorem timeout_value_sound (ms : Int) (run : Run ε α) (a : α) (h : timeoutAt ms run = .value a) :
+    ∃ t : Nat, run = some (t, .ok a) ∧ (t : Int) < ms := by
+  unfold timeoutAt at h
+  by_cases h0 : ms ≤ 0
+  · simp [h0] at h
+  · cases run with
+    | none => simp [h0] at h
+    | some p =>
+      obtain ⟨t, r⟩ := p
+      by_cases ht : (t : Int) < ms
+      · cases r with
+        | ok b => simp [h0, ht] at h; exact ⟨t, by rw [h], ht⟩
+        | error e => simp [h0, ht] at h
+      · simp [h0, ht] at h
+
+/-- An error is never invented either: a reported failure is the work's own, in time. -/
+theorem timeout_failure_sound (ms : Int) (run : Run ε α) (e : ε) (h : timeoutAt ms run = .failed e) :
+    ∃ t : Nat, run = some (t, .error e) ∧ (t : Int) < ms := by
+  unfold timeoutAt at h
+  by_cases h0 : ms ≤ 0
+  · simp [h0] at h
+  · cases run with
+    | none => simp [h0] at h
+    | some p =>
+      obtain ⟨t, r⟩ := p
+      by_cases ht : (t : Int) < ms
+      · cases r with
+        | ok b => simp [h0, ht] at h
+        | error e' => simp [h0, ht] at h; exact ⟨t, by rw [h], ht⟩
+      · simp [h0, ht] at h
+
+/-- So a timeout is reported exactly when the limit is not positive, the work never finishes,
+or it finishes too late. Never because of what kind of error the work raised. -/
+theorem timeout_timedOut_iff (ms : Int) (run : Run ε α) :
+    timeoutAt ms run = .timedOut ↔
+      ms ≤ 0 ∨ run = none ∨ ∃ t r, run = some (t, r) ∧ ms ≤ (t : Int) := by
+  constructor
+  · intro h
+    by_cases h0 : ms ≤ 0
+    · exact Or.inl h0
+    · cases run with
+      | none => exact Or.inr (Or.inl rfl)
+      | some p =>
+        obtain ⟨t, r⟩ := p
+        by_cases ht : (t : Int) < ms
+        · cases r <;> simp [timeoutAt, h0, ht] at h
+        · exact Or.inr (Or.inr ⟨t, r, rfl, by omega⟩)
+  · rintro (h0 | hn | ⟨t, r, hr, ht⟩)
+    · exact timeout_nonpositive ms h0 run
+    · rw [hn]; exact timeout_never ms
+    · rw [hr]; exact timeout_late ms t r ht
+
+/-- A wider limit never takes an answer away: what came back in time under `ms` comes back
+the same under any larger limit. -/
+theorem timeout_wider_keeps_answer (ms ms' : Int) (hle : ms ≤ ms') (run : Run ε α)
+    (h : timeoutAt ms run ≠ .timedOut) : timeoutAt ms' run = timeoutAt ms run := by
+  by_cases h0 : ms ≤ 0
+  · exact absurd (timeout_nonpositive ms h0 run) h
+  · cases run with
+    | none => exact absurd (timeout_never ms) h
+    | some p =>
+      obtain ⟨t, r⟩ := p
+      by_cases ht : (t : Int) < ms
+      · have h0' : ¬ ms' ≤ 0 := by omega
+        have ht' : (t : Int) < ms' := by omega
+        simp [timeoutAt, h0, ht, h0', ht']
+      · exact absurd (timeout_late ms t r (by omega)) h
+
+/-- The `settled` flag: once there is an outcome, a later arrival changes nothing. -/
+def settle (state : Option (Outcome ε α)) (arrival : Outcome ε α) : Option (Outcome ε α) :=
+  match state with
+  | none => some arrival
+  | some o => some o
+
+/-- Feed the arrivals, in the order they come, through the flag. -/
+def settleAll (arrivals : List (Outcome ε α)) : Option (Outcome ε α) :=
+  arrivals.foldl settle none
+
+theorem settle_some_stays (o : Outcome ε α) (arrivals : List (Outcome ε α)) :
+    arrivals.foldl settle (some o) = some o := by
+  induction arrivals with
+  | nil => rfl
+  | cons x xs ih => simpa [List.foldl, settle] using ih
+
+/-- One outcome: the first arrival wins, whatever arrives afterwards and however often. -/
+theorem settle_first_wins (first : Outcome ε α) (later : List (Outcome ε α)) :
+    settleAll (first :: later) = some first := by
+  simp [settleAll, List.foldl, settle, settle_some_stays]
+
+/-- Never neither: as soon as anything has arrived, there is an outcome. -/
+theorem settle_some_of_nonempty (arrivals : List (Outcome ε α)) (h : arrivals ≠ []) :
+    ∃ o, settleAll arrivals = some o := by
+  cases arrivals with
+  | nil => exact absurd rfl h
+  | cons x xs => exact ⟨x, settle_first_wins x xs⟩
+
+/-- Never both: more arrivals after the outcome leave it as it was. This is the late result
+that must not overwrite a timeout, and the late timer that must not overwrite a result. -/
+theorem settle_late_arrivals_ignored (arrivals more : List (Outcome ε α)) (h : arrivals ≠ []) :
+    settleAll (arrivals ++ more) = settleAll arrivals := by
+  cases arrivals with
+  | nil => exact absurd rfl h
+  | cons x xs => rw [List.cons_append, settle_first_wins, settle_first_wins]
+
+end timeout
+
 end Uncode.L1

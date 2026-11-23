@@ -157,3 +157,22 @@ func TestTimeout(t *testing.T) {
 		}
 	})
 }
+
+// Spec S11 and S12: the rules proved in Lean (23 Nov 2026). S13 does not apply in Go: a panic propagates.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S11: the limit is a limit", func(t *testing.T) {
+		start := time.Now()
+		_, err := Timeout(func() (int, error) { time.Sleep(time.Second); return 1, nil }, 100)
+		if !IsTimeout(err) || time.Since(start) > 500*time.Millisecond {
+			t.Fatalf("got %v after %v", err, time.Since(start))
+		}
+	})
+	t.Run("spec S12: the work's own timeout error is not renamed", func(t *testing.T) {
+		own := errors.New("socket timed out")
+		cleaned := false
+		_, err := Timeout(func() (int, error) { return 0, own }, 500, func() { cleaned = true })
+		if err != own || IsTimeout(err) || cleaned {
+			t.Fatalf("got %v, cleaned %v", err, cleaned)
+		}
+	})
+}

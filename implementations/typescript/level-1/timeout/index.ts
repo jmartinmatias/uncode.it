@@ -47,7 +47,14 @@ export const timeout = async <T>(
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
-      options?.onTimeout?.()
+      // A cleanup that throws must not leave the caller without an outcome: the call then
+      // fails with the cleanup's error, as it does on the ms <= 0 path above.
+      try {
+        options?.onTimeout?.()
+      } catch (cleanupError) {
+        reject(cleanupError)
+        return
+      }
       reject(new TimeoutError(options?.message))
     }, ms)
 
