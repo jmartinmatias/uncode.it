@@ -426,6 +426,8 @@ def run_effect(src, name, payload, rid):
 
 def cmd_resolve(src, prefix, who, done, failed):
     """A person records how a started action ended, after checking the outside world."""
+    if len(prefix) < 6:
+        raise LunnaError("give at least 6 characters of the request id, so one keystroke cannot pick a request; see nolo pending")
     hits = [r for r in src.lock["agents"].values() if r.get("status") == "started" and r["waiting"]["id"].startswith(prefix)]
     if len(hits) != 1:
         raise LunnaError(f"{'no' if not hits else 'more than one'} started action with an unknown outcome starts with {prefix!r}; see nolo pending")

@@ -120,7 +120,9 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = w.nolo("pending", w.f)
     check("pending shows the action with an unknown outcome", "outcome unknown" in out, out)
     code, out = w.nolo("resolve", w.f, "0", "--as", "person:ops", "--done", "x")
-    check("resolve needs the right request", code == 1, out)
+    check("resolve refuses an id shorter than 6 characters", code == 1 and "at least 6" in out and w.kinds("apologise") == ["request", "start"], out)
+    code, out = w.nolo("resolve", w.f, "zzzzzz", "--as", "person:ops", "--done", "x")
+    check("resolve needs the right request", code == 1 and w.kinds("apologise") == ["request", "start"], out)
     with open(w.lock) as fh:
         rid = [r["waiting"]["id"] for r in json.load(fh)["agents"].values() if r["agent"] == "apologise"][0]
     code, out = w.nolo("resolve", w.f, rid[:12], "--as", "person:ops", "--done", '{"seen_in_outbox": true}')
