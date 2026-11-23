@@ -1,0 +1,52 @@
+# Lean, but for agents
+
+Where uncode.it is going, and how to tell when each step is done. Written 23 Nov 2026, after the
+first real use. Read `PLAN-REAL-VALUE.md` ("Findings from real use") for why.
+
+## The idea
+
+Lean works because of one arrangement: anyone, or any AI, may propose a proof by any means, and a
+small checker that trusts nobody decides whether it holds. You only have to trust the checker, and
+it is small enough to trust.
+
+The same arrangement for what agents do: an agent may propose any action or any code. A small part
+decides: the rule, the signature, the log, the check. You trust that small part, not the agent.
+
+## The small part, today
+
+| Piece | Level | What it does | Standing |
+|---|---|---|---|
+| hash | 0 | fingerprint of a value | proved, on the assumption it does not collide |
+| chain | 1 | a log where an edit shows | proved |
+| signature | 1 | who stands behind a value | checked against the official examples; not provable |
+| record | 2 | who, what, under which rule, when | proved |
+| gate | 3 | allowed only by the rule, with real approval, once | proved (22 rules) |
+
+About 370 lines in TypeScript, 500 in Python, 760 in Go. That is everything a checker runs.
+Around it, and not part of what must be trusted: the keeper (storage), nolo (the agents' language),
+the tools that use them.
+
+## What Lean has that this does not yet have
+
+| Lean | Here | Standing |
+|---|---|---|
+| A proof can be re-checked by an independent checker | A log can be re-checked by three independent programs | **done, step 1** |
+| The checker is small and its rules are stated exactly | `verify/README.md` states what "verified" means | **done, step 1** |
+| Every statement is checked, not just the ones someone remembered | Only actions that go through a gate are checked | step 3 |
+| Who proposed a proof does not matter | Who asked still matters and is only a typed name | step 2 |
+| The checker itself is proved sound | The rules are proved; that the code follows them is tested, in three languages | step 4 |
+| Anyone can run it | It runs from this repository | step 5 |
+
+## The steps
+
+1. **An independent checker.** Done 23 Nov 2026. `verify/verify.sh` re-checks any gate log from two files with three programs that must agree. Done when: the real XenHub log passes, and 13 forgeries are each refused by every checker. Both hold.
+2. **Agents carry keys.** A request is signed by the agent that makes it, so "who asked" is as solid as "who approved". Done when: a request with a wrong or missing signature is refused by every checker, and the self-approval rule no longer rests on a typed name.
+3. **More kinds of action, with exact rules.** Today: closing a task, and nolo's tools and effects. Each new kind gets a rule that says what must be true before it runs, and what is recorded after. Done when: a second real action in a real project runs only through the gate. The next candidate is chosen by a real need, as the first was.
+4. **The checker follows the proved rules.** Today the Lean model and the code are kept in step by shared examples and forgery tests. Done when: every refusal reason in the code maps to a named Lean rule and back, and a generated set of logs is judged the same by the model and by the three checkers.
+5. **A checker anyone can run.** One file, no repository. Done when: someone with only the log, the rules, the head and a download can reproduce the verdict.
+6. **The head kept out of reach.** A log is only complete against a head its keeper cannot rewrite. Done when: the head is published somewhere else on every change (a second repository, a signed mail, a public timestamp), and the checker reads it from there.
+
+## What this is not
+
+A way to know an action was wise. The checker shows that the rules were followed and by whom.
+Choosing the rules, and reading the evidence, stays with people.

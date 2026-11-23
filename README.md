@@ -151,6 +151,10 @@ scripts/test_all.sh python go
 # Python needs: pip install pytest pytest-asyncio. TypeScript needs: npm ci.
 ```
 
+## Lean, but for agents
+
+Where this is going: an agent may propose any action; a small checker that trusts nobody decides. `LEAN-FOR-AGENTS.md` has the idea, the steps and how to tell when each is done. Step 1 exists: `verify/verify.sh <log.json> <rules.json> --head <stamp>` re-checks any gate log with three independent programs that must agree (`verify/README.md` says exactly what "verified" means).
+
 ## Using the bricks from your own code
 
 Levels 0 and 1 in TypeScript build into one package, `@uncode/core`, with one entry per brick:

@@ -1,0 +1,25 @@
+module github.com/jmartinmatias/uncode.it/verify
+
+go 1.22
+
+require github.com/jmartinmatias/uncode.it/go/level-4/keeper v0.0.0
+
+require (
+	github.com/jmartinmatias/uncode.it/go/level-0/hash v0.0.0 // indirect
+	github.com/jmartinmatias/uncode.it/go/level-1/chain v0.0.0 // indirect
+	github.com/jmartinmatias/uncode.it/go/level-1/signature v0.0.0 // indirect
+	github.com/jmartinmatias/uncode.it/go/level-2/record v0.0.0 // indirect
+	github.com/jmartinmatias/uncode.it/go/level-3/gate v0.0.0 // indirect
+)
+
+replace github.com/jmartinmatias/uncode.it/go/level-0/hash => ../../implementations/go/level-0/hash
+
+replace github.com/jmartinmatias/uncode.it/go/level-1/chain => ../../implementations/go/level-1/chain
+
+replace github.com/jmartinmatias/uncode.it/go/level-1/signature => ../../implementations/go/level-1/signature
+
+replace github.com/jmartinmatias/uncode.it/go/level-2/record => ../../implementations/go/level-2/record
+
+replace github.com/jmartinmatias/uncode.it/go/level-3/gate => ../../implementations/go/level-3/gate
+
+replace github.com/jmartinmatias/uncode.it/go/level-4/keeper => ../../implementations/go/level-4/keeper
