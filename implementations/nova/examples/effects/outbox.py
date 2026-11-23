@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""A stand-in for the outside world: every effect becomes one line in an outbox file.
+
+nova gives an effect command {"effect", "payload", "request"} as JSON on stdin and reads its result
+from stdout. The request id is used as an idempotency key: a request already in the outbox is not
+written again. The file is NOVA_OUTBOX, or outbox.jsonl beside the program.
+  --fail    end with an error before writing anything
+"""
+import json
+import os
+import sys
+
+call = json.load(sys.stdin)
+if "--fail" in sys.argv:
+    sys.exit("the mail server said no")
+path = os.environ.get("NOVA_OUTBOX", "outbox.jsonl")
+seen = []
+if os.path.exists(path):
+    with open(path, encoding="utf-8") as fh:
+        seen = [json.loads(line)["request"] for line in fh if line.strip()]
+if call["request"] in seen:
+    print(json.dumps({"sent": True, "duplicate": True}))
+    sys.exit(0)
+with open(path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(call, ensure_ascii=False, sort_keys=True) + "\n")
+print(json.dumps({"sent": True, "line": len(seen) + 1}))

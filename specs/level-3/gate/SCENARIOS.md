@@ -93,3 +93,19 @@ Ana approves at 10:05:00, ben at 10:06:00, done at 10:06:01.
 |---|---|
 | request id | `364223e09513d6fdb68c5c23dfcff1db35308b5eac3960a3c9edad01985bac3d` |
 | head after done | `b1c5ea8b3ec321a90c946c468ff7d2197a20c053a6166fc86454b4f926b03f1a` |
+
+## S14: Acting on the outside world
+Rules: "send-email": no approval; "wire": approval by "person:ana".
+Request by "agent:mail-1": "email customer 7", rule "send-email", 2026-11-22T10:00:00Z, data {to: "c7"}.
+Then start at 10:00:01, and either done at 10:00:02 with result {sent: true, id: "m-1"}, or fail at 10:00:05 with reason "timed out: outcome unknown".
+- statuses: allowed, started, then done or failed; the audit passes on each
+- start a second time, after done, or after a failure: "gate: not allowed"
+- done after a failure: "gate: not allowed"; fail twice, fail before start, fail after done: "gate: not started"
+- start while the request waits for approval, or after a denial: "gate: not allowed"; after the approval: started
+- a second start added around the gate: audit fails at 3, "not allowed"; a start by another actor: "wrong actor"
+
+| What | Value |
+|---|---|
+| request id | `84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b` |
+| head after done with the result | `4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab` |
+| head after the failure | `3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7` |

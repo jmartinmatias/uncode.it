@@ -123,8 +123,52 @@ Without `key` lines, `--as` is a name typed by whoever runs the command. With th
 as trustworthy as the secrecy of the key file and the protection of the program file, where the
 public keys are declared: whoever can edit the program can declare their own key. Whoever can
 rewrite the whole lock file can still cut a log short or drop a run, so keep the heads somewhere
-else; what they can no longer do is add an approval. Tools are still pure functions, so the gate guards
-decisions, not yet effects on the outside world.
+else; what they can no longer do is add an approval. A `tool` is a pure function; an `effect` acts on the outside world and is described below.
+
+## Effects: tools that act on the outside world
+
+```
+needs effects
+fn refund(id) = if order(id) == nothing then fail("no such order") else {amount: order(id).paid, order: id}
+effect refund = "Refund a lost order in full, by its id" under "refunds" runs "python3 effects/outbox.py" timeout 20
+```
+
+An effect has two halves, and the model controls neither.
+
+| Half | What it is | Who decides |
+|---|---|---|
+| the pure function of the same name | takes the model's arguments, returns exactly what will be sent, or refuses with `fail` | you; it is ordinary nova code, with tests and laws |
+| the command after `runs` | carries the payload out; reads `{"effect", "payload", "request"}` as JSON on stdin, prints its result | you; the model never sees or changes it |
+
+The model chooses the arguments. Every effect is `under` a rule, so each call goes through the
+gate, in this order:
+
+1. the pure half runs; a refusal goes back to the model and nothing is recorded;
+2. the request is written to the log, with the payload; if the rule wants approvals the run stops for them;
+3. "start" is written and the lock file is saved to disk;
+4. the command runs, with a time limit (`timeout`, 30 s by default);
+5. "done" with the result is written, or "fail" with the reason (exit code, or "no answer within N s: outcome unknown").
+
+| Guarantee | How it is held |
+|---|---|
+| nothing acts without being asked | an effect runs only under `nova test --live --allow-effects`; the file must say `needs effects` |
+| a replay never acts | `nova test` reads the recorded result instead of running the command |
+| at most once | "start" is on disk before the command runs, the gate refuses a second start (proved in Lean), and a run that finds "start" with no outcome stops and never runs the command again |
+| a person closes the gap | `nova resolve <file> <id> --as <who> --done '<result>'` or `--failed '<reason>'` records what they found; `nova pending` lists such runs |
+
+The request id is passed to the command so that the receiving system can refuse duplicates too.
+
+`examples/notify.nova` was run on 23 Nov 2026 with Claude Haiku against `effects/outbox.py`, which
+appends each effect to a file: one message and one refund (after ana's signature) were written,
+once each, and replays added nothing. `effects_selftest.py` repeats that with a scripted model and
+adds a failing command, a hanging command and nova being killed right after the command did its
+work; CI runs it.
+
+Limits. At most once is not exactly once: after a crash nova knows only that it must not try
+again. The command runs with the permissions of whoever runs nova, so what it can reach is decided
+outside nova. A failed effect is not retried; the model may ask again, which is a new request and,
+where the rule says so, a new approval. The result of an effect is whatever the command printed:
+nova records it, it does not verify it.
 
 ## What is checked, and what is not
 
@@ -159,6 +203,6 @@ lock files are committed, which is why CI needs no model.
 
 ## Not there yet
 
-Tools that act on the world (files, network, messages) and the permissions they would need,
+Built-in effects (today an effect is a command you provide), automatic retries, undoing an effect,
 agents calling agents, memory between runs, approver roles (one from finance, one from legal), key expiry and revocation, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
 pure functions, anything with files, network or time. Levels of uncode are not written in nova.

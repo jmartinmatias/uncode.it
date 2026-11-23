@@ -222,3 +222,53 @@ def test_needs_that_is_not_a_whole_number_above_one_means_one():
         l = g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
         rid = chain.head(l)
         assert g.status(r, g.approve(r, l, "person:p", rid, "2026-11-22T10:00:01Z"), rid) == "allowed"
+
+
+# ---- acting on the world: start before, done or failed after
+FX = {"send-email": {"approval": False}, "wire": {"approval": True, "approvers": ["person:ana"]}}
+E1 = g.request(FX, (), "agent:mail-1", "email customer 7", "send-email", "2026-11-22T10:00:00Z", {"to": "c7"})
+MAIL = chain.head(E1)
+E2 = g.start(FX, E1, MAIL, "2026-11-22T10:00:01Z")
+E3 = g.done(FX, E2, MAIL, "2026-11-22T10:00:02Z", {"sent": True, "id": "m-1"})
+F3 = g.fail(FX, E2, MAIL, "2026-11-22T10:00:05Z", "timed out: outcome unknown")
+
+
+def test_effects_shared_vectors():
+    assert MAIL == "84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b"
+    assert chain.head(E3) == "4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab"
+    assert chain.head(F3) == "3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7"
+
+
+def test_started_then_done_or_failed():
+    assert [g.status(FX, l, MAIL) for l in (E1, E2, E3, F3)] == ["allowed", "started", "done", "failed"]
+    assert g.audit(FX, E3) == OK and g.audit(FX, F3) == OK
+    assert E3[-1]["entry"]["detail"]["result"] == {"sent": True, "id": "m-1"} and "result" not in A2[-1]["entry"]["detail"]
+    assert g.done(FX, E2, MAIL, "2026-11-22T10:00:02Z", None)[-1]["entry"]["detail"]["result"] is None
+
+
+def test_an_action_starts_at_most_once():
+    for log in (E2, E3, F3):
+        assert why(lambda: g.start(FX, log, MAIL, "2026-11-22T10:00:06Z")) == "gate: not allowed"
+
+
+def test_a_failure_is_final_and_needs_a_start():
+    assert why(lambda: g.done(FX, F3, MAIL, "2026-11-22T10:00:06Z")) == "gate: not allowed"
+    assert why(lambda: g.fail(FX, F3, MAIL, "2026-11-22T10:00:06Z", "again")) == "gate: not started"
+    assert why(lambda: g.fail(FX, E1, MAIL, "2026-11-22T10:00:01Z", "x")) == "gate: not started"
+    assert why(lambda: g.fail(FX, E3, MAIL, "2026-11-22T10:00:03Z", "x")) == "gate: not started"
+
+
+def test_nothing_starts_while_it_waits_or_after_a_denial():
+    w = g.request(FX, (), "agent:pay-1", "wire 1", "wire", "2026-11-22T10:00:00Z")
+    assert why(lambda: g.start(FX, w, chain.head(w), "2026-11-22T10:00:01Z")) == "gate: not allowed"
+    d = g.deny(FX, w, "person:ana", chain.head(w), "2026-11-22T10:00:01Z")
+    assert why(lambda: g.start(FX, d, chain.head(w), "2026-11-22T10:00:02Z")) == "gate: not allowed"
+    a = g.approve(FX, w, "person:ana", chain.head(w), "2026-11-22T10:00:01Z")
+    assert g.status(FX, g.start(FX, a, chain.head(w), "2026-11-22T10:00:02Z"), chain.head(w)) == "started"
+
+
+def test_audit_finds_a_second_start_or_a_start_by_someone_else():
+    again = record.add(E3, record.make("agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", {"kind": "start", "ref": MAIL}))
+    assert g.audit(FX, again) == {"ok": False, "at": 3, "reason": "not allowed"}
+    other = record.add(E1, record.make("agent:other", "start", "send-email", "2026-11-22T10:00:01Z", {"kind": "start", "ref": MAIL}))
+    assert g.audit(FX, other) == {"ok": False, "at": 1, "reason": "wrong actor"}

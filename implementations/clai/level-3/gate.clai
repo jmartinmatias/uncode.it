@@ -16,8 +16,9 @@ fn good(state) = {reason: "", state: state}
 fn bad(state, reason) = {reason: reason, state: state}
 fn open_request(rules, state, r, seal) = if !has(rules, r.rule) then bad(state, "unknown rule") else if needs(rules, r.rule) && len(approvers(rules, r.rule)) > 0 && count(rules, r.rule) > usable(rules, r.rule, r.who) then bad(state, "rule asks for more approvers than it lists") else good(state + [{approved: [], id: seal, rule: r.rule, status: if needs(rules, r.rule) then "waiting" else "allowed", who: r.who}])
 fn decide(rules, state, r, k) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !needs(rules, q.rule) then bad(state, "no approval needed") else if q.status != "waiting" then bad(state, "already decided") else if r.who == q.who then bad(state, "self approval") else if len(approvers(rules, q.rule)) > 0 && !any(approvers(rules, q.rule), a => a == r.who) then bad(state, "not an approver") else if len(keys(keys_of(rules, q.rule))) > 0 && !has(keys_of(rules, q.rule), r.who) then bad(state, "no key for approver") else if len(keys(keys_of(rules, q.rule))) > 0 && !verify_signature(approval_message(k, q.id, r.who, r.when), get(r.detail, "sig", ""), get(keys_of(rules, q.rule), r.who, "")) then bad(state, "bad signature") else if k == "denial" then good(set_status(state, q.id, "denied")) else if any(q.approved, a => a == r.who) then bad(state, "already approved by this person") else good(add_approval(rules, state, q, r.who))
-fn finish(state, r) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if q.status != "allowed" then bad(state, "not allowed") else if r.who != q.who then bad(state, "wrong actor") else good(set_status(state, q.id, "done"))
-fn step(rules, state, r, seal) = let k = kind_of(r) in if k == "request" then open_request(rules, state, r, seal) else if k == "approval" || k == "denial" then decide(rules, state, r, k) else if k == "done" then finish(state, r) else bad(state, "not a gate record")
+fn ready(k, st) = if k == "start" then st == "allowed" else if k == "done" then st == "allowed" || st == "started" else st == "started"
+fn finish(state, r, k) = let q = find(state, ref_of(r)) in if q == nothing then bad(state, "no such request") else if !ready(k, q.status) then bad(state, if k == "failure" then "not started" else "not allowed") else if r.who != q.who then bad(state, "wrong actor") else good(set_status(state, q.id, if k == "start" then "started" else if k == "done" then "done" else "failed"))
+fn step(rules, state, r, seal) = let k = kind_of(r) in if k == "request" then open_request(rules, state, r, seal) else if k == "approval" || k == "denial" then decide(rules, state, r, k) else if k == "start" || k == "done" || k == "failure" then finish(state, r, k) else bad(state, "not a gate record")
 fn replay(rules, log) = fold(log, {at: 0, reason: "", state: []}, (s, link) => if s.reason != "" then s else let n = step(rules, s.state, link.entry, link.seal) in if n.reason != "" then {at: s.at, reason: n.reason, state: s.state} else {at: s.at + 1, reason: "", state: n.state})
 fn audit(rules, log) = let c = check(log) in if !c.ok then c else let s = replay(rules, log) in if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
 fn state_of(rules, log) = if !audit(rules, log).ok then fail("gate: the log does not check out") else replay(rules, log).state
@@ -29,7 +30,11 @@ fn answer_signed(rules, log, who, id, when, k, sig) = let q = find(state_of(rule
 fn approve_signed(rules, log, who, id, when, sig) = answer_signed(rules, log, who, id, when, "approval", sig)
 fn deny_signed(rules, log, who, id, when, sig) = answer_signed(rules, log, who, id, when, "denial", sig)
 fn deny(rules, log, who, id, when) = answer(rules, log, who, id, when, "denial")
-fn done(rules, log, id, when) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(q.who, "done", q.rule, when, {kind: "done", ref: id}))
+fn own(rules, log, id, when, what, detail) = let q = find(state_of(rules, log), id) in if q == nothing then fail("gate: no such request") else put(rules, log, make(q.who, what, q.rule, when, detail))
+fn start(rules, log, id, when) = own(rules, log, id, when, "start", {kind: "start", ref: id})
+fn done(rules, log, id, when) = own(rules, log, id, when, "done", {kind: "done", ref: id})
+fn done_with(rules, log, id, when, result) = own(rules, log, id, when, "done", {kind: "done", ref: id, result: result})
+fn failed(rules, log, id, when, reason) = own(rules, log, id, when, "fail", {kind: "failure", reason: reason, ref: id})
 fn approvals(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then [] else q.approved
 fn status(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then "unknown" else q.status
 # For the tests: a small refund needs nobody, a large one needs ana or ben.
@@ -43,6 +48,13 @@ let big = head(a3)
 let a4 = approve(rules, a3, "person:ana", big, "2026-11-22T10:05:00Z")
 let a5 = done(rules, a4, big, "2026-11-22T10:05:01Z")
 fn why(f) = try(f, m => m)
+# Acting on the world: start before, done or failed after.
+let fx = {"send-email": {approval: false}, wire: {approval: true, approvers: ["person:ana"]}}
+let e1 = request(fx, [], "agent:mail-1", "email customer 7", "send-email", "2026-11-22T10:00:00Z", {to: "c7"})
+let mail = head(e1)
+let e2 = start(fx, e1, mail, "2026-11-22T10:00:01Z")
+let e3 = done_with(fx, e2, mail, "2026-11-22T10:00:02Z", {id: "m-1", sent: true})
+let f3 = failed(fx, e2, mail, "2026-11-22T10:00:05Z", "timed out: outcome unknown")
 # Two approvers: a large wire needs two different people out of three.
 let two = {"wire-over-10000": {approval: true, approvers: ["person:ana", "person:ben", "person:cho"], needs: 2}}
 let t1 = request(two, [], "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", {amount: 25000})
@@ -76,6 +88,13 @@ test "two approvers: a third approval is not needed" = why(() => approve(two, t3
 test "two approvers: one no outweighs one yes" = let l = deny(two, t2, "person:cho", two_id, "2026-11-22T10:06:00Z") in status(two, l, two_id) == "denied" && why(() => approve(two, l, "person:ben", two_id, "2026-11-22T10:07:00Z")) == "gate: already decided"
 test "two approvers: a rule that cannot be met is refused at the request" = why(() => request({x: {approval: true, approvers: ["person:ana", "agent:pay-1"], needs: 2}}, [], "agent:pay-1", "w", "x", "2026-11-22T10:00:00Z", nothing)) == "gate: rule asks for more approvers than it lists"
 test "two approvers: audit against a rule that wants three" = audit({"wire-over-10000": {approval: true, approvers: ["person:ana", "person:ben", "person:cho"], needs: 3}}, t4) == {at: 3, ok: false, reason: "not allowed"}
+test "effects: shared vectors" = mail == "84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b" && head(e3) == "4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab" && head(f3) == "3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7"
+test "effects: started, then done or failed" = status(fx, e2, mail) == "started" && status(fx, e3, mail) == "done" && status(fx, f3, mail) == "failed" && audit(fx, e3).ok && audit(fx, f3).ok
+test "effects: an action starts at most once" = why(() => start(fx, e2, mail, "2026-11-22T10:00:03Z")) == "gate: not allowed" && why(() => start(fx, e3, mail, "2026-11-22T10:00:03Z")) == "gate: not allowed" && why(() => start(fx, f3, mail, "2026-11-22T10:00:06Z")) == "gate: not allowed"
+test "effects: a failure is final" = why(() => done(fx, f3, mail, "2026-11-22T10:00:06Z")) == "gate: not allowed" && why(() => failed(fx, f3, mail, "2026-11-22T10:00:06Z", "again")) == "gate: not started"
+test "effects: nothing fails before it starts" = why(() => failed(fx, e1, mail, "2026-11-22T10:00:01Z", "x")) == "gate: not started"
+test "effects: nothing starts while it waits for approval" = let w = request(fx, [], "agent:pay-1", "wire 1", "wire", "2026-11-22T10:00:00Z", nothing) in why(() => start(fx, w, head(w), "2026-11-22T10:00:01Z")) == "gate: not allowed"
+test "effects: audit finds a second start slipped in" = audit(fx, add(e3, make("agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", {kind: "start", ref: mail}))) == {at: 3, ok: false, reason: "not allowed"}
 test "the whole log passes the audit" = audit(rules, a5) == {at: -1, ok: true, reason: ""} && audit(rules, []).ok
 test "a rule without approval is allowed at once" = status(rules, a1, small) == "allowed" && status(rules, a2, small) == "done"
 test "a rule with approval waits, then is allowed, then done" = status(rules, a3, big) == "waiting" && status(rules, a4, big) == "allowed" && status(rules, a5, big) == "done"

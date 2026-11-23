@@ -1,0 +1,31 @@
+# An agent that acts on the outside world: it writes to customers and sends refunds.
+# Each effect has two halves. The pure function decides exactly what is sent, or refuses.
+# The command only carries it out. Both effects go through the gate; a refund needs ana's signature.
+needs model
+needs effects
+budget 12
+
+rule "lookups" free
+rule "customer-messages" free
+rule "refunds" approval by "person:ana"
+
+# ana's public key. (The secret key used to record this example was thrown away after the run.)
+key "person:ana" = "af28bd3a6f0013f7a5b51f5a4b866065f241816fbf3e4bf920cb72268bac4a93"
+
+let orders = {A17: {customer: "c-104", paid: 12.5, status: "lost"}, B80: {customer: "c-220", paid: 80, status: "lost"}}
+fn order(id) = if has(orders, id) then get(orders, id, nothing) else nothing
+fn send_message(id, text) = if order(id) == nothing then fail("no such order") else if len(text) > 200 then fail("a message is at most 200 characters") else {text: text, to: order(id).customer}
+fn refund(id) = if order(id) == nothing then fail("no such order") else if order(id).status != "lost" then fail("only lost orders are refunded") else {amount: order(id).paid, order: id, to: order(id).customer}
+
+tool order = "An order by its id: customer, amount paid and status; nothing if there is no such order" under "lookups"
+effect send_message = "Send a short message to the customer of an order: order id, then the text (at most 200 characters)" under "customer-messages" runs "python3 effects/outbox.py" timeout 20
+effect refund = "Refund a lost order in full, by its id" under "refunds" runs "python3 effects/outbox.py" timeout 20
+
+agent apologise(order_id) = "A customer's parcel was lost. Look up the order, then send the customer one short apology that says a refund is on its way. Answer told if the message was sent, not told otherwise." uses order, send_message returns ["told", "not told"] steps 6
+agent repay(order_id) = "Refund a lost order. Look it up, then refund it. Answer refunded if the refund was sent, not refunded otherwise." uses order, refund returns ["refunded", "not refunded"] steps 6
+
+test "the customer is told" = apologise("A17") == "told"
+test "the refund goes out after ana signs" = repay("B80") == "refunded"
+test "the pure half refuses an unknown order" = try(() => refund("Z99"), m => m) == "no such order"
+law a_message_is_never_long(t: Str) = len(t) <= 200 || try(() => send_message("A17", t), m => "refused") == "refused"
+law a_refund_is_exactly_what_was_paid(x: Bool) = refund("B80").amount == 80 && refund("A17").amount == 12.5

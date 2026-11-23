@@ -38,7 +38,9 @@ pub enum Status {
     Allowed,
     Waiting,
     Denied,
+    Started,
     Done,
+    Failed,
     Unknown,
 }
 
@@ -70,19 +72,24 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         state.insert(seal.to_string(), Req { who: r.who.clone(), rule: r.rule.clone(), status, approved: Vec::new() });
         return "";
     }
-    if !matches!(kind, "approval" | "denial" | "done") {
+    if !matches!(kind, "approval" | "denial" | "start" | "done" | "failure") {
         return "not a gate record";
     }
     let Some(Value::Str(id)) = d.get("ref") else { return "no such request" };
     let Some(q) = state.get_mut(id) else { return "no such request" };
-    if kind == "done" {
-        if q.status != Status::Allowed {
-            return "not allowed";
+    if matches!(kind, "start" | "done" | "failure") {
+        let (ready, next) = match kind {
+            "start" => (q.status == Status::Allowed, Status::Started),
+            "done" => (matches!(q.status, Status::Allowed | Status::Started), Status::Done),
+            _ => (q.status == Status::Started, Status::Failed),
+        };
+        if !ready {
+            return if kind == "failure" { "not started" } else { "not allowed" };
         }
         if r.who != q.who {
             return "wrong actor";
         }
-        q.status = Status::Done;
+        q.status = next;
         return "";
     }
     let rule = rules.get(&q.rule).cloned().unwrap_or_default();
@@ -192,11 +199,35 @@ pub fn deny_signed(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str,
     answer(rules, log, who, id, when, "denial", "deny", Some(sig))
 }
 
-/// Record that the requester carried the action out. Refused unless the request is allowed.
-pub fn done(rules: &Rules, log: &[Link], id: &str, when: &str) -> Result<Vec<Link>, String> {
+fn own(rules: &Rules, log: &[Link], id: &str, when: &str, kind: &str, what: &str, extra: Option<(&str, Value)>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
-    put(rules, log, record::make(&q.who, "done", &q.rule, when, detail("done", "ref", Value::Str(id.to_string())))?)
+    let mut d = detail(kind, "ref", Value::Str(id.to_string()));
+    if let (Value::Object(m), Some((key, value))) = (&mut d, extra) {
+        m.insert(key.to_string(), value);
+    }
+    put(rules, log, record::make(&q.who, what, &q.rule, when, d)?)
+}
+
+/// Record that the requester is about to act on the outside world. Refused unless the request is
+/// allowed, and refused a second time: an action starts at most once.
+pub fn start(rules: &Rules, log: &[Link], id: &str, when: &str) -> Result<Vec<Link>, String> {
+    own(rules, log, id, when, "start", "start", None)
+}
+
+/// Record that the requester carried the action out. Refused unless the request is allowed or started.
+pub fn done(rules: &Rules, log: &[Link], id: &str, when: &str) -> Result<Vec<Link>, String> {
+    own(rules, log, id, when, "done", "done", None)
+}
+
+/// As `done`, with what came back from the action.
+pub fn done_with(rules: &Rules, log: &[Link], id: &str, when: &str, result: Value) -> Result<Vec<Link>, String> {
+    own(rules, log, id, when, "done", "done", Some(("result", result)))
+}
+
+/// Record that a started action did not complete, or that its outcome is unknown. Final.
+pub fn fail(rules: &Rules, log: &[Link], id: &str, when: &str, reason: &str) -> Result<Vec<Link>, String> {
+    own(rules, log, id, when, "failure", "fail", Some(("reason", Value::Str(reason.to_string()))))
 }
 
 /// Who has approved the request so far, in order.
@@ -349,6 +380,38 @@ mod tests {
         assert_eq!(audit(&swapped, &w3), found(1, "bad signature"));
         let unsigned = slip(&w1, "person:ana", "approve", "wire-transfer", T5, detail("approval", "ref", Value::Str(wire.clone())));
         assert_eq!(audit(&signed, &unsigned), found(1, "bad signature"));
+    }
+
+    #[test]
+    fn effects() {
+        let fx = Rules::from([
+            ("send-email".to_string(), Rule::default()),
+            ("wire".to_string(), Rule { approval: true, approvers: vec!["person:ana".into()], ..Rule::default() }),
+        ]);
+        let to = Value::Object(BTreeMap::from([("to".to_string(), Value::Str("c7".into()))]));
+        let result = Value::Object(BTreeMap::from([("sent".to_string(), Value::Bool(true)), ("id".to_string(), Value::Str("m-1".into()))]));
+        let e1 = request(&fx, &[], "agent:mail-1", "email customer 7", "send-email", "2026-11-22T10:00:00Z", to).unwrap();
+        let mail = chain::head(&e1);
+        let e2 = start(&fx, &e1, &mail, "2026-11-22T10:00:01Z").unwrap();
+        let e3 = done_with(&fx, &e2, &mail, "2026-11-22T10:00:02Z", result).unwrap();
+        let f3 = fail(&fx, &e2, &mail, "2026-11-22T10:00:05Z", "timed out: outcome unknown").unwrap();
+        assert_eq!(mail, "84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b");
+        assert_eq!(chain::head(&e3), "4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab");
+        assert_eq!(chain::head(&f3), "3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7");
+        for (log, want) in [(&e1, Status::Allowed), (&e2, Status::Started), (&e3, Status::Done), (&f3, Status::Failed)] {
+            assert_eq!(status(&fx, log, &mail), Ok(want));
+            assert!(audit(&fx, log).ok);
+        }
+        for log in [&e2, &e3, &f3] {
+            assert_eq!(why(start(&fx, log, &mail, "2026-11-22T10:00:06Z")), "gate: not allowed");
+        }
+        assert_eq!(why(done(&fx, &f3, &mail, "2026-11-22T10:00:06Z")), "gate: not allowed");
+        assert_eq!(why(fail(&fx, &f3, &mail, "2026-11-22T10:00:06Z", "again")), "gate: not started");
+        assert_eq!(why(fail(&fx, &e1, &mail, "2026-11-22T10:00:01Z", "x")), "gate: not started");
+        let w = request(&fx, &[], "agent:pay-1", "wire 1", "wire", "2026-11-22T10:00:00Z", Value::Nothing).unwrap();
+        assert_eq!(why(start(&fx, &w, &chain::head(&w), "2026-11-22T10:00:01Z")), "gate: not allowed");
+        let again = slip(&e3, "agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", detail("start", "ref", Value::Str(mail.clone())));
+        assert_eq!(audit(&fx, &again), found(3, "not allowed"));
     }
 
     #[test]

@@ -288,14 +288,14 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 |-------|------|-------|------|
 | -3 | Mathematics | 5 | Theoretical foundations: 5 law files checked in Lean (20 topics listed above) |
 | -2 | Hardware | 6 | Physical primitives (documentation only) |
-| -1 | Substrate | 15 | Runtime contract, probed in each language |
+| -1 | Substrate | 16 | Runtime contract, probed in each language |
 | 0 | Axioms | 19 | Irreducible primitives |
 | 1 | Molecules | 23 | Single-purpose compositions |
 | 2 | Proteins | 16 | Functional building blocks |
 | 3 | Cells | 11 | Standalone services |
 | 4 | Organs | 6 | Multi-cell systems |
 | 5 | Organisms | 3 | Complete applications |
-| **Total** | | **113** | **From Turing to apps** |
+| **Total** | | **114** | **From Turing to apps** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.

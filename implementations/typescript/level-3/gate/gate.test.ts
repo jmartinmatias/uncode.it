@@ -1,7 +1,7 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, done, status, audit, approvals, approvalMessage, Rules } from './index';
+import { request, approve, deny, start, done, fail, status, audit, approvals, approvalMessage, Rules } from './index';
 import { sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
 import { append, head, Chain } from '../../level-1/chain/index';
@@ -107,6 +107,26 @@ test('signed: a signature does not move to another time, person or request', () 
 test('signed: audit finds a swapped key and an unsigned approval slipped in', () =>
   is(audit({ 'wire-transfer': { approval: true, approvers: ['person:ana'], keys: { 'person:ana': '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c' } } }, W3), 1, 'bad signature') &&
   is(audit(SIGNED, slip(W1, 'person:ana', 'approve', T5, { kind: 'approval', ref: WIRE }, 'wire-transfer')), 1, 'bad signature'));
+
+// ---- acting on the world: start before, done or failed after
+const FX: Rules = { 'send-email': { approval: false }, wire: { approval: true, approvers: ['person:ana'] } };
+const E1 = request(FX, [], 'agent:mail-1', 'email customer 7', 'send-email', '2026-11-22T10:00:00Z', { to: 'c7' });
+const MAIL = head(E1);
+const E2 = start(FX, E1, MAIL, '2026-11-22T10:00:01Z');
+const E3 = done(FX, E2, MAIL, '2026-11-22T10:00:02Z', [{ sent: true, id: 'm-1' }]);
+const F3 = fail(FX, E2, MAIL, '2026-11-22T10:00:05Z', 'timed out: outcome unknown');
+test('effects: shared vectors', () => MAIL === '84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b' && head(E3) === '4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab' && head(F3) === '3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7');
+test('effects: started, then done or failed', () => [E1, E2, E3, F3].map((l) => status(FX, l, MAIL)).join() === 'allowed,started,done,failed' && audit(FX, E3).ok && audit(FX, F3).ok);
+test('effects: an action starts at most once', () => [E2, E3, F3].every((l) => why(() => start(FX, l, MAIL, '2026-11-22T10:00:06Z')) === 'gate: not allowed'));
+test('effects: a failure is final and needs a start', () => why(() => done(FX, F3, MAIL, '2026-11-22T10:00:06Z')) === 'gate: not allowed' &&
+  why(() => fail(FX, F3, MAIL, '2026-11-22T10:00:06Z', 'again')) === 'gate: not started' && why(() => fail(FX, E1, MAIL, '2026-11-22T10:00:01Z', 'x')) === 'gate: not started');
+test('effects: nothing starts while it waits for approval', () => {
+  const w = request(FX, [], 'agent:pay-1', 'wire 1', 'wire', '2026-11-22T10:00:00Z');
+  return why(() => start(FX, w, head(w), '2026-11-22T10:00:01Z')) === 'gate: not allowed' &&
+    status(FX, start(FX, approve(FX, w, 'person:ana', head(w), '2026-11-22T10:00:01Z'), head(w), '2026-11-22T10:00:02Z'), head(w)) === 'started';
+});
+test('effects: audit finds a second start slipped in', () =>
+  is(audit(FX, slip(E3, 'agent:mail-1', 'start', '2026-11-22T10:00:03Z', { kind: 'start', ref: MAIL }, 'send-email')), 3, 'not allowed'));
 
 // ---- two approvers
 const TWO: Rules = { 'wire-over-10000': { approval: true, approvers: ['person:ana', 'person:ben', 'person:cho'], needs: 2 } };

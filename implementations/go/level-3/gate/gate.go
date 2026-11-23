@@ -44,7 +44,9 @@ const (
 	Allowed = "allowed"
 	Waiting = "waiting"
 	Denied  = "denied"
+	Started = "started"
 	Done    = "done"
+	Failed  = "failed"
 	Unknown = "unknown"
 )
 
@@ -78,7 +80,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 		state[seal] = &req{who: r.Who, rule: r.Rule, status: status}
 		return ""
 	}
-	if kind != "approval" && kind != "denial" && kind != "done" {
+	if kind != "approval" && kind != "denial" && kind != "start" && kind != "done" && kind != "failure" {
 		return "not a gate record"
 	}
 	ref, isText := d["ref"].(string)
@@ -86,14 +88,19 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 	if !isText || !found {
 		return "no such request"
 	}
-	if kind == "done" {
-		if q.status != Allowed {
+	if kind == "start" || kind == "done" || kind == "failure" {
+		ready := (kind == "start" && q.status == Allowed) || (kind == "done" && (q.status == Allowed || q.status == Started)) ||
+			(kind == "failure" && q.status == Started)
+		if !ready {
+			if kind == "failure" {
+				return "not started"
+			}
 			return "not allowed"
 		}
 		if r.Who != q.who {
 			return "wrong actor"
 		}
-		q.status = Done
+		q.status = map[string]string{"start": Started, "done": Done, "failure": Failed}[kind]
 		return ""
 	}
 	rule := rules[q.rule]
@@ -221,8 +228,7 @@ func Deny(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([
 	return answer(rules, log, who, id, when, "denial", "deny", sig)
 }
 
-// Finish records that the requester carried the action out. Refused unless the request is allowed.
-func Finish(rules Rules, log []chain.Link, id, when string) ([]chain.Link, error) {
+func own(rules Rules, log []chain.Link, id, when, what string, detail map[string]any) ([]chain.Link, error) {
 	state, err := stateOf(rules, log)
 	if err != nil {
 		return nil, err
@@ -231,8 +237,29 @@ func Finish(rules Rules, log []chain.Link, id, when string) ([]chain.Link, error
 	if !found {
 		return nil, errors.New("gate: no such request")
 	}
-	r, err := record.Make(q.who, "done", q.rule, when, map[string]any{"kind": "done", "ref": id})
+	r, err := record.Make(q.who, what, q.rule, when, detail)
 	return put(rules, log, r, err)
+}
+
+// Start records that the requester is about to act on the outside world. Refused unless the
+// request is allowed, and refused a second time: an action starts at most once.
+func Start(rules Rules, log []chain.Link, id, when string) ([]chain.Link, error) {
+	return own(rules, log, id, when, "start", map[string]any{"kind": "start", "ref": id})
+}
+
+// Finish records that the requester carried the action out, with what came back if a result is
+// given. Refused unless the request is allowed or started.
+func Finish(rules Rules, log []chain.Link, id, when string, result ...any) ([]chain.Link, error) {
+	detail := map[string]any{"kind": "done", "ref": id}
+	if len(result) > 0 {
+		detail["result"] = result[0]
+	}
+	return own(rules, log, id, when, "done", detail)
+}
+
+// Fail records that a started action did not complete, or that its outcome is unknown. Final.
+func Fail(rules Rules, log []chain.Link, id, when, reason string) ([]chain.Link, error) {
+	return own(rules, log, id, when, "fail", map[string]any{"kind": "failure", "ref": id, "reason": reason})
 }
 
 // Status is allowed, waiting, denied, done or unknown.

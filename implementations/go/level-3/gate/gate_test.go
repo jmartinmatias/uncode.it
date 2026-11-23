@@ -242,3 +242,43 @@ func TestTwoApprovers(t *testing.T) {
 		t.Errorf("audit against three: %+v", c)
 	}
 }
+
+func TestEffects(t *testing.T) {
+	fx := Rules{"send-email": {}, "wire": {Approval: true, Approvers: []string{"person:ana"}}}
+	m := must(t)
+	e1 := m(Request(fx, chain.Empty(), "agent:mail-1", "email customer 7", "send-email", "2026-11-22T10:00:00Z", map[string]any{"to": "c7"}))
+	mail := chain.Head(e1)
+	e2 := m(Start(fx, e1, mail, "2026-11-22T10:00:01Z"))
+	e3 := m(Finish(fx, e2, mail, "2026-11-22T10:00:02Z", map[string]any{"sent": true, "id": "m-1"}))
+	f3 := m(Fail(fx, e2, mail, "2026-11-22T10:00:05Z", "timed out: outcome unknown"))
+	if mail != "84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b" || chain.Head(e3) != "4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab" || chain.Head(f3) != "3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7" {
+		t.Fatalf("shared vectors differ: %s %s %s", mail, chain.Head(e3), chain.Head(f3))
+	}
+	for i, c := range []struct {
+		log  []chain.Link
+		want string
+	}{{e1, Allowed}, {e2, Started}, {e3, Done}, {f3, Failed}} {
+		if s, _ := Status(fx, c.log, mail); s != c.want || !Audit(fx, c.log).Ok {
+			t.Errorf("step %d: status %s, want %s", i, s, c.want)
+		}
+	}
+	w := m(Request(fx, chain.Empty(), "agent:pay-1", "wire 1", "wire", "2026-11-22T10:00:00Z", nil))
+	cases := []struct{ name, got, want string }{
+		{"start twice", why(Start(fx, e2, mail, "2026-11-22T10:00:06Z")), "gate: not allowed"},
+		{"start after done", why(Start(fx, e3, mail, "2026-11-22T10:00:06Z")), "gate: not allowed"},
+		{"start after failure", why(Start(fx, f3, mail, "2026-11-22T10:00:06Z")), "gate: not allowed"},
+		{"done after failure", why(Finish(fx, f3, mail, "2026-11-22T10:00:06Z")), "gate: not allowed"},
+		{"fail twice", why(Fail(fx, f3, mail, "2026-11-22T10:00:06Z", "again")), "gate: not started"},
+		{"fail before start", why(Fail(fx, e1, mail, "2026-11-22T10:00:01Z", "x")), "gate: not started"},
+		{"start while waiting", why(Start(fx, w, chain.Head(w), "2026-11-22T10:00:01Z")), "gate: not allowed"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+		}
+	}
+	again := slip(t, e3, "agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", map[string]any{"kind": "start", "ref": mail})
+	if c := Audit(fx, again); c != (record.Check{At: 3, Reason: "not allowed"}) {
+		t.Errorf("second start slipped in: %+v", c)
+	}
+}

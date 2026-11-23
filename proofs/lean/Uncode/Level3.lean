@@ -13,7 +13,7 @@ universe u
 variable {A : Type u} [DecidableEq A]
 
 inductive Status where
-  | waiting | allowed | denied | done
+  | waiting | allowed | denied | started | done | failed
   deriving DecidableEq, Repr
 
 /-- One request: who asked, whether its rule needs approval and from how many different people
@@ -30,7 +30,9 @@ structure Req (A : Type u) where
 inductive Ev (A : Type u) where
   | approve (a : A)
   | deny (a : A)
+  | start (a : A)
   | done (a : A)
+  | fail (a : A)
 
 /-- A fresh request: waiting when its rule needs an approval, allowed otherwise. -/
 def openReq (who : A) (needs : Bool) (need : Nat) (may : A → Bool) : Req A :=
@@ -48,8 +50,12 @@ def step (r : Req A) : Ev A → Option (Req A)
   | .deny a =>
     if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true
     then some { r with status := .denied } else none
+  | .start a =>
+    if r.status = .allowed ∧ a = r.who then some { r with status := .started } else none
   | .done a =>
-    if r.status = .allowed ∧ a = r.who then some { r with status := .done } else none
+    if (r.status = .allowed ∨ r.status = .started) ∧ a = r.who then some { r with status := .done } else none
+  | .fail a =>
+    if r.status = .started ∧ a = r.who then some { r with status := .failed } else none
 
 /-- A whole history: every event must be accepted. -/
 def run (r : Req A) : List (Ev A) → Option (Req A)
@@ -59,11 +65,13 @@ def run (r : Req A) : List (Ev A) → Option (Req A)
     | some r' => run r' es
 
 /-- What holds of every request the gate has handled: the approvers are different people, none is
-the requester, each was permitted, and if the request is allowed or done under a rule that needs
-approval, there are at least `need` of them. -/
+the requester, each was permitted, and if the request got past waiting without being denied, under
+a rule that needs approval, there are at least `need` of them. -/
+def Past (s : Status) : Prop := s = .started ∨ s = .done ∨ s = .failed
+
 def Backed (r : Req A) : Prop :=
   r.approvedBy.Nodup ∧ (∀ a ∈ r.approvedBy, a ≠ r.who ∧ r.may a = true) ∧
-  (r.needs = true → (r.status = .allowed ∨ r.status = .done) → r.need ≤ r.approvedBy.length)
+  (r.needs = true → (r.status = .allowed ∨ Past r.status) → r.need ≤ r.approvedBy.length)
 
 omit [DecidableEq A] in
 theorem gate_open_backed (who : A) (needs : Bool) (need : Nat) (may : A → Bool) :
@@ -72,7 +80,7 @@ theorem gate_open_backed (who : A) (needs : Bool) (need : Nat) (may : A → Bool
   intro hn hs
   have hn' : needs = true := hn
   subst hn'
-  simp [openReq] at hs
+  simp [openReq, Past] at hs
 
 theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : step r e = some r') :
     Backed r' := by
@@ -92,7 +100,7 @@ theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : st
       · intro _ hs
         by_cases hle : r.need ≤ r.approvedBy.length + 1
         · simpa using hle
-        · simp [hle] at hs
+        · simp [hle, Past] at hs
     · cases h
   | deny a =>
     simp only [step] at h
@@ -100,14 +108,31 @@ theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : st
     · cases Option.some.inj h
       refine ⟨hnd, hmem, ?_⟩
       intro _ hs
-      simp at hs
+      simp [Past] at hs
+    · cases h
+  | start a =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      cases Option.some.inj h
+      exact ⟨hnd, hmem, fun hn _ => hcount hn (Or.inl hc.1)⟩
     · cases h
   | done a =>
     simp only [step] at h
     split at h
     · rename_i hc
       cases Option.some.inj h
-      exact ⟨hnd, hmem, fun hn _ => hcount hn (Or.inl hc.1)⟩
+      refine ⟨hnd, hmem, fun hn _ => hcount hn ?_⟩
+      cases hc.1 with
+      | inl h1 => exact Or.inl h1
+      | inr h1 => exact Or.inr (Or.inl h1)
+    · cases h
+  | fail a =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      cases Option.some.inj h
+      exact ⟨hnd, hmem, fun hn _ => hcount hn (Or.inr (Or.inl hc.1))⟩
     · cases h
 
 /-- A step never changes who asked, what the rule demands, or who may approve. -/
@@ -132,8 +157,8 @@ theorem gate_run_keeps_backed (r r' : Req A) (es : List (Ev A)) (hb : Backed r) 
 /-- The point of the gate. Whatever events arrive, in whatever order: if a request under a rule
 that needs `need` approvals ends up done, then at least `need` different people approved it, none
 of them the requester, each of them permitted to approve. -/
-theorem gate_done_needs_approval (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (r : Req A)
-    (h : run (openReq who true need may) es = some r) (hd : r.status = .done) :
+theorem gate_past_needs_approval (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (r : Req A)
+    (h : run (openReq who true need may) es = some r) (hd : Past r.status) :
     r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true := by
   obtain ⟨⟨hnd, hmem, hcount⟩, hw, hn, hk, hm⟩ :=
     gate_run_keeps_backed _ r es (gate_open_backed who true need may) h
@@ -147,6 +172,18 @@ theorem gate_done_needs_approval (who : A) (need : Nat) (may : A → Bool) (es :
     have := hmem a ha
     rw [hw', hm'] at this
     exact this
+
+/-- The same, read for a finished action. -/
+theorem gate_done_needs_approval (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (r : Req A)
+    (h : run (openReq who true need may) es = some r) (hd : r.status = .done) :
+    r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true :=
+  gate_past_needs_approval who need may es r h (Or.inr (Or.inl hd))
+
+/-- And for one that has only begun: nothing touches the outside world before the approvals are in. -/
+theorem gate_start_needs_approval (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (r : Req A)
+    (h : run (openReq who true need may) es = some r) (hd : r.status = .started) :
+    r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true :=
+  gate_past_needs_approval who need may es r h (Or.inl hd)
 
 /-- With "two approvers": a done request was approved by two different people other than the requester. -/
 theorem gate_two_approvers (who : A) (may : A → Bool) (es : List (Ev A)) (r : Req A)
@@ -173,9 +210,95 @@ theorem gate_no_double_approval (r : Req A) (a : A) (h : a ∈ r.approvedBy) : s
 theorem gate_waiting_cannot_run (r : Req A) (a : A) (h : r.status = .waiting) : step r (.done a) = none := by
   simp [step, h]
 
-/-- Denied and done are final: nothing is accepted after them. -/
-theorem gate_final (r : Req A) (e : Ev A) (h : r.status = .denied ∨ r.status = .done) : step r e = none := by
-  cases e <;> cases h <;> rename_i hs <;> simp [step, hs]
+/-- Denied, done and failed are final: nothing is accepted after them. -/
+theorem gate_final (r : Req A) (e : Ev A) (h : r.status = .denied ∨ r.status = .done ∨ r.status = .failed) :
+    step r e = none := by
+  cases e <;> rcases h with hs | hs | hs <;> simp [step, hs]
+
+/-! ### Acting on the world: an action starts at most once -/
+
+def isStart : Ev A → Bool
+  | .start _ => true
+  | _ => false
+
+/-- How many times a history says "start". -/
+def starts (es : List (Ev A)) : Nat := (es.filter isStart).length
+
+/-- Once an action has started, every later event leaves it started, done or failed, and none of
+them is another start. -/
+theorem gate_past_stays (r r' : Req A) (e : Ev A) (hp : Past r.status) (h : step r e = some r') :
+    Past r'.status ∧ isStart e = false := by
+  cases e with
+  | approve a =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      rcases hp with hp | hp | hp <;> simp [hp] at hc
+    · cases h
+  | deny a =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      rcases hp with hp | hp | hp <;> simp [hp] at hc
+    · cases h
+  | start a =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      rcases hp with hp | hp | hp <;> simp [hp] at hc
+    · cases h
+  | done a =>
+    simp only [step] at h
+    split at h
+    · cases Option.some.inj h
+      exact ⟨Or.inr (Or.inl rfl), rfl⟩
+    · cases h
+  | fail a =>
+    simp only [step] at h
+    split at h
+    · cases Option.some.inj h
+      exact ⟨Or.inr (Or.inr rfl), rfl⟩
+    · cases h
+
+theorem gate_no_restart (r r' : Req A) (es : List (Ev A)) (hp : Past r.status) (h : run r es = some r') :
+    starts es = 0 := by
+  induction es generalizing r with
+  | nil => rfl
+  | cons e es ih =>
+    simp only [run] at h
+    split at h
+    · cases h
+    · rename_i r1 hs
+      obtain ⟨hp1, he⟩ := gate_past_stays r r1 e hp hs
+      have := ih r1 hp1 h
+      simp [starts, List.filter, he] at this ⊢
+      exact this
+
+/-- Whatever events arrive, in whatever order, an accepted history holds at most one start:
+the gate never lets the same action touch the outside world twice. -/
+theorem gate_starts_at_most_once (r r' : Req A) (es : List (Ev A)) (h : run r es = some r') :
+    starts es ≤ 1 := by
+  induction es generalizing r with
+  | nil => exact Nat.zero_le 1
+  | cons e es ih =>
+    simp only [run] at h
+    split at h
+    · cases h
+    · rename_i r1 hs
+      cases e with
+      | start a =>
+        have hst : r1.status = .started := by
+          simp only [step] at hs
+          split at hs
+          · cases Option.some.inj hs; rfl
+          · cases hs
+        have h0 := gate_no_restart r1 r' es (Or.inl hst) h
+        simp [starts, List.filter, isStart] at h0 ⊢
+        omega
+      | approve a => simpa [starts, List.filter, isStart] using ih r1 h
+      | deny a => simpa [starts, List.filter, isStart] using ih r1 h
+      | done a => simpa [starts, List.filter, isStart] using ih r1 h
+      | fail a => simpa [starts, List.filter, isStart] using ih r1 h
 
 /-- A rule that needs no approval: the requester, and only the requester, can run it at once. -/
 theorem gate_free_rule_runs (who : A) (need : Nat) (may : A → Bool) :

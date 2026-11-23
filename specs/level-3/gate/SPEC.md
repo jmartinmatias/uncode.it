@@ -10,8 +10,10 @@ record, so the log alone shows that each action was allowed when it ran.
 request(rules, log, who, what, rule, when, data?)  → log    (the request's id is the head of this log)
 approve(rules, log, who, id, when)                 → log
 deny(rules, log, who, id, when)                    → log
-done(rules, log, id, when)                         → log    (the requester carried the action out)
-status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "done" | "unknown"
+start(rules, log, id, when)                        → log    (the requester is about to act on the outside world)
+done(rules, log, id, when, result?)                → log    (the requester carried the action out)
+fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
+status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
 audit(rules, log)                                  → { ok, at, reason }
 
@@ -23,7 +25,8 @@ Where:
          signed by an approver whose key is listed
   log:   a level 2 record log
   The records written carry, in detail:
-    { kind: "request", data }   { kind: "approval", ref: id }   { kind: "denial", ref: id }   { kind: "done", ref: id }
+    { kind: "request", data }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
 
 ## Behavior
@@ -32,8 +35,14 @@ Where:
   needs no approval ("no approval needed"), it was already approved or denied ("already decided"),
   the approver is the requester ("self approval"), or the rule lists approvers and this one is not
   among them ("not an approver").
-- `done` is refused unless the request is allowed ("not allowed"). After `done` the request is
-  done, so an action is recorded once.
+- `done` is refused unless the request is allowed or started ("not allowed"). After `done` the
+  request is done, so an action is recorded once.
+- **Acting on the outside world.** `start` is refused unless the request is allowed, and it moves
+  the request to started, so a second `start` is refused: an action starts at most once. Write
+  `start`, make it durable, then act. Afterwards write `done`, with the result if there is one, or
+  `fail` with the reason. `fail` is refused unless the request is started ("not started") and is
+  final. If the caller dies between `start` and the outcome, the request stays started: nobody can
+  start it again, and a person has to find out what happened and record `done` or `fail`.
 - **Several approvers.** With `needs: n`, the request stays waiting until n different people have
   approved. The same person approving again is refused ("already approved by this person"). One
   denial from a permitted approver is final, whatever approvals came before. A request under a rule
@@ -62,8 +71,10 @@ Where:
 - The same steps give the same request id and head in every language.
 
 ## What it does not do
-- **It does not run the action.** `done` records that the requester says it ran. The caller must
-  call the gate before acting; the next step up (agents) makes that automatic.
+- **It does not run the action.** `start`, `done` and `fail` record what the requester says. The
+  caller must call the gate before acting; nova does that for every tool and effect.
+- **At most once, not exactly once.** After a crash between `start` and the outcome the gate cannot
+  know whether the action happened. It guarantees no second attempt, not that the first one landed.
 - **Without keys, it does not prove who approved.** "person:ana" is then a claim in a record. List
   keys on the rule to require signatures. With keys, the proof is as good as the secrecy of ana's
   key and the protection of the place where her public key is listed.
@@ -77,8 +88,10 @@ Where:
 `gate_done_needs_approval` (whatever events arrive, in whatever order, a request under a rule that
 needs n approvals ends up done only if at least n different people approved it, none of them the
 requester, each permitted to approve), `gate_two_approvers` (the case n = 2, spelled out),
-`gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`, `gate_final`,
-`gate_free_rule_runs`, and the four lemmas they rest on.
+`gate_start_needs_approval` (nothing starts before the approvals are in),
+`gate_starts_at_most_once` (whatever events arrive, an accepted history holds at most one start),
+`gate_no_restart`, `gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`,
+`gate_final`, `gate_free_rule_runs`, and the lemmas they rest on: 16 theorems.
 
 ## Why It Exists
 A record says what happened. A gate decides what may happen, and leaves the proof in the same log.

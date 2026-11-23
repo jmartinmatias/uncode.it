@@ -10,7 +10,7 @@ import importlib.util
 import os
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "done", "status", "audit", "approval_message", "approvals"]
+__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals"]
 
 _spec = importlib.util.spec_from_file_location(
     "uncode_level2_record",
@@ -57,17 +57,18 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
             return "rule asks for more approvers than it lists"
         state[seal] = [r["who"], r["rule"], "waiting" if _needs(rules, r["rule"]) else "allowed", []]
         return ""
-    if kind not in ("approval", "denial", "done"):
+    if kind not in ("approval", "denial", "start", "done", "failure"):
         return "not a gate record"
     q = state.get(d.get("ref")) if isinstance(d.get("ref"), str) else None
     if q is None:
         return "no such request"
-    if kind == "done":
-        if q[2] != "allowed":
-            return "not allowed"
+    if kind in ("start", "done", "failure"):
+        ready = {"start": ("allowed",), "done": ("allowed", "started"), "failure": ("started",)}[kind]
+        if q[2] not in ready:
+            return "not started" if kind == "failure" else "not allowed"
         if r["who"] != q[0]:
             return "wrong actor"
-        q[2] = "done"
+        q[2] = {"start": "started", "done": "done", "failure": "failed"}[kind]
         return ""
     if not _needs(rules, q[1]):
         return "no approval needed"
@@ -151,16 +152,38 @@ def deny(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[
     return _answer(rules, log, who, request_id, when, "denial", sig)
 
 
-def done(rules: Rules, log, request_id: str, when: str):
-    """Record that the requester carried the action out. Refused unless the request is allowed."""
+_NO_RESULT = object()
+
+
+def _own(rules: Rules, log, request_id: str, when: str, what: str, detail: dict):
     q = _state(rules, log).get(request_id)
     if q is None:
         raise ValueError("gate: no such request")
-    return _put(rules, log, _record.make(q[0], "done", q[1], when, {"kind": "done", "ref": request_id}))
+    return _put(rules, log, _record.make(q[0], what, q[1], when, detail))
+
+
+def start(rules: Rules, log, request_id: str, when: str):
+    """Record that the requester is about to act on the outside world. Refused unless the request
+    is allowed, and refused a second time: an action starts at most once."""
+    return _own(rules, log, request_id, when, "start", {"kind": "start", "ref": request_id})
+
+
+def done(rules: Rules, log, request_id: str, when: str, result: Any = _NO_RESULT):
+    """Record that the requester carried the action out, with what came back if given.
+    Refused unless the request is allowed or started."""
+    detail = {"kind": "done", "ref": request_id}
+    if result is not _NO_RESULT:
+        detail["result"] = result
+    return _own(rules, log, request_id, when, "done", detail)
+
+
+def fail(rules: Rules, log, request_id: str, when: str, reason: str):
+    """Record that a started action did not complete, or that its outcome is unknown. Final."""
+    return _own(rules, log, request_id, when, "fail", {"kind": "failure", "ref": request_id, "reason": reason})
 
 
 def status(rules: Rules, log, request_id: str) -> str:
-    """allowed, waiting, denied, done, or unknown."""
+    """allowed, waiting, denied, started, done, failed, or unknown."""
     q: Optional[list] = _state(rules, log).get(request_id)
     return q[2] if q else "unknown"
 

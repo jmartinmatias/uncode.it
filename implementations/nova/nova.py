@@ -2,12 +2,14 @@
 """nova: a language where the model is part of the language, and nothing it writes is trusted unchecked.
 
   python3 nova.py build <file.nova> [--model-cmd CMD | --model-script replies.json] [--json]
-  python3 nova.py test  <file.nova>... [--live] [--model-cmd CMD | --model-script replies.json] [--json]
+  python3 nova.py test  <file.nova>... [--live] [--allow-effects] [--model-cmd CMD | --model-script replies.json] [--json]
   python3 nova.py format <file>... [--check]     rewrite each file in the one standard layout
   python3 nova.py ast <file>                     the program as a JSON tree
   python3 nova.py edit <file> '<json operations>' [--verify]   change the program by operations
   python3 nova.py pending <file>                 agent runs waiting for an approval
   python3 nova.py approve|deny <file> <request id> --as <who> [--key <keyfile>]   answer a waiting request
+  python3 nova.py resolve <file> <request id> --as <who> (--done '<json result>' | --failed '<reason>')
+                                                 say how an action with an unknown outcome ended
   python3 nova.py keygen <keyfile> [--as <who>]  make a signing key: the secret goes to the file, the public key is printed
   python3 nova.py audit <file>...                replay every recorded gate log against the file's rules
 
@@ -62,6 +64,22 @@ stops the run: `nova pending` lists it, `nova approve` or `nova deny` answers it
 --live` continues the run from where it stopped. A denial goes back to the model as a refusal.
 `nova test` rebuilds the log and fails if it differs from the recorded one; `nova audit` checks
 the recorded logs against the rules as they are now.
+
+Effects: tools that act on the outside world.
+
+  needs effects
+  fn send_refund(order) = if total(order) > 500 then fail("too large") else {order: order, amount: total(order)}
+  effect send_refund = "Refund an order" under "refunds-over-50" runs "python3 refund.py" timeout 30
+
+An effect has two halves. The pure function of the same name decides exactly what will be sent,
+or refuses; it can be tested and given laws like any other function. The command only carries it
+out: it reads {"effect", "payload", "request"} as JSON on stdin and prints its result. The model
+chooses the arguments and nothing else. Every effect runs under a rule, so it goes through the
+gate: request, approval if the rule wants one, then "start" is written to the log and saved to
+disk before the command runs, and "done" with the result, or "fail", after. An effect runs only
+with --live --allow-effects. `nova test` never runs one: it replays the recorded result. If nova
+is interrupted between start and the outcome, it will not run the command again: `nova resolve`
+records what a person found. So one request reaches the outside world at most once.
 
 build: for each intent the model proposes a body; nova runs the examples and laws; failures go
 back to the model with the counterexample, up to 4 attempts; a body that passes is frozen in
@@ -139,6 +157,7 @@ class Source:
         self.path = os.path.abspath(path)
         self.needs_model, self.budget, self.intents, self.examples, self.rest = False, 0, [], [], []
         self.tools, self.agents, self.dirty, self.rules, self.tool_rules, self.keys = {}, [], False, {}, {}, {}
+        self.effects, self.needs_effects, self.allow_effects = {}, False, False
         self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.clai")
         with open(path, encoding="utf-8") as fh:
             for n, line in enumerate(fh.read().split("\n"), 1):
@@ -146,6 +165,8 @@ class Source:
                 m = re.match(r'^intent\s+(\w+)\(([^)]*)\)\s*=\s*"(.*)"\s*$', s)
                 if s == "needs model":
                     self.needs_model = True
+                elif s == "needs effects":
+                    self.needs_effects = True
                 elif re.match(r"^budget\s+\d+$", s):
                     self.budget = int(s.split()[1])
                 elif m:
@@ -154,12 +175,16 @@ class Source:
                     raise ClaiError(f'{path}:{n}: write an intent as: intent name(a, b) = "what it does"')
                 elif s.startswith("example "):
                     self.examples.append(s[len("example "):])
-                elif s.startswith("tool ") or s.startswith("agent ") or s.startswith("rule ") or s.startswith("key "):
+                elif s.startswith(("tool ", "agent ", "rule ", "key ", "effect ")):
                     item = make_item(s, f"{path}:{n}")
                     if item["kind"] == "tool":
                         self.tools[item["name"]] = item["what"]
                         if item["under"]:
                             self.tool_rules[item["name"]] = item["under"]
+                    elif item["kind"] == "effect":
+                        self.tools[item["name"]] = item["what"]
+                        self.tool_rules[item["name"]] = item["under"]
+                        self.effects[item["name"]] = {"runs": item["runs"], "timeout": item["timeout"]}
                     elif item["kind"] == "key":
                         if item["name"] in self.keys:
                             raise ClaiError(f"{path}:{n}: {item['name']!r} has two keys")
@@ -183,6 +208,8 @@ class Source:
                     raise ClaiError(f"{path}: agent {a['name']} uses {t!r}, which is not declared with a tool line")
                 if self.rules and t not in self.tool_rules:
                     raise ClaiError(f'{path}: this file declares rules, so tool {t!r} must say which one it runs under: tool {t} = "..." under "<rule>"')
+        if self.effects and not self.needs_effects:
+            raise ClaiError(f"{path}: this file declares an effect, so it must say: needs effects")
         for rule in self.rules.values():  # once keys are declared, an approval counts only when signed by a key holder
             if rule["approval"] and self.keys:
                 rule["keys"] = {w: k for w, k in self.keys.items() if not rule["approvers"] or w in rule["approvers"]} or dict(self.keys)
@@ -377,12 +404,57 @@ def plain(v):
     return clai.show(v)
 
 
+def run_effect(src, name, payload, rid):
+    """Carry one effect out: the declared command gets the payload as JSON on stdin and prints its result."""
+    fx = src.effects[name]
+    try:
+        r = subprocess.run(fx["runs"], shell=True, input=json.dumps({"effect": name, "payload": payload, "request": rid}, ensure_ascii=False),
+                           capture_output=True, text=True, timeout=fx["timeout"], cwd=os.path.dirname(src.path))
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "reason": f"no answer within {fx['timeout']} s: outcome unknown"}
+    except OSError as err:
+        return {"ok": False, "reason": f"the command could not be run: {err}"[:300]}
+    if r.returncode != 0:
+        return {"ok": False, "reason": f"the command ended with code {r.returncode}: {r.stderr.strip()[:200]}"}
+    text = r.stdout.strip()[:4000]
+    try:
+        result = json.loads(text, parse_constant=lambda c: None)
+    except ValueError:
+        result = text
+    return {"ok": True, "result": result}
+
+
+def cmd_resolve(src, prefix, who, done, failed):
+    """A person records how a started action ended, after checking the outside world."""
+    hits = [r for r in src.lock["agents"].values() if r.get("status") == "started" and r["waiting"]["id"].startswith(prefix)]
+    if len(hits) != 1:
+        raise ClaiError(f"{'no' if not hits else 'more than one'} started action with an unknown outcome starts with {prefix!r}; see nova pending")
+    if (done is None) == (failed is None):
+        raise ClaiError("say how it ended: --done '<json result>' or --failed '<reason>'")
+    r, log = hits[0], tuple(hits[0]["gate"])
+    rid, at = r["waiting"]["id"], max(utc_now(), log[-1]["entry"]["when"])
+    try:
+        if done is not None:
+            try:
+                found = json.loads(done)
+            except ValueError:
+                found = done
+            log = gate.done(src.rules, log, rid, at, {"resolved_by": who, "result": found})
+        else:
+            log = gate.fail(src.rules, log, rid, at, f"resolved by {who}: {failed}")
+    except ValueError as err:
+        raise ClaiError(str(err))
+    r["gate"], r["head"], r["status"] = list(log), chain.head(log), "stopped"
+    src.save()
+    return {"ok": True, "request": rid, "what": r["waiting"]["what"], "by": who, "outcome": "done" if done is not None else "failed"}
+
+
 def waiting_runs(src):
     out = []
     for r in src.lock["agents"].values():
-        if r.get("status") != "waiting":
+        if r.get("status") not in ("waiting", "stopped", "started"):
             continue
-        w = dict(agent=r["agent"], inputs=r["inputs"], **r["waiting"])
+        w = dict(agent=r["agent"], inputs=r["inputs"], state=r["status"], **r["waiting"])
         try:
             w["approved_by"] = gate.approvals(src.rules, tuple(r["gate"]), w["id"])
             w["standing"] = gate.status(src.rules, tuple(r["gate"]), w["id"])
@@ -474,7 +546,8 @@ def agent_prompt(src, a, args, log):
     lines = [f"You are the agent {a['name']}. Goal: {a['what']}", "Inputs:"]
     lines += [f"  {n} = {clai.show(v)}" for n, v in zip(a["params"], args)]
     lines.append("Tools, one call per reply:")
-    lines += [f"  {t}: {src.tools[t]}" + (" (a person must approve each call)" if gate._needs(src.rules, src.tool_rules.get(t, "")) else "")
+    lines += [f"  {t}: {src.tools[t]}" + (" (this acts on the outside world)" if t in src.effects else "")
+              + (" (a person must approve each call)" if gate._needs(src.rules, src.tool_rules.get(t, "")) else "")
               for t in a["uses"]]
     lines.append('Reply with one JSON object and nothing else: {"tool": "<name>", "args": [...]} to call a tool, '
                  f'or {{"answer": ...}} to finish. The answer must be {form}.')
@@ -494,7 +567,7 @@ def make_agent(src, a, model, live, used, runs):
         env = clai.MODULES[os.path.abspath(src.build_path)].env
         log, replies, tool_calls = [], [], 0
         actor, glog, rec_gate = "agent:" + a["name"], (), (record or {}).get("gate", [])
-        waiting = bool(record) and record.get("status") == "waiting"
+        waiting = bool(record) and record.get("status") in ("waiting", "stopped", "started")
 
         def when():
             """The time of the next gate record: the recorded one on a replay, the clock on a live run."""
@@ -538,11 +611,20 @@ def make_agent(src, a, model, live, used, runs):
                 if name not in a["uses"]:
                     log.append(f"{shown}: refused, {name} is not one of your tools")
                     continue
-                rid = None
+                rid, payload = None, None
+                if name in src.effects:  # the pure half decides what will be sent, or refuses, before anything is asked
+                    try:
+                        payload = plain(clai.call(clai.lookup(env, name, 0), targs))
+                    except ClaiError as err:
+                        log.append(f"{shown}: refused, {err}")
+                        continue
                 if src.rules:
                     rule = src.tool_rules[name]
+                    data = {"tool": name, "args": [plain(x) for x in targs]}
+                    if name in src.effects:
+                        data["payload"] = payload
                     try:
-                        glog = gate.request(src.rules, glog, actor, shown, rule, when(), {"tool": name, "args": [plain(x) for x in targs]})
+                        glog = gate.request(src.rules, glog, actor, shown, rule, when(), data)
                         rid = chain.head(glog)
                         while len(glog) < len(rec_gate):  # the answers people gave to this request, in the order recorded
                             nxt = rec_gate[len(glog)]["entry"]
@@ -565,6 +647,49 @@ def make_agent(src, a, model, live, used, runs):
                         log.append(f"{shown}: refused, {glog[-1]['entry']['who']} denied it under rule {rule}")
                         continue
                 tool_calls += 1
+                if name in src.effects:
+                    def stop(status, message):
+                        src.lock["agents"][key] = entry(status, waiting={"id": rid, "what": shown, "rule": rule})
+                        src.save()
+                        return ClaiError(f"agent {a['name']}: {shown} {message}")
+
+                    def recorded(kind):
+                        if len(glog) < len(rec_gate):
+                            e = rec_gate[len(glog)]["entry"]
+                            d = e.get("detail") if isinstance(e.get("detail"), dict) else {}
+                            if d.get("ref") == rid and d.get("kind") == kind:
+                                return e
+                        return None
+
+                    begun = recorded("start")
+                    if begun:  # this already happened: read what was recorded, never run it again
+                        glog = gate.start(src.rules, glog, rid, begun["when"])
+                        ended, broke = recorded("done"), recorded("failure")
+                        if ended:
+                            glog = gate.done(src.rules, glog, rid, ended["when"], ended["detail"].get("result"))
+                            log.append(f"{shown} returned {clai.show(to_value(ended['detail'].get('result')))}")
+                        elif broke:
+                            glog = gate.fail(src.rules, glog, rid, broke["when"], broke["detail"].get("reason", ""))
+                            log.append(f"{shown} failed: {broke['detail'].get('reason', '')}")
+                        else:
+                            raise stop("started", "was started and its outcome was never recorded. It will not be run again. Check the outside "
+                                                  f"world, then: nova resolve <file> {rid[:12]} --as <who> --done '<result>' or --failed '<reason>'")
+                        continue
+                    if not (live and src.allow_effects):
+                        raise stop("stopped", "is allowed and would now act on the outside world. Run again with --live --allow-effects")
+                    glog = gate.start(src.rules, glog, rid, when())
+                    src.lock["agents"][key] = entry("started", waiting={"id": rid, "what": shown, "rule": rule})
+                    src.save()  # on disk before the command runs: a crash from here on cannot lead to a second run
+                    outcome = run_effect(src, name, payload, rid)
+                    if outcome["ok"]:
+                        glog = gate.done(src.rules, glog, rid, when(), outcome["result"])
+                        log.append(f"{shown} returned {clai.show(to_value(outcome['result']))}")
+                    else:
+                        glog = gate.fail(src.rules, glog, rid, when(), outcome["reason"])
+                        log.append(f"{shown} failed: {outcome['reason']}")
+                    src.lock["agents"][key] = entry("stopped", waiting={"id": rid, "what": shown, "rule": rule})
+                    src.save()
+                    continue
                 try:
                     result = clai.call(clai.lookup(env, name, 0), targs)
                 except ClaiError as err:
@@ -626,7 +751,7 @@ def cmd_test(src, model, live):
 
 # ---------------------------------------------------------------- the structured view
 
-STARTS = ("needs", "budget", "intent", "example", "tool", "agent", "rule", "key", "use", "let", "fn", "law", "test")
+STARTS = ("needs", "budget", "intent", "example", "tool", "effect", "agent", "rule", "key", "use", "let", "fn", "law", "test")
 PREC = {"||": 1, "&&": 2, "==": 3, "!=": 3, "<": 4, "<=": 4, ">": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
 
 
@@ -758,9 +883,9 @@ def make_item(chunk, where):
     word = code.split(None, 1)[0]
     item = {"comments": comments}
     if word == "needs":
-        if code.split() != ["needs", "model"]:
-            raise ClaiError(f"{where}: the only permission is: needs model")
-        item.update(kind="needs", name="model", text="needs model")
+        if code.split() not in (["needs", "model"], ["needs", "effects"]):
+            raise ClaiError(f"{where}: the permissions are: needs model, needs effects")
+        item.update(kind="needs", name=code.split()[1], text="needs " + code.split()[1])
     elif word == "budget":
         if not re.fullmatch(r"budget\s+\d+", code):
             raise ClaiError(f"{where}: write a budget as: budget 3")
@@ -780,6 +905,16 @@ def make_item(chunk, where):
         what, under = clai.unescape(m.group(2)), clai.unescape(m.group(3)) if m.group(3) else None
         item.update(kind="tool", name=m.group(1), what=what, under=under,
                     text=f"tool {m.group(1)} = {quote(what)}" + (f" under {quote(under)}" if under else ""))
+    elif word == "effect":
+        q = r'"(?:\\.|[^"\\])*"'
+        m = re.fullmatch(rf'effect\s+(\w+)\s*=\s*({q})\s+under\s+({q})\s+runs\s+({q})(?:\s+timeout\s+(\d+))?', code, re.S)
+        if not m or not clai.unescape(m.group(4)).strip():
+            raise ClaiError(f'{where}: write an effect as: effect name = "what it does" under "rule" runs "command" timeout 30')
+        what, under, runs, timeout = clai.unescape(m.group(2)), clai.unescape(m.group(3)), clai.unescape(m.group(4)), int(m.group(5) or 30)
+        if not 1 <= timeout <= 3600:
+            raise ClaiError(f"{where}: a timeout is between 1 and 3600 seconds")
+        item.update(kind="effect", name=m.group(1), what=what, under=under, runs=runs, timeout=timeout,
+                    text=f"effect {m.group(1)} = {quote(what)} under {quote(under)} runs {quote(runs)} timeout {timeout}")
     elif word == "key":
         m = re.fullmatch(r'key\s+("(?:\\.|[^"\\])*")\s*=\s*"([0-9a-f]{64})"', code, re.S)
         if not m or not clai.unescape(m.group(1)):
@@ -887,7 +1022,7 @@ def render(items):
 
 def signature(items):
     return [(i["kind"], i["name"], i.get("value"), i.get("what"), i.get("params"), i.get("proved"), i.get("uses"),
-             i.get("returns"), i.get("steps"), i.get("check"), i.get("under"), i.get("approval"), tuple(i.get("approvers") or ()), i.get("needs"),
+             i.get("returns"), i.get("steps"), i.get("check"), i.get("under"), i.get("approval"), tuple(i.get("approvers") or ()), i.get("needs"), i.get("runs"), i.get("timeout"),
              shape(i["expr"]) if "expr" in i else None) for i in items if i["kind"] != "comment"]
 
 
@@ -924,7 +1059,7 @@ def cmd_ast(path):
         _, items = formatted(fh.read(), path)
     decls = []
     for i in items:
-        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check", "under", "approval", "approvers", "needs")}
+        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check", "under", "approval", "approvers", "needs", "runs", "timeout")}
         if "expr" in i:
             d["body"] = tree(i["expr"])
         if i["comments"]:
@@ -1050,6 +1185,8 @@ def apply_ops(items, ops):
                     text = f"intent {new if i['name'] == old else i['name']}({', '.join(params)}) = {quote(i['what'])}"
                 elif i["kind"] in ("needs", "budget", "use", "rule", "key"):
                     continue
+                elif i["kind"] == "effect":
+                    text = re.sub(r"^effect \w+", "effect " + (new if i["name"] == old else i["name"]), i["text"])
                 elif i["kind"] == "tool":
                     text = f"tool {new if i['name'] == old else i['name']} = {quote(i['what'])}" + (f" under {quote(i['under'])}" if i["under"] else "")
                 elif i["kind"] == "agent":
@@ -1143,10 +1280,20 @@ def main(argv):
                 for w in runs:
                     print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}"
                           + (f", {len(w['approved_by'])} of {w['needs']} approvals given" if w["needs"] > 1 else "")
-                          + ("" if w["standing"] == "waiting" else f", {w['standing']}: run again with --live"))
-                print(f"{len(runs)} request(s) waiting for an approval")
+                          + (", outcome unknown: nova resolve" if w["state"] == "started" and w["standing"] == "started" else
+                             "" if w["standing"] == "waiting" else f", {w['standing']}: run again with --live"))
+                print(f"{sum(w['standing'] == 'waiting' for w in runs)} request(s) waiting for an approval, {len(runs)} run(s) stopped")
             return 0
         keyfile = clai.take_flag(argv, "--key", True)
+        allow_effects = bool(clai.take_flag(argv, "--allow-effects"))
+        done_text, failed_text = clai.take_flag(argv, "--done", True), clai.take_flag(argv, "--failed", True)
+        if len(argv) == 3 and argv[0] == "resolve":
+            if not who:
+                raise ClaiError("say who checked: nova resolve <file> <request id> --as <who> --done '<result>' or --failed '<reason>'")
+            out = cmd_resolve(Source(argv[1]), argv[2], who, done_text, failed_text)
+            print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
+                  f"recorded as {out['outcome']} by {who}: {out['what']}. Continue the run with: nova test <file> --live")
+            return 0
         if len(argv) == 2 and argv[0] == "keygen":
             out = cmd_keygen(argv[1], who)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
@@ -1187,7 +1334,11 @@ def main(argv):
                         print(f"   attempt {h['attempt']} failed: " + "; ".join(h["problems"])[:300])
                 print(f"{model.calls} model call(s)")
             return 0 if ok else 1
-        results = [cmd_test(Source(p), model, live) for p in argv[1:]]
+        results = []
+        for path in argv[1:]:
+            src = Source(path)
+            src.allow_effects = allow_effects
+            results.append(cmd_test(src, model, live))
         ok = not any(r["failures"] for r in results)
         if as_json:
             print(json.dumps({"ok": ok, "files": results}, ensure_ascii=False, indent=1))
