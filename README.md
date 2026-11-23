@@ -2,7 +2,7 @@
 
 *Strip code down to its universal essence.*
 
-Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to a self-evolving intelligence, through nine locked and tested layers.
+Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to a self-evolving intelligence, through eleven tested levels of code (L0 to L10), on three levels of foundations below them (maths, hardware, substrate).
 
 ## What Is This?
 
@@ -17,6 +17,10 @@ An AI-driven software factory that builds software from the absolute bottom up:
 7. **Factory (L6)** — 3 meta-primitives that build all other levels (factory, council, evolver)
 8. **Ecosystem (L7)** — 3 ecosystem primitives for multi-factory coordination (federation, registry, genesis)
 9. **Intelligence (L8)** — 3 meta-cognitive primitives that evolve the system itself (observer, discoverer, governor)
+10. **Wisdom (L9)** — 3 primitives that question and extend the model (philosopher, synthesizer, transcender)
+11. **Self and others (L10)** — 3 primitives that model the system, its users and its story (mirror, empathy, narrative)
+
+Below level 0 there is no library code, only what the code stands on: **L-3 maths** (Lean proofs in `proofs/lean`), **L-2 hardware** (notes) and **L-1 substrate** (the contracts with the runtime: clock, hashing, signatures, effects, each with a probe test per language). `specs/LEVELS.md` describes them.
 
 Every primitive is:
 - **Specified** in language-agnostic pseudocode
@@ -24,7 +28,7 @@ Every primitive is:
 - **Evaluated** by a council of 5 specialist agents (correctness, performance, security, elegance, composability)
 - **Tested** against holdout scenarios the builder never saw
 - **Scored** 5.0/5.0 across all dimensions before locking
-- **Implemented** in TypeScript, Python, and Go
+- **Implemented** in TypeScript, Python, Go and as a Reasoning pattern; level 0 and the trust bricks also in Rust and lunna
 
 ## The Inheritance Chain
 
@@ -54,6 +58,10 @@ Level 7: Ecosystem (3)            federation, registry, genesis
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 8: Intelligence (3)         observer, discoverer, governor
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
+Level 9: Wisdom (3)               philosopher, synthesizer, transcender
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
+Level 10: Self and others (3)     mirror, empathy, narrative
+         |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 ```
 
 The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Level 7 goes horizontal: an ecosystem of cooperating factories.
@@ -64,27 +72,27 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 89 |
+| **Unique primitives** | 95 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus chain, signature, record and gate at levels 1 to 3) |
-| **Total implementations** | 402 |
+| **Total implementations** | 426 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
-| **Council score** | 5.0/5.0 all 256 scored primitives, all 5 dimensions |
-| **Levels** | 11 (L-3 to L10) |
+| **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
+| **Levels** | 14 (L-3 to L10): 11 with code (L0 to L10), 3 of foundations below |
 
 ## Languages
 
-One spec. Three idiomatic implementations. Each language on its own terms:
+One spec. Up to six idiomatic implementations. Each language on its own terms:
 
-| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | Total |
-|----------|----|----|----|----|----|----|-----|-----|-----|-------|
-| **TypeScript** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
-| **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
-| **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
-| **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
-| **Rust** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
-| **lunna** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
-| **Total** | 114 | 96 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | **402** |
+| Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | L9 | L10 | Total |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **TypeScript** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **Rust** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **23** |
+| **lunna** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **23** |
+| **Total** | 114 | 96 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **426** |
 
 ### Language-Native Patterns
 
@@ -186,12 +194,16 @@ The key difference: L6 builds code, L7 coordinates builders, L8 **evolves the ru
 
 ```
 specs/                          Universal truth (language-agnostic)
-  level-{0-7}/{primitive}/      SPEC.md + SCENARIOS.md per primitive
+  level-{0-10}/{primitive}/     SPEC.md + SCENARIOS.md per primitive
+  level-neg1/, level-neg3/      the substrate contracts and the maths map
 
 implementations/                Idiomatic projections
-  typescript/level-{0-7}/       TypeScript implementations
-  python/level-{0-7}/           Python implementations
-  go/level-{0-7}/               Go implementations
+  typescript/level-{0-10}/      TypeScript implementations
+  python/level-{0-10}/          Python implementations
+  go/level-{0-10}/              Go implementations
+  reasoning/level-{0-10}/       Reasoning patterns
+  rust/, lunna/                 level 0 and the trust bricks (chain, signature, record, gate)
+  nolo/                         the agent language
 
 council/                        Evaluation criteria
   {typescript,python,go}/       Language-specific council rules
