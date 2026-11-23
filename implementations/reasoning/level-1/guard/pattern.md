@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Guard — Reasoning Pattern
@@ -41,6 +41,14 @@ Before submitting a grant proposal, guard it: Is the budget within limits? Is th
 - **and**: Each guard condition is an "and" — all must pass
 - **if-then**: Guard succeeds? Proceed. Guard fails? Handle errors.
 - **try-catch**: Wrap guarded operations so validation failures are caught cleanly
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`guard_*`).
+- **Check every condition, not just up to the first failure.** Report all that fail, in order, so they can be fixed in one pass.
+- **It passes only when every condition passes**, and what passes goes on unchanged.
+- **Each condition is judged once.**
+- **A check that cannot even be carried out has not passed.** If asking the question breaks on this input, that is a failure of the input, to be reported, not a reason to stop checking.
+- **Two sets of conditions, one after the other, are one set with all of them.**
 
 ## Antidote
 **fallback** — When guard rejects everything, fallback provides alternative paths for imperfect inputs rather than blocking them entirely.

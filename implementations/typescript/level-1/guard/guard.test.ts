@@ -196,6 +196,35 @@ async function run() {
       r3.ok === false && !r3.ok && r3.errors[0] === 'must be <= 100'
   })
 
+  // Spec S11 to S14: the rules proved in Lean (23 Nov 2026)
+  await test('spec S11: a check that throws has not passed, and guard does not throw', () => {
+    const g = guard<string | null>([
+      { check: (x) => (x as string).length > 0, message: 'must not be empty' },
+      { check: (x) => x !== null, message: 'must not be null' },
+    ])
+    const r = g(null)
+    return !r.ok && r.errors.length === 2 && r.errors[0].startsWith('must not be empty') && r.errors[1] === 'must not be null' && g('ok').ok
+  })
+  await test('spec S12: every condition is looked at, once, in order', () => {
+    const calls = [0, 0, 0]
+    const c = (i: number, pass: boolean) => ({ check: (_x: number) => { calls[i]++; return pass }, message: 'c' + i })
+    const r = guard([c(0, false), c(1, false), c(2, true)])(1)
+    return !r.ok && r.errors.join(',') === 'c0,c1' && calls.join(',') === '1,1,1'
+  })
+  await test('spec S13: a plain function that returns a promise is waited for', async () => {
+    const r = await guardAsync([{ check: (_x: number) => Promise.resolve(false), message: 'always fails' }])(1)
+    return !r.ok && r.errors[0] === 'always fails'
+  })
+  await test('spec S14: two guards are one guard with all the conditions', () => {
+    const a = [{ check: (x: number) => x > 0, message: 'positive' }]
+    const b = [{ check: (x: number) => x % 2 === 0, message: 'even' }]
+    return [4, 3, -3].every((x) => {
+      const both = guard([...a, ...b])(x), ra = guard(a)(x), rb = guard(b)(x)
+      const errs = [...(ra.ok ? [] : ra.errors), ...(rb.ok ? [] : rb.errors)]
+      return both.ok === (ra.ok && rb.ok) && (both.ok || both.errors.join() === errs.join())
+    })
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`guard: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

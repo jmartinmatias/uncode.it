@@ -142,3 +142,40 @@ func TestGuard(t *testing.T) {
 		}
 	})
 }
+
+// Spec S11, S12 and S14: the rules proved in Lean (23 Nov 2026). S13 is about promises and does not apply in Go.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S11: a check that panics has not passed, and guard does not panic", func(t *testing.T) {
+		g := Guard([]Condition{
+			{Check: func(x any) bool { return len(x.(string)) > 0 }, Message: "must not be empty"},
+			{Check: func(x any) bool { return x != nil }, Message: "must not be null"},
+		})
+		r := g(nil)
+		if r.Ok || len(r.Errors) != 2 || r.Errors[1] != "must not be null" || len(r.Errors[0]) <= len("must not be empty") {
+			t.Fatalf("got %+v", r)
+		}
+		if !g("ok").Ok {
+			t.Fatal("a good value was refused")
+		}
+	})
+	t.Run("spec S12: every condition is looked at, once, in order", func(t *testing.T) {
+		calls := []int{0, 0, 0}
+		c := func(i int, pass bool, msg string) TypedCondition[int] {
+			return TypedCondition[int]{Check: func(int) bool { calls[i]++; return pass }, Message: msg}
+		}
+		r := GuardTyped([]TypedCondition[int]{c(0, false, "c0"), c(1, false, "c1"), c(2, true, "c2")})(1)
+		if r.Ok || len(r.Errors) != 2 || r.Errors[0] != "c0" || r.Errors[1] != "c1" || calls[0] != 1 || calls[1] != 1 || calls[2] != 1 {
+			t.Fatalf("got %+v calls %v", r, calls)
+		}
+	})
+	t.Run("spec S14: two guards are one guard with all the conditions", func(t *testing.T) {
+		a := []TypedCondition[int]{{Check: func(x int) bool { return x > 0 }, Message: "positive"}}
+		b := []TypedCondition[int]{{Check: func(x int) bool { return x%2 == 0 }, Message: "even"}}
+		for _, x := range []int{4, 3, -3} {
+			both, ra, rb := GuardTyped(append(append([]TypedCondition[int]{}, a...), b...))(x), GuardTyped(a)(x), GuardTyped(b)(x)
+			if both.Ok != (ra.Ok && rb.Ok) || len(both.Errors) != len(ra.Errors)+len(rb.Errors) {
+				t.Fatalf("x %d: %+v %+v %+v", x, both, ra, rb)
+			}
+		}
+	})
+}

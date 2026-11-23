@@ -1,0 +1,23 @@
+# guard: check a value against several conditions and report every one that fails.
+# A condition is {check, message}. Every condition is looked at, in order. A check that fails
+# with fail() has not passed: its message is reported and the guard itself never fails.
+fn passes(c, x) = try(() => c.check(x) == true, e => false)
+fn guard_errors(conds, x) = map(filter(conds, c => !passes(c, x)), c => c.message)
+fn guard(conds) = x => let errors = guard_errors(conds, x) in if len(errors) == 0 then {ok: true, value: x} else {errors: errors, ok: false}
+fn cond(check, message) = {check: check, message: message}
+fn is_string(x) = type(x) == "string"
+let rules = [cond(x => x > 0, "positive"), cond(x => x % 2 == 0, "even"), cond(x => x < 100, "under 100")]
+
+test "it passes when every condition passes, and gives the value back" = guard(rules)(4) == {ok: true, value: 4}
+test "every failing condition is reported, in order" = guard(rules)(-3) == {errors: ["positive", "even"], ok: false} && guard(rules)(101) == {errors: ["even", "under 100"], ok: false}
+test "no conditions: everything passes" = guard([])("anything") == {ok: true, value: "anything"}
+test "S11: a check that fails outright has not passed, and the guard does not fail" = guard([cond(x => fail("cannot check"), "must be checkable"), cond(x => x != nothing, "must not be nothing")])(nothing) == {errors: ["must be checkable", "must not be nothing"], ok: false}
+law it_passes_exactly_when_every_condition_does(x: Any, p: Pred) = len(guard_errors([cond(p, "a"), cond(is_string, "b")], x)) == 0 == (p(x) && is_string(x)) proved "guard_passes_iff"
+law the_value_comes_back_untouched(x: Any) = guard([cond(v => true, "a"), cond(v => true, "b")])(x) == {ok: true, value: x} proved "guard_returns_the_value"
+law no_conditions_pass_everything(x: Any) = guard([])(x) == {ok: true, value: x} proved "guard_no_conditions"
+law one_message_per_failure(x: Any, p: Pred) = let cs = [cond(p, "a"), cond(is_string, "b"), cond(p, "c")] in len(guard_errors(cs, x)) == len(filter(cs, c => !passes(c, x))) proved "guard_reports_every_failure"
+law never_more_messages_than_conditions(x: Any, p: Pred) = len(guard_errors([cond(p, "a"), cond(is_string, "b"), cond(p, "c")], x)) <= 3 proved "guard_messages_bounded"
+law a_message_is_reported_exactly_when_its_condition_fails(x: Any, p: Pred) = let errors = guard_errors([cond(p, "a"), cond(is_string, "b")], x) in any(errors, m => m == "a") == !p(x) && any(errors, m => m == "b") == !is_string(x) proved "guard_message_iff"
+law two_lists_one_after_the_other(x: Any, p: Pred) = let a = [cond(p, "a")] in let b = [cond(is_string, "b"), cond(p, "c")] in guard_errors(a + b, x) == guard_errors(a, x) + guard_errors(b, x) proved "guard_joins"
+law two_guards_are_one_with_all_conditions(x: Any, p: Pred) = let a = [cond(p, "a")] in let b = [cond(is_string, "b")] in (guard(a)(x).ok && guard(b)(x).ok) == guard(a + b)(x).ok proved "guard_both_iff_combined"
+law guarding_again_changes_nothing(x: Any, p: Pred) = let g = guard([cond(p, "a")]) in !g(x).ok || g(g(x).value) == g(x) proved "guard_again"

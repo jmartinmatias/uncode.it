@@ -2,6 +2,22 @@
 // and collects errors rather than short-circuiting.
 package guard
 
+import "fmt"
+
+// run calls one check. A check that panics has not passed: guard never panics. A check written
+// for good input used to bring the whole guard down on the very input it is there to catch.
+func run(check func() bool, message string) (msg string, failed bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			msg, failed = fmt.Sprintf("%s (check failed: %v)", message, r), true
+		}
+	}()
+	if !check() {
+		return message, true
+	}
+	return "", false
+}
+
 // Condition is a single validation check with a failure message.
 //
 // Check uses func(any) bool because Go does not support generic fields in
@@ -38,8 +54,8 @@ func Guard(conditions []Condition) func(any) Result {
 	return func(input any) Result {
 		var errs []string
 		for _, c := range conditions {
-			if !c.Check(input) {
-				errs = append(errs, c.Message)
+			if msg, failed := run(func() bool { return c.Check(input) }, c.Message); failed {
+				errs = append(errs, msg)
 			}
 		}
 		if len(errs) > 0 {
@@ -55,8 +71,8 @@ func GuardTyped[T any](conditions []TypedCondition[T]) func(T) TypedResult[T] {
 	return func(input T) TypedResult[T] {
 		var errs []string
 		for _, c := range conditions {
-			if !c.Check(input) {
-				errs = append(errs, c.Message)
+			if msg, failed := run(func() bool { return c.Check(input) }, c.Message); failed {
+				errs = append(errs, msg)
 			}
 		}
 		if len(errs) > 0 {

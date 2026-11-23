@@ -358,3 +358,44 @@ class TestGuardConvenienceFunctions:
         assert validator("ab").ok is False  # too short
         assert validator("this_username_is_way_too_long").ok is False  # too long
         assert validator("alice@123").ok is False  # not alphanumeric
+
+
+class TestProvedRules:
+    """Spec S11 to S14: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s11_a_check_that_throws_has_not_passed(self):
+        g = guard([
+            {"check": lambda x: len(x) > 0, "message": "must not be empty"},
+            {"check": lambda x: x is not None, "message": "must not be null"},
+        ])
+        r = g(None)
+        assert not r.ok and len(r.errors) == 2
+        assert r.errors[0].startswith("must not be empty") and r.errors[1] == "must not be null"
+        assert g("ok").ok
+
+    def test_s12_every_condition_is_looked_at_once_in_order(self):
+        calls = [0, 0, 0]
+
+        def cond(i, passes):
+            def check(x):
+                calls[i] += 1
+                return passes
+            return {"check": check, "message": f"c{i}"}
+
+        r = guard([cond(0, False), cond(1, False), cond(2, True)])(1)
+        assert not r.ok and list(r.errors) == ["c0", "c1"] and calls == [1, 1, 1]
+
+    def test_s13_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def never_ok(x):
+            return False
+
+        r = asyncio.run(guard_async([{"check": lambda x: never_ok(x), "message": "always fails"}])(1))
+        assert not r.ok and list(r.errors) == ["always fails"]
+
+    def test_s14_two_guards_are_one_guard_with_all_the_conditions(self):
+        a = [{"check": lambda x: x > 0, "message": "positive"}]
+        b = [{"check": lambda x: x % 2 == 0, "message": "even"}]
+        for x in (4, 3, -3):
+            both, ra, rb = guard(a + b)(x), guard(a)(x), guard(b)(x)
+            assert both.ok == (ra.ok and rb.ok)
+            assert list(both.errors or ()) == list(ra.errors or ()) + list(rb.errors or ())

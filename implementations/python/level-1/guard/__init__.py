@@ -15,6 +15,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, TypeVar, Union
 
@@ -124,11 +125,12 @@ def guard_async(
         errors: list[str] = []
         for cond in checks:
             try:
-                result = (
-                    await cond.check(input_value)
-                    if asyncio.iscoroutinefunction(cond.check)
-                    else cond.check(input_value)
-                )
+                # Await whatever comes back if it can be awaited. Asking "is check a coroutine
+                # function?" misses a plain function that returns a coroutine (lambda x: ok(x)):
+                # the un-run coroutine counts as true, so that check always passed.
+                result = cond.check(input_value)
+                if inspect.isawaitable(result):
+                    result = await result
                 if not result:
                     errors.append(cond.message)
             except Exception as exc:

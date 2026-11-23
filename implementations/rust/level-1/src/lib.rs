@@ -4,6 +4,7 @@
 pub mod chain;
 pub mod fallback;
 pub mod filter;
+pub mod guard;
 pub mod if_then;
 pub mod join;
 pub mod map;

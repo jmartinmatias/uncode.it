@@ -1576,4 +1576,70 @@ theorem map_after_ifThen {γ : Type u} (k : β → γ) (p : α → Bool) (f g : 
 
 end ifThen
 
+/-! ## guard: check a value against several conditions and report every one that fails
+
+A condition is a test and a message. `guardErrors` collects the messages of all the conditions
+that fail, in order. The guard is "ok" exactly when there are none. Unlike select, guard looks
+at every condition: it does not stop at the first failure. -/
+
+section guard
+
+def guardErrors (conds : List ((α → Bool) × String)) (x : α) : List String :=
+  (conds.filter (fun c => !c.1 x)).map (·.2)
+
+/-- The guard's answer: the value itself when every condition passes, otherwise the messages. -/
+def guard (conds : List ((α → Bool) × String)) (x : α) : Except (List String) α :=
+  if guardErrors conds x = [] then .ok x else .error (guardErrors conds x)
+
+/-- It passes exactly when every condition passes. -/
+theorem guard_passes_iff (conds : List ((α → Bool) × String)) (x : α) :
+    guardErrors conds x = [] ↔ ∀ c ∈ conds, c.1 x = true := by
+  simp [guardErrors, List.filter_eq_nil_iff]
+
+/-- When it passes, the value comes back untouched. -/
+theorem guard_returns_the_value (conds : List ((α → Bool) × String)) (x : α)
+    (h : ∀ c ∈ conds, c.1 x = true) : guard conds x = .ok x := by
+  simp [guard, (guard_passes_iff conds x).mpr h]
+
+/-- No conditions: everything passes. -/
+theorem guard_no_conditions (x : α) : guard ([] : List ((α → Bool) × String)) x = .ok x := rfl
+
+/-- Every failing condition is reported: one message per failure, none left out. -/
+theorem guard_reports_every_failure (conds : List ((α → Bool) × String)) (x : α) :
+    (guardErrors conds x).length = (conds.filter (fun c => !c.1 x)).length := by
+  simp [guardErrors]
+
+/-- Never more messages than conditions. -/
+theorem guard_messages_bounded (conds : List ((α → Bool) × String)) (x : α) :
+    (guardErrors conds x).length ≤ conds.length := by
+  simp only [guardErrors, List.length_map]
+  exact List.length_filter_le _ _
+
+/-- A message is reported exactly when it belongs to a condition that fails. -/
+theorem guard_message_iff (conds : List ((α → Bool) × String)) (x : α) (m : String) :
+    m ∈ guardErrors conds x ↔ ∃ c ∈ conds, c.1 x = false ∧ c.2 = m := by
+  simp only [guardErrors, List.mem_map, List.mem_filter]
+  constructor
+  · rintro ⟨c, ⟨hc, hf⟩, rfl⟩; exact ⟨c, hc, by simpa using hf, rfl⟩
+  · rintro ⟨c, hc, hf, rfl⟩; exact ⟨c, ⟨hc, by simp [hf]⟩, rfl⟩
+
+/-- Two lists of conditions, one after the other: the messages of the first, then of the second.
+So the messages come in the order of the conditions, and a later condition is still looked at
+when an earlier one has failed. -/
+theorem guard_joins (first second : List ((α → Bool) × String)) (x : α) :
+    guardErrors (first ++ second) x = guardErrors first x ++ guardErrors second x := by
+  simp [guardErrors]
+
+/-- Passing two guards is the same as passing one guard with all the conditions. -/
+theorem guard_both_iff_combined (first second : List ((α → Bool) × String)) (x : α) :
+    (guardErrors first x = [] ∧ guardErrors second x = []) ↔ guardErrors (first ++ second) x = [] := by
+  rw [guard_joins]; simp
+
+/-- Guarding a value that already passed, again, changes nothing. -/
+theorem guard_again (conds : List ((α → Bool) × String)) (x : α) (h : guard conds x = .ok x) :
+    (guard conds x).bind (guard conds) = .ok x := by
+  rw [h]; exact h
+
+end guard
+
 end Uncode.L1
