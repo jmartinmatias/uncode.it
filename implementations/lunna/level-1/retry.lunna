@@ -1,0 +1,41 @@
+# retry: try again when the work fails. lunna has no clock and no side effects, so this is the
+# rule, not the waiting: given what each attempt would give, which outcome comes out, after how
+# many attempts, and how long the waits between them are. It is the model the Lean proofs use.
+#
+# `outs` lists what attempt 1, 2, 3, ... would give: {ok: true, value} or {ok: false, value: error}.
+# Past the end of the list every attempt fails with `nothing`.
+fn success(v) = {ok: true, value: v}
+fn failure(e) = {ok: false, value: e}
+fn nth(xs, i, otherwise) = fold(xs, {at: 0, found: otherwise}, (s, x) => {at: s.at + 1, found: if s.at == i then x else s.found}).found
+fn out_of(outs, k) = nth(outs, k - 1, failure(nothing))
+fn retry_from(should, outs, fuel, k) = let o = out_of(outs, k) in if fuel <= 0 || o.ok || !should(o.value, k) then {attempts: k, out: o} else retry_from(should, outs, fuel - 1, k + 1)
+fn retry_run(max, should, outs) = retry_from(should, outs, if max < 1 then 0 else max - 1, 1)
+fn always(e, k) = true
+fn pow2(n) = fold(range(n), 1, (acc, i) => acc * 2)
+fn wait_after(backoff, base, k) = let d = if base < 0 then 0 else base in if backoff == "fixed" then d else if backoff == "linear" then d * k else d * pow2(k - 1)
+fn waits(backoff, base, attempts) = map(range(attempts - 1), i => wait_after(backoff, base, i + 1))
+fn sum(xs) = fold(xs, 0, (a, b) => a + b)
+# For the laws: turn any list into attempts (a string succeeds, anything else fails) and any number into a small limit.
+fn as_outs(xs) = map(xs, x => if type(x) == "string" then success(x) else failure(x))
+fn small(n) = (if n < 0 then 0 - n else n) % 7
+fn retryable(p) = (e, k) => p(e)
+
+test "S1: success on the first attempt, one attempt" = retry_run(3, always, [success("r")]) == {attempts: 1, out: success("r")}
+test "S2: fails twice, then succeeds" = retry_run(3, always, [failure("a"), failure("b"), success("r")]) == {attempts: 3, out: success("r")}
+test "S3: all attempts fail: the last error comes out" = retry_run(3, always, [failure("a"), failure("b"), failure("c"), success("late")]) == {attempts: 3, out: failure("c")}
+test "S4: exponential waits are 100, 200, 400 for four attempts" = waits("exponential", 100, 4) == [100, 200, 400]
+test "S5, S6: linear and fixed waits" = waits("linear", 100, 4) == [100, 200, 300] && waits("fixed", 100, 4) == [100, 100, 100]
+test "S7: should-retry false stops at once" = retry_run(5, (e, k) => e != 404, [failure(404), success("r")]) == {attempts: 1, out: failure(404)}
+test "S10, S13: a limit of 1, 0 or less is one attempt" = all([1, 0, -3], m => retry_run(m, always, [failure("a"), success("r")]) == {attempts: 1, out: failure("a")})
+test "S16: a negative delay means no wait" = waits("fixed", -5, 3) == [0, 0] && waits("exponential", -5, 3) == [0, 0]
+test "one attempt means no wait at all" = waits("exponential", 100, 1) == []
+law at_least_one_and_never_more_than_the_limit(m: Int, xs: List, p: Pred) = let r = retry_run(small(m), retryable(p), as_outs(xs)) in r.attempts >= 1 && (small(m) < 1 || r.attempts <= small(m)) proved "retry_attempts_bounds"
+law what_comes_out_is_the_last_attempts(m: Int, xs: List, p: Pred) = let r = retry_run(small(m), retryable(p), as_outs(xs)) in r.out == out_of(as_outs(xs), r.attempts) proved "retry_result_is_last"
+law every_earlier_attempt_failed_and_was_retryable(m: Int, xs: List, p: Pred) = let o = as_outs(xs) in let r = retry_run(small(m), retryable(p), o) in all(range(r.attempts - 1), i => !out_of(o, i + 1).ok && p(out_of(o, i + 1).value)) proved "retry_earlier_failed"
+law a_first_success_is_one_attempt(m: Int, v: Any, xs: List) = retry_run(small(m), always, [success(v)] + as_outs(xs)) == {attempts: 1, out: success(v)} proved "retry_first_success"
+law an_error_means_out_of_attempts_or_told_to_stop(m: Int, xs: List, p: Pred) = let r = retry_run(small(m), retryable(p), as_outs(xs)) in r.out.ok || r.attempts == (if small(m) < 1 then 1 else small(m)) || !p(r.out.value) proved "retryFrom_error_reason"
+law waits_are_one_fewer_than_attempts(base: Int, n: Int) = all(["fixed", "linear", "exponential"], b => len(waits(b, base, small(n) + 1)) == small(n)) proved "waits_count"
+law the_first_wait_is_the_base(base: Int) = all(["fixed", "linear", "exponential"], b => wait_after(b, base, 1) == (if base < 0 then 0 else base)) proved "waitAfter_first"
+law exponential_waits_double(base: Int, k: Int) = wait_after("exponential", base, small(k) + 2) == 2 * wait_after("exponential", base, small(k) + 1) proved "waitAfter_exponential_doubles"
+law the_exponential_total(base: Int, n: Int) = let d = if base < 0 then 0 else base in sum(waits("exponential", base, small(n) + 1)) + d == d * pow2(small(n)) proved "waits_total_exponential"
+law the_fixed_total(base: Int, n: Int) = let d = if base < 0 then 0 else base in sum(waits("fixed", base, small(n) + 1)) == d * small(n) proved "waits_total_fixed"

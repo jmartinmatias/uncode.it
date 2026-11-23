@@ -2,7 +2,7 @@
 name = "uncode-level1"
 version = "0.1.0"
 edition = "2021"
-description = "uncode.it level 1 in Rust, started: chain"
+description = "uncode.it level 1 in Rust, started: chain, signature, tap, memo, timeout, retry"
 license = "MIT"
 
 [dependencies]

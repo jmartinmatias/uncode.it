@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Timeout — Reasoning Pattern
@@ -51,7 +51,16 @@ This creates a two-part contract:
 
 Operations that cannot be interrupted (e.g., a single atomic step) cannot be meaningfully timed out — they either complete before the deadline or they don't. Timeout is most effective with operations that have natural checkpoints.
 
-When composing with retry: the timeout applies to the total time budget across all attempts, not per attempt. If you want per-attempt limits, nest a timeout inside each retry iteration.
+When composing with retry, say which you mean. A timeout inside each attempt, `retry(() => timeout(work))`, limits every attempt on its own: this is the form the spec names. A timeout around the whole retry limits the total across all attempts.
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the timeout section).
+- **One outcome.** A bounded task ends in exactly one of: its conclusion, its own failure, or "timed out". Whichever comes first stands; a conclusion that arrives after the deadline does not replace the timeout.
+- **The deadline is a deadline.** When the budget is spent you stop waiting, even if the work is still going. The work itself is not stopped by the deadline: it carries on in the background unless someone cancels it. Do not assume it has stopped.
+- **A failure in time is the work's own failure.** If the work fails before the deadline, report that failure as it is, even when it looks like a timeout (a source that itself timed out). "Timed out" is decided by the clock, never by what the failure is called.
+- **No budget means no start.** A budget of zero or less is an immediate timeout, and the work is not begun.
+- **A longer budget never loses an answer** that a shorter one would have given.
+- A tie, finishing at the very instant of the deadline, can go either way.
 
 ## Antidote
 **defer** — When timeout forces premature conclusions, defer lets you postpone the decision to a time when you can give it the attention it deserves.

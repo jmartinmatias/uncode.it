@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Retry — Reasoning Pattern
@@ -58,6 +58,16 @@ Retry must be cancellable. A long retry loop is a commitment of time — externa
 - Before each attempt, check whether the operation is still worth pursuing
 - Accept a cancellation signal that terminates the loop immediately, returning failure with the reason "cancelled" rather than "exhausted"
 - This is the behavioral contract that timeout composes with: timeout sends the cancellation signal; retry respects it
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the retry section).
+- **At least one attempt, never more than the limit.** A limit below one still means one attempt.
+- **The first success wins.** Stop there; nothing is tried after it.
+- **What you report is the last attempt's outcome.** If every attempt failed, the failure to report is the last one, not the first or the most memorable.
+- **Failure comes out for two reasons only**: the attempts ran out, or you judged that trying again is pointless. Saying "do not retry" stops at once, with no further wait.
+- **One wait between two attempts, none after the last.** Four attempts mean three waits.
+- **The waits**: the first wait is the base delay under every strategy. Fixed: the same each time. Linear: base, 2 × base, 3 × base. Exponential: base, 2 × base, 4 × base, doubling each time.
+- The proofs treat each attempt's outcome as given. They say nothing about whether a later attempt is more likely to succeed: that is the judgement the pattern asks of you.
 
 ## Antidote
 **fallback** — When retrying the same approach is clearly futile, fallback forces you to try a fundamentally different strategy.

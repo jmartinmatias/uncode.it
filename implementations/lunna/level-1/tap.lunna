@@ -1,0 +1,13 @@
+# tap: run a side effect on a value and pass the value through unchanged.
+# lunna has no side effects, so the effect is a function that returns what it would have logged:
+# tap gives back the value and that log, side by side (the model the Lean proofs use).
+fn tap(effect, a) = pair(a, effect(a))
+fn then_tap(effect, p) = pair(first(p), second(p) + effect(first(p)))
+fn note(label) = a => [label + ":" + show(a)]
+
+test "the value passes through, the effect is recorded" = tap(note("seen"), 7) == pair(7, ["seen:7"])
+test "an effect that logs nothing leaves just the value" = tap(a => [], "v") == pair("v", [])
+test "two taps: both effects, in order, value unchanged" = then_tap(note("b"), tap(note("a"), 1)) == pair(1, ["a:1", "b:1"])
+law the_value_passes_through(a: Any) = first(tap(note("x"), a)) == a proved "tap_passes_value_through"
+law no_effect_no_log(a: Any) = tap(x => [], a) == pair(a, []) proved "tap_with_no_effect"
+law two_taps_keep_the_value_and_both_effects(a: Any) = let p = then_tap(note("b"), tap(note("a"), a)) in first(p) == a && second(p) == note("a")(a) + note("b")(a) proved "two_taps"

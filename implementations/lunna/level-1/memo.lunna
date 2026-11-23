@@ -1,0 +1,18 @@
+# memo: remember the answers of a function. lunna keeps no hidden state, so the cache is a value:
+# a call takes the cache and gives back the answer and the cache to use next time.
+# The cache is a list of (input, output) pairs, newest last.
+fn lookup(cache, a) = fold(cache, nothing, (found, e) => if first(e) == a then {hit: second(e)} else found)
+fn call(f, cache, a) = let found = lookup(cache, a) in if found != nothing then {answer: found.hit, cache: cache, computed: false} else let b = f(a) in {answer: b, cache: cache + [pair(a, b)], computed: true}
+fn calls(f, inputs) = fold(inputs, [], (cache, a) => call(f, cache, a).cache)
+fn honest(f, cache) = all(cache, e => second(e) == f(first(e)))
+fn evict(cache, n) = let drop = len(cache) - n in if drop <= 0 then cache else fold(cache, {i: 0, out: []}, (s, e) => {i: s.i + 1, out: if s.i < drop then s.out else s.out + [e]}).out
+fn square(x) = x * x
+
+test "the first call computes and remembers" = let r = call(square, [], 4) in r.answer == 16 && r.computed && r.cache == [pair(4, 16)]
+test "the second call answers from the cache" = let r = call(square, [pair(4, 16)], 4) in r.answer == 16 && !r.computed && r.cache == [pair(4, 16)]
+test "one entry per input, however often it is asked" = calls(square, [2, 3, 2, 2, 3]) == [pair(2, 4), pair(3, 9)]
+test "evicting keeps the newest entries" = evict(calls(square, [1, 2, 3]), 2) == [pair(2, 4), pair(3, 9)] && evict([pair(1, 1)], 5) == [pair(1, 1)]
+law the_memoized_answer_is_the_functions(f: Fn, a: Int, b: Int, c: Int) = call(f, calls(f, [a, b]), c).answer == f(c) proved "memo_answer_is_f"
+law the_cache_stays_honest(f: Fn, a: Int, b: Int, c: Int) = honest(f, call(f, calls(f, [a, b]), c).cache) proved "memo_keeps_cache_honest"
+law evicting_keeps_the_cache_honest(f: Fn, a: Int, b: Int, c: Int) = all(range(4), n => honest(f, evict(calls(f, [a, b, c]), n))) proved "evict_keeps_cache_honest"
+law a_hit_does_not_call_the_function(f: Fn, a: Int) = !call(f, calls(f, [a]), a).computed

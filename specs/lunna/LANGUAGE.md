@@ -58,5 +58,5 @@ Law parameter types: `Int Num Bool Str List Any Fn Fn2 Pred`. Each has a fixed p
 
 ## Not there yet
 
-Levels 1 to 8, except `chain` and `signature` (level 1), `record` (level 2) and `gate` (level 3); concurrency and time (so no race, timeout or debounce); user-defined law types;
+Levels 1 to 8, except `chain`, `signature`, `tap`, `memo`, `timeout` and `retry` (level 1), `record` (level 2) and `gate` (level 3); concurrency and time (so no race or debounce, and `timeout` and `retry` are the decision rules only: which outcome comes out and how long the waits are, with nothing actually waiting); user-defined law types;
 a type checker; modules beyond `use` of a file in this or a neighbouring level folder; speed (it is a tree-walking interpreter).

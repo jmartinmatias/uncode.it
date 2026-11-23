@@ -1,0 +1,31 @@
+# timeout: give work a time limit. lunna has no clock and nothing runs alongside anything else,
+# so this is the rule, not the waiting: given how the work would behave, what does the caller get?
+# It is the model the Lean proofs use, and the other languages' behaviour is tested against it.
+#
+# A run is `nothing` (the work never finishes) or {at, ok, value}: it finishes at time `at`
+# with a result (ok) or with its own error. An outcome is {kind: "value" | "failed" | "timed_out"}.
+let timed_out = {kind: "timed_out"}
+fn done(at, value) = {at: at, ok: true, value: value}
+fn fails(at, error) = {at: at, ok: false, value: error}
+fn starts(ms) = ms > 0
+fn timeout_at(ms, run) = if ms <= 0 || run == nothing then timed_out else if run.at < ms then if run.ok then {kind: "value", value: run.value} else {error: run.value, kind: "failed"} else timed_out
+# The "settled" flag every implementation carries: the first arrival wins.
+fn settle(state, arrival) = if state == nothing then {outcome: arrival} else state
+fn settle_all(arrivals) = fold(arrivals, nothing, settle)
+fn nat(n) = if n < 0 then 0 - n else n
+
+test "S1: work that ends in time gives its value" = timeout_at(200, done(50, "r")) == {kind: "value", value: "r"}
+test "S2: work that is too slow times out" = timeout_at(100, done(500, "r")) == timed_out
+test "S7, S8: zero or less times out and does not start the work" = timeout_at(0, done(0, 1)) == timed_out && timeout_at(-5, done(0, 1)) == timed_out && !starts(0) && !starts(-5) && starts(1)
+test "S9, S12: the work's own error comes out unchanged, whatever it is called" = timeout_at(200, fails(50, "socket timed out")) == {error: "socket timed out", kind: "failed"}
+test "work that never finishes still gives an answer" = timeout_at(100, nothing) == timed_out
+test "a tie counts as too late here" = timeout_at(100, done(100, 1)) == timed_out
+test "the first arrival wins, a late one changes nothing" = settle_all([timed_out, {kind: "value", value: 1}]) == {outcome: timed_out} && settle_all([]) == nothing
+law zero_or_less_times_out(ms: Int, t: Int, v: Any) = ms > 0 || timeout_at(ms, done(nat(t), v)) == timed_out && !starts(ms) proved "timeout_nonpositive"
+law in_time_gives_the_value(ms: Int, t: Int, v: Any) = !(nat(t) < ms) || timeout_at(ms, done(nat(t), v)) == {kind: "value", value: v} proved "timeout_in_time_value"
+law in_time_gives_the_works_own_error(ms: Int, t: Int, e: Any) = !(nat(t) < ms) || timeout_at(ms, fails(nat(t), e)) == {error: e, kind: "failed"} proved "timeout_in_time_own_error"
+law late_times_out(ms: Int, t: Int, v: Any) = nat(t) < ms || timeout_at(ms, done(nat(t), v)) == timed_out proved "timeout_late"
+law never_times_out(ms: Int) = timeout_at(ms, nothing) == timed_out proved "timeout_never"
+law a_wider_limit_keeps_the_answer(ms: Int, more: Int, t: Int, v: Any) = let r = done(nat(t), v) in timeout_at(ms, r) == timed_out || timeout_at(ms + nat(more), r) == timeout_at(ms, r) proved "timeout_wider_keeps_answer"
+law the_first_arrival_wins(first: Any, later: List) = settle_all([first] + later) == {outcome: first} proved "settle_first_wins"
+law late_arrivals_are_ignored(first: Any, later: List, more: List) = settle_all([first] + later + more) == settle_all([first] + later) proved "settle_late_arrivals_ignored"

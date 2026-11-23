@@ -73,8 +73,8 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 | Metric | Value |
 |--------|-------|
 | **Unique primitives** | 95 |
-| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus chain, signature, record and gate at levels 1 to 3) |
-| **Total implementations** | 426 |
+| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 3) |
+| **Total implementations** | 434 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
@@ -90,9 +90,11 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 | **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
-| **Rust** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **23** |
-| **lunna** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **23** |
-| **Total** | 114 | 96 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **426** |
+| **Rust** | 19 | 6 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **27** |
+| **lunna** | 19 | 6 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **27** |
+| **Total** | 114 | 104 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **434** |
+
+Rust and lunna hold level 0 and, above it, the bricks that are proved in Lean: chain, signature, tap, memo, timeout and retry (level 1), record (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout and retry are the decision rules only: which outcome comes out and how long the waits are, not the waiting.
 
 ### Language-Native Patterns
 
