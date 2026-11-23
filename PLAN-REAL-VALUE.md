@@ -86,3 +86,29 @@ The council evaluation pipeline (council_runner.py) is the real novel IP. Packag
 2. `npm install @uncode/circuit-breaker` → use as Express middleware
 3. `pip install uncode-factory && uncode evaluate --file ./code.ts --spec ./spec.md` → get scores
 4. Run existing test suites against published packages (not source imports)
+
+## Findings from real use, 23 Nov 2026
+
+The analysis above was written before anything had been used. This is what use has shown since. Read it before doing Track 1.
+
+### Track 1 was tried on real projects, and did not pull
+
+- **Built:** `scripts/build_packages.py` builds levels 0 and 1 in TypeScript into one package, `@uncode/core` (42 bricks, one entry per brick). It installs in an empty folder and the bricks' own tests pass against the installed copy. Not published.
+- **The "zero cross-level imports" finding above is no longer true:** `chain` and `signature` (level 1) import `hash` (level 0). That is why it is one package and not 42.
+- **Tried on counterpoint** (branch `try-uncode-timeout`, not merged): the `timeout` brick replaced a six-line hand-written time limit. It works, with the same tests passing. It is not worth it: a second dependency and a vendored file to save five lines that already worked.
+- **Looked for a better spot** (retry, timeout and fallback together around an unreliable call) in counterpoint and contigo. Neither has one. counterpoint picks a provider by what is available and does not retry; contigo makes nine network calls with no retry at all.
+- **These projects keep dependencies near zero on purpose:** contigo has none and no `package.json`, counterpoint has one. A package of small helpers works against that.
+
+**Reading:** "real code people need" was a guess. In the owner's own projects, nobody needed a level 0 or level 1 brick enough to add a dependency for it. Publishing 42 small helpers to npm would measure little: that space is crowded, and small helpers are what people write by hand or get from the platform.
+
+### What did get used
+
+The trust column: hash, chain, record, gate, keeper. It was built because XenHub needed it (agents were marking their own tasks done), it runs there, the owner has signed a real request with it, and use has found and fixed a string of real faults. The fuller list is in `tools/gate/README.md` in xenhub.
+
+**Reading:** the value so far is in a brick that solves a problem the owner actually has, proved and tested in several languages, not in the catalogue of small bricks.
+
+### What this suggests
+
+1. Do not publish `@uncode/core` yet. Keep the builder; it costs nothing and CI checks it.
+2. If a package is published first, make it the trust column (chain, record, gate, keeper), where there is one real user and a real need.
+3. Before building more bricks, find the next real problem in a real project and let it choose the brick, as XenHub chose the gate.
