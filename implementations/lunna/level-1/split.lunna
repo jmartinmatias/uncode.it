@@ -1,0 +1,21 @@
+# split: one input to several functions, the results in the order of the functions.
+# A function that fails stops it: lunna's fail() ends the evaluation there, with no partial result.
+fn split(fns) = x => map(fns, f => f(x))
+# How many functions ran before the split ended, for the laws.
+fn functions_run(fns, x) = fold(fns, {failed: false, ran: 0}, (s, f) => if s.failed then s else try(() => let r = f(x) in {failed: false, ran: s.ran + 1}, e => {failed: true, ran: s.ran + 1})).ran
+fn nth(xs, i, otherwise) = fold(xs, {at: 0, found: otherwise}, (s, x) => {at: s.at + 1, found: if s.at == i then x else s.found}).found
+fn all_ok(fns, x) = try(() => let r = split(fns)(x) in true, e => false)
+
+test "S1: two functions, the same input" = split([x => x * 2, x => x + 1])(5) == [10, 6]
+test "S3: the order of the results is the order of the functions" = split([x => "first", x => "second", x => "third"])(1) == ["first", "second", "third"]
+test "S4, S5: one function gives one result, none give none" = split([x => x * 2])(5) == [10] && split([])(42) == []
+test "S7: a failing function fails the split" = try(() => split([x => x, x => fail("boom")])(1), e => e) == "boom"
+test "S12: the functions after a failing one are not run" = functions_run([x => 0, x => fail("f1"), x => fail("never reached")], 1) == 2
+test "S11: works with records" = split([p => p.name, p => p.age])({age: 40, name: "JL"}) == ["JL", 40]
+law one_result_per_function(f: Fn, g: Fn, h: Fn, x: Int) = len(split([f, g, h])(x)) == 3 && len(split([])(x)) == 0 proved "split_one_result_each"
+law the_result_at_a_position_is_that_functions(f: Fn, g: Fn, h: Fn, x: Int, i: Int) = nth(split([f, g, h])(x), i, "none") == (if i == 0 then f(x) else if i == 1 then g(x) else if i == 2 then h(x) else "none") proved "split_results_in_function_order"
+law none_and_one(f: Fn, x: Int) = split([])(x) == [] && split([f])(x) == [f(x)] proved "split_none_and_one"
+law two_lists_one_after_the_other(f: Fn, g: Fn, h: Fn, x: Int) = split([f, g] + [h])(x) == split([f, g])(x) + split([h])(x) proved "split_joins"
+law a_function_on_every_result(f: Fn, g: Fn, k: Fn, x: Int) = map(split([f, g])(x), k) == split([a => k(f(a)), a => k(g(a))])(x) proved "map_after_split"
+law the_first_failure_wins(f: Fn, x: Int) = try(() => split([f, a => fail("second"), a => fail("third")])(x), e => e) == "second" proved "splitE_first_failure_wins"
+law it_succeeds_exactly_when_every_function_does(f: Fn, p: Pred, x: Int) = all_ok([f, a => if p(a) then a else fail("no")], x) == p(x) proved "splitE_succeeds_iff"

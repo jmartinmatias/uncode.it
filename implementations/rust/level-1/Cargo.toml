@@ -2,7 +2,7 @@
 name = "uncode-level1"
 version = "0.1.0"
 edition = "2021"
-description = "uncode.it level 1 in Rust, started: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select"
+description = "uncode.it level 1 in Rust, started: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split"
 license = "MIT"
 
 [dependencies]

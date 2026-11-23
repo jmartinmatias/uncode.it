@@ -200,6 +200,30 @@ async function run() {
     return elapsed < 120
   })
 
+  // Spec S12 to S15: the rules proved in Lean (23 Nov 2026)
+  await test('spec S12: when a function fails, the ones after it are not run', () => {
+    const calls = [0, 0, 0]
+    const f = (i: number, fail: boolean) => (_x: number) => { calls[i]++; if (fail) throw new Error('f' + i); return i }
+    try { split(f(0, false), f(1, true), f(2, false))(1); return false }
+    catch (e) { return (e as Error).message === 'f1' && calls.join(',') === '1,1,0' }
+  })
+  await test('spec S13: a plain function that throws gives a rejected promise', async () => {
+    let thrown = false
+    let caught = ''
+    try {
+      await splitAsync((x: number) => x, (_x: number) => { throw new Error('boom') })(1).catch((e: Error) => { caught = e.message })
+    } catch { thrown = true }
+    return !thrown && caught === 'boom'
+  })
+  await test('spec S14: a plain function that returns a promise is waited for', async () => {
+    const r = await splitAsync((x: number) => Promise.resolve(x + 1), (x: number) => x * 2)(1)
+    return r.length === 2 && r[0] === 2 && r[1] === 2
+  })
+  await test('spec S15: two lists of functions, one after the other', () => {
+    const f = (x: number) => x + 1, g = (x: number) => x * 3, h = (x: number) => x - 2
+    return JSON.stringify(split(f, g, h)(5)) === JSON.stringify([...split(f, g)(5), ...split(h)(5)])
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`split: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

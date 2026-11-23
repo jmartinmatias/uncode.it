@@ -13,6 +13,7 @@ pub mod retry;
 pub mod select;
 mod sha512;
 pub mod signature;
+pub mod split;
 pub mod tap;
 pub mod timeout;
 pub mod try_catch;

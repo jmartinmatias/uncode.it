@@ -1,8 +1,10 @@
 package split
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSplit(t *testing.T) {
@@ -150,6 +152,61 @@ func TestSplitGeneric(t *testing.T) {
 		}
 		if length != 5 {
 			t.Errorf("got %v, want 5", length)
+		}
+	})
+}
+
+// Spec S8, S9, S12 and S15: the rules proved in Lean (23 Nov 2026).
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S12: when a function fails, the ones after it are not run", func(t *testing.T) {
+		calls := []int{0, 0, 0}
+		boom := errors.New("f1")
+		f := func(i int, err error) func(int) (int, error) {
+			return func(int) (int, error) { calls[i]++; return i, err }
+		}
+		got, err := SplitErr(f(0, nil), f(1, boom), f(2, nil))(1)
+		if err != boom || got != nil || calls[0] != 1 || calls[1] != 1 || calls[2] != 0 {
+			t.Fatalf("got %v %v calls %v", got, err, calls)
+		}
+	})
+	t.Run("all succeed: one result per function, in order", func(t *testing.T) {
+		double := func(x int) (int, error) { return x * 2, nil }
+		inc := func(x int) (int, error) { return x + 1, nil }
+		got, err := SplitErr(double, inc)(5)
+		if err != nil || len(got) != 2 || got[0] != 10 || got[1] != 6 {
+			t.Fatalf("got %v %v", got, err)
+		}
+		if none, err := SplitErr[int, int]()(5); err != nil || len(none) != 0 {
+			t.Fatalf("empty: %v %v", none, err)
+		}
+	})
+	t.Run("spec S8, S9: at once, and in function order not finishing order", func(t *testing.T) {
+		after := func(ms int, v string) func(int) (string, error) {
+			return func(int) (string, error) { time.Sleep(time.Duration(ms) * time.Millisecond); return v, nil }
+		}
+		start := time.Now()
+		got, err := SplitConcurrent(after(100, "slow"), after(10, "fast"), after(100, "also slow"))(1)
+		if err != nil || len(got) != 3 || got[0] != "slow" || got[1] != "fast" || got[2] != "also slow" {
+			t.Fatalf("got %v %v", got, err)
+		}
+		if time.Since(start) > 180*time.Millisecond {
+			t.Fatalf("took %v: not at once", time.Since(start))
+		}
+	})
+	t.Run("at once: the failure of the first by position comes out", func(t *testing.T) {
+		first, second := errors.New("first"), errors.New("second")
+		fail := func(ms int, err error) func(int) (int, error) {
+			return func(int) (int, error) { time.Sleep(time.Duration(ms) * time.Millisecond); return 0, err }
+		}
+		if got, err := SplitConcurrent(fail(30, first), fail(1, second))(1); err != first || got != nil {
+			t.Fatalf("got %v %v", got, err)
+		}
+	})
+	t.Run("spec S15: two lists of functions, one after the other", func(t *testing.T) {
+		f, g, h := func(x any) any { return x.(int) + 1 }, func(x any) any { return x.(int) * 3 }, func(x any) any { return x.(int) - 2 }
+		whole, a, b := SplitAll(f, g, h)(5), SplitAll(f, g)(5), SplitAll(h)(5)
+		if len(whole) != 3 || whole[0] != a[0] || whole[1] != a[1] || whole[2] != b[0] {
+			t.Fatalf("whole %v a %v b %v", whole, a, b)
 		}
 	})
 }

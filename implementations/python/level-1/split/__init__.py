@@ -7,6 +7,7 @@ input independently. The "broadcast" primitive. Inverse of join.
 
 from typing import TypeVar, Callable, List, Any, Tuple, Union, Awaitable
 import asyncio
+import inspect
 
 A = TypeVar('A')
 
@@ -46,9 +47,13 @@ def split(*fns: Callable[[A], Any]) -> Callable[[A], List[Any]]:
 async def _run_concurrently(fns: Tuple[Callable, ...], input_value: Any) -> List[Any]:
     """Run all functions concurrently, preserving result order."""
     async def call(fn: Callable, val: Any) -> Any:
-        if asyncio.iscoroutinefunction(fn):
-            return await fn(val)
-        return fn(val)
+        # Await whatever comes back if it can be awaited. Asking "is fn a coroutine function?" misses
+        # a plain function that returns a coroutine (lambda x: fetch(x)): it ended up in the results
+        # un-run.
+        result = fn(val)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
 
     results = await asyncio.gather(*[call(fn, input_value) for fn in fns])
     return list(results)

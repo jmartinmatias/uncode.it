@@ -33,3 +33,19 @@
 
 ## S11: Works with objects
 - split(x => x.name, x => x.age)({ name: "JL", age: 40 }) → ["JL", 40]
+
+## S12: When a function fails, the ones after it are not run (one after the other)
+- three functions; the second fails; count the calls
+- Expected: the second's failure; call counts 1, 1, 0
+
+## S13: A plain function that throws gives a rejected promise (async variant)
+- splitAsync(x => x, x => { throw "boom" })(1), handled with .catch
+- Expected: the .catch receives "boom"; nothing is thrown from the call itself
+
+## S14: A plain function that returns a promise is waited for (async variant)
+- splitAsync(x => promise of x + 1, x => x * 2)(1)
+- Expected: [2, 2], not an un-run promise
+
+## S15: Two lists of functions, one after the other
+- split(f, g, h)(x) against split(f, g)(x) followed by split(h)(x)
+- Expected: the same list

@@ -1247,4 +1247,110 @@ theorem select_one_case_is_if_then_else (p : α → Bool) (f g : α → β) (x :
 
 end select
 
+/-! ## split: one input to several functions, the results in the order of the functions
+
+`split fns x` is each function's result for the same `x`. `splitE` is the same for functions
+that can fail: the first failure, by position, comes out.
+
+What is not modelled: a function that changes the input the others then see, and the order in
+which functions that run at once finish. The results are ordered by position either way. -/
+
+section split
+variable {ε : Type u}
+
+def split (fns : List (α → β)) (x : α) : List β := fns.map (fun f => f x)
+
+/-- One result per function. -/
+theorem split_one_result_each (fns : List (α → β)) (x : α) : (split fns x).length = fns.length := by
+  simp [split]
+
+/-- The result at a position is that function's own, for the same input as every other. -/
+theorem split_results_in_function_order (fns : List (α → β)) (x : α) (i : Nat) :
+    (split fns x)[i]? = (fns[i]?).map (fun f => f x) := by simp [split]
+
+/-- No functions give no results; one function gives its one result. -/
+theorem split_none_and_one (f : α → β) (x : α) : split ([] : List (α → β)) x = [] ∧ split [f] x = [f x] :=
+  ⟨rfl, rfl⟩
+
+/-- Two lists of functions, one after the other, give the two lists of results, one after the other. -/
+theorem split_joins (first second : List (α → β)) (x : α) :
+    split (first ++ second) x = split first x ++ split second x := by simp [split]
+
+/-- A function applied to every result is the same as chaining it onto every function. -/
+theorem map_after_split {γ : Type u} (g : β → γ) (fns : List (α → β)) (x : α) :
+    (split fns x).map g = split (fns.map (fun f => fun a => g (f a))) x := by simp [split]
+
+/-- split for functions that can fail: the results in order, or the first failure by position. -/
+def splitE : List (α → Except ε β) → α → Except ε (List β)
+  | [], _ => .ok []
+  | f :: rest, x =>
+    match f x with
+    | .error e => .error e
+    | .ok b =>
+      match splitE rest x with
+      | .error e => .error e
+      | .ok bs => .ok (b :: bs)
+
+/-- When every function succeeds, the results come out, in order. -/
+theorem splitE_all_succeed (fns : List (α → β)) (x : α) :
+    splitE (fns.map (fun f => fun a => (.ok (f a) : Except ε β))) x = .ok (split fns x) := by
+  induction fns with
+  | nil => rfl
+  | cons f rest ih => simp [splitE, split] at ih ⊢; simp [ih]
+
+/-- If the functions before one all succeed and it fails, its error comes out, whatever the
+functions after it would do. -/
+theorem splitE_first_failure_wins (before after : List (α → Except ε β)) (f : α → Except ε β)
+    (x : α) (e : ε) (hb : ∀ g ∈ before, ∃ b, g x = .ok b) (hf : f x = .error e) :
+    splitE (before ++ f :: after) x = .error e := by
+  induction before with
+  | nil => simp [splitE, hf]
+  | cons g rest ih =>
+    obtain ⟨b, hg⟩ := hb g (List.mem_cons_self ..)
+    simp only [List.cons_append, splitE, hg]
+    rw [ih (fun y hy => hb y (List.mem_cons_of_mem _ hy))]
+
+/-- It succeeds exactly when every function does. -/
+theorem splitE_succeeds_iff (fns : List (α → Except ε β)) (x : α) :
+    (∃ bs, splitE fns x = .ok bs) ↔ ∀ f ∈ fns, ∃ b, f x = .ok b := by
+  induction fns with
+  | nil => simp [splitE]
+  | cons f rest ih =>
+    constructor
+    · rintro ⟨bs, h⟩
+      simp only [splitE] at h
+      cases hf : f x with
+      | error e => simp [hf] at h
+      | ok b =>
+        cases hr : splitE rest x with
+        | error e => simp [hf, hr] at h
+        | ok bs' =>
+          intro g hg
+          rcases List.mem_cons.mp hg with rfl | hg'
+          · exact ⟨b, hf⟩
+          · exact (ih.mp ⟨bs', hr⟩) g hg'
+    · intro h
+      obtain ⟨b, hf⟩ := h f (List.mem_cons_self ..)
+      obtain ⟨bs, hr⟩ := ih.mpr (fun g hg => h g (List.mem_cons_of_mem _ hg))
+      exact ⟨b :: bs, by simp [splitE, hf, hr]⟩
+
+/-- A success has one result per function. -/
+theorem splitE_one_result_each (fns : List (α → Except ε β)) (x : α) (bs : List β)
+    (h : splitE fns x = .ok bs) : bs.length = fns.length := by
+  induction fns generalizing bs with
+  | nil => simp [splitE] at h; subst h; rfl
+  | cons f rest ih =>
+    simp only [splitE] at h
+    cases hf : f x with
+    | error e => simp [hf] at h
+    | ok b =>
+      cases hr : splitE rest x with
+      | error e => simp [hf, hr] at h
+      | ok bs' =>
+        simp [hf, hr] at h
+        subst h
+        simp [ih bs' hr]
+
+end split
+
 end Uncode.L1

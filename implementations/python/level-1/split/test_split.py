@@ -196,3 +196,42 @@ class TestSplitAsync:
 
         with pytest.raises(RuntimeError, match="async error"):
             await fan_out(5)
+
+
+class TestProvedRules:
+    """Spec S12 to S15: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s12_when_a_function_fails_the_ones_after_it_are_not_run(self):
+        calls = [0, 0, 0]
+
+        def f(i, fail):
+            def run(x):
+                calls[i] += 1
+                if fail:
+                    raise ValueError(f"f{i}")
+                return i
+            return run
+
+        with pytest.raises(ValueError, match="f1"):
+            split(f(0, False), f(1, True), f(2, False))(1)
+        assert calls == [1, 1, 0]
+
+    def test_s14_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def inc(x):
+            return x + 1
+
+        assert asyncio.run(split_async(lambda x: inc(x), lambda x: x * 2)(1)) == [2, 2]
+
+    def test_s15_two_lists_of_functions_one_after_the_other(self):
+        f, g, h = (lambda x: x + 1), (lambda x: x * 3), (lambda x: x - 2)
+        assert split(f, g, h)(5) == split(f, g)(5) + split(h)(5)
+
+    def test_async_results_are_in_function_order_not_finishing_order(self):
+        async def slow(x):
+            await asyncio.sleep(0.03)
+            return "slow"
+
+        async def fast(x):
+            return "fast"
+
+        assert asyncio.run(split_async(slow, fast)(1)) == ["slow", "fast"]

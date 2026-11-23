@@ -27,6 +27,9 @@ export const split = <A>(
 export const splitAsync = <A>(
   ...fns: ReadonlyArray<(input: A) => unknown | Promise<unknown>>
 ): (input: A) => Promise<unknown[]> =>
-  (input) => Promise.all(fns.map((fn) => fn(input)))
+  // Each function is started inside a promise, so one that throws straight away gives a rejected
+  // promise like any other failure. Before, such a throw escaped from the call itself, past any
+  // .catch() on the result.
+  (input) => Promise.all(fns.map((fn) => new Promise((resolve) => resolve(fn(input)))))
 
 export default { split, splitAsync }
