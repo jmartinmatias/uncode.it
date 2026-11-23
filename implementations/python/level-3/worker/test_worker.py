@@ -298,6 +298,21 @@ class TestWorkerTimeout:
         assert isinstance(result, Ok)
         assert result.value == 'fast'
 
+    @pytest.mark.asyncio
+    async def test_task_own_timeout_error_is_not_renamed(self):
+        """A task that fails at once with its own TimeoutError (a socket timeout) did not hit the worker's limit."""
+        async def task_with_own_timeout(x):
+            raise TimeoutError('socket timed out')
+
+        w = worker(task_with_own_timeout, timeout_ms=500)
+        w.start()
+        started = time.time()
+        result = await w.submit('anything')
+        await w.stop()
+        assert isinstance(result, Err)
+        assert 'socket timed out' in str(result.error) and 'Task timed out after' not in str(result.error)
+        assert time.time() - started < 0.4
+
 
 class TestWorkerMetrics:
     """Test metrics tracking."""

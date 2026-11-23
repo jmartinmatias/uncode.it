@@ -329,14 +329,17 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
 
     async def _attempt_with_timeout() -> FetchResult:
         if options.timeout:
-            try:
-                return await asyncio.wait_for(_single_attempt(), timeout=options.timeout)
-            except asyncio.TimeoutError:
+            # The limit is read from the wait, not from the kind of error (level 1 timeout, S12).
+            pending = asyncio.ensure_future(_single_attempt())
+            done, _ = await asyncio.wait({pending}, timeout=options.timeout)
+            if not done:
+                pending.cancel()
                 return Err(FetchError(
                     type=FetchErrorType.TIMEOUT,
                     message=f"Request timed out after {options.timeout}s",
                     url=url,
                 ))
+            return pending.result()
         return await _single_attempt()
 
     retry_opts = options.retry
@@ -412,11 +415,15 @@ async def timeout(awaitable: Awaitable[T], timeout_seconds: float) -> FetchResul
     Returns:
         ``Ok(value)`` on success, ``Err(TimeoutError)`` on timeout.
     """
-    try:
-        result = await asyncio.wait_for(awaitable, timeout=timeout_seconds)
-        return Ok(result)
-    except asyncio.TimeoutError:
+    # The limit is read from the wait, not from the kind of error: an operation that fails in
+    # time with its own TimeoutError comes out as that error (level 1 timeout, S12).
+    pending = asyncio.ensure_future(awaitable)
+    done, _ = await asyncio.wait({pending}, timeout=timeout_seconds)
+    if not done:
+        pending.cancel()
         return Err(asyncio.TimeoutError(f"Operation timed out after {timeout_seconds}s"))
+    try:
+        return Ok(pending.result())
     except Exception as exc:
         return Err(exc)
 

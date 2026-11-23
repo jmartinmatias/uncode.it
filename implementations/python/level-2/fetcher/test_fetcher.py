@@ -374,6 +374,18 @@ class TestTimeoutFunction:
         assert result.is_err()
         error = result.unwrap_err()
         assert isinstance(error, asyncio.TimeoutError)
+
+    @pytest.mark.asyncio
+    async def test_own_timeout_error_is_not_renamed(self):
+        own = TimeoutError("socket timed out")
+
+        async def fails_with_its_own_timeout():
+            raise own
+
+        result = await timeout(fails_with_its_own_timeout(), 0.5)
+
+        assert result.is_err()
+        assert result.unwrap_err() is own
     
     @pytest.mark.asyncio
     async def test_should_handle_operation_exceptions(self):

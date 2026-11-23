@@ -293,10 +293,15 @@ class Worker:
 
         if self._timeout_ms is not None:
             timeout_s = self._timeout_ms / 1000.0
-            try:
-                return await asyncio.wait_for(coro, timeout=timeout_s)
-            except asyncio.TimeoutError:
+            # Whether the limit passed is read from the wait, never from the kind of error:
+            # asyncio.TimeoutError is the builtin TimeoutError, which the task itself may raise
+            # (a socket timeout). That error must come out as the task's own (level 1 timeout, S12).
+            pending = asyncio.ensure_future(coro)
+            done, _ = await asyncio.wait({pending}, timeout=timeout_s)
+            if not done:
+                pending.cancel()
                 raise WorkerTimeoutError(f'Task timed out after {self._timeout_ms}ms')
+            return pending.result()
         else:
             return await coro
 
