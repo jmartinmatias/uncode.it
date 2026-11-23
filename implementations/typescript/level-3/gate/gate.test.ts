@@ -1,7 +1,8 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, start, done, fail, status, audit, approvals, approvalMessage, Rules } from './index';
+import { request, approve, deny, start, done, fail, status, audit, approvals, requests, approvalMessage, Rules } from './index';
+import { hash } from '../../level-0/hash/index';
 import { sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
 import { append, head, Chain } from '../../level-1/chain/index';
@@ -127,6 +128,16 @@ test('effects: nothing starts while it waits for approval', () => {
 });
 test('effects: audit finds a second start slipped in', () =>
   is(audit(FX, slip(E3, 'agent:mail-1', 'start', '2026-11-22T10:00:03Z', { kind: 'start', ref: MAIL }, 'send-email')), 3, 'not allowed'));
+
+// ---- listing requests
+const RQ: Rules = { 'wire-over-10000': { approval: true, approvers: ['person:ana', 'person:ben', 'person:cho'], needs: 2 }, lookups: { approval: false } };
+const Q1 = request(RQ, [], 'agent:pay-1', 'wire 25000 to ACME', 'wire-over-10000', '2026-11-22T10:00:00Z', { amount: 25000 });
+const Q2 = approve(RQ, Q1, 'person:ana', head(Q1), '2026-11-22T10:05:00Z');
+const Q3 = request(RQ, Q2, 'agent:pay-1', 'look up INV-7', 'lookups', '2026-11-22T10:05:30Z', null);
+const Q4 = start(RQ, Q3, head(Q3), '2026-11-22T10:05:31Z');
+test('requests: shared vector for the list of requests', () => hash(requests(RQ, Q4)) === 'c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294');
+test('requests: each one with where it stands and who approved', () => requests(RQ, Q4).map((q) => q.status + ':' + q.approvals.join()).join('|') === 'waiting:person:ana|started:' &&
+  requests(RQ, []).length === 0 && requests(RQ, Q4)[1].id === head(Q3));
 
 // ---- two approvers
 const TWO: Rules = { 'wire-over-10000': { approval: true, approvers: ['person:ana', 'person:ben', 'person:cho'], needs: 2 } };

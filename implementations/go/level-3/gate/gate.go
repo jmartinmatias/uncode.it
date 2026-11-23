@@ -285,3 +285,40 @@ func Approvals(rules Rules, log []chain.Link, id string) ([]string, error) {
 	}
 	return []string{}, nil
 }
+
+// RequestInfo is one request with where it stands and who has approved it.
+type RequestInfo struct {
+	ID, Who, What, Rule, When string
+	Data                      any
+	Status                    string
+	Approvals                 []string
+}
+
+// Value is the request as plain data.
+func (q RequestInfo) Value() map[string]any {
+	approvals := make([]any, len(q.Approvals))
+	for i, a := range q.Approvals {
+		approvals[i] = a
+	}
+	return map[string]any{"id": q.ID, "who": q.Who, "what": q.What, "rule": q.Rule, "when": q.When, "data": q.Data,
+		"status": q.Status, "approvals": approvals}
+}
+
+// Requests lists every request in the log, oldest first.
+func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
+	state, err := stateOf(rules, log)
+	if err != nil {
+		return nil, err
+	}
+	out := []RequestInfo{}
+	for _, link := range log {
+		r, _ := record.FromValue(link.Entry)
+		d, _ := r.Detail.(map[string]any)
+		if kind, _ := d["kind"].(string); kind == "request" {
+			q := state[link.Seal]
+			out = append(out, RequestInfo{ID: link.Seal, Who: r.Who, What: r.What, Rule: r.Rule, When: r.When, Data: d["data"],
+				Status: q.status, Approvals: append([]string{}, q.approved...)})
+		}
+	}
+	return out, nil
+}

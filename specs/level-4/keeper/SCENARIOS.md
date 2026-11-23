@@ -1,0 +1,52 @@
+# SCENARIOS: keeper
+# ⚠️ HOLDOUT
+
+Rules (`fixture-rules.json`): "notes": no approval; "wires": approval by "person:ana", whose key is
+RFC 8032 public key 1 (a published test key).
+
+The story, with times 2026-11-22T10:00:00Z to 10:00:03Z:
+1. request by "agent:a": "write a note", rule "notes", data {text: "hi"}
+2. act on it; the effect returns {written: "hi"}
+3. request by "agent:a": "wire 9000", rule "wires", data {amount: 9000}
+4. ana approves, signed with RFC 8032 secret key 1
+
+## S1: The shared file
+- after the story the file equals `fixture-log.json`, whichever language wrote it
+
+## S2: A log from another language is continued
+- load `fixture-log.json`: the audit passes; one request is pending, allowed, approved by ana
+- act on it at 10:00:04 with an effect that returns {sent: 9000}: the head is the one in `fixture-head-after-act.txt`
+
+## S3: Init never starts a log over
+- init on an existing file is refused
+
+## S4: Act runs the effect once
+- inside the effect the request already reads "started"
+- a second act on the same request: "done, not allowed"; the effect ran once
+
+## S5: Failure
+- an effect that fails with "disk full": act returns { ok: false, reason: "disk full" }; the request is failed; a later act is refused
+
+## S6: Interrupted
+- the process dies inside the effect: the request stays started
+- act again: "it will not be run again"; the effect does not run
+- resolve by "person:ops" as done: the request is done; resolving again is refused
+
+## S7: Waiting, denied, keys
+- act on a waiting request: "waiting, not allowed"
+- approve with no key, or another key: "bad signature"; with text that is not a key: "not a signing key"
+- deny with ana's key: denied; act: "denied, not allowed"
+
+## S8: A refused change saves nothing
+- a request under an unknown rule leaves the file byte for byte as it was, and no lock file
+
+## S9: The clock
+- a record asked for at 09:00:00 after one at 10:00:09 is dated 10:00:09
+
+## S10: Tampering
+- an edited entry: the audit says "broken link"; a cut log, or a changed head: "cut"; no function writes to it
+- a file that is not JSON, or not a log: the audit fails
+
+## S11: Writers
+- four writers adding 15 requests each: 60 records, and the audit passes
+- a lock file left behind: update gives up after its wait and says so; the lock is still there

@@ -235,6 +235,68 @@ pub fn approvals(rules: &Rules, log: &[Link], id: &str) -> Result<Vec<String>, S
     Ok(state_of(rules, log)?.get(id).map(|q| q.approved.clone()).unwrap_or_default())
 }
 
+impl Status {
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Allowed => "allowed",
+            Status::Waiting => "waiting",
+            Status::Denied => "denied",
+            Status::Started => "started",
+            Status::Done => "done",
+            Status::Failed => "failed",
+            Status::Unknown => "unknown",
+        }
+    }
+}
+
+/// One request with where it stands and who has approved it.
+#[derive(Debug, Clone)]
+pub struct RequestInfo {
+    pub id: String,
+    pub who: String,
+    pub what: String,
+    pub rule: String,
+    pub when: String,
+    pub data: Value,
+    pub status: Status,
+    pub approvals: Vec<String>,
+}
+
+impl RequestInfo {
+    /// The request as plain data.
+    pub fn value(&self) -> Value {
+        let s = |x: &str| Value::Str(x.to_string());
+        Value::Object(BTreeMap::from([
+            ("id".to_string(), s(&self.id)),
+            ("who".to_string(), s(&self.who)),
+            ("what".to_string(), s(&self.what)),
+            ("rule".to_string(), s(&self.rule)),
+            ("when".to_string(), s(&self.when)),
+            ("data".to_string(), self.data.clone()),
+            ("status".to_string(), s(self.status.name())),
+            ("approvals".to_string(), Value::List(self.approvals.iter().map(|a| s(a)).collect())),
+        ]))
+    }
+}
+
+/// Every request in the log, oldest first.
+pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String> {
+    let state = state_of(rules, log)?;
+    let mut out = Vec::new();
+    for link in log {
+        let Some(r) = Record::from_value(&link.entry) else { continue };
+        let Value::Object(d) = &r.detail else { continue };
+        if !matches!(d.get("kind"), Some(Value::Str(k)) if k == "request") {
+            continue;
+        }
+        if let Some(q) = state.get(&link.seal) {
+            out.push(RequestInfo { id: link.seal.clone(), who: r.who.clone(), what: r.what.clone(), rule: r.rule.clone(), when: r.when.clone(),
+                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone() });
+        }
+    }
+    Ok(out)
+}
+
 pub fn status(rules: &Rules, log: &[Link], id: &str) -> Result<Status, String> {
     Ok(state_of(rules, log)?.get(id).map(|q| q.status).unwrap_or(Status::Unknown))
 }
@@ -412,6 +474,24 @@ mod tests {
         assert_eq!(why(start(&fx, &w, &chain::head(&w), "2026-11-22T10:00:01Z")), "gate: not allowed");
         let again = slip(&e3, "agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", detail("start", "ref", Value::Str(mail.clone())));
         assert_eq!(audit(&fx, &again), found(3, "not allowed"));
+    }
+
+    #[test]
+    fn listing_requests() {
+        let rq = Rules::from([
+            ("wire-over-10000".to_string(), Rule { approval: true, approvers: vec!["person:ana".into(), "person:ben".into(), "person:cho".into()], needs: 2, ..Rule::default() }),
+            ("lookups".to_string(), Rule::default()),
+        ]);
+        let q1 = request(&rq, &[], "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", amount(25000.0)).unwrap();
+        let q2 = approve(&rq, &q1, "person:ana", &chain::head(&q1), "2026-11-22T10:05:00Z").unwrap();
+        let q3 = request(&rq, &q2, "agent:pay-1", "look up INV-7", "lookups", "2026-11-22T10:05:30Z", Value::Nothing).unwrap();
+        let q4 = start(&rq, &q3, &chain::head(&q3), "2026-11-22T10:05:31Z").unwrap();
+        let rs = requests(&rq, &q4).unwrap();
+        assert_eq!(rs.len(), 2);
+        assert!(rs[0].status == Status::Waiting && rs[0].approvals == vec!["person:ana"] && rs[1].status == Status::Started && rs[1].id == chain::head(&q3));
+        let plain = Value::List(rs.iter().map(|q| q.value()).collect());
+        assert_eq!(uncode_level0::hash::hash(&plain).unwrap(), "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294");
+        assert!(requests(&rq, &[]).unwrap().is_empty());
     }
 
     #[test]

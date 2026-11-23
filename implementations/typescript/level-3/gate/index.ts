@@ -130,4 +130,21 @@ export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(
 /** Who has approved the request so far, in order. */
 export const approvals = (rules: Rules, log: Chain, id: string): string[] => [...(stateOf(rules, log).get(id)?.approved ?? [])];
 
-export default { request, approve, deny, start, done, fail, status, audit, approvalMessage };
+export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[] }
+
+/** Every request in the log, oldest first, with where it stands and who has approved it. */
+export function requests(rules: Rules, log: Chain): RequestInfo[] {
+  const state = stateOf(rules, log);
+  const out: RequestInfo[] = [];
+  for (const link of log) {
+    const e = link.entry as DecisionRecord;
+    const d = e.detail as { kind?: unknown; data?: unknown } | null;
+    if (typeof d === 'object' && d !== null && d.kind === 'request') {
+      const q = state.get(link.seal)!;
+      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, status: q.status, approvals: [...q.approved] });
+    }
+  }
+  return out;
+}
+
+export default { request, approve, deny, start, done, fail, status, audit, approvals, requests, approvalMessage };

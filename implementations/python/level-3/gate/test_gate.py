@@ -272,3 +272,20 @@ def test_audit_finds_a_second_start_or_a_start_by_someone_else():
     assert g.audit(FX, again) == {"ok": False, "at": 3, "reason": "not allowed"}
     other = record.add(E1, record.make("agent:other", "start", "send-email", "2026-11-22T10:00:01Z", {"kind": "start", "ref": MAIL}))
     assert g.audit(FX, other) == {"ok": False, "at": 1, "reason": "wrong actor"}
+
+
+# ---- listing requests
+RQ = {"wire-over-10000": {"approval": True, "approvers": ["person:ana", "person:ben", "person:cho"], "needs": 2}, "lookups": {"approval": False}}
+Q1 = g.request(RQ, (), "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", {"amount": 25000})
+Q2 = g.approve(RQ, Q1, "person:ana", chain.head(Q1), "2026-11-22T10:05:00Z")
+Q3 = g.request(RQ, Q2, "agent:pay-1", "look up INV-7", "lookups", "2026-11-22T10:05:30Z", None)
+Q4 = g.start(RQ, Q3, chain.head(Q3), "2026-11-22T10:05:31Z")
+
+
+def test_requests_lists_each_one_with_where_it_stands():
+    rs = g.requests(RQ, Q4)
+    assert record._hash.hash_value(rs) == "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294"
+    assert [(q["status"], q["approvals"], q["data"]) for q in rs] == [("waiting", ["person:ana"], {"amount": 25000}), ("started", [], None)]
+    assert rs[0]["id"] == chain.head(Q1) and rs[1]["id"] == chain.head(Q3) and g.requests(RQ, ()) == []
+    with pytest.raises(ValueError):
+        g.requests(RQ, chain.append(Q4, "free text"))

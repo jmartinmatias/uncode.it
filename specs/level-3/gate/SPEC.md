@@ -15,6 +15,7 @@ done(rules, log, id, when, result?)                → log    (the requester car
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
+requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals }
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:

@@ -10,7 +10,7 @@ import importlib.util
 import os
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals"]
+__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests"]
 
 _spec = importlib.util.spec_from_file_location(
     "uncode_level2_record",
@@ -192,3 +192,16 @@ def approvals(rules: Rules, log, request_id: str) -> list:
     """Who has approved the request so far, in order."""
     q = _state(rules, log).get(request_id)
     return list(q[3]) if q else []
+
+
+def requests(rules: Rules, log) -> list:
+    """Every request in the log, oldest first, with where it stands and who has approved it."""
+    state = _state(rules, log)
+    out = []
+    for link in log:
+        e = link["entry"]
+        if isinstance(e["detail"], dict) and e["detail"].get("kind") == "request":
+            q = state[link["seal"]]
+            out.append({"id": link["seal"], "who": e["who"], "what": e["what"], "rule": e["rule"], "when": e["when"],
+                        "data": e["detail"].get("data"), "status": q[2], "approvals": list(q[3])})
+    return out

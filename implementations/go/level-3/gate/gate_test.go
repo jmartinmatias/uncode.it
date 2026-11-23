@@ -3,6 +3,7 @@ package gate
 import (
 	"testing"
 
+	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
 	"github.com/jmartinmatias/uncode.it/go/level-2/record"
@@ -280,5 +281,28 @@ func TestEffects(t *testing.T) {
 	again := slip(t, e3, "agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", map[string]any{"kind": "start", "ref": mail})
 	if c := Audit(fx, again); c != (record.Check{At: 3, Reason: "not allowed"}) {
 		t.Errorf("second start slipped in: %+v", c)
+	}
+}
+
+func TestRequests(t *testing.T) {
+	rq := Rules{"wire-over-10000": {Approval: true, Approvers: []string{"person:ana", "person:ben", "person:cho"}, Needs: 2}, "lookups": {}}
+	m := must(t)
+	q1 := m(Request(rq, chain.Empty(), "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", map[string]any{"amount": 25000}))
+	q2 := m(Approve(rq, q1, "person:ana", chain.Head(q1), "2026-11-22T10:05:00Z"))
+	q3 := m(Request(rq, q2, "agent:pay-1", "look up INV-7", "lookups", "2026-11-22T10:05:30Z", nil))
+	q4 := m(Start(rq, q3, chain.Head(q3), "2026-11-22T10:05:31Z"))
+	rs, err := Requests(rq, q4)
+	if err != nil || len(rs) != 2 || rs[0].Status != Waiting || len(rs[0].Approvals) != 1 || rs[1].Status != Started || rs[1].ID != chain.Head(q3) {
+		t.Fatalf("requests = %+v, %v", rs, err)
+	}
+	plain := make([]any, len(rs))
+	for i, q := range rs {
+		plain[i] = q.Value()
+	}
+	if h, _ := hash.Hash(plain); h != "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294" {
+		t.Errorf("shared vector differs: %s", h)
+	}
+	if none, _ := Requests(rq, chain.Empty()); len(none) != 0 {
+		t.Error("an empty log has no requests")
 	}
 }

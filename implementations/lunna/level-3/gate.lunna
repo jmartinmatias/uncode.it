@@ -36,6 +36,7 @@ fn done(rules, log, id, when) = own(rules, log, id, when, "done", {kind: "done",
 fn done_with(rules, log, id, when, result) = own(rules, log, id, when, "done", {kind: "done", ref: id, result: result})
 fn failed(rules, log, id, when, reason) = own(rules, log, id, when, "fail", {kind: "failure", reason: reason, ref: id})
 fn approvals(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then [] else q.approved
+fn requests(rules, log) = let st = state_of(rules, log) in map(filter(log, link => kind_of(link.entry) == "request"), link => let q = find(st, link.seal) in {approvals: q.approved, data: get(link.entry.detail, "data", nothing), id: link.seal, rule: link.entry.rule, status: q.status, what: link.entry.what, when: link.entry.when, who: link.entry.who})
 fn status(rules, log, id) = let q = find(state_of(rules, log), id) in if q == nothing then "unknown" else q.status
 # For the tests: a small refund needs nobody, a large one needs ana or ben.
 let rules = {"delete-account": {approval: true, approvers: []}, "refunds-over-50": {approval: true, approvers: ["person:ana", "person:ben"]}, "refunds-under-50": {approval: false, approvers: []}}
@@ -48,6 +49,12 @@ let big = head(a3)
 let a4 = approve(rules, a3, "person:ana", big, "2026-11-22T10:05:00Z")
 let a5 = done(rules, a4, big, "2026-11-22T10:05:01Z")
 fn why(f) = try(f, m => m)
+# Listing requests: one waiting for a second approver, one started.
+let rq = {lookups: {approval: false}, "wire-over-10000": {approval: true, approvers: ["person:ana", "person:ben", "person:cho"], needs: 2}}
+let q1 = request(rq, [], "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", {amount: 25000})
+let q2 = approve(rq, q1, "person:ana", head(q1), "2026-11-22T10:05:00Z")
+let q3 = request(rq, q2, "agent:pay-1", "look up INV-7", "lookups", "2026-11-22T10:05:30Z", nothing)
+let q4 = start(rq, q3, head(q3), "2026-11-22T10:05:31Z")
 # Acting on the world: start before, done or failed after.
 let fx = {"send-email": {approval: false}, wire: {approval: true, approvers: ["person:ana"]}}
 let e1 = request(fx, [], "agent:mail-1", "email customer 7", "send-email", "2026-11-22T10:00:00Z", {to: "c7"})
@@ -95,6 +102,8 @@ test "effects: a failure is final" = why(() => done(fx, f3, mail, "2026-11-22T10
 test "effects: nothing fails before it starts" = why(() => failed(fx, e1, mail, "2026-11-22T10:00:01Z", "x")) == "gate: not started"
 test "effects: nothing starts while it waits for approval" = let w = request(fx, [], "agent:pay-1", "wire 1", "wire", "2026-11-22T10:00:00Z", nothing) in why(() => start(fx, w, head(w), "2026-11-22T10:00:01Z")) == "gate: not allowed"
 test "effects: audit finds a second start slipped in" = audit(fx, add(e3, make("agent:mail-1", "start", "send-email", "2026-11-22T10:00:03Z", {kind: "start", ref: mail}))) == {at: 3, ok: false, reason: "not allowed"}
+test "requests: shared vector for the list of requests" = hash(requests(rq, q4)) == "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294"
+test "requests: each one with where it stands and who approved" = map(requests(rq, q4), q => q.status) == ["waiting", "started"] && map(requests(rq, q4), q => q.approvals) == [["person:ana"], []] && requests(rq, []) == []
 test "the whole log passes the audit" = audit(rules, a5) == {at: -1, ok: true, reason: ""} && audit(rules, []).ok
 test "a rule without approval is allowed at once" = status(rules, a1, small) == "allowed" && status(rules, a2, small) == "done"
 test "a rule with approval waits, then is allowed, then done" = status(rules, a3, big) == "waiting" && status(rules, a4, big) == "allowed" && status(rules, a5, big) == "done"

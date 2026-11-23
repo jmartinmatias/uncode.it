@@ -263,9 +263,10 @@ notification-system  — multi-channel delivery (router + queue + cache + worker
 data-pipeline        — ETL orchestration (pipeline + queue + worker + monitor + cache)
 event-bus            — application event system (queue + router + store + worker + monitor)
 task-engine          — workflow orchestration (state-machine + pipeline + queue + worker + store + monitor)
+keeper               — a gate's log kept in a file: one writer at a time, and acting at most once (gate + store)
 ```
 
-**Total: 6 organs** across 2 categories
+**Total: 7 organs** across 2 categories
 
 ## Level 5: Organisms (full applications)
 Built entirely from locked lower levels. No new code — only composition + configuration.
@@ -293,9 +294,9 @@ The `agent` is the meta-layer: the organism that reads specs and builds all othe
 | 1 | Molecules | 23 | Single-purpose compositions |
 | 2 | Proteins | 16 | Functional building blocks |
 | 3 | Cells | 11 | Standalone services |
-| 4 | Organs | 6 | Multi-cell systems |
+| 4 | Organs | 7 | Multi-cell systems |
 | 5 | Organisms | 3 | Complete applications |
-| **Total** | | **114** | **From Turing to apps** |
+| **Total** | | **115** | **From Turing to apps** |
 
 Each level is the minimum set needed to build the next.
 No level can reference anything from above it.

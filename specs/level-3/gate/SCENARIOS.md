@@ -109,3 +109,10 @@ Then start at 10:00:01, and either done at 10:00:02 with result {sent: true, id:
 | request id | `84c77e46d73d3e4c19589d381b0cbff6ba90b90fb5185093cd8305841cbbd54b` |
 | head after done with the result | `4322ac71ed0cea19a113611a1c326d600fc8b9be3c2fc014e7a1a888c65f0bab` |
 | head after the failure | `3c8716298cca775530210772a78ee1feb32c5a2416c9341c51afcb1349b8d4a7` |
+
+## S15: Listing requests
+Rules: "wire-over-10000" as in S13, and "lookups": no approval.
+Request the wire at 10:00:00; ana approves at 10:05:00; request "look up INV-7" under "lookups" at 10:05:30 with no data; start it at 10:05:31.
+- requests gives two entries, in that order: the first waiting with approvals ["person:ana"], the second started with none
+- the hash of that list is `c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294`
+- requests of the empty log is the empty list; requests of a log that does not pass the audit is an error

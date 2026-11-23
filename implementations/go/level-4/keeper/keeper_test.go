@@ -1,0 +1,248 @@
+package keeper
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/go/level-3/gate"
+)
+
+// RFC 8032 test key 1: a published test key, not a secret.
+const sk = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+
+var fixture = filepath.Join("..", "..", "..", "..", "specs", "level-4", "keeper")
+
+func ts(i int) string { return "2026-11-22T10:00:0" + string(rune('0'+i)) + "Z" }
+
+func rules(t *testing.T) gate.Rules {
+	t.Helper()
+	r, err := ReadRules(filepath.Join(fixture, "fixture-rules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func fresh(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "log.json")
+	if err := Init(p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func why(err error) string {
+	if err == nil {
+		return "accepted"
+	}
+	return err.Error()
+}
+
+func story(t *testing.T, p string, r gate.Rules) (string, string) {
+	t.Helper()
+	note, err := Request(p, r, "agent:a", "write a note", "notes", map[string]any{"text": "hi"}, ts(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Act(p, r, note, func(q gate.RequestInfo) (any, error) {
+		return map[string]any{"written": q.Data.(map[string]any)["text"]}, nil
+	}, ts(1)); err != nil || !out.Ok {
+		t.Fatal(err, out)
+	}
+	wire, _ := Request(p, r, "agent:a", "wire 9000", "wires", map[string]any{"amount": 9000}, ts(2))
+	if _, err := Answer(p, r, "approve", wire, "person:ana", sk, ts(3)); err != nil {
+		t.Fatal(err)
+	}
+	return note, wire
+}
+
+func TestThisLanguageWritesTheSharedLog(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	story(t, p, r)
+	mine, _ := Load(p)
+	theirs, err := Load(filepath.Join(fixture, "fixture-log.json"))
+	if err != nil || chain.Head(mine) != chain.Head(theirs) || len(mine) != len(theirs) {
+		t.Fatalf("heads differ: %s vs %s (%v)", chain.Head(mine), chain.Head(theirs), err)
+	}
+}
+
+func TestALogFromAnotherLanguageIsReadCheckedAndContinued(t *testing.T) {
+	r := rules(t)
+	p := filepath.Join(t.TempDir(), "log.json")
+	data, _ := os.ReadFile(filepath.Join(fixture, "fixture-log.json"))
+	os.WriteFile(p, data, 0o644)
+	if v := Audit(p, r); !v.Ok {
+		t.Fatalf("audit: %+v", v)
+	}
+	open, _ := Pending(p, r)
+	if len(open) != 1 || open[0].Status != gate.Allowed || len(open[0].Approvals) != 1 {
+		t.Fatalf("pending = %+v", open)
+	}
+	out, err := Act(p, r, open[0].ID, func(q gate.RequestInfo) (any, error) {
+		return map[string]any{"sent": q.Data.(map[string]any)["amount"]}, nil
+	}, ts(4))
+	want, _ := os.ReadFile(filepath.Join(fixture, "fixture-head-after-act.txt"))
+	log, _ := Load(p)
+	if err != nil || !out.Ok || chain.Head(log) != strings.TrimSpace(string(want)) || !Audit(p, r).Ok {
+		t.Fatalf("head %s, want %s (%v)", chain.Head(log), strings.TrimSpace(string(want)), err)
+	}
+}
+
+func TestActRunsOnceWithStartOnDiskFirst(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	rid, _ := Request(p, r, "agent:a", "write a note", "notes", nil, ts(0))
+	seen, calls := "", 0
+	out, err := Act(p, r, rid, func(q gate.RequestInfo) (any, error) {
+		calls++
+		now, _ := Find(p, r, rid)
+		seen = now.Status
+		return "ok", nil
+	}, ts(1))
+	if err != nil || !out.Ok || seen != gate.Started {
+		t.Fatalf("out %+v, seen %s, err %v", out, seen, err)
+	}
+	if _, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) { calls++; return nil, nil }, ts(2)); !strings.Contains(why(err), "done, not allowed") || calls != 1 {
+		t.Fatalf("second act: %v, calls %d", err, calls)
+	}
+}
+
+func TestFailureIsRecordedAndFinal(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	rid, _ := Request(p, r, "agent:a", "write a note", "notes", nil, ts(0))
+	out, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) { return nil, errors.New("disk full") }, ts(1))
+	q, _ := Find(p, r, rid)
+	if err != nil || out.Ok || out.Reason != "disk full" || q.Status != gate.Failed || !Audit(p, r).Ok {
+		t.Fatalf("out %+v, status %s, err %v", out, q.Status, err)
+	}
+	if _, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) { return 1, nil }, ts(2)); !strings.Contains(why(err), "failed, not allowed") {
+		t.Fatal(err)
+	}
+}
+
+func TestStartedIsNeverRunAgainAndAPersonResolvesIt(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	rid, _ := Request(p, r, "agent:a", "write a note", "notes", nil, ts(0))
+	Update(p, func(log []chain.Link) ([]chain.Link, error) { return gate.Start(r, log, rid, ts(1)) }) // as if the process died after start
+	ran := false
+	if _, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) { ran = true; return nil, nil }, ts(2)); !strings.Contains(why(err), "will not be run again") || ran {
+		t.Fatalf("act on a started request: %v, ran %v", err, ran)
+	}
+	q, err := Resolve(p, r, rid, "person:ops", "the note is there", "", ts(3))
+	if err != nil || q.Status != gate.Done || !Audit(p, r).Ok {
+		t.Fatalf("resolve: %+v %v", q, err)
+	}
+	if _, err := Resolve(p, r, rid, "person:ops", nil, "x", ts(4)); !strings.Contains(why(err), "only a started one") {
+		t.Fatal(err)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	before, _ := os.ReadFile(p)
+	_, err := Request(p, r, "agent:a", "x", "made-up", nil, ts(0))
+	after, _ := os.ReadFile(p)
+	if _, lockErr := os.Stat(p + ".lock"); !strings.Contains(why(err), "unknown rule") || string(before) != string(after) || lockErr == nil {
+		t.Fatalf("a refused change must save nothing and leave no lock: %v", err)
+	}
+	wire, _ := Request(p, r, "agent:a", "wire 9000", "wires", nil, ts(0))
+	run := func() error {
+		_, err := Act(p, r, wire, func(gate.RequestInfo) (any, error) { return 1, nil }, ts(2))
+		return err
+	}
+	answer := func(kind, secret string) error {
+		_, err := Answer(p, r, kind, wire, "person:ana", secret, ts(1))
+		return err
+	}
+	for name, c := range map[string][2]string{
+		"waiting":     {why(run()), "waiting, not allowed"},
+		"no key":      {why(answer("approve", "")), "bad signature"},
+		"wrong key":   {why(answer("approve", strings.Repeat("11", 32))), "bad signature"},
+		"not a key":   {why(answer("approve", "nope")), "not a signing key"},
+		"bad kind":    {why(answer("maybe", sk)), `"approve" or "deny"`},
+		"deny":        {why(answer("deny", sk)), "accepted"},
+		"denied":      {why(run()), "denied, not allowed"},
+		"init again":  {why(Init(p)), "never started over"},
+		"short id":    {why(func() error { _, err := Find(p, r, wire[:5]); return err }()), "request starts with"},
+		"unknown id":  {why(func() error { _, err := Find(p, r, "zzzzzzzz"); return err }()), "request starts with"},
+		"right id":    {why(func() error { _, err := Find(p, r, wire[:8]); return err }()), "accepted"},
+		"clock check": {Now(nil)[19:], "Z"},
+	} {
+		if !strings.Contains(c[0], c[1]) {
+			t.Errorf("%s: got %q, want %q", name, c[0], c[1])
+		}
+	}
+}
+
+func TestClockNeverGoesBackwards(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	Request(p, r, "agent:a", "one", "notes", nil, "2026-11-22T10:00:09Z")
+	Request(p, r, "agent:a", "two", "notes", nil, "2026-11-22T09:00:00Z")
+	log, _ := Load(p)
+	if w := log[1].Entry.(map[string]any)["when"]; len(log) != 2 || w != "2026-11-22T10:00:09Z" {
+		t.Fatalf("second record dated %v", w)
+	}
+}
+
+func TestTamperingIsFound(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	story(t, p, r)
+	good, _ := os.ReadFile(p)
+	os.WriteFile(p, []byte(strings.Replace(string(good), "wire 9000", "wire 90", 1)), 0o644)
+	if v := Audit(p, r); v.Ok || !strings.Contains(v.Reason, "broken link") {
+		t.Errorf("edited: %+v", v)
+	}
+	log, _ := Load(filepath.Join(fixture, "fixture-log.json"))
+	cut := strings.Replace(string(good), `"head": "`+chain.Head(log)+`"`, `"head": "`+strings.Repeat("0", 64)+`"`, 1)
+	os.WriteFile(p, []byte(cut), 0o644)
+	if v := Audit(p, r); v.Ok || !strings.Contains(v.Reason, "cut") {
+		t.Errorf("changed head: %+v", v)
+	}
+	if _, err := Request(p, r, "agent:a", "x", "notes", nil, ts(9)); !strings.Contains(why(err), "cut") {
+		t.Errorf("a bad log must not be written to: %v", err)
+	}
+	for _, junk := range []string{"not json", `{"log": [1], "head": "x"}`, `{"log": []}`} {
+		os.WriteFile(p, []byte(junk), 0o644)
+		if Audit(p, r).Ok {
+			t.Errorf("accepted %q", junk)
+		}
+	}
+}
+
+func TestOneWriterAtATime(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	done := make(chan error, 4)
+	for _, name := range []string{"agent:a", "agent:b", "agent:c", "agent:d"} {
+		go func(who string) {
+			var err error
+			for i := 0; i < 15 && err == nil; i++ {
+				_, err = Request(p, r, who, "note", "notes", i)
+			}
+			done <- err
+		}(name)
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if log, _ := Load(p); len(log) != 60 || !Audit(p, r).Ok {
+		t.Fatalf("%d records", len(log))
+	}
+}
+
+func TestAStaleLockIsReportedNotBroken(t *testing.T) {
+	p := fresh(t)
+	os.WriteFile(p+".lock", nil, 0o600)
+	Wait = 200 * time.Millisecond
+	defer func() { Wait = 5 * time.Second }()
+	_, err := Update(p, func(log []chain.Link) ([]chain.Link, error) { return log, nil })
+	if _, statErr := os.Stat(p + ".lock"); !strings.Contains(why(err), "locked by another writer") || statErr != nil {
+		t.Fatalf("stale lock: %v", err)
+	}
+}

@@ -12,7 +12,7 @@ An AI-driven software factory that builds software from the absolute bottom up:
 2. **Molecules (L1)** — 23 control flow primitives built from axioms (map, filter, retry, pipe...)
 3. **Proteins (L2)** — 16 composition patterns built from molecules (result, option, stream, pool...)
 4. **Cells (L3)** — 11 functional units built from proteins (api-client, router, state-machine...)
-5. **Organs (L4)** — 7 system components built from cells (api-gateway, auth-system, event-bus...)
+5. **Organs (L4)** — 8 system components built from cells (api-gateway, auth-system, event-bus...)
 6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent)
 7. **Factory (L6)** — 3 meta-primitives that build all other levels (factory, council, evolver)
 8. **Ecosystem (L7)** — 3 ecosystem primitives for multi-factory coordination (federation, registry, genesis)
@@ -43,8 +43,8 @@ Level 2: Proteins (16)            option, result, list, iterator, validator, tra
 Level 3: Cells (11)               api-client, cache, middleware, monitor, pipeline, queue, router,
                                    state-machine, store, worker, gate
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 4: Organs (7)               api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
-                                   notification-system, task-engine
+Level 4: Organs (8)               api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
+                                   notification-system, task-engine, keeper
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 5: Organisms (3)            web-service, cli-tool, agent
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
@@ -64,9 +64,9 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 88 |
+| **Unique primitives** | 89 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus chain, signature, record and gate at levels 1 to 3) |
-| **Total implementations** | 398 |
+| **Total implementations** | 402 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 all 256 scored primitives, all 5 dimensions |
@@ -78,13 +78,13 @@ One spec. Three idiomatic implementations. Each language on its own terms:
 
 | Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | Total |
 |----------|----|----|----|----|----|----|-----|-----|-----|-------|
-| **TypeScript** | 19 | 23 | 16 | 11 | 7 | 3 | 3 | 3 | 3 | **88** |
-| **Python** | 19 | 23 | 16 | 11 | 7 | 3 | 3 | 3 | 3 | **88** |
-| **Go** | 19 | 23 | 16 | 11 | 7 | 3 | 3 | 3 | 3 | **88** |
-| **Reasoning** | 19 | 23 | 16 | 11 | 7 | 3 | 3 | 3 | 3 | **88** |
+| **TypeScript** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
+| **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
+| **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
+| **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | **89** |
 | **Rust** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
 | **lunna** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
-| **Total** | 114 | 96 | 66 | 46 | 28 | 12 | 12 | 12 | 12 | **398** |
+| **Total** | 114 | 96 | 66 | 46 | 32 | 12 | 12 | 12 | 12 | **402** |
 
 ### Language-Native Patterns
 

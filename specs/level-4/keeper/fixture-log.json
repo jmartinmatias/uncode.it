@@ -1,0 +1,83 @@
+{
+ "log": [
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "write a note",
+    "rule": "notes",
+    "when": "2026-11-22T10:00:00Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "text": "hi"
+     }
+    }
+   },
+   "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+   "seal": "41350125a2d9d7ebdf12f92c0bf5932ba9608a9fa75e426bd1445ee67af34549"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "notes",
+    "when": "2026-11-22T10:00:01Z",
+    "detail": {
+     "kind": "start",
+     "ref": "41350125a2d9d7ebdf12f92c0bf5932ba9608a9fa75e426bd1445ee67af34549"
+    }
+   },
+   "prev": "41350125a2d9d7ebdf12f92c0bf5932ba9608a9fa75e426bd1445ee67af34549",
+   "seal": "44f34ee5ca9a58bb9e67d64fe965f5b6f10145fa3822b51515968b7f037ab8ee"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "done",
+    "rule": "notes",
+    "when": "2026-11-22T10:00:01Z",
+    "detail": {
+     "kind": "done",
+     "ref": "41350125a2d9d7ebdf12f92c0bf5932ba9608a9fa75e426bd1445ee67af34549",
+     "result": {
+      "written": "hi"
+     }
+    }
+   },
+   "prev": "44f34ee5ca9a58bb9e67d64fe965f5b6f10145fa3822b51515968b7f037ab8ee",
+   "seal": "11ab9fa4317d9aa58e871689ed155c7ef9316caeb21b6892837399d31c36221f"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "wire 9000",
+    "rule": "wires",
+    "when": "2026-11-22T10:00:02Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "amount": 9000
+     }
+    }
+   },
+   "prev": "11ab9fa4317d9aa58e871689ed155c7ef9316caeb21b6892837399d31c36221f",
+   "seal": "e334e4b9ec842b0c6b85bd6f7a7d3fdc2fade1a7257cb843f0f29912f57d29f8"
+  },
+  {
+   "entry": {
+    "who": "person:ana",
+    "what": "approve",
+    "rule": "wires",
+    "when": "2026-11-22T10:00:03Z",
+    "detail": {
+     "kind": "approval",
+     "ref": "e334e4b9ec842b0c6b85bd6f7a7d3fdc2fade1a7257cb843f0f29912f57d29f8",
+     "sig": "ecc69493d85d0b28b12c303e0abed555daa582ab658ce8a5ab5f2e6b1e71aac3c26d15d3d64c3a0d020ed4ad8f820a969a1eee80f68b05e51f8591cce4499109"
+    }
+   },
+   "prev": "e334e4b9ec842b0c6b85bd6f7a7d3fdc2fade1a7257cb843f0f29912f57d29f8",
+   "seal": "36cd5de00f7aefdcbe999ee1015315657a105c64ee41a7749b67bf450f756e0d"
+  }
+ ],
+ "head": "36cd5de00f7aefdcbe999ee1015315657a105c64ee41a7749b67bf450f756e0d"
+}
