@@ -64,3 +64,28 @@ func IterateUntil[T any](step func(T) T, done func(T) bool, maxIter ...int) func
 		return state
 	}
 }
+
+// Report says how an iteration ended. Done is false exactly when the limit stopped it.
+type Report[T any] struct {
+	State T
+	Done  bool
+	Steps int
+}
+
+// IterateUntilReport is IterateUntil that also says how it ended: IterateUntil alone cannot
+// tell "finished" from "gave up at the limit". maxIter defaults to 10000 if not given or not positive.
+func IterateUntilReport[T any](step func(T) T, done func(T) bool, maxIter ...int) func(T) Report[T] {
+	limit := defaultMaxIter
+	if len(maxIter) > 0 && maxIter[0] > 0 {
+		limit = maxIter[0]
+	}
+	return func(state T) Report[T] {
+		steps := 0
+		for steps < limit && !done(state) {
+			state = step(state)
+			steps++
+		}
+		return Report[T]{State: state, Done: done(state), Steps: steps}
+	}
+}
+

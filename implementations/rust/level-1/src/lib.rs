@@ -7,6 +7,7 @@ pub mod filter;
 pub mod guard;
 pub mod if_then;
 pub mod join;
+pub mod r#loop;
 pub mod map;
 pub mod memo;
 pub mod merge;

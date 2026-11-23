@@ -8,7 +8,7 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import (
-    map_over, filter_by, reduce_into, iterate_until,
+    map_over, filter_by, reduce_into, iterate_until, iterate_until_report,
     map_over_async, filter_by_async, reduce_into_async,
     map_with_filter, take_while, drop_while
 )
@@ -358,3 +358,47 @@ class TestComposability:
         result = create_greetings(users)
         
         assert result == ['Hello, Alice!', 'Hello, Charlie!', 'Hello, Diana!']
+
+
+class TestProvedRules:
+    """The spec's own one-argument examples, and S13 to S16 (23 Nov 2026)."""
+
+    def test_s1_s4_s6_the_one_argument_forms_work_as_the_spec_writes_them(self):
+        import operator
+        assert map_over(lambda x: x * 2)([1, 2, 3]) == [2, 4, 6]
+        assert map_over(str.upper)(["a", "b"]) == ["A", "B"]
+        assert filter_by(lambda x: x > 2)([1, 2, 3, 4]) == [3, 4]
+        assert reduce_into(lambda acc, x: acc + x, 0)([1, 2, 3]) == 6
+        assert reduce_into(operator.add, 0)([1, 2, 3]) == 6
+
+    def test_a_function_that_requires_the_index_still_gets_it(self):
+        assert map_over(lambda x, i: f"{i}:{x}")(["a", "b"]) == ["0:a", "1:b"]
+        assert filter_by(lambda x, i: i % 2 == 0)(["a", "b", "c"]) == ["a", "c"]
+        assert reduce_into(lambda acc, x, i: acc + [i], [])(["a", "b"]) == [0, 1]
+
+    def test_s13_the_reporting_form_says_how_it_ended(self):
+        assert iterate_until_report(lambda n: n - 1, lambda n: n <= 0, 100)(5) == {"state": 0, "done": True, "steps": 5}
+        assert iterate_until_report(lambda n: n + 1, lambda n: False, 100)(0) == {"state": 100, "done": False, "steps": 100}
+
+    def test_s14_a_state_that_already_satisfies_the_condition_is_not_stepped(self):
+        steps = []
+        assert iterate_until(lambda n: steps.append(1) or n + 1, lambda n: True)(7) == 7
+        assert not steps
+
+    def test_s15_a_limit_of_zero_takes_no_step(self):
+        assert iterate_until_report(lambda n: n + 1, lambda n: False, 0)(5) == {"state": 5, "done": False, "steps": 0}
+        assert iterate_until(lambda n: n + 1, lambda n: False, 0)(5) == 5
+
+    def test_s16_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def inc(x):
+            return x + 1
+
+        async def big(x):
+            return x > 1
+
+        async def add(acc, x):
+            return acc + x
+
+        assert asyncio.run(map_over_async(lambda x: inc(x))([1, 2])) == [2, 3]
+        assert asyncio.run(filter_by_async(lambda x: big(x))([1, 2, 3])) == [2, 3]
+        assert asyncio.run(reduce_into_async(lambda acc, x: add(acc, x), 0)([1, 2, 3])) == 6

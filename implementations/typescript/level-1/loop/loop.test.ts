@@ -3,6 +3,7 @@ import {
   filterBy,
   reduceInto,
   iterateUntil,
+  iterateUntilReport,
   mapOverAsync,
   filterByAsync,
   reduceIntoAsync,
@@ -247,6 +248,29 @@ async function run() {
       typeof filterByAsync((x: number) => x > 0) === 'function' &&
       typeof reduceIntoAsync((acc: number, x: number) => acc + x, 0) === 'function'
     )
+  })
+
+  // Spec S13 to S16: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: the reporting form says how it ended', () => {
+    const fin = iterateUntilReport((n: number) => n - 1, (n) => n <= 0, 100)(5)
+    const gaveUp = iterateUntilReport((n: number) => n + 1, () => false, 100)(0)
+    return fin.state === 0 && fin.done && fin.steps === 5 && gaveUp.state === 100 && !gaveUp.done && gaveUp.steps === 100
+  })
+  await test('spec S14: a state that already satisfies the condition is not stepped', () => {
+    let steps = 0
+    return iterateUntil((n: number) => { steps++; return n + 1 }, () => true)(7) === 7 && steps === 0
+  })
+  await test('spec S15: a limit of zero takes no step, and a limit that is not a number is the default', () => {
+    const zero = iterateUntilReport((n: number) => n + 1, () => false, 0)(5)
+    const nan = iterateUntilReport((n: number) => n + 1, (n) => n >= 3, NaN)(0)
+    return zero.state === 5 && zero.steps === 0 && nan.state === 3 && nan.done
+  })
+  await test('spec S16: a plain function is waited for, and one that throws gives a rejected promise', async () => {
+    const ok = await mapOverAsync((x: number) => Promise.resolve(x + 1))([1, 2])
+    let caught = ''
+    let thrown = false
+    try { await mapOverAsync((_x: number): number => { throw new Error('boom') })([1]).catch((e: Error) => { caught = e.message }) } catch { thrown = true }
+    return ok.join(',') === '2,3' && caught === 'boom' && !thrown
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

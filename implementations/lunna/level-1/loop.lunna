@@ -1,0 +1,21 @@
+# loop: repeat a step until a condition holds, or a limit is reached. The limit is what makes
+# it always end. The report says how it ended: done is false exactly when the limit stopped it.
+# (The spec's mapOver, filterBy and reduceInto are map.lunna, filter.lunna and reduce.lunna.)
+fn iterate_report(step, done, limit) = s => iterate_from(step, done, limit, s, 0)
+fn iterate_from(step, done, limit, s, steps) = if steps >= limit || done(s) then {done: done(s), state: s, steps: steps} else iterate_from(step, done, limit, step(s), steps + 1)
+fn iterate_until(step, done, limit) = s => iterate_report(step, done, limit)(s).state
+fn step_n(step, n, s) = fold(range(n), s, (acc, i) => step(acc))
+fn small(n) = (if n < 0 then 0 - n else n) % 9
+
+test "S8, S13: it runs until the condition holds, and says so" = iterate_report(n => n - 1, n => n <= 0, 100)(5) == {done: true, state: 0, steps: 5}
+test "S9, S13: the limit stops it, and the report says it gave up" = iterate_report(n => n + 1, n => false, 100)(0) == {done: false, state: 100, steps: 100}
+test "S14: a state that already satisfies the condition is not stepped" = iterate_report(n => fail("stepped"), n => true, 50)(7) == {done: true, state: 7, steps: 0}
+test "S15: a limit of zero or less takes no step" = iterate_until(n => n + 1, n => false, 0)(5) == 5 && iterate_until(n => n + 1, n => false, -3)(5) == 5
+law it_ends_within_the_limit(m: Int, x: Int, p: Pred) = iterate_report(v => v + 1, p, small(m))(small(x)).steps <= small(m) proved "iterate_steps_within_limit"
+law the_result_is_the_step_repeated(m: Int, x: Int, p: Pred) = let r = iterate_report(v => v + 1, p, small(m))(small(x)) in r.state == step_n(v => v + 1, r.steps, small(x)) proved "iterate_result_is_the_step_repeated"
+law the_flag_is_honest(m: Int, x: Int, p: Pred) = let r = iterate_report(v => v + 1, p, small(m))(small(x)) in r.done == p(r.state) proved "iterate_flag_is_honest"
+law it_gives_up_only_at_the_limit(m: Int, x: Int, p: Pred) = let r = iterate_report(v => v + 1, p, small(m))(small(x)) in r.done || r.steps == small(m) proved "iterate_gave_up_only_at_the_limit"
+law it_stops_at_the_first_state_that_is_done(m: Int, x: Int, p: Pred) = let r = iterate_report(v => v + 1, p, small(m))(small(x)) in all(range(r.steps), j => !p(step_n(v => v + 1, j, small(x)))) proved "iterate_stops_at_the_first_done"
+law already_done_takes_no_step(m: Int, x: Any) = iterate_report(v => fail("stepped"), v => true, small(m))(x) == {done: true, state: x, steps: 0} proved "iterate_already_done"
+law a_limit_of_zero_takes_no_step(x: Any, p: Pred) = iterate_report(v => fail("stepped"), p, 0)(x) == {done: p(x), state: x, steps: 0} proved "iterate_limit_zero"
+law a_larger_limit_changes_nothing_once_finished(m: Int, extra: Int, x: Int, p: Pred) = let r = iterate_report(v => v + 1, p, small(m))(small(x)) in !r.done || iterate_report(v => v + 1, p, small(m) + small(extra))(small(x)) == r proved "iterate_larger_limit_same_answer"

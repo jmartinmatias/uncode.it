@@ -158,3 +158,27 @@ func TestCurried(t *testing.T) {
 		}
 	})
 }
+
+// Spec S13 and S14: the rules proved in Lean (23 Nov 2026).
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S13: the reporting form says how it ended", func(t *testing.T) {
+		fin := IterateUntilReport(func(n int) int { return n - 1 }, func(n int) bool { return n <= 0 }, 100)(5)
+		gaveUp := IterateUntilReport(func(n int) int { return n + 1 }, func(int) bool { return false }, 100)(0)
+		if fin.State != 0 || !fin.Done || fin.Steps != 5 || gaveUp.State != 100 || gaveUp.Done || gaveUp.Steps != 100 {
+			t.Fatalf("%+v %+v", fin, gaveUp)
+		}
+	})
+	t.Run("spec S14: a state that already satisfies the condition is not stepped", func(t *testing.T) {
+		steps := 0
+		got := IterateUntil(func(n int) int { steps++; return n + 1 }, func(int) bool { return true })(7)
+		if got != 7 || steps != 0 {
+			t.Fatalf("got %d after %d steps", got, steps)
+		}
+	})
+	t.Run("the plain form and the reporting form agree on the state", func(t *testing.T) {
+		step, done := func(n int) int { return n * 2 }, func(n int) bool { return n > 50 }
+		if IterateUntil(step, done, 20)(1) != IterateUntilReport(step, done, 20)(1).State {
+			t.Fatal("they differ")
+		}
+	})
+}

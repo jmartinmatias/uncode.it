@@ -56,13 +56,39 @@ export const iterateUntil = <S>(
   done: (state: S) => boolean,
   maxIter = 10_000,
 ): (initial: S) => S => {
-  const limit = Math.min(Math.max(1, maxIter), MAX_ITER_CAP)
+  const report = iterateUntilReport(step, done, maxIter)
+  return (initial) => report(initial).state
+}
+
+/** How an iteration ended. `done` is false exactly when the limit stopped it. */
+export interface IterationReport<S> {
+  readonly state: S
+  readonly done: boolean
+  readonly steps: number
+}
+
+/**
+ * Like `iterateUntil`, and also says how it ended. `iterateUntil` alone cannot tell
+ * "finished" from "gave up at the limit".
+ *
+ * The limit: a number that is not finite falls back to the default (before, NaN meant no step
+ * at all was taken, silently); zero or less means no step is taken; the cap is one million.
+ */
+export const iterateUntilReport = <S>(
+  step: (state: S) => S,
+  done: (state: S) => boolean,
+  maxIter = 10_000,
+): (initial: S) => IterationReport<S> => {
+  const wanted = Number.isFinite(maxIter) ? Math.floor(maxIter) : 10_000
+  const limit = Math.min(Math.max(0, wanted), MAX_ITER_CAP)
   return (initial) => {
     let state = initial
-    for (let i = 0; i < limit && !done(state); i++) {
+    let steps = 0
+    while (steps < limit && !done(state)) {
       state = step(state)
+      steps++
     }
-    return state
+    return { state, done: Boolean(done(state)), steps }
   }
 }
 
@@ -75,7 +101,9 @@ export const iterateUntil = <S>(
 export const mapOverAsync = <T, U>(
   fn: (item: T, index: number) => U | Promise<U>,
 ): (items: readonly T[]) => Promise<U[]> =>
-  (items) => Promise.all(items.map((item, i) => fn(item, i)))
+  // Each call is started inside a promise, so a plain function that throws straight away gives
+  // a rejected promise and not an exception thrown past .catch().
+  (items) => Promise.all(items.map((item, i) => new Promise<U>((resolve) => resolve(fn(item, i)))))
 
 /**
  * Async variant of `filterBy` -- predicates run concurrently.
@@ -115,6 +143,7 @@ export default {
   filterBy,
   reduceInto,
   iterateUntil,
+  iterateUntilReport,
   mapOverAsync,
   filterByAsync,
   reduceIntoAsync,

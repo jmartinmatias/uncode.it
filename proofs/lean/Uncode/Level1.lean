@@ -1642,4 +1642,112 @@ theorem guard_again (conds : List ((α → Bool) × String)) (x : α) (h : guard
 
 end guard
 
+/-! ## loop: repeat a step until a condition holds, or a limit is reached
+
+`iterate step done limit s` gives the final state, whether it ended because the condition held,
+and how many steps were taken. The limit is what makes it always end.
+
+The brick's other three functions (mapOver, filterBy, reduceInto) are map, filter and reduce,
+proved above. -/
+
+section loop
+
+/-- A step applied `n` times. -/
+def stepN (step : α → α) : Nat → α → α
+  | 0, s => s
+  | n + 1, s => stepN step n (step s)
+
+/-- The final state, whether the condition held at the end, and the number of steps taken. -/
+def iterate (step : α → α) (done : α → Bool) : Nat → α → α × Bool × Nat
+  | 0, s => (s, done s, 0)
+  | n + 1, s =>
+    if done s then (s, true, 0)
+    else ((iterate step done n (step s)).1, (iterate step done n (step s)).2.1, (iterate step done n (step s)).2.2 + 1)
+
+/-- It always ends, within the limit. -/
+theorem iterate_steps_within_limit (step : α → α) (done : α → Bool) (limit : Nat) (s : α) :
+    (iterate step done limit s).2.2 ≤ limit := by
+  induction limit generalizing s with
+  | zero => simp [iterate]
+  | succ n ih =>
+    unfold iterate
+    by_cases h : done s
+    · simp [h]
+    · simp only [h]; have := ih (step s); simp; omega
+
+/-- The final state is the starting state with the step applied exactly that many times. -/
+theorem iterate_result_is_the_step_repeated (step : α → α) (done : α → Bool) (limit : Nat) (s : α) :
+    (iterate step done limit s).1 = stepN step (iterate step done limit s).2.2 s := by
+  induction limit generalizing s with
+  | zero => simp [iterate, stepN]
+  | succ n ih =>
+    unfold iterate
+    by_cases h : done s
+    · simp [h, stepN]
+    · simp only [h]; simp [stepN, ih (step s)]
+
+/-- The flag says exactly whether the condition holds for the final state. -/
+theorem iterate_flag_is_honest (step : α → α) (done : α → Bool) (limit : Nat) (s : α) :
+    (iterate step done limit s).2.1 = done (iterate step done limit s).1 := by
+  induction limit generalizing s with
+  | zero => simp [iterate]
+  | succ n ih =>
+    unfold iterate
+    by_cases h : done s
+    · simp [h]
+    · simp only [h]; simpa using ih (step s)
+
+/-- If it did not finish, it used every step it was allowed: it was the limit that stopped it. -/
+theorem iterate_gave_up_only_at_the_limit (step : α → α) (done : α → Bool) (limit : Nat) (s : α)
+    (h : (iterate step done limit s).2.1 = false) : (iterate step done limit s).2.2 = limit := by
+  induction limit generalizing s with
+  | zero => simp [iterate]
+  | succ n ih =>
+    unfold iterate at h ⊢
+    by_cases hd : done s
+    · simp [hd] at h
+    · simp only [hd] at h ⊢; have := ih (step s) (by simpa using h); simp; omega
+
+/-- It never steps past a state where the condition holds: no state before the last one had it. -/
+theorem iterate_stops_at_the_first_done (step : α → α) (done : α → Bool) (limit : Nat) (s : α) (j : Nat)
+    (hj : j < (iterate step done limit s).2.2) : done (stepN step j s) = false := by
+  induction limit generalizing s j with
+  | zero => simp [iterate] at hj
+  | succ n ih =>
+    unfold iterate at hj
+    by_cases hd : done s
+    · simp [hd] at hj
+    · simp only [hd] at hj
+      cases j with
+      | zero => simpa [stepN] using hd
+      | succ k => exact ih (step s) k (by simpa using hj)
+
+/-- A state where the condition already holds is returned as it is, with no step taken. -/
+theorem iterate_already_done (step : α → α) (done : α → Bool) (limit : Nat) (s : α) (h : done s = true) :
+    iterate step done limit s = (s, true, 0) := by
+  cases limit <;> simp [iterate, h]
+
+/-- A limit of zero takes no step. -/
+theorem iterate_limit_zero (step : α → α) (done : α → Bool) (s : α) :
+    iterate step done 0 s = (s, done s, 0) := rfl
+
+/-- Once it has finished within a limit, a larger limit changes nothing. -/
+theorem iterate_larger_limit_same_answer (step : α → α) (done : α → Bool) (limit extra : Nat) (s : α)
+    (h : (iterate step done limit s).2.1 = true) :
+    iterate step done (limit + extra) s = iterate step done limit s := by
+  induction limit generalizing s with
+  | zero =>
+    have hd : done s = true := by simpa [iterate] using h
+    rw [iterate_already_done step done _ s hd, iterate_already_done step done _ s hd]
+  | succ n ih =>
+    have : n + 1 + extra = (n + extra) + 1 := by omega
+    rw [this]
+    unfold iterate at h ⊢
+    by_cases hd : done s
+    · simp [hd]
+    · simp only [hd] at h ⊢
+      rw [ih (step s) (by simpa using h)]
+
+end loop
+
 end Uncode.L1

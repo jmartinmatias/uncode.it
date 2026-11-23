@@ -16,6 +16,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any, Awaitable, Callable, Iterable, Optional, TypeVar, Union
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "filter_by",
     "reduce_into",
     "iterate_until",
+    "iterate_until_report",
     "map_over_async",
     "filter_by_async",
     "reduce_into_async",
@@ -33,6 +35,38 @@ __all__ = [
 
 T = TypeVar("T")
 U = TypeVar("U")
+
+
+# -- helpers ----------------------------------------------------------------
+
+def _indexed(fn: Callable[..., Any], without_index: int) -> Callable[..., Any]:
+    """*fn* as a function that always takes the index last.
+
+    The index is handed over only to a function that requires it (more required positional
+    parameters than the call without it supplies). Before 23 Nov 2026 it was always passed, so
+    the spec's own first examples failed: ``map_over(lambda x: x * 2)`` raised TypeError.
+    """
+    try:
+        params = inspect.signature(fn).parameters.values()
+        required = [
+            p for p in params
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            and p.default is inspect.Parameter.empty
+        ]
+        wants_index = len(required) > without_index
+    except (ValueError, TypeError):
+        wants_index = False
+    if wants_index:
+        return fn
+    return lambda *args: fn(*args[:without_index])
+
+
+async def _settle(value: Any) -> Any:
+    """Await whatever came back if it can be awaited: a plain function that returns a coroutine
+    (lambda x: fetch(x)) used to have its un-run coroutine taken as the answer."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
 
 
 # -- core primitives ---------------------------------------------------------
@@ -47,8 +81,10 @@ def map_over(fn: Callable[[T, int], U]) -> Callable[[Iterable[T]], list[U]]:
         Curried function that transforms iterables.
     """
 
+    call = _indexed(fn, 1)
+
     def _mapper(items: Iterable[T]) -> list[U]:
-        return [fn(item, idx) for idx, item in enumerate(items)]
+        return [call(item, idx) for idx, item in enumerate(items)]
 
     return _mapper
 
@@ -63,8 +99,10 @@ def filter_by(predicate: Callable[[T, int], bool]) -> Callable[[Iterable[T]], li
         Curried filter function.
     """
 
+    call = _indexed(predicate, 1)
+
     def _filterer(items: Iterable[T]) -> list[T]:
-        return [item for idx, item in enumerate(items) if predicate(item, idx)]
+        return [item for idx, item in enumerate(items) if call(item, idx)]
 
     return _filterer
 
@@ -83,10 +121,12 @@ def reduce_into(
         Curried reducer function.
     """
 
+    call = _indexed(reducer, 2)
+
     def _reducer(items: Iterable[T]) -> U:
         acc = initial
         for idx, item in enumerate(items):
-            acc = reducer(acc, item, idx)
+            acc = call(acc, item, idx)
         return acc
 
     return _reducer
@@ -121,16 +161,38 @@ def iterate_until(
 
 # -- async variants ----------------------------------------------------------
 
+def iterate_until_report(
+    step: Callable[[T], T],
+    done: Callable[[T], bool],
+    max_iter: int = 10_000,
+) -> Callable[[T], dict[str, Any]]:
+    """Like ``iterate_until``, and also says how it ended.
+
+    Returns ``{"state": ..., "done": bool, "steps": int}``. ``done`` is False exactly when the
+    limit stopped it: ``iterate_until`` alone cannot tell "finished" from "gave up".
+    """
+    limit = max(0, int(max_iter))
+
+    def _iterator(initial: T) -> dict[str, Any]:
+        state, steps = initial, 0
+        while steps < limit and not done(state):
+            state = step(state)
+            steps += 1
+        return {"state": state, "done": bool(done(state)), "steps": steps}
+
+    return _iterator
+
+
 def map_over_async(
     fn: Union[Callable[[T, int], U], Callable[[T, int], Awaitable[U]]],
 ) -> Callable[[Iterable[T]], Awaitable[list[U]]]:
     """Async variant of ``map_over``."""
-    is_async = asyncio.iscoroutinefunction(fn)
+    call = _indexed(fn, 1)
 
     async def _mapper(items: Iterable[T]) -> list[U]:
         results: list[U] = []
         for idx, item in enumerate(items):
-            result = await fn(item, idx) if is_async else fn(item, idx)
+            result = await _settle(call(item, idx))
             results.append(result)
         return results
 
@@ -141,12 +203,12 @@ def filter_by_async(
     predicate: Union[Callable[[T, int], bool], Callable[[T, int], Awaitable[bool]]],
 ) -> Callable[[Iterable[T]], Awaitable[list[T]]]:
     """Async variant of ``filter_by``."""
-    is_async = asyncio.iscoroutinefunction(predicate)
+    call = _indexed(predicate, 1)
 
     async def _filterer(items: Iterable[T]) -> list[T]:
         results: list[T] = []
         for idx, item in enumerate(items):
-            match = await predicate(item, idx) if is_async else predicate(item, idx)
+            match = await _settle(call(item, idx))
             if match:
                 results.append(item)
         return results
@@ -159,12 +221,12 @@ def reduce_into_async(
     initial: U,
 ) -> Callable[[Iterable[T]], Awaitable[U]]:
     """Async variant of ``reduce_into``."""
-    is_async = asyncio.iscoroutinefunction(reducer)
+    call = _indexed(reducer, 2)
 
     async def _reducer(items: Iterable[T]) -> U:
         acc = initial
         for idx, item in enumerate(items):
-            acc = await reducer(acc, item, idx) if is_async else reducer(acc, item, idx)
+            acc = await _settle(call(acc, item, idx))
         return acc
 
     return _reducer

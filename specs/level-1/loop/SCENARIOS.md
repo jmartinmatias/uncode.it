@@ -38,3 +38,18 @@
 
 ## S12: Async mapOver
 - mapOverAsync(async x => fetch(x))(urls) → Promise<responses[]>
+
+## S13: The reporting form says how it ended
+- step n => n - 1, done n => n <= 0, from 5, limit 100 → { state: 0, done: true, steps: 5 }
+- step n => n + 1, done () => false, from 0, limit 100 → { state: 100, done: false, steps: 100 }
+
+## S14: A state that already satisfies the condition is not stepped
+- step counts its calls; done () => true; from 7
+- Expected: 7, with the step never called
+
+## S15: A limit of zero takes no step
+- step n => n + 1, done () => false, limit 0, from 5
+- Expected: 5 (Go: the default limit applies instead)
+
+## S16: A plain function that returns a promise is waited for (async variants)
+- mapOverAsync(x => promise of x + 1)([1, 2]) → [2, 3]
