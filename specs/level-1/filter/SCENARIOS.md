@@ -36,3 +36,15 @@
 
 ## S12: Objects
 - filter(x => x.active)([{ id: 1, active: true }, { id: 2, active: false }]) → [{ id: 1, active: true }]
+
+## S13: The predicate is called exactly once per element
+- filter with a predicate that keeps the first of each value, by remembering what it has seen, over [1, 2, 1, 3, 2]
+- Expected: [1, 2, 3]
+
+## S14: An optional second parameter does not receive the index (Python)
+- predicate (x, strict=False) => x > 0 if not strict else x > 1, over [1, -1, 2]
+- Expected: [1, 2]
+
+## S15: A plain function that returns a promise is waited for (async variant)
+- filterAsync(x => promise of (x > 1))([1, 2, 3])
+- Expected: [2, 3], not everything

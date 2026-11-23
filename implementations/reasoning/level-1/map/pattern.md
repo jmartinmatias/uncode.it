@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Map — Reasoning Pattern
@@ -49,6 +49,13 @@ Map is inherently parallelizable: each item is transformed independently, so all
 - **The result is always ordered by input position**, regardless of which transformation finishes first. Concurrent map is not race — it returns all results, not just the first.
 
 When a transformation can fail, decide upfront: fail-fast (stop on first error) or fail-tolerant (collect all results including errors, then decide).
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean`.
+- **Same number of items, same order.** Each result sits where its source sat.
+- **Each item is looked at exactly once.** No skipping, no doing one twice.
+- **Applying "leave as it is" changes nothing; two passes in a row are one pass that does both.**
+- **A collection in parts can be handled part by part** and the results joined.
 
 ## Antidote
 **reduce** — When mapping produces a collection but you need a single answer, reduce collapses the mapped results into one conclusion.

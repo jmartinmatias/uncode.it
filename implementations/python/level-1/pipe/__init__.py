@@ -11,6 +11,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import functools
 from typing import Any, Awaitable, Callable, Union
 
@@ -42,6 +43,15 @@ def pipe(*functions: Callable[..., Any]) -> Callable[[Any], Any]:
     return _piped
 
 
+async def _settle(value: Any) -> Any:
+    """Await whatever came back if it can be awaited. Asking "is fn a coroutine function?" misses a
+    plain function that returns a coroutine (lambda x: fetch(x)), whose coroutine was then used
+    un-run, as if it were the answer."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 def pipe_async(
     *functions: Union[Callable[..., Any], Callable[..., Awaitable[Any]]],
 ) -> Callable[[Any], Awaitable[Any]]:
@@ -62,18 +72,16 @@ def pipe_async(
 
     if len(functions) == 1:
         fn = functions[0]
-        if asyncio.iscoroutinefunction(fn):
-            return fn
 
         async def _wrapped(x: Any) -> Any:
-            return fn(x)
+            return await _settle(fn(x))
 
         return _wrapped
 
     async def _piped(x: Any) -> Any:
         result = x
         for fn in functions:
-            result = await fn(result) if asyncio.iscoroutinefunction(fn) else fn(result)
+            result = await _settle(fn(result))
         return result
 
     return _piped

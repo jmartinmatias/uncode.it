@@ -12,6 +12,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any, Awaitable, Callable, Iterable, TypeVar, Union
 
 __all__ = [
@@ -26,6 +27,37 @@ A = TypeVar("A")
 B = TypeVar("B")
 
 _SENTINEL: object = object()
+
+
+def _accepts_index(fn: Callable[..., Any], without_index: int = 2) -> bool:
+    """True when *fn* cannot be called without the index: it has more required positional
+    parameters than the call without it supplies.
+
+    The index is never guessed into an optional parameter. Before 23 Nov 2026 any second
+    positional parameter received it, so the index was always passed, so an ordinary two-argument reducer
+    (``operator.add``, ``lambda acc, x: acc + x``) raised TypeError, and ``reduce(min)([3, 9, 4])``
+    gave 1: the positions were compared along with the values.
+    """
+    try:
+        sig = inspect.signature(fn)
+    except (ValueError, TypeError):
+        return False
+    required = [
+        p
+        for p in sig.parameters.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        and p.default is inspect.Parameter.empty
+    ]
+    return len(required) > without_index
+
+
+async def _settle(value: Any) -> Any:
+    """Await whatever came back if it can be awaited. Asking "is fn a coroutine function?" misses a
+    plain function that returns a coroutine (lambda x: fetch(x)), whose coroutine was then used
+    un-run, as if it were the answer."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
 
 
 # -- reduce ------------------------------------------------------------------
@@ -48,6 +80,7 @@ def reduce(
         TypeError: If no *initial_value* and collection is empty.
     """
     has_initial = initial_value is not _SENTINEL
+    step = reducer if _accepts_index(reducer) else (lambda acc, item, _idx: reducer(acc, item))  # type: ignore[call-arg]
 
     def _reduce(collection: Iterable[A]) -> B:
         items = list(collection)
@@ -64,7 +97,7 @@ def reduce(
             start = 1
 
         for idx in range(start, len(items)):
-            acc = reducer(acc, items[idx], idx)
+            acc = step(acc, items[idx], idx)
 
         return acc
 
@@ -90,7 +123,7 @@ def reduce_async(
         An async function ``(collection) -> accumulated_result``.
     """
     has_initial = initial_value is not _SENTINEL
-    is_async = asyncio.iscoroutinefunction(reducer)
+    step = reducer if _accepts_index(reducer) else (lambda acc, item, _idx: reducer(acc, item))  # type: ignore[call-arg]
 
     async def _reduce(collection: Iterable[A]) -> B:
         items = list(collection)
@@ -107,7 +140,7 @@ def reduce_async(
             start = 1
 
         for idx in range(start, len(items)):
-            acc = await reducer(acc, items[idx], idx) if is_async else reducer(acc, items[idx], idx)
+            acc = await _settle(step(acc, items[idx], idx))
 
         return acc
 

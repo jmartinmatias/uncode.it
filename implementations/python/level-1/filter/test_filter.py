@@ -395,3 +395,33 @@ class TestEdgeCases:
         result = length_filter(mixed)
         
         assert result == ["hello"]  # "hello" has length 5 > 2, [1, 2] has length 2 which is not > 2
+
+
+class TestProvedRules:
+    """Spec S13 to S15: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_the_predicate_is_called_exactly_once_per_element(self):
+        seen = set()
+
+        def first_of_each(x):
+            if x in seen:
+                return False
+            seen.add(x)
+            return True
+
+        assert filter(first_of_each)([1, 2, 1, 3, 2]) == [1, 2, 3]
+
+    def test_s14_an_optional_second_parameter_does_not_receive_the_index(self):
+        assert filter(lambda x, strict=False: x > 1 if strict else x > 0)([1, -1, 2]) == [1, 2]
+
+    def test_s14_a_predicate_that_requires_the_index_gets_it(self):
+        assert filter(lambda x, i: i % 2 == 0)(["a", "b", "c"]) == ["a", "c"]
+
+    def test_truthy_is_pythons_own_rule(self):
+        assert filter(lambda x: x)([1, "yes", [], {}, 0, "", [0]]) == [1, "yes", [0]]
+
+    def test_s15_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def big(x):
+            return x > 1
+
+        assert asyncio.run(filter_async(lambda x: big(x))([1, 2, 3])) == [2, 3]

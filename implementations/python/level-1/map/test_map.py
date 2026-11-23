@@ -108,9 +108,9 @@ class TestMap:
 
     def test_should_work_with_complex_transformations(self):
         """Should work with complex transformation logic."""
-        def process_user(user, i=None):
+        def process_user(user, i):  # the index goes only to a function that requires it (spec, 23 Nov 2026)
             return {
-                'id': i if i is not None else 0,
+                'id': i,
                 'name': user['name'].upper(),
                 'email': f"{user['name'].lower()}@example.com",
                 'is_admin': user.get('admin', False)
@@ -439,3 +439,26 @@ class TestEdgeCases:
         # Compare with some tolerance for floating point arithmetic
         for i, (actual, expect) in enumerate(zip(result, expected)):
             assert abs(actual - expect) < 0.001, f"Mismatch at index {i}"
+
+
+class TestProvedRules:
+    """Spec S13 to S15: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_fn_is_called_exactly_once_per_element_in_order(self):
+        seen = []
+        assert map(lambda x: seen.append(x) or x.upper())(["a", "b", "c"]) == ["A", "B", "C"]
+        assert seen == ["a", "b", "c"]
+
+    def test_s14_an_optional_second_parameter_does_not_receive_the_index(self):
+        assert map(round)([1.26, 2.57, 3.14159]) == [1, 3, 3]
+        assert map(lambda x, y=10: x + y)([1, 2]) == [11, 12]
+        assert map(lambda *args: args)([5, 6]) == [(5,), (6,)]
+
+    def test_s14_a_function_that_requires_the_index_gets_it(self):
+        assert map(lambda x, i: (i, x))(["a", "b"]) == [(0, "a"), (1, "b")]
+
+    def test_s15_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def inc(x):
+            return x + 1
+
+        assert asyncio.run(map_async(lambda x: inc(x))([1, 2])) == [2, 3]

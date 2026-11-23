@@ -1,0 +1,21 @@
+# filter: keep the elements that pass a test, in order. lunna has filter built in; this is the
+# curried, pipeable form the spec asks for, with the laws that hold for it.
+fn keeper(p) = xs => filter(xs, p)
+fn keeper_indexed(p) = xs => fold(xs, {i: 0, out: []}, (s, x) => {i: s.i + 1, out: if p(x, s.i) then s.out + [x] else s.out}).out
+# Is `small` what is left of `big` after leaving elements out, in order?
+fn left_out(small, big) = fold(big, small, (rest, x) => if len(rest) > 0 && first_of(rest) == x then drop_first(rest) else rest) == []
+fn first_of(xs) = fold(xs, {seen: false, v: nothing}, (s, x) => if s.seen then s else {seen: true, v: x}).v
+fn drop_first(xs) = fold(xs, {out: [], skipped: false}, (s, x) => if s.skipped then {out: s.out + [x], skipped: true} else {out: [], skipped: true}).out
+fn is_string(x) = type(x) == "string"
+
+test "S1: keeps what passes, in order" = keeper(x => x > 0)([5, -1, 3, 0, 8]) == [5, 3, 8]
+test "no match and an empty collection give an empty collection" = keeper(x => false)([1, 2]) == [] && keeper(x => true)([]) == []
+test "the index variant hands over the position" = keeper_indexed((x, i) => i % 2 == 0)(["a", "b", "c"]) == ["a", "c"]
+law nothing_is_invented_and_order_is_kept(xs: List, p: Pred) = left_out(keeper(p)(xs), xs) proved "filter_keeps_order"
+law everything_kept_passes(xs: List, p: Pred) = all(keeper(p)(xs), x => p(x)) proved "filter_kept_pass"
+law everything_that_passes_is_kept(xs: List, p: Pred) = len(keeper(p)(xs)) == len(filter(xs, x => p(x))) && all(xs, x => !p(x) || any(keeper(p)(xs), y => y == x)) proved "filter_keeps_all_that_pass"
+law never_longer(xs: List, p: Pred) = len(keeper(p)(xs)) <= len(xs) proved "filter_not_longer"
+law twice_is_once(xs: List, p: Pred) = keeper(p)(keeper(p)(xs)) == keeper(p)(xs) proved "filter_twice"
+law two_filters_are_one(xs: List, p: Pred) = keeper(is_string)(keeper(p)(xs)) == keeper(x => p(x) && is_string(x))(xs) proved "filter_then_filter"
+law all_or_none(xs: List) = keeper(x => true)(xs) == xs && keeper(x => false)(xs) == [] proved "filter_all_or_none"
+law filter_after_map(a: Int, b: Int, c: Int, f: Fn, p: Pred) = keeper(p)(map([a, b, c], f)) == map(keeper(x => p(f(x)))([a, b, c]), f) proved "filter_after_map"

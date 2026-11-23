@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Filter — Reasoning Pattern
@@ -40,6 +40,13 @@ You're researching solutions to a performance problem. You find 30 articles. Fil
 - **map**: Filter first, then transform the survivors
 - **reduce**: Filter to the relevant subset, then aggregate
 - **guard**: Filter is guard applied to collections rather than single values
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean`.
+- **Nothing is invented and the order is kept.** The result is the collection with items left out.
+- **Everything kept passes the test, and everything that passes is kept.** Be clear what "passes" means before you start: an empty answer may or may not count.
+- **Each item is judged exactly once.** A test that remembers what it has seen (keep the first of each) depends on this.
+- **Filtering twice with the same test is filtering once; two tests in a row are one test that asks for both.**
 
 ## Antidote
 **merge** — When filtering has narrowed your view too aggressively, merge brings discarded perspectives back into consideration.

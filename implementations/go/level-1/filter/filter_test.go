@@ -158,3 +158,29 @@ func TestFilterSimple(t *testing.T) {
 		}
 	})
 }
+
+// Spec S13: the predicate is called exactly once per element (23 Nov 2026).
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S13: a predicate that remembers what it has seen", func(t *testing.T) {
+		seen := map[int]bool{}
+		calls := 0
+		firstOfEach := func(x int) bool {
+			calls++
+			if seen[x] {
+				return false
+			}
+			seen[x] = true
+			return true
+		}
+		got := FilterSimple(firstOfEach)([]int{1, 2, 1, 3, 2})
+		if len(got) != 3 || got[0] != 1 || got[1] != 2 || got[2] != 3 || calls != 5 {
+			t.Fatalf("got %v after %d calls", got, calls)
+		}
+	})
+	t.Run("no match gives an empty, non-nil slice", func(t *testing.T) {
+		got := FilterSimple(func(int) bool { return false })([]int{1, 2})
+		if got == nil || len(got) != 0 {
+			t.Fatalf("got %v", got)
+		}
+	})
+}

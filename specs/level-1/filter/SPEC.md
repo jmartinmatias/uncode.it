@@ -26,3 +26,12 @@ Where:
 - Async variant: `filterAsync` — awaits predicate for each element
 - Composable: filter(predicate) returns a function, pipeable
 - Curried: filter(predicate) returns a function waiting for the collection
+
+## Rules proved in Lean and checked in every language (23 Nov 2026)
+- **Nothing is invented and the order is kept**: the result is the collection with elements left out.
+- **Everything kept passes the test, and everything that passes is kept.**
+- **Never longer than the input. Filtering twice with the same test is filtering once. Two filters in a row are one filter that asks for both.**
+- **The predicate is called exactly once per element, in order.** A predicate that remembers what it has seen (keep the first of each value) must work.
+- **"Truthy" is the language's own rule.** In TypeScript an empty list or object passes; in Python an empty list, dict or string does not. (The line above that lists `{}` and `[]` as passing describes TypeScript.) Go predicates return a boolean.
+- **The index** follows the rule in the map spec: in Python only a predicate that requires it receives it.
+- **Whatever the predicate returns is waited for** in the async variant before it is judged.

@@ -156,6 +156,18 @@ async function run() {
     }
   })
 
+  // Spec S13 to S15: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: an ordinary two-argument reducer works', () => {
+    return reduce((acc: number, x: number) => acc + x, 0)([1, 2, 3]) === 6
+  })
+  await test('spec S14: an explicit undefined start value is a start value', () => {
+    const add = (acc: number | undefined, x: number) => (acc ?? 100) + x
+    return (reduce as (...a: unknown[]) => (c: number[]) => unknown)(add, undefined)([1, 2]) === 103
+  })
+  await test('spec S15: a plain function that returns a promise is waited for', async () => {
+    return (await reduceAsync((acc: number, x: number) => Promise.resolve(acc + x), 0)([1, 2, 3])) === 6
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`reduce: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

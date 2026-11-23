@@ -6,17 +6,10 @@ package filter
 // Curried: Filter(pred) returns a function waiting for the collection.
 func Filter[T any](pred func(T, int) bool) func([]T) []T {
 	return func(col []T) []T {
-		// Pre-count matches to allocate exact capacity.
-		n := 0
-		for i, v := range col {
-			if pred(v, i) {
-				n++
-			}
-		}
-		if n == 0 {
-			return []T{}
-		}
-		result := make([]T, 0, n)
+		// The predicate is called exactly once per element, in order. An earlier version called it
+		// twice (once to count, once to collect), so a predicate that remembers what it has seen,
+		// such as "keep the first of each value", kept nothing.
+		result := make([]T, 0, len(col))
 		for i, v := range col {
 			if pred(v, i) {
 				result = append(result, v)

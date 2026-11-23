@@ -24,3 +24,10 @@ Where:
 - Must preserve type safety through the chain (in typed languages)
 - Async variant: `pipeAsync` — handles promise/future-returning functions, awaiting each before passing to the next
 - Error propagation: if any function throws/errors, subsequent functions do not execute
+
+## Rules proved in Lean and checked in every language (23 Nov 2026)
+- **An empty pipe changes nothing; a pipe of one step is that step.**
+- **Steps run left to right, each exactly once**, each given what the one before returned.
+- **Pipes join end to end**: one long pipe is the first part, then the second.
+- **When a step fails, its error comes out and no later step runs.**
+- **Whatever a step returns is waited for** in the async variant before it is handed on: a plain function that returns a promise or coroutine is run to its end.

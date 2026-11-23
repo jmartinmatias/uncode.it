@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Reduce — Reasoning Pattern
@@ -41,6 +41,13 @@ A jury deliberates. The accumulator starts as "undecided." Each piece of evidenc
 - **filter**: Reduce only the relevant items
 - **pair**: Reduce can build pairs of (conclusion, confidence) at each step
 - **identity**: Reduce with identity as the combiner yields the last item — a useful degenerate case
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean`.
+- **With a starting point, an empty collection gives the starting point back.** Without one, an empty collection has no answer, and a single item is the answer as it stands.
+- **A collection in parts can be combined part by part**: combine the first part, then carry on from there.
+- **Counting, transforming each item and keeping some items are all forms of combining.**
+- **"No starting point" and "an empty starting point" are different things.** Say which you mean.
 
 ## Antidote
 **split** — When reduce collapses too eagerly into one conclusion, split forces you to maintain multiple parallel conclusions before deciding.

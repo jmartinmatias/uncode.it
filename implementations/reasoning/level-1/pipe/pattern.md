@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Pipe — Reasoning Pattern
@@ -41,6 +41,13 @@ Making a career decision: Start with "I have a job offer." Step 1: Clarify what 
 - **guard**: Validate intermediate results before passing them to the next step
 - **try-catch**: Wrap individual steps to handle failures without breaking the whole pipeline
 - **compose**: Pipe is the N-ary generalization of compose
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean`.
+- **No steps means no change; one step is that step.**
+- **Steps run in the order written, each once**, each taking what the one before produced.
+- **Pipelines join end to end**: a long one is the first part followed by the second.
+- **When a step fails, that failure is the outcome and nothing after it runs.**
 
 ## Antidote
 **split** — When a linear pipeline creates tunnel vision, split forces you to consider multiple perspectives at the same stage rather than funneling everything through a single path.

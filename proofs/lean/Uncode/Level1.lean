@@ -972,4 +972,176 @@ theorem race_success_implies_settled_success (runs : List (Run ε α)) (a : α)
 
 end race
 
+/-! ## map, filter, reduce and pipe: working through a collection, and chaining steps
+
+Collections are lists. `map`, `filter` and `reduce` are Lean's own `List.map`, `List.filter` and
+`List.foldl`: the theorems state, for those, exactly what the specs promise.
+
+What is not modelled: a function that changes the collection while it is being walked, and how
+often a function with side effects is called (each implementation is tested for "exactly once"). -/
+
+section collections
+variable {γ : Type u}
+
+/-- map keeps the number of elements. -/
+theorem map_keeps_length (f : α → β) (l : List α) : (l.map f).length = l.length := by simp
+
+/-- map keeps the order: what is at position `i` afterwards is `f` of what was there before. -/
+theorem map_keeps_positions (f : α → β) (l : List α) (i : Nat) : (l.map f)[i]? = (l[i]?).map f := by simp
+
+/-- Mapping the identity changes nothing. -/
+theorem map_identity (l : List α) : l.map id = l := by simp
+
+/-- Two maps in a row are one map of the two functions chained. -/
+theorem map_then_map (f : α → β) (g : β → γ) (l : List α) : (l.map f).map g = l.map (fun x => g (f x)) := by
+  simp
+
+/-- map works piece by piece: a collection in two parts can be mapped part by part. -/
+theorem map_over_parts (f : α → β) (l₁ l₂ : List α) : (l₁ ++ l₂).map f = l₁.map f ++ l₂.map f := by simp
+
+/-- The variant that also hands the position to the function keeps the number of elements too. -/
+theorem mapIdx_keeps_length (f : Nat → α → β) (l : List α) : (l.mapIdx f).length = l.length := by simp
+
+/-- filter invents nothing and keeps the order: its result is the collection with elements left out. -/
+theorem filter_keeps_order (p : α → Bool) (l : List α) : (l.filter p).Sublist l := List.filter_sublist
+
+/-- Everything filter keeps passes the test... -/
+theorem filter_kept_pass (p : α → Bool) (l : List α) (x : α) (h : x ∈ l.filter p) : p x = true :=
+  (List.mem_filter.mp h).2
+
+/-- ...and everything that passes the test is kept. -/
+theorem filter_keeps_all_that_pass (p : α → Bool) (l : List α) (x : α) (hx : x ∈ l) (hp : p x = true) :
+    x ∈ l.filter p := List.mem_filter.mpr ⟨hx, hp⟩
+
+/-- filter never makes a collection longer. -/
+theorem filter_not_longer (p : α → Bool) (l : List α) : (l.filter p).length ≤ l.length :=
+  List.length_filter_le p l
+
+/-- Filtering twice with the same test is filtering once. -/
+theorem filter_twice (p : α → Bool) (l : List α) : (l.filter p).filter p = l.filter p := by
+  simp [List.filter_filter]
+
+/-- Two filters in a row are one filter that asks for both. -/
+theorem filter_then_filter (p q : α → Bool) (l : List α) :
+    (l.filter p).filter q = l.filter (fun x => p x && q x) := by
+  simp [List.filter_filter, Bool.and_comm]
+
+/-- A test everything passes keeps everything; a test nothing passes keeps nothing. -/
+theorem filter_all_or_none (l : List α) :
+    l.filter (fun _ => true) = l ∧ l.filter (fun _ => false) = [] := by
+  constructor <;> simp
+
+/-- Filtering after a map is mapping after filtering on the mapped test. -/
+theorem filter_after_map (f : α → β) (p : β → Bool) (l : List α) :
+    (l.map f).filter p = (l.filter (fun x => p (f x))).map f := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih => by_cases h : p (f x) <;> simp [h, ih]
+
+/-- reduce without a start value: nothing for an empty collection, otherwise the first element
+is the start. -/
+def reduceNoInit (f : α → α → α) : List α → Option α
+  | [] => none
+  | a :: l => some (l.foldl f a)
+
+/-- An empty collection and no start value: there is no answer (the implementations refuse). -/
+theorem reduce_empty_no_start (f : α → α → α) : reduceNoInit f [] = none := rfl
+
+/-- One element and no start value: that element, and the reducer is not consulted. -/
+theorem reduce_single_no_start (f g : α → α → α) (a : α) :
+    reduceNoInit f [a] = some a ∧ reduceNoInit f [a] = reduceNoInit g [a] := ⟨rfl, rfl⟩
+
+/-- No start value is the same as using the first element as the start value. -/
+theorem reduce_no_start_is_first_as_start (f : α → α → α) (a : α) (l : List α) :
+    reduceNoInit f (a :: l) = some (l.foldl f a) := rfl
+
+/-- An empty collection with a start value gives the start value back. -/
+theorem reduce_empty_with_start (f : β → α → β) (init : β) : ([] : List α).foldl f init = init := rfl
+
+/-- reduce works piece by piece: reduce the first part, then go on from there with the second. -/
+theorem reduce_over_parts (f : β → α → β) (init : β) (l₁ l₂ : List α) :
+    (l₁ ++ l₂).foldl f init = l₂.foldl f (l₁.foldl f init) := by simp
+
+/-- Counting is a reduce. -/
+theorem count_is_a_reduce (l : List α) : l.foldl (fun n _ => n + 1) 0 = l.length := by
+  have h : ∀ (l : List α) (k : Nat), l.foldl (fun n _ => n + 1) k = k + l.length := by
+    intro l
+    induction l with
+    | nil => intro k; rfl
+    | cons x xs ih => intro k; simp [List.foldl, ih]; omega
+  simp [h l 0]
+
+/-- map is a reduce: collect `f` of each element, in order. -/
+theorem map_is_a_reduce (f : α → β) (l : List α) :
+    l.foldl (fun acc x => acc ++ [f x]) [] = l.map f := by
+  have h : ∀ (l : List α) (acc : List β), l.foldl (fun acc x => acc ++ [f x]) acc = acc ++ l.map f := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons x xs ih => intro acc; simp [List.foldl, ih]
+  simpa using h l []
+
+/-- filter is a reduce: collect the elements that pass, in order. -/
+theorem filter_is_a_reduce (p : α → Bool) (l : List α) :
+    l.foldl (fun acc x => if p x then acc ++ [x] else acc) [] = l.filter p := by
+  have h : ∀ (l : List α) (acc : List α),
+      l.foldl (fun acc x => if p x then acc ++ [x] else acc) acc = acc ++ l.filter p := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons x xs ih => intro acc; by_cases hp : p x <;> simp [List.foldl, hp, ih]
+  simpa using h l []
+
+/-- pipe: hand a value through the steps, left to right. -/
+def pipe (steps : List (α → α)) (x : α) : α := steps.foldl (fun acc f => f acc) x
+
+/-- An empty pipe changes nothing; a pipe of one step is that step. -/
+theorem pipe_empty_and_single (f : α → α) (x : α) : pipe [] x = x ∧ pipe [f] x = f x := ⟨rfl, rfl⟩
+
+/-- The steps run left to right: the first one first. -/
+theorem pipe_first_step_first (f : α → α) (rest : List (α → α)) (x : α) :
+    pipe (f :: rest) x = pipe rest (f x) := rfl
+
+/-- Pipes join end to end: one long pipe is the first part, then the second. -/
+theorem pipe_joins (first second : List (α → α)) (x : α) :
+    pipe (first ++ second) x = pipe second (pipe first x) := by simp [pipe]
+
+/-- A pipe of steps that can fail. -/
+def pipeE {ε : Type u} : List (α → Except ε α) → α → Except ε α
+  | [], x => .ok x
+  | f :: rest, x =>
+    match f x with
+    | .ok y => pipeE rest y
+    | .error e => .error e
+
+/-- When a step fails, its error comes out and the steps after it do not run: the answer no
+longer depends on them. -/
+theorem pipe_stops_at_a_failure {ε : Type u} (f : α → Except ε α) (rest other : List (α → Except ε α))
+    (x : α) (e : ε) (h : f x = .error e) :
+    pipeE (f :: rest) x = .error e ∧ pipeE (f :: rest) x = pipeE (f :: other) x := by
+  simp [pipeE, h]
+
+/-- A failing pipe joined to more steps fails the same way; a succeeding one hands its value on. -/
+theorem pipeE_joins {ε : Type u} (first second : List (α → Except ε α)) (x : α) :
+    pipeE (first ++ second) x =
+      match pipeE first x with
+      | .ok y => pipeE second y
+      | .error e => .error e := by
+  induction first generalizing x with
+  | nil => rfl
+  | cons f rest ih =>
+    simp only [List.cons_append, pipeE]
+    cases f x with
+    | ok y => exact ih y
+    | error e => rfl
+
+/-- When no step fails, the failing kind of pipe gives what the plain pipe gives. -/
+theorem pipeE_without_failures {ε : Type u} (steps : List (α → α)) (x : α) :
+    pipeE (steps.map (fun f => fun a => (.ok (f a) : Except ε α))) x = .ok (pipe steps x) := by
+  induction steps generalizing x with
+  | nil => rfl
+  | cons f rest ih => simp [pipeE, pipe] at ih ⊢; exact ih (f x)
+
+end collections
+
 end Uncode.L1

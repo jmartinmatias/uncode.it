@@ -31,25 +31,33 @@ T = TypeVar("T")
 
 # -- helpers -----------------------------------------------------------------
 
-def _accepts_index(fn: Callable[..., Any]) -> bool:
-    """Return True when *fn* accepts at least two positional arguments."""
+def _accepts_index(fn: Callable[..., Any], without_index: int = 1) -> bool:
+    """True when *fn* cannot be called without the index: it has more required positional
+    parameters than the call without it supplies.
+
+    The index is never guessed into an optional parameter. Before 23 Nov 2026 any second
+    positional parameter received it, so ``map(round)([1.26, 2.57])`` gave ``[1.0, 2.6]``
+    (the position became the number of digits), and a ``*args`` function got it too.
+    """
     try:
         sig = inspect.signature(fn)
     except (ValueError, TypeError):
         return False
-    positional = [
+    required = [
         p
         for p in sig.parameters.values()
-        if p.kind
-        in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            inspect.Parameter.VAR_POSITIONAL,
-        )
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        and p.default is inspect.Parameter.empty
     ]
-    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in positional):
-        return True
-    return len(positional) >= 2
+    return len(required) > without_index
+
+async def _settle(value: Any) -> Any:
+    """Await whatever came back if it can be awaited. Asking "is fn a coroutine function?" misses a
+    plain function that returns a coroutine (lambda x: fetch(x)), whose coroutine was then used
+    un-run, as if it were the answer."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
 
 
 # -- filter ------------------------------------------------------------------
@@ -106,10 +114,7 @@ def filter_async(
     async def _filterer(collection: Iterable[T]) -> list[T]:
         result: list[T] = []
         for idx, item in enumerate(collection):
-            if is_async:
-                match = await (predicate(item, idx) if uses_index else predicate(item))
-            else:
-                match = predicate(item, idx) if uses_index else predicate(item)
+            match = await _settle(predicate(item, idx) if uses_index else predicate(item))
             if match:
                 result.append(item)
         return result

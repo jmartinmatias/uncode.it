@@ -129,6 +129,16 @@ async function run() {
     return deepEqual(result, [5, 3, 1])
   })
 
+  // Spec S13, S15: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: the predicate is called exactly once per element', () => {
+    const seen = new Set<number>()
+    const firstOfEach = (x: number) => { if (seen.has(x)) return false; seen.add(x); return true }
+    return filter(firstOfEach)([1, 2, 1, 3, 2]).join(',') === '1,2,3'
+  })
+  await test('spec S15: a plain function that returns a promise is waited for', async () => {
+    return (await filterAsync((x: number) => Promise.resolve(x > 1))([1, 2, 3])).join(',') === '2,3'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`filter: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

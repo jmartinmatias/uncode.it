@@ -201,3 +201,27 @@ class TestConvenienceReducers:
         by_first_letter = group_by_reducer(lambda w: w[0])
         result = by_first_letter(words)
         assert result == {'a': ['apple', 'ant'], 'b': ['banana', 'bear'], 'c': ['cherry']}
+
+
+class TestProvedRules:
+    """Spec S13 to S15: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_an_ordinary_two_argument_reducer_works(self):
+        import operator
+        assert reduce(lambda acc, x: acc + x, 0)([1, 2, 3]) == 6
+        assert reduce(operator.add, 0)([1, 2, 3]) == 6
+        assert reduce(min)([3, 9, 4]) == 3
+        assert reduce(max)([3, 9, 4]) == 9
+        assert reduce(lambda acc, x, scale=1: acc + x * scale, 0)([1, 2, 3]) == 6
+
+    def test_s13_a_reducer_that_requires_the_index_gets_it(self):
+        assert reduce(lambda acc, x, i: acc + [i], [])(["a", "b"]) == [0, 1]
+
+    def test_s14_an_explicit_none_start_value_is_a_start_value(self):
+        assert reduce(lambda acc, x: (100 if acc is None else acc) + x, None)([1, 2]) == 103
+
+    def test_s15_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def add(acc, x):
+            return acc + x
+
+        assert asyncio.run(reduce_async(lambda acc, x: add(acc, x), 0)([1, 2, 3])) == 6

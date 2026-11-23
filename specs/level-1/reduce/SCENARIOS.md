@@ -36,3 +36,15 @@
 
 ## S12: Reducer throws — reduce throws
 - reduce((a, x) => { if (x === 2) throw "boom"; return a + x }, 0)([1, 2, 3]) → throws "boom"
+
+## S13: An ordinary two-argument reducer works
+- reduce((acc, x) => acc + x, 0)([1, 2, 3]); in Python also reduce(operator.add, 0) and reduce(min)([3, 9, 4])
+- Expected: 6, 6, and 3 (not an error, and not 1)
+
+## S14: An explicit empty start value is a start value
+- reduce((acc, x) => (acc ?? 100) + x, undefined)([1, 2])  (Python: None)
+- Expected: 103
+
+## S15: A plain function that returns a promise is waited for (async variant)
+- reduceAsync((acc, x) => promise of acc + x, 0)([1, 2, 3])
+- Expected: 6

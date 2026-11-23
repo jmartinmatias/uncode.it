@@ -1,0 +1,16 @@
+# pipe: hand a value through the steps, left to right. An empty pipe changes nothing.
+# A step that fails stops the pipe: lunna's fail() ends the evaluation there.
+fn pipe(steps) = x => fold(steps, x, (acc, f) => f(acc))
+# How many steps ran before the pipe ended, for the laws: each step is tried in turn.
+fn steps_run(steps, x) = fold(steps, {failed: false, ran: 0, v: x}, (s, f) => if s.failed then s else try(() => {failed: false, ran: s.ran + 1, v: f(s.v)}, e => {failed: true, ran: s.ran + 1, v: e}))
+fn inc(x) = x + 1
+fn triple(x) = x * 3
+
+test "an empty pipe changes nothing, a pipe of one is that step" = pipe([])(5) == 5 && pipe([triple])(5) == 15
+test "left to right, not right to left" = pipe([inc, triple])(5) == 18 && pipe([triple, inc])(5) == 16
+test "a failing step stops the pipe: later steps do not run" = steps_run([inc, x => fail("b failed"), triple], 0) == {failed: true, ran: 2, v: "b failed"}
+test "a failing step's error comes out" = try(() => pipe([inc, x => fail("b failed"), triple])(0), e => e) == "b failed"
+law empty_and_single(f: Fn, x: Int) = pipe([])(x) == x && pipe([f])(x) == f(x) proved "pipe_empty_and_single"
+law the_first_step_runs_first(f: Fn, g: Fn, h: Fn, x: Int) = pipe([f, g, h])(x) == pipe([g, h])(f(x)) proved "pipe_first_step_first"
+law pipes_join_end_to_end(f: Fn, g: Fn, h: Fn, x: Int) = pipe([f, g] + [h])(x) == pipe([h])(pipe([f, g])(x)) && pipe([pipe([f, g]), pipe([h])])(x) == pipe([f, g, h])(x) proved "pipe_joins"
+law a_failure_stops_it_whatever_comes_after(f: Fn, g: Fn, x: Int) = steps_run([f, y => fail("stop"), g], x) == steps_run([f, y => fail("stop")], x) proved "pipe_stops_at_a_failure"

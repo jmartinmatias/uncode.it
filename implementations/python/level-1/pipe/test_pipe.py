@@ -243,3 +243,18 @@ class TestCompose:
         
         test_value = 5
         assert composed(test_value) == piped(test_value)
+
+
+class TestProvedRules:
+    """Spec S13, S14: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_pipes_join_end_to_end(self):
+        f, g, h = (lambda x: x + 1), (lambda x: x * 3), (lambda x: x - 2)
+        assert pipe(pipe(f, g), pipe(h))(5) == pipe(f, g, h)(5) == 16
+
+    def test_s14_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def inc(x):
+            return x + 1
+
+        assert asyncio.run(pipe_async(lambda x: inc(x), lambda x: x * 2)(1)) == 4
+        assert asyncio.run(pipe_async(lambda x: inc(x))(1)) == 2

@@ -1,0 +1,16 @@
+# map: apply a function to every element, keeping number and order. lunna has map built in;
+# this is the curried, pipeable form the spec asks for, with the laws that hold for it.
+fn mapper(f) = xs => map(xs, f)
+fn mapper_indexed(f) = xs => fold(xs, [], (acc, x) => acc + [f(x, len(acc))])
+fn nth(xs, i, otherwise) = fold(xs, {at: 0, found: otherwise}, (s, x) => {at: s.at + 1, found: if s.at == i then x else s.found}).found
+
+test "S1: every element is transformed" = mapper(x => x * 2)([1, 2, 3]) == [2, 4, 6]
+test "an empty collection stays empty" = mapper(x => x * 2)([]) == []
+test "the index variant hands over the position" = mapper_indexed((x, i) => [i, x])(["a", "b"]) == [[0, "a"], [1, "b"]]
+test "a failing function fails the whole map: no partial result" = try(() => mapper(x => if x == 2 then fail("two") else x)([1, 2, 3]), e => e) == "two"
+law same_number_of_elements(f: Fn, xs: List) = len(mapper(x => [x])(xs)) == len(xs) proved "map_keeps_length"
+law same_order(xs: List, i: Int) = nth(mapper(x => [x])(xs), i, "none") == (if nth(xs, i, "none") == "none" then "none" else [nth(xs, i, "none")]) proved "map_keeps_positions"
+law the_identity_changes_nothing(xs: List) = mapper(x => x)(xs) == xs proved "map_identity"
+law two_maps_are_one(f: Fn, g: Fn, a: Int, b: Int, c: Int) = mapper(g)(mapper(f)([a, b, c])) == mapper(x => g(f(x)))([a, b, c]) proved "map_then_map"
+law part_by_part(xs: List, ys: List) = mapper(x => [x])(xs + ys) == mapper(x => [x])(xs) + mapper(x => [x])(ys) proved "map_over_parts"
+law the_index_variant_keeps_the_length(xs: List) = len(mapper_indexed((x, i) => i)(xs)) == len(xs) proved "mapIdx_keeps_length"

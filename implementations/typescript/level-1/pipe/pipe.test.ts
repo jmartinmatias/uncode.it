@@ -82,6 +82,15 @@ async function run() {
       (x: number) => x + 1,  // 8
     )(0) === 8)
 
+  // Spec S13, S14: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: pipes join end to end', () => {
+    const f = (x: unknown) => (x as number) + 1, g = (x: unknown) => (x as number) * 3, h = (x: unknown) => (x as number) - 2
+    return pipe(pipe(f, g), pipe(h))(5) === pipe(f, g, h)(5) && pipe(f, g, h)(5) === 16
+  })
+  await test('spec S14: a plain function that returns a promise is waited for', async () => {
+    return (await pipeAsync((x: unknown) => Promise.resolve((x as number) + 1), (x: unknown) => (x as number) * 2)(1)) === 4
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`pipe: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

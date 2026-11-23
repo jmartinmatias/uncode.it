@@ -3,8 +3,12 @@
 
 pub mod chain;
 pub mod fallback;
+pub mod filter;
+pub mod map;
 pub mod memo;
+pub mod pipe;
 pub mod race;
+pub mod reduce;
 pub mod retry;
 mod sha512;
 pub mod signature;

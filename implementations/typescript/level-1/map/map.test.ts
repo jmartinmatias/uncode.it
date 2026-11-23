@@ -146,6 +146,17 @@ async function run() {
     return arraysEqual(result, [2, 1, 3])
   })
 
+  // Spec S13, S15: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: fn is called exactly once per element, in order', () => {
+    const seen: string[] = []
+    const out = map((x: string) => { seen.push(x); return x.toUpperCase() })(['a', 'b', 'c'])
+    return seen.join('') === 'abc' && out.join('') === 'ABC'
+  })
+  await test('spec S15: a plain function that returns a promise is waited for', async () => {
+    const out = await mapAsync((x: number) => Promise.resolve(x + 1))([1, 2])
+    return out.length === 2 && out[0] === 2 && out[1] === 3
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`map: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

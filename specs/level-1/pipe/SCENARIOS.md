@@ -38,3 +38,11 @@
 
 ## S12: Large chain (8 functions)
 - pipe(f1, f2, f3, f4, f5, f6, f7, f8) should work correctly
+
+## S13: Pipes join end to end
+- pipe(pipe(f, g), pipe(h))(x) and pipe(f, g, h)(x)
+- Expected: the same value
+
+## S14: A plain function that returns a promise is waited for (async variant)
+- pipeAsync(x => promise of x + 1, x => x * 2)(1)
+- Expected: 4

@@ -24,10 +24,14 @@ export function reduce<A>(
 
 export function reduce<A, B>(
   reducer: (accumulator: A | B, element: A, index: number) => A | B,
-  initialValue?: B,
+  ...init: [B?]
 ): (collection: readonly A[]) => A | B {
+  // Whether a start value was given is read from the call, not from the value: an explicit
+  // `undefined` is a start value. Before, reduce(f, undefined) silently used the first element.
+  const hasInitial = init.length > 0
+  const initialValue = init[0] as B
   return (collection) => {
-    if (initialValue === undefined) {
+    if (!hasInitial) {
       if (collection.length === 0) {
         throw new TypeError('Reduce of empty array with no initial value')
       }
@@ -60,10 +64,12 @@ export function reduceAsync<A>(
 
 export function reduceAsync<A, B>(
   reducer: (accumulator: A | B, element: A, index: number) => (A | B) | Promise<A | B>,
-  initialValue?: B,
+  ...init: [B?]
 ): (collection: readonly A[]) => Promise<A | B> {
+  const hasInitial = init.length > 0
+  const initialValue = init[0] as B
   return async (collection) => {
-    if (initialValue === undefined) {
+    if (!hasInitial) {
       if (collection.length === 0) {
         throw new TypeError('Reduce of empty array with no initial value')
       }

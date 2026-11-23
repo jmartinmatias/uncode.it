@@ -36,3 +36,15 @@
 
 ## S12: Large collection (1000 elements)
 - map(x => x + 1)(Array.from({ length: 1000 }, (_, i) => i)) → [1, 2, ..., 1000]
+
+## S13: fn is called exactly once per element, in order
+- count the calls over [a, b, c]
+- Expected: three calls, on a, b, c in that order
+
+## S14: An optional second parameter does not receive the index (Python)
+- map(round)([1.26, 2.57, 3.14159])
+- Expected: [1, 3, 3], not [1.0, 2.6, 3.14]
+
+## S15: A plain function that returns a promise is waited for (async variant)
+- mapAsync(x => promise of x + 1)([1, 2])
+- Expected: [2, 3], not two un-run promises

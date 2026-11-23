@@ -1,0 +1,22 @@
+# reduce: combine a collection into one value, left to right. lunna has fold built in; this is
+# the curried form the spec asks for, with and without a start value.
+fn reducer(step, start) = xs => fold(xs, start, step)
+fn reducer_indexed(step, start) = xs => fold(xs, {acc: start, i: 0}, (s, x) => {acc: step(s.acc, x, s.i), i: s.i + 1}).acc
+# Without a start value: the first element is the start. An empty collection is refused; one
+# element is returned as it is and the step is not consulted.
+fn reducer_no_start(step) = xs => if len(xs) == 0 then fail("reduce of an empty collection with no start value") else fold(xs, {acc: nothing, started: false}, (s, x) => if s.started then {acc: step(s.acc, x), started: true} else {acc: x, started: true}).acc
+fn add(a, b) = a + b
+
+test "S1: with a start value" = reducer(add, 0)([1, 2, 3]) == 6 && reducer(add, 7)([]) == 7
+test "without a start value: empty is refused" = try(() => reducer_no_start(add)([]), e => e) == "reduce of an empty collection with no start value"
+test "without a start value: one element comes back, the step is not consulted" = reducer_no_start((a, b) => fail("called"))([5]) == 5
+test "without a start value: the first element is the start" = reducer_no_start(add)([1, 2, 3]) == 6
+test "S14: nothing is a start value like any other" = reducer((acc, x) => (if acc == nothing then 100 else acc) + x, nothing)([1, 2]) == 103
+test "the index variant hands over the position" = reducer_indexed((acc, x, i) => acc + [i], [])(["a", "b"]) == [0, 1]
+law empty_with_a_start_gives_the_start(v: Any) = reducer(add, v)([]) == v proved "reduce_empty_with_start"
+law one_element_without_a_start(x: Any) = reducer_no_start(add)([x]) == x && reducer_no_start((a, b) => b)([x]) == x proved "reduce_single_no_start"
+law no_start_is_the_first_as_start(a: Int, b: Int, c: Int) = reducer_no_start(add)([a, b, c]) == reducer(add, a)([b, c]) proved "reduce_no_start_is_first_as_start"
+law part_by_part(xs: List, ys: List) = reducer((acc, x) => acc + [x], [])(xs + ys) == reducer((acc, x) => acc + [x], reducer((acc, x) => acc + [x], [])(xs))(ys) proved "reduce_over_parts"
+law counting_is_a_reduce(xs: List) = reducer((n, x) => n + 1, 0)(xs) == len(xs) proved "count_is_a_reduce"
+law map_is_a_reduce(xs: List) = reducer((acc, x) => acc + [[x]], [])(xs) == map(xs, x => [x]) proved "map_is_a_reduce"
+law filter_is_a_reduce(xs: List, p: Pred) = reducer((acc, x) => if p(x) then acc + [x] else acc, [])(xs) == filter(xs, x => p(x)) proved "filter_is_a_reduce"
