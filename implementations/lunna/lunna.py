@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""clai: a small language for code that AI writes and people must be able to trust.
+"""lunna: a small language for code that AI writes and people must be able to trust.
 
-Run:  python3 clai.py test <file-or-folder>... [--json] [--max-steps N]
-      python3 clai.py eval '<expression>' [--use file.clai] [--json] [--max-steps N]
+Run:  python3 lunna.py test <file-or-folder>... [--json] [--max-steps N]
+      python3 lunna.py eval '<expression>' [--use file.lunna] [--json] [--max-steps N]
 
-For agents: clai code cannot read files, use the network, keep state or run forever (every
+For agents: lunna code cannot read files, use the network, keep state or run forever (every
 evaluation has a step budget), so it is safe to run code an agent wrote. With --json the result
 is one JSON object: for each failure its kind, name, line, message and, for a law, the exact
 counterexample. Exit code 0 means everything passed, 1 means a failure, 2 means bad usage.
 
-Design (see specs/clai/LANGUAGE.md):
+Design (see specs/lunna/LANGUAGE.md):
 - every value is immutable and every function is pure: no hidden state, no side effects
 - one equality (==): structural, NaN equals NaN, 1 equals 1.0, a boolean is never a number
 - one total order (compare, <): NaN after every number, strings by code point
@@ -37,7 +37,7 @@ TOKEN = re.compile(r"""
 """, re.X)
 
 
-class ClaiError(Exception):
+class LunnaError(Exception):
     pass
 
 
@@ -77,7 +77,7 @@ def tokenize(src, path):
         m = TOKEN.match(src, i)
         if not m:
             line = src.count("\n", 0, i) + 1
-            raise ClaiError(f"{path}:{line}: unexpected character {src[i]!r}")
+            raise LunnaError(f"{path}:{line}: unexpected character {src[i]!r}")
         i = m.end()
         kind = m.lastgroup
         if kind == "ws":
@@ -110,13 +110,13 @@ class Parser:
     def expect(self, text):
         tok = self.next()
         if tok[0] not in ("op", "kw") or tok[1] != text:
-            raise ClaiError(f"{self.path}:{tok[2]}: expected {text!r}, found {tok[1]!r}")
+            raise LunnaError(f"{self.path}:{tok[2]}: expected {text!r}, found {tok[1]!r}")
         return tok
 
     def ident(self):
         tok = self.next()
         if tok[0] != "id":
-            raise ClaiError(f"{self.path}:{tok[2]}: expected a name, found {tok[1]!r}")
+            raise LunnaError(f"{self.path}:{tok[2]}: expected a name, found {tok[1]!r}")
         return tok[1]
 
     def program(self):
@@ -125,7 +125,7 @@ class Parser:
             tok = self.next()
             line = tok[2]
             if tok[0] != "kw" or tok[1] not in ("fn", "let", "law", "test", "use"):
-                raise ClaiError(f"{self.path}:{line}: expected fn, let, law, test or use, found {tok[1]!r}")
+                raise LunnaError(f"{self.path}:{line}: expected fn, let, law, test or use, found {tok[1]!r}")
             if tok[1] == "use":
                 decls.append(("use", self.ident(), line))
             elif tok[1] == "let":
@@ -141,7 +141,7 @@ class Parser:
             elif tok[1] == "test":
                 s = self.next()
                 if s[0] != "str":
-                    raise ClaiError(f"{self.path}:{line}: test needs a name in quotes")
+                    raise LunnaError(f"{self.path}:{line}: test needs a name in quotes")
                 self.expect("=")
                 decls.append(("test", unescape(s[1]), self.expr(), line))
             else:
@@ -281,7 +281,7 @@ class Parser:
                     self.expect(",")
             self.next()
             return ("rec", fields)
-        raise ClaiError(f"{self.path}:{line}: unexpected {text!r}")
+        raise LunnaError(f"{self.path}:{line}: unexpected {text!r}")
 
 
 # ---------------------------------------------------------------- values
@@ -353,7 +353,7 @@ def cmp(a, b):
     if ta == "object":
         return cmp(tuple(Pair(k, a[k]) for k in sorted(a)), tuple(Pair(k, b[k]) for k in sorted(b)))
     if ta == "function" and a is not b:
-        raise ClaiError("two different functions cannot be ordered")
+        raise LunnaError("two different functions cannot be ordered")
     return 0
 
 
@@ -380,7 +380,7 @@ def show(v):
 
 def need(cond, msg):
     if not cond:
-        raise ClaiError(msg)
+        raise LunnaError(msg)
 
 
 def call(f, args):
@@ -399,7 +399,7 @@ def lookup(env, name, line):
         if name in env:
             return env[name]
         env = env.get("__parent__")
-    raise ClaiError(f"line {line}: unknown name {name!r}")
+    raise LunnaError(f"line {line}: unknown name {name!r}")
 
 
 def arith(op, a, b):
@@ -430,7 +430,7 @@ LIMIT = [2_000_000]
 def ev(e, env):
     STEPS[0] += 1
     if STEPS[0] > LIMIT[0]:
-        raise ClaiError(f"step budget exceeded ({LIMIT[0]} steps): the code runs too long or never ends")
+        raise LunnaError(f"step budget exceeded ({LIMIT[0]} steps): the code runs too long or never ends")
     k = e[0]
     if k == "lit":
         return e[1]
@@ -480,20 +480,20 @@ def ev(e, env):
         r = ev(e[1], env)
         need(isinstance(r, dict) and e[2] in r, f"no field {e[2]!r} in {show(r)}")
         return r[e[2]]
-    raise ClaiError(f"cannot evaluate {k}")
+    raise LunnaError(f"cannot evaluate {k}")
 
 
 def b_try(f, handler):
     try:
         return call(f, [])
-    except ClaiError as err:
+    except LunnaError as err:
         return call(handler, [str(err)])
     except RecursionError:
         return call(handler, ["recursion too deep"])
 
 
 def b_fail(msg):
-    raise ClaiError(msg if isinstance(msg, str) else show(msg))
+    raise LunnaError(msg if isinstance(msg, str) else show(msg))
 
 
 def b_sort(xs, c):
@@ -538,7 +538,7 @@ def canonical(v):
         return b"p" + canonical(v.a) + canonical(v.b)
     if t == "object":
         return b"o" + str(len(v)).encode() + b":" + b"".join(canonical(k) + canonical(v[k]) for k in sorted(v))
-    raise ClaiError("hash: a function has no fingerprint")
+    raise LunnaError("hash: a function has no fingerprint")
 
 
 def b_hash(v):
@@ -551,12 +551,12 @@ _ED = []
 
 def b_verify_signature(value, sig, public):
     """Ed25519 check of a signature over hash(value). The arithmetic lives in the Python level 1
-    signature brick; clai itself cannot sign, because it holds no secrets."""
+    signature brick; lunna itself cannot sign, because it holds no secrets."""
     if not _ED:
         import importlib.util
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python", "level-1", "signature", "__init__.py")
-        need(os.path.exists(path), "verify_signature: the signature brick is not installed beside clai")
-        spec = importlib.util.spec_from_file_location("uncode_signature_for_clai", path)
+        need(os.path.exists(path), "verify_signature: the signature brick is not installed beside lunna")
+        spec = importlib.util.spec_from_file_location("uncode_signature_for_lunna", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _ED.append(mod)
@@ -565,7 +565,7 @@ def b_verify_signature(value, sig, public):
         return False
     try:
         return _ED[0].ed25519_verify(bytes.fromhex(public), b_hash(value).encode("ascii"), bytes.fromhex(sig))
-    except ClaiError:
+    except LunnaError:
         return False
 
 
@@ -664,11 +664,11 @@ def load(path):
     for d in decls:
         if d[0] == "use":
             here = os.path.dirname(path)
-            target = os.path.join(here, d[1] + ".clai")
+            target = os.path.join(here, d[1] + ".lunna")
             if not os.path.exists(target):  # not a sibling: look in the other level folders beside this one
                 up = os.path.dirname(here)
-                found = sorted(os.path.join(up, lv, d[1] + ".clai") for lv in os.listdir(up)
-                               if os.path.exists(os.path.join(up, lv, d[1] + ".clai")))
+                found = sorted(os.path.join(up, lv, d[1] + ".lunna") for lv in os.listdir(up)
+                               if os.path.exists(os.path.join(up, lv, d[1] + ".lunna")))
                 need(len(found) == 1, f"use {d[1]}: {'no such file' if not found else 'found in more than one level'}")
                 target = found[0]
             dep = load(target)
@@ -706,7 +706,7 @@ def run_file(path, theorems):
             r = ev(body, m.env)
             if r is not True:
                 fails.append({"kind": "test", "name": name, "line": line, "message": f"got {show(r)}, expected true"})
-        except (ClaiError, RecursionError) as err:
+        except (LunnaError, RecursionError) as err:
             fails.append({"kind": "test", "name": name, "line": line, "message": str(err)})
     for _, name, params, body, proof, line in m.laws:
         if proof is not None:
@@ -723,7 +723,7 @@ def run_file(path, theorems):
             try:
                 r = ev(body, env)
                 ok, why = r is True, f"got {show(r)}"
-            except (ClaiError, RecursionError) as err:
+            except (LunnaError, RecursionError) as err:
                 ok, why = False, str(err)
             if not ok:
                 fails.append({"kind": "law", "name": name, "line": line, "message": why,
@@ -747,7 +747,7 @@ def take_flag(argv, flag, has_value=False):
     i = argv.index(flag)
     if has_value:
         if i + 1 >= len(argv):
-            raise ClaiError(f"{flag} needs a value")
+            raise LunnaError(f"{flag} needs a value")
         value = argv[i + 1]
         del argv[i:i + 2]
         return value
@@ -758,7 +758,7 @@ def take_flag(argv, flag, has_value=False):
 def cmd_eval(argv, as_json):
     use = take_flag(argv, "--use", True)
     if len(argv) != 1:
-        raise ClaiError("eval takes one expression in quotes")
+        raise LunnaError("eval takes one expression in quotes")
     env = {"__parent__": dict(BUILTINS)}
     if use:
         env.update({k: v for k, v in load(use).env.items() if k != "__parent__"})
@@ -767,11 +767,11 @@ def cmd_eval(argv, as_json):
         parser = Parser(tokenize(argv[0], "<eval>"), "<eval>")
         tree = parser.expr()
         if parser.peek()[0] != "eof":
-            raise ClaiError(f"unexpected {parser.peek()[1]!r} after the expression")
+            raise LunnaError(f"unexpected {parser.peek()[1]!r} after the expression")
         STEPS[0] = 0
         v = ev(tree, env)
         out.update(value=show(v), type=type_name(v), steps=STEPS[0])
-    except (ClaiError, RecursionError) as err:
+    except (LunnaError, RecursionError) as err:
         out = {"ok": False, "error": str(err)}
     if as_json:
         import json
@@ -790,7 +790,7 @@ def main(argv):
             LIMIT[0] = int(steps)
         if argv and argv[0] == "eval":
             return cmd_eval(argv[1:], as_json)
-    except (ClaiError, ValueError) as err:
+    except (LunnaError, ValueError) as err:
         print(f"usage error: {err}", file=sys.stderr)
         return 2
     if len(argv) < 2 or argv[0] != "test":
@@ -800,7 +800,7 @@ def main(argv):
     for p in argv[1:]:
         if os.path.isdir(p):
             for root, _, names in sorted(os.walk(p)):
-                files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".clai")]
+                files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".lunna")]
         else:
             files.append(p)
     theorems = lean_theorems(files[0]) if files else None
@@ -808,7 +808,7 @@ def main(argv):
     for f in files:
         try:
             results.append(run_file(f, theorems))
-        except (ClaiError, OSError) as err:
+        except (LunnaError, OSError) as err:
             results.append({"file": os.path.relpath(f), "tests": 0, "laws": 0, "cases": 0, "cite_lean": 0,
                             "failures": [{"kind": "error", "name": "", "line": 0, "message": str(err)}]})
     totals = {k: sum(r[k] for r in results) for k in ("tests", "laws", "cases", "cite_lean")}

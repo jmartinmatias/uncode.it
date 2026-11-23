@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A stand-in for the outside world: every effect becomes one line in an outbox file.
 
-nova gives an effect command {"effect", "payload", "request"} as JSON on stdin and reads its result
+nolo gives an effect command {"effect", "payload", "request"} as JSON on stdin and reads its result
 from stdout. The request id is used as an idempotency key: a request already in the outbox is not
-written again. The file is NOVA_OUTBOX, or outbox.jsonl beside the program.
+written again. The file is NOLO_OUTBOX, or outbox.jsonl beside the program.
   --fail    end with an error before writing anything
 """
 import json
@@ -13,7 +13,7 @@ import sys
 call = json.load(sys.stdin)
 if "--fail" in sys.argv:
     sys.exit("the mail server said no")
-path = os.environ.get("NOVA_OUTBOX", "outbox.jsonl")
+path = os.environ.get("NOLO_OUTBOX", "outbox.jsonl")
 seen = []
 if os.path.exists(path):
     with open(path, encoding="utf-8") as fh:

@@ -44,25 +44,25 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --manifest-path implementations/rust/Cargo.toml
 
-  clai:
+  lunna:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python implementations/clai/clai.py test implementations/clai
+      - run: python implementations/lunna/lunna.py test implementations/lunna
 
-  nova:
+  nolo:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python implementations/nova/nova.py test implementations/nova/examples/median.nova implementations/nova/examples/triage.nova implementations/nova/examples/support.nova implementations/nova/examples/refunds.nova implementations/nova/examples/wires.nova implementations/nova/examples/notify.nova
-      - run: python implementations/nova/nova.py audit implementations/nova/examples/refunds.nova implementations/nova/examples/wires.nova implementations/nova/examples/notify.nova
-      - run: python implementations/nova/gate_selftest.py
-      - run: python implementations/nova/effects_selftest.py
-      - run: python implementations/nova/nova.py test implementations/clai/level-0/*.clai implementations/clai/level-1/*.clai implementations/clai/level-2/*.clai implementations/clai/level-3/*.clai implementations/clai/level-neg1/substrate.clai
-      - run: python implementations/nova/nova.py format --check implementations/nova/examples implementations/clai
+      - run: python implementations/nolo/nolo.py test implementations/nolo/examples/median.nolo implementations/nolo/examples/triage.nolo implementations/nolo/examples/support.nolo implementations/nolo/examples/refunds.nolo implementations/nolo/examples/wires.nolo implementations/nolo/examples/notify.nolo
+      - run: python implementations/nolo/nolo.py audit implementations/nolo/examples/refunds.nolo implementations/nolo/examples/wires.nolo implementations/nolo/examples/notify.nolo
+      - run: python implementations/nolo/gate_selftest.py
+      - run: python implementations/nolo/effects_selftest.py
+      - run: python implementations/nolo/nolo.py test implementations/lunna/level-0/*.lunna implementations/lunna/level-1/*.lunna implementations/lunna/level-2/*.lunna implementations/lunna/level-3/*.lunna implementations/lunna/level-neg1/substrate.lunna
+      - run: python implementations/nolo/nolo.py format --check implementations/nolo/examples implementations/lunna

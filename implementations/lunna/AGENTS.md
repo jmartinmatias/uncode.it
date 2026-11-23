@@ -1,9 +1,9 @@
-# clai, for an agent
+# lunna, for an agent
 
-You are writing clai. Everything you need is on this page.
+You are writing lunna. Everything you need is on this page.
 
-Run: `python3 implementations/clai/clai.py test <file-or-folder> --json`
-Try: `python3 implementations/clai/clai.py eval '<expression>' --use <file.clai> --json`
+Run: `python3 implementations/lunna/lunna.py test <file-or-folder> --json`
+Try: `python3 implementations/lunna/lunna.py eval '<expression>' --use <file.lunna> --json`
 
 Rules of the language
 - Values never change. Functions have no side effects. There is no I/O.

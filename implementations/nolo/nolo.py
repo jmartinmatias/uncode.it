@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""nova: a language where the model is part of the language, and nothing it writes is trusted unchecked.
+"""nolo: a language where the model is part of the language, and nothing it writes is trusted unchecked.
 
-  python3 nova.py build <file.nova> [--model-cmd CMD | --model-script replies.json] [--json]
-  python3 nova.py test  <file.nova>... [--live] [--allow-effects] [--model-cmd CMD | --model-script replies.json] [--json]
-  python3 nova.py format <file>... [--check]     rewrite each file in the one standard layout
-  python3 nova.py ast <file>                     the program as a JSON tree
-  python3 nova.py edit <file> '<json operations>' [--verify]   change the program by operations
-  python3 nova.py pending <file>                 agent runs waiting for an approval
-  python3 nova.py approve|deny <file> <request id> --as <who> [--key <keyfile>]   answer a waiting request
-  python3 nova.py resolve <file> <request id> --as <who> (--done '<json result>' | --failed '<reason>')
+  python3 nolo.py build <file.nolo> [--model-cmd CMD | --model-script replies.json] [--json]
+  python3 nolo.py test  <file.nolo>... [--live] [--allow-effects] [--model-cmd CMD | --model-script replies.json] [--json]
+  python3 nolo.py format <file>... [--check]     rewrite each file in the one standard layout
+  python3 nolo.py ast <file>                     the program as a JSON tree
+  python3 nolo.py edit <file> '<json operations>' [--verify]   change the program by operations
+  python3 nolo.py pending <file>                 agent runs waiting for an approval
+  python3 nolo.py approve|deny <file> <request id> --as <who> [--key <keyfile>]   answer a waiting request
+  python3 nolo.py resolve <file> <request id> --as <who> (--done '<json result>' | --failed '<reason>')
                                                  say how an action with an unknown outcome ended
-  python3 nova.py keygen <keyfile> [--as <who>]  make a signing key: the secret goes to the file, the public key is printed
-  python3 nova.py audit <file>...                replay every recorded gate log against the file's rules
+  python3 nolo.py keygen <keyfile> [--as <who>]  make a signing key: the secret goes to the file, the public key is printed
+  python3 nolo.py audit <file>...                replay every recorded gate log against the file's rules
 
 Text is the source of truth; ast and edit are the structured view of the same program, for agents.
 An edit cannot produce broken syntax: every piece is parsed before anything is written, the file
@@ -23,7 +23,7 @@ is rewritten in the standard layout, and all operations apply or none does. Oper
   {"op": "set_budget", "value": 3}
 --verify runs the tests after the edit and puts the file back if any fails.
 
-A .nova file is clai (pure, checked by laws; see specs/clai/LANGUAGE.md) plus four lines:
+A .nolo file is lunna (pure, checked by laws; see specs/lunna/LANGUAGE.md) plus four lines:
 
   needs model                      permission: without it the file may not call a model
   budget 5                         most model calls one run may make
@@ -33,7 +33,7 @@ A .nova file is clai (pure, checked by laws; see specs/clai/LANGUAGE.md) plus fo
 and one function, ask(question, type): a model call at run time whose answer must have the stated
 type ("Num", "Str", "Bool", or a list of allowed answers).
 
-Agents: a model that works in steps, calling tools, until it gives an answer nova accepts.
+Agents: a model that works in steps, calling tools, until it gives an answer nolo accepts.
 
   tool order_status = "Look up the status of an order by its id"     expose the fn order_status
   agent decide(order_id, complaint) = "goal" uses order_status returns ["refund", "wait"] steps 5 check allowed
@@ -43,7 +43,7 @@ anything. Each step the model replies {"tool": name, "args": [...]} or {"answer"
 is accepted only if it has the type after `returns` and, when `check f` is given, f(inputs...,
 answer) is true; a refused answer goes back to the model with the reason. `steps` bounds the loop
 (default 6) and every model reply counts against the budget. The whole run is recorded in the lock
-file and replayed by `nova test`, which executes the tool calls again.
+file and replayed by `nolo test`, which executes the tool calls again.
 
 The gate (uncode level 3) for every tool call:
 
@@ -56,13 +56,13 @@ The gate (uncode level 3) for every tool call:
   key "person:ana" = "d75a98...511a"                     ana's public key: her approvals must be signed
 
 Once a file declares keys, an approval or denial counts only if it carries the approver's
-signature (Ed25519) over the decision, the request, their name and the time. `nova keygen` makes a
-key pair; `nova approve ... --key <keyfile>` signs with the secret in that file. nova never prints
+signature (Ed25519) over the decision, the request, their name and the time. `nolo keygen` makes a
+key pair; `nolo approve ... --key <keyfile>` signs with the secret in that file. nolo never prints
 a secret key. When a file declares rules, every tool an agent uses must be `under` one. Each call is then written
 to a sealed log as a request before it runs and as done after. A call whose rule needs approval
-stops the run: `nova pending` lists it, `nova approve` or `nova deny` answers it, and `nova test
+stops the run: `nolo pending` lists it, `nolo approve` or `nolo deny` answers it, and `nolo test
 --live` continues the run from where it stopped. A denial goes back to the model as a refusal.
-`nova test` rebuilds the log and fails if it differs from the recorded one; `nova audit` checks
+`nolo test` rebuilds the log and fails if it differs from the recorded one; `nolo audit` checks
 the recorded logs against the rules as they are now.
 
 Effects: tools that act on the outside world.
@@ -77,17 +77,17 @@ out: it reads {"effect", "payload", "request"} as JSON on stdin and prints its r
 chooses the arguments and nothing else. Every effect runs under a rule, so it goes through the
 gate: request, approval if the rule wants one, then "start" is written to the log and saved to
 disk before the command runs, and "done" with the result, or "fail", after. An effect runs only
-with --live --allow-effects. `nova test` never runs one: it replays the recorded result. If nova
-is interrupted between start and the outcome, it will not run the command again: `nova resolve`
+with --live --allow-effects. `nolo test` never runs one: it replays the recorded result. If nolo
+is interrupted between start and the outcome, it will not run the command again: `nolo resolve`
 records what a person found. So one request reaches the outside world at most once.
 
-build: for each intent the model proposes a body; nova runs the examples and laws; failures go
+build: for each intent the model proposes a body; nolo runs the examples and laws; failures go
 back to the model with the counterexample, up to 4 attempts; a body that passes is frozen in
 <file>.lock. test: runs with the frozen bodies and recorded answers, so it needs no model and
 gives the same result every time (--live calls the model for answers not yet recorded).
 
 The model is any command that reads a prompt on stdin and prints its answer (for example
-`claude -p`), given with --model-cmd or the NOVA_MODEL_CMD variable. Zero dependencies.
+`claude -p`), given with --model-cmd or the NOLO_MODEL_CMD variable. Zero dependencies.
 """
 import datetime
 import hashlib
@@ -101,10 +101,10 @@ import sys
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("clai", os.path.join(HERE, "..", "clai", "clai.py"))
-clai = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(clai)
-ClaiError = clai.ClaiError
+_spec = importlib.util.spec_from_file_location("lunna", os.path.join(HERE, "..", "lunna", "lunna.py"))
+lunna = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(lunna)
+LunnaError = lunna.LunnaError
 _gspec = importlib.util.spec_from_file_location("uncode_gate", os.path.join(HERE, "..", "python", "level-3", "gate", "__init__.py"))
 gate = importlib.util.module_from_spec(_gspec)
 _gspec.loader.exec_module(gate)
@@ -113,7 +113,7 @@ MAX_ATTEMPTS = 4
 
 
 def _at(xs, i):
-    clai.need(isinstance(i, int) and 0 <= i < len(xs), f"at: index {clai.show(i)} is outside a list of {len(xs)}")
+    lunna.need(isinstance(i, int) and 0 <= i < len(xs), f"at: index {lunna.show(i)} is outside a list of {len(xs)}")
     return xs[i]
 
 
@@ -125,7 +125,7 @@ EXTRA = {
     "join": (lambda xs, sep: sep.join(xs), 2),
 }
 for _n, (_f, _a) in EXTRA.items():
-    clai.BUILTINS[_n] = clai.Builtin(_f, _a, _n)
+    lunna.BUILTINS[_n] = lunna.Builtin(_f, _a, _n)
 
 
 class Model:
@@ -139,16 +139,16 @@ class Model:
         self.calls += 1
         if self.script is not None:
             if not self.script:
-                raise ClaiError("the scripted model has no reply left")
+                raise LunnaError("the scripted model has no reply left")
             return self.script.pop(0)
         if not self.cmd:
-            raise ClaiError("no model configured: pass --model-cmd or set NOVA_MODEL_CMD")
+            raise LunnaError("no model configured: pass --model-cmd or set NOLO_MODEL_CMD")
         try:
             r = subprocess.run(self.cmd, shell=True, input=prompt, capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
-            raise ClaiError("the model did not answer within 180 s")
+            raise LunnaError("the model did not answer within 180 s")
         if r.returncode != 0:
-            raise ClaiError(f"the model command failed: {r.stderr.strip()[:200]}")
+            raise LunnaError(f"the model command failed: {r.stderr.strip()[:200]}")
         return r.stdout
 
 
@@ -158,7 +158,7 @@ class Source:
         self.needs_model, self.budget, self.intents, self.examples, self.rest = False, 0, [], [], []
         self.tools, self.agents, self.dirty, self.rules, self.tool_rules, self.keys = {}, [], False, {}, {}, {}
         self.effects, self.needs_effects, self.allow_effects = {}, False, False
-        self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.clai")
+        self.build_path = os.path.join(os.path.dirname(self.path), "." + os.path.basename(self.path) + ".build.lunna")
         with open(path, encoding="utf-8") as fh:
             for n, line in enumerate(fh.read().split("\n"), 1):
                 s = line.strip()
@@ -172,7 +172,7 @@ class Source:
                 elif m:
                     self.intents.append({"name": m.group(1), "params": m.group(2).strip(), "what": m.group(3), "line": n})
                 elif s.startswith("intent "):
-                    raise ClaiError(f'{path}:{n}: write an intent as: intent name(a, b) = "what it does"')
+                    raise LunnaError(f'{path}:{n}: write an intent as: intent name(a, b) = "what it does"')
                 elif s.startswith("example "):
                     self.examples.append(s[len("example "):])
                 elif s.startswith(("tool ", "agent ", "rule ", "key ", "effect ")):
@@ -187,11 +187,11 @@ class Source:
                         self.effects[item["name"]] = {"runs": item["runs"], "timeout": item["timeout"]}
                     elif item["kind"] == "key":
                         if item["name"] in self.keys:
-                            raise ClaiError(f"{path}:{n}: {item['name']!r} has two keys")
+                            raise LunnaError(f"{path}:{n}: {item['name']!r} has two keys")
                         self.keys[item["name"]] = item["value"]
                     elif item["kind"] == "rule":
                         if item["name"] in self.rules:
-                            raise ClaiError(f"{path}:{n}: rule {item['name']!r} is declared twice")
+                            raise LunnaError(f"{path}:{n}: rule {item['name']!r} is declared twice")
                         self.rules[item["name"]] = {"approval": item["approval"], "approvers": list(item["approvers"]), "needs": item["needs"]}
                     else:
                         self.agents.append(item)
@@ -205,17 +205,17 @@ class Source:
         for a in self.agents:
             for t in a["uses"]:
                 if t not in self.tools:
-                    raise ClaiError(f"{path}: agent {a['name']} uses {t!r}, which is not declared with a tool line")
+                    raise LunnaError(f"{path}: agent {a['name']} uses {t!r}, which is not declared with a tool line")
                 if self.rules and t not in self.tool_rules:
-                    raise ClaiError(f'{path}: this file declares rules, so tool {t!r} must say which one it runs under: tool {t} = "..." under "<rule>"')
+                    raise LunnaError(f'{path}: this file declares rules, so tool {t!r} must say which one it runs under: tool {t} = "..." under "<rule>"')
         if self.effects and not self.needs_effects:
-            raise ClaiError(f"{path}: this file declares an effect, so it must say: needs effects")
+            raise LunnaError(f"{path}: this file declares an effect, so it must say: needs effects")
         for rule in self.rules.values():  # once keys are declared, an approval counts only when signed by a key holder
             if rule["approval"] and self.keys:
                 rule["keys"] = {w: k for w, k in self.keys.items() if not rule["approvers"] or w in rule["approvers"]} or dict(self.keys)
         for t, r in self.tool_rules.items():
             if r not in self.rules:
-                raise ClaiError(f"{path}: tool {t!r} runs under {r!r}, which is not declared with a rule line")
+                raise LunnaError(f"{path}: tool {t!r} runs under {r!r}, which is not declared with a rule line")
 
     def key(self, intent):
         mine = [e for e in self.examples if re.search(rf"\b{intent['name']}\(", e)]
@@ -240,9 +240,9 @@ class Source:
         with open(build, "w", encoding="utf-8") as fh:
             fh.write(self.compose(bodies))
         try:
-            clai.MODULES.pop(os.path.abspath(build), None)
-            return clai.run_file(build, clai.lean_theorems(self.path))
-        except (ClaiError, RecursionError) as err:
+            lunna.MODULES.pop(os.path.abspath(build), None)
+            return lunna.run_file(build, lunna.lean_theorems(self.path))
+        except (LunnaError, RecursionError) as err:
             return {"tests": 0, "laws": 0, "cases": 0, "cite_lean": 0,
                     "failures": [{"kind": "error", "name": "", "line": 0, "message": str(err)}]}
         finally:
@@ -255,7 +255,7 @@ CARD = None
 def language_card():
     global CARD
     if CARD is None:
-        with open(os.path.join(HERE, "..", "clai", "AGENTS.md"), encoding="utf-8") as fh:
+        with open(os.path.join(HERE, "..", "lunna", "AGENTS.md"), encoding="utf-8") as fh:
             CARD = fh.read()
     return CARD
 
@@ -277,7 +277,7 @@ def build_intent(src, intent, done_bodies, model):
     laws = [l for l in src.rest if l.strip().startswith("law ") and re.search(rf"\b{intent['name']}\(", l)]
     mine = [e for e in src.examples if re.search(rf"\b{intent['name']}\(", e)]
     prompt = (
-        "Write one function in the clai language. Reply with clai code only, no prose.\n\n"
+        "Write one function in the lunna language. Reply with lunna code only, no prose.\n\n"
         + language_card()
         + "\nExtra built-ins: at(list, index), slice(list, from, to), floor(x), lower(s), upper(s), trim(s), "
         "chars(s), split(s, separator), join(list_of_strings, separator).\n\n"
@@ -295,18 +295,18 @@ def build_intent(src, intent, done_bodies, model):
             problems = [f"the reply does not define fn {intent['name']}("]
         else:
             result = src.run(done_bodies + [code])
-            problems = [clai.describe(f) for f in result["failures"]]
+            problems = [lunna.describe(f) for f in result["failures"]]
         history.append({"attempt": attempt, "code": code, "problems": problems})
         if not problems:
             return code, history
         feedback = ("\nYour previous attempt was:\n" + code + "\nIt failed these checks:\n"
-                    + "\n".join("  " + p for p in problems) + "\nReply with corrected clai code only.\n")
+                    + "\n".join("  " + p for p in problems) + "\nReply with corrected lunna code only.\n")
     return None, history
 
 
 def cmd_build(src, model):
     if src.intents and not src.needs_model:
-        raise ClaiError(f"{src.path}: it has intents but no 'needs model' line")
+        raise LunnaError(f"{src.path}: it has intents but no 'needs model' line")
     report, bodies = [], []
     install(src, model, True, [0], [])
     for intent in src.intents:
@@ -332,7 +332,7 @@ def parse_answer(reply, kind):
         for option in kind:
             if text.lower() == option.lower():
                 return option
-        raise ClaiError(f"the model answered {text[:60]!r}, which is not one of {clai.show(kind)}")
+        raise LunnaError(f"the model answered {text[:60]!r}, which is not one of {lunna.show(kind)}")
     if kind == "Str":
         return text
     if kind == "Bool":
@@ -340,27 +340,27 @@ def parse_answer(reply, kind):
             return True
         if text.lower() in ("false", "no"):
             return False
-        raise ClaiError(f"the model answered {text[:60]!r}, which is not true or false")
+        raise LunnaError(f"the model answered {text[:60]!r}, which is not true or false")
     if kind == "Num":
         try:
             return int(text) if re.fullmatch(r"-?\d+", text) else float(text)
         except ValueError:
-            raise ClaiError(f"the model answered {text[:60]!r}, which is not a number")
-    raise ClaiError(f'ask: unknown type {clai.show(kind)} (use "Num", "Str", "Bool" or a list of answers)')
+            raise LunnaError(f"the model answered {text[:60]!r}, which is not a number")
+    raise LunnaError(f'ask: unknown type {lunna.show(kind)} (use "Num", "Str", "Bool" or a list of answers)')
 
 
 def make_ask(src, model, live, used):
     def ask(question, kind):
-        clai.need(isinstance(question, str), "ask: the question must be text")
+        lunna.need(isinstance(question, str), "ask: the question must be text")
         if not src.needs_model:
-            raise ClaiError("ask: this file has no 'needs model' line")
-        key = hashlib.sha256(json.dumps([question, clai.show(kind)], ensure_ascii=False).encode()).hexdigest()[:16]
+            raise LunnaError("ask: this file has no 'needs model' line")
+        key = hashlib.sha256(json.dumps([question, lunna.show(kind)], ensure_ascii=False).encode()).hexdigest()[:16]
         if key in src.lock["answers"]:
             return parse_answer(src.lock["answers"][key]["answer"], kind)
         if not live:
-            raise ClaiError(f"ask: no recorded answer for {question[:50]!r}; run again with --live")
+            raise LunnaError(f"ask: no recorded answer for {question[:50]!r}; run again with --live")
         if used[0] >= src.budget:
-            raise ClaiError(f"ask: the budget of {src.budget} model call(s) is spent")
+            raise LunnaError(f"ask: the budget of {src.budget} model call(s) is spent")
         used[0] += 1
         form = ("one of: " + ", ".join(kind)) if isinstance(kind, tuple) else {"Num": "a number", "Bool": "true or false", "Str": "a short text"}.get(kind, "a short text")
         reply = model.ask(f"{question}\nAnswer with only {form}, nothing else.")
@@ -382,10 +382,10 @@ def typed_answer(v, returns):
     if isinstance(returns, tuple):
         if isinstance(v, str) and v in returns:
             return v
-        raise ClaiError(f"it must be one of {clai.show(returns)}")
-    ok = {"Num": clai.is_num(v), "Str": isinstance(v, str), "Bool": isinstance(v, bool)}[returns]
+        raise LunnaError(f"it must be one of {lunna.show(returns)}")
+    ok = {"Num": lunna.is_num(v), "Str": isinstance(v, str), "Bool": isinstance(v, bool)}[returns]
     if not ok:
-        raise ClaiError({"Num": "it must be a number", "Str": "it must be a text", "Bool": "it must be true or false"}[returns])
+        raise LunnaError({"Num": "it must be a number", "Str": "it must be a text", "Bool": "it must be true or false"}[returns])
     return v
 
 
@@ -394,14 +394,14 @@ def utc_now():
 
 
 def plain(v):
-    """A clai value as plain data the gate can hash and the lock file can hold."""
+    """A lunna value as plain data the gate can hash and the lock file can hold."""
     if isinstance(v, (tuple, list)):
         return [plain(x) for x in v]
     if isinstance(v, dict):
         return {str(k): plain(x) for k, x in v.items()}
     if v is None or isinstance(v, (bool, int, str)) or (isinstance(v, float) and math.isfinite(v)):
         return v
-    return clai.show(v)
+    return lunna.show(v)
 
 
 def run_effect(src, name, payload, rid):
@@ -428,9 +428,9 @@ def cmd_resolve(src, prefix, who, done, failed):
     """A person records how a started action ended, after checking the outside world."""
     hits = [r for r in src.lock["agents"].values() if r.get("status") == "started" and r["waiting"]["id"].startswith(prefix)]
     if len(hits) != 1:
-        raise ClaiError(f"{'no' if not hits else 'more than one'} started action with an unknown outcome starts with {prefix!r}; see nova pending")
+        raise LunnaError(f"{'no' if not hits else 'more than one'} started action with an unknown outcome starts with {prefix!r}; see nolo pending")
     if (done is None) == (failed is None):
-        raise ClaiError("say how it ended: --done '<json result>' or --failed '<reason>'")
+        raise LunnaError("say how it ended: --done '<json result>' or --failed '<reason>'")
     r, log = hits[0], tuple(hits[0]["gate"])
     rid, at = r["waiting"]["id"], max(utc_now(), log[-1]["entry"]["when"])
     try:
@@ -443,7 +443,7 @@ def cmd_resolve(src, prefix, who, done, failed):
         else:
             log = gate.fail(src.rules, log, rid, at, f"resolved by {who}: {failed}")
     except ValueError as err:
-        raise ClaiError(str(err))
+        raise LunnaError(str(err))
     r["gate"], r["head"], r["status"] = list(log), chain.head(log), "stopped"
     src.save()
     return {"ok": True, "request": rid, "what": r["waiting"]["what"], "by": who, "outcome": "done" if done is not None else "failed"}
@@ -468,7 +468,7 @@ def waiting_runs(src):
 def cmd_keygen(path, who):
     """A new Ed25519 key pair. The secret is written to the file, readable by its owner only, and never shown."""
     if os.path.exists(path):
-        raise ClaiError(f"{path} exists; a key file is never overwritten")
+        raise LunnaError(f"{path} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as fh:
@@ -482,11 +482,11 @@ def read_secret(path):
         with open(path, encoding="utf-8") as fh:
             secret = fh.read().strip()
     except OSError:
-        raise ClaiError(f"cannot read the key file {path}")
+        raise LunnaError(f"cannot read the key file {path}")
     try:
         gate._signature.public_key(secret)
     except ValueError:
-        raise ClaiError(f"{path} does not hold a signing key (64 hex characters)")
+        raise LunnaError(f"{path} does not hold a signing key (64 hex characters)")
     return secret
 
 
@@ -494,19 +494,19 @@ def cmd_answer(src, prefix, who, kind, keyfile=None):
     """Write an approval or a denial of a waiting request into its run's gate log. The gate decides if who may."""
     hits = [r for r in src.lock["agents"].values() if r.get("status") == "waiting" and r["waiting"]["id"].startswith(prefix)]
     if len(hits) != 1:
-        raise ClaiError(f"{'no' if not hits else 'more than one'} waiting request starts with {prefix!r}; see nova pending")
+        raise LunnaError(f"{'no' if not hits else 'more than one'} waiting request starts with {prefix!r}; see nolo pending")
     r, log = hits[0], tuple(hits[0]["gate"])
     rid = r["waiting"]["id"]
     try:
         standing = gate.status(src.rules, log, rid)
     except ValueError as err:
-        raise ClaiError(str(err))
+        raise LunnaError(str(err))
     if standing != "waiting":
-        raise ClaiError(f"this request is already {standing}; run the file again with --live")
+        raise LunnaError(f"this request is already {standing}; run the file again with --live")
     at = max(utc_now(), log[-1]["entry"]["when"])
     signed = bool(src.rules.get(r["waiting"]["rule"], {}).get("keys"))
     if signed and not keyfile:
-        raise ClaiError(f"rule {r['waiting']['rule']!r} needs a signed answer: add --key <your key file>")
+        raise LunnaError(f"rule {r['waiting']['rule']!r} needs a signed answer: add --key <your key file>")
     sig = None
     if keyfile:
         sig = gate._signature.sign(gate.approval_message("approval" if kind == "approve" else "denial", rid, who, at), read_secret(keyfile))
@@ -514,8 +514,8 @@ def cmd_answer(src, prefix, who, kind, keyfile=None):
         log = (gate.approve if kind == "approve" else gate.deny)(src.rules, log, who, rid, at, sig)
     except ValueError as err:
         if "bad signature" in str(err):
-            raise ClaiError(f"gate: bad signature: the key in {keyfile} is not the one this file declares for {who}")
-        raise ClaiError(str(err))
+            raise LunnaError(f"gate: bad signature: the key in {keyfile} is not the one this file declares for {who}")
+        raise LunnaError(str(err))
     r["gate"], r["head"] = list(log), chain.head(log)
     src.save()
     standing = gate.status(src.rules, log, rid)
@@ -544,7 +544,7 @@ def cmd_audit(src):
 def agent_prompt(src, a, args, log):
     form = ("one of " + ", ".join(json.dumps(o, ensure_ascii=False) for o in a["returns"])) if isinstance(a["returns"], tuple) else {"Num": "a number", "Str": "a text", "Bool": "true or false"}[a["returns"]]
     lines = [f"You are the agent {a['name']}. Goal: {a['what']}", "Inputs:"]
-    lines += [f"  {n} = {clai.show(v)}" for n, v in zip(a["params"], args)]
+    lines += [f"  {n} = {lunna.show(v)}" for n, v in zip(a["params"], args)]
     lines.append("Tools, one call per reply:")
     lines += [f"  {t}: {src.tools[t]}" + (" (this acts on the outside world)" if t in src.effects else "")
               + (" (a person must approve each call)" if gate._needs(src.rules, src.tool_rules.get(t, "")) else "")
@@ -559,12 +559,12 @@ def agent_prompt(src, a, args, log):
 
 def make_agent(src, a, model, live, used, runs):
     def run(*args):
-        key = hashlib.sha256(json.dumps([a["name"], [clai.show(x) for x in args]], ensure_ascii=False).encode()).hexdigest()[:16]
+        key = hashlib.sha256(json.dumps([a["name"], [lunna.show(x) for x in args]], ensure_ascii=False).encode()).hexdigest()[:16]
         record = src.lock["agents"].get(key)
         replay = list(record["replies"]) if record else None
         if replay is None and not live:
-            raise ClaiError(f"agent {a['name']}: no recorded run for these inputs; run again with --live")
-        env = clai.MODULES[os.path.abspath(src.build_path)].env
+            raise LunnaError(f"agent {a['name']}: no recorded run for these inputs; run again with --live")
+        env = lunna.MODULES[os.path.abspath(src.build_path)].env
         log, replies, tool_calls = [], [], 0
         actor, glog, rec_gate = "agent:" + a["name"], (), (record or {}).get("gate", [])
         waiting = bool(record) and record.get("status") in ("waiting", "stopped", "started")
@@ -574,11 +574,11 @@ def make_agent(src, a, model, live, used, runs):
             if len(glog) < len(rec_gate):
                 return rec_gate[len(glog)]["entry"]["when"]
             if not live:
-                raise ClaiError(f"agent {a['name']}: the recorded run has no time for this step; run again with --live")
+                raise LunnaError(f"agent {a['name']}: the recorded run has no time for this step; run again with --live")
             return max(utc_now(), glog[-1]["entry"]["when"] if glog else "")
 
         def entry(status, **more):
-            out = {"agent": a["name"], "inputs": [clai.show(x) for x in args], "replies": replies, "log": log, "model": model.label,
+            out = {"agent": a["name"], "inputs": [lunna.show(x) for x in args], "replies": replies, "log": log, "model": model.label,
                    "status": status}
             if src.rules:
                 out.update(gate=list(glog), head=chain.head(glog))
@@ -591,12 +591,12 @@ def make_agent(src, a, model, live, used, runs):
             if replay is not None:
                 if not replay:
                     if waiting:
-                        raise ClaiError(f"agent {a['name']}: this run stopped for an approval and has more to do; run again with --live")
-                    raise ClaiError(f"agent {a['name']}: the recorded run no longer fits the program; delete it from the lock file and run with --live")
+                        raise LunnaError(f"agent {a['name']}: this run stopped for an approval and has more to do; run again with --live")
+                    raise LunnaError(f"agent {a['name']}: the recorded run no longer fits the program; delete it from the lock file and run with --live")
                 reply = replay.pop(0)
             else:
                 if used[0] >= src.budget:
-                    raise ClaiError(f"agent {a['name']}: the budget of {src.budget} model call(s) is spent")
+                    raise LunnaError(f"agent {a['name']}: the budget of {src.budget} model call(s) is spent")
                 used[0] += 1
                 reply = model.ask(agent_prompt(src, a, args, log))
             replies.append(reply.strip())
@@ -607,15 +607,15 @@ def make_agent(src, a, model, live, used, runs):
                 continue
             if "tool" in msg:
                 name, targs = msg["tool"], [to_value(x) for x in msg.get("args", [])]
-                shown = f"{name}({', '.join(clai.show(x) for x in targs)})"
+                shown = f"{name}({', '.join(lunna.show(x) for x in targs)})"
                 if name not in a["uses"]:
                     log.append(f"{shown}: refused, {name} is not one of your tools")
                     continue
                 rid, payload = None, None
                 if name in src.effects:  # the pure half decides what will be sent, or refuses, before anything is asked
                     try:
-                        payload = plain(clai.call(clai.lookup(env, name, 0), targs))
-                    except ClaiError as err:
+                        payload = plain(lunna.call(lunna.lookup(env, name, 0), targs))
+                    except LunnaError as err:
                         log.append(f"{shown}: refused, {err}")
                         continue
                 if src.rules:
@@ -635,14 +635,14 @@ def make_agent(src, a, model, live, used, runs):
                             glog = answer(src.rules, glog, nxt["who"], rid, nxt["when"], d.get("sig"))
                         standing = gate.status(src.rules, glog, rid)
                     except ValueError as err:
-                        raise ClaiError(f"agent {a['name']}: {err}")
+                        raise LunnaError(f"agent {a['name']}: {err}")
                     if standing == "waiting":
                         src.lock["agents"][key] = entry("waiting", waiting={"id": rid, "what": shown, "rule": rule})
                         src.dirty = True
                         got, want = len(gate.approvals(src.rules, glog, rid)), gate._count(src.rules, rule)
-                        raise ClaiError(f"agent {a['name']}: {shown} waits for an approval under rule {rule!r}"
+                        raise LunnaError(f"agent {a['name']}: {shown} waits for an approval under rule {rule!r}"
                                         + (f" ({got} of {want} given). " if want > 1 else ". ") +
-                                        f"Answer with: nova approve <file> {rid[:12]} --as <who>, then run again with --live")
+                                        f"Answer with: nolo approve <file> {rid[:12]} --as <who>, then run again with --live")
                     if standing == "denied":
                         log.append(f"{shown}: refused, {glog[-1]['entry']['who']} denied it under rule {rule}")
                         continue
@@ -651,7 +651,7 @@ def make_agent(src, a, model, live, used, runs):
                     def stop(status, message):
                         src.lock["agents"][key] = entry(status, waiting={"id": rid, "what": shown, "rule": rule})
                         src.save()
-                        return ClaiError(f"agent {a['name']}: {shown} {message}")
+                        return LunnaError(f"agent {a['name']}: {shown} {message}")
 
                     def recorded(kind):
                         if len(glog) < len(rec_gate):
@@ -667,13 +667,13 @@ def make_agent(src, a, model, live, used, runs):
                         ended, broke = recorded("done"), recorded("failure")
                         if ended:
                             glog = gate.done(src.rules, glog, rid, ended["when"], ended["detail"].get("result"))
-                            log.append(f"{shown} returned {clai.show(to_value(ended['detail'].get('result')))}")
+                            log.append(f"{shown} returned {lunna.show(to_value(ended['detail'].get('result')))}")
                         elif broke:
                             glog = gate.fail(src.rules, glog, rid, broke["when"], broke["detail"].get("reason", ""))
                             log.append(f"{shown} failed: {broke['detail'].get('reason', '')}")
                         else:
                             raise stop("started", "was started and its outcome was never recorded. It will not be run again. Check the outside "
-                                                  f"world, then: nova resolve <file> {rid[:12]} --as <who> --done '<result>' or --failed '<reason>'")
+                                                  f"world, then: nolo resolve <file> {rid[:12]} --as <who> --done '<result>' or --failed '<reason>'")
                         continue
                     if not (live and src.allow_effects):
                         raise stop("stopped", "is allowed and would now act on the outside world. Run again with --live --allow-effects")
@@ -683,7 +683,7 @@ def make_agent(src, a, model, live, used, runs):
                     outcome = run_effect(src, name, payload, rid)
                     if outcome["ok"]:
                         glog = gate.done(src.rules, glog, rid, when(), outcome["result"])
-                        log.append(f"{shown} returned {clai.show(to_value(outcome['result']))}")
+                        log.append(f"{shown} returned {lunna.show(to_value(outcome['result']))}")
                     else:
                         glog = gate.fail(src.rules, glog, rid, when(), outcome["reason"])
                         log.append(f"{shown} failed: {outcome['reason']}")
@@ -691,42 +691,42 @@ def make_agent(src, a, model, live, used, runs):
                     src.save()
                     continue
                 try:
-                    result = clai.call(clai.lookup(env, name, 0), targs)
-                except ClaiError as err:
+                    result = lunna.call(lunna.lookup(env, name, 0), targs)
+                except LunnaError as err:
                     log.append(f"{shown} failed: {err}")
                     continue
                 if rid:
                     glog = gate.done(src.rules, glog, rid, when())
-                log.append(f"{shown} returned {clai.show(result)}")
+                log.append(f"{shown} returned {lunna.show(result)}")
             elif "answer" in msg:
                 try:
                     value = typed_answer(to_value(msg["answer"]), a["returns"])
-                except ClaiError as err:
+                except LunnaError as err:
                     log.append(f"answer {json.dumps(msg['answer'], ensure_ascii=False)} refused: {err}")
                     continue
-                if a["check"] and clai.call(clai.lookup(env, a["check"], 0), list(args) + [value]) is not True:
-                    log.append(f"answer {clai.show(value)} refused: it breaks the rule {a['check']}")
+                if a["check"] and lunna.call(lunna.lookup(env, a["check"], 0), list(args) + [value]) is not True:
+                    log.append(f"answer {lunna.show(value)} refused: it breaks the rule {a['check']}")
                     continue
                 if src.rules and record is not None and not waiting and chain.head(glog) != record.get("head"):
-                    raise ClaiError(f"agent {a['name']}: the gate log of this run no longer matches the recorded one "
+                    raise LunnaError(f"agent {a['name']}: the gate log of this run no longer matches the recorded one "
                                     "(the program, the rules or the lock file changed)")
                 if record is None or waiting:
-                    src.lock["agents"][key] = entry("done", answer=clai.show(value))
+                    src.lock["agents"][key] = entry("done", answer=lunna.show(value))
                     src.dirty = True
-                runs.append({"agent": a["name"], "inputs": [clai.show(x) for x in args], "steps": len(replies),
-                             "tool_calls": tool_calls, "refused": sum("refused" in e for e in log), "answer": clai.show(value),
+                runs.append({"agent": a["name"], "inputs": [lunna.show(x) for x in args], "steps": len(replies),
+                             "tool_calls": tool_calls, "refused": sum("refused" in e for e in log), "answer": lunna.show(value),
                              **({"gate_records": len(glog), "head": chain.head(glog)} if src.rules else {})})
                 return value
             else:
                 log.append('your reply had neither "tool" nor "answer"')
-        raise ClaiError(f"agent {a['name']}: no accepted answer within {a['steps']} steps. Log: " + " | ".join(log)[:400])
+        raise LunnaError(f"agent {a['name']}: no accepted answer within {a['steps']} steps. Log: " + " | ".join(log)[:400])
     return run
 
 
 def install(src, model, live, used, runs):
-    clai.BUILTINS["ask"] = clai.Builtin(make_ask(src, model, live, used), 2, "ask")
+    lunna.BUILTINS["ask"] = lunna.Builtin(make_ask(src, model, live, used), 2, "ask")
     for a in src.agents:
-        clai.BUILTINS[a["name"]] = clai.Builtin(make_agent(src, a, model, live, used, runs), len(a["params"]), a["name"])
+        lunna.BUILTINS[a["name"]] = lunna.Builtin(make_agent(src, a, model, live, used, runs), len(a["params"]), a["name"])
 
 
 def cmd_test(src, model, live):
@@ -736,13 +736,13 @@ def cmd_test(src, model, live):
         if code is None:
             return {"file": os.path.relpath(src.path), "tests": 0, "laws": 0, "cases": 0, "cite_lean": 0, "model_calls": 0,
                     "failures": [{"kind": "error", "name": intent["name"], "line": intent["line"],
-                                  "message": f"intent {intent['name']} has no frozen body, or its text or examples changed: run nova build"}]}
+                                  "message": f"intent {intent['name']} has no frozen body, or its text or examples changed: run nolo build"}]}
         bodies.append(code)
     used, runs, before = [0], [], len(src.lock["answers"])
     install(src, model, live, used, runs)
     result = src.run(bodies)
     for a in src.agents:
-        clai.BUILTINS.pop(a["name"], None)
+        lunna.BUILTINS.pop(a["name"], None)
     if len(src.lock["answers"]) != before or src.dirty:
         src.save()
     result.update(file=os.path.relpath(src.path), model_calls=used[0], agent_runs=runs)
@@ -793,7 +793,7 @@ def fmt(e, p=0):
         return "[" + ", ".join(fmt(x) for x in e[1]) + "]"
     if k == "rec":
         def key(name):
-            return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name not in clai.KEYWORDS else quote(name)
+            return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name not in lunna.KEYWORDS else quote(name)
         return "{" + ", ".join(f"{key(n)}: {fmt(v)}" for n, v in sorted(e[1], key=lambda f: f[0])) + "}"
     if k == "un":
         out, mine = e[1] + fmt(e[2], 7), 7
@@ -818,7 +818,7 @@ def tree(e):
     if k == "lit":
         v = e[1]
         special = isinstance(v, float) and (v != v or v in (math.inf, -math.inf))
-        return {"k": "lit", "v": fmt_lit(v) if special else v, "type": clai.type_name(v)}
+        return {"k": "lit", "v": fmt_lit(v) if special else v, "type": lunna.type_name(v)}
     if k == "var":
         return {"k": "var", "name": e[1]}
     if k == "call":
@@ -856,19 +856,19 @@ def shape(e):
 
 
 def parse_expr(text, where):
-    parser = clai.Parser(clai.tokenize(text, where), where)
+    parser = lunna.Parser(lunna.tokenize(text, where), where)
     e = parser.expr()
     if parser.peek()[0] != "eof":
-        raise ClaiError(f"{where}: unexpected {parser.peek()[1]!r}")
+        raise LunnaError(f"{where}: unexpected {parser.peek()[1]!r}")
     return e
 
 
 def split_comments(chunk):
     code, comments, i = [], [], 0
     while i < len(chunk):
-        m = clai.TOKEN.match(chunk, i)
+        m = lunna.TOKEN.match(chunk, i)
         if not m:
-            raise ClaiError(f"unexpected character {chunk[i]!r}")
+            raise LunnaError(f"unexpected character {chunk[i]!r}")
         if m.lastgroup == "ws" and m.group().startswith("#"):
             comments.append(m.group().rstrip())
             code.append(" ")
@@ -884,72 +884,72 @@ def make_item(chunk, where):
     item = {"comments": comments}
     if word == "needs":
         if code.split() not in (["needs", "model"], ["needs", "effects"]):
-            raise ClaiError(f"{where}: the permissions are: needs model, needs effects")
+            raise LunnaError(f"{where}: the permissions are: needs model, needs effects")
         item.update(kind="needs", name=code.split()[1], text="needs " + code.split()[1])
     elif word == "budget":
         if not re.fullmatch(r"budget\s+\d+", code):
-            raise ClaiError(f"{where}: write a budget as: budget 3")
+            raise LunnaError(f"{where}: write a budget as: budget 3")
         item.update(kind="budget", name="", value=int(code.split()[1]), text=f"budget {int(code.split()[1])}")
     elif word == "intent":
         m = re.fullmatch(r'intent\s+(\w+)\s*\(([^)]*)\)\s*=\s*("(?:\\.|[^"\\])*")', code, re.S)
         if not m:
-            raise ClaiError(f'{where}: write an intent as: intent name(a, b) = "what it does"')
+            raise LunnaError(f'{where}: write an intent as: intent name(a, b) = "what it does"')
         params = [x.strip() for x in m.group(2).split(",") if x.strip()]
-        what = clai.unescape(m.group(3))
+        what = lunna.unescape(m.group(3))
         item.update(kind="intent", name=m.group(1), params=params, what=what,
                     text=f"intent {m.group(1)}({', '.join(params)}) = {quote(what)}")
     elif word == "tool":
         m = re.fullmatch(r'tool\s+(\w+)\s*=\s*("(?:\\.|[^"\\])*")(?:\s+under\s+("(?:\\.|[^"\\])*"))?', code, re.S)
         if not m:
-            raise ClaiError(f'{where}: write a tool as: tool name = "what it does", optionally followed by: under "rule"')
-        what, under = clai.unescape(m.group(2)), clai.unescape(m.group(3)) if m.group(3) else None
+            raise LunnaError(f'{where}: write a tool as: tool name = "what it does", optionally followed by: under "rule"')
+        what, under = lunna.unescape(m.group(2)), lunna.unescape(m.group(3)) if m.group(3) else None
         item.update(kind="tool", name=m.group(1), what=what, under=under,
                     text=f"tool {m.group(1)} = {quote(what)}" + (f" under {quote(under)}" if under else ""))
     elif word == "effect":
         q = r'"(?:\\.|[^"\\])*"'
         m = re.fullmatch(rf'effect\s+(\w+)\s*=\s*({q})\s+under\s+({q})\s+runs\s+({q})(?:\s+timeout\s+(\d+))?', code, re.S)
-        if not m or not clai.unescape(m.group(4)).strip():
-            raise ClaiError(f'{where}: write an effect as: effect name = "what it does" under "rule" runs "command" timeout 30')
-        what, under, runs, timeout = clai.unescape(m.group(2)), clai.unescape(m.group(3)), clai.unescape(m.group(4)), int(m.group(5) or 30)
+        if not m or not lunna.unescape(m.group(4)).strip():
+            raise LunnaError(f'{where}: write an effect as: effect name = "what it does" under "rule" runs "command" timeout 30')
+        what, under, runs, timeout = lunna.unescape(m.group(2)), lunna.unescape(m.group(3)), lunna.unescape(m.group(4)), int(m.group(5) or 30)
         if not 1 <= timeout <= 3600:
-            raise ClaiError(f"{where}: a timeout is between 1 and 3600 seconds")
+            raise LunnaError(f"{where}: a timeout is between 1 and 3600 seconds")
         item.update(kind="effect", name=m.group(1), what=what, under=under, runs=runs, timeout=timeout,
                     text=f"effect {m.group(1)} = {quote(what)} under {quote(under)} runs {quote(runs)} timeout {timeout}")
     elif word == "key":
         m = re.fullmatch(r'key\s+("(?:\\.|[^"\\])*")\s*=\s*"([0-9a-f]{64})"', code, re.S)
-        if not m or not clai.unescape(m.group(1)):
-            raise ClaiError(f'{where}: write a key as: key "who" = "<public key, 64 hex characters>"')
-        item.update(kind="key", name=clai.unescape(m.group(1)), value=m.group(2), text=f'key {quote(clai.unescape(m.group(1)))} = "{m.group(2)}"')
+        if not m or not lunna.unescape(m.group(1)):
+            raise LunnaError(f'{where}: write a key as: key "who" = "<public key, 64 hex characters>"')
+        item.update(kind="key", name=lunna.unescape(m.group(1)), value=m.group(2), text=f'key {quote(lunna.unescape(m.group(1)))} = "{m.group(2)}"')
     elif word == "rule":
         q = r'"(?:\\.|[^"\\])*"'
         m = re.fullmatch(rf'rule\s+({q})\s+(free|approval)(?:\s+by\s+({q}(?:\s*,\s*{q})*))?(?:\s+needs\s+(\d+))?', code, re.S)
         if not m or (m.group(2) == "free" and (m.group(3) or m.group(4))) or (m.group(4) and int(m.group(4)) < 1):
-            raise ClaiError(f'{where}: write a rule as: rule "id" free, rule "id" approval, or rule "id" approval by "who", "who" needs 2')
-        approvers = [clai.unescape(x) for x in re.findall(q, m.group(3) or "")]
-        if not clai.unescape(m.group(1)) or not all(approvers):
-            raise ClaiError(f"{where}: a rule id and an approver cannot be empty")
+            raise LunnaError(f'{where}: write a rule as: rule "id" free, rule "id" approval, or rule "id" approval by "who", "who" needs 2')
+        approvers = [lunna.unescape(x) for x in re.findall(q, m.group(3) or "")]
+        if not lunna.unescape(m.group(1)) or not all(approvers):
+            raise LunnaError(f"{where}: a rule id and an approver cannot be empty")
         needs = int(m.group(4) or 1)
         if approvers and needs > len(set(approvers)):
-            raise ClaiError(f"{where}: the rule needs {needs} approvers and lists {len(set(approvers))}")
-        item.update(kind="rule", name=clai.unescape(m.group(1)), approval=m.group(2) == "approval", approvers=approvers, needs=needs,
-                    text=f"rule {quote(clai.unescape(m.group(1)))} {m.group(2)}" + (" by " + ", ".join(quote(x) for x in approvers) if approvers else "")
+            raise LunnaError(f"{where}: the rule needs {needs} approvers and lists {len(set(approvers))}")
+        item.update(kind="rule", name=lunna.unescape(m.group(1)), approval=m.group(2) == "approval", approvers=approvers, needs=needs,
+                    text=f"rule {quote(lunna.unescape(m.group(1)))} {m.group(2)}" + (" by " + ", ".join(quote(x) for x in approvers) if approvers else "")
                          + (f" needs {needs}" if needs > 1 else ""))
     elif word == "agent":
         m = re.fullmatch(r'agent\s+(\w+)\s*\(([^)]*)\)\s*=\s*("(?:\\.|[^"\\])*")\s+uses\s+([\w\s,]+?)\s+returns\s+(\[.*?\]|Num|Str|Bool)'
                          r'(?:\s+steps\s+(\d+))?(?:\s+check\s+(\w+))?', code, re.S)
         if not m:
-            raise ClaiError(f'{where}: write an agent as: agent name(a) = "goal" uses tool1, tool2 returns ["x", "y"] steps 5 check rule')
+            raise LunnaError(f'{where}: write an agent as: agent name(a) = "goal" uses tool1, tool2 returns ["x", "y"] steps 5 check rule')
         params = [x.strip() for x in m.group(2).split(",") if x.strip()]
         uses = [x.strip() for x in m.group(4).split(",") if x.strip()]
         returns = m.group(5)
         if returns.startswith("["):
             options = json.loads(returns)
             if not options or not all(isinstance(o, str) for o in options):
-                raise ClaiError(f"{where}: the allowed answers must be a list of texts")
+                raise LunnaError(f"{where}: the allowed answers must be a list of texts")
             returns, shown = tuple(options), "[" + ", ".join(quote(o) for o in options) + "]"
         else:
             shown = returns
-        steps, what = int(m.group(6) or 6), clai.unescape(m.group(3))
+        steps, what = int(m.group(6) or 6), lunna.unescape(m.group(3))
         item.update(kind="agent", name=m.group(1), params=params, what=what, uses=uses, returns=returns, steps=steps, check=m.group(7),
                     text=f"agent {m.group(1)}({', '.join(params)}) = {quote(what)} uses {', '.join(uses)} returns {shown} steps {steps}"
                          + (f" check {m.group(7)}" if m.group(7) else ""))
@@ -957,9 +957,9 @@ def make_item(chunk, where):
         e = parse_expr(code[len("example"):], where)
         item.update(kind="example", name=fmt(e), expr=e, text="example " + fmt(e))
     else:
-        decls = clai.Parser(clai.tokenize(code, where), where).program()
+        decls = lunna.Parser(lunna.tokenize(code, where), where).program()
         if len(decls) != 1:
-            raise ClaiError(f"{where}: expected one declaration, found {len(decls)}")
+            raise LunnaError(f"{where}: expected one declaration, found {len(decls)}")
         d = decls[0]
         if d[0] == "use":
             item.update(kind="use", name=d[1], text=f"use {d[1]}")
@@ -1005,7 +1005,7 @@ def parse_items(text, where):
         elif chunk:
             chunk.append(line)
         else:
-            raise ClaiError(f"{where}:{n}: expected a declaration ({', '.join(STARTS)}) or a comment")
+            raise LunnaError(f"{where}:{n}: expected a declaration ({', '.join(STARTS)}) or a comment")
     flush()
     return items
 
@@ -1030,7 +1030,7 @@ def formatted(text, where):
     items = parse_items(text, where)
     out = render(items)
     if signature(parse_items(out, where)) != signature(items):
-        raise ClaiError(f"{where}: formatting would change the program; nothing was written (please report this)")
+        raise LunnaError(f"{where}: formatting would change the program; nothing was written (please report this)")
     return out, items
 
 
@@ -1039,7 +1039,7 @@ def cmd_format(paths, check):
     for p in paths:
         if os.path.isdir(p):
             for root, _, names in sorted(os.walk(p)):
-                files += [os.path.join(root, n) for n in sorted(names) if n.endswith((".nova", ".clai")) and not n.startswith(".")]
+                files += [os.path.join(root, n) for n in sorted(names) if n.endswith((".nolo", ".lunna")) and not n.startswith(".")]
         else:
             files.append(p)
     for f in files:
@@ -1113,14 +1113,14 @@ def names_in(e, acc):
 def one_item(text, where):
     got = [i for i in parse_items(text, where) if i["kind"] != "comment"]
     if len(got) != 1:
-        raise ClaiError(f"{where}: 'text' must hold exactly one declaration, found {len(got)}")
+        raise LunnaError(f"{where}: 'text' must hold exactly one declaration, found {len(got)}")
     return got[0]
 
 
 def find(items, kind, name, where):
     hits = [n for n, i in enumerate(items) if i["kind"] == kind and i["name"] == name]
     if len(hits) != 1:
-        raise ClaiError(f"{where}: found {len(hits)} declaration(s) of kind {kind!r} named {name!r}")
+        raise LunnaError(f"{where}: found {len(hits)} declaration(s) of kind {kind!r} named {name!r}")
     return hits[0]
 
 
@@ -1132,7 +1132,7 @@ def apply_ops(items, ops):
         if kind == "add":
             item = one_item(op.get("text", ""), where)
             if any(i["kind"] == item["kind"] and i["name"] == item["name"] for i in items):
-                raise ClaiError(f"{where}: a {item['kind']} named {item['name']!r} already exists; use replace")
+                raise LunnaError(f"{where}: a {item['kind']} named {item['name']!r} already exists; use replace")
             item["blank_before"] = False
             items.append(item)
             done.append(f"added {item['kind']} {item['name']}".strip())
@@ -1140,7 +1140,7 @@ def apply_ops(items, ops):
             at = find(items, op.get("kind"), op.get("name"), where)
             item = one_item(op.get("text", ""), where)
             if item["kind"] != op.get("kind"):
-                raise ClaiError(f"{where}: the new text is a {item['kind']}, not a {op.get('kind')}")
+                raise LunnaError(f"{where}: the new text is a {item['kind']}, not a {op.get('kind')}")
             item["blank_before"], item["comments"] = items[at].get("blank_before", False), items[at]["comments"] + item["comments"]
             items[at] = item
             done.append(f"replaced {item['kind']} {op.get('name')}")
@@ -1151,7 +1151,7 @@ def apply_ops(items, ops):
         elif kind == "set_budget":
             value = op.get("value")
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-                raise ClaiError(f"{where}: the budget must be a whole number, 0 or more")
+                raise LunnaError(f"{where}: the budget must be a whole number, 0 or more")
             new = {"kind": "budget", "name": "", "value": value, "text": f"budget {value}", "comments": [], "blank_before": False}
             hits = [i for i, it in enumerate(items) if it["kind"] == "budget"]
             if hits:
@@ -1163,8 +1163,8 @@ def apply_ops(items, ops):
             done.append(f"budget set to {value}")
         elif kind == "rename":
             old, new = op.get("from"), op.get("to")
-            if not (isinstance(new, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new)) or new in clai.KEYWORDS:
-                raise ClaiError(f"{where}: {new!r} is not a valid name")
+            if not (isinstance(new, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new)) or new in lunna.KEYWORDS:
+                raise LunnaError(f"{where}: {new!r} is not a valid name")
             used = set()
             for i in items:
                 if i["kind"] in ("fn", "let", "intent", "agent"):
@@ -1173,10 +1173,10 @@ def apply_ops(items, ops):
                 used.update(p["name"] for p in i.get("params") or [] if i["kind"] == "law")
                 if "expr" in i:
                     names_in(i["expr"], used)
-            if new in used or new in clai.BUILTINS:
-                raise ClaiError(f"{where}: the name {new!r} is already in use")
+            if new in used or new in lunna.BUILTINS:
+                raise LunnaError(f"{where}: the name {new!r} is already in use")
             if old not in used:
-                raise ClaiError(f"{where}: the name {old!r} is not used in this file")
+                raise LunnaError(f"{where}: the name {old!r} is not used in this file")
             for at, i in enumerate(items):
                 if i["kind"] == "comment":
                     continue
@@ -1214,7 +1214,7 @@ def apply_ops(items, ops):
                 items[at] = fresh
             done.append(f"renamed {old} to {new}")
         else:
-            raise ClaiError(f"{where}: unknown op {kind!r} (use add, replace, remove, rename or set_budget)")
+            raise LunnaError(f"{where}: unknown op {kind!r} (use add, replace, remove, rename or set_budget)")
     return done
 
 
@@ -1222,7 +1222,7 @@ def cmd_edit(path, ops_text, verify, model):
     try:
         ops = json.loads(ops_text)
     except json.JSONDecodeError as err:
-        raise ClaiError(f"the operations are not valid JSON: {err}")
+        raise LunnaError(f"the operations are not valid JSON: {err}")
     ops = ops if isinstance(ops, list) else [ops]
     with open(path, encoding="utf-8") as fh:
         before = fh.read()
@@ -1238,23 +1238,23 @@ def cmd_edit(path, ops_text, verify, model):
         if result["failures"]:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(before)
-            out.update(ok=False, reverted=True, failures=[clai.describe(f) for f in result["failures"]])
+            out.update(ok=False, reverted=True, failures=[lunna.describe(f) for f in result["failures"]])
     return out
 
 
 def main(argv):
     argv = list(argv)
     try:
-        as_json = bool(clai.take_flag(argv, "--json"))
-        live = bool(clai.take_flag(argv, "--live"))
-        cmd = clai.take_flag(argv, "--model-cmd", True) or os.environ.get("NOVA_MODEL_CMD")
-        script = clai.take_flag(argv, "--model-script", True)
+        as_json = bool(lunna.take_flag(argv, "--json"))
+        live = bool(lunna.take_flag(argv, "--live"))
+        cmd = lunna.take_flag(argv, "--model-cmd", True) or os.environ.get("NOLO_MODEL_CMD")
+        script = lunna.take_flag(argv, "--model-script", True)
         if script:
             with open(script, encoding="utf-8") as fh:
                 script = json.load(fh)
         model = Model(cmd, script)
-        check = bool(clai.take_flag(argv, "--check"))
-        verify = bool(clai.take_flag(argv, "--verify"))
+        check = bool(lunna.take_flag(argv, "--check"))
+        verify = bool(lunna.take_flag(argv, "--verify"))
         if len(argv) >= 2 and argv[0] == "format":
             files, changed = cmd_format(argv[1:], check)
             if as_json:
@@ -1271,7 +1271,7 @@ def main(argv):
             out = cmd_edit(argv[1], argv[2], verify, model)
             print(json.dumps(out, ensure_ascii=False, indent=1))
             return 0 if out["ok"] else 1
-        who = clai.take_flag(argv, "--as", True)
+        who = lunna.take_flag(argv, "--as", True)
         if len(argv) == 2 and argv[0] == "pending":
             runs = waiting_runs(Source(argv[1]))
             if as_json:
@@ -1280,33 +1280,33 @@ def main(argv):
                 for w in runs:
                     print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}"
                           + (f", {len(w['approved_by'])} of {w['needs']} approvals given" if w["needs"] > 1 else "")
-                          + (", outcome unknown: nova resolve" if w["state"] == "started" and w["standing"] == "started" else
+                          + (", outcome unknown: nolo resolve" if w["state"] == "started" and w["standing"] == "started" else
                              "" if w["standing"] == "waiting" else f", {w['standing']}: run again with --live"))
                 print(f"{sum(w['standing'] == 'waiting' for w in runs)} request(s) waiting for an approval, {len(runs)} run(s) stopped")
             return 0
-        keyfile = clai.take_flag(argv, "--key", True)
-        allow_effects = bool(clai.take_flag(argv, "--allow-effects"))
-        done_text, failed_text = clai.take_flag(argv, "--done", True), clai.take_flag(argv, "--failed", True)
+        keyfile = lunna.take_flag(argv, "--key", True)
+        allow_effects = bool(lunna.take_flag(argv, "--allow-effects"))
+        done_text, failed_text = lunna.take_flag(argv, "--done", True), lunna.take_flag(argv, "--failed", True)
         if len(argv) == 3 and argv[0] == "resolve":
             if not who:
-                raise ClaiError("say who checked: nova resolve <file> <request id> --as <who> --done '<result>' or --failed '<reason>'")
+                raise LunnaError("say who checked: nolo resolve <file> <request id> --as <who> --done '<result>' or --failed '<reason>'")
             out = cmd_resolve(Source(argv[1]), argv[2], who, done_text, failed_text)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
-                  f"recorded as {out['outcome']} by {who}: {out['what']}. Continue the run with: nova test <file> --live")
+                  f"recorded as {out['outcome']} by {who}: {out['what']}. Continue the run with: nolo test <file> --live")
             return 0
         if len(argv) == 2 and argv[0] == "keygen":
             out = cmd_keygen(argv[1], who)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
-                  f"secret key written to {out['keyfile']} (keep it private; nova never shows it)\nadd this line to the program:\n{out['declare']}")
+                  f"secret key written to {out['keyfile']} (keep it private; nolo never shows it)\nadd this line to the program:\n{out['declare']}")
             return 0
         if len(argv) == 3 and argv[0] in ("approve", "deny"):
             if not who:
-                raise ClaiError(f"say who answers: nova {argv[0]} <file> <request id> --as <who>")
+                raise LunnaError(f"say who answers: nolo {argv[0]} <file> <request id> --as <who>")
             out = cmd_answer(Source(argv[1]), argv[2], who, argv[0], keyfile)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
                   f"{out['decision']} by {who}{', signed' if out['signed'] else ''}: {out['what']} under rule {out['rule']!r}. "
                   + (f"{len(out['approved_by'])} of {out['needs']} approvals given; it still waits." if out["standing"] == "waiting"
-                     else "Continue the run with: nova test <file> --live"))
+                     else "Continue the run with: nolo test <file> --live"))
             return 0
         if len(argv) >= 2 and argv[0] == "audit":
             reports = [{"file": os.path.relpath(p), "runs": cmd_audit(Source(p))} for p in argv[1:]]
@@ -1347,9 +1347,9 @@ def main(argv):
                 print(f"{'FAIL' if r['failures'] else 'ok  '} {r['file']}: {r['tests']} tests, {r['laws']} laws on "
                       f"{r['cases']} cases, {r['model_calls']} model call(s)")
                 for f in r["failures"]:
-                    print("     " + clai.describe(f))
+                    print("     " + lunna.describe(f))
         return 0 if ok else 1
-    except (ClaiError, OSError, ValueError) as err:
+    except (LunnaError, OSError, ValueError) as err:
         print(json.dumps({"ok": False, "error": str(err)}) if "--json" in sys.argv else f"error: {err}")
         return 1
 

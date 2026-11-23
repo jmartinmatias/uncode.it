@@ -1,5 +1,5 @@
 # hash: a fingerprint of a value, 64 hex characters. hash and canonical are built in.
-# The same value gives the same hash in TypeScript, Python, Go, Rust and clai.
+# The same value gives the same hash in TypeScript, Python, Go, Rust and lunna.
 fn fingerprint(x) = hash(x)
 fn same_content(a, b) = hash(a) == hash(b)
 

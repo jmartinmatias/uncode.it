@@ -1,5 +1,5 @@
 # signature: check that a value was signed by the holder of a secret key. verify_signature is built in.
-# clai cannot sign: it holds no secrets, so signing is done by the host. The signatures below were
+# lunna cannot sign: it holds no secrets, so signing is done by the host. The signatures below were
 # made with the public test key of RFC 8032, test 1.
 let pk = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
 let pk2 = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"

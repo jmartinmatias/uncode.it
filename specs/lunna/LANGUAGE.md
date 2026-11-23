@@ -1,15 +1,15 @@
-# clai
+# lunna
 
 A small language for code that an AI writes and a person has to trust. Version 0.1, 22 Nov 2026.
-Interpreter: `implementations/clai/clai.py` (one Python file, no dependencies).
+Interpreter: `implementations/lunna/lunna.py` (one Python file, no dependencies).
 
-clai is not fast, has no type checker and no concurrency. What it has is the list below: each
+lunna is not fast, has no type checker and no concurrency. What it has is the list below: each
 item closes a trap that the other languages left open and that the Lean proofs or the level −1
 probes found in uncode on 22 Nov 2026.
 
 ## What the language guarantees
 
-| Trap found in uncode | In clai |
+| Trap found in uncode | In lunna |
 |---|---|
 | NaN is not equal to itself; sorting a list with NaN breaks | `nan == nan`; NaN sorts after every number |
 | Python: `True == 1`; equals and deepEquals disagreed | one `==`, structural; a boolean is never a number; `1 == 1.0` |
@@ -23,21 +23,21 @@ probes found in uncode on 22 Nov 2026.
 
 ## For agents
 
-- **Safe to run.** clai code cannot read or write files, open the network, keep state between runs
+- **Safe to run.** lunna code cannot read or write files, open the network, keep state between runs
   or loop forever: every test and every law case has a step budget (`--max-steps`, default 2,000,000).
 - **Machine-readable.** `--json` returns one object: totals, and for each failure its kind, name,
   line, message and, for a law, the counterexample as named values.
 - **Deterministic.** The same file gives the same result on every run and every machine; random
   law cases are seeded by the law's name.
-- **One call to try an idea.** `clai.py eval '<expression>' --use file.clai --json`.
-- **Small enough to hold in a prompt.** The whole language is on `implementations/clai/AGENTS.md`.
+- **One call to try an idea.** `lunna.py eval '<expression>' --use file.lunna --json`.
+- **Small enough to hold in a prompt.** The whole language is on `implementations/lunna/AGENTS.md`.
 - Exit codes: 0 all passed, 1 a failure, 2 bad usage.
 
 ## Syntax in one screen
 
 ```
 # comment
-use compose                              # load compose.clai: same folder, else a level folder beside it
+use compose                              # load compose.lunna: same folder, else a level folder beside it
 let limit = 10
 fn add(a, b) = a + b
 fn compose(f, g) = x => g(f(x))          # lambdas: x => e, (a, b) => e, () => e

@@ -37,7 +37,7 @@ Where:
 
 ## What it does not do
 - **It does not read the clock.** The caller passes `when`, taken from the level −1 clock. This
-  keeps the brick pure and lets clai, which has no clock, run it. A caller can therefore lie
+  keeps the brick pure and lets lunna, which has no clock, run it. A caller can therefore lie
   about the time, except that it cannot date a record before the previous one.
 - **It checks the shape of the time, not the calendar.** "2026-99-99T99:99:99Z" passes.
 - **It does not check that `who` is who they say, or that `rule` exists or allowed the action.**

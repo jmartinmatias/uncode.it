@@ -72,7 +72,7 @@ Where:
 
 ## What it does not do
 - **It does not run the action.** `start`, `done` and `fail` record what the requester says. The
-  caller must call the gate before acting; nova does that for every tool and effect.
+  caller must call the gate before acting; nolo does that for every tool and effect.
 - **At most once, not exactly once.** After a crash between `start` and the outcome the gate cannot
   know whether the action happened. It guarantees no second attempt, not that the first one landed.
 - **Without keys, it does not prove who approved.** "person:ana" is then a claim in a record. List

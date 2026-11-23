@@ -27,7 +27,7 @@ canonical(value) → bytes                               // the encoding the has
 - hash(x) ≡ hash(x) (deterministic: no clock, no randomness, no memory address)
 - equals(a, b) ⇒ hash(a) ≡ hash(b): 1 and 1.0, 0 and -0.0, NaN and NaN, and objects with the same keys in another order all hash alike
 - the result is always 64 lowercase hex characters
-- the same value gives the same hash in TypeScript, Python, Go, Rust and clai (SCENARIOS.md holds the shared vectors)
+- the same value gives the same hash in TypeScript, Python, Go, Rust and lunna (SCENARIOS.md holds the shared vectors)
 - different values give different hashes in every test; that is the property of SHA-256, tested, not proved
 - pure: O(size of the value), no side effects
 

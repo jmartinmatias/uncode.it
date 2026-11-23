@@ -1,5 +1,5 @@
 # record: a decision record, kept in a chain. Who did what, under which rule, and when.
-# The time is handed in by the caller as UTC text, "2026-11-22T10:00:00Z": clai has no clock.
+# The time is handed in by the caller as UTC text, "2026-11-22T10:00:00Z": lunna has no clock.
 use chain
 let fields = ["detail", "rule", "what", "when", "who"]
 fn is_text(x) = type(x) == "string" && len(x) > 0

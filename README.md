@@ -65,7 +65,7 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 | Metric | Value |
 |--------|-------|
 | **Unique primitives** | 88 |
-| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and clai at level 0, plus chain, signature, record and gate at levels 1 to 3) |
+| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus chain, signature, record and gate at levels 1 to 3) |
 | **Total implementations** | 398 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
@@ -83,7 +83,7 @@ One spec. Three idiomatic implementations. Each language on its own terms:
 | **Go** | 19 | 23 | 16 | 11 | 7 | 3 | 3 | 3 | 3 | **88** |
 | **Reasoning** | 19 | 23 | 16 | 11 | 7 | 3 | 3 | 3 | 3 | **88** |
 | **Rust** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
-| **clai** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
+| **lunna** | 19 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **23** |
 | **Total** | 114 | 96 | 66 | 46 | 28 | 12 | 12 | 12 | 12 | **398** |
 
 ### Language-Native Patterns

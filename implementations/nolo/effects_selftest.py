@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Self-test of nova's effects, with a scripted model and an outbox file standing in for the world.
+"""Self-test of nolo's effects, with a scripted model and an outbox file standing in for the world.
 It checks that an effect needs permission to run, runs once, is never run by a replay, reports
 failure and timeout, and is not run again after a crash between "start" and the outcome.
-Run: python3 implementations/nova/effects_selftest.py"""
+Run: python3 implementations/nolo/effects_selftest.py"""
 import json
 import os
 import re
@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NOVA = [sys.executable, os.path.join(HERE, "nova.py")]
+NOLO = [sys.executable, os.path.join(HERE, "nolo.py")]
 checks = []
 
 
@@ -29,25 +29,25 @@ class World:
     """One copy of the example in a fresh folder, with its own key and outbox."""
 
     def __init__(self, tmp, change=None):
-        self.f = os.path.join(tmp, "notify.nova")
+        self.f = os.path.join(tmp, "notify.nolo")
         self.lock, self.script, self.outbox = self.f + ".lock", os.path.join(tmp, "replies.json"), os.path.join(tmp, "outbox.jsonl")
         self.key = os.path.join(tmp, "ana.key")
         shutil.copytree(os.path.join(HERE, "examples", "effects"), os.path.join(tmp, "effects"))
-        self.env = dict(os.environ, NOVA_OUTBOX=self.outbox)
-        declared = json.loads(self.nova("keygen", self.key, "--as", "person:ana", "--json")[1])["declare"]
-        with open(os.path.join(HERE, "examples", "notify.nova")) as fh:
+        self.env = dict(os.environ, NOLO_OUTBOX=self.outbox)
+        declared = json.loads(self.nolo("keygen", self.key, "--as", "person:ana", "--json")[1])["declare"]
+        with open(os.path.join(HERE, "examples", "notify.nolo")) as fh:
             text = re.sub(r'key "person:ana" = "[0-9a-f]{64}"', declared, fh.read())
         with open(self.f, "w") as fh:
             fh.write(change(text) if change else text)
 
-    def nova(self, *args):
-        r = subprocess.run(NOVA + list(args), capture_output=True, text=True, env=self.env)
+    def nolo(self, *args):
+        r = subprocess.run(NOLO + list(args), capture_output=True, text=True, env=self.env)
         return r.returncode, r.stdout + r.stderr
 
     def live(self, replies, *flags):
         with open(self.script, "w") as fh:
             json.dump(replies, fh)
-        return self.nova("test", self.f, "--live", "--model-script", self.script, *flags)
+        return self.nolo("test", self.f, "--live", "--model-script", self.script, *flags)
 
     def sent(self):
         if not os.path.exists(self.outbox):
@@ -74,24 +74,24 @@ with tempfile.TemporaryDirectory() as tmp:
     check("with permission the message is sent, once", len(w.sent()) == 1 and w.sent()[0]["payload"] == {"text": APOLOGY, "to": "c-104"}, out)
     check("the log holds request, start, done for it", w.kinds("apologise")[-3:] == ["request", "start", "done"], w.kinds("apologise"))
     check("the refund has not moved: it waits for ana", "waits for an approval" in out and len(w.sent()) == 1, out)
-    rid = [x for x in json.loads(w.nova("pending", w.f, "--json")[1])["waiting"] if x["standing"] == "waiting"][0]["id"]
-    w.nova("approve", w.f, rid[:12], "--as", "person:ana", "--key", w.key)
-    code, out = w.nova("test", w.f)
+    rid = [x for x in json.loads(w.nolo("pending", w.f, "--json")[1])["waiting"] if x["standing"] == "waiting"][0]["id"]
+    w.nolo("approve", w.f, rid[:12], "--as", "person:ana", "--key", w.key)
+    code, out = w.nolo("test", w.f)
     check("a replay never runs an effect, even an approved one", code == 1 and "would now act" in out and len(w.sent()) == 1, out)
     code, out = w.live(['{"answer": "refunded"}'], "--allow-effects")
     check("after ana signs, the refund is sent, once", code == 0 and len(w.sent()) == 2 and w.sent()[1]["payload"] == {"amount": 80, "order": "B80", "to": "c-220"}, out)
     check("the refund carries its request id, for the receiver to refuse duplicates", w.sent()[1]["request"] == rid)
     check("the refund's log: request, approval, start, done", w.kinds("repay")[-4:] == ["request", "approval", "start", "done"], w.kinds("repay"))
     for _ in range(3):
-        code, out = w.nova("test", w.f)
+        code, out = w.nolo("test", w.f)
     check("three replays pass and send nothing more", code == 0 and "0 model call(s)" in out and len(w.sent()) == 2, out)
-    code, out = w.nova("audit", w.f)
+    code, out = w.nolo("audit", w.f)
     check("the audit passes", code == 0, out)
     with open(w.lock) as fh:
         good = fh.read()
     with open(w.lock, "w") as fh:
         fh.write(good.replace('"amount": 80', '"amount": 8000'))
-    code, out = w.nova("audit", w.f)
+    code, out = w.nolo("audit", w.f)
     check("a changed amount in the stored log fails the audit", code == 1 and "broken link" in out, out)
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out = w.live([call("send_message", "A17", APOLOGY), '{"answer": "not told"}', call("order", "B80"), '{"answer": "not refunded"}'], "--allow-effects")
     check("a command that fails: the agent is told and answers accordingly", "the customer is told" in out and w.sent() == [], out)
     check("the log holds request, start, failure", w.kinds("apologise") == ["request", "start", "failure"], w.kinds("apologise"))
-    code, out = w.nova("audit", w.f)
+    code, out = w.nolo("audit", w.f)
     check("a failed effect still passes the audit", code == 0, out)
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -110,29 +110,29 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a command that hangs is cut off and recorded as outcome unknown", "no answer within 1 s: outcome unknown" in text and w.kinds("apologise")[-1] == "failure", out)
 
 with tempfile.TemporaryDirectory() as tmp:
-    # The command does its work, then nova dies before it can write the outcome.
+    # The command does its work, then nolo dies before it can write the outcome.
     crash = 'runs "python3 effects/outbox.py > /dev/null; kill -9 $PPID" timeout 20'
     w = World(tmp, lambda t: t.replace('runs "python3 effects/outbox.py" timeout 20', crash, 1))
     code, out = w.live([call("send_message", "A17", APOLOGY)], "--allow-effects")
-    check("nova is killed right after the message went out", code != 0 and len(w.sent()) == 1 and w.kinds("apologise") == ["request", "start"], (code, out, w.sent()))
+    check("nolo is killed right after the message went out", code != 0 and len(w.sent()) == 1 and w.kinds("apologise") == ["request", "start"], (code, out, w.sent()))
     code, out = w.live(['{"answer": "told"}'], "--allow-effects")
     check("on the next run the message is not sent again", "will not be run again" in out and len(w.sent()) == 1, out)
-    code, out = w.nova("pending", w.f)
+    code, out = w.nolo("pending", w.f)
     check("pending shows the action with an unknown outcome", "outcome unknown" in out, out)
-    code, out = w.nova("resolve", w.f, "0", "--as", "person:ops", "--done", "x")
+    code, out = w.nolo("resolve", w.f, "0", "--as", "person:ops", "--done", "x")
     check("resolve needs the right request", code == 1, out)
     with open(w.lock) as fh:
         rid = [r["waiting"]["id"] for r in json.load(fh)["agents"].values() if r["agent"] == "apologise"][0]
-    code, out = w.nova("resolve", w.f, rid[:12], "--as", "person:ops", "--done", '{"seen_in_outbox": true}')
+    code, out = w.nolo("resolve", w.f, rid[:12], "--as", "person:ops", "--done", '{"seen_in_outbox": true}')
     check("a person records what they found", code == 0 and "recorded as done by person:ops" in out, out)
     code, out = w.live(['{"answer": "told"}', call("order", "B80"), '{"answer": "not refunded"}'], "--allow-effects")
     check("the run continues from there, still one message", "the customer is told" not in out and len(w.sent()) == 1, out)
-    code, out = w.nova("audit", w.f)
+    code, out = w.nolo("audit", w.f)
     check("the audit passes, with the person's finding in the log", code == 0 and w.kinds("apologise") == ["request", "start", "done"], out)
 
 with tempfile.TemporaryDirectory() as tmp:
     w = World(tmp, lambda t: t.replace("needs effects\n", ""))
-    code, out = w.nova("test", w.f)
+    code, out = w.nolo("test", w.f)
     check("a file with an effect must say: needs effects", code == 1 and "needs effects" in out, out)
 
 print(f"{sum(checks)}/{len(checks)} checks passed")

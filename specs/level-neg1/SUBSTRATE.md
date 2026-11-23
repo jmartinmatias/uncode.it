@@ -23,8 +23,8 @@ Measured on 22 Nov 2026 with Node 22, Python 3.13 and Go 1.22 or later.
 | 10 | Text | strings compare in some fixed order | compare on strings |
 | 11 | Clock | a monotonic clock that never goes backwards, and wall time in UTC | every record that says when; timeouts |
 | 12 | Hashing and signing | SHA-256, and HMAC-SHA-256 to sign with a secret key | hash (level 0), the log and chain above it |
-| 14 | Effects | the runtime can run a command that acts on the outside world; it can succeed, fail, hang, or succeed without the caller ever learning it | start, done and fail in gate (level 3); effects in nova |
-| 13 | Public-key signatures | Ed25519 (RFC 8032): sign with a secret key, check with the public one. Built into Node and Go. Not in the standard library of Python or Rust, so written out in the level 1 `signature` brick and checked against the RFC vectors and against Node and Go. clai can check a signature, not make one | signature (level 1), signed approvals in gate (level 3) |
+| 14 | Effects | the runtime can run a command that acts on the outside world; it can succeed, fail, hang, or succeed without the caller ever learning it | start, done and fail in gate (level 3); effects in nolo |
+| 13 | Public-key signatures | Ed25519 (RFC 8032): sign with a secret key, check with the public one. Built into Node and Go. Not in the standard library of Python or Rust, so written out in the level 1 `signature` brick and checked against the RFC vectors and against Node and Go. lunna can check a signature, not make one | signature (level 1), signed approvals in gate (level 3) |
 
 ## Where the three languages differ
 
@@ -66,14 +66,14 @@ Probe: `implementations/rust/level-neg1/tests/substrate.rs` (14 checks).
 | Clock | `Instant` (monotonic) and `SystemTime` (wall) |
 | SHA-256 and HMAC | **not in the standard library**: level 0's hash carries its own SHA-256, checked against the published vectors |
 
-## clai (added 22 Nov 2026)
+## lunna (added 22 Nov 2026)
 
-Probe: `implementations/clai/level-neg1/substrate.clai` (15 checks). clai is uncode's own language
-(specs/clai/LANGUAGE.md), built so that the differences in the table above cannot occur: NaN equals
+Probe: `implementations/lunna/level-neg1/substrate.lunna` (15 checks). lunna is uncode's own language
+(specs/lunna/LANGUAGE.md), built so that the differences in the table above cannot occur: NaN equals
 itself, whole numbers are exact at any size, record keys are sorted, text compares by code point,
 `true` is not 1. Hashing is built in. Contracts 6 (concurrency) and 11 (clock) are not provided: a
-clai program cannot know what time it is, which keeps every run repeatable. Signing with a secret
-key is not provided either. nova, which runs on clai, inherits all of this.
+lunna program cannot know what time it is, which keeps every run repeatable. Signing with a secret
+key is not provided either. nolo, which runs on lunna, inherits all of this.
 
 ## What is not tested here
 

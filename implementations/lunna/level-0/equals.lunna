@@ -1,4 +1,4 @@
-# equals: in clai, == is already the spec's equality, on single values and nested data alike.
+# equals: in lunna, == is already the spec's equality, on single values and nested data alike.
 fn equals(a, b) = a == b
 fn deep_equals(a, b) = a == b
 fn equals_to(value) = x => x == value
