@@ -236,6 +236,32 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 	return findIn(rules, log, prefix)
 }
 
+// Check runs a request's check and records what was seen: run gets the request and returns
+// whether it passed and the evidence. With a secret key the record is signed. The check runs
+// outside the lock.
+func Check(path string, rules gate.Rules, prefix, who string, run func(gate.RequestInfo) (bool, any), secret string, at ...string) (gate.RequestInfo, error) {
+	q, err := Find(path, rules, prefix)
+	if err != nil {
+		return gate.RequestInfo{}, err
+	}
+	passed, evidence := run(q)
+	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+		when, sig := Now(log, at...), []string{}
+		if secret != "" {
+			s, err := signature.Sign(gate.CheckMessage(q.ID, who, when, passed, evidence), secret)
+			if err != nil {
+				return nil, errors.New("keeper: that is not a signing key")
+			}
+			sig = []string{s}
+		}
+		return gate.Checked(rules, log, who, q.ID, when, passed, evidence, sig...)
+	})
+	if err != nil {
+		return gate.RequestInfo{}, err
+	}
+	return findIn(rules, log, prefix)
+}
+
 // Outcome is what Act reports: the result of the effect, or why it failed.
 type Outcome struct {
 	Ok     bool
@@ -312,6 +338,8 @@ func ReadRules(path string) (gate.Rules, error) {
 		Approvers []string          `json:"approvers"`
 		Needs     int               `json:"needs"`
 		Keys      map[string]string `json:"keys"`
+		Check     bool              `json:"check"`
+		Checkers  []string          `json:"checkers"`
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(data, &raw) != nil {
@@ -319,7 +347,7 @@ func ReadRules(path string) (gate.Rules, error) {
 	}
 	rules := gate.Rules{}
 	for name, r := range raw {
-		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys}
+		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers}
 	}
 	return rules, nil
 }

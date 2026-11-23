@@ -284,8 +284,79 @@ Q4 = g.start(RQ, Q3, chain.head(Q3), "2026-11-22T10:05:31Z")
 
 def test_requests_lists_each_one_with_where_it_stands():
     rs = g.requests(RQ, Q4)
-    assert record._hash.hash_value(rs) == "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294"
+    assert record._hash.hash_value(rs) == "44e88d951d3868d3d41518de23beecd8bc9e7e2cfb4212af62093ca5a1d50a75"
+    assert [q["checked"] for q in rs] == [None, None]
     assert [(q["status"], q["approvals"], q["data"]) for q in rs] == [("waiting", ["person:ana"], {"amount": 25000}), ("started", [], None)]
     assert rs[0]["id"] == chain.head(Q1) and rs[1]["id"] == chain.head(Q3) and g.requests(RQ, ()) == []
     with pytest.raises(ValueError):
         g.requests(RQ, chain.append(Q4, "free text"))
+
+
+# ---- checks: someone other than the requester runs the request's check, and signs what they saw
+CK = {"close-checked": {"approval": True, "approvers": ["person:ana"], "check": True, "checkers": ["person:ana"], "keys": {"person:ana": PK}},
+      "tidy": {"check": True}}
+C1 = g.request(CK, (), "agent:wo-1", "close: push the commits", "close-checked", "2026-11-22T10:00:00Z", {"check": "git status"})
+CID = chain.head(C1)
+SAW_BAD, SAW_GOOD = {"exit": 1, "output": "13 lines"}, {"exit": 0, "output": "0 lines"}
+SIG_FAIL = g._signature.sign(g.check_message(CID, "person:ana", "2026-11-22T10:01:00Z", False, SAW_BAD), SK)
+SIG_PASS = g._signature.sign(g.check_message(CID, "person:ana", "2026-11-22T10:02:00Z", True, SAW_GOOD), SK)
+SIG_YES = g._signature.sign(g.approval_message("approval", CID, "person:ana", "2026-11-22T10:03:00Z"), SK)
+C2 = g.checked(CK, C1, "person:ana", CID, "2026-11-22T10:01:00Z", False, SAW_BAD, SIG_FAIL)
+C3 = g.checked(CK, C2, "person:ana", CID, "2026-11-22T10:02:00Z", True, SAW_GOOD, SIG_PASS)
+C4 = g.approve(CK, C3, "person:ana", CID, "2026-11-22T10:03:00Z", SIG_YES)
+
+
+def test_checks_shared_vectors():
+    assert CID == "d11045c8647814bd45d5105b50b74296c55b07c7054bcf1e482ee291f30f502f"
+    assert (SIG_FAIL, SIG_PASS, SIG_YES) == ("25c4190e3b830e950495bf6be96f56c4149732467a6e69bf677f80e34f28792c5ddddafe85861a3d95a8c8568b08f939f5b2cd8cab0dac5336abae6b7799b40a", "4179b49060deaa0378dc456e3ede13a1a0ccf975b1b53d784ed368473b1b623ff95de12839f3cf87df147ef10ac47cb7aba1b62ff0acb282fcdc551ff1599909", "4bbd79542c25f68712c1616d7e507b65882887fa21bb22af1250b403ee88f9fc07621ffea6f282dfe38f6e9ff380d12f2e9ac230317ed7f9a2835fab8e7cb808")
+    assert chain.head(C4) == "1a2eb407f6a26f55f2f070ae0dcc7ab0fdfc9fc98fc827176026360e2768bb5e"
+
+
+def test_nothing_then_failed_then_passed_then_approved():
+    assert [g.requests(CK, l)[0]["checked"] for l in (C1, C2, C3)] == [None, False, True]
+    assert g.status(CK, C3, CID) == "waiting" and g.status(CK, C4, CID) == "allowed" and g.audit(CK, C4) == OK
+
+
+def test_no_approval_before_a_passing_check():
+    for log in (C1, C2):
+        assert why(lambda: g.approve(CK, log, "person:ana", CID, "2026-11-22T10:03:00Z", SIG_YES)) == "gate: not checked"
+    assert g.status(CK, g.deny(CK, C1, "person:ana", CID, "2026-11-22T10:03:00Z",
+                               g._signature.sign(g.approval_message("denial", CID, "person:ana", "2026-11-22T10:03:00Z"), SK)), CID) == "denied"
+
+
+def test_who_may_check():
+    assert why(lambda: g.checked(CK, C1, "agent:wo-1", CID, "2026-11-22T10:01:00Z", True, SAW_GOOD)) == "gate: self check"
+    assert why(lambda: g.checked(CK, C1, "person:eve", CID, "2026-11-22T10:01:00Z", True, SAW_GOOD)) == "gate: not a checker"
+    assert why(lambda: g.checked(CK, C1, "person:ana", CID, "2026-11-22T10:02:00Z", True, SAW_GOOD)) == "gate: bad signature"
+    assert why(lambda: g.checked(CK, C1, "person:ana", CID, "2026-11-22T10:02:00Z", "yes", SAW_GOOD, SIG_PASS)) == "gate: not a gate record"
+    assert why(lambda: g.checked(CK, C1, "person:ana", CID + "x", "2026-11-22T10:02:00Z", True, SAW_GOOD, SIG_PASS)) == "gate: no such request"
+
+
+def test_a_signed_check_cannot_be_flipped_or_its_evidence_swapped():
+    assert why(lambda: g.checked(CK, C1, "person:ana", CID, "2026-11-22T10:01:00Z", True, SAW_BAD, SIG_FAIL)) == "gate: bad signature"
+    assert why(lambda: g.checked(CK, C1, "person:ana", CID, "2026-11-22T10:02:00Z", True, SAW_BAD, SIG_PASS)) == "gate: bad signature"
+    assert why(lambda: g.checked(CK, C1, "person:ana", CID, "2026-11-22T10:02:01Z", True, SAW_GOOD, SIG_PASS)) == "gate: bad signature"
+
+
+def test_a_check_only_rule_opens_on_the_first_pass_by_someone_else():
+    t1 = g.request(CK, (), "agent:wo-1", "tidy up", "tidy", "2026-11-22T10:00:00Z")
+    tid = chain.head(t1)
+    assert g.status(CK, t1, tid) == "waiting" and why(lambda: g.start(CK, t1, tid, "2026-11-22T10:00:01Z")) == "gate: not allowed"
+    failed = g.checked(CK, t1, "person:bob", tid, "2026-11-22T10:00:30Z", False)
+    assert g.status(CK, failed, tid) == "waiting"
+    t2 = g.checked(CK, t1, "person:bob", tid, "2026-11-22T10:01:00Z", True)
+    assert g.status(CK, t2, tid) == "allowed" and chain.head(t2) == "d769d983dcc469bb08cf6561f9507b2ed901cac3fad8e6012b794d49be82f5cb"
+    assert why(lambda: g.checked(CK, t2, "person:bob", tid, "2026-11-22T10:02:00Z", False)) == "gate: already decided"
+    assert why(lambda: g.approve(CK, t1, "person:bob", tid, "2026-11-22T10:01:00Z")) == "gate: no approval needed"
+
+
+def test_a_rule_without_a_check_takes_none():
+    assert why(lambda: g.checked(FX, E1, "person:ana", MAIL, "2026-11-22T10:00:01Z", True)) == "gate: no check needed"
+
+
+def test_audit_finds_an_approval_slipped_in_before_the_check_passed():
+    slipped = record.add(C2, record.make("person:ana", "approve", "close-checked", "2026-11-22T10:03:00Z", {"kind": "approval", "ref": CID, "sig": SIG_YES}))
+    assert g.audit(CK, slipped) == {"ok": False, "at": 2, "reason": "not checked"}
+    forged = record.add(C1, record.make("person:ana", "check", "close-checked", "2026-11-22T10:02:00Z",
+                                        {"kind": "check", "ref": CID, "passed": True, "evidence": SAW_GOOD, "sig": "00" * 64}))
+    assert g.audit(CK, forged) == {"ok": False, "at": 1, "reason": "bad signature"}

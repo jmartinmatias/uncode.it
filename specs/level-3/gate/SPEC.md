@@ -8,6 +8,7 @@ record, so the log alone shows that each action was allowed when it ran.
 ## Interface (pseudocode)
 ```
 request(rules, log, who, what, rule, when, data?)  → log    (the request's id is the head of this log)
+checked(rules, log, who, id, when, passed, evidence?) → log  (who ran the request's check, and whether it passed)
 approve(rules, log, who, id, when)                 → log
 deny(rules, log, who, id, when)                    → log
 start(rules, log, id, when)                        → log    (the requester is about to act on the outside world)
@@ -15,18 +16,21 @@ done(rules, log, id, when, result?)                → log    (the requester car
 fail(rules, log, id, when, reason)                 → log    (a started action did not complete, or its outcome is unknown)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "started" | "done" | "failed" | "unknown"
 approvals(rules, log, id)                          → list of who has approved so far
-requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals }
+requests(rules, log)                               → every request, oldest first: { id, who, what, rule, when, data, status, approvals, checked }
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
   rules: { <rule id>: { approval: boolean, approvers: list of who } }
          approvers empty: anyone other than the requester may approve
+         check (optional): true when someone other than the requester must record a passing check first
+         checkers (optional): who may check; empty: anyone other than the requester
          needs (optional): how many different people must approve; 1 when absent
          keys (optional): { who: public key }. When given, an approval or denial counts only if it is
          signed by an approver whose key is listed
   log:   a level 2 record log
   The records written carry, in detail:
     { kind: "request", data }   { kind: "approval", ref: id }   { kind: "denial", ref: id }
+    { kind: "check", ref: id, passed, evidence }
     { kind: "start", ref: id }   { kind: "done", ref: id, result? }   { kind: "failure", ref: id, reason }
 ```
 
@@ -49,6 +53,16 @@ Where:
   denial from a permitted approver is final, whatever approvals came before. A request under a rule
   that lists fewer usable approvers than it needs is refused ("rule asks for more approvers than it
   lists"; the requester does not count as usable).
+- **Checks.** Under a rule with `check: true` a request waits until someone other than the requester
+  records a passing check: `checked(..., passed, evidence)`, where evidence is whatever they saw
+  (a command, its exit code, a fingerprint of its output). Refused: a rule with no check ("no check
+  needed"), the requester ("self check"), someone not among the checkers ("not a checker"), a request
+  no longer waiting ("already decided"). The last check counts, so a pass after a fail opens the way
+  and a fail after a pass closes it again. If the rule also needs approval, an approval is refused
+  until the last check is a pass ("not checked"); a denial is not. If it needs no approval, the
+  request is allowed on the first passing check. When the rule lists keys, a check is signed like
+  an approval, over `["uncode-gate", "check", id, who, when, passed, evidence]`, so a signed fail
+  cannot be turned into a pass and the evidence cannot be swapped ("no key for checker", "bad signature").
 - A denial is final.
 - **Signed approvals.** When the rule lists keys, `approve` and `deny` take a signature: the level 1
   signature, by the approver, of `["uncode-gate", kind, id, who, when]` with kind "approval" or
@@ -81,6 +95,9 @@ Where:
   key and the protection of the place where her public key is listed.
 - **It does not version the rules.** The rules are an input. Keep them where the log's keeper
   cannot change them, or log each change of rules as a record.
+- **A check is only as good as its command.** The gate records who ran it, what they saw and
+  whether it passed. It does not know whether the command tests the right thing. A checker who
+  runs a command the requester proposed should read it first.
 - **No roles or thresholds by amount.** A rule says how many people, not "one from finance and one
   from legal", and it does not read the request's data. Use different rules for different sizes.
 
@@ -89,10 +106,13 @@ Where:
 `gate_done_needs_approval` (whatever events arrive, in whatever order, a request under a rule that
 needs n approvals ends up done only if at least n different people approved it, none of them the
 requester, each permitted to approve), `gate_two_approvers` (the case n = 2, spelled out),
+`gate_open_needs_check` (under a rule that wants a check, a request that is allowed, started, done
+or failed has a passing check behind it, made by someone other than the requester who was
+permitted to check), `gate_no_self_check`, `gate_no_approval_unchecked`,
 `gate_start_needs_approval` (nothing starts before the approvals are in),
 `gate_starts_at_most_once` (whatever events arrive, an accepted history holds at most one start),
 `gate_no_restart`, `gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`,
-`gate_final`, `gate_free_rule_runs`, and the lemmas they rest on: 16 theorems.
+`gate_final`, `gate_free_rule_runs`, and the lemmas they rest on: 22 theorems.
 
 ## Why It Exists
 A record says what happened. A gate decides what may happen, and leaves the proof in the same log.

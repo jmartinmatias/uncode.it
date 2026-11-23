@@ -10,6 +10,7 @@ As a command:
   ...  request --as <who> --what "<text>" --rule <rule> [--data '<json>']
   ...  pending | requests | audit
   ...  approve|deny <request id> --as <who> [--key <key file>]
+  ...  check <request id> --as <who> --command "<shell command>" [--key <key file>]     runs it; exit code 0 is a pass
   ...  start <request id> | done <request id> [--result '<json>'] | fail <request id> --reason "<text>"
   python3 keeper/__init__.py keygen <key file>
 """
@@ -20,9 +21,9 @@ import json
 import os
 import sys
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Tuple
 
-__all__ = ["KeeperError", "init", "load", "save", "update", "now", "request", "answer", "act", "resolve",
+__all__ = ["KeeperError", "init", "load", "save", "update", "now", "request", "answer", "check", "run_command", "act", "resolve",
            "requests", "pending", "find", "audit", "keygen", "read_key", "gate"]
 
 _spec = importlib.util.spec_from_file_location(
@@ -164,6 +165,42 @@ def answer(path: str, rules, kind: str, prefix: str, who: str, secret: Optional[
     return _find_in(rules, log, prefix)
 
 
+def run_command(command: str, cwd: Optional[str] = None, timeout: float = 60.0) -> Tuple[bool, dict]:
+    """Run a check command in a shell and report (passed, evidence). It passes when it ends with
+    code 0 in time. The evidence is the command, the exit code, a fingerprint of everything it
+    printed and the last 400 characters of it."""
+    import hashlib
+    import subprocess
+    try:
+        r = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        code, out = r.returncode, r.stdout + r.stderr
+    except subprocess.TimeoutExpired:
+        code, out = -1, f"no answer within {timeout:g} s"
+    return code == 0, {"command": command, "exit": code, "output_sha256": hashlib.sha256(out.encode("utf-8")).hexdigest(),
+                       "output_tail": out.strip()[-400:]}
+
+
+def check(path: str, rules, prefix: str, who: str, run: Callable[[dict], Tuple[bool, Any]], secret: Optional[str] = None,
+          at: Optional[str] = None) -> dict:
+    """Run a request's check and record what was seen: run gets the request and returns
+    (passed, evidence). With a secret key the record is signed. The check runs outside the lock."""
+    q = find(path, rules, prefix)
+    passed, evidence = run(q)
+    passed = passed is True
+
+    def change(log):
+        when = now(log, at)
+        sig = None
+        if secret is not None:
+            try:
+                sig = _signature.sign(gate.check_message(q["id"], who, when, passed, evidence), secret)
+            except ValueError:
+                raise KeeperError("keeper: that is not a signing key")
+        return _gate(lambda: gate.checked(rules, log, who, q["id"], when, passed, evidence, sig))
+
+    return _find_in(rules, update(path, change), prefix)
+
+
 def _find_in(rules, log, prefix: str) -> dict:
     hits = [q for q in _gate(lambda: gate.requests(rules, log)) if isinstance(prefix, str) and len(prefix) >= 6 and q["id"].startswith(prefix)]
     if len(hits) != 1:
@@ -288,6 +325,12 @@ def main(argv) -> int:
                 print(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {q['what'][:70]}  ({q['who']}"
                       + (f", approved by {', '.join(q['approvals'])}" if q["approvals"] else "") + ")")
             print(f"{len(rows)} request(s)")
+        elif cmd == "check" and len(rest) >= 1 and who:
+            command = _flag(rest, "--command")
+            if not command:
+                raise KeeperError('keeper: check <request id> --as <who> --command "<shell command>"')
+            q = check(path, rules, rest[0], who, lambda _q: run_command(command), read_key(key) if key else None)
+            print(f"{q['id'][:12]} check {'passed' if q['checked'] else 'FAILED'}, {q['status']}")
         elif cmd in ("approve", "deny") and len(rest) == 1 and who:
             q = answer(path, rules, cmd, rest[0], who, read_key(key) if key else None)
             print(f"{q['id'][:12]} {q['status']}")

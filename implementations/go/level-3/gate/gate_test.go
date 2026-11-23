@@ -299,10 +299,66 @@ func TestRequests(t *testing.T) {
 	for i, q := range rs {
 		plain[i] = q.Value()
 	}
-	if h, _ := hash.Hash(plain); h != "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294" {
+	if h, _ := hash.Hash(plain); h != "44e88d951d3868d3d41518de23beecd8bc9e7e2cfb4212af62093ca5a1d50a75" {
 		t.Errorf("shared vector differs: %s", h)
 	}
 	if none, _ := Requests(rq, chain.Empty()); len(none) != 0 {
 		t.Error("an empty log has no requests")
+	}
+}
+
+func TestChecks(t *testing.T) {
+	ck := Rules{
+		"close-checked": {Approval: true, Approvers: []string{"person:ana"}, Check: true, Checkers: []string{"person:ana"}, Keys: map[string]string{"person:ana": pk}},
+		"tidy":          {Check: true},
+	}
+	m := must(t)
+	c1 := m(Request(ck, chain.Empty(), "agent:wo-1", "close: push the commits", "close-checked", "2026-11-22T10:00:00Z", map[string]any{"check": "git status"}))
+	cid := chain.Head(c1)
+	bad, good := map[string]any{"exit": 1, "output": "13 lines"}, map[string]any{"exit": 0, "output": "0 lines"}
+	sigFail, _ := signature.Sign(CheckMessage(cid, "person:ana", "2026-11-22T10:01:00Z", false, bad), sk)
+	sigPass, _ := signature.Sign(CheckMessage(cid, "person:ana", "2026-11-22T10:02:00Z", true, good), sk)
+	sigYes, _ := signature.Sign(ApprovalMessage("approval", cid, "person:ana", "2026-11-22T10:03:00Z"), sk)
+	c2 := m(Checked(ck, c1, "person:ana", cid, "2026-11-22T10:01:00Z", false, bad, sigFail))
+	c3 := m(Checked(ck, c2, "person:ana", cid, "2026-11-22T10:02:00Z", true, good, sigPass))
+	c4 := m(Approve(ck, c3, "person:ana", cid, "2026-11-22T10:03:00Z", sigYes))
+	if cid != "d11045c8647814bd45d5105b50b74296c55b07c7054bcf1e482ee291f30f502f" || sigFail != "25c4190e3b830e950495bf6be96f56c4149732467a6e69bf677f80e34f28792c5ddddafe85861a3d95a8c8568b08f939f5b2cd8cab0dac5336abae6b7799b40a" || sigPass != "4179b49060deaa0378dc456e3ede13a1a0ccf975b1b53d784ed368473b1b623ff95de12839f3cf87df147ef10ac47cb7aba1b62ff0acb282fcdc551ff1599909" || chain.Head(c4) != "1a2eb407f6a26f55f2f070ae0dcc7ab0fdfc9fc98fc827176026360e2768bb5e" {
+		t.Fatalf("shared vectors differ: %s %s", cid, chain.Head(c4))
+	}
+	r1, _ := Requests(ck, c1)
+	r2, _ := Requests(ck, c2)
+	r3, _ := Requests(ck, c3)
+	s3, _ := Status(ck, c3, cid)
+	s4, _ := Status(ck, c4, cid)
+	if r1[0].Checked != nil || r2[0].Checked == nil || *r2[0].Checked || r3[0].Checked == nil || !*r3[0].Checked || s3 != Waiting || s4 != Allowed || !Audit(ck, c4).Ok {
+		t.Fatal("nothing, then failed, then passed, then approved")
+	}
+	t1 := m(Request(ck, chain.Empty(), "agent:wo-1", "tidy up", "tidy", "2026-11-22T10:00:00Z", nil))
+	tid := chain.Head(t1)
+	t2 := m(Checked(ck, t1, "person:bob", tid, "2026-11-22T10:01:00Z", true, nil))
+	if a, _ := Status(ck, t1, tid); a != Waiting {
+		t.Errorf("a check-only request must wait, got %s", a)
+	}
+	if b, _ := Status(ck, t2, tid); b != Allowed || chain.Head(t2) != "d769d983dcc469bb08cf6561f9507b2ed901cac3fad8e6012b794d49be82f5cb" {
+		t.Errorf("a check-only request opens on the first pass: %s %s", b, chain.Head(t2))
+	}
+	cases := []struct{ name, got, want string }{
+		{"approve unchecked", why(Approve(ck, c1, "person:ana", cid, "2026-11-22T10:03:00Z", sigYes)), "gate: not checked"},
+		{"approve after a fail", why(Approve(ck, c2, "person:ana", cid, "2026-11-22T10:03:00Z", sigYes)), "gate: not checked"},
+		{"self check", why(Checked(ck, c1, "agent:wo-1", cid, "2026-11-22T10:01:00Z", true, good)), "gate: self check"},
+		{"not a checker", why(Checked(ck, c1, "person:eve", cid, "2026-11-22T10:01:00Z", true, good)), "gate: not a checker"},
+		{"unsigned", why(Checked(ck, c1, "person:ana", cid, "2026-11-22T10:02:00Z", true, good)), "gate: bad signature"},
+		{"a fail flipped to a pass", why(Checked(ck, c1, "person:ana", cid, "2026-11-22T10:01:00Z", true, bad, sigFail)), "gate: bad signature"},
+		{"evidence swapped", why(Checked(ck, c1, "person:ana", cid, "2026-11-22T10:02:00Z", true, bad, sigPass)), "gate: bad signature"},
+		{"after it opened", why(Checked(ck, t2, "person:bob", tid, "2026-11-22T10:02:00Z", false, nil)), "gate: already decided"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+		}
+	}
+	slipped := slip(t, c2, "person:ana", "approve", "close-checked", "2026-11-22T10:03:00Z", map[string]any{"kind": "approval", "ref": cid, "sig": sigYes})
+	if c := Audit(ck, slipped); c != (record.Check{At: 2, Reason: "not checked"}) {
+		t.Errorf("approval before the check passed: %+v", c)
 	}
 }

@@ -10,7 +10,7 @@ import importlib.util
 import os
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests"]
+__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message"]
 
 _spec = importlib.util.spec_from_file_location(
     "uncode_level2_record",
@@ -26,6 +26,8 @@ _sspec.loader.exec_module(_signature)
 
 # rule id -> {"approval": bool, "approvers": [who, ...], "needs": n, "keys": {who: public key}}
 # needs: how many different people must approve (1 when not given).
+# check: true when someone other than the requester must record a passing check first;
+# checkers: who may (empty: anyone else). With keys, a check is signed like an approval.
 # approvers empty: anyone other than the requester. keys given: every approval or denial must be
 # signed by an approver whose public key is listed.
 Rules = Dict[str, dict]
@@ -38,6 +40,15 @@ def approval_message(kind: str, request_id: str, who: str, when: str) -> list:
 
 def _needs(rules: Rules, rule: str) -> bool:
     return rules.get(rule, {}).get("approval", False) is True
+
+
+def _checks(rules: Rules, rule: str) -> bool:
+    return rules.get(rule, {}).get("check", False) is True
+
+
+def check_message(request_id: str, who: str, when: str, passed: bool, evidence: Any) -> list:
+    """What a checker signs: the request, who they are, when, whether it passed, and what they saw."""
+    return ["uncode-gate", "check", request_id, who, when, passed, evidence]
 
 
 def _count(rules: Rules, rule: str) -> int:
@@ -55,9 +66,10 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
         listed = rules[r["rule"]].get("approvers") or []
         if _needs(rules, r["rule"]) and listed and _count(rules, r["rule"]) > len(set(listed) - {r["who"]}):
             return "rule asks for more approvers than it lists"
-        state[seal] = [r["who"], r["rule"], "waiting" if _needs(rules, r["rule"]) else "allowed", []]
+        held = _needs(rules, r["rule"]) or _checks(rules, r["rule"])
+        state[seal] = [r["who"], r["rule"], "waiting" if held else "allowed", [], None]
         return ""
-    if kind not in ("approval", "denial", "start", "done", "failure"):
+    if kind not in ("approval", "denial", "check", "start", "done", "failure"):
         return "not a gate record"
     q = state.get(d.get("ref")) if isinstance(d.get("ref"), str) else None
     if q is None:
@@ -69,6 +81,28 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
         if r["who"] != q[0]:
             return "wrong actor"
         q[2] = {"start": "started", "done": "done", "failure": "failed"}[kind]
+        return ""
+    if kind == "check":
+        if not _checks(rules, q[1]):
+            return "no check needed"
+        if q[2] != "waiting":
+            return "already decided"
+        if r["who"] == q[0]:
+            return "self check"
+        checkers = rules[q[1]].get("checkers") or []
+        if checkers and r["who"] not in checkers:
+            return "not a checker"
+        if not isinstance(d.get("passed"), bool):
+            return "not a gate record"
+        keys = rules[q[1]].get("keys") or {}
+        if keys:
+            if r["who"] not in keys:
+                return "no key for checker"
+            if not _signature.verify(check_message(d["ref"], r["who"], r["when"], d["passed"], d.get("evidence")), d.get("sig"), keys[r["who"]]):
+                return "bad signature"
+        q[4] = d["passed"]
+        if d["passed"] and not _needs(rules, q[1]):
+            q[2] = "allowed"
         return ""
     if not _needs(rules, q[1]):
         return "no approval needed"
@@ -88,6 +122,8 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
     if kind == "denial":
         q[2] = "denied"
         return ""
+    if _checks(rules, q[1]) and q[4] is not True:
+        return "not checked"
     if r["who"] in q[3]:
         return "already approved by this person"
     q[3].append(r["who"])
@@ -141,6 +177,18 @@ def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str, 
     if sig is not None:
         detail["sig"] = sig
     return _put(rules, log, _record.make(who, what, q[1], when, detail))
+
+
+def checked(rules: Rules, log, who: str, request_id: str, when: str, passed: bool, evidence: Any = None, sig: Optional[str] = None):
+    """Record that who ran the request's check and whether it passed, with what they saw.
+    sig: the checker's signature of check_message(...), when the rule lists keys."""
+    q = _state(rules, log).get(request_id)
+    if q is None:
+        raise ValueError("gate: no such request")
+    detail = {"kind": "check", "ref": request_id, "passed": passed, "evidence": evidence}
+    if sig is not None:
+        detail["sig"] = sig
+    return _put(rules, log, _record.make(who, "check", q[1], when, detail))
 
 
 def approve(rules: Rules, log, who: str, request_id: str, when: str, sig: Optional[str] = None):
@@ -203,5 +251,5 @@ def requests(rules: Rules, log) -> list:
         if isinstance(e["detail"], dict) and e["detail"].get("kind") == "request":
             q = state[link["seal"]]
             out.append({"id": link["seal"], "who": e["who"], "what": e["what"], "rule": e["rule"], "when": e["when"],
-                        "data": e["detail"].get("data"), "status": q[2], "approvals": list(q[3])})
+                        "data": e["detail"].get("data"), "status": q[2], "approvals": list(q[3]), "checked": q[4]})
     return out

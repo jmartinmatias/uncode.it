@@ -18,6 +18,16 @@ pub struct Rule {
     pub keys: BTreeMap<String, String>,
     /// How many different people must approve; 0 and 1 both mean one.
     pub needs: usize,
+    /// True when someone other than the requester must record a passing check first.
+    pub check: bool,
+    /// Who may check; empty means anyone else.
+    pub checkers: Vec<String>,
+}
+
+/// What a checker signs: the request, who they are, when, whether it passed, and what they saw.
+pub fn check_message(id: &str, who: &str, when: &str, passed: bool, evidence: &Value) -> Value {
+    let s = |x: &str| Value::Str(x.to_string());
+    Value::List(vec![s("uncode-gate"), s("check"), s(id), s(who), s(when), Value::Bool(passed), evidence.clone()])
 }
 
 impl Rule {
@@ -49,6 +59,7 @@ struct Req {
     rule: String,
     status: Status,
     approved: Vec<String>,
+    checked: Option<bool>,
 }
 
 type State = BTreeMap<String, Req>;
@@ -64,15 +75,15 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     let kind = if let Some(Value::Str(k)) = d.get("kind") { k.as_str() } else { "" };
     if kind == "request" {
         let Some(rule) = rules.get(&r.rule) else { return "unknown rule" };
-        let status = if rule.approval { Status::Waiting } else { Status::Allowed };
+        let status = if rule.approval || rule.check { Status::Waiting } else { Status::Allowed };
         let usable: std::collections::BTreeSet<&String> = rule.approvers.iter().filter(|a| **a != r.who).collect();
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
             return "rule asks for more approvers than it lists";
         }
-        state.insert(seal.to_string(), Req { who: r.who.clone(), rule: r.rule.clone(), status, approved: Vec::new() });
+        state.insert(seal.to_string(), Req { who: r.who.clone(), rule: r.rule.clone(), status, approved: Vec::new(), checked: None });
         return "";
     }
-    if !matches!(kind, "approval" | "denial" | "start" | "done" | "failure") {
+    if !matches!(kind, "approval" | "denial" | "check" | "start" | "done" | "failure") {
         return "not a gate record";
     }
     let Some(Value::Str(id)) = d.get("ref") else { return "no such request" };
@@ -93,6 +104,34 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         return "";
     }
     let rule = rules.get(&q.rule).cloned().unwrap_or_default();
+    if kind == "check" {
+        if !rule.check {
+            return "no check needed";
+        }
+        if q.status != Status::Waiting {
+            return "already decided";
+        }
+        if r.who == q.who {
+            return "self check";
+        }
+        if !rule.checkers.is_empty() && !rule.checkers.contains(&r.who) {
+            return "not a checker";
+        }
+        let Some(Value::Bool(passed)) = d.get("passed") else { return "not a gate record" };
+        if !rule.keys.is_empty() {
+            let Some(key) = rule.keys.get(&r.who) else { return "no key for checker" };
+            let sig = if let Some(Value::Str(s)) = d.get("sig") { s.as_str() } else { "" };
+            let evidence = d.get("evidence").cloned().unwrap_or(Value::Nothing);
+            if !signature::verify(&check_message(id, &r.who, &r.when, *passed, &evidence), sig, key) {
+                return "bad signature";
+            }
+        }
+        q.checked = Some(*passed);
+        if *passed && !rule.approval {
+            q.status = Status::Allowed;
+        }
+        return "";
+    }
     if !rule.approval {
         return "no approval needed";
     }
@@ -115,6 +154,9 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     if kind == "denial" {
         q.status = Status::Denied;
         return "";
+    }
+    if rule.check && q.checked != Some(true) {
+        return "not checked";
     }
     if q.approved.contains(&r.who) {
         return "already approved by this person";
@@ -179,6 +221,19 @@ fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &s
         m.insert("sig".to_string(), Value::Str(sig.to_string()));
     }
     put(rules, log, record::make(who, what, &q.rule, when, d)?)
+}
+
+/// Record that who ran the request's check and whether it passed, with what they saw.
+/// sig: the checker's signature of check_message(...), when the rule lists keys.
+pub fn checked(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, passed: bool, evidence: Value, sig: Option<&str>) -> Result<Vec<Link>, String> {
+    let state = state_of(rules, log)?;
+    let q = state.get(id).ok_or("gate: no such request")?;
+    let s = |x: &str| Value::Str(x.to_string());
+    let mut m = BTreeMap::from([("kind".to_string(), s("check")), ("ref".to_string(), s(id)), ("passed".to_string(), Value::Bool(passed)), ("evidence".to_string(), evidence)]);
+    if let Some(sig) = sig {
+        m.insert("sig".to_string(), s(sig));
+    }
+    put(rules, log, record::make(who, "check", &q.rule, when, Value::Object(m))?)
 }
 
 pub fn approve(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str) -> Result<Vec<Link>, String> {
@@ -260,6 +315,8 @@ pub struct RequestInfo {
     pub data: Value,
     pub status: Status,
     pub approvals: Vec<String>,
+    /// None when no check was recorded, else whether the last one passed.
+    pub checked: Option<bool>,
 }
 
 impl RequestInfo {
@@ -275,6 +332,7 @@ impl RequestInfo {
             ("data".to_string(), self.data.clone()),
             ("status".to_string(), s(self.status.name())),
             ("approvals".to_string(), Value::List(self.approvals.iter().map(|a| s(a)).collect())),
+            ("checked".to_string(), self.checked.map(Value::Bool).unwrap_or(Value::Nothing)),
         ]))
     }
 }
@@ -291,7 +349,7 @@ pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String>
         }
         if let Some(q) = state.get(&link.seal) {
             out.push(RequestInfo { id: link.seal.clone(), who: r.who.clone(), what: r.what.clone(), rule: r.rule.clone(), when: r.when.clone(),
-                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone() });
+                data: d.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked });
         }
     }
     Ok(out)
@@ -418,6 +476,7 @@ mod tests {
             approvers: approvers.iter().map(|x| x.to_string()).collect(),
             keys: BTreeMap::from([("person:ana".to_string(), key.to_string())]),
             needs: 1,
+            ..Rule::default()
         };
         let signed = Rules::from([("wire-transfer".to_string(), rule(&["person:ana", "person:ben"], PK))]);
         let w1 = request(&signed, &[], "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", amount(9000.0)).unwrap();
@@ -477,6 +536,51 @@ mod tests {
     }
 
     #[test]
+    fn checks() {
+        const SK: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+        let keys = BTreeMap::from([("person:ana".to_string(), "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".to_string())]);
+        let ck = Rules::from([
+            ("close-checked".to_string(), Rule { approval: true, approvers: vec!["person:ana".into()], check: true, checkers: vec!["person:ana".into()], keys, ..Rule::default() }),
+            ("tidy".to_string(), Rule { check: true, ..Rule::default() }),
+        ]);
+        let saw = |exit: f64, out: &str| Value::Object(BTreeMap::from([("exit".to_string(), Value::Number(exit)), ("output".to_string(), Value::Str(out.into()))]));
+        let (bad, good) = (saw(1.0, "13 lines"), saw(0.0, "0 lines"));
+        let data = Value::Object(BTreeMap::from([("check".to_string(), Value::Str("git status".into()))]));
+        let c1 = request(&ck, &[], "agent:wo-1", "close: push the commits", "close-checked", "2026-11-22T10:00:00Z", data).unwrap();
+        let cid = chain::head(&c1);
+        let sig_fail = signature::sign(&check_message(&cid, "person:ana", "2026-11-22T10:01:00Z", false, &bad), SK).unwrap();
+        let sig_pass = signature::sign(&check_message(&cid, "person:ana", "2026-11-22T10:02:00Z", true, &good), SK).unwrap();
+        let sig_yes = signature::sign(&approval_message("approval", &cid, "person:ana", "2026-11-22T10:03:00Z"), SK).unwrap();
+        let c2 = checked(&ck, &c1, "person:ana", &cid, "2026-11-22T10:01:00Z", false, bad.clone(), Some(&sig_fail)).unwrap();
+        let c3 = checked(&ck, &c2, "person:ana", &cid, "2026-11-22T10:02:00Z", true, good.clone(), Some(&sig_pass)).unwrap();
+        let c4 = approve_signed(&ck, &c3, "person:ana", &cid, "2026-11-22T10:03:00Z", &sig_yes).unwrap();
+        assert_eq!(cid, "d11045c8647814bd45d5105b50b74296c55b07c7054bcf1e482ee291f30f502f");
+        assert_eq!(sig_fail, "25c4190e3b830e950495bf6be96f56c4149732467a6e69bf677f80e34f28792c5ddddafe85861a3d95a8c8568b08f939f5b2cd8cab0dac5336abae6b7799b40a");
+        assert_eq!(sig_pass, "4179b49060deaa0378dc456e3ede13a1a0ccf975b1b53d784ed368473b1b623ff95de12839f3cf87df147ef10ac47cb7aba1b62ff0acb282fcdc551ff1599909");
+        assert_eq!(chain::head(&c4), "1a2eb407f6a26f55f2f070ae0dcc7ab0fdfc9fc98fc827176026360e2768bb5e");
+        let seen: Vec<Option<bool>> = [&c1, &c2, &c3].iter().map(|l| requests(&ck, l).unwrap()[0].checked).collect();
+        assert_eq!(seen, vec![None, Some(false), Some(true)]);
+        assert!(status(&ck, &c3, &cid) == Ok(Status::Waiting) && status(&ck, &c4, &cid) == Ok(Status::Allowed) && audit(&ck, &c4).ok);
+        assert_eq!(why(approve_signed(&ck, &c1, "person:ana", &cid, "2026-11-22T10:03:00Z", &sig_yes)), "gate: not checked");
+        assert_eq!(why(approve_signed(&ck, &c2, "person:ana", &cid, "2026-11-22T10:03:00Z", &sig_yes)), "gate: not checked");
+        assert_eq!(why(checked(&ck, &c1, "agent:wo-1", &cid, "2026-11-22T10:01:00Z", true, good.clone(), None)), "gate: self check");
+        assert_eq!(why(checked(&ck, &c1, "person:eve", &cid, "2026-11-22T10:01:00Z", true, good.clone(), None)), "gate: not a checker");
+        assert_eq!(why(checked(&ck, &c1, "person:ana", &cid, "2026-11-22T10:02:00Z", true, good.clone(), None)), "gate: bad signature");
+        assert_eq!(why(checked(&ck, &c1, "person:ana", &cid, "2026-11-22T10:01:00Z", true, bad.clone(), Some(&sig_fail))), "gate: bad signature");
+        assert_eq!(why(checked(&ck, &c1, "person:ana", &cid, "2026-11-22T10:02:00Z", true, bad.clone(), Some(&sig_pass))), "gate: bad signature");
+        let t1 = request(&ck, &[], "agent:wo-1", "tidy up", "tidy", "2026-11-22T10:00:00Z", Value::Nothing).unwrap();
+        let tid = chain::head(&t1);
+        let t2 = checked(&ck, &t1, "person:bob", &tid, "2026-11-22T10:01:00Z", true, Value::Nothing, None).unwrap();
+        assert!(status(&ck, &t1, &tid) == Ok(Status::Waiting) && status(&ck, &t2, &tid) == Ok(Status::Allowed));
+        assert_eq!(chain::head(&t2), "d769d983dcc469bb08cf6561f9507b2ed901cac3fad8e6012b794d49be82f5cb");
+        assert_eq!(why(checked(&ck, &t2, "person:bob", &tid, "2026-11-22T10:02:00Z", false, Value::Nothing, None)), "gate: already decided");
+        let mut d = BTreeMap::from([("kind".to_string(), Value::Str("approval".into())), ("ref".to_string(), Value::Str(cid.clone()))]);
+        d.insert("sig".to_string(), Value::Str(sig_yes.clone()));
+        let slipped = slip(&c2, "person:ana", "approve", "close-checked", "2026-11-22T10:03:00Z", Value::Object(d));
+        assert_eq!(audit(&ck, &slipped), found(2, "not checked"));
+    }
+
+    #[test]
     fn listing_requests() {
         let rq = Rules::from([
             ("wire-over-10000".to_string(), Rule { approval: true, approvers: vec!["person:ana".into(), "person:ben".into(), "person:cho".into()], needs: 2, ..Rule::default() }),
@@ -490,7 +594,7 @@ mod tests {
         assert_eq!(rs.len(), 2);
         assert!(rs[0].status == Status::Waiting && rs[0].approvals == vec!["person:ana"] && rs[1].status == Status::Started && rs[1].id == chain::head(&q3));
         let plain = Value::List(rs.iter().map(|q| q.value()).collect());
-        assert_eq!(uncode_level0::hash::hash(&plain).unwrap(), "c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294");
+        assert_eq!(uncode_level0::hash::hash(&plain).unwrap(), "44e88d951d3868d3d41518de23beecd8bc9e7e2cfb4212af62093ca5a1d50a75");
         assert!(requests(&rq, &[]).unwrap().is_empty());
     }
 

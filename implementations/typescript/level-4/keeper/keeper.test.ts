@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { init, load, update, now, requests, pending, find, audit, request, answer, act, resolve, KeeperError, Rules } from './index';
+import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, KeeperError, Rules } from './index';
 import { head } from '../../level-1/chain/index';
 
 let passed = 0;
@@ -106,6 +106,28 @@ test('tampering with the file is found', () => {
 test('a stale lock is reported, not broken', () => {
   const p = fresh(); writeFileSync(p + '.lock', '');
   return why(() => update(p, (log) => log, 200)).includes('locked by another writer') && existsSync(p + '.lock');
+});
+
+const CHECK_RULES: Rules = JSON.parse(readFileSync(join(FIXTURE, 'fixture-check-rules.json'), 'utf8'));
+test('check then approve gives the shared head', () => {
+  const p = fresh(); const rid = request(p, CHECK_RULES, 'agent:a', 'close a task', 'closes', { check: 'exit 0' }, T[0]);
+  const early = why(() => answer(p, CHECK_RULES, 'approve', rid, 'person:ana', SK, T[1])).includes('not checked');
+  const q = check(p, CHECK_RULES, rid, 'person:ana', () => [true, { command: 'exit 0', exit: 0 }], SK, T[1]);
+  return early && q.checked === true && q.status === 'waiting' && answer(p, CHECK_RULES, 'approve', rid, 'person:ana', SK, T[2]).status === 'allowed' &&
+    head(load(p)) === readFileSync(join(FIXTURE, 'fixture-check-head.txt'), 'utf8').trim() && audit(p, CHECK_RULES).ok;
+});
+test('a failed check blocks approval until one passes', () => {
+  const p = fresh(); const rid = request(p, CHECK_RULES, 'agent:a', 'close a task', 'closes', null, T[0]);
+  return check(p, CHECK_RULES, rid, 'person:ana', () => [false, '13 lines'], SK, T[1]).checked === false &&
+    why(() => answer(p, CHECK_RULES, 'approve', rid, 'person:ana', SK, T[2])).includes('not checked') &&
+    check(p, CHECK_RULES, rid, 'person:ana', () => [true, '0 lines'], SK, T[3]).checked === true &&
+    answer(p, CHECK_RULES, 'approve', rid, 'person:ana', SK, T[4]).status === 'allowed';
+});
+test('who may check, and only signed', () => {
+  const p = fresh(); const rid = request(p, CHECK_RULES, 'agent:a', 'close a task', 'closes', null, T[0]);
+  const tries: [string, string | undefined, string][] = [['agent:a', SK, 'self check'], ['person:eve', SK, 'not a checker'], ['person:ana', undefined, 'bad signature'],
+    ['person:ana', '11'.repeat(32), 'bad signature'], ['person:ana', 'nope', 'not a signing key']];
+  return tries.every(([who, secret, word]) => why(() => check(p, CHECK_RULES, rid, who, () => [true, null], secret, T[1])).includes(word)) && load(p).length === 1;
 });
 
 console.log(`\n${passed}/${passed + failed} tests passed`);

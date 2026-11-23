@@ -113,6 +113,26 @@ Then start at 10:00:01, and either done at 10:00:02 with result {sent: true, id:
 ## S15: Listing requests
 Rules: "wire-over-10000" as in S13, and "lookups": no approval.
 Request the wire at 10:00:00; ana approves at 10:05:00; request "look up INV-7" under "lookups" at 10:05:30 with no data; start it at 10:05:31.
-- requests gives two entries, in that order: the first waiting with approvals ["person:ana"], the second started with none
-- the hash of that list is `c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294`
+- requests gives two entries, in that order: the first waiting with approvals ["person:ana"], the second started with none; checked is nothing for both
+- the hash of that list is `44e88d951d3868d3d41518de23beecd8bc9e7e2cfb4212af62093ca5a1d50a75`
 - requests of the empty log is the empty list; requests of a log that does not pass the audit is an error
+
+## S16: Checks
+Rules: "close-checked": approval by "person:ana", check by "person:ana", keys { "person:ana": RFC 8032 public key 1 }; "tidy": check only.
+Request by "agent:wo-1": "close: push the commits", rule "close-checked", 2026-11-22T10:00:00Z, data {check: "git status"}.
+Ana records a failed check at 10:01:00 with evidence {exit: 1, output: "13 lines"}, a passing one at 10:02:00 with {exit: 0, output: "0 lines"}, and approves at 10:03:00, each signed.
+- checked reads nothing, then false, then true; the request waits after the passing check and is allowed after the approval
+- an approval before any check, or after the failed one: "gate: not checked"; a denial is accepted without a check
+- a check by the requester: "gate: self check"; by "person:eve": "gate: not a checker"; unsigned: "gate: bad signature"
+- the signature of the failed check offered with passed true, or the passing signature with other evidence or another time: "gate: bad signature"
+- under "tidy": the request waits; a failed check leaves it waiting; a passing check by "person:bob" allows it; a further check: "gate: already decided"
+- a check under a rule without one: "gate: no check needed"
+- an approval added around the gate before the check passed: audit fails at 2, "not checked"
+
+| What | Value |
+|---|---|
+| request id | `d11045c8647814bd45d5105b50b74296c55b07c7054bcf1e482ee291f30f502f` |
+| signature of the failed check | `25c4190e3b830e950495bf6be96f56c4149732467a6e69bf677f80e34f28792c5ddddafe85861a3d95a8c8568b08f939f5b2cd8cab0dac5336abae6b7799b40a` |
+| signature of the passing check | `4179b49060deaa0378dc456e3ede13a1a0ccf975b1b53d784ed368473b1b623ff95de12839f3cf87df147ef10ac47cb7aba1b62ff0acb282fcdc551ff1599909` |
+| head after the approval | `1a2eb407f6a26f55f2f070ae0dcc7ab0fdfc9fc98fc827176026360e2768bb5e` |
+| head of the "tidy" log after bob's passing check at 10:01:00 | `d769d983dcc469bb08cf6561f9507b2ed901cac3fad8e6012b794d49be82f5cb` |

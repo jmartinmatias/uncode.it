@@ -21,6 +21,15 @@ type Rule struct {
 	Keys      map[string]string
 	// Needs is how many different people must approve; 0 and 1 both mean one.
 	Needs int
+	// Check is true when someone other than the requester must record a passing check first.
+	// Checkers lists who may; empty means anyone else.
+	Check    bool
+	Checkers []string
+}
+
+// CheckMessage is what a checker signs: the request, who they are, when, whether it passed, and what they saw.
+func CheckMessage(id, who, when string, passed bool, evidence any) []any {
+	return []any{"uncode-gate", "check", id, who, when, passed, evidence}
 }
 
 func (r Rule) count() int {
@@ -53,6 +62,7 @@ const (
 type req struct {
 	who, rule, status string
 	approved          []string
+	checked           *bool
 }
 
 // step applies one record to the state and returns why it is refused, or "" when accepted.
@@ -65,6 +75,9 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 			return "unknown rule"
 		}
 		status := Allowed
+		if rule.Check {
+			status = Waiting
+		}
 		if rule.Approval {
 			status = Waiting
 			usable := map[string]bool{}
@@ -80,7 +93,7 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 		state[seal] = &req{who: r.Who, rule: r.Rule, status: status}
 		return ""
 	}
-	if kind != "approval" && kind != "denial" && kind != "start" && kind != "done" && kind != "failure" {
+	if kind != "approval" && kind != "denial" && kind != "check" && kind != "start" && kind != "done" && kind != "failure" {
 		return "not a gate record"
 	}
 	ref, isText := d["ref"].(string)
@@ -104,6 +117,45 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 		return ""
 	}
 	rule := rules[q.rule]
+	if kind == "check" {
+		if !rule.Check {
+			return "no check needed"
+		}
+		if q.status != Waiting {
+			return "already decided"
+		}
+		if r.Who == q.who {
+			return "self check"
+		}
+		if len(rule.Checkers) > 0 {
+			listed := false
+			for _, c := range rule.Checkers {
+				listed = listed || c == r.Who
+			}
+			if !listed {
+				return "not a checker"
+			}
+		}
+		passed, isBool := d["passed"].(bool)
+		if !isBool {
+			return "not a gate record"
+		}
+		if len(rule.Keys) > 0 {
+			key, has := rule.Keys[r.Who]
+			if !has {
+				return "no key for checker"
+			}
+			sig, _ := d["sig"].(string)
+			if !signature.Verify(CheckMessage(ref, r.Who, r.When, passed, d["evidence"]), sig, key) {
+				return "bad signature"
+			}
+		}
+		q.checked = &passed
+		if passed && !rule.Approval {
+			q.status = Allowed
+		}
+		return ""
+	}
 	if !rule.Approval {
 		return "no approval needed"
 	}
@@ -135,6 +187,9 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 	if kind == "denial" {
 		q.status = Denied
 		return ""
+	}
+	if rule.Check && (q.checked == nil || !*q.checked) {
+		return "not checked"
 	}
 	for _, a := range q.approved {
 		if a == r.Who {
@@ -217,6 +272,25 @@ func answer(rules Rules, log []chain.Link, who, id, when, kind, what string, sig
 	return put(rules, log, r, err)
 }
 
+// Checked records that who ran the request's check and whether it passed, with what they saw.
+// When the rule lists keys, pass the checker's signature of CheckMessage(...) as sig.
+func Checked(rules Rules, log []chain.Link, who, id, when string, passed bool, evidence any, sig ...string) ([]chain.Link, error) {
+	state, err := stateOf(rules, log)
+	if err != nil {
+		return nil, err
+	}
+	q, found := state[id]
+	if !found {
+		return nil, errors.New("gate: no such request")
+	}
+	detail := map[string]any{"kind": "check", "ref": id, "passed": passed, "evidence": evidence}
+	if len(sig) > 0 {
+		detail["sig"] = sig[0]
+	}
+	r, err := record.Make(who, "check", q.rule, when, detail)
+	return put(rules, log, r, err)
+}
+
 // Approve records an approval of the request by who. When the rule lists keys, pass the
 // approver's signature of ApprovalMessage("approval", id, who, when) as sig.
 func Approve(rules Rules, log []chain.Link, who, id, when string, sig ...string) ([]chain.Link, error) {
@@ -292,6 +366,8 @@ type RequestInfo struct {
 	Data                      any
 	Status                    string
 	Approvals                 []string
+	// Checked is nil when no check was recorded, else whether the last one passed.
+	Checked *bool
 }
 
 // Value is the request as plain data.
@@ -300,8 +376,12 @@ func (q RequestInfo) Value() map[string]any {
 	for i, a := range q.Approvals {
 		approvals[i] = a
 	}
+	var checked any
+	if q.Checked != nil {
+		checked = *q.Checked
+	}
 	return map[string]any{"id": q.ID, "who": q.Who, "what": q.What, "rule": q.Rule, "when": q.When, "data": q.Data,
-		"status": q.Status, "approvals": approvals}
+		"status": q.Status, "approvals": approvals, "checked": checked}
 }
 
 // Requests lists every request in the log, oldest first.
@@ -317,7 +397,7 @@ func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 		if kind, _ := d["kind"].(string); kind == "request" {
 			q := state[link.Seal]
 			out = append(out, RequestInfo{ID: link.Seal, Who: r.Who, What: r.What, Rule: r.Rule, When: r.When, Data: d["data"],
-				Status: q.status, Approvals: append([]string{}, q.approved...)})
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked})
 		}
 	}
 	return out, nil

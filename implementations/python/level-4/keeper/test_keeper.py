@@ -218,3 +218,65 @@ def test_the_command(tmp_path):
     assert run(log, rules, "audit") == (0, "ok: 4 record(s)\n")
     open(log, "w").write(open(log).read().replace("wire 9000", "wire 9"))
     assert run(log, rules, "audit")[0] == 1
+
+
+# ---- checks
+CHECK_RULES = json.load(open(os.path.join(FIXTURE, "fixture-check-rules.json")))
+CHECK_HEAD = open(os.path.join(FIXTURE, "fixture-check-head.txt")).read().strip()
+
+
+def test_check_then_approve_gives_the_shared_head(path):
+    rid = k.request(path, CHECK_RULES, "agent:a", "close a task", "closes", {"check": "exit 0"}, at=T[0])
+    with pytest.raises(k.KeeperError, match="not checked"):
+        k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[1])
+    q = k.check(path, CHECK_RULES, rid, "person:ana", lambda q: (True, {"command": "exit 0", "exit": 0}), SK, at=T[1])
+    assert q["checked"] is True and q["status"] == "waiting"
+    assert k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[2])["status"] == "allowed"
+    assert chain.head(k.load(path)) == CHECK_HEAD and k.audit(path, CHECK_RULES)["ok"]
+
+
+def test_a_failed_check_blocks_approval_until_one_passes(path):
+    rid = k.request(path, CHECK_RULES, "agent:a", "close a task", "closes", at=T[0])
+    assert k.check(path, CHECK_RULES, rid, "person:ana", lambda q: (False, "13 lines"), SK, at=T[1])["checked"] is False
+    with pytest.raises(k.KeeperError, match="not checked"):
+        k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[2])
+    assert k.check(path, CHECK_RULES, rid, "person:ana", lambda q: (True, "0 lines"), SK, at=T[3])["checked"] is True
+    assert k.answer(path, CHECK_RULES, "approve", rid, "person:ana", SK, at=T[4])["status"] == "allowed"
+
+
+def test_who_may_check_and_only_signed(path):
+    rid = k.request(path, CHECK_RULES, "agent:a", "close a task", "closes", at=T[0])
+    for who, secret, word in (("agent:a", SK, "self check"), ("person:eve", SK, "not a checker"), ("person:ana", None, "bad signature"),
+                              ("person:ana", "11" * 32, "bad signature"), ("person:ana", "nope", "not a signing key")):
+        with pytest.raises(k.KeeperError, match=word):
+            k.check(path, CHECK_RULES, rid, who, lambda q: (True, None), secret, at=T[1])
+    assert len(k.load(path)) == 1
+
+
+def test_run_command_reports_what_it_saw(tmp_path):
+    ok, ev = k.run_command("echo hello; exit 0")
+    assert ok and ev["exit"] == 0 and ev["output_tail"] == "hello" and len(ev["output_sha256"]) == 64 and ev["command"] == "echo hello; exit 0"
+    bad, ev = k.run_command("echo no >&2; exit 3")
+    assert not bad and ev["exit"] == 3 and ev["output_tail"] == "no"
+    slow, ev = k.run_command("sleep 5", timeout=0.3)
+    assert not slow and ev["exit"] == -1 and "no answer" in ev["output_tail"]
+    (tmp_path / "marker").write_text("x")
+    assert k.run_command("test -f marker", cwd=str(tmp_path))[0] and not k.run_command("test -f marker", cwd="/")[0]
+
+
+def test_the_check_command(tmp_path):
+    log, rules, keyfile = str(tmp_path / "log.json"), str(tmp_path / "rules.json"), str(tmp_path / "ana.key")
+
+    def run(*args):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "__init__.py")] + list(args), capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    public = run("keygen", keyfile)[1].split("public key: ")[1].strip()
+    json.dump({"closes": {"approval": True, "approvers": ["person:ana"], "check": True, "checkers": ["person:ana"], "keys": {"person:ana": public}}}, open(rules, "w"))
+    run(log, rules, "init")
+    rid = run(log, rules, "request", "--as", "agent:a", "--what", "close a task", "--rule", "closes")[1].split()[0]
+    assert "not checked" in run(log, rules, "approve", rid, "--as", "person:ana", "--key", keyfile)[1]
+    assert "check FAILED, waiting" in run(log, rules, "check", rid, "--as", "person:ana", "--command", "exit 1", "--key", keyfile)[1]
+    assert "check passed, waiting" in run(log, rules, "check", rid, "--as", "person:ana", "--command", "exit 0", "--key", keyfile)[1]
+    assert run(log, rules, "approve", rid, "--as", "person:ana", "--key", keyfile)[1].split()[1] == "allowed"
+    assert run(log, rules, "audit")[0] == 0

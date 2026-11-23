@@ -11,7 +11,9 @@ import { Check, DecisionRecord, add, check, make } from '../../level-2/record/in
 
 /** approvers: who may approve; empty or absent means anyone other than the requester.
  *  keys: who -> public key; when given, every approval or denial must be signed by a listed approver. */
-export interface Rule { approval: boolean; approvers?: readonly string[]; keys?: Readonly<Record<string, string>>; /** how many different people must approve; 1 when absent */ needs?: number }
+export interface Rule { approval: boolean; approvers?: readonly string[]; keys?: Readonly<Record<string, string>>; /** how many different people must approve; 1 when absent */ needs?: number;
+  /** true when someone other than the requester must record a passing check first; checkers: who may (empty: anyone else) */
+  check?: boolean; checkers?: readonly string[] }
 export type Rules = Readonly<Record<string, Rule>>;
 export type Status = 'allowed' | 'waiting' | 'denied' | 'started' | 'done' | 'failed' | 'unknown';
 export interface Audit { ok: boolean; at: number; reason: string }
@@ -19,26 +21,30 @@ export interface Audit { ok: boolean; at: number; reason: string }
 /** What an approver signs: the decision, the request it answers, who they are, and when. */
 export const approvalMessage = (kind: 'approval' | 'denial', id: string, who: string, when: string): string[] => ['uncode-gate', kind, id, who, when];
 
-interface Req { who: string; rule: string; status: Status; approved: string[] }
+/** What a checker signs: the request, who they are, when, whether it passed, and what they saw. */
+export const checkMessage = (id: string, who: string, when: string, passed: boolean, evidence: unknown): unknown[] => ['uncode-gate', 'check', id, who, when, passed, evidence];
+
+interface Req { who: string; rule: string; status: Status; approved: string[]; checked: boolean | null }
 type State = Map<string, Req>;
 
 const has = (rules: Rules, rule: string): boolean => Object.prototype.hasOwnProperty.call(rules, rule);
 const needs = (rules: Rules, rule: string): boolean => has(rules, rule) && rules[rule].approval === true;
+const checks = (rules: Rules, rule: string): boolean => has(rules, rule) && rules[rule].check === true;
 const count = (rules: Rules, rule: string): number => { const n = rules[rule]?.needs; return typeof n === 'number' && Number.isInteger(n) && n > 1 ? n : 1; };
 
 /** Apply one record to the state. Returns the reason it is refused, or '' when accepted. */
 function step(rules: Rules, state: State, r: DecisionRecord, seal: string): string {
-  const d = r.detail as { kind?: unknown; ref?: unknown; sig?: unknown } | null;
+  const d = r.detail as { kind?: unknown; ref?: unknown; sig?: unknown; passed?: unknown; evidence?: unknown } | null;
   const kind = typeof d === 'object' && d !== null ? d.kind : undefined;
   if (kind === 'request') {
     if (!has(rules, r.rule)) return 'unknown rule';
     const listed = new Set(rules[r.rule].approvers ?? []);
     const usable = listed.size - (listed.has(r.who) ? 1 : 0);
     if (needs(rules, r.rule) && listed.size > 0 && count(rules, r.rule) > usable) return 'rule asks for more approvers than it lists';
-    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) ? 'waiting' : 'allowed', approved: [] });
+    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) || checks(rules, r.rule) ? 'waiting' : 'allowed', approved: [], checked: null });
     return '';
   }
-  if (kind !== 'approval' && kind !== 'denial' && kind !== 'start' && kind !== 'done' && kind !== 'failure') return 'not a gate record';
+  if (kind !== 'approval' && kind !== 'denial' && kind !== 'check' && kind !== 'start' && kind !== 'done' && kind !== 'failure') return 'not a gate record';
   const q = typeof d!.ref === 'string' ? state.get(d!.ref) : undefined;
   if (!q) return 'no such request';
   if (kind === 'start' || kind === 'done' || kind === 'failure') {
@@ -46,6 +52,22 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string): stri
     if (!ready.includes(q.status)) return kind === 'failure' ? 'not started' : 'not allowed';
     if (r.who !== q.who) return 'wrong actor';
     q.status = kind === 'start' ? 'started' : kind === 'done' ? 'done' : 'failed';
+    return '';
+  }
+  if (kind === 'check') {
+    if (!checks(rules, q.rule)) return 'no check needed';
+    if (q.status !== 'waiting') return 'already decided';
+    if (r.who === q.who) return 'self check';
+    const checkers = rules[q.rule].checkers ?? [];
+    if (checkers.length > 0 && !checkers.includes(r.who)) return 'not a checker';
+    if (typeof d!.passed !== 'boolean') return 'not a gate record';
+    const ckeys = rules[q.rule].keys ?? {};
+    if (Object.keys(ckeys).length > 0) {
+      if (!Object.prototype.hasOwnProperty.call(ckeys, r.who)) return 'no key for checker';
+      if (!verify(checkMessage(d!.ref as string, r.who, r.when, d!.passed, d!.evidence ?? null), d!.sig, ckeys[r.who])) return 'bad signature';
+    }
+    q.checked = d!.passed;
+    if (d!.passed && !needs(rules, q.rule)) q.status = 'allowed';
     return '';
   }
   if (!needs(rules, q.rule)) return 'no approval needed';
@@ -59,6 +81,7 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string): stri
     if (!verify(approvalMessage(kind, d!.ref as string, r.who, r.when), d!.sig, keys[r.who])) return 'bad signature';
   }
   if (kind === 'denial') { q.status = 'denied'; return ''; }
+  if (checks(rules, q.rule) && q.checked !== true) return 'not checked';
   if (q.approved.includes(r.who)) return 'already approved by this person';
   q.approved.push(r.who);
   if (q.approved.length >= count(rules, q.rule)) q.status = 'allowed';
@@ -102,6 +125,16 @@ function answer(rules: Rules, log: Chain, who: string, id: string, when: string,
   if (!q) throw new Error('gate: no such request');
   return put(rules, log, make(who, kind === 'approval' ? 'approve' : 'deny', q.rule, when, sig === undefined ? { kind, ref: id } : { kind, ref: id, sig }));
 }
+/** Record that who ran the request's check and whether it passed, with what they saw.
+ *  sig: the checker's signature of checkMessage(...), when the rule lists keys. */
+export function checked(rules: Rules, log: Chain, who: string, id: string, when: string, passed: boolean, evidence: unknown = null, sig?: string): Chain {
+  const q = stateOf(rules, log).get(id);
+  if (!q) throw new Error('gate: no such request');
+  const detail: Record<string, unknown> = { kind: 'check', ref: id, passed, evidence };
+  if (sig !== undefined) detail.sig = sig;
+  return put(rules, log, make(who, 'check', q.rule, when, detail));
+}
+
 /** sig: the approver's signature of approvalMessage('approval', id, who, when), when the rule lists keys. */
 export const approve = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'approval', sig);
 export const deny = (rules: Rules, log: Chain, who: string, id: string, when: string, sig?: string): Chain => answer(rules, log, who, id, when, 'denial', sig);
@@ -130,7 +163,7 @@ export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(
 /** Who has approved the request so far, in order. */
 export const approvals = (rules: Rules, log: Chain, id: string): string[] => [...(stateOf(rules, log).get(id)?.approved ?? [])];
 
-export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[] }
+export interface RequestInfo { id: string; who: string; what: string; rule: string; when: string; data: unknown; status: Status; approvals: string[]; checked: boolean | null }
 
 /** Every request in the log, oldest first, with where it stands and who has approved it. */
 export function requests(rules: Rules, log: Chain): RequestInfo[] {
@@ -141,10 +174,10 @@ export function requests(rules: Rules, log: Chain): RequestInfo[] {
     const d = e.detail as { kind?: unknown; data?: unknown } | null;
     if (typeof d === 'object' && d !== null && d.kind === 'request') {
       const q = state.get(link.seal)!;
-      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, status: q.status, approvals: [...q.approved] });
+      out.push({ id: link.seal, who: e.who, what: e.what, rule: e.rule, when: e.when, data: d.data ?? null, status: q.status, approvals: [...q.approved], checked: q.checked });
     }
   }
   return out;
 }
 
-export default { request, approve, deny, start, done, fail, status, audit, approvals, requests, approvalMessage };
+export default { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage };

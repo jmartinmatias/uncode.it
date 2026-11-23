@@ -15,6 +15,7 @@ now(log, at?)                      → text              UTC time for the next r
 
 request(path, rules, who, what, rule, data?, at?)       → request id
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
+check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?)                       → { ok, result } or { ok, reason }
 resolve(path, rules, id, who, done or failed, at?)      → request
 
@@ -47,6 +48,10 @@ Where:
   4. its result is saved as "done", or its error as "fail".
   If the process dies in step 3, the request stays started. A person finds out what happened and
   calls `resolve`, which records done (with who resolved it) or failed.
+- `check` runs `run` outside the lock, then records what it returned as a gate check by `who`.
+  Python also has `run_command(command, cwd?, timeout?)`: it runs a shell command and returns
+  (exit code is 0, evidence), the evidence being the command, the exit code, the SHA-256 of all it
+  printed and the last 400 characters. A command that does not end in time fails with exit −1.
 - `answer` with a secret key signs the approval message of the gate; the gate checks it against
   the public key in the rules.
 - Errors from the gate and the record pass through with their reason.
@@ -54,7 +59,7 @@ Where:
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick, and a command: `init`, `request`, `pending`, `requests`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
+| Python | the brick, and a command: `init`, `request`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
 | TypeScript, Go | the brick |
 | Rust | not written: the standard library has no JSON, and this workspace takes no dependencies |
 | lunna | not written: lunna cannot read or write files, by design |
@@ -64,6 +69,8 @@ Where:
   machines with their own copies need to merge by hand; the keeper does not sync.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
   together. Keep a copy of the head elsewhere (a git history that is pushed does this).
+- **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
+  keeper. Read a command someone else proposed before running it.
 - **At most once, not exactly once**, as in the gate.
 - **No proof in Lean.** Atomic rename and file locks are promises of the operating system, not
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log

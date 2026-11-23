@@ -1,7 +1,7 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, start, done, fail, status, audit, approvals, requests, approvalMessage, Rules } from './index';
+import { request, approve, deny, checked, start, done, fail, status, audit, approvals, requests, approvalMessage, checkMessage, Rules } from './index';
 import { hash } from '../../level-0/hash/index';
 import { sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
@@ -135,9 +135,39 @@ const Q1 = request(RQ, [], 'agent:pay-1', 'wire 25000 to ACME', 'wire-over-10000
 const Q2 = approve(RQ, Q1, 'person:ana', head(Q1), '2026-11-22T10:05:00Z');
 const Q3 = request(RQ, Q2, 'agent:pay-1', 'look up INV-7', 'lookups', '2026-11-22T10:05:30Z', null);
 const Q4 = start(RQ, Q3, head(Q3), '2026-11-22T10:05:31Z');
-test('requests: shared vector for the list of requests', () => hash(requests(RQ, Q4)) === 'c44ac42a2b9483329bfa8a789b3c05fb14e5bc059d057317316e980b2cd14294');
+test('requests: shared vector for the list of requests', () => hash(requests(RQ, Q4)) === '44e88d951d3868d3d41518de23beecd8bc9e7e2cfb4212af62093ca5a1d50a75');
 test('requests: each one with where it stands and who approved', () => requests(RQ, Q4).map((q) => q.status + ':' + q.approvals.join()).join('|') === 'waiting:person:ana|started:' &&
   requests(RQ, []).length === 0 && requests(RQ, Q4)[1].id === head(Q3));
+
+// ---- checks: someone other than the requester runs the request's check, and signs what they saw
+const CK: Rules = { 'close-checked': { approval: true, approvers: ['person:ana'], check: true, checkers: ['person:ana'], keys: { 'person:ana': PK } }, tidy: { approval: false, check: true } };
+const C1 = request(CK, [], 'agent:wo-1', 'close: push the commits', 'close-checked', '2026-11-22T10:00:00Z', { check: 'git status' });
+const CID = head(C1), SAW_BAD = { exit: 1, output: '13 lines' }, SAW_GOOD = { exit: 0, output: '0 lines' };
+const SIG_FAIL = sign(checkMessage(CID, 'person:ana', '2026-11-22T10:01:00Z', false, SAW_BAD), SK);
+const SIG_PASS = sign(checkMessage(CID, 'person:ana', '2026-11-22T10:02:00Z', true, SAW_GOOD), SK);
+const SIG_YES = sign(approvalMessage('approval', CID, 'person:ana', '2026-11-22T10:03:00Z'), SK);
+const C2 = checked(CK, C1, 'person:ana', CID, '2026-11-22T10:01:00Z', false, SAW_BAD, SIG_FAIL);
+const C3 = checked(CK, C2, 'person:ana', CID, '2026-11-22T10:02:00Z', true, SAW_GOOD, SIG_PASS);
+const C4 = approve(CK, C3, 'person:ana', CID, '2026-11-22T10:03:00Z', SIG_YES);
+test('checks: shared vectors', () => CID === 'd11045c8647814bd45d5105b50b74296c55b07c7054bcf1e482ee291f30f502f' && SIG_FAIL === '25c4190e3b830e950495bf6be96f56c4149732467a6e69bf677f80e34f28792c5ddddafe85861a3d95a8c8568b08f939f5b2cd8cab0dac5336abae6b7799b40a' && SIG_PASS === '4179b49060deaa0378dc456e3ede13a1a0ccf975b1b53d784ed368473b1b623ff95de12839f3cf87df147ef10ac47cb7aba1b62ff0acb282fcdc551ff1599909' && head(C4) === '1a2eb407f6a26f55f2f070ae0dcc7ab0fdfc9fc98fc827176026360e2768bb5e');
+test('checks: nothing, then failed, then passed, then approved', () => [C1, C2, C3].map((l) => String(requests(CK, l)[0].checked)).join() === 'null,false,true' &&
+  status(CK, C3, CID) === 'waiting' && status(CK, C4, CID) === 'allowed' && audit(CK, C4).ok);
+test('checks: no approval before a passing check', () => [C1, C2].every((l) => why(() => approve(CK, l, 'person:ana', CID, '2026-11-22T10:03:00Z', SIG_YES)) === 'gate: not checked'));
+test('checks: who may check', () => why(() => checked(CK, C1, 'agent:wo-1', CID, '2026-11-22T10:01:00Z', true, SAW_GOOD)) === 'gate: self check' &&
+  why(() => checked(CK, C1, 'person:eve', CID, '2026-11-22T10:01:00Z', true, SAW_GOOD)) === 'gate: not a checker' &&
+  why(() => checked(CK, C1, 'person:ana', CID, '2026-11-22T10:02:00Z', true, SAW_GOOD)) === 'gate: bad signature');
+test('checks: a signed check cannot be flipped, nor its evidence swapped', () =>
+  why(() => checked(CK, C1, 'person:ana', CID, '2026-11-22T10:01:00Z', true, SAW_BAD, SIG_FAIL)) === 'gate: bad signature' &&
+  why(() => checked(CK, C1, 'person:ana', CID, '2026-11-22T10:02:00Z', true, SAW_BAD, SIG_PASS)) === 'gate: bad signature');
+test('checks: a check-only rule opens on the first pass by someone else', () => {
+  const t1 = request(CK, [], 'agent:wo-1', 'tidy up', 'tidy', '2026-11-22T10:00:00Z'); const tid = head(t1);
+  const t2 = checked(CK, t1, 'person:bob', tid, '2026-11-22T10:01:00Z', true);
+  return status(CK, t1, tid) === 'waiting' && status(CK, t2, tid) === 'allowed' && head(t2) === 'd769d983dcc469bb08cf6561f9507b2ed901cac3fad8e6012b794d49be82f5cb' &&
+    why(() => checked(CK, t2, 'person:bob', tid, '2026-11-22T10:02:00Z', false)) === 'gate: already decided';
+});
+test('checks: a rule without a check takes none', () => why(() => checked(FX, E1, 'person:ana', MAIL, '2026-11-22T10:00:01Z', true)) === 'gate: no check needed');
+test('checks: audit finds an approval slipped in before the check passed', () =>
+  is(audit(CK, slip(C2, 'person:ana', 'approve', '2026-11-22T10:03:00Z', { kind: 'approval', ref: CID, sig: SIG_YES }, 'close-checked')), 2, 'not checked'));
 
 // ---- two approvers
 const TWO: Rules = { 'wire-over-10000': { approval: true, approvers: ['person:ana', 'person:ben', 'person:cho'], needs: 2 } };

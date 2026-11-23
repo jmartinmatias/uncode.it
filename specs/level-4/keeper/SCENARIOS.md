@@ -50,3 +50,18 @@ The story, with times 2026-11-22T10:00:00Z to 10:00:03Z:
 ## S11: Writers
 - four writers adding 15 requests each: 60 records, and the audit passes
 - a lock file left behind: update gives up after its wait and says so; the lock is still there
+
+## S12: Checks
+Rules (`fixture-check-rules.json`): "closes": approval and check by "person:ana", with her key.
+Request by "agent:a": "close a task", data {check: "exit 0"}, at 10:00:00.
+- approve before any check: "not checked"
+- check by ana at 10:00:01 returning (true, {command: "exit 0", exit: 0}), signed: checked is true, the request still waits
+- approve at 10:00:02, signed: allowed; the head is the one in `fixture-check-head.txt`, in every language
+- a check that returns false: checked is false and an approval is refused until a later check passes
+- a check by the requester, by someone not named, unsigned, or with another key is refused, and nothing is written
+
+## S13: run_command (Python)
+- "echo hello; exit 0" passes: exit 0, output tail "hello", a 64-character fingerprint of the output
+- "echo no >&2; exit 3" fails: exit 3, output tail "no"
+- "sleep 5" with a timeout of 0.3 s fails: exit −1
+- the command runs in the folder given

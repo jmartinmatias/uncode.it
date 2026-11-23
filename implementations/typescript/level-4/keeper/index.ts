@@ -135,6 +135,27 @@ export function answer(path: string, rules: Rules, kind: 'approve' | 'deny', pre
   return findIn(rules, log, prefix);
 }
 
+/** Run a request's check and record what was seen: run gets the request and returns [passed, evidence].
+ *  With a secret key the record is signed. The check runs outside the lock. */
+export function check(path: string, rules: Rules, prefix: string, who: string, run: (q: RequestInfo) => [boolean, unknown], secret?: string, at?: string): RequestInfo {
+  const q = find(path, rules, prefix);
+  const [seen, evidence] = run(q);
+  const passed = seen === true;
+  const log = update(path, (log) => {
+    const when = now(log, at);
+    let sig: string | undefined;
+    if (secret !== undefined) {
+      try {
+        sig = sign(gate.checkMessage(q.id, who, when, passed, evidence ?? null), secret);
+      } catch {
+        throw new KeeperError('keeper: that is not a signing key');
+      }
+    }
+    return gate.checked(rules, log, who, q.id, when, passed, evidence ?? null, sig);
+  });
+  return findIn(rules, log, prefix);
+}
+
 export type Outcome = { ok: true; result: unknown } | { ok: false; reason: string };
 
 /** Carry out an allowed request, at most once. "start" is saved to the file before effect runs;
@@ -171,4 +192,4 @@ export function resolve(path: string, rules: Rules, prefix: string, who: string,
   return findIn(rules, log, prefix);
 }
 
-export default { init, load, save, update, now, requests, pending, find, audit, request, answer, act, resolve };
+export default { init, load, save, update, now, requests, pending, find, audit, request, answer, check, act, resolve };

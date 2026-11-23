@@ -246,3 +246,58 @@ func TestAStaleLockIsReportedNotBroken(t *testing.T) {
 		t.Fatalf("stale lock: %v", err)
 	}
 }
+
+func checkRules(t *testing.T) gate.Rules {
+	t.Helper()
+	r, err := ReadRules(filepath.Join(fixture, "fixture-check-rules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestCheckThenApproveGivesTheSharedHead(t *testing.T) {
+	p, r := fresh(t), checkRules(t)
+	rid, _ := Request(p, r, "agent:a", "close a task", "closes", map[string]any{"check": "exit 0"}, ts(0))
+	if _, err := Answer(p, r, "approve", rid, "person:ana", sk, ts(1)); !strings.Contains(why(err), "not checked") {
+		t.Fatalf("approval before the check: %v", err)
+	}
+	q, err := Check(p, r, rid, "person:ana", func(gate.RequestInfo) (bool, any) { return true, map[string]any{"command": "exit 0", "exit": 0} }, sk, ts(1))
+	if err != nil || q.Checked == nil || !*q.Checked || q.Status != gate.Waiting {
+		t.Fatalf("check: %+v %v", q, err)
+	}
+	q, err = Answer(p, r, "approve", rid, "person:ana", sk, ts(2))
+	want, _ := os.ReadFile(filepath.Join(fixture, "fixture-check-head.txt"))
+	log, _ := Load(p)
+	if err != nil || q.Status != gate.Allowed || chain.Head(log) != strings.TrimSpace(string(want)) || !Audit(p, r).Ok {
+		t.Fatalf("head %s, want %s (%v)", chain.Head(log), strings.TrimSpace(string(want)), err)
+	}
+}
+
+func TestAFailedCheckBlocksApprovalAndWhoMayCheck(t *testing.T) {
+	p, r := fresh(t), checkRules(t)
+	rid, _ := Request(p, r, "agent:a", "close a task", "closes", nil, ts(0))
+	pass := func(gate.RequestInfo) (bool, any) { return true, nil }
+	for name, c := range map[string][3]string{
+		"self":      {"agent:a", sk, "self check"},
+		"not named": {"person:eve", sk, "not a checker"},
+		"unsigned":  {"person:ana", "", "bad signature"},
+		"wrong key": {"person:ana", strings.Repeat("11", 32), "bad signature"},
+		"not a key": {"person:ana", "nope", "not a signing key"},
+	} {
+		if _, err := Check(p, r, rid, c[0], pass, c[1], ts(1)); !strings.Contains(why(err), c[2]) {
+			t.Errorf("%s: got %v, want %q", name, err, c[2])
+		}
+	}
+	q, _ := Check(p, r, rid, "person:ana", func(gate.RequestInfo) (bool, any) { return false, "13 lines" }, sk, ts(1))
+	if q.Checked == nil || *q.Checked {
+		t.Fatalf("a failed check must read failed: %+v", q)
+	}
+	if _, err := Answer(p, r, "approve", rid, "person:ana", sk, ts(2)); !strings.Contains(why(err), "not checked") {
+		t.Fatalf("approval after a failed check: %v", err)
+	}
+	Check(p, r, rid, "person:ana", pass, sk, ts(3))
+	if q, err := Answer(p, r, "approve", rid, "person:ana", sk, ts(4)); err != nil || q.Status != gate.Allowed {
+		t.Fatalf("approval after a pass: %+v %v", q, err)
+	}
+}

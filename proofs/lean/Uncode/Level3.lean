@@ -26,17 +26,26 @@ structure Req (A : Type u) where
   may : A → Bool
   status : Status
   approvedBy : List A
+  /-- Whether the rule wants a passing check first, who may check, and who made the last passing check. -/
+  needsCheck : Bool
+  mayCheck : A → Bool
+  checkedBy : Option A
 
 inductive Ev (A : Type u) where
   | approve (a : A)
   | deny (a : A)
+  | check (a : A) (passed : Bool)
   | start (a : A)
   | done (a : A)
   | fail (a : A)
 
 /-- A fresh request: waiting when its rule needs an approval, allowed otherwise. -/
 def openReq (who : A) (needs : Bool) (need : Nat) (may : A → Bool) : Req A :=
-  ⟨who, needs, need, may, if needs then .waiting else .allowed, []⟩
+  ⟨who, needs, need, may, if needs then .waiting else .allowed, [], false, fun _ => false, none⟩
+
+/-- A fresh request under a rule that also wants a passing check: it waits. -/
+def openChecked (who : A) (needs : Bool) (need : Nat) (may mayCheck : A → Bool) : Req A :=
+  ⟨who, needs, need, may, .waiting, [], true, mayCheck, none⟩
 
 /-- One event. `none` means the gate refuses it. An approval is refused from the requester, from
 someone not permitted, and from someone who already approved. The request becomes allowed when
@@ -44,12 +53,18 @@ the number of approvers reaches `need`. One denial is final. -/
 def step (r : Req A) : Ev A → Option (Req A)
   | .approve a =>
     if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true ∧ a ∉ r.approvedBy
+        ∧ (r.needsCheck = true → r.checkedBy.isSome = true)
     then some { r with approvedBy := a :: r.approvedBy,
                        status := if r.need ≤ r.approvedBy.length + 1 then .allowed else .waiting }
     else none
   | .deny a =>
     if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true
     then some { r with status := .denied } else none
+  | .check a passed =>
+    if r.needsCheck = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.mayCheck a = true
+    then some { r with checkedBy := if passed then some a else none,
+                       status := if passed = true ∧ r.needs = false then .allowed else r.status }
+    else none
   | .start a =>
     if r.status = .allowed ∧ a = r.who then some { r with status := .started } else none
   | .done a =>
@@ -90,7 +105,7 @@ theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : st
     simp only [step] at h
     split at h
     · rename_i hc
-      obtain ⟨_, _, hne, hmay, hnew⟩ := hc
+      obtain ⟨_, _, hne, hmay, hnew, _⟩ := hc
       cases Option.some.inj h
       refine ⟨List.nodup_cons.mpr ⟨hnew, hnd⟩, ?_, ?_⟩
       · intro x hx
@@ -109,6 +124,16 @@ theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : st
       refine ⟨hnd, hmem, ?_⟩
       intro _ hs
       simp [Past] at hs
+    · cases h
+  | check a passed =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      cases Option.some.inj h
+      refine ⟨hnd, hmem, ?_⟩
+      intro hn hs
+      have hn' : r.needs = true := hn
+      simp [hn', hc.2.1, Past] at hs
     · cases h
   | start a =>
     simp only [step] at h
@@ -241,6 +266,12 @@ theorem gate_past_stays (r r' : Req A) (e : Ev A) (hp : Past r.status) (h : step
     · rename_i hc
       rcases hp with hp | hp | hp <;> simp [hp] at hc
     · cases h
+  | check a passed =>
+    simp only [step] at h
+    split at h
+    · rename_i hc
+      rcases hp with hp | hp | hp <;> simp [hp] at hc
+    · cases h
   | start a =>
     simp only [step] at h
     split at h
@@ -297,6 +328,7 @@ theorem gate_starts_at_most_once (r r' : Req A) (es : List (Ev A)) (h : run r es
         omega
       | approve a => simpa [starts, List.filter, isStart] using ih r1 h
       | deny a => simpa [starts, List.filter, isStart] using ih r1 h
+      | check a p => simpa [starts, List.filter, isStart] using ih r1 h
       | done a => simpa [starts, List.filter, isStart] using ih r1 h
       | fail a => simpa [starts, List.filter, isStart] using ih r1 h
 
@@ -304,5 +336,119 @@ theorem gate_starts_at_most_once (r r' : Req A) (es : List (Ev A)) (h : run r es
 theorem gate_free_rule_runs (who : A) (need : Nat) (may : A → Bool) :
     (step (openReq who false need may) (.done who)).map (·.status) = some .done := by
   simp [step, openReq]
+
+/-! ### Checks: nothing opens before someone else saw the check pass -/
+
+/-- What holds of every request the gate has handled: whoever made the last passing check is not
+the requester and was permitted to check, and if the rule wants a check and the request got past
+waiting without being denied, such a check exists. -/
+def Checked (r : Req A) : Prop :=
+  (∀ a, r.checkedBy = some a → a ≠ r.who ∧ r.mayCheck a = true) ∧
+  (r.needsCheck = true → (r.status = .allowed ∨ Past r.status) → r.checkedBy.isSome = true)
+
+omit [DecidableEq A] in
+theorem gate_open_checked (who : A) (needs : Bool) (need : Nat) (may mayCheck : A → Bool) :
+    Checked (openChecked who needs need may mayCheck) := by
+  refine ⟨fun a h => by simp [openChecked] at h, fun _ hs => by simp [openChecked, Past] at hs⟩
+
+theorem gate_step_keeps_checked (r r' : Req A) (e : Ev A) (hc : Checked r) (h : step r e = some r') :
+    Checked r' ∧ r'.who = r.who ∧ r'.needsCheck = r.needsCheck ∧ r'.mayCheck = r.mayCheck := by
+  obtain ⟨hby, hneed⟩ := hc
+  cases e with
+  | approve a =>
+    simp only [step] at h
+    split at h
+    · rename_i hcond
+      cases Option.some.inj h
+      exact ⟨⟨hby, fun hn _ => hcond.2.2.2.2.2 hn⟩, rfl, rfl, rfl⟩
+    · cases h
+  | deny a =>
+    simp only [step] at h
+    split at h
+    · cases Option.some.inj h
+      exact ⟨⟨hby, fun _ hs => by simp [Past] at hs⟩, rfl, rfl, rfl⟩
+    · cases h
+  | check a passed =>
+    simp only [step] at h
+    split at h
+    · rename_i hcond
+      obtain ⟨_, hw, hne, hmay⟩ := hcond
+      cases Option.some.inj h
+      refine ⟨⟨?_, ?_⟩, rfl, rfl, rfl⟩
+      · intro x hx
+        cases passed with
+        | true => simp at hx; subst hx; exact ⟨hne, hmay⟩
+        | false => simp at hx
+      · intro _ hs
+        cases passed with
+        | true => simp
+        | false => simp [hw, Past] at hs
+    · cases h
+  | start a =>
+    simp only [step] at h
+    split at h
+    · rename_i hcond
+      cases Option.some.inj h
+      exact ⟨⟨hby, fun hn _ => hneed hn (Or.inl hcond.1)⟩, rfl, rfl, rfl⟩
+    · cases h
+  | done a =>
+    simp only [step] at h
+    split at h
+    · rename_i hcond
+      cases Option.some.inj h
+      refine ⟨⟨hby, fun hn _ => hneed hn ?_⟩, rfl, rfl, rfl⟩
+      cases hcond.1 with
+      | inl h1 => exact Or.inl h1
+      | inr h1 => exact Or.inr (Or.inl h1)
+    · cases h
+  | fail a =>
+    simp only [step] at h
+    split at h
+    · rename_i hcond
+      cases Option.some.inj h
+      exact ⟨⟨hby, fun hn _ => hneed hn (Or.inr (Or.inl hcond.1))⟩, rfl, rfl, rfl⟩
+    · cases h
+
+theorem gate_run_keeps_checked (r r' : Req A) (es : List (Ev A)) (hc : Checked r) (h : run r es = some r') :
+    Checked r' ∧ r'.who = r.who ∧ r'.needsCheck = r.needsCheck ∧ r'.mayCheck = r.mayCheck := by
+  induction es generalizing r with
+  | nil => cases Option.some.inj h; exact ⟨hc, rfl, rfl, rfl⟩
+  | cons e es ih =>
+    simp only [run] at h
+    split at h
+    · cases h
+    · rename_i r1 hs
+      obtain ⟨hc1, h1, h2, h3⟩ := gate_step_keeps_checked r r1 e hc hs
+      obtain ⟨hc', k1, k2, k3⟩ := ih r1 hc1 h
+      exact ⟨hc', k1.trans h1, k2.trans h2, k3.trans h3⟩
+
+/-- Whatever events arrive, in whatever order: under a rule that wants a check, a request that is
+allowed, started, done or failed has a passing check behind it, made by someone other than the
+requester who was permitted to check. -/
+theorem gate_open_needs_check (who : A) (needs : Bool) (need : Nat) (may mayCheck : A → Bool)
+    (es : List (Ev A)) (r : Req A)
+    (h : run (openChecked who needs need may mayCheck) es = some r) (hs : r.status = .allowed ∨ Past r.status) :
+    ∃ a, r.checkedBy = some a ∧ a ≠ who ∧ mayCheck a = true := by
+  obtain ⟨⟨hby, hneed⟩, hw, hn, hm⟩ :=
+    gate_run_keeps_checked _ r es (gate_open_checked who needs need may mayCheck) h
+  have hw' : r.who = who := hw
+  have hn' : r.needsCheck = true := hn
+  have hm' : r.mayCheck = mayCheck := hm
+  have hsome := hneed hn' hs
+  match hcb : r.checkedBy with
+  | some a =>
+    have := hby a hcb
+    rw [hw', hm'] at this
+    exact ⟨a, rfl, this⟩
+  | none => simp [hcb] at hsome
+
+/-- Nobody checks their own request. -/
+theorem gate_no_self_check (r : Req A) (passed : Bool) : step r (.check r.who passed) = none := by
+  simp [step]
+
+/-- Under a rule that wants a check, no approval counts before a check has passed. -/
+theorem gate_no_approval_unchecked (r : Req A) (a : A) (hn : r.needsCheck = true) (hc : r.checkedBy = none) :
+    step r (.approve a) = none := by
+  simp [step, hn, hc]
 
 end Uncode.L3
