@@ -8,6 +8,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any, Awaitable, Callable, TypeVar
 
 __all__ = ["race", "race_settled"]
@@ -16,11 +17,38 @@ A = TypeVar("A")
 B = TypeVar("B")
 
 
+# Work that lost a race keeps running (spec: "they are not cancelled"). The event loop only holds
+# weak references to tasks, so they are kept here until they finish, and a late failure is read so
+# that it is not reported as "never retrieved".
+_LOSERS: set = set()
+
+
+def _let_run(tasks) -> None:
+    for task in tasks:
+        _LOSERS.add(task)
+        task.add_done_callback(_finished)
+
+
+def _finished(task) -> None:
+    _LOSERS.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+async def _settle(value):
+    """Await whatever came back if it can be awaited. Asking "is fn a coroutine function?" misses a
+    plain function that returns a coroutine (lambda x: fetch(x)): its coroutine won the race at
+    once, un-run, as a success."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 def race(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B]]:
     """Start all *fns* concurrently; return the result of whichever settles first.
 
-    If the first to settle rejects, the race rejects.  Remaining tasks are
-    cancelled to avoid resource leaks (per spec, their results are ignored).
+    If the first to settle rejects, the race rejects.  The others are not
+    cancelled: they keep running and their results are ignored (spec, S6).
 
     Args:
         *fns: Async (or sync) functions to race.
@@ -36,15 +64,15 @@ def race(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B]]:
 
     async def _runner(input_value: A) -> B:
         async def _call(fn: Callable[..., Any]) -> B:
-            return await fn(input_value) if asyncio.iscoroutinefunction(fn) else fn(input_value)
+            return await _settle(fn(input_value))
 
         tasks = [asyncio.create_task(_call(fn)) for fn in fns]
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-
-        for task in pending:
-            task.cancel()
-
-        return next(iter(done)).result()
+        _let_run(pending)
+        # Several can finish in the same instant: the one listed first wins, every time.
+        winner = next(task for task in tasks if task in done)
+        _let_run(task for task in done if task is not winner)
+        return winner.result()
 
     return _runner
 
@@ -67,7 +95,7 @@ def race_settled(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B
 
     async def _runner(input_value: A) -> B:
         async def _call(fn: Callable[..., Any]) -> B:
-            return await fn(input_value) if asyncio.iscoroutinefunction(fn) else fn(input_value)
+            return await _settle(fn(input_value))
 
         tasks = [asyncio.create_task(_call(fn)) for fn in fns]
         pending: set[asyncio.Task[B]] = set(tasks)
@@ -75,11 +103,10 @@ def race_settled(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B
 
         while pending:
             done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
+            for task in (t for t in tasks if t in done):
                 exc = task.exception()
                 if exc is None:
-                    for p in pending:
-                        p.cancel()
+                    _let_run(pending)
                     return task.result()
                 last_exc = exc
 

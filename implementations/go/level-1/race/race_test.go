@@ -188,3 +188,38 @@ func TestRaceSettled(t *testing.T) {
 		}
 	})
 }
+
+// Spec S11, S12 and S14: the rules proved in Lean (23 Nov 2026). S13 is about promises and does not apply in Go.
+func TestProvedRules(t *testing.T) {
+	after := func(ms int, v string, err error) func(any) (string, error) {
+		return func(any) (string, error) { time.Sleep(time.Duration(ms) * time.Millisecond); return v, err }
+	}
+	t.Run("spec S11: settled, all fail: the last failure to arrive comes out, as it is", func(t *testing.T) {
+		late := errors.New("A")
+		if _, err := RaceSettled(after(30, "", late), after(5, "", errors.New("B")))(1); err != late {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("spec S12: settled does not stop at an early failure", func(t *testing.T) {
+		got, err := RaceSettled(after(5, "", errors.New("early")), after(30, "ok", nil), after(50, "", errors.New("late")))(1)
+		if got != "ok" || err != nil {
+			t.Fatalf("got %q %v", got, err)
+		}
+	})
+	t.Run("the plain race is won by an error that arrives first", func(t *testing.T) {
+		first := errors.New("first")
+		if _, err := Race(after(5, "", first), after(40, "ok", nil))(1); err != first {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("spec S14: no success and one that never finishes: settled never ends", func(t *testing.T) {
+		never := func(any) (string, error) { select {} }
+		ended := make(chan struct{})
+		go func() { _, _ = RaceSettled(never, after(5, "", errors.New("x")))(1); close(ended) }()
+		select {
+		case <-ended:
+			t.Fatal("it ended")
+		case <-time.After(100 * time.Millisecond):
+		}
+	})
+}

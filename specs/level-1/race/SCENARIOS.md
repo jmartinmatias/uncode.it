@@ -30,3 +30,19 @@
 
 ## S10: Concurrent execution (not sequential)
 - const start = Date.now(); await race(x => delay(100).then(() => "a"), x => delay(100).then(() => "b"))(1); Date.now() - start < 150 (both ran concurrently)
+
+## S11: Settled, all fail: the last failure to arrive comes out, as it is
+- settled: A fails after 30ms with "A", B fails after 5ms with "B"
+- Expected: rejects with A's own error (not a new, generic one)
+
+## S12: Settled does not stop at an early failure
+- settled: one fails at 5ms, one succeeds at 30ms with "ok", one fails at 50ms
+- Expected: "ok"
+
+## S13: A plain function that returns a promise is waited for
+- race: a plain function returning a promise that resolves "slow" after 40ms, and one resolving "fast" after 5ms
+- Expected: "fast" (not an un-run promise)
+
+## S14: With no success and one that never finishes, settled never ends
+- settled: one never finishes, one fails at 5ms
+- Expected: still not settled after 100ms

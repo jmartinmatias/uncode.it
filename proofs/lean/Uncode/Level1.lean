@@ -779,4 +779,197 @@ theorem retry_is_fallback_over_attempts (outs : Nat → Except ε α) (fuel k : 
 
 end fallback
 
+/-! ## race: several pieces of work at once, the first to finish wins
+
+Each piece of work is a `Run`, as for timeout: `none` if it never finishes, or the time it
+finishes and what it gives. `raceOutcome` is the plain race (first to finish, result or error).
+`raceSettled` is the variant that waits for the first success.
+
+An outcome of `none` means the race itself never ends. Ties go to the work listed first here;
+real implementations may go either way. What is not modelled: the losers, which keep running. -/
+
+section race
+variable {ε : Type u} {β : Type v}
+
+/-- The entry with the smallest time; on a tie, the one listed first. -/
+def earliest : List (Nat × β) → Option (Nat × β)
+  | [] => none
+  | x :: xs =>
+    match earliest xs with
+    | none => some x
+    | some y => some (if y.1 < x.1 then y else x)
+
+/-- The entry with the largest time; on a tie, the one listed last. -/
+def latest : List (Nat × β) → Option (Nat × β)
+  | [] => none
+  | x :: xs =>
+    match latest xs with
+    | none => some x
+    | some y => some (if y.1 < x.1 then x else y)
+
+theorem earliest_none_iff (l : List (Nat × β)) : earliest l = none ↔ l = [] := by
+  cases l with
+  | nil => simp [earliest]
+  | cons x xs => cases h : earliest xs <;> simp [earliest, h]
+
+theorem earliest_mem (l : List (Nat × β)) (w : Nat × β) (h : earliest l = some w) : w ∈ l := by
+  induction l generalizing w with
+  | nil => simp [earliest] at h
+  | cons x xs ih =>
+    cases hx : earliest xs with
+    | none => simp [earliest, hx] at h; subst h; exact List.mem_cons_self ..
+    | some y =>
+      simp only [earliest, hx, Option.some.injEq] at h
+      by_cases hlt : y.1 < x.1
+      · simp only [hlt, if_true] at h; subst h; exact List.mem_cons_of_mem _ (ih y hx)
+      · simp only [hlt, if_false] at h; subst h; exact List.mem_cons_self ..
+
+theorem earliest_le (l : List (Nat × β)) (w : Nat × β) (h : earliest l = some w) :
+    ∀ x ∈ l, w.1 ≤ x.1 := by
+  induction l generalizing w with
+  | nil => simp [earliest] at h
+  | cons x xs ih =>
+    cases hx : earliest xs with
+    | none =>
+      simp [earliest, hx] at h; subst h
+      have : xs = [] := (earliest_none_iff xs).mp hx
+      subst this
+      intro z hz; simp at hz; subst hz; exact Nat.le_refl _
+    | some y =>
+      simp only [earliest, hx, Option.some.injEq] at h
+      have hy := ih y hx
+      intro z hz
+      by_cases hlt : y.1 < x.1
+      · simp only [hlt, if_true] at h; subst h
+        rcases List.mem_cons.mp hz with rfl | hz'
+        · omega
+        · exact hy z hz'
+      · simp only [hlt, if_false] at h; subst h
+        rcases List.mem_cons.mp hz with rfl | hz'
+        · exact Nat.le_refl _
+        · have := hy z hz'; omega
+
+theorem latest_none_iff (l : List (Nat × β)) : latest l = none ↔ l = [] := by
+  cases l with
+  | nil => simp [latest]
+  | cons x xs => cases h : latest xs <;> simp [latest, h]
+
+/-- The work that has finished, with its finishing time. -/
+def finished (runs : List (Run ε α)) : List (Nat × Except ε α) := runs.filterMap id
+
+/-- The plain race: what the first to finish gives, a result or an error. -/
+def raceOutcome (runs : List (Run ε α)) : Option (Except ε α) :=
+  (earliest (finished runs)).map (·.2)
+
+/-- The race never ends exactly when none of the work ever finishes. -/
+theorem race_never_ends_iff (runs : List (Run ε α)) :
+    raceOutcome runs = none ↔ ∀ r ∈ runs, r = none := by
+  unfold raceOutcome finished
+  rw [Option.map_eq_none_iff, earliest_none_iff, List.filterMap_eq_nil_iff]
+  constructor
+  · intro h r hr
+    have := h r hr
+    simpa using this
+  · intro h r hr
+    simp [h r hr]
+
+/-- The winner is one of the pieces of work, with its own outcome: nothing is invented... -/
+theorem race_winner_took_part (runs : List (Run ε α)) (o : Except ε α) (h : raceOutcome runs = some o) :
+    ∃ t, some (t, o) ∈ runs := by
+  unfold raceOutcome at h
+  obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp h
+  have hm := earliest_mem _ w hw
+  unfold finished at hm
+  obtain ⟨r, hr, hid⟩ := List.mem_filterMap.mp hm
+  have hrw : r = some w := hid
+  subst hrw
+  exact ⟨w.1, hr⟩
+
+/-- ...and nothing else finished before it. An error that comes first wins too: the plain race
+does not wait for a success. -/
+theorem race_winner_was_first (runs : List (Run ε α)) (w : Nat × Except ε α)
+    (h : earliest (finished runs) = some w) : ∀ t o, some (t, o) ∈ runs → w.1 ≤ t := by
+  intro t o hm
+  have : (t, o) ∈ finished runs := by
+    unfold finished
+    exact List.mem_filterMap.mpr ⟨some (t, o), hm, rfl⟩
+  exact earliest_le _ w h (t, o) this
+
+/-- A race of one is that piece of work. -/
+theorem race_single (r : Run ε α) : raceOutcome [r] = r.map (·.2) := by
+  cases r <;> rfl
+
+/-- The successes among the finished work, and the failures. -/
+def successes (runs : List (Run ε α)) : List (Nat × α) :=
+  (finished runs).filterMap (fun p => match p.2 with | .ok a => some (p.1, a) | .error _ => none)
+
+def failures (runs : List (Run ε α)) : List (Nat × ε) :=
+  (finished runs).filterMap (fun p => match p.2 with | .ok _ => none | .error e => some (p.1, e))
+
+/-- The settled race: the first success. If there is none and all the work has finished, the
+last failure. If there is none and some work never finishes, it never ends. -/
+def raceSettled (runs : List (Run ε α)) : Option (Except ε α) :=
+  match earliest (successes runs) with
+  | some w => some (.ok w.2)
+  | none => if runs.all Option.isSome then (latest (failures runs)).map (fun w => .error w.2) else none
+
+/-- It succeeds exactly when at least one piece of work succeeds, whatever the others do:
+fail first, fail later, or never finish. -/
+theorem raceSettled_succeeds_iff (runs : List (Run ε α)) :
+    (∃ a, raceSettled runs = some (.ok a)) ↔ successes runs ≠ [] := by
+  unfold raceSettled
+  cases h : earliest (successes runs) with
+  | some w =>
+    have : successes runs ≠ [] := fun hn => by rw [hn] at h; simp [earliest] at h
+    simp [this]
+  | none =>
+    have hn : successes runs = [] := (earliest_none_iff _).mp h
+    simp only [hn, ne_eq, not_true_eq_false, iff_false, not_exists]
+    intro a
+    by_cases hall : runs.all Option.isSome
+    · simp only [hall, if_true]
+      cases latest (failures runs) <;> simp
+    · simp [hall]
+
+/-- The success that comes out is the earliest one. -/
+theorem raceSettled_is_earliest_success (runs : List (Run ε α)) (w : Nat × α)
+    (h : earliest (successes runs) = some w) :
+    raceSettled runs = some (.ok w.2) ∧ ∀ x ∈ successes runs, w.1 ≤ x.1 := by
+  refine ⟨by simp [raceSettled, h], earliest_le _ w h⟩
+
+/-- A failure comes out only when every piece of work has finished and none succeeded. -/
+theorem raceSettled_fails_only_when_all_failed (runs : List (Run ε α)) (e : ε)
+    (h : raceSettled runs = some (.error e)) :
+    runs.all Option.isSome = true ∧ successes runs = [] := by
+  unfold raceSettled at h
+  cases hs : earliest (successes runs) with
+  | some w => simp [hs] at h
+  | none =>
+    have hn : successes runs = [] := (earliest_none_iff _).mp hs
+    by_cases hall : runs.all Option.isSome
+    · exact ⟨hall, hn⟩
+    · simp [hs, hall] at h
+
+/-- With no success and one piece of work that never finishes, the settled race never ends. -/
+theorem raceSettled_hangs (runs : List (Run ε α)) (hs : successes runs = [])
+    (hn : runs.all Option.isSome = false) : raceSettled runs = none := by
+  simp [raceSettled, hs, earliest, hn]
+
+/-- If the plain race is won by a success, the settled race succeeds too. -/
+theorem race_success_implies_settled_success (runs : List (Run ε α)) (a : α)
+    (h : raceOutcome runs = some (.ok a)) : ∃ b, raceSettled runs = some (.ok b) := by
+  rw [raceSettled_succeeds_iff]
+  unfold raceOutcome at h
+  obtain ⟨w, hw, hwa⟩ := Option.map_eq_some_iff.mp h
+  have hm := earliest_mem _ w hw
+  intro hn
+  have : (w.1, a) ∈ successes runs := by
+    unfold successes
+    refine List.mem_filterMap.mpr ⟨w, hm, ?_⟩
+    simp [hwa]
+  rw [hn] at this
+  exact absurd this (List.not_mem_nil)
+
+end race
+
 end Uncode.L1

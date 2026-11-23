@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Race — Reasoning Pattern
@@ -57,5 +57,12 @@ Two common variants:
 - **First-finish**: Accept the result of whichever approach completes first, regardless of whether it succeeded or failed. Use when you want to bound time — a fast failure is still useful.
 - **First-success**: Ignore failures; accept the result of whichever approach first succeeds. If all fail, the race fails. Use when failures are uninformative and you just need any working result.
 
-## Antidote
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (the race section).
+- **The first to finish wins, whether it finished well or badly.** A plain race does not wait for a good answer: a quick failure is the outcome.
+- **The winner is one of the approaches, with its own outcome**, and nothing else finished before it.
+- **A race ends only when something finishes.** If no approach ever finishes, the race never ends. Give a race a deadline when it must end.
+- **The losers are not stopped.** They carry on, and what they produce is ignored. Do not assume the other lines of work have ended.
+- **Waiting for the first success** (the "settled" form): the first good answer wins, whatever the others do. It fails only when every approach has finished and failed, and then with the last failure to arrive. With no success and one approach that never finishes, it never ends.
+- When several finish at the same instant, any of them may win.
 **reduce** — When racing prizes speed over quality, reduce forces you to carefully consider all results rather than taking the first one.

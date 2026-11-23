@@ -179,6 +179,33 @@ async function run() {
     return starts.length === 3
   })
 
+  // Spec S11 to S14: the rules proved in Lean (23 Nov 2026)
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+  await test('spec S11: settled, all fail: the last failure to arrive comes out, as it is', async () => {
+    const late = new Error('A')
+    try {
+      await race.settled(async (_x: number): Promise<string> => { await wait(30); throw late }, async (_x: number): Promise<string> => { await wait(5); throw new Error('B') })(1)
+      return false
+    } catch (e) { return e === late }
+  })
+  await test('spec S12: settled does not stop at an early failure', async () => {
+    const r = await race.settled(
+      async (_x: number): Promise<string> => { await wait(5); throw new Error('early') },
+      async (_x: number) => { await wait(30); return 'ok' },
+      async (_x: number): Promise<string> => { await wait(50); throw new Error('late') })(1)
+    return r === 'ok'
+  })
+  await test('spec S13: a plain function that returns a promise is waited for', async () => {
+    const slow = (_x: number) => wait(40).then(() => 'slow')
+    const fast = (_x: number) => wait(5).then(() => 'fast')
+    return (await race(slow, fast)(1)) === 'fast'
+  })
+  await test('spec S14: no success and one that never finishes: settled never ends', async () => {
+    const pending = race.settled((_x: number) => new Promise<string>(() => {}), async (_x: number): Promise<string> => { await wait(5); throw new Error('x') })(1)
+    const r = await Promise.race([pending.then(() => 'ended', () => 'ended'), wait(100).then(() => 'still waiting')])
+    return r === 'still waiting'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`race: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

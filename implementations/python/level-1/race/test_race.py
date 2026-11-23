@@ -174,3 +174,89 @@ class TestRaceSettled:
         fn = race_settled(always_fails, always_succeeds)
         result = await fn(3)
         assert result == 30
+
+
+class TestProvedRules:
+    """Spec S6 and S11 to S14: the rules proved in Lean (23 Nov 2026)."""
+
+    @pytest.mark.asyncio
+    async def test_s6_the_losers_are_not_cancelled(self):
+        finished = []
+
+        async def fast(x):
+            await asyncio.sleep(0.01)
+            finished.append("fast")
+            return "fast"
+
+        async def slow(x):
+            await asyncio.sleep(0.05)
+            finished.append("slow")
+            return "slow"
+
+        assert await race(fast, slow)(1) == "fast"
+        assert finished == ["fast"]
+        await asyncio.sleep(0.1)
+        assert finished == ["fast", "slow"]
+
+    @pytest.mark.asyncio
+    async def test_s11_settled_all_fail_gives_the_last_failure_to_arrive(self):
+        late = ValueError("A")
+
+        async def a(x):
+            await asyncio.sleep(0.03)
+            raise late
+
+        async def b(x):
+            await asyncio.sleep(0.005)
+            raise ValueError("B")
+
+        with pytest.raises(ValueError) as caught:
+            await race_settled(a, b)(1)
+        assert caught.value is late
+
+    @pytest.mark.asyncio
+    async def test_s12_settled_does_not_stop_at_an_early_failure(self):
+        async def early(x):
+            await asyncio.sleep(0.005)
+            raise ValueError("early")
+
+        async def ok(x):
+            await asyncio.sleep(0.03)
+            return "ok"
+
+        async def late(x):
+            await asyncio.sleep(0.05)
+            raise ValueError("late")
+
+        assert await race_settled(early, ok, late)(1) == "ok"
+
+    @pytest.mark.asyncio
+    async def test_s13_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def slow(x):
+            await asyncio.sleep(0.04)
+            return "slow"
+
+        async def fast(x):
+            await asyncio.sleep(0.005)
+            return "fast"
+
+        async def down(x):
+            await asyncio.sleep(0.005)
+            raise ValueError("down")
+
+        assert await race(lambda x: slow(x), lambda x: fast(x))(1) == "fast"
+        assert await race_settled(lambda x: down(x), lambda x: slow(x))(1) == "slow"
+
+    @pytest.mark.asyncio
+    async def test_s14_no_success_and_one_that_never_finishes_never_ends(self):
+        async def never(x):
+            await asyncio.Event().wait()
+
+        async def fails(x):
+            await asyncio.sleep(0.005)
+            raise ValueError("x")
+
+        waiting = asyncio.ensure_future(race_settled(never, fails)(1))
+        done, _ = await asyncio.wait({waiting}, timeout=0.1)
+        assert not done
+        waiting.cancel()

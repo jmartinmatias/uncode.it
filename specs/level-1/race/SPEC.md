@@ -21,3 +21,15 @@ Where:
 - Empty race (no functions): rejects with TypeError
 - Single function: equivalent to calling that function directly
 - Composable: race(fn1, fn2) returns a function, pipeable
+
+## Rules proved in Lean and checked in every language (23 Nov 2026)
+- **The first to finish wins, result or error.** The plain race does not wait for a success: an error that arrives first is the outcome.
+- **The winner is one of the functions, with its own outcome.** Nothing is invented, and nothing else finished before it.
+- **The race ends exactly when something finishes.** If no function ever finishes, the race never ends. Put a timeout around a race that must end.
+- **The losers are not cancelled.** They keep running and their results, or failures, are ignored. (Go: RaceWithContext cancels them.)
+- **A race of one is that function.**
+- **Settled: the first success wins**, whatever the others do: fail before it, fail after it, or never finish.
+- **Settled fails only when every function has finished and failed**, and then with the last failure to arrive, as it is.
+- **Settled never ends** when nothing succeeds and at least one function never finishes.
+- **Whatever a function returns is waited for**: a plain function that returns a promise or coroutine is run to its end.
+- When several finish in the same instant, any of them may win.

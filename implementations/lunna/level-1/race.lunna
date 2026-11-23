@@ -1,0 +1,37 @@
+# race: several pieces of work at once, the first to finish wins. lunna runs one thing at a time
+# and has no clock, so this is the rule, not the racing: given when each piece of work would
+# finish and what it would give, what comes out? It is the model the Lean proofs use.
+#
+# A run is `nothing` (it never finishes) or {at, ok, value}. An outcome is {ok, value}, or
+# `nothing` when the race itself never ends. On a tie the one listed first wins here.
+fn done(at, value) = {at: at, ok: true, value: value}
+fn fails(at, error) = {at: at, ok: false, value: error}
+fn finished(runs) = filter(runs, r => r != nothing)
+fn earliest(rs) = fold(rs, nothing, (best, r) => if best == nothing || r.at < best.at then r else best)
+fn latest(rs) = fold(rs, nothing, (best, r) => if best == nothing || r.at >= best.at then r else best)
+fn out_of(r) = if r == nothing then nothing else {ok: r.ok, value: r.value}
+fn race(runs) = out_of(earliest(finished(runs)))
+fn successes(runs) = filter(finished(runs), r => r.ok)
+fn failures(runs) = filter(finished(runs), r => !r.ok)
+fn race_settled(runs) = let first = earliest(successes(runs)) in if first != nothing then out_of(first) else if all(runs, r => r != nothing) then out_of(latest(failures(runs))) else nothing
+# For the laws: any list as runs. nothing never finishes, a string succeeds, anything else fails;
+# the finishing time comes from the position, so ties and every order turn up.
+fn as_runs(xs) = fold(xs, {i: 0, out: []}, (s, x) => {i: s.i + 1, out: s.out + [if x == nothing then nothing else {at: s.i * 7 % 5, ok: type(x) == "string", value: x}]}).out
+
+test "S1: the fastest wins" = race([done(100, "slow"), done(10, "fast")]) == {ok: true, value: "fast"}
+test "S3: an error that arrives first wins" = race([fails(10, "fail"), done(100, "ok")]) == {ok: false, value: "fail"}
+test "S4: one function is that function" = race([done(5, 10)]) == {ok: true, value: 10} && race([nothing]) == nothing
+test "if nothing ever finishes, the race never ends" = race([nothing, nothing]) == nothing && race([]) == nothing
+test "S7, S12: settled waits for the first success" = race_settled([fails(5, "early"), done(30, "ok"), fails(50, "late")]) == {ok: true, value: "ok"}
+test "S8, S11: settled, all fail: the last failure to arrive" = race_settled([fails(30, "A"), fails(5, "B")]) == {ok: false, value: "A"}
+test "S14: no success and one that never finishes: settled never ends" = race_settled([nothing, fails(5, "x")]) == nothing
+test "settled: a success wins even when another never finishes" = race_settled([nothing, done(9, "ok")]) == {ok: true, value: "ok"}
+law it_never_ends_exactly_when_nothing_finishes(xs: List) = race(as_runs(xs)) == nothing == all(as_runs(xs), r => r == nothing) proved "race_never_ends_iff"
+law the_winner_took_part(xs: List) = let rs = as_runs(xs) in race(rs) == nothing || any(rs, r => r != nothing && out_of(r) == race(rs)) proved "race_winner_took_part"
+law nothing_finished_before_the_winner(xs: List) = let rs = as_runs(xs) in let w = earliest(finished(rs)) in w == nothing || all(finished(rs), r => w.at <= r.at) proved "race_winner_was_first"
+law a_race_of_one_is_that_run(x: Any) = race(as_runs([x])) == (if x == nothing then nothing else {ok: type(x) == "string", value: x}) proved "race_single"
+law settled_succeeds_exactly_when_something_does(xs: List) = let rs = as_runs(xs) in let o = race_settled(rs) in (o != nothing && o.ok) == len(successes(rs)) > 0 proved "raceSettled_succeeds_iff"
+law settled_gives_the_earliest_success(xs: List) = let rs = as_runs(xs) in len(successes(rs)) == 0 || all(successes(rs), r => earliest(successes(rs)).at <= r.at) && race_settled(rs) == out_of(earliest(successes(rs))) proved "raceSettled_is_earliest_success"
+law settled_fails_only_when_all_finished_and_failed(xs: List) = let rs = as_runs(xs) in let o = race_settled(rs) in o == nothing || o.ok || all(rs, r => r != nothing && !r.ok) proved "raceSettled_fails_only_when_all_failed"
+law settled_never_ends_without_a_success_when_one_hangs(xs: List) = let rs = as_runs(xs) in len(successes(rs)) > 0 || all(rs, r => r != nothing) || race_settled(rs) == nothing proved "raceSettled_hangs"
+law a_race_won_by_a_success_means_settled_succeeds(xs: List) = let rs = as_runs(xs) in let o = race(rs) in o == nothing || !o.ok || race_settled(rs).ok proved "race_success_implies_settled_success"

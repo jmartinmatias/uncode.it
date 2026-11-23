@@ -30,7 +30,8 @@ const raceImpl = <A, B>(
 
 /**
  * Like `race`, but ignores rejections and resolves with the first
- * successful result. Rejects only if all functions reject.
+ * successful result. Rejects only if all functions reject, with the last
+ * rejection to arrive.
  *
  * @param fns - Functions to race (must provide at least one)
  * @returns A composable function `(input) => Promise<B>`
@@ -58,10 +59,13 @@ const settledImpl = <A, B>(
                 resolve(result)
               }
             },
-            () => {
+            (error) => {
+              // When all fail, the last failure to arrive is what comes out (spec S8). Before, a
+              // new Error('All functions rejected') replaced it and every real error was lost.
               rejectionCount++
               if (rejectionCount === total && !settled) {
-                reject(new Error('All functions rejected'))
+                settled = true
+                reject(error)
               }
             },
           )
