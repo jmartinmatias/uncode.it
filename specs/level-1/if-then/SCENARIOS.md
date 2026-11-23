@@ -52,3 +52,15 @@
 ## S12: Type safety (typed languages only)
 - In typed languages, return type must be correctly inferred
 - ifThen(x => true, x => 42) should return a function producing integer|nil
+
+## S13: The test runs once and only the chosen branch runs
+- count the calls of the test and of both branches over one passing and one failing input
+- Expected: test 2, then-branch 1, else-branch 1
+
+## S14: Turning the test round swaps the branches
+- ifThen(x => !p(x), f, g)(x) against ifThen(p, g, f)(x), for an x that passes and one that fails
+- Expected: the same result
+
+## S15: A plain function that returns a promise is waited for (async variant)
+- test: x => promise of false; then-branch "then"; else-branch "else"
+- Expected: "else" (an un-run promise is not "true")

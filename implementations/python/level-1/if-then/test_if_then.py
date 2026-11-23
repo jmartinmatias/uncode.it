@@ -165,3 +165,40 @@ class TestIfThenAsync:
         result = await conditional(-5)
         
         assert result is None
+
+
+class TestProvedRules:
+    """Spec S13 to S15: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_the_test_runs_once_and_only_the_chosen_branch_runs(self):
+        calls = {"test": 0, "then": 0, "else": 0}
+
+        def test(x):
+            calls["test"] += 1
+            return x > 0
+
+        def then(x):
+            calls["then"] += 1
+            return "pos"
+
+        def otherwise(x):
+            calls["else"] += 1
+            return "neg"
+
+        f = if_then(test, then, otherwise)
+        assert f(5) == "pos" and f(-5) == "neg"
+        assert calls == {"test": 2, "then": 1, "else": 1}
+
+    def test_s14_turning_the_test_round_swaps_the_branches(self):
+        p, f, g = (lambda x: x > 0), (lambda x: x * 2), (lambda x: x - 1)
+        for x in (5, -5):
+            assert if_then(lambda y: not p(y), f, g)(x) == if_then(p, g, f)(x)
+
+    def test_s15_a_plain_function_returning_a_coroutine_is_awaited(self):
+        async def no(x):
+            return False
+
+        async def value(x):
+            return "else-value"
+
+        assert asyncio.run(if_then_async(lambda x: no(x), lambda x: "then", lambda x: value(x))(1)) == "else-value"

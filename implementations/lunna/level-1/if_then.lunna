@@ -1,0 +1,20 @@
+# if-then: one test, two ways to go. Without an else, nothing comes out when the test fails.
+fn if_then(check, then_do, else_do) = x => if check(x) then then_do(x) else else_do(x)
+fn if_then_only(check, then_do) = x => if check(x) then then_do(x) else nothing
+# A select of cases, to state how the two relate: the first case whose test passes decides.
+fn select_or(cases, otherwise) = x => let r = fold(cases, {done: false, out: nothing}, (s, c) => if s.done then s else if c.when(x) then {done: true, out: c.give(x)} else s) in if r.done then r.out else otherwise(x)
+fn is_string(x) = type(x) == "string"
+
+test "the test chooses the branch" = if_then(x => x > 0, x => x * 2, x => x - 1)(5) == 10 && if_then(x => x > 0, x => x * 2, x => x - 1)(-5) == -6
+test "without an else, a failing test gives nothing" = if_then_only(x => x > 0, x => x * 2)(5) == 10 && if_then_only(x => x > 0, x => x * 2)(-5) == nothing
+test "S13: the branch not taken is never run" = if_then(x => true, x => "then", x => fail("else ran"))(1) == "then" && if_then(x => false, x => fail("then ran"), x => "else")(1) == "else"
+law when_the_test_passes_the_then_branch_decides(x: Any, y: Any) = if_then(v => true, v => [v], v => y)(x) == [x] proved "ifThen_passes"
+law when_the_test_fails_the_else_branch_decides(x: Any, y: Any) = if_then(v => false, v => y, v => [v])(x) == [x] proved "ifThen_fails"
+law the_same_on_both_branches_ignores_the_test(x: Any, p: Pred) = if_then(p, v => [v], v => [v])(x) == [x] proved "ifThen_same_branches"
+law turning_the_test_round_swaps_the_branches(x: Any, p: Pred) = if_then(v => !p(v), v => "a", v => "b")(x) == if_then(p, v => "b", v => "a")(x) proved "ifThen_negated_swaps"
+law the_same_test_again_adds_nothing(x: Any, p: Pred) = if_then(p, if_then(p, v => "a", v => "b"), v => "c")(x) == if_then(p, v => "a", v => "c")(x) && if_then(p, v => "a", if_then(p, v => "b", v => "c"))(x) == if_then(p, v => "a", v => "c")(x) proved "ifThen_same_test_nested"
+law without_an_else(x: Any, p: Pred) = if_then_only(p, v => [v])(x) == (if p(x) then [x] else nothing) proved "ifThenOnly_result"
+law filling_in_the_else(x: Any, p: Pred) = (let r = if_then_only(p, v => [v])(x) in if r == nothing then "d" else r) == if_then(p, v => [v], v => "d")(x) proved "ifThenOnly_with_default"
+law it_is_a_select_of_one_case(x: Any, p: Pred) = select_or([{give: v => "a", when: p}], v => "b")(x) == if_then(p, v => "a", v => "b")(x) proved "ifThen_is_select"
+law a_chain_is_a_select_of_two_cases(x: Any, p: Pred) = if_then(p, v => "a", if_then(is_string, v => "b", v => "c"))(x) == select_or([{give: v => "a", when: p}, {give: v => "b", when: is_string}], v => "c")(x) proved "ifThen_chain_is_select"
+law a_step_after_the_choice_is_a_step_on_both_branches(x: Int, p: Pred, k: Fn) = k(if_then(p, v => v + 1, v => v - 1)(x)) == if_then(p, v => k(v + 1), v => k(v - 1))(x) proved "map_after_ifThen"

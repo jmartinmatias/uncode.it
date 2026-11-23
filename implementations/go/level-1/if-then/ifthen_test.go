@@ -140,3 +140,35 @@ func TestIfThen(t *testing.T) {
 		}
 	})
 }
+
+// Spec S13 and S14: the rules proved in Lean (23 Nov 2026). S15 is about promises and does not apply in Go.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S13: the test runs once and only the chosen branch runs", func(t *testing.T) {
+		tests, thens, elses := 0, 0, 0
+		f := IfThen(func(x int) bool { tests++; return x > 0 },
+			func(int) string { thens++; return "pos" },
+			func(int) string { elses++; return "neg" })
+		a, okA := f(5)
+		b, okB := f(-5)
+		if a != "pos" || b != "neg" || !okA || !okB || tests != 2 || thens != 1 || elses != 1 {
+			t.Fatalf("%q %q tests %d thens %d elses %d", a, b, tests, thens, elses)
+		}
+	})
+	t.Run("spec S14: turning the test round swaps the branches", func(t *testing.T) {
+		p := func(x int) bool { return x > 0 }
+		f, g := func(x int) int { return x * 2 }, func(x int) int { return x - 1 }
+		for _, x := range []int{5, -5} {
+			a, _ := IfThen(func(y int) bool { return !p(y) }, f, g)(x)
+			b, _ := IfThen(p, g, f)(x)
+			if a != b {
+				t.Fatalf("x %d: %d != %d", x, a, b)
+			}
+		}
+	})
+	t.Run("without an else, a failing test says there is no result", func(t *testing.T) {
+		v, ok := IfThen(func(x int) bool { return x > 0 }, func(x int) int { return x })(-1)
+		if ok || v != 0 {
+			t.Fatalf("got %d %v", v, ok)
+		}
+	})
+}

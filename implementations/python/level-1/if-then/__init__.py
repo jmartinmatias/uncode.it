@@ -11,6 +11,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
 
 __all__ = ["if_then", "if_then_async"]
@@ -62,7 +63,13 @@ def if_then_async(
     """
 
     async def _call(fn: Callable[..., Any], value: Any) -> Any:
-        return await fn(value) if asyncio.iscoroutinefunction(fn) else fn(value)
+        # Await whatever comes back if it can be awaited. Asking "is fn a coroutine function?"
+        # misses a plain function that returns a coroutine (lambda x: check(x)): the un-run
+        # coroutine counts as true, so the then-branch was always taken.
+        result = fn(value)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
 
     async def _conditional(input_value: T) -> Optional[U]:
         if await _call(predicate, input_value):

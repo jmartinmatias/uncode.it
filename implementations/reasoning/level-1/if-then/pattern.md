@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # If-Then — Reasoning Pattern
@@ -41,6 +41,15 @@ Managing a project timeline: If the team is ahead of schedule, then invest time 
 - **pipe**: If-then is a branching step inside a pipeline
 - **select**: When you have more than two branches, select generalizes if-then
 - **constant**: Use constant as the else-branch for a fixed default
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`ifThen_*`).
+- **The condition is judged once, and only the chosen path is followed.** The other path costs nothing and changes nothing.
+- **If both paths lead to the same thing, the condition does not matter.** Drop it.
+- **Turning the condition round swaps the paths.** Nothing else changes.
+- **Asking the same question again further down adds nothing.**
+- **With no "otherwise", a failed condition means no answer.** Say what "no answer" means before relying on it.
+- **A chain of if, else-if, else is a list of cases with a fallback**: the first that fits decides.
 
 ## Antidote
 **select** — When if-then's binary branching oversimplifies a multi-faceted situation, select provides many branches for many conditions.

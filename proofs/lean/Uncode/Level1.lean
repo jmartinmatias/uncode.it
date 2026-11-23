@@ -1516,4 +1516,64 @@ theorem join_not_reached_after_a_failed_split (joiner joiner' : List β → γ)
 
 end join
 
+/-! ## if-then: one test, two ways to go
+
+`ifThen p f g x` is `f x` when the test passes and `g x` otherwise. `ifThenOnly` is the form
+without an else: nothing comes out when the test fails. -/
+
+section ifThen
+
+def ifThen (p : α → Bool) (f g : α → β) (x : α) : β := if p x then f x else g x
+
+def ifThenOnly (p : α → Bool) (f : α → β) (x : α) : Option β := if p x then some (f x) else none
+
+/-- When the test passes, the then-branch decides, whatever the else-branch is. -/
+theorem ifThen_passes (p : α → Bool) (f g g' : α → β) (x : α) (h : p x = true) :
+    ifThen p f g x = f x ∧ ifThen p f g x = ifThen p f g' x := by simp [ifThen, h]
+
+/-- When the test fails, the else-branch decides, whatever the then-branch is. -/
+theorem ifThen_fails (p : α → Bool) (f f' g : α → β) (x : α) (h : p x = false) :
+    ifThen p f g x = g x ∧ ifThen p f g x = ifThen p f' g x := by simp [ifThen, h]
+
+/-- The same thing on both branches makes the test irrelevant. -/
+theorem ifThen_same_branches (p : α → Bool) (f : α → β) (x : α) : ifThen p f f x = f x := by
+  simp [ifThen]
+
+/-- Turning the test round swaps the branches. -/
+theorem ifThen_negated_swaps (p : α → Bool) (f g : α → β) (x : α) :
+    ifThen (fun a => !p a) f g x = ifThen p g f x := by
+  by_cases h : p x <;> simp [ifThen, h]
+
+/-- Asking the same question again inside a branch adds nothing. -/
+theorem ifThen_same_test_nested (p : α → Bool) (f g h : α → β) (x : α) :
+    ifThen p (ifThen p f g) h x = ifThen p f h x ∧ ifThen p f (ifThen p g h) x = ifThen p f h x := by
+  by_cases hp : p x <;> simp [ifThen, hp]
+
+/-- Without an else: a result when the test passes, nothing when it fails. -/
+theorem ifThenOnly_result (p : α → Bool) (f : α → β) (x : α) :
+    (p x = true → ifThenOnly p f x = some (f x)) ∧ (p x = false → ifThenOnly p f x = none) := by
+  constructor <;> intro h <;> simp [ifThenOnly, h]
+
+/-- Filling in the missing else gives the full form. -/
+theorem ifThenOnly_with_default (p : α → Bool) (f g : α → β) (x : α) :
+    (ifThenOnly p f x).getD (g x) = ifThen p f g x := by
+  by_cases h : p x <;> simp [ifThenOnly, ifThen, h]
+
+/-- if-then is a select of one case, with the else as its default. -/
+theorem ifThen_is_select (p : α → Bool) (f g : α → β) (x : α) :
+    select [(p, f)] (some g) x = some (ifThen p f g x) ∧ select [(p, f)] none x = ifThenOnly p f x := by
+  by_cases h : p x <;> simp [select, ifThen, ifThenOnly, h]
+
+/-- A chain of if, else-if, else is a select of two cases with a default. -/
+theorem ifThen_chain_is_select (p q : α → Bool) (f g h : α → β) (x : α) :
+    some (ifThen p f (ifThen q g h) x) = select [(p, f), (q, g)] (some h) x := by
+  by_cases hp : p x <;> by_cases hq : q x <;> simp [select, ifThen, hp, hq]
+
+/-- A step applied after the choice is the same as applying it on both branches. -/
+theorem map_after_ifThen {γ : Type u} (k : β → γ) (p : α → Bool) (f g : α → β) (x : α) :
+    k (ifThen p f g x) = ifThen p (fun a => k (f a)) (fun a => k (g a)) x := by
+  by_cases h : p x <;> simp [ifThen, h]
+
+end ifThen
+
 end Uncode.L1

@@ -73,6 +73,21 @@ async function run() {
   await test('S12: returns function', () =>
     typeof ifThen((x: number) => x > 0, x => x) === 'function')
 
+  // Spec S13 to S15: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: the test runs once and only the chosen branch runs', () => {
+    const calls = { test: 0, then: 0, else: 0 }
+    const f = ifThen((x: number) => { calls.test++; return x > 0 }, () => { calls.then++; return 'pos' }, () => { calls.else++; return 'neg' })
+    return f(5) === 'pos' && f(-5) === 'neg' && calls.test === 2 && calls.then === 1 && calls.else === 1
+  })
+  await test('spec S14: turning the test round swaps the branches', () => {
+    const p = (x: number) => x > 0, f = (x: number) => x * 2, g = (x: number) => x - 1
+    return [5, -5].every((x) => ifThen((y: number) => !p(y), f, g)(x) === ifThen(p, g, f)(x))
+  })
+  await test('spec S15: a plain function that returns a promise is waited for', async () => {
+    const r = await ifThenAsync((_x: number) => Promise.resolve(false), () => 'then', () => Promise.resolve('else'))(1)
+    return r === 'else'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`if-then: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
