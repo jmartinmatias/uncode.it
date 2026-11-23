@@ -71,4 +71,4 @@ test('S11: withDefault(withDefault(nothing, nothing), 42) → 42', () => {
 console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
 console.log(`nothing: ${passed}/${passed + failed} scenarios passed`)
 if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
-else console.log(`❌ ${failed} FAILED`)
+else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

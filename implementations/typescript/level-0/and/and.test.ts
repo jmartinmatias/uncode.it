@@ -77,4 +77,4 @@ test('S11: andFn composable', () => {
 console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
 console.log(`and: ${passed}/${passed + failed} scenarios passed`)
 if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
-else console.log(`❌ ${failed} FAILED`)
+else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

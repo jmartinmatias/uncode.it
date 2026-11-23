@@ -149,6 +149,24 @@ npm test
 scripts/test_all.sh python go
 
 # Python needs: pip install pytest pytest-asyncio. TypeScript needs: npm ci.
+```
+
+## Using the bricks from your own code
+
+Levels 0 and 1 in TypeScript build into one package, `@uncode/core`, with one entry per brick:
+
+```bash
+python3 scripts/build_packages.py --verify
+```
+
+This writes `packages/typescript/core/uncode-core-0.0.1.tgz`, installs it in an empty folder and runs the 42 bricks' own tests against the installed copy. It is not on npm yet; until it is, install the file: `npm install ./uncode-core-0.0.1.tgz`.
+
+```ts
+import { compose } from '@uncode/core/compose';
+import { pipe } from '@uncode/core/pipe';
+```
+
+```bash
 
 # Cross-language verification
 python3 scripts/cross_verify.py --all

@@ -90,4 +90,4 @@ test("S11: DeMorgan's law", () => {
 console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
 console.log(`or: ${passed}/${passed + failed} scenarios passed`)
 if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
-else console.log(`❌ ${failed} FAILED`)
+else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

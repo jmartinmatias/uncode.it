@@ -2,7 +2,7 @@
 # One runner for every language's tests. CI calls it once per language; `npm test` calls it for all.
 #   scripts/test_all.sh                 every language whose toolchain is installed
 #   scripts/test_all.sh python go       only these
-# Languages: typescript python go rust lunna nolo readme
+# Groups: typescript python go rust lunna nolo readme package
 # A language whose toolchain is missing is SKIPPED when you ask for all, and FAILS when you name it.
 cd "$(dirname "$0")/.." || exit 1
 PY=$(command -v python3 || command -v python)
@@ -17,6 +17,7 @@ t_go() { find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u
 t_rust() { cargo test --manifest-path implementations/rust/Cargo.toml; }
 t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna; }
 t_readme() { "$PY" scripts/check_readme_counts.py; }
+t_package() { "$PY" scripts/build_packages.py --verify; }
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
@@ -24,9 +25,9 @@ t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implem
     "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-neg1/substrate.lunna &&
     "$PY" $n/nolo.py format --check $e $l; }
 
-needs() { case $1 in typescript) echo npx;; go) echo go;; rust) echo cargo;; *) echo "$PY";; esac; }
+needs() { case $1 in typescript|package) echo npx;; go) echo go;; rust) echo cargo;; *) echo "$PY";; esac; }
 
-ALL="typescript python go rust lunna nolo readme"
+ALL="typescript python go rust lunna nolo readme package"
 named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
 fail=0; summary=""
 for lang in "$@"; do
