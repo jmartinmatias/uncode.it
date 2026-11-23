@@ -163,3 +163,62 @@ def test_audit_finds_a_forged_or_swapped_signature():
     assert g.audit(other_key, W3) == {"ok": False, "at": 1, "reason": "bad signature"}
     slipped = record.add(W1, record.make("person:ana", "approve", "wire-transfer", T5, {"kind": "approval", "ref": WIRE}))
     assert g.audit(SIGNED, slipped) == {"ok": False, "at": 1, "reason": "bad signature"}
+
+
+# ---- two approvers
+TWO = {"wire-over-10000": {"approval": True, "approvers": ["person:ana", "person:ben", "person:cho"], "needs": 2}}
+T1 = g.request(TWO, (), "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", {"amount": 25000})
+TWO_ID = chain.head(T1)
+T2 = g.approve(TWO, T1, "person:ana", TWO_ID, "2026-11-22T10:05:00Z")
+T3 = g.approve(TWO, T2, "person:ben", TWO_ID, "2026-11-22T10:06:00Z")
+T4 = g.done(TWO, T3, TWO_ID, "2026-11-22T10:06:01Z")
+
+
+def test_two_approvers_shared_vectors():
+    assert TWO_ID == "364223e09513d6fdb68c5c23dfcff1db35308b5eac3960a3c9edad01985bac3d"
+    assert chain.head(T4) == "b1c5ea8b3ec321a90c946c468ff7d2197a20c053a6166fc86454b4f926b03f1a"
+
+
+def test_one_approval_is_not_enough():
+    assert g.status(TWO, T2, TWO_ID) == "waiting" and g.approvals(TWO, T2, TWO_ID) == ["person:ana"]
+    assert why(lambda: g.done(TWO, T2, TWO_ID, "2026-11-22T10:06:00Z")) == "gate: not allowed"
+
+
+def test_the_same_person_twice_does_not_count():
+    assert why(lambda: g.approve(TWO, T2, "person:ana", TWO_ID, "2026-11-22T10:06:00Z")) == "gate: already approved by this person"
+
+
+def test_the_second_person_opens_the_gate_and_a_third_is_not_needed():
+    assert g.status(TWO, T3, TWO_ID) == "allowed" and g.approvals(TWO, T3, TWO_ID) == ["person:ana", "person:ben"]
+    assert g.audit(TWO, T4) == OK
+    assert why(lambda: g.approve(TWO, T3, "person:cho", TWO_ID, "2026-11-22T10:07:00Z")) == "gate: already decided"
+
+
+def test_one_no_outweighs_one_yes():
+    l = g.deny(TWO, T2, "person:cho", TWO_ID, "2026-11-22T10:06:00Z")
+    assert g.status(TWO, l, TWO_ID) == "denied"
+    assert why(lambda: g.approve(TWO, l, "person:ben", TWO_ID, "2026-11-22T10:07:00Z")) == "gate: already decided"
+
+
+def test_a_rule_that_cannot_be_met_is_refused_at_the_request():
+    impossible = {"x": {"approval": True, "approvers": ["person:ana", "agent:pay-1"], "needs": 2}}
+    assert why(lambda: g.request(impossible, (), "agent:pay-1", "w", "x", "2026-11-22T10:00:00Z")) == "gate: rule asks for more approvers than it lists"
+    anyone = {"x": {"approval": True, "approvers": [], "needs": 2}}
+    l = g.request(anyone, (), "agent:pay-1", "w", "x", "2026-11-22T10:00:00Z")
+    l = g.approve(anyone, l, "person:p", chain.head(l), "2026-11-22T10:00:01Z")
+    rid = chain.head(g.request(anyone, (), "agent:pay-1", "w", "x", "2026-11-22T10:00:00Z"))
+    assert g.status(anyone, l, rid) == "waiting"
+    assert g.status(anyone, g.approve(anyone, l, "person:q", rid, "2026-11-22T10:00:02Z"), rid) == "allowed"
+
+
+def test_audit_against_a_rule_that_wants_three():
+    three = {"wire-over-10000": {**TWO["wire-over-10000"], "needs": 3}}
+    assert g.audit(three, T4) == {"ok": False, "at": 3, "reason": "not allowed"}
+
+
+def test_needs_that_is_not_a_whole_number_above_one_means_one():
+    for n in (0, 1, -3, "2", True, None, 1.5):
+        r = {"x": {"approval": True, "approvers": [], "needs": n}}
+        l = g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+        rid = chain.head(l)
+        assert g.status(r, g.approve(r, l, "person:p", rid, "2026-11-22T10:00:01Z"), rid) == "allowed"

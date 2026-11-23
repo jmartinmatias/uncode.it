@@ -16,6 +16,14 @@ pub struct Rule {
     pub approvers: Vec<String>,
     /// who -> public key; when not empty, every approval or denial must be signed by a listed approver.
     pub keys: BTreeMap<String, String>,
+    /// How many different people must approve; 0 and 1 both mean one.
+    pub needs: usize,
+}
+
+impl Rule {
+    fn count(&self) -> usize {
+        self.needs.max(1)
+    }
 }
 
 /// What an approver signs: the decision ("approval" or "denial"), the request it answers, who they are, and when.
@@ -38,6 +46,7 @@ struct Req {
     who: String,
     rule: String,
     status: Status,
+    approved: Vec<String>,
 }
 
 type State = BTreeMap<String, Req>;
@@ -54,7 +63,11 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     if kind == "request" {
         let Some(rule) = rules.get(&r.rule) else { return "unknown rule" };
         let status = if rule.approval { Status::Waiting } else { Status::Allowed };
-        state.insert(seal.to_string(), Req { who: r.who.clone(), rule: r.rule.clone(), status });
+        let usable: std::collections::BTreeSet<&String> = rule.approvers.iter().filter(|a| **a != r.who).collect();
+        if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
+            return "rule asks for more approvers than it lists";
+        }
+        state.insert(seal.to_string(), Req { who: r.who.clone(), rule: r.rule.clone(), status, approved: Vec::new() });
         return "";
     }
     if !matches!(kind, "approval" | "denial" | "done") {
@@ -92,7 +105,17 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
             return "bad signature";
         }
     }
-    q.status = if kind == "approval" { Status::Allowed } else { Status::Denied };
+    if kind == "denial" {
+        q.status = Status::Denied;
+        return "";
+    }
+    if q.approved.contains(&r.who) {
+        return "already approved by this person";
+    }
+    q.approved.push(r.who.clone());
+    if q.approved.len() >= rule.count() {
+        q.status = Status::Allowed;
+    }
     ""
 }
 
@@ -174,6 +197,11 @@ pub fn done(rules: &Rules, log: &[Link], id: &str, when: &str) -> Result<Vec<Lin
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
     put(rules, log, record::make(&q.who, "done", &q.rule, when, detail("done", "ref", Value::Str(id.to_string())))?)
+}
+
+/// Who has approved the request so far, in order.
+pub fn approvals(rules: &Rules, log: &[Link], id: &str) -> Result<Vec<String>, String> {
+    Ok(state_of(rules, log)?.get(id).map(|q| q.approved.clone()).unwrap_or_default())
 }
 
 pub fn status(rules: &Rules, log: &[Link], id: &str) -> Result<Status, String> {
@@ -296,6 +324,7 @@ mod tests {
             approval: true,
             approvers: approvers.iter().map(|x| x.to_string()).collect(),
             keys: BTreeMap::from([("person:ana".to_string(), key.to_string())]),
+            needs: 1,
         };
         let signed = Rules::from([("wire-transfer".to_string(), rule(&["person:ana", "person:ben"], PK))]);
         let w1 = request(&signed, &[], "agent:pay-1", "wire 9000 to ACME", "wire-transfer", "2026-11-22T10:00:00Z", amount(9000.0)).unwrap();
@@ -320,6 +349,34 @@ mod tests {
         assert_eq!(audit(&swapped, &w3), found(1, "bad signature"));
         let unsigned = slip(&w1, "person:ana", "approve", "wire-transfer", T5, detail("approval", "ref", Value::Str(wire.clone())));
         assert_eq!(audit(&signed, &unsigned), found(1, "bad signature"));
+    }
+
+    #[test]
+    fn two_approvers() {
+        let rule = |list: &[&str], needs: usize| Rule { approval: true, approvers: list.iter().map(|x| x.to_string()).collect(), needs, ..Rule::default() };
+        let two = Rules::from([("wire-over-10000".to_string(), rule(&["person:ana", "person:ben", "person:cho"], 2))]);
+        let x1 = request(&two, &[], "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", amount(25000.0)).unwrap();
+        let id = chain::head(&x1);
+        let x2 = approve(&two, &x1, "person:ana", &id, "2026-11-22T10:05:00Z").unwrap();
+        let x3 = approve(&two, &x2, "person:ben", &id, "2026-11-22T10:06:00Z").unwrap();
+        let x4 = done(&two, &x3, &id, "2026-11-22T10:06:01Z").unwrap();
+        assert_eq!(id, "364223e09513d6fdb68c5c23dfcff1db35308b5eac3960a3c9edad01985bac3d");
+        assert_eq!(chain::head(&x4), "b1c5ea8b3ec321a90c946c468ff7d2197a20c053a6166fc86454b4f926b03f1a");
+        assert_eq!(status(&two, &x2, &id), Ok(Status::Waiting));
+        assert_eq!(approvals(&two, &x2, &id).unwrap(), vec!["person:ana"]);
+        assert_eq!(status(&two, &x3, &id), Ok(Status::Allowed));
+        assert_eq!(approvals(&two, &x3, &id).unwrap(), vec!["person:ana", "person:ben"]);
+        assert!(audit(&two, &x4).ok);
+        assert_eq!(why(done(&two, &x2, &id, "2026-11-22T10:06:00Z")), "gate: not allowed");
+        assert_eq!(why(approve(&two, &x2, "person:ana", &id, "2026-11-22T10:06:00Z")), "gate: already approved by this person");
+        assert_eq!(why(approve(&two, &x3, "person:cho", &id, "2026-11-22T10:07:00Z")), "gate: already decided");
+        let denied = deny(&two, &x2, "person:cho", &id, "2026-11-22T10:06:00Z").unwrap();
+        assert_eq!(status(&two, &denied, &id), Ok(Status::Denied));
+        assert_eq!(why(approve(&two, &denied, "person:ben", &id, "2026-11-22T10:07:00Z")), "gate: already decided");
+        let impossible = Rules::from([("x".to_string(), rule(&["person:ana", "agent:pay-1"], 2))]);
+        assert_eq!(why(request(&impossible, &[], "agent:pay-1", "w", "x", "2026-11-22T10:00:00Z", Value::Nothing)), "gate: rule asks for more approvers than it lists");
+        let three = Rules::from([("wire-over-10000".to_string(), rule(&["person:ana", "person:ben", "person:cho"], 3))]);
+        assert_eq!(audit(&three, &x4), found(3, "not allowed"));
     }
 
     #[test]

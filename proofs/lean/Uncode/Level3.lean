@@ -16,14 +16,16 @@ inductive Status where
   | waiting | allowed | denied | done
   deriving DecidableEq, Repr
 
-/-- One request: who asked, whether its rule needs an approval, who may approve
-(`may`; the requester is excluded separately), where it stands, and who approved it. -/
+/-- One request: who asked, whether its rule needs approval and from how many different people
+(`need`), who may approve (`may`; the requester is excluded separately), where it stands, and who
+has approved so far. -/
 structure Req (A : Type u) where
   who : A
   needs : Bool
+  need : Nat
   may : A → Bool
   status : Status
-  approvedBy : Option A
+  approvedBy : List A
 
 inductive Ev (A : Type u) where
   | approve (a : A)
@@ -31,14 +33,18 @@ inductive Ev (A : Type u) where
   | done (a : A)
 
 /-- A fresh request: waiting when its rule needs an approval, allowed otherwise. -/
-def openReq (who : A) (needs : Bool) (may : A → Bool) : Req A :=
-  ⟨who, needs, may, if needs then .waiting else .allowed, none⟩
+def openReq (who : A) (needs : Bool) (need : Nat) (may : A → Bool) : Req A :=
+  ⟨who, needs, need, may, if needs then .waiting else .allowed, []⟩
 
-/-- One event. `none` means the gate refuses it. -/
+/-- One event. `none` means the gate refuses it. An approval is refused from the requester, from
+someone not permitted, and from someone who already approved. The request becomes allowed when
+the number of approvers reaches `need`. One denial is final. -/
 def step (r : Req A) : Ev A → Option (Req A)
   | .approve a =>
-    if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true
-    then some { r with status := .allowed, approvedBy := some a } else none
+    if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true ∧ a ∉ r.approvedBy
+    then some { r with approvedBy := a :: r.approvedBy,
+                       status := if r.need ≤ r.approvedBy.length + 1 then .allowed else .waiting }
+    else none
   | .deny a =>
     if r.needs = true ∧ r.status = .waiting ∧ a ≠ r.who ∧ r.may a = true
     then some { r with status := .denied } else none
@@ -52,14 +58,17 @@ def run (r : Req A) : List (Ev A) → Option (Req A)
     | none => none
     | some r' => run r' es
 
-/-- What must hold of a request that is allowed or done under a rule that needs approval:
-someone approved it, that someone is not the requester, and was permitted to approve. -/
+/-- What holds of every request the gate has handled: the approvers are different people, none is
+the requester, each was permitted, and if the request is allowed or done under a rule that needs
+approval, there are at least `need` of them. -/
 def Backed (r : Req A) : Prop :=
-  r.needs = true → (r.status = .allowed ∨ r.status = .done) →
-    ∃ a, r.approvedBy = some a ∧ a ≠ r.who ∧ r.may a = true
+  r.approvedBy.Nodup ∧ (∀ a ∈ r.approvedBy, a ≠ r.who ∧ r.may a = true) ∧
+  (r.needs = true → (r.status = .allowed ∨ r.status = .done) → r.need ≤ r.approvedBy.length)
 
 omit [DecidableEq A] in
-theorem gate_open_backed (who : A) (needs : Bool) (may : A → Bool) : Backed (openReq who needs may) := by
+theorem gate_open_backed (who : A) (needs : Bool) (need : Nat) (may : A → Bool) :
+    Backed (openReq who needs need may) := by
+  refine ⟨List.nodup_nil, fun a h => absurd h List.not_mem_nil, ?_⟩
   intro hn hs
   have hn' : needs = true := hn
   subst hn'
@@ -67,19 +76,29 @@ theorem gate_open_backed (who : A) (needs : Bool) (may : A → Bool) : Backed (o
 
 theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : step r e = some r') :
     Backed r' := by
+  obtain ⟨hnd, hmem, hcount⟩ := hb
   cases e with
   | approve a =>
     simp only [step] at h
     split at h
     · rename_i hc
+      obtain ⟨_, _, hne, hmay, hnew⟩ := hc
       cases Option.some.inj h
-      intro _ _
-      exact ⟨a, rfl, hc.2.2.1, hc.2.2.2⟩
+      refine ⟨List.nodup_cons.mpr ⟨hnew, hnd⟩, ?_, ?_⟩
+      · intro x hx
+        cases hx with
+        | head => exact ⟨hne, hmay⟩
+        | tail _ hx => exact hmem x hx
+      · intro _ hs
+        by_cases hle : r.need ≤ r.approvedBy.length + 1
+        · simpa using hle
+        · simp [hle] at hs
     · cases h
   | deny a =>
     simp only [step] at h
     split at h
     · cases Option.some.inj h
+      refine ⟨hnd, hmem, ?_⟩
       intro _ hs
       simp at hs
     · cases h
@@ -88,49 +107,67 @@ theorem gate_step_keeps_backed (r r' : Req A) (e : Ev A) (hb : Backed r) (h : st
     split at h
     · rename_i hc
       cases Option.some.inj h
-      intro hn _
-      exact hb hn (Or.inl hc.1)
+      exact ⟨hnd, hmem, fun hn _ => hcount hn (Or.inl hc.1)⟩
     · cases h
 
+/-- A step never changes who asked, what the rule demands, or who may approve. -/
+theorem gate_step_keeps_rule (r r' : Req A) (e : Ev A) (h : step r e = some r') :
+    r'.who = r.who ∧ r'.needs = r.needs ∧ r'.need = r.need ∧ r'.may = r.may := by
+  cases e <;> simp only [step] at h <;> split at h <;>
+    first | (cases Option.some.inj h; exact ⟨rfl, rfl, rfl, rfl⟩) | cases h
+
 theorem gate_run_keeps_backed (r r' : Req A) (es : List (Ev A)) (hb : Backed r) (h : run r es = some r') :
-    Backed r' := by
+    Backed r' ∧ r'.who = r.who ∧ r'.needs = r.needs ∧ r'.need = r.need ∧ r'.may = r.may := by
   induction es generalizing r with
-  | nil => cases Option.some.inj h; exact hb
+  | nil => cases Option.some.inj h; exact ⟨hb, rfl, rfl, rfl, rfl⟩
   | cons e es ih =>
     simp only [run] at h
     split at h
     · cases h
     · rename_i r1 hs
-      exact ih r1 (gate_step_keeps_backed r r1 e hb hs) h
+      obtain ⟨h1, h2, h3, h4⟩ := gate_step_keeps_rule r r1 e hs
+      obtain ⟨hb', k1, k2, k3, k4⟩ := ih r1 (gate_step_keeps_backed r r1 e hb hs) h
+      exact ⟨hb', k1.trans h1, k2.trans h2, k3.trans h3, k4.trans h4⟩
 
 /-- The point of the gate. Whatever events arrive, in whatever order: if a request under a rule
-that needs approval ends up done, then someone other than the requester, permitted to approve,
-approved it. -/
-theorem gate_done_needs_approval (who : A) (may : A → Bool) (es : List (Ev A)) (r : Req A)
-    (h : run (openReq who true may) es = some r) (hd : r.status = .done) :
-    ∃ a, r.approvedBy = some a ∧ a ≠ r.who ∧ r.may a = true :=
-  gate_run_keeps_backed _ r es (gate_open_backed who true may) h
-    (by
-      have : ∀ (q q' : Req A) (l : List (Ev A)), run q l = some q' → q'.needs = q.needs := by
-        intro q q' l
-        induction l generalizing q with
-        | nil => intro h; cases Option.some.inj h; rfl
-        | cons e l ih =>
-          intro h
-          simp only [run] at h
-          split at h
-          · cases h
-          · rename_i q1 hs
-            have h1 : q1.needs = q.needs := by
-              cases e <;> simp only [step] at hs <;> split at hs <;>
-                first | (cases Option.some.inj hs; rfl) | cases hs
-            rw [ih q1 h, h1]
-      rw [this _ r es h]; rfl)
-    (Or.inr hd)
+that needs `need` approvals ends up done, then at least `need` different people approved it, none
+of them the requester, each of them permitted to approve. -/
+theorem gate_done_needs_approval (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (r : Req A)
+    (h : run (openReq who true need may) es = some r) (hd : r.status = .done) :
+    r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true := by
+  obtain ⟨⟨hnd, hmem, hcount⟩, hw, hn, hk, hm⟩ :=
+    gate_run_keeps_backed _ r es (gate_open_backed who true need may) h
+  have hw' : r.who = who := hw
+  have hk' : r.need = need := hk
+  have hm' : r.may = may := hm
+  have hn' : r.needs = true := hn
+  refine ⟨hnd, ?_, ?_⟩
+  · rw [← hk']; exact hcount hn' (Or.inr hd)
+  · intro a ha
+    have := hmem a ha
+    rw [hw', hm'] at this
+    exact this
+
+/-- With "two approvers": a done request was approved by two different people other than the requester. -/
+theorem gate_two_approvers (who : A) (may : A → Bool) (es : List (Ev A)) (r : Req A)
+    (h : run (openReq who true 2 may) es = some r) (hd : r.status = .done) :
+    ∃ a b, a ≠ b ∧ a ≠ who ∧ b ≠ who ∧ may a = true ∧ may b = true := by
+  obtain ⟨hnd, hlen, hmem⟩ := gate_done_needs_approval who 2 may es r h hd
+  match hl : r.approvedBy, hnd, hlen, hmem with
+  | a :: b :: rest, hnd, _, hmem =>
+    have hab : a ≠ b := fun e => (List.nodup_cons.mp hnd).1 (by rw [e]; exact List.mem_cons_self)
+    exact ⟨a, b, hab, (hmem a List.mem_cons_self).1, (hmem b (List.mem_cons_of_mem _ List.mem_cons_self)).1,
+      (hmem a List.mem_cons_self).2, (hmem b (List.mem_cons_of_mem _ List.mem_cons_self)).2⟩
+  | [], _, hlen, _ => simp at hlen
+  | [_], _, hlen, _ => simp at hlen
 
 /-- Nobody approves their own request. -/
 theorem gate_no_self_approval (r : Req A) : step r (.approve r.who) = none := by
   simp [step]
+
+/-- The same person cannot approve twice. -/
+theorem gate_no_double_approval (r : Req A) (a : A) (h : a ∈ r.approvedBy) : step r (.approve a) = none := by
+  simp [step, h]
 
 /-- A waiting request cannot run. -/
 theorem gate_waiting_cannot_run (r : Req A) (a : A) (h : r.status = .waiting) : step r (.done a) = none := by
@@ -141,8 +178,8 @@ theorem gate_final (r : Req A) (e : Ev A) (h : r.status = .denied ∨ r.status =
   cases e <;> cases h <;> rename_i hs <;> simp [step, hs]
 
 /-- A rule that needs no approval: the requester, and only the requester, can run it at once. -/
-theorem gate_free_rule_runs (who : A) (may : A → Bool) :
-    (step (openReq who false may) (.done who)).map (·.status) = some .done := by
+theorem gate_free_rule_runs (who : A) (need : Nat) (may : A → Bool) :
+    (step (openReq who false need may) (.done who)).map (·.status) = some .done := by
   simp [step, openReq]
 
 end Uncode.L3

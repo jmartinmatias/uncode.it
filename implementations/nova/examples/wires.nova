@@ -1,0 +1,22 @@
+# An agent that pays invoices. A large wire needs two different people out of three, each signing.
+needs model
+budget 10
+
+rule "lookups" free
+rule "wires-over-10000" approval by "person:ana", "person:ben", "person:cho" needs 2
+
+# The public keys of the three approvers. (The secret keys used to record this example were thrown away after the run.)
+key "person:ana" = "bdd913f5ca97ca54d90f51e08dc8fc8a7279752d690889e514ad00b625be7dce"
+key "person:ben" = "8fa40a9df2e75563f8ab96c5d833b7ce7469eb5ad64fa37133701089859f7aa9"
+key "person:cho" = "2014f840496266534e985b4df174fcc305cb628fbb40b90fe7678cde4a99ff8b"
+
+let invoices = {"INV-7": {amount: 25000, to: "ACME"}}
+fn invoice(id) = if has(invoices, id) then get(invoices, id, nothing) else nothing
+fn wire(id) = if invoice(id) == nothing then fail("no such invoice") else "sent"
+
+tool invoice = "The amount and the payee of an invoice, by its id; nothing if there is no such invoice" under "lookups"
+tool wire = "Send the money for an invoice, by its id" under "wires-over-10000"
+
+agent pay(invoice_id) = "Pay an invoice. Look it up first, then send the wire. Answer paid if the wire tool returned sent. Answer not paid if the wire was denied or the invoice does not exist." uses invoice, wire returns ["paid", "not paid"] steps 6
+
+test "a large wire goes out after two people sign" = pay("INV-7") == "paid"

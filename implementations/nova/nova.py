@@ -48,6 +48,7 @@ The gate (uncode level 3) for every tool call:
   rule "lookups" free                                    no approval needed
   rule "refunds-over-50" approval by "person:ana"        someone on the list must approve; never the agent
   rule "delete-account" approval                         anyone other than the agent must approve
+  rule "wire-over-10000" approval by "person:ana", "person:ben", "person:cho" needs 2     two different people
   tool refund_large = "Refund an order over 50" under "refunds-over-50"
 
   key "person:ana" = "d75a98...511a"                     ana's public key: her approvals must be signed
@@ -166,7 +167,7 @@ class Source:
                     elif item["kind"] == "rule":
                         if item["name"] in self.rules:
                             raise ClaiError(f"{path}:{n}: rule {item['name']!r} is declared twice")
-                        self.rules[item["name"]] = {"approval": item["approval"], "approvers": list(item["approvers"])}
+                        self.rules[item["name"]] = {"approval": item["approval"], "approvers": list(item["approvers"]), "needs": item["needs"]}
                     else:
                         self.agents.append(item)
                 else:
@@ -377,8 +378,19 @@ def plain(v):
 
 
 def waiting_runs(src):
-    return [{"agent": r["agent"], "inputs": r["inputs"], **r["waiting"]}
-            for r in src.lock["agents"].values() if r.get("status") == "waiting"]
+    out = []
+    for r in src.lock["agents"].values():
+        if r.get("status") != "waiting":
+            continue
+        w = dict(agent=r["agent"], inputs=r["inputs"], **r["waiting"])
+        try:
+            w["approved_by"] = gate.approvals(src.rules, tuple(r["gate"]), w["id"])
+            w["standing"] = gate.status(src.rules, tuple(r["gate"]), w["id"])
+        except ValueError:
+            w["approved_by"], w["standing"] = [], "the stored log does not check out"
+        w["needs"] = gate._count(src.rules, w["rule"])
+        out.append(w)
+    return out
 
 
 def cmd_keygen(path, who):
@@ -413,8 +425,12 @@ def cmd_answer(src, prefix, who, kind, keyfile=None):
         raise ClaiError(f"{'no' if not hits else 'more than one'} waiting request starts with {prefix!r}; see nova pending")
     r, log = hits[0], tuple(hits[0]["gate"])
     rid = r["waiting"]["id"]
-    if chain.head(log) != rid:
-        raise ClaiError("this request was already answered; run the file again with --live")
+    try:
+        standing = gate.status(src.rules, log, rid)
+    except ValueError as err:
+        raise ClaiError(str(err))
+    if standing != "waiting":
+        raise ClaiError(f"this request is already {standing}; run the file again with --live")
     at = max(utc_now(), log[-1]["entry"]["when"])
     signed = bool(src.rules.get(r["waiting"]["rule"], {}).get("keys"))
     if signed and not keyfile:
@@ -430,7 +446,9 @@ def cmd_answer(src, prefix, who, kind, keyfile=None):
         raise ClaiError(str(err))
     r["gate"], r["head"] = list(log), chain.head(log)
     src.save()
-    return {"ok": True, "request": rid, "what": r["waiting"]["what"], "rule": r["waiting"]["rule"], "by": who,
+    standing = gate.status(src.rules, log, rid)
+    return {"ok": True, "request": rid, "what": r["waiting"]["what"], "rule": r["waiting"]["rule"], "by": who, "standing": standing,
+            "approved_by": gate.approvals(src.rules, log, rid), "needs": gate._count(src.rules, r["waiting"]["rule"]),
             "decision": "approved" if kind == "approve" else "denied", "signed": sig is not None}
 
 
@@ -526,19 +544,22 @@ def make_agent(src, a, model, live, used, runs):
                     try:
                         glog = gate.request(src.rules, glog, actor, shown, rule, when(), {"tool": name, "args": [plain(x) for x in targs]})
                         rid = chain.head(glog)
-                        nxt = rec_gate[len(glog)]["entry"] if len(glog) < len(rec_gate) else None
-                        if nxt and isinstance(nxt.get("detail"), dict) and nxt["detail"].get("ref") == rid:
-                            if nxt["detail"].get("kind") == "approval":
-                                glog = gate.approve(src.rules, glog, nxt["who"], rid, nxt["when"], nxt["detail"].get("sig"))
-                            elif nxt["detail"].get("kind") == "denial":
-                                glog = gate.deny(src.rules, glog, nxt["who"], rid, nxt["when"], nxt["detail"].get("sig"))
+                        while len(glog) < len(rec_gate):  # the answers people gave to this request, in the order recorded
+                            nxt = rec_gate[len(glog)]["entry"]
+                            d = nxt.get("detail") if isinstance(nxt.get("detail"), dict) else {}
+                            if d.get("ref") != rid or d.get("kind") not in ("approval", "denial"):
+                                break
+                            answer = gate.approve if d["kind"] == "approval" else gate.deny
+                            glog = answer(src.rules, glog, nxt["who"], rid, nxt["when"], d.get("sig"))
                         standing = gate.status(src.rules, glog, rid)
                     except ValueError as err:
                         raise ClaiError(f"agent {a['name']}: {err}")
                     if standing == "waiting":
                         src.lock["agents"][key] = entry("waiting", waiting={"id": rid, "what": shown, "rule": rule})
                         src.dirty = True
-                        raise ClaiError(f"agent {a['name']}: {shown} waits for an approval under rule {rule!r}. "
+                        got, want = len(gate.approvals(src.rules, glog, rid)), gate._count(src.rules, rule)
+                        raise ClaiError(f"agent {a['name']}: {shown} waits for an approval under rule {rule!r}"
+                                        + (f" ({got} of {want} given). " if want > 1 else ". ") +
                                         f"Answer with: nova approve <file> {rid[:12]} --as <who>, then run again with --live")
                     if standing == "denied":
                         log.append(f"{shown}: refused, {glog[-1]['entry']['who']} denied it under rule {rule}")
@@ -766,14 +787,18 @@ def make_item(chunk, where):
         item.update(kind="key", name=clai.unescape(m.group(1)), value=m.group(2), text=f'key {quote(clai.unescape(m.group(1)))} = "{m.group(2)}"')
     elif word == "rule":
         q = r'"(?:\\.|[^"\\])*"'
-        m = re.fullmatch(rf'rule\s+({q})\s+(free|approval)(?:\s+by\s+({q}(?:\s*,\s*{q})*))?', code, re.S)
-        if not m or (m.group(2) == "free" and m.group(3)):
-            raise ClaiError(f'{where}: write a rule as: rule "id" free, rule "id" approval, or rule "id" approval by "who", "who"')
+        m = re.fullmatch(rf'rule\s+({q})\s+(free|approval)(?:\s+by\s+({q}(?:\s*,\s*{q})*))?(?:\s+needs\s+(\d+))?', code, re.S)
+        if not m or (m.group(2) == "free" and (m.group(3) or m.group(4))) or (m.group(4) and int(m.group(4)) < 1):
+            raise ClaiError(f'{where}: write a rule as: rule "id" free, rule "id" approval, or rule "id" approval by "who", "who" needs 2')
         approvers = [clai.unescape(x) for x in re.findall(q, m.group(3) or "")]
         if not clai.unescape(m.group(1)) or not all(approvers):
             raise ClaiError(f"{where}: a rule id and an approver cannot be empty")
-        item.update(kind="rule", name=clai.unescape(m.group(1)), approval=m.group(2) == "approval", approvers=approvers,
-                    text=f"rule {quote(clai.unescape(m.group(1)))} {m.group(2)}" + (" by " + ", ".join(quote(x) for x in approvers) if approvers else ""))
+        needs = int(m.group(4) or 1)
+        if approvers and needs > len(set(approvers)):
+            raise ClaiError(f"{where}: the rule needs {needs} approvers and lists {len(set(approvers))}")
+        item.update(kind="rule", name=clai.unescape(m.group(1)), approval=m.group(2) == "approval", approvers=approvers, needs=needs,
+                    text=f"rule {quote(clai.unescape(m.group(1)))} {m.group(2)}" + (" by " + ", ".join(quote(x) for x in approvers) if approvers else "")
+                         + (f" needs {needs}" if needs > 1 else ""))
     elif word == "agent":
         m = re.fullmatch(r'agent\s+(\w+)\s*\(([^)]*)\)\s*=\s*("(?:\\.|[^"\\])*")\s+uses\s+([\w\s,]+?)\s+returns\s+(\[.*?\]|Num|Str|Bool)'
                          r'(?:\s+steps\s+(\d+))?(?:\s+check\s+(\w+))?', code, re.S)
@@ -862,7 +887,7 @@ def render(items):
 
 def signature(items):
     return [(i["kind"], i["name"], i.get("value"), i.get("what"), i.get("params"), i.get("proved"), i.get("uses"),
-             i.get("returns"), i.get("steps"), i.get("check"), i.get("under"), i.get("approval"), tuple(i.get("approvers") or ()),
+             i.get("returns"), i.get("steps"), i.get("check"), i.get("under"), i.get("approval"), tuple(i.get("approvers") or ()), i.get("needs"),
              shape(i["expr"]) if "expr" in i else None) for i in items if i["kind"] != "comment"]
 
 
@@ -899,7 +924,7 @@ def cmd_ast(path):
         _, items = formatted(fh.read(), path)
     decls = []
     for i in items:
-        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check", "under", "approval", "approvers")}
+        d = {k: v for k, v in i.items() if k in ("kind", "name", "text", "params", "what", "value", "proved", "uses", "returns", "steps", "check", "under", "approval", "approvers", "needs")}
         if "expr" in i:
             d["body"] = tree(i["expr"])
         if i["comments"]:
@@ -1116,7 +1141,9 @@ def main(argv):
                 print(json.dumps({"ok": True, "waiting": runs}, ensure_ascii=False, indent=1))
             else:
                 for w in runs:
-                    print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}")
+                    print(f"{w['id'][:12]}  {w['agent']}({', '.join(w['inputs'])}): {w['what']} under rule {w['rule']!r}"
+                          + (f", {len(w['approved_by'])} of {w['needs']} approvals given" if w["needs"] > 1 else "")
+                          + ("" if w["standing"] == "waiting" else f", {w['standing']}: run again with --live"))
                 print(f"{len(runs)} request(s) waiting for an approval")
             return 0
         keyfile = clai.take_flag(argv, "--key", True)
@@ -1130,7 +1157,9 @@ def main(argv):
                 raise ClaiError(f"say who answers: nova {argv[0]} <file> <request id> --as <who>")
             out = cmd_answer(Source(argv[1]), argv[2], who, argv[0], keyfile)
             print(json.dumps(out, ensure_ascii=False, indent=1) if as_json else
-                  f"{out['decision']} by {who}{', signed' if out['signed'] else ''}: {out['what']} under rule {out['rule']!r}. Continue the run with: nova test <file> --live")
+                  f"{out['decision']} by {who}{', signed' if out['signed'] else ''}: {out['what']} under rule {out['rule']!r}. "
+                  + (f"{len(out['approved_by'])} of {out['needs']} approvals given; it still waits." if out["standing"] == "waiting"
+                     else "Continue the run with: nova test <file> --live"))
             return 0
         if len(argv) >= 2 and argv[0] == "audit":
             reports = [{"file": os.path.relpath(p), "runs": cmd_audit(Source(p))} for p in argv[1:]]

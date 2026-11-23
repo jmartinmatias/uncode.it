@@ -1,7 +1,7 @@
 /**
  * gate — Holdout Scenario Tests
  */
-import { request, approve, deny, done, status, audit, approvalMessage, Rules } from './index';
+import { request, approve, deny, done, status, audit, approvals, approvalMessage, Rules } from './index';
 import { sign } from '../../level-1/signature/index';
 import { add, make } from '../../level-2/record/index';
 import { append, head, Chain } from '../../level-1/chain/index';
@@ -107,6 +107,32 @@ test('signed: a signature does not move to another time, person or request', () 
 test('signed: audit finds a swapped key and an unsigned approval slipped in', () =>
   is(audit({ 'wire-transfer': { approval: true, approvers: ['person:ana'], keys: { 'person:ana': '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c' } } }, W3), 1, 'bad signature') &&
   is(audit(SIGNED, slip(W1, 'person:ana', 'approve', T5, { kind: 'approval', ref: WIRE }, 'wire-transfer')), 1, 'bad signature'));
+
+// ---- two approvers
+const TWO: Rules = { 'wire-over-10000': { approval: true, approvers: ['person:ana', 'person:ben', 'person:cho'], needs: 2 } };
+const X1 = request(TWO, [], 'agent:pay-1', 'wire 25000 to ACME', 'wire-over-10000', '2026-11-22T10:00:00Z', { amount: 25000 });
+const TWO_ID = head(X1);
+const X2 = approve(TWO, X1, 'person:ana', TWO_ID, '2026-11-22T10:05:00Z');
+const X3 = approve(TWO, X2, 'person:ben', TWO_ID, '2026-11-22T10:06:00Z');
+const X4 = done(TWO, X3, TWO_ID, '2026-11-22T10:06:01Z');
+test('two approvers: shared vectors', () => TWO_ID === '364223e09513d6fdb68c5c23dfcff1db35308b5eac3960a3c9edad01985bac3d' && head(X4) === 'b1c5ea8b3ec321a90c946c468ff7d2197a20c053a6166fc86454b4f926b03f1a');
+test('two approvers: one approval is not enough', () => status(TWO, X2, TWO_ID) === 'waiting' && approvals(TWO, X2, TWO_ID).join() === 'person:ana' &&
+  why(() => done(TWO, X2, TWO_ID, '2026-11-22T10:06:00Z')) === 'gate: not allowed');
+test('two approvers: the same person twice does not count', () => why(() => approve(TWO, X2, 'person:ana', TWO_ID, '2026-11-22T10:06:00Z')) === 'gate: already approved by this person');
+test('two approvers: the second person opens the gate, a third is not needed', () => status(TWO, X3, TWO_ID) === 'allowed' && audit(TWO, X4).ok &&
+  approvals(TWO, X3, TWO_ID).join() === 'person:ana,person:ben' && why(() => approve(TWO, X3, 'person:cho', TWO_ID, '2026-11-22T10:07:00Z')) === 'gate: already decided');
+test('two approvers: one no outweighs one yes', () => {
+  const l = deny(TWO, X2, 'person:cho', TWO_ID, '2026-11-22T10:06:00Z');
+  return status(TWO, l, TWO_ID) === 'denied' && why(() => approve(TWO, l, 'person:ben', TWO_ID, '2026-11-22T10:07:00Z')) === 'gate: already decided';
+});
+test('two approvers: a rule that cannot be met is refused at the request', () =>
+  why(() => request({ x: { approval: true, approvers: ['person:ana', 'agent:pay-1'], needs: 2 } }, [], 'agent:pay-1', 'w', 'x', '2026-11-22T10:00:00Z')) === 'gate: rule asks for more approvers than it lists');
+test('two approvers: audit against a rule that wants three', () =>
+  is(audit({ 'wire-over-10000': { approval: true, approvers: ['person:ana', 'person:ben', 'person:cho'], needs: 3 } }, X4), 3, 'not allowed'));
+test('two approvers: needs that is not a whole number above one means one', () => [0, 1, -3, 1.5, NaN].every((n) => {
+  const r: Rules = { x: { approval: true, needs: n } }; const l = request(r, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z');
+  return status(r, approve(r, l, 'person:p', head(l), '2026-11-22T10:00:01Z'), head(l)) === 'allowed';
+}));
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

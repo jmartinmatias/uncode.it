@@ -73,6 +73,7 @@ was refused and the run still ended on an allowed answer.
 rule "lookups" free
 rule "refunds-over-50" approval by "person:ana", "person:ben"
 rule "delete-account" approval                                  # anyone other than the agent
+rule "wires-over-10000" approval by "person:ana", "person:ben", "person:cho" needs 2   # two different people
 tool refund_large = "Refund an order over 50, by its id" under "refunds-over-50"
 ```
 
@@ -98,6 +99,11 @@ by its owner only) and nova prints the `key` line to add. `nova approve <file> <
 --key <keyfile>` signs the decision, the request id, the name and the time (Ed25519, uncode's level
 1 `signature`). Refused: no key file, a key that is not the one declared for that name, a person
 not on the rule's list. `nova audit` checks every signature again. nova never prints a secret key.
+
+**Several approvers.** With `needs 2` the run stays stopped until two different people have
+answered yes; `nova pending` shows "1 of 2 approvals given". The same person cannot count twice,
+and one denial ends it. `examples/wires.nova` was run on 23 Nov 2026 with Claude Haiku: the wire
+waited through ana's signature and went out after cho's.
 
 The log is a level 1 chain of level 2 records, kept in the lock file with its head.
 
@@ -154,5 +160,5 @@ lock files are committed, which is why CI needs no model.
 ## Not there yet
 
 Tools that act on the world (files, network, messages) and the permissions they would need,
-agents calling agents, memory between runs, rules that need two approvers, key expiry and revocation, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
+agents calling agents, memory between runs, approver roles (one from finance, one from legal), key expiry and revocation, confidence on answers, streaming, cost in tokens instead of calls, intents that produce more than
 pure functions, anything with files, network or time. Levels of uncode are not written in nova.

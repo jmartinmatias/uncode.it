@@ -204,3 +204,41 @@ func TestSignedApprovals(t *testing.T) {
 		t.Errorf("unsigned approval slipped in: %+v", c)
 	}
 }
+
+func TestTwoApprovers(t *testing.T) {
+	two := Rules{"wire-over-10000": {Approval: true, Approvers: []string{"person:ana", "person:ben", "person:cho"}, Needs: 2}}
+	m := must(t)
+	x1 := m(Request(two, chain.Empty(), "agent:pay-1", "wire 25000 to ACME", "wire-over-10000", "2026-11-22T10:00:00Z", map[string]any{"amount": 25000}))
+	id := chain.Head(x1)
+	x2 := m(Approve(two, x1, "person:ana", id, "2026-11-22T10:05:00Z"))
+	x3 := m(Approve(two, x2, "person:ben", id, "2026-11-22T10:06:00Z"))
+	x4 := m(Finish(two, x3, id, "2026-11-22T10:06:01Z"))
+	if id != "364223e09513d6fdb68c5c23dfcff1db35308b5eac3960a3c9edad01985bac3d" || chain.Head(x4) != "b1c5ea8b3ec321a90c946c468ff7d2197a20c053a6166fc86454b4f926b03f1a" {
+		t.Fatalf("shared vectors differ: %s %s", id, chain.Head(x4))
+	}
+	s2, _ := Status(two, x2, id)
+	s3, _ := Status(two, x3, id)
+	a2, _ := Approvals(two, x2, id)
+	a3, _ := Approvals(two, x3, id)
+	if s2 != Waiting || s3 != Allowed || len(a2) != 1 || len(a3) != 2 || a3[1] != "person:ben" || !Audit(two, x4).Ok {
+		t.Fatalf("statuses %s %s, approvals %v %v", s2, s3, a2, a3)
+	}
+	denied := m(Deny(two, x2, "person:cho", id, "2026-11-22T10:06:00Z"))
+	impossible := Rules{"x": {Approval: true, Approvers: []string{"person:ana", "agent:pay-1"}, Needs: 2}}
+	cases := []struct{ name, got, want string }{
+		{"one is not enough", why(Finish(two, x2, id, "2026-11-22T10:06:00Z")), "gate: not allowed"},
+		{"same person twice", why(Approve(two, x2, "person:ana", id, "2026-11-22T10:06:00Z")), "gate: already approved by this person"},
+		{"a third is not needed", why(Approve(two, x3, "person:cho", id, "2026-11-22T10:07:00Z")), "gate: already decided"},
+		{"one no outweighs one yes", why(Approve(two, denied, "person:ben", id, "2026-11-22T10:07:00Z")), "gate: already decided"},
+		{"a rule that cannot be met", why(Request(impossible, chain.Empty(), "agent:pay-1", "w", "x", "2026-11-22T10:00:00Z", nil)), "gate: rule asks for more approvers than it lists"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+		}
+	}
+	three := Rules{"wire-over-10000": {Approval: true, Approvers: []string{"person:ana", "person:ben", "person:cho"}, Needs: 3}}
+	if c := Audit(three, x4); c != (record.Check{At: 3, Reason: "not allowed"}) {
+		t.Errorf("audit against three: %+v", c)
+	}
+}

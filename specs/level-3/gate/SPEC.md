@@ -12,11 +12,13 @@ approve(rules, log, who, id, when)                 → log
 deny(rules, log, who, id, when)                    → log
 done(rules, log, id, when)                         → log    (the requester carried the action out)
 status(rules, log, id)                             → "allowed" | "waiting" | "denied" | "done" | "unknown"
+approvals(rules, log, id)                          → list of who has approved so far
 audit(rules, log)                                  → { ok, at, reason }
 
 Where:
   rules: { <rule id>: { approval: boolean, approvers: list of who } }
          approvers empty: anyone other than the requester may approve
+         needs (optional): how many different people must approve; 1 when absent
          keys (optional): { who: public key }. When given, an approval or denial counts only if it is
          signed by an approver whose key is listed
   log:   a level 2 record log
@@ -32,6 +34,11 @@ Where:
   among them ("not an approver").
 - `done` is refused unless the request is allowed ("not allowed"). After `done` the request is
   done, so an action is recorded once.
+- **Several approvers.** With `needs: n`, the request stays waiting until n different people have
+  approved. The same person approving again is refused ("already approved by this person"). One
+  denial from a permitted approver is final, whatever approvals came before. A request under a rule
+  that lists fewer usable approvers than it needs is refused ("rule asks for more approvers than it
+  lists"; the requester does not count as usable).
 - A denial is final.
 - **Signed approvals.** When the rule lists keys, `approve` and `deny` take a signature: the level 1
   signature, by the approver, of `["uncode-gate", kind, id, who, when]` with kind "approval" or
@@ -62,14 +69,16 @@ Where:
   key and the protection of the place where her public key is listed.
 - **It does not version the rules.** The rules are an input. Keep them where the log's keeper
   cannot change them, or log each change of rules as a record.
-- **One approval, not several.** A rule cannot ask for two approvers yet.
+- **No roles or thresholds by amount.** A rule says how many people, not "one from finance and one
+  from legal", and it does not read the request's data. Use different rules for different sizes.
 
 ## Proofs
 `proofs/lean/Uncode/Level3.lean`, on a model of one request and the events that name it:
 `gate_done_needs_approval` (whatever events arrive, in whatever order, a request under a rule that
-needs approval ends up done only if someone other than the requester, permitted to approve,
-approved it), `gate_no_self_approval`, `gate_waiting_cannot_run`, `gate_final`,
-`gate_free_rule_runs`, and the three lemmas they rest on.
+needs n approvals ends up done only if at least n different people approved it, none of them the
+requester, each permitted to approve), `gate_two_approvers` (the case n = 2, spelled out),
+`gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`, `gate_final`,
+`gate_free_rule_runs`, and the four lemmas they rest on.
 
 ## Why It Exists
 A record says what happened. A gate decides what may happen, and leaves the proof in the same log.

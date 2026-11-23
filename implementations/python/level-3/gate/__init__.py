@@ -10,7 +10,7 @@ import importlib.util
 import os
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "done", "status", "audit", "approval_message"]
+__all__ = ["request", "approve", "deny", "done", "status", "audit", "approval_message", "approvals"]
 
 _spec = importlib.util.spec_from_file_location(
     "uncode_level2_record",
@@ -24,7 +24,8 @@ _sspec = importlib.util.spec_from_file_location(
 _signature = importlib.util.module_from_spec(_sspec)
 _sspec.loader.exec_module(_signature)
 
-# rule id -> {"approval": bool, "approvers": [who, ...], "keys": {who: public key}}
+# rule id -> {"approval": bool, "approvers": [who, ...], "needs": n, "keys": {who: public key}}
+# needs: how many different people must approve (1 when not given).
 # approvers empty: anyone other than the requester. keys given: every approval or denial must be
 # signed by an approver whose public key is listed.
 Rules = Dict[str, dict]
@@ -39,6 +40,11 @@ def _needs(rules: Rules, rule: str) -> bool:
     return rules.get(rule, {}).get("approval", False) is True
 
 
+def _count(rules: Rules, rule: str) -> int:
+    n = rules.get(rule, {}).get("needs", 1)
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 1 else 1
+
+
 def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
     """Apply one record to the state. Returns the reason it is refused, or "" when accepted."""
     d = r["detail"]
@@ -46,7 +52,10 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
     if kind == "request":
         if r["rule"] not in rules:
             return "unknown rule"
-        state[seal] = [r["who"], r["rule"], "waiting" if _needs(rules, r["rule"]) else "allowed"]
+        listed = rules[r["rule"]].get("approvers") or []
+        if _needs(rules, r["rule"]) and listed and _count(rules, r["rule"]) > len(set(listed) - {r["who"]}):
+            return "rule asks for more approvers than it lists"
+        state[seal] = [r["who"], r["rule"], "waiting" if _needs(rules, r["rule"]) else "allowed", []]
         return ""
     if kind not in ("approval", "denial", "done"):
         return "not a gate record"
@@ -75,7 +84,14 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
             return "no key for approver"
         if not _signature.verify(approval_message(kind, d["ref"], r["who"], r["when"]), d.get("sig"), keys[r["who"]]):
             return "bad signature"
-    q[2] = "allowed" if kind == "approval" else "denied"
+    if kind == "denial":
+        q[2] = "denied"
+        return ""
+    if r["who"] in q[3]:
+        return "already approved by this person"
+    q[3].append(r["who"])
+    if len(q[3]) >= _count(rules, q[1]):
+        q[2] = "allowed"
     return ""
 
 
@@ -147,3 +163,9 @@ def status(rules: Rules, log, request_id: str) -> str:
     """allowed, waiting, denied, done, or unknown."""
     q: Optional[list] = _state(rules, log).get(request_id)
     return q[2] if q else "unknown"
+
+
+def approvals(rules: Rules, log, request_id: str) -> list:
+    """Who has approved the request so far, in order."""
+    q = _state(rules, log).get(request_id)
+    return list(q[3]) if q else []

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test of nova's gate, with a scripted model: wait, refuse wrong approvers and wrong keys,
 sign an approval and a denial, resume, replay, audit, and four ways of tampering, including a
-rewritten log with a forged approval. The keys are made for the test and deleted with it.
+rewritten log with a forged approval. Then a rule that needs two approvers. The keys are made for the test and deleted with it.
 Run: python3 implementations/nova/gate_selftest.py"""
 import importlib.util
 import json
@@ -146,6 +146,75 @@ with tempfile.TemporaryDirectory() as tmp:
         fh.write(program.replace(' under "lookups"', ""))
     code, out = nova("test", f)
     check("a tool with no rule is refused when the file declares rules", code == 1 and "must say which one it runs under" in out, out)
+
+# ---- two approvers
+with tempfile.TemporaryDirectory() as tmp:
+    f = os.path.join(tmp, "wires.nova")
+    shutil.copy(os.path.join(HERE, "examples", "wires.nova"), f)
+    lock, script, keyfile = f + ".lock", os.path.join(tmp, "replies.json"), {}
+    with open(f) as fh:
+        text = fh.read()
+    for name in ("ana", "ben", "cho"):
+        keyfile[name] = os.path.join(tmp, name + ".key")
+        code, out = nova("keygen", keyfile[name], "--as", "person:" + name, "--json")
+        text = re.sub(rf'key "person:{name}" = "[0-9a-f]{{64}}"', json.loads(out)["declare"], text)
+    with open(f, "w") as fh:
+        fh.write(text)
+
+    def run_live(replies):
+        with open(script, "w") as fh:
+            json.dump(replies, fh)
+        return nova("test", f, "--live", "--model-script", script)
+
+    code, out = run_live([call("invoice", "INV-7"), call("wire", "INV-7")])
+    check("two approvers: the wire stops and waits, 0 of 2", code == 1 and "(0 of 2 given)" in out, out)
+    wire = json.loads(nova("pending", f, "--json")[1])["waiting"][0]["id"]
+    code, out = nova("approve", f, wire[:12], "--as", "person:ana", "--key", keyfile["ana"])
+    check("two approvers: after ana it still waits, 1 of 2", code == 0 and "1 of 2 approvals given; it still waits" in out, out)
+    code, out = run_live([])
+    check("two approvers: one signature does not let the run continue", code == 1 and "(1 of 2 given)" in out, out)
+    code, out = nova("approve", f, wire[:12], "--as", "person:ana", "--key", keyfile["ana"])
+    check("two approvers: ana cannot be both", code == 1 and "already approved by this person" in out, out)
+    with open(lock) as fh:
+        one_signature = fh.read()
+    code, out = nova("approve", f, wire[:12], "--as", "person:ben", "--key", keyfile["ben"])
+    check("two approvers: ben is the second", code == 0 and "Continue the run" in out, out)
+    code, out = nova("approve", f, wire[:12], "--as", "person:cho", "--key", keyfile["cho"])
+    check("two approvers: a third is not needed", code == 1 and "already allowed" in out, out)
+    code, out = run_live(['{"answer": "paid"}'])
+    check("two approvers: the run continues and finishes", code == 0, out)
+    code, out = nova("test", f)
+    check("two approvers: it replays with no model", code == 0 and "0 model call(s)" in out, out)
+    code, out = nova("audit", f)
+    check("two approvers: the audit passes, 6 gate records", code == 0 and "6 gate record(s)" in out, out)
+    with open(lock) as fh:
+        good = fh.read()
+
+    # A forger with the whole lock file and one real signature: copy ana's signed approval as the second one.
+    spec = importlib.util.spec_from_file_location("gate_for_selftest_2", os.path.join(HERE, "..", "python", "level-3", "gate", "__init__.py"))
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    data = json.loads(one_signature)
+    run = next(iter(data["agents"].values()))
+    log = tuple(run["gate"])
+    anas = log[-1]["entry"]
+    forged = g._record.add(log, g._record.make("person:ben", "approve", anas["rule"], anas["when"], dict(anas["detail"])))
+    run["gate"], run["head"] = list(forged), g._chain.head(forged)
+    with open(lock, "w") as fh:
+        json.dump(data, fh)
+    code, out = nova("audit", f)
+    check("two approvers: ana's signature reused under ben's name fails the audit", code == 1 and "bad signature" in out, out)
+
+    with open(lock, "w") as fh:
+        fh.write(good)
+    with open(f, "w") as fh:
+        fh.write(text.replace("needs 2", "needs 3"))
+    code, out = nova("audit", f)
+    check("two approvers: if the rule later wants three, the audit shows two were not enough", code == 1 and "not allowed" in out, out)
+    with open(f, "w") as fh:
+        fh.write(text.replace('"person:ana", "person:ben", "person:cho" needs 2', '"person:ana" needs 2'))
+    code, out = nova("test", f)
+    check("a rule that asks for more approvers than it lists is refused", code == 1 and "needs 2 approvers and lists 1" in out, out)
 
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)

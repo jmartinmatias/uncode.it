@@ -19,6 +19,15 @@ type Rule struct {
 	Approval  bool
 	Approvers []string
 	Keys      map[string]string
+	// Needs is how many different people must approve; 0 and 1 both mean one.
+	Needs int
+}
+
+func (r Rule) count() int {
+	if r.Needs > 1 {
+		return r.Needs
+	}
+	return 1
 }
 
 // ApprovalMessage is what an approver signs: the decision ("approval" or "denial"), the request
@@ -39,7 +48,10 @@ const (
 	Unknown = "unknown"
 )
 
-type req struct{ who, rule, status string }
+type req struct {
+	who, rule, status string
+	approved          []string
+}
 
 // step applies one record to the state and returns why it is refused, or "" when accepted.
 func step(rules Rules, state map[string]*req, r record.Record, seal string) string {
@@ -53,8 +65,17 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 		status := Allowed
 		if rule.Approval {
 			status = Waiting
+			usable := map[string]bool{}
+			for _, a := range rule.Approvers {
+				if a != r.Who {
+					usable[a] = true
+				}
+			}
+			if len(rule.Approvers) > 0 && rule.count() > len(usable) {
+				return "rule asks for more approvers than it lists"
+			}
 		}
-		state[seal] = &req{r.Who, r.Rule, status}
+		state[seal] = &req{who: r.Who, rule: r.Rule, status: status}
 		return ""
 	}
 	if kind != "approval" && kind != "denial" && kind != "done" {
@@ -104,10 +125,18 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 			return "bad signature"
 		}
 	}
-	if kind == "approval" {
-		q.status = Allowed
-	} else {
+	if kind == "denial" {
 		q.status = Denied
+		return ""
+	}
+	for _, a := range q.approved {
+		if a == r.Who {
+			return "already approved by this person"
+		}
+	}
+	q.approved = append(q.approved, r.Who)
+	if len(q.approved) >= rule.count() {
+		q.status = Allowed
 	}
 	return ""
 }
@@ -216,4 +245,16 @@ func Status(rules Rules, log []chain.Link, id string) (string, error) {
 		return q.status, nil
 	}
 	return Unknown, nil
+}
+
+// Approvals lists who has approved the request so far, in order.
+func Approvals(rules Rules, log []chain.Link, id string) ([]string, error) {
+	state, err := stateOf(rules, log)
+	if err != nil {
+		return nil, err
+	}
+	if q, found := state[id]; found {
+		return append([]string{}, q.approved...), nil
+	}
+	return []string{}, nil
 }

@@ -1,0 +1,123 @@
+{
+ "agents": {
+  "ecdb5c5535f4ec6d": {
+   "agent": "pay",
+   "answer": "\"paid\"",
+   "gate": [
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "INV-7"
+        ],
+        "tool": "invoice"
+       },
+       "kind": "request"
+      },
+      "rule": "lookups",
+      "what": "invoice(\"INV-7\")",
+      "when": "2026-11-23T05:11:49Z",
+      "who": "agent:pay"
+     },
+     "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+     "seal": "9d1a7215b0fcd9e4deea3a2cf4f5c8b79a66b9221f05c4c0d9b196729a929216"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "9d1a7215b0fcd9e4deea3a2cf4f5c8b79a66b9221f05c4c0d9b196729a929216"
+      },
+      "rule": "lookups",
+      "what": "done",
+      "when": "2026-11-23T05:11:49Z",
+      "who": "agent:pay"
+     },
+     "prev": "9d1a7215b0fcd9e4deea3a2cf4f5c8b79a66b9221f05c4c0d9b196729a929216",
+     "seal": "7833818283e26ae6665414901ed0bb97cbc95e6749838108f9901ee9c8706ccd"
+    },
+    {
+     "entry": {
+      "detail": {
+       "data": {
+        "args": [
+         "INV-7"
+        ],
+        "tool": "wire"
+       },
+       "kind": "request"
+      },
+      "rule": "wires-over-10000",
+      "what": "wire(\"INV-7\")",
+      "when": "2026-11-23T05:11:53Z",
+      "who": "agent:pay"
+     },
+     "prev": "7833818283e26ae6665414901ed0bb97cbc95e6749838108f9901ee9c8706ccd",
+     "seal": "30351ab66a428ee28a7c3d6f46946ba2eb31455528c808192ce6e395e475478f"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "approval",
+       "ref": "30351ab66a428ee28a7c3d6f46946ba2eb31455528c808192ce6e395e475478f",
+       "sig": "96ce8041660564ed3ea4c95e3ea64eba3645971730a1ebfc21e0d41f464db9fddb4cc6e72ddd677dbd174b80ef166eebb70ae85ec917ca150daf7ce361fbaf0b"
+      },
+      "rule": "wires-over-10000",
+      "what": "approve",
+      "when": "2026-11-23T05:11:53Z",
+      "who": "person:ana"
+     },
+     "prev": "30351ab66a428ee28a7c3d6f46946ba2eb31455528c808192ce6e395e475478f",
+     "seal": "eb3f9465a7f85fe15da192802188cb406f0595900fd5dddc8d2b171cae7f974b"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "approval",
+       "ref": "30351ab66a428ee28a7c3d6f46946ba2eb31455528c808192ce6e395e475478f",
+       "sig": "e4dc6689c304c0f56ab4a52341e35cbd86a49619c8f6964effe85158788f4992550fdf27547ddd7ba634755e6984324bf8b976bd20670f43f88c84760abab409"
+      },
+      "rule": "wires-over-10000",
+      "what": "approve",
+      "when": "2026-11-23T05:11:54Z",
+      "who": "person:cho"
+     },
+     "prev": "eb3f9465a7f85fe15da192802188cb406f0595900fd5dddc8d2b171cae7f974b",
+     "seal": "4893ef1077b6809a5750d56560ba5f74b7f44cc591eeb1fc63527bbfd9a59312"
+    },
+    {
+     "entry": {
+      "detail": {
+       "kind": "done",
+       "ref": "30351ab66a428ee28a7c3d6f46946ba2eb31455528c808192ce6e395e475478f"
+      },
+      "rule": "wires-over-10000",
+      "what": "done",
+      "when": "2026-11-23T05:11:54Z",
+      "who": "agent:pay"
+     },
+     "prev": "4893ef1077b6809a5750d56560ba5f74b7f44cc591eeb1fc63527bbfd9a59312",
+     "seal": "8d292c549ed0aba7eba74448ab636407eeee3c23e049a3dc13fda6f07e61df9f"
+    }
+   ],
+   "head": "8d292c549ed0aba7eba74448ab636407eeee3c23e049a3dc13fda6f07e61df9f",
+   "inputs": [
+    "\"INV-7\""
+   ],
+   "log": [
+    "invoice(\"INV-7\") returned {amount: 25000, to: \"ACME\"}",
+    "wire(\"INV-7\") returned \"sent\""
+   ],
+   "model": "claude -p --model claude-haiku-5-5",
+   "replies": [
+    "{\"tool\": \"invoice\", \"args\": [\"INV-7\"]}",
+    "{\"tool\": \"wire\", \"args\": [\"INV-7\"]}",
+    "{\"answer\": \"paid\"}"
+   ],
+   "status": "done"
+  }
+ },
+ "answers": {},
+ "intents": {}
+}

@@ -11,7 +11,7 @@ import { Check, DecisionRecord, add, check, make } from '../../level-2/record/in
 
 /** approvers: who may approve; empty or absent means anyone other than the requester.
  *  keys: who -> public key; when given, every approval or denial must be signed by a listed approver. */
-export interface Rule { approval: boolean; approvers?: readonly string[]; keys?: Readonly<Record<string, string>> }
+export interface Rule { approval: boolean; approvers?: readonly string[]; keys?: Readonly<Record<string, string>>; /** how many different people must approve; 1 when absent */ needs?: number }
 export type Rules = Readonly<Record<string, Rule>>;
 export type Status = 'allowed' | 'waiting' | 'denied' | 'done' | 'unknown';
 export interface Audit { ok: boolean; at: number; reason: string }
@@ -19,11 +19,12 @@ export interface Audit { ok: boolean; at: number; reason: string }
 /** What an approver signs: the decision, the request it answers, who they are, and when. */
 export const approvalMessage = (kind: 'approval' | 'denial', id: string, who: string, when: string): string[] => ['uncode-gate', kind, id, who, when];
 
-interface Req { who: string; rule: string; status: Status }
+interface Req { who: string; rule: string; status: Status; approved: string[] }
 type State = Map<string, Req>;
 
 const has = (rules: Rules, rule: string): boolean => Object.prototype.hasOwnProperty.call(rules, rule);
 const needs = (rules: Rules, rule: string): boolean => has(rules, rule) && rules[rule].approval === true;
+const count = (rules: Rules, rule: string): number => { const n = rules[rule]?.needs; return typeof n === 'number' && Number.isInteger(n) && n > 1 ? n : 1; };
 
 /** Apply one record to the state. Returns the reason it is refused, or '' when accepted. */
 function step(rules: Rules, state: State, r: DecisionRecord, seal: string): string {
@@ -31,7 +32,10 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string): stri
   const kind = typeof d === 'object' && d !== null ? d.kind : undefined;
   if (kind === 'request') {
     if (!has(rules, r.rule)) return 'unknown rule';
-    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) ? 'waiting' : 'allowed' });
+    const listed = new Set(rules[r.rule].approvers ?? []);
+    const usable = listed.size - (listed.has(r.who) ? 1 : 0);
+    if (needs(rules, r.rule) && listed.size > 0 && count(rules, r.rule) > usable) return 'rule asks for more approvers than it lists';
+    state.set(seal, { who: r.who, rule: r.rule, status: needs(rules, r.rule) ? 'waiting' : 'allowed', approved: [] });
     return '';
   }
   if (kind !== 'approval' && kind !== 'denial' && kind !== 'done') return 'not a gate record';
@@ -53,7 +57,10 @@ function step(rules: Rules, state: State, r: DecisionRecord, seal: string): stri
     if (!Object.prototype.hasOwnProperty.call(keys, r.who)) return 'no key for approver';
     if (!verify(approvalMessage(kind, d!.ref as string, r.who, r.when), d!.sig, keys[r.who])) return 'bad signature';
   }
-  q.status = kind === 'approval' ? 'allowed' : 'denied';
+  if (kind === 'denial') { q.status = 'denied'; return ''; }
+  if (q.approved.includes(r.who)) return 'already approved by this person';
+  q.approved.push(r.who);
+  if (q.approved.length >= count(rules, q.rule)) q.status = 'allowed';
   return '';
 }
 
@@ -106,5 +113,8 @@ export function done(rules: Rules, log: Chain, id: string, when: string): Chain 
 }
 
 export const status = (rules: Rules, log: Chain, id: string): Status => stateOf(rules, log).get(id)?.status ?? 'unknown';
+
+/** Who has approved the request so far, in order. */
+export const approvals = (rules: Rules, log: Chain, id: string): string[] => [...(stateOf(rules, log).get(id)?.approved ?? [])];
 
 export default { request, approve, deny, done, status, audit, approvalMessage };

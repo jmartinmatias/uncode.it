@@ -76,3 +76,20 @@ Request by "agent:pay-1": "wire 9000 to ACME", 2026-11-22T10:00:00Z, data {amoun
 | ana's approval signature | `a6836100ff1a95f867dda3c40023fb2415d1d7926c1201444394b23d51fe55b6a9259d6a77af7a227536110ff4243891089a3eeb1f60e0c0bf0647d5be2e130c` |
 | ana's denial signature | `5cc91a699c5a08cd6b4e1d65a367ad5034ac9e76915b1db6862eb975c2b605be895845344e368a006187f2a9273baf346126adaec893ee75bd77986c712c8807` |
 | head after done | `cc8baa5187f197c76e4027343830fb1250d3c7c5c203d9c7f24a539bc6dc7e38` |
+
+## S13: Two approvers
+Rules: "wire-over-10000": approval by "person:ana", "person:ben" or "person:cho", needs 2.
+Request by "agent:pay-1": "wire 25000 to ACME", 2026-11-22T10:00:00Z, data {amount: 25000}.
+Ana approves at 10:05:00, ben at 10:06:00, done at 10:06:01.
+- after ana: waiting, approvals is ["person:ana"]; done is "gate: not allowed"
+- ana again: "gate: already approved by this person"
+- after ben: allowed, approvals is ["person:ana", "person:ben"]; cho after that: "gate: already decided"
+- cho denies after ana approved: denied; ben can no longer approve ("gate: already decided")
+- a rule listing "person:ana" and the requester, needs 2: the request is "gate: rule asks for more approvers than it lists"
+- audit of the finished log against the same rule with needs 3: { ok: false, at: 3, reason: "not allowed" }
+- needs of 0, 1, a negative number, a fraction or text means 1
+
+| What | Value |
+|---|---|
+| request id | `364223e09513d6fdb68c5c23dfcff1db35308b5eac3960a3c9edad01985bac3d` |
+| head after done | `b1c5ea8b3ec321a90c946c468ff7d2197a20c053a6166fc86454b4f926b03f1a` |
