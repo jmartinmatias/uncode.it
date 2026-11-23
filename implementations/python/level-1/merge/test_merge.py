@@ -154,3 +154,36 @@ class TestMergeWith:
 
         merge_with(capture)({'x': 1, 'y': 2}, {'x': 10, 'y': 20})
         assert set(captured_keys) == {'x', 'y'}
+
+
+class TestProvedRules:
+    """Spec S13 to S16: the rules proved in Lean (23 Nov 2026)."""
+
+    def test_s13_the_result_shares_nothing_with_the_inputs(self):
+        a = {"keep": {"x": 1}, "list": [1, 2]}
+        b = {"other": {"y": 2}, "arr": [{"z": 1}]}
+        r = merge(a, b)
+        r["keep"]["x"] = 99
+        r["other"]["y"] = 99
+        r["arr"][0]["z"] = 99
+        r["list"].append(3)
+        assert a == {"keep": {"x": 1}, "list": [1, 2]}
+        assert b == {"other": {"y": 2}, "arr": [{"z": 1}]}
+        items = [{"n": 1}]
+        joined = merge(items, [{"n": 2}])
+        joined[0]["n"] = 99
+        assert items == [{"n": 1}]
+
+    def test_s14_deep_merge_runs_left_to_right_and_the_grouping_matters(self):
+        A, B, C = {"k": {"x": 1}}, {"k": 5}, {"k": {"y": 2}}
+        assert merge(A, B, C) == {"k": {"y": 2}}
+        assert merge(merge(A, B), C) == {"k": {"y": 2}}
+        assert merge(A, merge(B, C)) == {"k": {"x": 1, "y": 2}}
+
+    @pytest.mark.parametrize("a,b", [(1, 2), ("a", "b"), ((1, 2), (3,)), ({"a": 1}, 5)])
+    def test_s15_plain_values_are_refused(self, a, b):
+        with pytest.raises(TypeError):
+            merge(a, b)
+
+    def test_s16_with_no_key_in_common_the_order_does_not_matter(self):
+        assert merge({"a": 1}, {"b": 2}) == merge({"b": 2}, {"a": 1}) == {"a": 1, "b": 2}

@@ -1353,4 +1353,128 @@ theorem splitE_one_result_each (fns : List (α → Except ε β)) (x : α) (bs :
 
 end split
 
+/-! ## merge: combine two records, or two lists
+
+A record is modelled as a function from keys to an optional value. Lists are Lean lists and
+merging them is appending. The deep merge is proved here for records two levels deep: a value is
+a plain value or a record of plain values. That is enough to state the rule (nested records are
+merged, not overwritten) and to show the one thing merge does not have: it is not associative.
+
+What is not modelled: sharing. That the result shares nothing with the inputs is tested in each
+language, not proved. -/
+
+section merge
+
+/-- A flat record: for each key, a value or nothing. -/
+abbrev Rec (β : Type v) := Nat → Option β
+
+/-- Merge two flat records: the right one wins where both have a key. -/
+def mergeFlat (a b : Rec β) : Rec β := fun k => match b k with | some v => some v | none => a k
+
+/-- Where the right record has a key, its value comes out. -/
+theorem merge_right_wins (a b : Rec β) (k : Nat) (v : β) (h : b k = some v) : mergeFlat a b k = some v := by
+  simp [mergeFlat, h]
+
+/-- Where the right record has no such key, the left one's value is kept. -/
+theorem merge_keeps_left (a b : Rec β) (k : Nat) (h : b k = none) : mergeFlat a b k = a k := by
+  simp [mergeFlat, h]
+
+/-- The result has a key exactly when one of the two has it: nothing is lost, nothing invented. -/
+theorem merge_keys_are_the_union (a b : Rec β) (k : Nat) :
+    (mergeFlat a b k).isSome = ((a k).isSome || (b k).isSome) := by
+  unfold mergeFlat
+  cases b k <;> cases a k <;> rfl
+
+/-- Merging with an empty record, on either side, changes nothing. -/
+theorem merge_empty (a : Rec β) : mergeFlat a (fun _ => none) = a ∧ mergeFlat (fun _ => none) a = a := by
+  constructor
+  · rfl
+  · funext k; unfold mergeFlat; cases a k <;> rfl
+
+/-- Merging a record with itself changes nothing. -/
+theorem merge_with_itself (a : Rec β) : mergeFlat a a = a := by
+  funext k; unfold mergeFlat; cases a k <;> rfl
+
+/-- For flat records the grouping does not matter: (a, b), c is a, (b, c). -/
+theorem merge_flat_associative (a b c : Rec β) :
+    mergeFlat (mergeFlat a b) c = mergeFlat a (mergeFlat b c) := by
+  funext k; unfold mergeFlat; cases c k <;> cases b k <;> rfl
+
+/-- The order matters only where both have a key: with no key in common, either order gives the same. -/
+theorem merge_order_free_without_shared_keys (a b : Rec β) (h : ∀ k, a k = none ∨ b k = none) :
+    mergeFlat a b = mergeFlat b a := by
+  funext k
+  unfold mergeFlat
+  rcases h k with ha | hb
+  · rw [ha]; cases b k <;> rfl
+  · rw [hb]; cases a k <;> rfl
+
+/-- Merging two lists is the first followed by the second: lengths add up. -/
+theorem merge_lists_lengths_add (l₁ l₂ : List α) : (l₁ ++ l₂).length = l₁.length + l₂.length := by simp
+
+/-- Merging lists: an empty list changes nothing, and the grouping does not matter. -/
+theorem merge_lists_empty_and_grouping (l₁ l₂ l₃ : List α) :
+    l₁ ++ [] = l₁ ∧ [] ++ l₁ = l₁ ∧ (l₁ ++ l₂) ++ l₃ = l₁ ++ (l₂ ++ l₃) := by simp
+
+/-- A value two levels deep: a plain value, or a record of plain values. -/
+inductive Deep (β : Type v) where
+  | plain (v : β)
+  | record (r : Rec β)
+
+/-- Deep merge of two values: two records are merged; in any other case the right one replaces
+the left one. -/
+def mergeValue : Deep β → Deep β → Deep β
+  | .record x, .record y => .record (mergeFlat x y)
+  | _, y => y
+
+/-- Deep merge of two records of such values. -/
+def mergeDeep (a b : Nat → Option (Deep β)) : Nat → Option (Deep β) := fun k =>
+  match a k, b k with
+  | some x, some y => some (mergeValue x y)
+  | x, none => x
+  | none, some y => some y
+
+/-- Nested records are merged, not overwritten: under a shared key, both records' fields survive. -/
+theorem merge_deep_merges_nested (a b : Nat → Option (Deep β)) (k : Nat) (x y : Rec β)
+    (ha : a k = some (.record x)) (hb : b k = some (.record y)) :
+    mergeDeep a b k = some (.record (mergeFlat x y)) := by
+  simp [mergeDeep, ha, hb, mergeValue]
+
+/-- When the right side holds a plain value under a key, it replaces whatever the left had. -/
+theorem merge_deep_plain_replaces (a b : Nat → Option (Deep β)) (k : Nat) (v : β) (hb : b k = some (.plain v)) :
+    mergeDeep a b k = some (.plain v) := by
+  unfold mergeDeep
+  rw [hb]
+  cases a k with
+  | none => rfl
+  | some x => cases x <;> rfl
+
+/-- A key only the left has is kept; a key only the right has is added. -/
+theorem merge_deep_keeps_and_adds (a b : Nat → Option (Deep β)) (k : Nat) :
+    (b k = none → mergeDeep a b k = a k) ∧ (a k = none → mergeDeep a b k = b k) := by
+  constructor
+  · intro h; unfold mergeDeep; rw [h]; cases a k <;> rfl
+  · intro h; unfold mergeDeep; rw [h]; cases b k <;> rfl
+
+/-- Deep merge is not associative. With a record, then a plain value, then a record under the
+same key, grouping to the left loses the first record's fields and grouping to the right keeps
+them. This is why merge(a, b, c) is defined as merge(merge(a, b), c), left to right. -/
+theorem merge_deep_not_associative :
+    ∃ a b c : Nat → Option (Deep Nat),
+      mergeDeep (mergeDeep a b) c ≠ mergeDeep a (mergeDeep b c) := by
+  refine ⟨fun _ => some (.record (fun j => if j = 0 then some 1 else none)),
+          fun _ => some (.plain 5),
+          fun _ => some (.record (fun j => if j = 1 then some 2 else none)), ?_⟩
+  intro h
+  have h0 := congrFun h 0
+  simp only [mergeDeep, mergeValue] at h0
+  have h1 : (fun j => if j = 1 then some 2 else none : Rec Nat)
+      = mergeFlat (fun j => if j = 0 then some 1 else none) (fun j => if j = 1 then some 2 else none) := by
+    injection h0 with h0
+    injection h0
+  have := congrFun h1 0
+  simp [mergeFlat] at this
+
+end merge
+
 end Uncode.L1

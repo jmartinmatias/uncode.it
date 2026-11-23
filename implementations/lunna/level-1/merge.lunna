@@ -1,0 +1,31 @@
+# merge: combine two records, or two lists. lunna cannot build a record whose keys are only
+# known while running, so a record is written here as {fields: [pair(key, value), ...]}, kept in
+# key order. Lists are lunna lists. Right wins on a shared key; nested records are merged; any
+# other pairing under a shared key is replaced by the right value. nothing is skipped.
+fn record(fields) = {fields: sort(fields, (p, q) => compare(first(p), first(q)))}
+fn is_record(v) = type(v) == "object" && has(v, "fields")
+fn lookup(r, key) = fold(r.fields, {found: false, value: nothing}, (s, p) => if first(p) == key then {found: true, value: second(p)} else s)
+fn has_key(r, key) = lookup(r, key).found
+fn key_names(r) = map(r.fields, p => first(p))
+fn merge_value(x, y) = if is_record(x) && is_record(y) then merge_records(x, y) else y
+fn merge_records(a, b) = record(map(a.fields, p => if has_key(b, first(p)) then pair(first(p), merge_value(second(p), lookup(b, first(p)).value)) else p) + filter(b.fields, p => !has_key(a, first(p))))
+fn merge(a, b) = if a == nothing then b else if b == nothing then a else if is_record(a) && is_record(b) then merge_records(a, b) else if type(a) == "list" && type(b) == "list" then a + b else fail("merge takes two records or two lists")
+fn merge_all(values) = fold(values, nothing, merge)
+# For the laws: a small record from numbers, with keys that sometimes clash.
+fn rec_of(a, b) = record([pair("k" + show(a % 3), a), pair("m" + show(b % 2), b)])
+let empty = record([])
+
+test "S1, S2: keys from both are kept and right wins" = merge(record([pair("a", 1)]), record([pair("b", 2)])) == record([pair("a", 1), pair("b", 2)]) && merge(record([pair("a", 1)]), record([pair("a", 2)])) == record([pair("a", 2)])
+test "S3: nested records are merged, not overwritten" = merge(record([pair("a", record([pair("x", 1), pair("y", 2)]))]), record([pair("a", record([pair("y", 3), pair("z", 4)]))])) == record([pair("a", record([pair("x", 1), pair("y", 3), pair("z", 4)]))])
+test "S4, S9: lists join, and a list inside a record is replaced" = merge([1, 2], [3, 4]) == [1, 2, 3, 4] && merge(record([pair("items", [1, 2])]), record([pair("items", [3, 4])])) == record([pair("items", [3, 4])])
+test "S5, S6, S7: several, left to right, nothing skipped" = merge_all([record([pair("a", 1)]), nothing, record([pair("a", 3), pair("c", 3)])]) == record([pair("a", 3), pair("c", 3)])
+test "S10, S15: a record with a list, and plain values, are refused" = try(() => merge(record([pair("a", 1)]), [1]), e => e) == "merge takes two records or two lists" && try(() => merge(1, 2), e => e) == "merge takes two records or two lists"
+test "S14: the grouping matters for deep merges" = let a = record([pair("k", record([pair("x", 1)]))]) in let b = record([pair("k", 5)]) in let c = record([pair("k", record([pair("y", 2)]))]) in merge(merge(a, b), c) == record([pair("k", record([pair("y", 2)]))]) && merge(a, merge(b, c)) == record([pair("k", record([pair("x", 1), pair("y", 2)]))]) && merge_all([a, b, c]) == merge(merge(a, b), c)
+law right_wins(a: Int, b: Int, c: Int, d: Int) = let r = merge(rec_of(a, b), rec_of(c, d)) in all(rec_of(c, d).fields, p => lookup(r, first(p)).value == second(p)) proved "merge_right_wins"
+law left_is_kept_where_right_has_no_such_key(a: Int, b: Int, c: Int, d: Int) = let r = merge(rec_of(a, b), rec_of(c, d)) in all(rec_of(a, b).fields, p => has_key(rec_of(c, d), first(p)) || lookup(r, first(p)).value == second(p)) proved "merge_keeps_left"
+law the_keys_are_the_union(a: Int, b: Int, c: Int, d: Int) = let x = rec_of(a, b) in let y = rec_of(c, d) in let r = merge(x, y) in all(key_names(r), k => has_key(x, k) || has_key(y, k)) && all(key_names(x) + key_names(y), k => has_key(r, k)) proved "merge_keys_are_the_union"
+law an_empty_record_changes_nothing(a: Int, b: Int) = merge(rec_of(a, b), empty) == rec_of(a, b) && merge(empty, rec_of(a, b)) == rec_of(a, b) proved "merge_empty"
+law merging_with_itself_changes_nothing(a: Int, b: Int) = merge(rec_of(a, b), rec_of(a, b)) == rec_of(a, b) proved "merge_with_itself"
+law flat_records_merge_in_any_grouping(a: Int, b: Int, c: Int, d: Int) = let x = rec_of(a, b) in let y = rec_of(c, d) in let z = rec_of(b, c) in merge(merge(x, y), z) == merge(x, merge(y, z)) proved "merge_flat_associative"
+law lists_join_and_lengths_add(xs: List, ys: List) = merge(xs, ys) == xs + ys && len(merge(xs, ys)) == len(xs) + len(ys) proved "merge_lists_lengths_add"
+law lists_empty_and_grouping(xs: List, ys: List, zs: List) = merge(xs, []) == xs && merge([], xs) == xs && merge(merge(xs, ys), zs) == merge(xs, merge(ys, zs)) proved "merge_lists_empty_and_grouping"

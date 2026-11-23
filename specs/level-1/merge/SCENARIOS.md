@@ -38,3 +38,20 @@
 
 ## S12: Deeply nested (3+ levels)
 - merge({ a: { b: { c: 1 } } }, { a: { b: { d: 2 } } }) → { a: { b: { c: 1, d: 2 } } }
+
+## S13: The result shares nothing with the inputs
+- r = merge({ keep: { x: 1 }, list: [1, 2] }, { other: { y: 2 }, arr: [{ z: 1 }] }); then change r.keep.x, r.other.y, r.arr[0].z and add to r.list
+- Expected: both inputs are exactly as they were. The same for merge of two lists of records.
+
+## S14: Deep merge is applied left to right, and the grouping matters
+- A = { k: { x: 1 } }, B = { k: 5 }, C = { k: { y: 2 } }
+- merge(A, B, C) and merge(merge(A, B), C) → { k: { y: 2 } }
+- merge(A, merge(B, C)) → { k: { x: 1, y: 2 } }
+
+## S15: Plain values are refused
+- merge(1, 2), merge("a", "b")
+- Expected: type error (not 2, not "b")
+
+## S16: With no key in common the order does not matter
+- merge({ a: 1 }, { b: 2 }) and merge({ b: 2 }, { a: 1 })
+- Expected: the same record

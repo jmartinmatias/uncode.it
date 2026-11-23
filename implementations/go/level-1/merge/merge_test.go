@@ -197,3 +197,42 @@ func TestMergeAny(t *testing.T) {
 		}
 	})
 }
+
+// Spec S13, S14 and S16: the rules proved in Lean (23 Nov 2026). S15 is settled by Go's types.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S13: the result shares nothing with the inputs", func(t *testing.T) {
+		a := map[string]any{"keep": map[string]any{"x": 1}, "list": []any{1, 2}}
+		b := map[string]any{"other": map[string]any{"y": 2}, "arr": []any{map[string]any{"z": 1}}}
+		r := Merge(a, b)
+		r["keep"].(map[string]any)["x"] = 99
+		r["other"].(map[string]any)["y"] = 99
+		r["arr"].([]any)[0].(map[string]any)["z"] = 99
+		r["list"].([]any)[0] = 99
+		if a["keep"].(map[string]any)["x"] != 1 || a["list"].([]any)[0] != 1 ||
+			b["other"].(map[string]any)["y"] != 2 || b["arr"].([]any)[0].(map[string]any)["z"] != 1 {
+			t.Fatalf("an input changed: %v %v", a, b)
+		}
+		same, _ := MergeAny(a, nil)
+		same.(map[string]any)["added"] = true
+		if _, changed := a["added"]; changed {
+			t.Fatal("MergeAny(a, nil) handed back a itself")
+		}
+	})
+	t.Run("spec S14: deep merge runs left to right, and the grouping matters", func(t *testing.T) {
+		A := map[string]any{"k": map[string]any{"x": 1}}
+		B := map[string]any{"k": 5}
+		C := map[string]any{"k": map[string]any{"y": 2}}
+		left := Merge(Merge(A, B), C)["k"].(map[string]any)
+		right := Merge(A, Merge(B, C))["k"].(map[string]any)
+		all := MergeAll(A, B, C)["k"].(map[string]any)
+		if len(left) != 1 || left["y"] != 2 || len(all) != 1 || len(right) != 2 || right["x"] != 1 || right["y"] != 2 {
+			t.Fatalf("left %v all %v right %v", left, all, right)
+		}
+	})
+	t.Run("spec S16: with no key in common the order does not matter", func(t *testing.T) {
+		one, two := Merge(map[string]any{"a": 1}, map[string]any{"b": 2}), Merge(map[string]any{"b": 2}, map[string]any{"a": 1})
+		if len(one) != 2 || len(two) != 2 || one["a"] != two["a"] || one["b"] != two["b"] {
+			t.Fatalf("%v %v", one, two)
+		}
+	})
+}

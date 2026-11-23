@@ -143,6 +143,32 @@ async function run() {
       { a: { count: 5, flag: true } }
     ))
 
+  // Spec S13 to S16: the rules proved in Lean (23 Nov 2026)
+  await test('spec S13: the result shares nothing with the inputs', () => {
+    const a = { keep: { x: 1 }, list: [1, 2] }
+    const b = { other: { y: 2 }, arr: [{ z: 1 }] }
+    const r = merge(a, b) as { keep: { x: number }; other: { y: number }; arr: { z: number }[]; list: number[] }
+    r.keep.x = 99; r.other.y = 99; r.arr[0].z = 99; r.list.push(3)
+    const items = [{ n: 1 }]
+    const joined = merge(items, [{ n: 2 }]) as { n: number }[]
+    joined[0].n = 99
+    return JSON.stringify([a, b, items]) === '[{"keep":{"x":1},"list":[1,2]},{"other":{"y":2},"arr":[{"z":1}]},[{"n":1}]]'
+  })
+  await test('spec S14: deep merge runs left to right, and the grouping matters', () => {
+    const A = { k: { x: 1 } }, B = { k: 5 }, C = { k: { y: 2 } }
+    return JSON.stringify(merge(A, B, C)) === '{"k":{"y":2}}'
+      && JSON.stringify(merge(merge(A, B), C)) === '{"k":{"y":2}}'
+      && JSON.stringify(merge(A, merge(B, C))) === '{"k":{"x":1,"y":2}}'
+  })
+  await test('spec S15: plain values are refused', () => {
+    const refused = (a: unknown, b: unknown) => { try { (merge as (x: unknown, y: unknown) => unknown)(a, b); return false } catch (e) { return e instanceof TypeError } }
+    return refused(1, 2) && refused('a', 'b') && refused({ a: 1 }, 5)
+  })
+  await test('spec S16: with no key in common the order does not matter', () => {
+    const one = merge({ a: 1 }, { b: 2 }) as Record<string, number>, two = merge({ b: 2 }, { a: 1 }) as Record<string, number>
+    return one.a === two.a && one.b === two.b && Object.keys(one).length === 2 && Object.keys(two).length === 2
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`merge: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

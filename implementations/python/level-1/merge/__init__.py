@@ -20,7 +20,10 @@ __all__ = ["merge", "merge_with"]
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Recursively merge two dicts (right wins, arrays replaced)."""
-    result = dict(base)
+    # A deep copy of the base: the result shares nothing with either input, so changing it later
+    # never changes what was passed in. (dict(base) was a shallow copy: nested dicts and lists of
+    # the first input were shared with the result.)
+    result = copy.deepcopy(base)
     for key, value in override.items():
         if key in result and isinstance(result[key], dict) and isinstance(value, dict):
             result[key] = _deep_merge(result[key], value)
@@ -35,7 +38,7 @@ def _merge_two(a: Any, b: Any) -> Any:
         return _deep_merge(a, b)
 
     if isinstance(a, list) and isinstance(b, list):
-        return a + b
+        return copy.deepcopy(a) + copy.deepcopy(b)
 
     # Mismatched structural types are an error.
     if (isinstance(a, (dict, list)) or isinstance(b, (dict, list))) and type(a) is not type(b):
@@ -43,8 +46,11 @@ def _merge_two(a: Any, b: Any) -> Any:
             f"Cannot merge incompatible types: {type(a).__name__} and {type(b).__name__}"
         )
 
-    # Primitives: right wins.
-    return copy.deepcopy(b)
+    # Neither a dict nor a list: merge is not defined for it. Before 23 Nov 2026 the right value
+    # silently won (merge(1, 2) gave 2), where TypeScript and Go refuse.
+    raise TypeError(
+        f"Cannot merge {type(a).__name__} and {type(b).__name__}: merge takes dicts or lists"
+    )
 
 
 # -- merge -------------------------------------------------------------------

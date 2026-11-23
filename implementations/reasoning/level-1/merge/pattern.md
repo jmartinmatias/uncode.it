@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Merge — Reasoning Pattern
@@ -41,6 +41,15 @@ Two researchers study the same phenomenon independently. Researcher A focuses on
 - **split**: After splitting and analyzing, merge reassembles the results (like join, but deeper)
 - **clone**: Clone before merging to preserve the original inputs for reference
 - **compare**: Compare inputs before merging to understand where they agree and diverge
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`merge_*`).
+- **Where both sides speak to the same point, the later one wins; a point only one side makes is kept.** Nothing is lost and nothing is invented.
+- **Structured positions are combined point by point, not swapped wholesale.** Anything else under the same heading is replaced by the later one.
+- **Combining with nothing, or with itself, changes nothing.**
+- **With no point in common the order does not matter. With points in common it does**: decide which side is the later one before you start.
+- **Combining three is not the same in any grouping.** If the middle one replaces a structured position with a plain one, grouping to the left loses what the first one held there. Fix the order, left to right.
+- **The combined result is a new thing.** Editing it afterwards must not reach back into the sources.
 
 ## Antidote
 **filter** — When merging creates an overwhelming blob of combined information, filter extracts only what's relevant from the merged result.

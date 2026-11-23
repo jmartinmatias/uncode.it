@@ -6,6 +6,7 @@ pub mod fallback;
 pub mod filter;
 pub mod map;
 pub mod memo;
+pub mod merge;
 pub mod pipe;
 pub mod race;
 pub mod reduce;

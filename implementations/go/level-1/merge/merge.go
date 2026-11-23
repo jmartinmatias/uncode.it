@@ -10,10 +10,33 @@ import (
 // Merge deeply merges two map[string]any values.
 // Right-side values win on conflict. Arrays within objects are replaced, not merged.
 // Neither input is mutated; a new map is always returned.
+// copyPlain copies plain data (map[string]any and []any, all the way down) so that the copy
+// shares nothing with the original. Anything else is kept as it is.
+func copyPlain(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = copyPlain(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = copyPlain(e)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func Merge(a, b map[string]any) map[string]any {
+	// The result shares nothing with either input: changing it later never changes what was
+	// passed in. (Nested maps used to be shared with the result.)
 	out := make(map[string]any, len(a)+len(b))
 	for k, v := range a {
-		out[k] = v
+		out[k] = copyPlain(v)
 	}
 	for k, bv := range b {
 		if av, ok := out[k]; ok {
@@ -24,7 +47,7 @@ func Merge(a, b map[string]any) map[string]any {
 				continue
 			}
 		}
-		out[k] = bv
+		out[k] = copyPlain(bv)
 	}
 	return out
 }
@@ -56,10 +79,10 @@ func MergeAny(a, b any) (any, error) {
 		return nil, nil
 	}
 	if a == nil {
-		return b, nil
+		return copyPlain(b), nil
 	}
 	if b == nil {
-		return a, nil
+		return copyPlain(a), nil
 	}
 
 	// Both map[string]any — common fast path.
