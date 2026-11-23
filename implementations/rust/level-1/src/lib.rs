@@ -4,6 +4,7 @@
 pub mod chain;
 pub mod fallback;
 pub mod filter;
+pub mod join;
 pub mod map;
 pub mod memo;
 pub mod merge;

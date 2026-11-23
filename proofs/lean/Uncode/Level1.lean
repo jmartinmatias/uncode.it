@@ -1477,4 +1477,43 @@ theorem merge_deep_not_associative :
 
 end merge
 
+/-! ## join: several values into one, the other end of split
+
+A joiner takes the list of values and gives one result. `join` hands it the values in their
+order. Its laws are about what comes out when it follows a split. -/
+
+section join
+variable {γ : Type u} {ε : Type u}
+
+def join (joiner : List β → γ) (values : List β) : γ := joiner values
+
+/-- After a split, the joiner sees each function's result, in the order of the functions. -/
+theorem join_after_split (joiner : List β → γ) (fns : List (α → β)) (x : α) :
+    join joiner (split fns x) = joiner (fns.map (fun f => f x)) := rfl
+
+/-- With two functions: the joiner gets the first one's result, then the second one's. -/
+theorem join_after_split_two (joiner : List β → γ) (f g : α → β) (x : α) :
+    join joiner (split [f, g] x) = joiner [f x, g x] := rfl
+
+/-- Joining with "give me the list back" undoes nothing and loses nothing: split, then that
+join, is split. In that sense join is the other end of split. -/
+theorem join_identity_after_split (fns : List (α → β)) (x : α) : join id (split fns x) = split fns x := rfl
+
+/-- The joiner is handed exactly as many values as there were functions. -/
+theorem join_sees_one_value_per_function (fns : List (α → β)) (x : α) :
+    join List.length (split fns x) = fns.length := by simp [join, split]
+
+/-- A reduce is a join: combining the values one by one is one way of joining them. -/
+theorem reduce_is_a_join (step : γ → β → γ) (start : γ) (values : List β) :
+    join (fun vs => vs.foldl step start) values = values.foldl step start := rfl
+
+/-- When the split before it fails, the joiner is never consulted: the failure passes through. -/
+theorem join_not_reached_after_a_failed_split (joiner joiner' : List β → γ)
+    (fns : List (α → Except ε β)) (x : α) (e : ε) (h : splitE fns x = .error e) :
+    (splitE fns x).map (join joiner) = .error e
+      ∧ (splitE fns x).map (join joiner) = (splitE fns x).map (join joiner') := by
+  simp [h, Except.map]
+
+end join
+
 end Uncode.L1

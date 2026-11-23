@@ -111,6 +111,22 @@ async function run() {
     return result === undefined
   })
 
+  // Spec S11 to S13: the rules proved in Lean (23 Nov 2026)
+  await test('spec S11: a string is not a list of values', () => {
+    try { (join as unknown as (j: unknown) => (v: unknown) => unknown)((a: string, b: string) => a + '|' + b)('xy'); return false }
+    catch (e) { return e instanceof TypeError }
+  })
+  await test('spec S12: too few values are refused', () => {
+    const add = join((a: number, b: number) => a + b)
+    try { (add as unknown as (v: number[]) => number)([10]); return false }
+    catch (e) { return e instanceof TypeError && add([10, 20]) === 30 && join(() => 'default')([]) === 'default' }
+  })
+  await test('spec S13: joining with "give the list back" after a split is the split', () => {
+    const fns = [(x: number) => x + 1, (x: number) => x * 3, (x: number) => x - 2]
+    const results = fns.map((f) => f(5))
+    return JSON.stringify(join((...vs: number[]) => vs)(results)) === JSON.stringify(results)
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`join: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

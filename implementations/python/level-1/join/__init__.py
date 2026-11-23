@@ -40,6 +40,10 @@ def join(joiner: Callable[..., B]) -> Callable[[List[Any]], B]:
         25
     """
     def fanin(values: List[Any]) -> B:
+        # The values must be a list or a tuple. A string would otherwise be taken as a list of its
+        # characters, and a dict as a list of its keys.
+        if not isinstance(values, (list, tuple)):
+            raise TypeError(f"join: the values must be a list or a tuple, not {type(values).__name__}")
         return joiner(*values)
 
     return fanin

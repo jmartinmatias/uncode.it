@@ -31,3 +31,15 @@
 ## S10: Joiner can return any type
 - join((a, b) => [a, b])([1, "hello"]) → [1, "hello"]
 - join((a, b) => a > b)([5, 3]) → true
+
+## S11: A string is not a list of values
+- join((a, b) => a + "|" + b)("xy")
+- Expected: type error (not "x|y")
+
+## S12: Too few values are refused
+- join((a, b) => a + b)([10])
+- Expected: type error (not NaN)
+
+## S13: Joining with "give the list back" after a split is the split
+- pipe(split(f, g, h), join((...vs) => vs))(x) and split(f, g, h)(x)
+- Expected: the same list

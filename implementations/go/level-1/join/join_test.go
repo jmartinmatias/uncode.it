@@ -97,3 +97,23 @@ func TestJoinPreservesOrder(t *testing.T) {
 		}
 	})
 }
+
+// Spec S13: the rules proved in Lean (23 Nov 2026). S11 and S12 are settled by Go's types.
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S13: joining with give-the-list-back is the list", func(t *testing.T) {
+		in := []any{6, 15, 3}
+		out := Join(func(args ...any) any { return args })(in).([]any)
+		if len(out) != 3 || out[0] != 6 || out[1] != 15 || out[2] != 3 {
+			t.Fatalf("got %v", out)
+		}
+	})
+	t.Run("the joiner sees one value per function, in order", func(t *testing.T) {
+		got := Join(func(args ...any) any { return len(args) })([]any{"a", "b", "c", "d"})
+		if got != 4 {
+			t.Fatalf("got %v", got)
+		}
+		if Join2(func(a string, b int) string { return a + string(rune('0'+b)) })("x", 7) != "x7" {
+			t.Fatal("Join2")
+		}
+	})
+}

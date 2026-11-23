@@ -1,0 +1,22 @@
+# join: several values into one, the other end of split. The joiner takes the list of values.
+# join2 and join3 hand two or three values to a joiner that names them.
+fn join(joiner) = values => if type(values) != "list" then fail("join: the values must be a list") else joiner(values)
+fn nth(xs, i) = fold(xs, {at: 0, found: nothing}, (s, x) => {at: s.at + 1, found: if s.at == i then x else s.found}).found
+fn join2(joiner) = values => if type(values) != "list" || len(values) != 2 then fail("join2: exactly two values are needed") else joiner(nth(values, 0), nth(values, 1))
+fn join3(joiner) = values => if type(values) != "list" || len(values) != 3 then fail("join3: exactly three values are needed") else joiner(nth(values, 0), nth(values, 1), nth(values, 2))
+fn split(fns) = x => map(fns, f => f(x))
+fn sum(xs) = fold(xs, 0, (a, b) => a + b)
+
+test "S1: two values into one" = join2((a, b) => a + b)([10, 20]) == 30 && join(sum)([10, 20]) == 30
+test "S2: into a record" = join2((name, age) => {age: age, name: name})(["JL", 40]) == {age: 40, name: "JL"}
+test "S3, S4: one value, and none" = join(vs => nth(vs, 0) * 2)([5]) == 10 && join(vs => "default")([]) == "default"
+test "S6, S8: after a split, in function order" = join2((a, b) => a + b)(split([x => x * 2, x => x + 1])(5)) == 16 && join2((a, b) => a + "," + b)(split([x => "first", x => "second"])(1)) == "first,second"
+test "S7: three values" = join3((a, b, c) => a + "-" + b + "-" + c)(["x", "y", "z"]) == "x-y-z"
+test "S11: a string is not a list of values" = try(() => join(vs => vs)("xy"), e => e) == "join: the values must be a list"
+test "S12: too few or too many values are refused" = try(() => join2((a, b) => a + b)([10]), e => e) == "join2: exactly two values are needed" && try(() => join2((a, b) => a + b)([1, 2, 3]), e => e) == "join2: exactly two values are needed"
+law after_a_split_the_joiner_sees_each_result(f: Fn, g: Fn, h: Fn, x: Int) = join(vs => vs)(split([f, g, h])(x)) == [f(x), g(x), h(x)] proved "join_after_split"
+law two_functions_two_values_in_order(f: Fn, g: Fn, j: Fn2, x: Int) = join2(j)(split([f, g])(x)) == j(f(x), g(x)) proved "join_after_split_two"
+law give_the_list_back_is_the_split(f: Fn, g: Fn, x: Int) = join(vs => vs)(split([f, g])(x)) == split([f, g])(x) proved "join_identity_after_split"
+law one_value_per_function(f: Fn, g: Fn, h: Fn, x: Int) = join(vs => len(vs))(split([f, g, h])(x)) == 3 && join(vs => len(vs))(split([])(x)) == 0 proved "join_sees_one_value_per_function"
+law a_reduce_is_a_join(xs: List) = join(vs => fold(vs, [], (acc, v) => acc + [v]))(xs) == fold(xs, [], (acc, v) => acc + [v]) proved "reduce_is_a_join"
+law after_a_failed_split_the_joiner_is_not_reached(f: Fn, x: Int) = try(() => join(vs => fail("joiner reached"))(split([f, a => fail("split failed")])(x)), e => e) == "split failed" proved "join_not_reached_after_a_failed_split"

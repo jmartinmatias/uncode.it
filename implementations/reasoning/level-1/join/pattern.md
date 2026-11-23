@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-23
 ---
 
 # Join — Reasoning Pattern
@@ -49,6 +49,14 @@ Join is the synchronization point for concurrent operations. Its behavioral cont
 - **Ordering**: Join does not impose an order on when inputs arrive, but the combining function receives all inputs in a defined, stable order — typically the order they were declared, not the order they completed.
 
 A join that times out before all inputs arrive is a partial join — explicitly not the same as a full join. Partial results should be surfaced as incomplete, not silently passed to the combiner. If partial joining is needed, compose join with timeout and handle the incomplete case explicitly.
+
+## Rules Proved (23 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`join_*`).
+- **After splitting work into lines, the combining step sees one answer per line, in the order the lines were listed.**
+- **Combining by "keep them all as they are" loses nothing**: it gives back what the split produced.
+- **Summing up one by one is one way of combining.**
+- **If one of the lines failed, there is nothing to combine**: the failure passes through and the combining step is never reached.
+- **Check you have all the answers before combining.** A missing answer must stop the step, not be filled in silently.
 
 ## Antidote
 **split** — When joining collapses too aggressively into one answer, split reopens the analysis to multiple perspectives you may have lost.

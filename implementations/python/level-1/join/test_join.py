@@ -82,3 +82,26 @@ class TestJoin:
         j = join(lambda a, b: a + b)
         assert callable(j)
         assert j([1, 2]) == 3
+
+
+class TestProvedRules:
+    """Spec S11 to S13: the rules proved in Lean (23 Nov 2026)."""
+
+    @pytest.mark.parametrize("not_a_list", ["xy", {"k1": 1, "k2": 2}, 5, {1, 2}])
+    def test_s11_only_a_list_or_a_tuple_is_a_list_of_values(self, not_a_list):
+        with pytest.raises(TypeError):
+            join(lambda a, b: f"{a}|{b}")(not_a_list)
+
+    def test_s11_a_tuple_is_accepted(self):
+        assert join(lambda a, b: a + b)((10, 20)) == 30
+
+    def test_s12_a_wrong_number_of_values_is_refused(self):
+        with pytest.raises(TypeError):
+            join(lambda a, b: a + b)([10])
+        with pytest.raises(TypeError):
+            join(lambda a, b: a + b)([1, 2, 3])
+
+    def test_s13_joining_with_give_the_list_back_is_the_split(self):
+        fns = [lambda x: x + 1, lambda x: x * 3, lambda x: x - 2]
+        results = [f(5) for f in fns]
+        assert join(lambda *vs: list(vs))(results) == results
