@@ -341,6 +341,7 @@ From here on each brick's findings are written down in three classes at the time
 | 179 | queue | 3 | Go | There was no way to ask for no retries: `MaxRetries: 0` means "the default", so a message was tried 4 times. | same | B | "maxRetries: number (default 3)". Silent on how Go tells 0 from "not set". | RC131 | reading, then a repro. |
 | 180 | queue | 3 | Python | A plain function that handed back a Future was counted as consumed at once; if the Future failed later, nothing was retried. | same | A | SPEC: "If handler throws: message retries after retryDelayMs". | RC11 | reading, then a repro. |
 | 181 | queue | 3 | Python | Every consumed message was also kept for `async for`, whether anyone iterated or not: memory grew with every message for ever. | same | B | The spec has no iterator; it is a Python extra. | RC132 | reading, then a repro. |
+| 182 | queue | 3 | Go | A failed message went to the back of the line, so it was consumed after the ones behind it; TypeScript and Python keep it at the front. Unified at the owner's word: it keeps its place and the line waits for its retry. | same | A | SPEC: "FIFO ordering — first pushed, first consumed". | RC133 | the Lean rule "keeps the order", then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -352,4 +353,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these one hundred and eight: 181 items; A 62, B 97, C 3, L 19; 132 distinct root causes.
+Running figures with these one hundred and nine: 182 items; A 63, B 97, C 3, L 19; 133 distinct root causes.

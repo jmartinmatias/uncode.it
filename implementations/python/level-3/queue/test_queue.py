@@ -402,3 +402,20 @@ class TestProvedRules:
         q.push_batch(list(range(200)))
         await asyncio.wait_for(q.drain(), 5)
         assert q._iter_queue.qsize() == 0
+
+    @pytest.mark.asyncio
+    async def test_clear_ends_an_endless_retry_wait(self):
+        q = queue(QueueOptions(max_retries=2, retry_delay_ms=float('inf')))
+        calls = []
+
+        def handler(_):
+            calls.append(1)
+            raise RuntimeError('always')
+
+        q.consume(handler)
+        q.push(1)
+        await asyncio.sleep(0.02)
+        assert len(calls) == 1
+        q.clear()
+        await asyncio.wait_for(q.drain(), 2)
+        assert len(calls) == 1 and q.dead_letter() == [] and q.size() == 0

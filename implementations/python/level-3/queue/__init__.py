@@ -209,6 +209,9 @@ class Queue:
         tried again, is dropped when it comes back."""
         self._items.clear()
         self._epoch += 1
+        waiting = getattr(self, '_waiting', None)
+        if waiting is not None and not waiting.done():
+            waiting.set_result(None)
         self._notify_drain_if_empty()
 
     def close(self) -> None:
@@ -303,7 +306,22 @@ class Queue:
                             'attempt': entry.attempts,
                         })
                         if self._retry_delay_ms > 0:
-                            await asyncio.sleep(self._retry_delay_ms / 1000.0)
+                            # A wait that clear() can end early; an endless delay sets no timer.
+                            loop = asyncio.get_event_loop()
+                            waiting = loop.create_future()
+                            timer = None
+                            if self._retry_delay_ms != float('inf'):
+                                timer = loop.call_later(
+                                    self._retry_delay_ms / 1000.0,
+                                    lambda f=waiting: f.done() or f.set_result(None),
+                                )
+                            self._waiting = waiting
+                            try:
+                                await waiting
+                            finally:
+                                self._waiting = None
+                                if timer is not None:
+                                    timer.cancel()
                         # Back to the front of the line, unless the queue was cleared meanwhile
                         if taken == self._epoch:
                             self._items.appendleft(entry)

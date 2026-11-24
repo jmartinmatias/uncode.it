@@ -86,8 +86,9 @@ type Queue[T any] struct {
 	nextCon    int // round-robin index
 	paused     bool
 	opts       Options
-	busy       int // messages taken off the list and not finished (being handled or waiting to retry)
-	epoch      int // goes up on Clear; a message taken before a Clear is dropped, not re-queued
+	busy       int           // messages taken off the list and not finished (being handled or waiting to retry)
+	epoch      int           // goes up on Clear; a message taken before a Clear is dropped, not re-queued
+	wake       chan struct{} // closed by Clear and Close, to end a retry wait early
 
 	// Typed event registries.
 	onEnqueue    eventRegistry[func(T)]
@@ -130,6 +131,7 @@ func New[T any](opts *Options) *Queue[T] {
 		opts:   o,
 		items:  list.New(),
 		notify: make(chan struct{}, 1),
+		wake:   make(chan struct{}),
 	}
 }
 
@@ -246,6 +248,8 @@ func (q *Queue[T]) Clear() {
 	q.mu.Lock()
 	q.items.Init()
 	q.epoch++
+	close(q.wake)
+	q.wake = make(chan struct{})
 	idle := q.busy == 0
 	q.mu.Unlock()
 	if idle {
@@ -316,7 +320,11 @@ func (q *Queue[T]) OnDrain(fn func()) func() {
 // Close stops the processing loop and waits for it to exit.
 func (q *Queue[T]) Close() {
 	q.mu.Lock()
-	q.closed = true
+	if !q.closed {
+		q.closed = true
+		close(q.wake)
+		q.wake = make(chan struct{})
+	}
 	q.mu.Unlock()
 	q.poke()
 	q.wg.Wait()
@@ -360,6 +368,7 @@ func (q *Queue[T]) processLoop() {
 
 			q.mu.Lock()
 			cleared := q.epoch != taken
+			wake := q.wake
 			q.mu.Unlock()
 
 			if cleared {
@@ -375,20 +384,24 @@ func (q *Queue[T]) processLoop() {
 					q.finishOne()
 				} else {
 					emitSafe(q.onRetry.snapshot(), func(fn func(T, int)) { fn(msg.item, msg.retries) })
-					go func(m *message[T]) {
-						time.Sleep(q.opts.RetryDelay)
-						q.mu.Lock()
-						q.busy--
-						if q.epoch == taken && !q.closed {
-							q.items.PushBack(m)
-						}
-						idle := q.items.Len() == 0 && q.busy == 0
-						q.mu.Unlock()
-						if idle {
-							q.notifyDrain()
-						}
-						q.poke()
-					}(msg)
+					// The line waits: a message that failed keeps its place at the front,
+					// as in TypeScript and Python. Clear and Close end the wait early.
+					timer := time.NewTimer(q.opts.RetryDelay)
+					select {
+					case <-timer.C:
+					case <-wake:
+						timer.Stop()
+					}
+					q.mu.Lock()
+					q.busy--
+					if q.epoch == taken && !q.closed {
+						q.items.PushFront(msg)
+					}
+					idle := q.items.Len() == 0 && q.busy == 0
+					q.mu.Unlock()
+					if idle {
+						q.notifyDrain()
+					}
 				}
 			} else {
 				emitSafe(q.onDequeue.snapshot(), func(fn func(T)) { fn(msg.item) })

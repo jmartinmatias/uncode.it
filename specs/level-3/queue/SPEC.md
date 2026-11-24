@@ -72,11 +72,12 @@ Proved in Lean about a model (`queue_*` in `proofs/lean/Uncode/Level3.lean`): th
 - **A batch that does not fit is refused whole** (TypeScript and Python left its first part in the queue; Go already refused it whole).
 - **Go: a negative `MaxRetries` means no retries.** Zero keeps meaning "the default, 3", because Go cannot tell zero from "not set".
 
+### Unified at the owner's word (24 Nov 2026)
+- **Go: a failed message keeps its place at the front of the line, and the line waits for its retry,** as in TypeScript and Python. Before, Go put it at the back and went on with the others, so a message that failed once was consumed after the ones behind it. "Order is kept" now holds in all three languages, failures or not. No existing Go test asserted the old order; none was changed.
+- **`clear` (and in Go `Close`) ends a retry wait at once in all three languages,** an endless one included.
+
 ### Still different between languages, not changed
-- **Go puts a failed message at the back of the line; TypeScript and Python keep it at the front.** So in Go a message that fails once is consumed after the ones behind it, and "order is kept" holds in Go only when nothing fails. This is a decision for the owner.
-- **Go waits for a retry without holding up the line; TypeScript and Python hold the line** until the retry is done.
 - **TypeScript and Python refuse a push over `maxSize` with an error; Go returns `false`.**
-- **Python's `clear` does not cut short a retry wait that is already running;** the message is dropped when the wait ends. With an endless delay that wait never ends.
 - **Only TypeScript has `backoff: 'exponential'`.**
 
 Rust and lunna hold the model: a line of messages in, the consumed, the dead letters and the number of attempts out.

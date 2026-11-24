@@ -186,3 +186,56 @@ func TestPushBatchOverTheLimitAddsNothing(t *testing.T) {
 		t.Errorf("size %d, want 1", q.Size())
 	}
 }
+
+// queue_keeps_the_order with failures: a message that is retried keeps its place.
+// Before, Go put it at the back of the line; unified with TypeScript and Python at the owner's word.
+func TestRuleARetriedMessageKeepsItsPlace(t *testing.T) {
+	q := New[int](&Options{MaxRetries: 3, RetryDelay: 5 * time.Millisecond})
+	defer q.Close()
+	var mu sync.Mutex
+	var got []int
+	failedOnce := false
+	q.OnDequeue(func(m int) { mu.Lock(); got = append(got, m); mu.Unlock() })
+	q.Consume(func(m int) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if m == 1 && !failedOnce {
+			failedOnce = true
+			return errors.New("once")
+		}
+		return nil
+	})
+	q.PushBatch([]int{1, 2, 3})
+	drainOrFail(t, q)
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(got, []int{1, 2, 3}) {
+		t.Errorf("got %v, want [1 2 3]", got)
+	}
+}
+
+// Clear and Close end a long retry wait at once.
+func TestClearEndsALongRetryWait(t *testing.T) {
+	q := New[int](&Options{MaxRetries: 2, RetryDelay: time.Hour})
+	calls := 0
+	var mu sync.Mutex
+	q.Consume(func(int) error { mu.Lock(); calls++; mu.Unlock(); return errors.New("always") })
+	q.Push(1)
+	time.Sleep(20 * time.Millisecond)
+	q.Clear()
+	drainOrFail(t, q)
+	q.Push(2)
+	time.Sleep(20 * time.Millisecond)
+	done := make(chan struct{})
+	go func() { q.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for the retry delay")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Errorf("calls %d, want 2", calls)
+	}
+}
