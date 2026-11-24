@@ -3,6 +3,7 @@
 
 pub mod chain;
 pub mod debounce;
+pub mod defer;
 pub mod fallback;
 pub mod filter;
 pub mod guard;

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -28,6 +29,10 @@ type Deferred[T any] struct {
 
 // Defer schedules fn to run after delayMs milliseconds (default: 0).
 // Returns a Deferred that can be awaited or cancelled.
+//
+// Rules proved in Lean (defer section of proofs/lean/Uncode/Level1.lean): not cancelled, fn
+// runs exactly once, never before the delay; cancelled in time, it never runs and Await
+// returns ErrCancelled at once; a cancel after it ran changes nothing.
 func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 	ctx, cancel := context.WithCancel(context.Background())
 	d := &Deferred[T]{
@@ -37,7 +42,13 @@ func Defer[T any](fn func() T, delayMs ...int) *Deferred[T] {
 
 	delay := time.Duration(0)
 	if len(delayMs) > 0 && delayMs[0] > 0 {
-		delay = time.Duration(delayMs[0]) * time.Millisecond
+		// Above about 292 years the multiplication wraps round to a negative wait, which
+		// would run fn at once. Such a delay waits as long as a timer can.
+		if int64(delayMs[0]) > int64(math.MaxInt64/time.Millisecond) {
+			delay = time.Duration(math.MaxInt64)
+		} else {
+			delay = time.Duration(delayMs[0]) * time.Millisecond
+		}
 	}
 
 	go func() {

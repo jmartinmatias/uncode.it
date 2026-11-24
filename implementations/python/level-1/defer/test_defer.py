@@ -152,3 +152,116 @@ class TestDeferWithValue:
 
         with pytest.raises(DeferCancelledError):
             await deferred.promise
+
+
+class TestProvedRules:
+    """Rules proved in Lean (defer section of proofs/lean/Uncode/Level1.lean)."""
+
+    @pytest.mark.asyncio
+    async def test_spec_s11_runs_exactly_once_however_often_it_is_awaited(self):
+        runs = []
+        d = defer(lambda: runs.append(1) or 7, delay_ms=5)
+        assert await d.promise == 7
+        assert await d.promise == 7
+        d.cancel()
+        d.cancel()
+        await asyncio.sleep(0.02)
+        assert runs == [1]
+        assert await d.promise == 7
+
+    @pytest.mark.asyncio
+    async def test_spec_s12_cancel_settles_at_once_not_after_the_delay(self):
+        start = time.monotonic()
+        d = defer(lambda: 1, delay_ms=300)
+        d.cancel()
+        with pytest.raises(DeferCancelledError):
+            await d.promise
+        assert time.monotonic() - start < 0.1
+
+    @pytest.mark.asyncio
+    async def test_spec_s13_a_delay_of_zero_can_still_be_cancelled(self):
+        ran = []
+        d = defer(lambda: ran.append(1))
+        d.cancel()
+        await asyncio.sleep(0.01)
+        assert ran == []
+        with pytest.raises(DeferCancelledError):
+            await d.promise
+
+    @pytest.mark.asyncio
+    async def test_spec_s14_a_delay_that_is_no_number_or_below_zero_counts_as_zero(self):
+        order = []
+        for bad in (float("nan"), -50, "soon", None):
+            defer(lambda: order.append("deferred"), delay_ms=bad)
+        order.append("sync")
+        await asyncio.sleep(0.02)
+        assert order == ["sync"] + ["deferred"] * 4
+
+    @pytest.mark.asyncio
+    async def test_spec_s15_an_infinite_delay_never_runs_and_can_be_cancelled(self):
+        ran = []
+        d = defer(lambda: ran.append(1), delay_ms=float("inf"))
+        await asyncio.sleep(0.02)
+        d.cancel()
+        with pytest.raises(DeferCancelledError):
+            await d.promise
+        assert ran == []
+
+    @pytest.mark.asyncio
+    async def test_spec_s16_a_cancel_that_nobody_awaits_is_not_logged_as_an_error(self):
+        import gc
+
+        problems = []
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: problems.append(context))
+        d = defer(lambda: 1, delay_ms=100)
+        d.cancel()
+        del d
+        gc.collect()
+        await asyncio.sleep(0.01)
+        loop.set_exception_handler(None)
+        assert problems == []
+
+    @pytest.mark.asyncio
+    async def test_spec_s17_runs_without_being_awaited_and_the_delay_counts_from_the_call(self):
+        # Until 24 Nov 2026 nothing happened until the promise was awaited, and the delay
+        # started only then.
+        order = []
+        defer(lambda: order.append("deferred"))
+        order.append("sync")
+        await asyncio.sleep(0.02)
+        assert order == ["sync", "deferred"]
+
+        d = defer(lambda: 42, delay_ms=60)
+        await asyncio.sleep(0.08)
+        start = time.monotonic()
+        assert await d.promise == 42
+        assert time.monotonic() - start < 0.03
+
+    @pytest.mark.asyncio
+    async def test_spec_s18_a_function_that_returns_something_to_wait_for_is_waited_for(self):
+        async def work():
+            await asyncio.sleep(0.005)
+            return 7
+
+        async def bad():
+            raise ValueError("boom")
+
+        assert await defer(work).promise == 7
+        assert await defer(lambda: work()).promise == 7
+        with pytest.raises(ValueError, match="boom"):
+            await defer(bad).promise
+
+    def test_spec_s19_outside_a_running_loop_it_starts_at_the_first_await(self):
+        ran = []
+        d = defer(lambda: ran.append(1) or "late", delay_ms=1)
+        assert ran == []
+        assert asyncio.run(_await(d.promise)) == "late"
+        cancelled = defer(lambda: 1)
+        cancelled.cancel()
+        with pytest.raises(DeferCancelledError):
+            asyncio.run(_await(cancelled.promise))
+
+
+async def _await(promise):
+    return await promise

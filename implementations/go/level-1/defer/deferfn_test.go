@@ -2,6 +2,8 @@ package deferfn
 
 import (
 	"errors"
+	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -130,6 +132,68 @@ func TestDefer(t *testing.T) {
 		}
 		if elapsed < 40*time.Millisecond {
 			t.Errorf("elapsed %v, want >= 40ms", elapsed)
+		}
+	})
+}
+
+// Rules proved in Lean (defer section of proofs/lean/Uncode/Level1.lean).
+func TestProvedRules(t *testing.T) {
+	t.Run("spec S11: the function runs exactly once, however often it is awaited", func(t *testing.T) {
+		var runs int32
+		d := Defer(func() int { atomic.AddInt32(&runs, 1); return 7 }, 5)
+		a, _ := d.Await()
+		b, _ := d.Await()
+		d.Cancel()
+		d.Cancel()
+		c, err := d.Await()
+		time.Sleep(20 * time.Millisecond)
+		if atomic.LoadInt32(&runs) != 1 || a != 7 || b != 7 || c != 7 || err != nil {
+			t.Errorf("runs=%d a=%d b=%d c=%d err=%v", runs, a, b, c, err)
+		}
+	})
+
+	t.Run("spec S12: cancel settles at once, not after the delay", func(t *testing.T) {
+		start := time.Now()
+		d := Defer(func() int { return 1 }, 300)
+		d.Cancel()
+		_, err := d.Await()
+		if !errors.Is(err, ErrCancelled) || time.Since(start) > 100*time.Millisecond {
+			t.Errorf("err=%v after %v", err, time.Since(start))
+		}
+	})
+
+	t.Run("spec S14: a delay below zero counts as 0", func(t *testing.T) {
+		v, err := Defer(func() int { return 3 }, -50).Await()
+		if v != 3 || err != nil {
+			t.Errorf("got %d, %v", v, err)
+		}
+	})
+
+	t.Run("spec S15: a delay too large to hold does not run at once", func(t *testing.T) {
+		var ran int32
+		d := Defer(func() int { atomic.AddInt32(&ran, 1); return 1 }, math.MaxInt)
+		time.Sleep(30 * time.Millisecond)
+		d.Cancel()
+		_, err := d.Await()
+		if atomic.LoadInt32(&ran) != 0 || !errors.Is(err, ErrCancelled) {
+			t.Errorf("ran=%d err=%v", ran, err)
+		}
+	})
+
+	t.Run("spec S17: the function runs even if nobody awaits", func(t *testing.T) {
+		var ran int32
+		Defer(func() int { atomic.AddInt32(&ran, 1); return 1 }, 5)
+		time.Sleep(30 * time.Millisecond)
+		if atomic.LoadInt32(&ran) != 1 {
+			t.Error("did not run")
+		}
+	})
+
+	t.Run("spec S5: the function's own error can be found in what comes out", func(t *testing.T) {
+		boom := errors.New("boom")
+		_, err := Defer(func() int { panic(boom) }, 1).Await()
+		if !errors.Is(err, boom) {
+			t.Errorf("got %v", err)
 		}
 	})
 }

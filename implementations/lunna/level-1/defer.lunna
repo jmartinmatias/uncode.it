@@ -1,0 +1,32 @@
+# defer: do this later, unless cancelled. lunna has no clock, so this is the rule, not the waiting:
+# given the delay, what the work would do, and the times cancel is called, what does the caller get?
+# It is the model the Lean proofs use, and the other languages' behaviour is tested against it.
+#
+# Work is {ok, value}: it would return a value, or fail with its own error. A cancel that arrives
+# no later than the delay wins, so a delay of zero can still be cancelled. The result says how it
+# ended, how many times the work ran, and when the promise settled.
+fn returns(v) = {ok: true, value: v}
+fn fails(e) = {ok: false, value: e}
+fn outcome_of(work) = if work.ok then {kind: "value", value: work.value} else {error: work.value, kind: "failed"}
+fn first_in_time(d, cancels) = fold(cancels, nothing, (found, c) => if found == nothing && c <= d then c else found)
+fn defer_run(d, work, cancels) = let c = first_in_time(d, cancels) in if c == nothing then {at: d, outcome: outcome_of(work), runs: 1} else {at: c, outcome: {kind: "cancelled"}, runs: 0}
+fn nat(n) = if n < 0 then 0 - n else n
+fn times(xs) = map(range(len(xs)), i => i * 3 + len(xs))
+
+test "S1, S6: it runs after the delay and gives the value" = defer_run(100, returns(42), []) == {at: 100, outcome: {kind: "value", value: 42}, runs: 1}
+test "S3, S4, S12: cancelled in time, it never runs and settles at once" = defer_run(100, returns(42), [10]) == {at: 10, outcome: {kind: "cancelled"}, runs: 0}
+test "S5: the work's own error comes out unchanged" = defer_run(10, fails("boom"), []).outcome == {error: "boom", kind: "failed"}
+test "S8: a cancel after it ran changes nothing" = defer_run(10, returns(42), [11]) == defer_run(10, returns(42), [])
+test "S9, S13: a delay of zero can still be cancelled" = defer_run(0, returns(1), [0]) == {at: 0, outcome: {kind: "cancelled"}, runs: 0}
+test "S11: cancelling again changes nothing" = defer_run(100, returns(1), [10, 20, 300]) == defer_run(100, returns(1), [10])
+test "a late cancel followed by nothing in time still runs" = defer_run(5, returns(1), [9, 12]).runs == 1
+law it_runs_once_at_the_delay(d: Int, v: Any) = let r = defer_run(nat(d), returns(v), []) in r.runs == 1 && r.at == nat(d) proved "defer_runs_once_at_the_delay"
+law it_gives_the_value(d: Int, v: Any) = defer_run(nat(d), returns(v), []).outcome == {kind: "value", value: v} proved "defer_gives_the_value"
+law it_gives_the_error_unchanged(d: Int, e: Any) = defer_run(nat(d), fails(e), []).outcome == {error: e, kind: "failed"} proved "defer_gives_the_error_unchanged"
+law cancelled_in_time_never_runs(d: Int, g: Int, v: Any, rest: List) = let c = nat(d) - nat(g) % (nat(d) + 1) in defer_run(nat(d), returns(v), [c] + times(rest)) == {at: c, outcome: {kind: "cancelled"}, runs: 0} proved "defer_cancel_in_time"
+law a_cancel_too_late_changes_nothing(d: Int, g: Int, v: Any) = defer_run(nat(d), returns(v), [nat(d) + nat(g) + 1]) == defer_run(nat(d), returns(v), []) proved "defer_cancel_too_late_changes_nothing"
+law zero_delay_can_still_be_cancelled(v: Any) = let r = defer_run(0, returns(v), [0]) in r.outcome == {kind: "cancelled"} && r.runs == 0 proved "defer_zero_delay_can_still_be_cancelled"
+law it_runs_at_most_once(d: Int, v: Any, cs: List) = defer_run(nat(d) % 40, returns(v), times(cs)).runs <= 1 proved "defer_runs_at_most_once"
+law it_did_not_run_exactly_when_a_cancel_came_in_time(d: Int, v: Any, cs: List) = let dd = nat(d) % 40 in defer_run(dd, returns(v), times(cs)).runs == 0 == any(times(cs), c => c <= dd) proved "defer_did_not_run_iff_cancelled_in_time"
+law cancelled_means_it_did_not_run(d: Int, v: Any, cs: List) = let r = defer_run(nat(d) % 40, returns(v), times(cs)) in r.runs != 1 || r.outcome == {kind: "value", value: v} proved "defer_cancelled_means_it_did_not_run"
+law cancelling_again_changes_nothing(d: Int, g: Int, v: Any, rest: List, more: List) = let c = nat(d) - nat(g) % (nat(d) + 1) in defer_run(nat(d), returns(v), [c] + times(rest) + times(more)) == defer_run(nat(d), returns(v), [c] + times(rest)) proved "defer_cancel_again_changes_nothing"

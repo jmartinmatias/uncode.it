@@ -2274,4 +2274,104 @@ theorem throttle_fires_only_what_was_called (leading trailing : Bool) (d : Nat) 
 
 end throttle
 
+/-! ## defer: do this later, unless cancelled
+
+One piece of work, scheduled `d` after the call. Cancels may arrive at any times. A cancel that
+arrives no later than `d` wins: this is what "a delay of zero is still later" means, the caller
+always gets the chance to cancel. The model is close to the definition; its worth is that every
+language is checked against the same one. -/
+
+section defer
+
+variable {α ε : Type}
+
+/-- How a deferred piece of work can end. -/
+inductive DeferOutcome (α ε : Type) where
+  | value (a : α)
+  | failed (e : ε)
+  | cancelled
+  deriving DecidableEq
+
+/-- What happened: the outcome, how many times the work ran, and when the promise settled. -/
+structure DeferResult (α ε : Type) where
+  outcome : DeferOutcome α ε
+  runs : Nat
+  settledAt : Nat
+
+def deferOutcomeOf : Except ε α → DeferOutcome α ε
+  | .ok a => .value a
+  | .error e => .failed e
+
+/-- `work` is what the function would do if it ran; `cancels` are the times cancel is called. -/
+def deferRun (d : Nat) (work : Except ε α) (cancels : List Nat) : DeferResult α ε :=
+  match cancels.find? (· ≤ d) with
+  | some c => ⟨.cancelled, 0, c⟩
+  | none => ⟨deferOutcomeOf work, 1, d⟩
+
+/-- Not cancelled: the work runs exactly once, exactly `d` after the call, never earlier. -/
+theorem defer_runs_once_at_the_delay (d : Nat) (work : Except ε α) :
+    (deferRun d work []).runs = 1 ∧ (deferRun d work []).settledAt = d := by
+  simp [deferRun]
+
+/-- The promise gives the work's own value. -/
+theorem defer_gives_the_value (d : Nat) (a : α) :
+    (deferRun d (.ok a : Except ε α) []).outcome = .value a := by
+  simp [deferRun, deferOutcomeOf]
+
+/-- The work's own error comes out unchanged. -/
+theorem defer_gives_the_error_unchanged (d : Nat) (e : ε) :
+    (deferRun d (.error e : Except ε α) []).outcome = .failed e := by
+  simp [deferRun, deferOutcomeOf]
+
+/-- Cancelled in time: the work never runs, and the promise settles at once, at the cancel. -/
+theorem defer_cancel_in_time (d c : Nat) (work : Except ε α) (rest : List Nat) (h : c ≤ d) :
+    deferRun d work (c :: rest) = ⟨.cancelled, 0, c⟩ := by
+  simp [deferRun, h]
+
+/-- A cancel after the work has run changes nothing. -/
+theorem defer_cancel_too_late_changes_nothing (d c : Nat) (work : Except ε α) (h : d < c) :
+    deferRun d work [c] = deferRun d work [] := by
+  have : ¬ (c ≤ d) := by omega
+  simp [deferRun, this]
+
+/-- A delay of zero is still later: a cancel at the very instant of the call prevents the work. -/
+theorem defer_zero_delay_can_still_be_cancelled (work : Except ε α) :
+    (deferRun 0 work [0]).outcome = .cancelled ∧ (deferRun 0 work [0]).runs = 0 := by
+  simp [deferRun]
+
+/-- The work runs at most once, whatever is cancelled and when. -/
+theorem defer_runs_at_most_once (d : Nat) (work : Except ε α) (cancels : List Nat) :
+    (deferRun d work cancels).runs ≤ 1 := by
+  unfold deferRun
+  cases cancels.find? (· ≤ d) <;> simp
+
+/-- The work did not run exactly when some cancel came in time. "Cancelled" is never a guess. -/
+theorem defer_did_not_run_iff_cancelled_in_time (d : Nat) (work : Except ε α) (cancels : List Nat) :
+    (deferRun d work cancels).runs = 0 ↔ ∃ c ∈ cancels, c ≤ d := by
+  unfold deferRun
+  cases h : cancels.find? (· ≤ d) with
+  | none =>
+    simp only [List.find?_eq_none, decide_eq_true_eq] at h
+    simp only [Nat.succ_ne_zero, false_iff, not_exists, not_and]
+    exact h
+  | some c =>
+    have hm := List.mem_of_find?_eq_some h
+    have hc := List.find?_some h
+    simp only [decide_eq_true_eq] at hc
+    simp only [true_iff]
+    exact ⟨c, hm, hc⟩
+
+/-- The outcome says "cancelled" only when the work did not run: a cancel never hides a result. -/
+theorem defer_cancelled_means_it_did_not_run (d : Nat) (work : Except ε α) (cancels : List Nat)
+    (h : (deferRun d work cancels).runs = 1) : (deferRun d work cancels).outcome = deferOutcomeOf work := by
+  unfold deferRun at h ⊢
+  cases hf : cancels.find? (· ≤ d) <;> simp_all
+
+/-- Cancelling again changes nothing: once a cancel has taken effect, later ones are ignored. -/
+theorem defer_cancel_again_changes_nothing (d c : Nat) (work : Except ε α) (rest more : List Nat)
+    (h : c ≤ d) : deferRun d work (c :: rest ++ more) = deferRun d work (c :: rest) := by
+  simp [deferRun, h]
+
+end defer
+
 end Uncode.L1

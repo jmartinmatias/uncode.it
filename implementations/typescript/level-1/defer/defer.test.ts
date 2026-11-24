@@ -149,6 +149,74 @@ async function run() {
     return called2
   })
 
+  // Rules proved in Lean (defer section of proofs/lean/Uncode/Level1.lean)
+  await test('spec S11: the function runs exactly once, however often the promise is awaited', async () => {
+    let runs = 0
+    const { promise, cancel } = defer(() => { runs++; return 7 }, 5)
+    const a = await promise; const b = await promise
+    cancel(); cancel()
+    await delay(20)
+    return runs === 1 && a === 7 && b === 7 && (await promise) === 7
+  })
+
+  await test('spec S12: cancel settles the promise at once, not after the delay', async () => {
+    const start = Date.now()
+    const { promise, cancel } = defer(() => 1, 300)
+    cancel()
+    try { await promise; return false } catch (e) { return e instanceof CancelledError && Date.now() - start < 100 }
+  })
+
+  await test('spec S13: a delay of zero can still be cancelled in the same turn', async () => {
+    let ran = false
+    const { promise, cancel } = defer(() => { ran = true })
+    cancel()
+    await delay(10)
+    return !ran && await promise.then(() => false, e => e instanceof CancelledError)
+  })
+
+  await test('spec S14: a delay that is not a number, or below zero, counts as 0 and is still later', async () => {
+    const order: string[] = []
+    for (const bad of [NaN, -50, 'soon' as unknown as number]) defer(() => { order.push('deferred') }, bad)
+    order.push('sync')
+    await delay(20)
+    return order.join() === 'sync,deferred,deferred,deferred'
+  })
+
+  await test('spec S15: a delay too long for one timer does not run early; an infinite one never runs', async () => {
+    let ran = 0
+    const month = defer(() => { ran++ }, 30 * 24 * 3600 * 1000)
+    const never = defer(() => { ran++ }, Infinity)
+    await delay(30)
+    month.cancel(); never.cancel()
+    const both = await Promise.all([month.promise, never.promise].map(p => p.then(() => false, e => e instanceof CancelledError)))
+    return ran === 0 && both.every(Boolean)
+  })
+
+  await test('spec S16: a cancel that nobody awaits is not an unhandled rejection', async () => {
+    let unhandled = 0
+    const seen = () => { unhandled++ }
+    process.on('unhandledRejection', seen)
+    const { cancel } = defer(() => 1, 100)
+    cancel()
+    await delay(20)
+    process.off('unhandledRejection', seen)
+    return unhandled === 0
+  })
+
+  await test('spec S17: the function runs even if nobody awaits the promise', async () => {
+    let ran = false
+    defer(() => { ran = true }, 5)
+    await delay(20)
+    return ran
+  })
+
+  await test('spec S18: a function that returns a promise is waited for; its failure comes out unchanged', async () => {
+    const ok = await defer(() => Promise.resolve(7), 1).promise
+    const boom = new Error('boom')
+    const bad = await defer(() => Promise.reject(boom), 1).promise.then(() => null, e => e)
+    return (ok as unknown) === 7 && bad === boom
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`defer: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
