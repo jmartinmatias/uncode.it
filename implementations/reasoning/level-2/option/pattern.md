@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Option — Reasoning Pattern
@@ -46,6 +46,15 @@ When chaining: "What did the VP of Engineering say about the budget decision?" F
 - **Filter** — Filtering can turn Some into None when the value doesn't meet criteria
 - **Map** — Transform what's inside the Some without worrying about the None case
 - **Pipe** — Chain optional lookups in sequence, short-circuiting on first None
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`option_*`) about a model; every implementation is tested against them.
+- **Something is there or it is not. Say which, before using it.**
+- **Once a step finds nothing, do none of the later steps.** Nothing stays nothing.
+- **"Empty" and "missing" are different.** An empty text, a zero and a deliberate "no value" are answers. Only the absence of an answer is nothing.
+- **Filtering never changes a value.** It keeps it or drops it.
+- **How you group the steps does not change the outcome.**
+- **Reading the value out with a default must not hide which case you were in** when that matters: use the two-way form instead.
 
 ## Antidote
 When you find yourself saying "None" too often, ask whether the problem is actually that you need to go find the answer (fetcher pattern) rather than accept its absence. Option is for honest absence, not lazy avoidance.

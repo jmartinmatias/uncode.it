@@ -1,5 +1,11 @@
 package option
 
+import "reflect"
+
+// Laws proved in Lean (option section of proofs/lean/Uncode/Level2.lean), about a model: the
+// functor and monad laws for Map and FlatMap, nothing stays nothing and no later function is
+// used, the filter laws, Fold loses nothing. This code is tested against them, not proved.
+
 // Option[T] represents an optional value: either Some(value) or None.
 type Option[T any] struct {
 	value    T
@@ -83,7 +89,19 @@ func Equals[T comparable](opt1, opt2 Option[T]) bool {
 	if !opt1.hasValue {
 		return true // both None
 	}
-	return opt1.value == opt2.value
+	return same(opt1.value, opt2.value)
+}
+
+// same is ==, where a thing always equals itself (NaN included), and where values that ==
+// cannot compare at run time (a slice or map inside an any) are compared by content
+// instead of panicking.
+func same[A comparable](a, b A) (eq bool) {
+	defer func() {
+		if recover() != nil {
+			eq = reflect.DeepEqual(a, b)
+		}
+	}()
+	return a == b || (a != a && b != b)
 }
 
 // EqualsFunc compares two options using a custom equality function.

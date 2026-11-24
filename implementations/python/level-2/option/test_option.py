@@ -479,3 +479,86 @@ class TestComposition:
         result = flat_map(flat_map(flat_map(opt, f), g), h)
         # (5+1)*2-3 = 9
         assert result == some(9)
+
+
+class TestProvedLaws:
+    """Laws proved in Lean (option section of proofs/lean/Uncode/Level2.lean).
+
+    The proofs are about a model. These tests hold this code to the same laws.
+    """
+
+    SAMPLES = [Some(5), Some(0), Some(-3), NOTHING]
+
+    @staticmethod
+    def half(x):
+        return Some(x // 2) if x % 2 == 0 else NOTHING
+
+    @staticmethod
+    def pos(x):
+        return Some(x) if x > 0 else NOTHING
+
+    def test_map_identity_and_composition(self):
+        for o in self.SAMPLES:
+            assert map(o, lambda x: x) == o
+            assert map(map(o, lambda x: x + 1), lambda x: x * 2) == map(o, lambda x: (x + 1) * 2)
+
+    def test_the_monad_laws(self):
+        for o in self.SAMPLES:
+            assert flat_map(o, Some) == o
+            assert flat_map(flat_map(o, self.half), self.pos) == flat_map(o, lambda x: flat_map(self.half(x), self.pos))
+            assert map(o, lambda x: x + 1) == flat_map(o, lambda x: Some(x + 1))
+        for x in (4, 3, 0):
+            assert flat_map(Some(x), self.half) == self.half(x)
+
+    def test_nothing_stays_nothing_and_no_function_is_called(self):
+        calls = []
+        assert map(NOTHING, calls.append) is NOTHING
+        assert flat_map(NOTHING, calls.append) is NOTHING
+        assert filter(NOTHING, calls.append) is NOTHING
+        assert unwrap_or(NOTHING, 7) == 7
+        assert calls == []
+
+    def test_the_filter_laws(self):
+        for o in self.SAMPLES:
+            assert filter(o, lambda x: True) == o
+            assert filter(o, lambda x: False) is NOTHING
+            assert filter(filter(o, lambda x: x > -1), lambda x: x > -1) == filter(o, lambda x: x > -1)
+            assert filter(filter(o, lambda x: x > -1), lambda x: x < 3) == filter(o, lambda x: -1 < x < 3)
+
+    def test_fold_picks_the_case_and_loses_nothing(self):
+        for o in self.SAMPLES:
+            assert fold(o, lambda: NOTHING, Some) == o
+            assert is_some(o) != is_none(o)
+
+    def test_left_identity_needs_none_to_be_a_value(self):
+        # Scenario S9 once said some(null) is nothing. That breaks this law.
+        f = lambda v: Some("was None" if v is None else "was a value")
+        assert flat_map(some(None), f) == f(None)
+        assert is_some(some(None))
+
+    def test_nullable_round_trip(self):
+        for v in (1, 0, "", None):
+            assert to_nullable(from_nullable(v)) == v
+        assert from_nullable(to_nullable(some(None))) is NOTHING
+
+    def test_an_option_always_equals_itself(self):
+        o = Some(float("nan"))
+        assert equals(o, o)
+        assert equals(NOTHING, NOTHING)
+        assert not equals(Some(1), NOTHING)
+
+    def test_a_value_that_is_no_option_is_refused_not_treated_as_nothing(self):
+        for call in (
+            lambda: unwrap(42),
+            lambda: unwrap_or(42, 0),
+            lambda: is_some(42),
+            lambda: is_none(None),
+            lambda: map(42, lambda x: x),
+            lambda: flat_map(42, Some),
+            lambda: filter(42, lambda x: True),
+            lambda: fold(42, lambda: 0, lambda v: v),
+            lambda: equals(Some(1), 1),
+            lambda: to_nullable(42),
+        ):
+            with pytest.raises(TypeError):
+                call()

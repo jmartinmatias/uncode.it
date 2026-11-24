@@ -6,6 +6,13 @@
  * option<T> = Some(T) | None
  */
 
+// Laws proved in Lean (option section of proofs/lean/Uncode/Level2.lean), about a model: the
+// functor and monad laws for map and flatMap, nothing stays nothing and no later function is
+// used, the filter laws, fold loses nothing. This code is tested against them, not proved.
+//
+// null and undefined are values: some(null) is a Some. (Scenario S9 once said otherwise; that
+// would break the monad's left identity law.) Use fromNullable to turn null into nothing.
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export type Option<T> = Some<T> | None
@@ -79,12 +86,19 @@ export function fold<T, R>(
 
 // ─── Combinators ─────────────────────────────────────────────────────────────
 
+/** Equal, where a thing always equals itself (NaN included). */
+const same = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+
+/**
+ * Compare two options. Nothing equals nothing; a value never equals nothing. Values are
+ * compared with `===` unless a function is given. An option always equals itself.
+ */
 export function equals<T>(
   opt1: Option<T>,
   opt2: Option<T>,
   eqFn?: (a: T, b: T) => boolean,
 ): boolean {
-  const eq = eqFn ?? ((a: T, b: T) => a === b)
+  const eq = eqFn ?? same
   if (opt1.kind === 'some' && opt2.kind === 'some') return eq(opt1.value, opt2.value)
   if (opt1.kind === 'none' && opt2.kind === 'none') return true
   return false

@@ -226,3 +226,16 @@ I did not run the old TypeScript or Go code. Rows marked "Checked" were run in P
 ```
 
 The JSON covers the counted 67. With the six uncounted result items: items 73, A 37, B 31, C 1, L 4, root causes 48 (23 in class A), proof 3, reading or probe 57, unknown 13.
+
+## 7. Later findings (added by the author, same columns, not independently recounted)
+
+From here on each brick's findings are written down in three classes at the time they are found, instead of one "bugs" number.
+
+| # | Brick | Level | Language | What was wrong | Fix | Class | Against the spec as it stood | Root cause | How found |
+|---|---|---|---|---|---|---|---|---|---|
+| 74 | option | 2 | spec | Scenario S9 said `some(null).isNone() → true`; SPEC.md said `some(null) → Some(null)`. The two contradict, and S9 breaks the spec's own law 2 (left identity). No code followed S9. | option commit, 24 Nov 2026 | L | Both lines quoted are from the files as they stood. | RC49 | reading the spec beside its scenarios; then stated and proved in Lean as `option_collapsing_null_breaks_left_identity`. |
+| 75 | option | 2 | Go | `Equals` panicked on values `==` cannot compare (a slice inside an `any`). | same | A | A crash on a plain call. | RC45 (same as row 70) | reading, then a repro test. |
+| 76 | option | 2 | TypeScript, Python, Go | `equals` said an option holding NaN was not equal to itself. | same | B | "equals(opt1, opt2, eqFn?)". Silent on NaN. Follows the level 0 rule. | RC43 (same as row 68) | reading, then a repro. |
+| 77 | option | 2 | Python | A value that was no option was quietly treated as nothing. | same | B | Spec silent on wrong input. | RC47 (same as row 72) | reading, then a repro. |
+
+Running figures with these four: 77 items; A 38, B 33, C 1, L 5; 49 distinct root causes.

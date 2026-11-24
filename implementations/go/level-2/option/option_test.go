@@ -1,6 +1,7 @@
 package option
 
 import (
+	"math"
 	"testing"
 )
 
@@ -384,6 +385,89 @@ func TestMapBetweenTypes(t *testing.T) {
 		result := Map(opt, func(x int) string { return "value" })
 		if !IsNone(result) {
 			t.Error("expected None")
+		}
+	})
+}
+
+// Laws proved in Lean (option section of proofs/lean/Uncode/Level2.lean), about a model.
+// These tests hold this code to the same laws.
+func TestProvedLaws(t *testing.T) {
+	samples := []Option[int]{Some(5), Some(0), Some(-3), None[int]()}
+	half := func(x int) Option[int] {
+		if x%2 == 0 {
+			return Some(x / 2)
+		}
+		return None[int]()
+	}
+	pos := func(x int) Option[int] {
+		if x > 0 {
+			return Some(x)
+		}
+		return None[int]()
+	}
+	id := func(x int) int { return x }
+	inc := func(x int) int { return x + 1 }
+	gt := func(x int) bool { return x > -1 }
+	lt := func(x int) bool { return x < 3 }
+
+	for _, o := range samples {
+		if !Equals(Map(o, id), o) || !Equals(Map(Map(o, inc), func(x int) int { return x * 2 }), Map(o, func(x int) int { return (x + 1) * 2 })) {
+			t.Errorf("map laws: %v", o)
+		}
+		if !Equals(FlatMap(o, Some[int]), o) {
+			t.Errorf("right identity: %v", o)
+		}
+		if !Equals(FlatMap(FlatMap(o, half), pos), FlatMap(o, func(x int) Option[int] { return FlatMap(half(x), pos) })) {
+			t.Errorf("associativity: %v", o)
+		}
+		if !Equals(Map(o, inc), FlatMap(o, func(x int) Option[int] { return Some(x + 1) })) {
+			t.Errorf("map is flatMap: %v", o)
+		}
+		if !Equals(Filter(o, func(int) bool { return true }), o) || IsSome(Filter(o, func(int) bool { return false })) {
+			t.Errorf("filter always true / always false: %v", o)
+		}
+		if !Equals(Filter(Filter(o, gt), gt), Filter(o, gt)) || !Equals(Filter(Filter(o, gt), lt), Filter(o, func(x int) bool { return gt(x) && lt(x) })) {
+			t.Errorf("filter twice / two filters: %v", o)
+		}
+		if !Equals(Fold(o, None[int], Some[int]), o) || IsSome(o) == IsNone(o) {
+			t.Errorf("fold rebuilds / some or none: %v", o)
+		}
+	}
+	for _, x := range []int{4, 3, 0} {
+		if !Equals(FlatMap(Some(x), half), half(x)) {
+			t.Errorf("left identity: %d", x)
+		}
+	}
+
+	t.Run("nothing stays nothing and no function is called", func(t *testing.T) {
+		calls := 0
+		n := None[int]()
+		a := Map(n, func(x int) int { calls++; return x })
+		b := FlatMap(n, func(x int) Option[int] { calls++; return Some(x) })
+		c := Filter(n, func(int) bool { calls++; return true })
+		if calls != 0 || IsSome(a) || IsSome(b) || IsSome(c) || UnwrapOr(n, 7) != 7 {
+			t.Errorf("calls=%d", calls)
+		}
+	})
+
+	t.Run("an option always equals itself, also holding NaN", func(t *testing.T) {
+		o := Some(math.NaN())
+		if !Equals(o, o) || Equals(Some(1.0), o) || !Equals(None[float64](), None[float64]()) {
+			t.Error("equals is wrong around NaN")
+		}
+	})
+
+	t.Run("values that == cannot compare are compared by content, without a panic", func(t *testing.T) {
+		if !Equals(Some[any]([]int{1, 2}), Some[any]([]int{1, 2})) || Equals(Some[any]([]int{1, 2}), Some[any]([]int{1, 3})) {
+			t.Error("slices inside any compared wrongly")
+		}
+	})
+
+	t.Run("a nil pointer is a value: Some(nil) is a Some", func(t *testing.T) {
+		var p *int
+		f := func(v *int) Option[string] { return Some("called") }
+		if !IsSome(Some(p)) || !Equals(FlatMap(Some(p), f), f(p)) {
+			t.Error("left identity fails for nil")
 		}
 	})
 }

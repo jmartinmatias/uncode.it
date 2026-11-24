@@ -1,0 +1,57 @@
+# option: a value, or nothing. some(v) is {some: true, value: v}; none is {some: false}.
+# lunna's own `nothing` is a value like any other: some(nothing) is a some. The laws below are the
+# ones proved in Lean (option section of Level2.lean), about a model; here they are run on cases.
+fn some(v) = {some: true, value: v}
+let none = {some: false}
+fn is_some(o) = o.some
+fn is_none(o) = !o.some
+fn omap(o, f) = if o.some then some(f(o.value)) else none
+fn flat_map(o, f) = if o.some then f(o.value) else none
+fn ofilter(o, p) = if o.some && p(o.value) then o else none
+fn ofold(o, when_none, when_some) = if o.some then when_some(o.value) else when_none
+fn unwrap_or(o, d) = if o.some then o.value else d
+fn unwrap(o) = if o.some then o.value else fail("Called unwrap on None")
+fn from_nullable(v) = if v == nothing then none else some(v)
+fn to_nullable(o) = if o.some then o.value else nothing
+# The "some" that scenario S9 once asked for: it turns nothing into none.
+fn some_collapsing(v) = from_nullable(v)
+# An option made from two numbers, so that laws see values and nothing alike.
+fn pick(n, v) = if n % 3 == 0 then none else some(v)
+fn half(x) = if x % 2 == 0 then some(x / 2) else none
+fn pos(x) = if x > 0 then some(x) else none
+fn boom(x) = fail("called")
+
+test "S1, S2: some is some, none is none" = is_some(some(42)) && !is_none(some(42)) && is_none(none) && !is_some(none)
+test "S3, S4: map changes a value and never calls the function on none" = omap(some(5), x => x * 2) == some(10) && omap(none, boom) == none
+test "S5, S6: unwrap_or" = unwrap_or(some(42), 0) == 42 && unwrap_or(none, 0) == 0
+test "S7: flat_map avoids nesting" = flat_map(some(4), half) == some(2) && flat_map(some(3), half) == none && flat_map(none, boom) == none
+test "S8: zero, empty text and false are values" = is_some(some(0)) && is_some(some("")) && is_some(some(false))
+test "S9, corrected: nothing is a value too; from_nullable is what turns it into none" = is_some(some(nothing)) && is_none(from_nullable(nothing)) && from_nullable(3) == some(3)
+test "S10: filter" = ofilter(some(5), x => x > 3) == some(5) && ofilter(some(1), x => x > 3) == none && ofilter(none, boom) == none
+test "S11: fold picks the case" = ofold(some(42), 0, x => x + 1) == 43 && ofold(none, 0, x => x + 1) == 0
+test "S13: chaining" = unwrap_or(omap(omap(some(5), x => x + 1), x => x * 2), 0) == 12 && unwrap_or(omap(omap(none, boom), boom), 0) == 0
+test "S14: none equals none" = none == none && some(1) != none
+test "unwrap fails on none" = try(() => unwrap(none), e => e) == "Called unwrap on None" && unwrap(some(7)) == 7
+law some_or_none_never_both(n: Int, v: Any) = is_some(pick(n, v)) == !is_none(pick(n, v)) proved "option_some_or_none_not_both"
+law map_with_identity_changes_nothing(n: Int, v: Any) = omap(pick(n, v), x => x) == pick(n, v) proved "option_map_identity"
+law two_maps_are_one(n: Int, x: Int, f: Fn, g: Fn) = omap(omap(pick(n, x), f), g) == omap(pick(n, x), y => g(f(y))) proved "option_map_composes"
+law none_stays_none_through_map() = omap(none, boom) == none proved "option_map_none"
+law flat_map_left_identity(x: Int) = flat_map(some(x), half) == half(x) proved "option_flatMap_left_identity"
+law flat_map_right_identity(n: Int, v: Any) = flat_map(pick(n, v), some) == pick(n, v) proved "option_flatMap_right_identity"
+law flat_map_is_associative(n: Int, x: Int) = flat_map(flat_map(pick(n, x), half), pos) == flat_map(pick(n, x), y => flat_map(half(y), pos)) proved "option_flatMap_associative"
+law none_ends_a_chain() = flat_map(none, boom) == none proved "option_flatMap_none_short_circuits"
+law map_is_flat_map_that_gives_a_value(n: Int, x: Int, f: Fn) = omap(pick(n, x), f) == flat_map(pick(n, x), y => some(f(y))) proved "option_map_is_flatMap"
+law filter_always_true_changes_nothing(n: Int, v: Any) = ofilter(pick(n, v), x => true) == pick(n, v) proved "option_filter_always_true"
+law filter_always_false_leaves_nothing(n: Int, v: Any) = ofilter(pick(n, v), x => false) == none proved "option_filter_always_false"
+law filter_keeps_only_what_passes(n: Int, x: Int, p: Pred) = let out = ofilter(pick(n, x), p) in is_none(out) || out == pick(n, x) && p(x) proved "option_filter_keeps_only_what_passes"
+law filter_twice_is_once(n: Int, x: Int, p: Pred) = ofilter(ofilter(pick(n, x), p), p) == ofilter(pick(n, x), p) proved "option_filter_twice_is_once"
+law two_filters_are_one(n: Int, x: Int, p: Pred, q: Pred) = ofilter(ofilter(pick(n, x), p), q) == ofilter(pick(n, x), y => p(y) && q(y)) proved "option_two_filters_are_one"
+law fold_picks_the_case(x: Int, d: Any, f: Fn) = ofold(some(x), d, f) == f(x) && ofold(none, d, f) == d proved "option_fold_picks_the_case"
+law fold_rebuilds_the_option(n: Int, v: Any) = ofold(pick(n, v), none, some) == pick(n, v) proved "option_fold_rebuilds"
+law unwrap_or_gives_value_or_default(v: Any, d: Any) = unwrap_or(some(v), d) == v && unwrap_or(none, d) == d proved "option_unwrapOr"
+law collapsing_nothing_breaks_left_identity() = flat_map(some_collapsing(nothing), v => some(1)) != some(1) && flat_map(some(nothing), v => some(1)) == some(1) proved "option_collapsing_null_breaks_left_identity"
+law a_nullable_value_survives_the_round_trip(v: Any) = to_nullable(from_nullable(v)) == v proved "option_nullable_round_trip"
+law the_other_way_loses_only_a_wrapped_nothing(n: Int, v: Any) = let o = pick(n, v) in from_nullable(to_nullable(o)) == o == (o != some(nothing)) proved "option_round_trip_loses_only_wrapped_null"
+law equals_cases(v: Any) = none == none && some(v) != none proved "option_equals_cases"
+law every_option_equals_itself(n: Int, v: Any) = pick(n, v) == pick(n, v) proved "option_equals_reflexive"
+law equals_does_not_care_about_order(n: Int, m: Int, v: Any, w: Any) = pick(n, v) == pick(m, w) == (pick(m, w) == pick(n, v)) proved "option_equals_symmetric"

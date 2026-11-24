@@ -148,3 +148,26 @@ const parseUser = pipe(
   unwrapOr(defaultUser)
 )
 ```
+
+## Laws proved in Lean, and what the code is held to (24 Nov 2026)
+`proofs/lean/Uncode/Level2.lean`, section option: 23 theorems about a model (Lean's own Option). The code in each language is tested against them; it is not itself proved.
+- **An option holds a value or is empty, never both and never neither.**
+- **map:** with identity it changes nothing; two maps are one map with both steps; nothing stays nothing and the function is not called.
+- **flatMap:** the three monad laws (left identity, right identity, associativity); nothing ends a chain; map is flatMap that always gives a value.
+- **filter:** a test that always passes changes nothing; one that never passes leaves nothing; what comes out was in there and passes the test; filtering twice is filtering once; two filters are one filter with both tests.
+- **fold calls exactly the handler for the case it is in, and loses nothing.**
+- **unwrapOr** gives the value if there is one and the default if not.
+- **equals:** nothing equals nothing; a value never equals nothing; if every value equals itself, so does every option; order does not matter.
+- **fromNullable then toNullable gives the value back. The other way round loses exactly one thing:** an option holding null comes back as nothing.
+
+### A contradiction in this spec, settled
+SCENARIOS.md S9 said `some(null).isNone() → true`. This file says `some(null) → Some(null)  // null is a valid value`. They cannot both hold, and the law decides: if wrapping null gave nothing, then `flatMap(some(null), f)` would be nothing while `f(null)` can be a value, which breaks law 2 (left identity). Lean proves this (`option_collapsing_null_breaks_left_identity`). All three implementations already followed this file, so no code changed. S9 is corrected: null is a value; `fromNullable` is the function that turns null into nothing.
+
+### Choices made where this spec was silent
+- **An option always equals itself**, also when it holds a value that is not equal to itself (NaN). This follows the level 0 rule.
+- **Python refuses a value that is not an option** (TypeError). Before, it was quietly treated as nothing.
+
+### Not built
+- The scenarios use a method style no implementation has. Read them as: getOrElse = unwrapOr, match = fold. S12 (`toResult`) and result's S12 (`toOption`) need both bricks at once and are not built in any language.
+
+Rust: the standard library's Option is this brick. The Rust module gives the spec's names as thin functions over it and tests the laws against what the standard library does.

@@ -268,4 +268,151 @@ theorem result_all_ok_only_from_successes (rs : List (Res α ε)) (vs : List α)
 
 end result
 
+/-! ## option: a value, or nothing
+
+Stated for Lean's own `Option`: `map`, `bind` (the spec's flatMap), `filter`, `getD` (unwrapOr) and
+`elim` (fold). A "null" inside an option is modelled as an inner `none`: `Option (Option β)`. -/
+
+section option
+
+variable {α β γ ρ : Type}
+
+/-- An option holds a value or is empty, never both and never neither. -/
+theorem option_some_or_none_not_both (o : Option α) : o.isSome = !o.isNone := by
+  cases o <;> rfl
+
+/-- Mapping with "do nothing" changes nothing. -/
+theorem option_map_identity (o : Option α) : o.map id = o := by
+  cases o <;> rfl
+
+/-- Two maps in a row are one map with both steps. -/
+theorem option_map_composes (o : Option α) (f : α → β) (g : β → γ) :
+    (o.map f).map g = o.map (fun x => g (f x)) := by
+  cases o <;> rfl
+
+/-- Nothing stays nothing through map, whatever the function is: the function is not used. -/
+theorem option_map_none (f g : α → β) :
+    (none : Option α).map f = none ∧ (none : Option α).map f = (none : Option α).map g :=
+  ⟨rfl, rfl⟩
+
+/-- Monad law, left identity: starting from a value is just calling the function. -/
+theorem option_flatMap_left_identity (a : α) (f : α → Option β) : (some a).bind f = f a := rfl
+
+/-- Monad law, right identity: chaining "wrap it" changes nothing. -/
+theorem option_flatMap_right_identity (o : Option α) : o.bind some = o := by
+  cases o <;> rfl
+
+/-- Monad law, associativity: how a chain is bracketed does not matter. -/
+theorem option_flatMap_associative (o : Option α) (f : α → Option β) (g : β → Option γ) :
+    (o.bind f).bind g = o.bind (fun x => (f x).bind g) := by
+  cases o <;> rfl
+
+/-- Nothing ends a chain: no later function is used. -/
+theorem option_flatMap_none_short_circuits (f g : α → Option β) :
+    (none : Option α).bind f = none ∧ (none : Option α).bind f = (none : Option α).bind g :=
+  ⟨rfl, rfl⟩
+
+/-- map is flatMap that always gives a value. -/
+theorem option_map_is_flatMap (o : Option α) (f : α → β) : o.map f = o.bind (fun x => some (f x)) := by
+  cases o <;> rfl
+
+/-- Filter law: a test that always passes changes nothing. -/
+theorem option_filter_always_true (o : Option α) : o.filter (fun _ => true) = o := by
+  cases o <;> rfl
+
+/-- A test that never passes leaves nothing. -/
+theorem option_filter_always_false (o : Option α) : o.filter (fun _ => false) = none := by
+  cases o <;> rfl
+
+/-- Filter never invents or changes a value: what comes out was in there and passes the test. -/
+theorem option_filter_keeps_only_what_passes (o : Option α) (p : α → Bool) (a : α)
+    (h : o.filter p = some a) : o = some a ∧ p a = true := by
+  cases o with
+  | none => simp at h
+  | some b =>
+    by_cases hp : p b = true
+    · simp [Option.filter, hp] at h; subst h; exact ⟨rfl, hp⟩
+    · simp [Option.filter, hp] at h
+
+/-- Filtering twice with the same test is filtering once. -/
+theorem option_filter_twice_is_once (o : Option α) (p : α → Bool) : (o.filter p).filter p = o.filter p := by
+  cases o with
+  | none => rfl
+  | some b => by_cases hp : p b = true <;> simp [Option.filter, hp]
+
+/-- Two filters in a row are one filter with both tests. -/
+theorem option_two_filters_are_one (o : Option α) (p q : α → Bool) :
+    (o.filter p).filter q = o.filter (fun x => p x && q x) := by
+  cases o with
+  | none => rfl
+  | some b => by_cases hp : p b = true <;> by_cases hq : q b = true <;> simp [Option.filter, hp, hq]
+
+/-- fold calls exactly the handler for the case it is in. -/
+theorem option_fold_picks_the_case (a : α) (whenNone : ρ) (whenSome : α → ρ) :
+    (some a).elim whenNone whenSome = whenSome a ∧ (none : Option α).elim whenNone whenSome = whenNone :=
+  ⟨rfl, rfl⟩
+
+/-- Folding an option back into an option gives the same option: fold loses nothing. -/
+theorem option_fold_rebuilds (o : Option α) : o.elim none some = o := by
+  cases o <;> rfl
+
+/-- unwrapOr gives the value if there is one and the default if not. -/
+theorem option_unwrapOr (a d : α) : (some a).getD d = a ∧ (none : Option α).getD d = d :=
+  ⟨rfl, rfl⟩
+
+/-- A "some" that turns null into nothing, as scenario S9 of the spec asked for. -/
+def someCollapsing (v : Option β) : Option (Option β) :=
+  match v with
+  | none => none
+  | some b => some (some b)
+
+/-- The spec's scenario S9 contradicts its own law 2. If wrapping null gives nothing, then
+starting from a value is no longer just calling the function: left identity fails. -/
+theorem option_collapsing_null_breaks_left_identity :
+    ∃ f : Option β → Option (Option β), (someCollapsing (none : Option β)).bind f ≠ f none :=
+  ⟨fun _ => some none, by simp [someCollapsing]⟩
+
+/-- From a value that may be null: null gives nothing, anything else is wrapped. -/
+def fromNullable (v : Option β) : Option (Option β) := someCollapsing v
+
+/-- To a value that may be null: nothing and a wrapped null both give null. -/
+def toNullable (o : Option (Option β)) : Option β :=
+  match o with
+  | none => none
+  | some v => v
+
+/-- A nullable value survives the trip into an option and back. -/
+theorem option_nullable_round_trip (v : Option β) : toNullable (fromNullable v) = v := by
+  cases v <;> rfl
+
+/-- The other way round loses exactly one thing: an option holding null comes back as nothing. -/
+theorem option_round_trip_loses_only_wrapped_null (o : Option (Option β)) :
+    fromNullable (toNullable o) = o ↔ o ≠ some none := by
+  cases o with
+  | none => simp [toNullable, fromNullable, someCollapsing]
+  | some v => cases v <;> simp [toNullable, fromNullable, someCollapsing]
+
+/-- Two options are equal when both are empty, or both hold values the given comparison calls equal. -/
+def optEq (eq : α → α → Bool) : Option α → Option α → Bool
+  | none, none => true
+  | some a, some b => eq a b
+  | _, _ => false
+
+/-- Nothing equals nothing, and a value never equals nothing, whatever the comparison. -/
+theorem option_equals_cases (eq : α → α → Bool) (a : α) :
+    optEq eq none none = true ∧ optEq eq (some a) none = false ∧ optEq eq none (some a) = false :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- If every value equals itself, every option equals itself. -/
+theorem option_equals_reflexive (eq : α → α → Bool) (h : ∀ a, eq a a = true) (o : Option α) :
+    optEq eq o o = true := by
+  cases o <;> simp [optEq, h]
+
+/-- If the comparison does not care about order, neither does comparing options. -/
+theorem option_equals_symmetric (eq : α → α → Bool) (h : ∀ a b, eq a b = eq b a) (o1 o2 : Option α) :
+    optEq eq o1 o2 = optEq eq o2 o1 := by
+  cases o1 <;> cases o2 <;> simp [optEq, h]
+
+end option
+
 end Uncode.L2

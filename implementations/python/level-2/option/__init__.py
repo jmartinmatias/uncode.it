@@ -10,7 +10,7 @@ Uses isinstance checks for Python 3.9+ compatibility.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Generic, TypeVar, Union, Optional
+from typing import Callable, Generic, TypeVar, Union, Optional, Any
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -39,6 +39,22 @@ Option = Union[Some[T], Nothing]
 
 # Singleton for Nothing (all Nothing instances are equal)
 NOTHING = Nothing()
+
+
+def _require(opt: Any) -> Any:
+    """A value that is neither Some nor Nothing is a mistake in the caller, not an empty option.
+
+    Until 24 Nov 2026 such a value was quietly treated as nothing (unwrap_or gave the
+    default, map gave Nothing, fold took the empty branch).
+    """
+    if not isinstance(opt, (Some, Nothing)):
+        raise TypeError(f"expected an option (Some or Nothing), got {type(opt).__name__}")
+    return opt
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal, where a thing always equals itself (NaN included)."""
+    return a is b or a == b
 
 
 def some(value: T) -> Some[T]:
@@ -96,7 +112,7 @@ def is_some(opt: Option) -> bool:
         >>> is_some(nothing())
         False
     """
-    return isinstance(opt, Some)
+    return isinstance(_require(opt), Some)
 
 
 def is_nothing(opt: Option) -> bool:
@@ -115,7 +131,7 @@ def is_nothing(opt: Option) -> bool:
         >>> is_nothing(some(42))
         False
     """
-    return isinstance(opt, Nothing)
+    return isinstance(_require(opt), Nothing)
 
 
 # Alias for spec compatibility
@@ -142,6 +158,7 @@ def unwrap(opt: Option[T]) -> T:
     """
     if isinstance(opt, Some):
         return opt.value
+    _require(opt)
     raise ValueError("Called unwrap on Nothing")
 
 
@@ -164,6 +181,7 @@ def unwrap_or(opt: Option[T], default: T) -> T:
     """
     if isinstance(opt, Some):
         return opt.value
+    _require(opt)
     return default
 
 
@@ -186,6 +204,7 @@ def map(opt: Option[T], fn: Callable[[T], U]) -> Option[U]:
     """
     if isinstance(opt, Some):
         return Some(fn(opt.value))
+    _require(opt)
     return NOTHING
 
 
@@ -210,6 +229,7 @@ def flat_map(opt: Option[T], fn: Callable[[T], Option[U]]) -> Option[U]:
     """
     if isinstance(opt, Some):
         return fn(opt.value)
+    _require(opt)
     return NOTHING
 
 
@@ -238,6 +258,7 @@ def filter(opt: Option[T], predicate: Callable[[T], bool]) -> Option[T]:
     """
     if isinstance(opt, Some):
         return opt if predicate(opt.value) else NOTHING
+    _require(opt)
     return NOTHING
 
 
@@ -261,6 +282,7 @@ def fold(opt: Option[T], when_nothing: Callable[[], R], when_some: Callable[[T],
     """
     if isinstance(opt, Some):
         return when_some(opt.value)
+    _require(opt)
     return when_nothing()
 
 
@@ -290,7 +312,9 @@ def equals(
         >>> equals(some(5), nothing())
         False
     """
-    compare = eq_fn or (lambda a, b: a == b)
+    _require(opt1)
+    _require(opt2)
+    compare = eq_fn or _same
 
     if isinstance(opt1, Nothing) and isinstance(opt2, Nothing):
         return True
@@ -336,6 +360,7 @@ def to_nullable(opt: Option[T]) -> Optional[T]:
     """
     if isinstance(opt, Some):
         return opt.value
+    _require(opt)
     return None
 
 

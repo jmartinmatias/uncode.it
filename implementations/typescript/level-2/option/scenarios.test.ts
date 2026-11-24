@@ -188,6 +188,49 @@ async function run() {
     return isSome(o) && o.value === ''
   })
 
+  // Laws proved in Lean (option section of proofs/lean/Uncode/Level2.lean); this code is tested against them
+  const samples = [some(5), some(0), some(-3), none()] as Array<ReturnType<typeof some<number>> | ReturnType<typeof none>>
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const half = (x: number) => (x % 2 === 0 ? some(x / 2) : none())
+  const pos = (x: number) => (x > 0 ? some(x) : none())
+
+  await test('law: map with identity changes nothing; two maps are one', () =>
+    samples.every(o => same(map(o, x => x), o) && same(map(map(o, x => x + 1), x => x * 2), map(o, x => (x + 1) * 2))))
+
+  await test('law: the monad laws for flatMap', () =>
+    samples.every(o => same(flatMap(o, some), o)
+      && same(flatMap(flatMap(o, half), pos), flatMap(o, x => flatMap(half(x), pos)))
+      && same(map(o, x => x + 1), flatMap(o, x => some(x + 1))))
+    && [4, 3, 0].every(x => same(flatMap(some(x), half), half(x))))
+
+  await test('law: nothing stays nothing and no function is called', () => {
+    let calls = 0
+    const n = none() as ReturnType<typeof some<number>> | ReturnType<typeof none>
+    const out = [map(n, x => { calls++; return x }), flatMap(n, x => { calls++; return some(x) }), filter(n, () => { calls++; return true })]
+    return calls === 0 && out.every(isNone) && unwrapOr(n, 7) === 7
+  })
+
+  await test('law: the filter laws', () =>
+    samples.every(o => same(filter(o, () => true), o) && isNone(filter(o, () => false))
+      && same(filter(filter(o, x => x > -1), x => x > -1), filter(o, x => x > -1))
+      && same(filter(filter(o, x => x > -1), x => x < 3), filter(o, x => x > -1 && x < 3))))
+
+  await test('law: fold picks the case and loses nothing', () =>
+    samples.every(o => same(fold(o, () => none(), x => some(x)), o) && isSome(o) !== isNone(o)))
+
+  await test('law: left identity needs null to be a value (scenario S9 was wrong)', () => {
+    const f = (v: number | null) => some(v === null ? 'was null' : 'was a number')
+    return same(flatMap(some(null as number | null), f), f(null)) && isSome(some(null)) && isSome(some(undefined))
+  })
+
+  await test('law: a nullable value survives the round trip; a wrapped null comes back as nothing', () =>
+    [1, 0, '', null].every(v => toNullable(fromNullable(v)) === v) && isNone(fromNullable(toNullable(some(null)))))
+
+  await test('rule: an option always equals itself, also holding NaN', () => {
+    const n = some(NaN)
+    return equals(n, n) && equals(none(), none()) && !equals(some(1) as any, none() as any) && !equals(some(1), some(NaN))
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`option: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

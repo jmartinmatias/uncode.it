@@ -26,8 +26,10 @@
 ## S8: Falsy values are valid some
 - some(0).isSome() → true; some("").isSome() → true; some(false).isSome() → true
 
-## S9: null/undefined become none
-- some(null).isNone() → true; some(undefined).isNone() → true
+## S9: null and undefined are values (corrected 24 Nov 2026)
+- some(null).isSome() → true; some(undefined).isSome() → true
+- fromNullable(null).isNone() → true; fromNullable(undefined).isNone() → true
+- Until 24 Nov 2026 this scenario said some(null).isNone() → true. That contradicted SPEC.md and breaks the left identity law; see "A contradiction in this spec, settled" there.
 
 ## S10: filter
 - some(5).filter(x => x > 3) → some(5)
