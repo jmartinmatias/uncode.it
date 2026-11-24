@@ -7,8 +7,8 @@ import (
 	"errors"
 	"regexp"
 
-	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
-	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 )
 
 // Record is who did what, under which rule, and when. Detail is any value hash accepts.

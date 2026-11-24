@@ -1,0 +1,3 @@
+// cache: the brick's entry, so that every brick is imported the same way: '<name>/index'.
+export * from './cache'
+export { default } from './cache'

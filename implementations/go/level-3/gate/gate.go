@@ -6,9 +6,9 @@ package gate
 import (
 	"errors"
 
-	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
-	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
-	"github.com/jmartinmatias/uncode.it/go/level-2/record"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-2/record"
 )
 
 // Rule says whether an action needs an approval and who may give it.

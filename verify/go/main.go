@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/jmartinmatias/uncode.it/go/level-4/keeper"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
 )
 
 func main() {

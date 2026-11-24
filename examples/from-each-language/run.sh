@@ -34,7 +34,7 @@ else say python "skipped: no python3"; fi
 # ---- TypeScript: by path, run with tsx (levels 0 and 1 also come as the package @uncode/core)
 if have npx; then
     mkdir -p "$W/ts" && cat > "$W/ts/main.ts" <<TS
-import { queue } from '$R/implementations/typescript/level-3/queue/queue';
+import { queue } from '$R/implementations/typescript/level-3/queue/index';
 async function main() {
   const q = queue<number>({ retryDelayMs: 0 });
   const got: number[] = [];
@@ -55,15 +55,15 @@ module example.com/outside
 
 go 1.22
 
-require github.com/jmartinmatias/uncode.it/go/level-4/keeper v0.0.0
+require github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper v0.0.0
 
 replace (
-	github.com/jmartinmatias/uncode.it/go/level-4/keeper => $R/implementations/go/level-4/keeper
-	github.com/jmartinmatias/uncode.it/go/level-3/gate => $R/implementations/go/level-3/gate
-	github.com/jmartinmatias/uncode.it/go/level-2/record => $R/implementations/go/level-2/record
-	github.com/jmartinmatias/uncode.it/go/level-1/chain => $R/implementations/go/level-1/chain
-	github.com/jmartinmatias/uncode.it/go/level-1/signature => $R/implementations/go/level-1/signature
-	github.com/jmartinmatias/uncode.it/go/level-0/hash => $R/implementations/go/level-0/hash
+	github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper => $R/implementations/go/level-4/keeper
+	github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate => $R/implementations/go/level-3/gate
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record => $R/implementations/go/level-2/record
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain => $R/implementations/go/level-1/chain
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature => $R/implementations/go/level-1/signature
+	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash => $R/implementations/go/level-0/hash
 )
 GO
     cat > "$W/go/main.go" <<'GO'
@@ -72,7 +72,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/jmartinmatias/uncode.it/go/level-4/keeper"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
 )
 
 func main() { fmt.Println(keeper.Now(nil, "2026-11-24T00:00:00Z")) }
@@ -102,8 +102,14 @@ RS
     expect rust "Running 1" "$(cd "$W/rust" && cargo run -q 2>&1 | tail -1)"
 else say rust "skipped: no cargo"; fi
 
-# ---- lunna: one expression against a brick's file. A lunna file outside the checkout cannot `use` a brick.
+# ---- lunna: a file of one's own that uses a brick, and one expression against a brick's file
 if have python3; then
+    mkdir -p "$W/lunna" && cat > "$W/lunna/mine.lunna" <<'LN'
+use retry
+test "the third try wins" = retry_run(5, always, [failure("a"), failure("b"), success(3)]).attempts == 3
+LN
+    out="$(cd "$W/lunna" && python3 -B "$R/implementations/lunna/lunna.py" test mine.lunna 2>&1 | head -1 | cut -c1-2)"
+    expect "lunna file" "ok" "$out"
     out="$(cd "$W" && python3 -B "$R/implementations/lunna/lunna.py" eval 'retry_run(5, always, [failure("a"), success(2)]).attempts' --use "$R/implementations/lunna/level-1/retry.lunna" 2>&1 | tail -1)"
     expect lunna "2" "$out"
 fi

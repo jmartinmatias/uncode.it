@@ -669,6 +669,10 @@ def load(path):
                 up = os.path.dirname(here)
                 found = sorted(os.path.join(up, lv, d[1] + ".lunna") for lv in os.listdir(up)
                                if os.path.exists(os.path.join(up, lv, d[1] + ".lunna")))
+                if not found:  # a file outside this checkout: the bricks are in the level folders beside this runner
+                    home = os.path.dirname(os.path.abspath(__file__))
+                    found = sorted(os.path.join(home, lv, d[1] + ".lunna") for lv in os.listdir(home)
+                                   if os.path.exists(os.path.join(home, lv, d[1] + ".lunna")))
                 need(len(found) == 1, f"use {d[1]}: {'no such file' if not found else 'found in more than one level'}")
                 target = found[0]
             dep = load(target)

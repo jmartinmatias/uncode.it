@@ -167,6 +167,9 @@ npm test
 scripts/test_all.sh python go
 
 # Python needs: pip install pytest pytest-asyncio. TypeScript needs: npm ci.
+
+# Compare what the languages answer on the same inputs
+python3 scripts/cross_verify.py --all
 ```
 
 ## Lean, but for agents
@@ -181,9 +184,9 @@ Nothing is published to a package registry yet, so in every language you use the
 |---|---|---|
 | TypeScript | levels 0 and 1 as one package file; any level by path | no package above level 1 |
 | Python | a loader, `bricks.py` | no package; never put a level folder on the path |
-| Go | `require` and `replace` to the brick's folder | every brick it builds on needs its own `replace`; two styles of module path |
+| Go | `require` and `replace` to the brick's folder | every brick it builds on needs its own `replace` |
 | Rust | a path dependency on the level's crate | holds only the bricks whose rules are proved |
-| lunna | one expression against a brick's file | a lunna file outside the checkout cannot `use` a brick |
+| lunna | `use <brick>` in a file of your own, or one expression against a brick's file | it holds the rules only: no files, no clock |
 | nolo | run a `.nolo` file with the runner | a language of its own, for agents; see `specs/nolo/` |
 | Reasoning | read the brick's `pattern.md` | it is prose for a person or a model, not code |
 
@@ -204,13 +207,11 @@ import { compose } from '@uncode/core/compose';
 import { pipe } from '@uncode/core/pipe';
 ```
 
-Levels 2 and up are not in a package. Import the brick's file by its path and run with `npx tsx`:
+Levels 2 and up are not in a package. Import the brick by its path and run with `npx tsx`. Every brick is `level-N/<name>/index`:
 
 ```ts
-import { queue } from '<checkout>/implementations/typescript/level-3/queue/queue';
+import { queue } from '<checkout>/implementations/typescript/level-3/queue/index';
 ```
-
-61 bricks, among them all of levels 0 to 2, are `<name>/index.ts`; the other 36, from level 3 up, are `<name>/<name>.ts`.
 
 ### From Python
 
@@ -233,20 +234,20 @@ retry = brick(1, "retry")
 Every brick is its own module. In your `go.mod`, require it and point it at its folder:
 
 ```
-require github.com/jmartinmatias/uncode.it/go/level-4/keeper v0.0.0
+require github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper v0.0.0
 
 replace (
-	github.com/jmartinmatias/uncode.it/go/level-4/keeper => <checkout>/implementations/go/level-4/keeper
-	github.com/jmartinmatias/uncode.it/go/level-3/gate => <checkout>/implementations/go/level-3/gate
-	github.com/jmartinmatias/uncode.it/go/level-2/record => <checkout>/implementations/go/level-2/record
-	github.com/jmartinmatias/uncode.it/go/level-1/chain => <checkout>/implementations/go/level-1/chain
-	github.com/jmartinmatias/uncode.it/go/level-1/signature => <checkout>/implementations/go/level-1/signature
-	github.com/jmartinmatias/uncode.it/go/level-0/hash => <checkout>/implementations/go/level-0/hash
+	github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper => <checkout>/implementations/go/level-4/keeper
+	github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate => <checkout>/implementations/go/level-3/gate
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record => <checkout>/implementations/go/level-2/record
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain => <checkout>/implementations/go/level-1/chain
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature => <checkout>/implementations/go/level-1/signature
+	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash => <checkout>/implementations/go/level-0/hash
 )
 ```
 
 - **A brick that builds on others needs a `replace` for each of them too.** Go does not read the `replace` lines of a module you depend on. The list is the `replace` lines of the brick's own `go.mod`, and of the bricks those name. Most bricks build on nothing and need one line.
-- **Read the module's name from the brick's `go.mod`.** 65 bricks are named `github.com/jmartinmatias/uncode.it/go/level-N/<name>` and 31, queue among them, `github.com/jmartinmatias/uncode.it/implementations/go/level-N/<name>`. This is an inconsistency, not a design.
+- **A module's name is its path in the repository:** `github.com/jmartinmatias/uncode.it/implementations/go/level-N/<name>`.
 - Then `GOFLAGS=-mod=mod go run .` once, so Go writes the indirect requirements.
 
 ### From Rust
@@ -273,7 +274,13 @@ python3 implementations/lunna/lunna.py eval 'retry_run(5, always, [failure("a"),
     --use implementations/lunna/level-1/retry.lunna
 ```
 
-A file of your own can say `use retry` only when it sits in `implementations/lunna/` or in a level folder there: a lunna file outside the checkout cannot use a brick. `implementations/lunna/AGENTS.md` is the whole language on one page.
+A file of your own, anywhere, can say `use retry` and then test its own laws: a name not found beside the file is looked for among the bricks.
+
+```bash
+python3 <checkout>/implementations/lunna/lunna.py test mine.lunna
+```
+
+`implementations/lunna/AGENTS.md` is the whole language on one page.
 
 ### From nolo, and the reasoning patterns
 
@@ -283,11 +290,6 @@ nolo is a small language for agents whose every tool call goes through the gate:
 
 `examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
 
-```bash
-
-# Cross-language verification
-python3 scripts/cross_verify.py --all
-```
 
 ## L6: The Self-Building Factory
 

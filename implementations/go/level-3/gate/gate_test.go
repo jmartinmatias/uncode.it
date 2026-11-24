@@ -3,10 +3,10 @@ package gate
 import (
 	"testing"
 
-	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
-	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
-	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
-	"github.com/jmartinmatias/uncode.it/go/level-2/record"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-2/record"
 )
 
 var rules = Rules{

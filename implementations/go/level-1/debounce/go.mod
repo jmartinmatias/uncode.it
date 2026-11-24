@@ -1,3 +1,3 @@
-module github.com/jmartinmatias/uncode.it/go/level-1/debounce
+module github.com/jmartinmatias/uncode.it/implementations/go/level-1/debounce
 
 go 1.22

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
-	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 )
 
 const t0, t5 = "2026-11-22T10:00:00Z", "2026-11-22T10:05:00Z"

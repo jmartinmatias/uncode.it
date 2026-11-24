@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
-	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
-	"github.com/jmartinmatias/uncode.it/go/level-1/signature"
-	"github.com/jmartinmatias/uncode.it/go/level-3/gate"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 )
 
 type storedLink struct {

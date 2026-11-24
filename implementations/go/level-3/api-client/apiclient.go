@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	circuitbreaker "github.com/jmartinmatias/uncode.it/go/level-2/circuit-breaker"
+	circuitbreaker "github.com/jmartinmatias/uncode.it/implementations/go/level-2/circuit-breaker"
 )
 
 // ---------- Auth ----------

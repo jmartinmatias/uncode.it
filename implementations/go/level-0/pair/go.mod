@@ -1,3 +1,3 @@
-module github.com/jmartinmatias/uncode.it/go/level-0/pair
+module github.com/jmartinmatias/uncode.it/implementations/go/level-0/pair
 
 go 1.22

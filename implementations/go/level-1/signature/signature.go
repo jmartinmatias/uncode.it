@@ -9,7 +9,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 )
 
 var errSecret = errors.New("signature: a secret key is 64 hex characters")

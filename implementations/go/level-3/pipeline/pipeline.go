@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jmartinmatias/uncode.it/go/level-1/retry"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/retry"
 )
 
 // StageFunc is the function signature for a pipeline stage.

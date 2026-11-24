@@ -1,3 +1,3 @@
-module github.com/jmartinmatias/uncode.it/go/level-neg3
+module github.com/jmartinmatias/uncode.it/implementations/go/level-neg3
 
 go 1.22

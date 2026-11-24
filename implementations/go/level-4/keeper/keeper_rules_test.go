@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jmartinmatias/uncode.it/go/level-1/chain"
-	"github.com/jmartinmatias/uncode.it/go/level-3/gate"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 )
 
 func mustLoad(t *testing.T, p string) []chain.Link {

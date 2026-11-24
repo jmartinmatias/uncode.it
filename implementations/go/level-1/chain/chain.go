@@ -6,7 +6,7 @@ package chain
 import (
 	"strings"
 
-	"github.com/jmartinmatias/uncode.it/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 )
 
 // Link is one entry with the seal before it and its own seal.

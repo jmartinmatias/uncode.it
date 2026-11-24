@@ -1,3 +1,3 @@
-module github.com/jmartinmatias/uncode.it/go/level-0/compare
+module github.com/jmartinmatias/uncode.it/implementations/go/level-0/compare
 
 go 1.22
