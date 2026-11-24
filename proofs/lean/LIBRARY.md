@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 222 definitions and 613 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 225 definitions and 623 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Iter`. 84 definitions, 209 theorems.
+`import Uncode.Level2`, namespace `Iter`. 87 definitions, 219 theorems.
 
 
 ### record
@@ -1231,6 +1231,28 @@ Theorems:
 - `lens_position_inside_the_list`: Inside the list, a position lens gives back what was set, keeps the length and leaves every other position as it was.
 - `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there, and no choice of `set` that keeps the list a list can mend it.
 - `lens_scenario_custom_lens_breaks_a_law`: The custom lens in the scenarios (read the number of items, write a separate count) is not well-behaved: what is set does not read back.
+
+### matcher: a list of cases, and the first one that fits decides
+
+
+Definitions:
+
+- `Pat`: A pattern: this very value, or anything that passes a test.
+- `Pat.fits`: Whether a value fits a pattern.
+- `matchRun`: Run a matcher: the cases in order, then the default if there is one.
+
+Theorems:
+
+- `matcher_value_pattern_fits_only_that_value`: A value pattern fits that value and no other.
+- `matcher_value_pattern_is_a_test`: A value pattern is the test "is it this value?": naming a value adds nothing a test cannot say.
+- `matcher_first_match_wins`: Law "ordered matching": the first case that fits decides, whatever comes after it.
+- `matcher_nothing_fits`: When nothing fits, the default decides; with no default there is no answer (a match error).
+- `matcher_with_default_always_answers`: With a default there is always an answer.
+- `matcher_all_cases_covered_always_answers`: Exhaustive without a default: if every value fits some case, there is always an answer.
+- `matcher_later_cases_change_nothing_decided`: Adding cases at the end never changes an answer already given: later cases only catch what earlier ones let through.
+- `matcher_default_only_when_nothing_fits`: The default is used only when nothing fits: if some case fits, the default does not matter.
+- `matcher_shadowed_case_never_decides`: A case that fits nothing an earlier case does not already catch never decides: it can be taken out and no answer changes.
+- `matcher_stops_testing_at_the_first_fit`: Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases.
 
 ## Level 3: the gate
 

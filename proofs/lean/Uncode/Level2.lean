@@ -2051,4 +2051,132 @@ theorem lens_scenario_custom_lens_breaks_a_law :
 
 end lens
 
+/-! ## matcher: a list of cases, and the first one that fits decides
+
+A matcher is the level 1 `select` with one thing added: a case can name a value instead of a
+test, and then it fits exactly that value. So the rules here are taken from the select theorems.
+Patterns that take a value apart (the spec's "destructuring") and the compiler's check that no
+case is missing are outside the model.
+-/
+
+section matcher
+
+variable {α β : Type} [DecidableEq α]
+
+open Uncode.L1 (select selectTestsRun)
+
+/-- A pattern: this very value, or anything that passes a test. -/
+inductive Pat (α : Type) where
+  | value (v : α)
+  | test (p : α → Bool)
+
+/-- Whether a value fits a pattern. -/
+def Pat.fits : Pat α → α → Bool
+  | .value v, x => decide (x = v)
+  | .test p, x => p x
+
+/-- Run a matcher: the cases in order, then the default if there is one. `none` is "no match". -/
+def matchRun (cases : List (Pat α × (α → β))) (dflt : Option (α → β)) (x : α) : Option β :=
+  select (cases.map (fun c => (c.1.fits, c.2))) dflt x
+
+/-- A value pattern fits that value and no other. -/
+theorem matcher_value_pattern_fits_only_that_value (v x : α) :
+    (Pat.value v).fits x = true ↔ x = v := by
+  simp [Pat.fits]
+
+/-- A value pattern is the test "is it this value?": naming a value adds nothing a test cannot say. -/
+theorem matcher_value_pattern_is_a_test (v : α) (h : α → β) (rest : List (Pat α × (α → β)))
+    (d : Option (α → β)) (x : α) :
+    matchRun ((Pat.value v, h) :: rest) d x = matchRun ((Pat.test (fun y => decide (y = v)), h) :: rest) d x := rfl
+
+/-- Law "ordered matching": the first case that fits decides, whatever comes after it. -/
+theorem matcher_first_match_wins (before after : List (Pat α × (α → β))) (c : Pat α × (α → β))
+    (d : Option (α → β)) (x : α) (hb : ∀ b ∈ before, b.1.fits x = false) (hc : c.1.fits x = true) :
+    matchRun (before ++ c :: after) d x = some (c.2 x) := by
+  simp only [matchRun, List.map_append, List.map_cons]
+  apply Uncode.L1.select_first_match_wins
+  · intro b hb'
+    obtain ⟨b0, hb0, rfl⟩ := List.mem_map.mp hb'
+    exact hb b0 hb0
+  · exact hc
+
+/-- When nothing fits, the default decides; with no default there is no answer (a match error). -/
+theorem matcher_nothing_fits (cases : List (Pat α × (α → β))) (d : Option (α → β)) (x : α)
+    (h : ∀ c ∈ cases, c.1.fits x = false) : matchRun cases d x = d.map (fun f => f x) := by
+  apply Uncode.L1.select_nothing_matches
+  intro c hc
+  obtain ⟨c0, hc0, rfl⟩ := List.mem_map.mp hc
+  exact h c0 hc0
+
+/-- With a default there is always an answer. -/
+theorem matcher_with_default_always_answers (cases : List (Pat α × (α → β))) (d : α → β) (x : α) :
+    ∃ r, matchRun cases (some d) x = some r :=
+  Uncode.L1.select_with_default_always_answers _ d x
+
+/-- Exhaustive without a default: if every value fits some case, there is always an answer. -/
+theorem matcher_all_cases_covered_always_answers (cases : List (Pat α × (α → β))) (x : α)
+    (h : ∃ c ∈ cases, c.1.fits x = true) : (matchRun cases none x).isSome = true := by
+  induction cases with
+  | nil => obtain ⟨c, hc, _⟩ := h; cases hc
+  | cons c rest ih =>
+    by_cases hf : c.1.fits x = true
+    · simp [matchRun, select, hf]
+    · obtain ⟨c', hc', hfit⟩ := h
+      rcases List.mem_cons.mp hc' with rfl | hin
+      · exact absurd hfit hf
+      · have := ih ⟨c', hin, hfit⟩
+        simpa [matchRun, select, hf] using this
+
+/-- Adding cases at the end never changes an answer already given: later cases only catch what
+earlier ones let through. -/
+theorem matcher_later_cases_change_nothing_decided (cases more : List (Pat α × (α → β)))
+    (d : Option (α → β)) (x : α) (r : β) (h : matchRun cases none x = some r) :
+    matchRun (cases ++ more) d x = some r := by
+  simp only [matchRun, List.map_append] at *
+  rw [Uncode.L1.select_joins, h]
+
+/-- The default is used only when nothing fits: if some case fits, the default does not matter. -/
+theorem matcher_default_only_when_nothing_fits (cases : List (Pat α × (α → β)))
+    (d d' : Option (α → β)) (x : α) (h : ∃ c ∈ cases, c.1.fits x = true) :
+    matchRun cases d x = matchRun cases d' x := by
+  have hs := matcher_all_cases_covered_always_answers (β := β) cases x h
+  cases hr : matchRun cases none x with
+  | none => rw [hr] at hs; cases hs
+  | some r =>
+    have h1 := matcher_later_cases_change_nothing_decided cases [] d x r hr
+    have h2 := matcher_later_cases_change_nothing_decided cases [] d' x r hr
+    simp only [List.append_nil] at h1 h2
+    rw [h1, h2]
+
+/-- A case that fits nothing an earlier case does not already catch never decides: it can be
+taken out and no answer changes. This is the dead case behind a catch-all, or a repeated value. -/
+theorem matcher_shadowed_case_never_decides (before after : List (Pat α × (α → β)))
+    (c : Pat α × (α → β)) (d : Option (α → β)) (x : α)
+    (h : c.1.fits x = true → ∃ b ∈ before, b.1.fits x = true) :
+    matchRun (before ++ c :: after) d x = matchRun (before ++ after) d x := by
+  induction before with
+  | nil =>
+    have hc : c.1.fits x = false := by
+      cases hf : c.1.fits x with
+      | false => rfl
+      | true => obtain ⟨b, hb, _⟩ := h hf; cases hb
+    simp [matchRun, select, hc]
+  | cons b bs ih =>
+    by_cases hb : b.1.fits x = true
+    · simp [matchRun, select, hb]
+    · have ih' := ih (fun hf => by
+        obtain ⟨b', hb', hfit⟩ := h hf
+        rcases List.mem_cons.mp hb' with rfl | hin
+        · exact absurd hfit hb
+        · exact ⟨b', hin, hfit⟩)
+      simpa [matchRun, select, hb] using ih'
+
+/-- Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases. -/
+theorem matcher_stops_testing_at_the_first_fit (cases : List (Pat α × (α → β))) (x : α) :
+    selectTestsRun (cases.map (fun c => (c.1.fits, c.2))) x ≤ cases.length := by
+  have := Uncode.L1.select_tests_run_bounds (cases.map (fun c => (c.1.fits, c.2))) x
+  simpa using this
+
+end matcher
+
 end Uncode.L2

@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Matcher — Reasoning Pattern
@@ -51,6 +51,14 @@ Without matcher-thinking, you'd have a tangled decision tree: "Is it about billi
 - **Router** — Matchers are the engine inside routers: match the input, dispatch to handler
 - **Guard** — Guards are simple matchers with a boolean predicate
 - **State machine** — Match current state + event to determine the next state
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`matcher_*`) about a model; implementations are tested against them.
+- **The first case that fits decides.** Order is part of the meaning.
+- **A case that an earlier case already covers never decides.** If it matters, it is in the wrong place.
+- **Adding cases at the end cannot change answers already given.** It only catches what fell through.
+- **The fallback is used only when nothing fits.**
+- **No fallback and nothing fits is an error, not an answer.**
 
 ## Antidote
 Pattern matching works when categories are discrete and well-defined. When reality is fuzzy, continuous, or multi-dimensional, forcing discrete patterns creates false precision. A patient might have symptoms matching three different conditions simultaneously — matching to a single pattern loses critical information. Use scoring or weighted reasoning instead.

@@ -1,0 +1,32 @@
+# matcher: a list of cases, and the first one that fits decides. A case is {pat, give}: a pattern
+# and what to give when it fits. A pattern is {kind: "value", v} or {kind: "test", p}. This is the
+# level 1 select with value patterns added, as in the Lean proofs (matcher section of Level2.lean).
+# The answer is {found, out}, so that "no match" and "matched and gave nothing" stay apart.
+fn value(v) = {kind: "value", v: v}
+fn test_of(p) = {kind: "test", p: p}
+fn fits(pat, x) = if pat.kind == "value" then x == pat.v else pat.p(x)
+fn on(pat, give) = {give: give, pat: pat}
+fn run(cases, otherwise, x) = let r = fold(cases, {found: false, out: nothing}, (s, c) => if s.found then s else if fits(c.pat, x) then {found: true, out: c.give(x)} else s) in if r.found || otherwise == nothing then r else {found: true, out: otherwise(x)}
+fn tests_run(cases, x) = fold(cases, {done: false, n: 0}, (s, c) => if s.done then s else {done: fits(c.pat, x), n: s.n + 1}).n
+fn nat(n) = if n < 0 then 0 - n else n
+fn sign() = [on(test_of(x => x > 0), x => "pos"), on(test_of(x => x < 0), x => "neg")]
+# A list of cases made from a number: value patterns and tests, with answers that say which case gave them.
+fn some(seed, size) = map(range(nat(size) % 6), i => if (nat(seed) + i) % 2 == 0 then on(value((nat(seed) + i * 3) % 7), x => i) else on(test_of(x => x % 3 == (nat(seed) + i) % 3), x => i))
+fn first_fit(cases, x) = fold(range(len(cases)), nothing, (found, i) => if found != nothing then found else if fits(nth(cases, i).pat, x) then i else nothing)
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+
+test "holdout 1: a simple value match" = run([on(value(5), x => "five")], x => "other", 5).out == "five"
+test "holdout 3, 5: predicates and the default" = run(sign(), x => "zero", 5).out == "pos" && run(sign(), x => "zero", 0 - 3).out == "neg" && run(sign(), x => "zero", 0).out == "zero"
+test "holdout 8: no default, and nothing fits" = run(sign(), nothing, 0) == {found: false, out: nothing}
+test "the handler gets the value" = run([on(test_of(x => true), x => x * 2)], nothing, 5).out == 10
+test "short-circuit: tests stop at the first fit" = tests_run([on(test_of(x => false), x => 1), on(test_of(x => true), x => 2), on(test_of(x => true), x => 3)], 1) == 2
+law a_value_pattern_fits_only_that_value(v: Int, x: Int) = fits(value(v), x) == (x == v) proved "matcher_value_pattern_fits_only_that_value"
+law a_value_pattern_is_a_test(v: Int, x: Int) = run([on(value(v), y => "hit")], y => "miss", x) == run([on(test_of(y => y == v), y => "hit")], y => "miss", x) proved "matcher_value_pattern_is_a_test"
+law the_first_match_wins(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in let i = first_fit(cases, nat(x) % 7) in i == nothing || run(cases, y => "default", nat(x) % 7).out == i proved "matcher_first_match_wins"
+law nothing_fits(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in first_fit(cases, nat(x) % 7) != nothing || run(cases, y => "default", nat(x) % 7).out == "default" && !run(cases, nothing, nat(x) % 7).found proved "matcher_nothing_fits"
+law with_a_default_there_is_always_an_answer(seed: Int, size: Int, x: Int) = run(some(seed, size), y => "default", nat(x) % 7).found proved "matcher_with_default_always_answers"
+law all_cases_covered_always_answers(seed: Int, size: Int, x: Int) = let cases = some(seed, size) + [on(test_of(y => true), y => "rest")] in run(cases, nothing, nat(x) % 7).found proved "matcher_all_cases_covered_always_answers"
+law later_cases_change_nothing_decided(seed: Int, size: Int, more: Int, x: Int) = let cases = some(seed, size) in let r = run(cases, nothing, nat(x) % 7) in !r.found || run(cases + some(more, 4), y => "default", nat(x) % 7) == r proved "matcher_later_cases_change_nothing_decided"
+law the_default_only_when_nothing_fits(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in first_fit(cases, nat(x) % 7) == nothing || run(cases, y => "one default", nat(x) % 7) == run(cases, y => "another", nat(x) % 7) proved "matcher_default_only_when_nothing_fits"
+law a_shadowed_case_never_decides(seed: Int, size: Int, v: Int, x: Int) = let before = some(seed, size) + [on(test_of(y => true), y => "all")] in run(before + [on(value(nat(v) % 7), y => "dead")] + some(v, 2), y => "default", nat(x) % 7) == run(before + some(v, 2), y => "default", nat(x) % 7) proved "matcher_shadowed_case_never_decides"
+law tests_stop_at_the_first_fit(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in let i = first_fit(cases, nat(x) % 7) in tests_run(cases, nat(x) % 7) <= len(cases) && (i == nothing || tests_run(cases, nat(x) % 7) == i + 1) proved "matcher_stops_testing_at_the_first_fit"

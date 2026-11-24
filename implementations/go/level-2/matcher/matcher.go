@@ -5,7 +5,10 @@
 // and no default is set.
 package matcher
 
-import "errors"
+import (
+	"errors"
+	"reflect"
+)
 
 // ErrNoMatch is returned by a compiled matcher when no case matches and there
 // is no default handler.
@@ -83,16 +86,47 @@ func (mb *MatcherBuilder) When(pattern any, handler func(any) any) *MatcherBuild
 		pred = p
 	default:
 		target := pattern
-		pred = func(v any) bool { return v == target }
+		pred = func(v any) bool { return same(v, target) }
 	}
-	mb.cases = append(mb.cases, matchCase{pred, handler})
-	return mb
+	// A new builder each time: the one this was called on is left as it was, so a
+	// half-built matcher can be shared and extended in two directions.
+	cases := make([]matchCase, len(mb.cases), len(mb.cases)+1)
+	copy(cases, mb.cases)
+	return &MatcherBuilder{cases: append(cases, matchCase{pred, handler}), def: mb.def}
+}
+
+// same is "is it this value?" for a value pattern. Plain values are compared
+// with ==. NaN fits NaN, so that a value always fits itself. Values Go cannot
+// compare with == (slices, maps, functions) are compared by their contents
+// instead of ending the program.
+func same(a, b any) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb {
+		return false
+	}
+	if !ta.Comparable() {
+		return reflect.DeepEqual(a, b)
+	}
+	if fa, ok := a.(float64); ok {
+		fb := b.(float64)
+		return fa == fb || (fa != fa && fb != fb)
+	}
+	if fa, ok := a.(float32); ok {
+		fb := b.(float32)
+		return fa == fb || (fa != fa && fb != fb)
+	}
+	defer func() { _ = recover() }() // a comparable type holding something that is not
+	return a == b
 }
 
 // Otherwise sets the default handler.
 func (mb *MatcherBuilder) Otherwise(handler func(any) any) *MatcherBuilder {
-	mb.def = handler
-	return mb
+	cases := make([]matchCase, len(mb.cases))
+	copy(cases, mb.cases)
+	return &MatcherBuilder{cases: cases, def: handler}
 }
 
 // Build returns a compiled function that runs the match on any value.
@@ -122,7 +156,7 @@ func (mb *MatcherBuilder) Build() func(any) (any, error) {
 
 // Eq returns a predicate matching via ==.
 func Eq(target any) func(any) bool {
-	return func(v any) bool { return v == target }
+	return func(v any) bool { return same(v, target) }
 }
 
 // IsString matches string values.

@@ -176,6 +176,46 @@ async function run() {
     return threw && withDefault.build()(-1) === 'other'
   })
 
+  // ── Rules proved in Lean (matcher section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  const sign = () => matcher<number, string>().when(x => x > 0, () => 'pos').when(x => x < 0, () => 'neg')
+  await test('R1: the first case that fits decides; later cases and the default do not matter', () => {
+    const m = matcher<number, string>().when(x => x > 10, () => 'big').when(x => x > 0, () => 'pos').when(x => x > 10, () => 'never')
+    return m.otherwise(() => 'd').build()(50) === 'big' && m.otherwise(() => 'd').build()(5) === 'pos' && m.otherwise(() => 'other default').build()(50) === 'big'
+  })
+  await test('R2: nothing fits: the default decides, and without one it is a MatchError', () => {
+    let threw = false
+    try { sign().build()(0) } catch (e) { threw = e instanceof MatchError }
+    return sign().otherwise(() => 'zero').build()(0) === 'zero' && threw
+  })
+  await test('R3: a value pattern fits that value and no other, and is the test "is it this value?"', () => {
+    const byValue = matcher<unknown, string>().when(5, () => 'five').otherwise(() => 'no').build()
+    const byTest = matcher<unknown, string>().when(x => Object.is(x, 5), () => 'five').otherwise(() => 'no').build()
+    return [5, 6, '5', NaN, null].every(v => byValue(v) === byTest(v)) && byValue(5) === 'five' && byValue('5') === 'no'
+      && matcher<number, string>().when(NaN, () => 'nan').otherwise(() => 'no').build()(NaN) === 'nan'
+  })
+  await test('R4: adding cases at the end never changes an answer already given', () => {
+    const base = sign(), more = base.when(() => true, () => 'late').otherwise(() => 'd')
+    return [5, -5].every(v => base.build()(v) === more.build()(v)) && more.build()(0) === 'late'
+  })
+  await test('R5: a shadowed case never decides: taking it out changes no answer', () => {
+    const withDead = matcher<number, string>().when(() => true, () => 'all').when(5, () => 'dead').otherwise(() => 'd').build()
+    const without = matcher<number, string>().when(() => true, () => 'all').otherwise(() => 'd').build()
+    return [5, 6, -1].every(v => withDead(v) === without(v))
+  })
+  await test('R6: tests stop at the first fit; the builder is never changed by building on it', () => {
+    let tests = 0
+    const m = matcher<number, string>().when(() => { tests++; return false }, () => 'a').when(() => { tests++; return true }, () => 'b').when(() => { tests++; return true }, () => 'c').build()
+    const m1 = sign(); m1.otherwise(() => 'other'); m1.when(() => true, () => 'x')
+    let threw = false
+    try { m1.build()(0) } catch { threw = true }
+    return m(1) === 'b' && tests === 2 && threw
+  })
+  await test('R7: matching does not change the value', () => {
+    const value = Object.freeze({ a: [1, 2] })
+    return matcher<typeof value, number>().when(v => v.a.length === 2, v => v.a.length).build()(value) === 2 && value.a.length === 2
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`matcher: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

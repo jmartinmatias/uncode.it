@@ -8,6 +8,7 @@ pub mod fetcher;
 pub mod iterator;
 pub mod lens;
 pub mod list;
+pub mod matcher;
 pub mod option;
 pub mod pool;
 pub mod record;

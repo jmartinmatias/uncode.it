@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 54,
-  "theorems": 613,
-  "definitions": 222,
-  "links_between_bricks": 44
+  "bricks": 55,
+  "theorems": 623,
+  "definitions": 225,
+  "links_between_bricks": 45
  },
  "bricks": [
   {
@@ -3753,7 +3753,8 @@
     "L0/constant"
    ],
    "used_by": [
-    "L1/if-then"
+    "L1/if-then",
+    "L2/matcher"
    ]
   },
   {
@@ -8528,6 +8529,165 @@
     }
    ],
    "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L2/matcher",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "matcher",
+   "plain": "A list of cases, and the first one that fits decides",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Pat",
+     "full": "Uncode.L2.Pat",
+     "says": "A pattern: this very value, or anything that passes a test.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "Pat.fits",
+     "full": "Uncode.L2.Pat.fits",
+     "says": "Whether a value fits a pattern.",
+     "uses": [
+      "Uncode.L2.Pat"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "matchRun",
+     "full": "Uncode.L2.matchRun",
+     "says": "Run a matcher: the cases in order, then the default if there is one.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_value_pattern_fits_only_that_value",
+     "full": "Uncode.L2.matcher_value_pattern_fits_only_that_value",
+     "says": "A value pattern fits that value and no other.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_value_pattern_is_a_test",
+     "full": "Uncode.L2.matcher_value_pattern_is_a_test",
+     "says": "A value pattern is the test \"is it this value?\": naming a value adds nothing a test cannot say.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_first_match_wins",
+     "full": "Uncode.L2.matcher_first_match_wins",
+     "says": "Law \"ordered matching\": the first case that fits decides, whatever comes after it.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L1.select_first_match_wins",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_nothing_fits",
+     "full": "Uncode.L2.matcher_nothing_fits",
+     "says": "When nothing fits, the default decides; with no default there is no answer (a match error).",
+     "uses": [
+      "Uncode.L1.select_nothing_matches",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_with_default_always_answers",
+     "full": "Uncode.L2.matcher_with_default_always_answers",
+     "says": "With a default there is always an answer.",
+     "uses": [
+      "Uncode.L1.select_with_default_always_answers",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_all_cases_covered_always_answers",
+     "full": "Uncode.L2.matcher_all_cases_covered_always_answers",
+     "says": "Exhaustive without a default: if every value fits some case, there is always an answer.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_later_cases_change_nothing_decided",
+     "full": "Uncode.L2.matcher_later_cases_change_nothing_decided",
+     "says": "Adding cases at the end never changes an answer already given: later cases only catch what earlier ones let through.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L1.select_joins",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_default_only_when_nothing_fits",
+     "full": "Uncode.L2.matcher_default_only_when_nothing_fits",
+     "says": "The default is used only when nothing fits: if some case fits, the default does not matter.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun",
+      "Uncode.L2.matcher_all_cases_covered_always_answers",
+      "Uncode.L2.matcher_later_cases_change_nothing_decided"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_shadowed_case_never_decides",
+     "full": "Uncode.L2.matcher_shadowed_case_never_decides",
+     "says": "A case that fits nothing an earlier case does not already catch never decides: it can be taken out and no answer changes.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_stops_testing_at_the_first_fit",
+     "full": "Uncode.L2.matcher_stops_testing_at_the_first_fit",
+     "says": "Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases.",
+     "uses": [
+      "Uncode.L1.selectTestsRun",
+      "Uncode.L1.select_tests_run_bounds",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L1/select"
+   ],
    "used_by": []
   },
   {

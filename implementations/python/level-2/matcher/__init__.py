@@ -7,10 +7,12 @@ predicates without complex if/else chains.
 Pattern resolution order:
     1. **Type patterns** — ``isinstance(value, pattern)`` when pattern is a type.
     2. **Compiled regex** — ``pattern.match(str(value))`` for ``re.Pattern``.
-    3. **Callable predicates** — ``bool(pattern(value))``, but built-in types
-       passed as callables are detected via ``builtins`` and treated as type
-       patterns.
-    4. **Literal values** — ``value == pattern`` for everything else.
+    3. **Callable predicates** — ``bool(pattern(value))``. A built-in function
+       such as ``callable`` or ``any`` is a predicate like any other.
+    4. **Literal values** — equal to the pattern, for everything else.
+
+    Two rules from level 0 hold in 1 and 4: ``True`` and ``False`` are booleans,
+    not numbers, and NaN fits NaN.
 
     If a pattern check raises, it is silently treated as a non-match.
 """
@@ -51,14 +53,29 @@ class MatchCase:
 # ── Pattern matching logic ───────────────────────────────────────────────
 
 def _is_builtin_type(obj: Any) -> bool:
-    """Return ``True`` if *obj* is a built-in type like ``int``, ``str``."""
-    return (
-        isinstance(obj, type)
-        or (
-            hasattr(obj, '__name__')
-            and getattr(builtins, getattr(obj, '__name__', ''), None) is obj
-        )
-    )
+    """Return ``True`` if *obj* is a type like ``int`` or ``str``.
+
+    A built-in *function* such as ``callable``, ``any`` or ``len`` is not a type:
+    it is a predicate like any other. (It used to be taken for a type, and then
+    never matched anything.)
+    """
+    return isinstance(obj, type)
+
+
+def _fits_type(value: Any, pattern: type) -> bool:
+    """``isinstance``, except that ``True`` and ``False`` are booleans and not numbers,
+    as at level 0 where every value has exactly one kind."""
+    if isinstance(value, bool) and pattern is not bool and pattern is not object:
+        return False
+    return isinstance(value, pattern)
+
+
+def _same_value(value: Any, pattern: Any) -> bool:
+    """Equality for a literal pattern, following the level 0 rule for equals: a boolean
+    never equals a number, and NaN fits NaN, so that a value always fits itself."""
+    if isinstance(value, bool) != isinstance(pattern, bool):
+        return False
+    return value == pattern or (value != value and pattern != pattern)
 
 
 _RE_TYPE = type(re.compile(''))
@@ -68,16 +85,13 @@ def _matches_pattern(value: Any, pattern: Any, guard: Optional[Callable] = None)
     """Check if *value* matches *pattern* (and optional *guard*)."""
     try:
         if isinstance(pattern, type):
-            matched = isinstance(value, pattern)
+            matched = _fits_type(value, pattern)
         elif isinstance(pattern, _RE_TYPE):
             matched = bool(pattern.match(str(value))) if isinstance(value, str) else False
         elif callable(pattern):
-            if _is_builtin_type(pattern):
-                matched = isinstance(value, pattern)
-            else:
-                matched = bool(pattern(value))
+            matched = bool(pattern(value))
         else:
-            matched = value == pattern
+            matched = _same_value(value, pattern)
 
         if matched and guard is not None:
             matched = bool(guard(value))

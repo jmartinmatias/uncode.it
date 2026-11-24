@@ -562,3 +562,51 @@ class TestFluentAPIUsage:
                  .default(lambda d: "inactive"))
         
         assert result == "high activity"
+
+class TestProvedRules:
+    """Rules proved in Lean (matcher section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    def test_the_first_case_that_fits_decides(self):
+        run = lambda v, d: match(v).case(lambda x: x > 10, lambda x: 'big').case(lambda x: x > 0, lambda x: 'pos').case(lambda x: x > 10, lambda x: 'never').default(d)
+        assert run(50, lambda x: 'd') == 'big' and run(5, lambda x: 'd') == 'pos' and run(50, lambda x: 'other default') == 'big'
+
+    def test_nothing_fits(self):
+        assert match(0).case(lambda x: x > 0, lambda x: 'pos').default(lambda x: 'zero') == 'zero'
+        with pytest.raises(MatchError):
+            match(0).case(lambda x: x > 0, lambda x: 'pos').execute(exhaustive=True)
+
+    def test_a_value_pattern_fits_that_value_and_no_other(self):
+        by_value = lambda v: match(v).case(5, lambda x: 'five').default(lambda x: 'no')
+        assert by_value(5) == 'five' and by_value(6) == 'no' and by_value('5') == 'no'
+        nan = float('nan')
+        assert match(nan).case(float('nan'), lambda x: 'nan').default(lambda x: 'no') == 'nan'   # a value fits itself
+        assert match(True).case(1, lambda x: 'one').default(lambda x: 'no') == 'no'              # a boolean is not a number
+        assert match(1).case(True, lambda x: 'true').default(lambda x: 'no') == 'no'
+        assert match(True).case(True, lambda x: 'true').default(lambda x: 'no') == 'true'
+
+    def test_type_patterns_follow_level_0(self):
+        assert match(True).case(int, lambda x: 'int').case(bool, lambda x: 'bool').default(lambda x: 'no') == 'bool'
+        assert match(3).case(bool, lambda x: 'bool').case(int, lambda x: 'int').default(lambda x: 'no') == 'int'
+        assert match(True).case(object, lambda x: 'anything').default(lambda x: 'no') == 'anything'
+
+    def test_a_built_in_function_is_a_predicate_like_any_other(self):
+        assert match(len).case(callable, lambda x: 'yes').default(lambda x: 'no') == 'yes'
+        assert match([0, 1]).case(any, lambda x: 'yes').default(lambda x: 'no') == 'yes'
+        assert match([0, 0]).case(any, lambda x: 'yes').default(lambda x: 'no') == 'no'
+
+    def test_later_cases_change_nothing_decided_and_a_shadowed_case_never_decides(self):
+        for v in (5, -5):
+            base = match(v).case(lambda x: x > 0, lambda x: 'pos').case(lambda x: x < 0, lambda x: 'neg').default(lambda x: 'd')
+            more = match(v).case(lambda x: x > 0, lambda x: 'pos').case(lambda x: x < 0, lambda x: 'neg').case(lambda x: True, lambda x: 'late').default(lambda x: 'd')
+            assert base == more
+        for v in (5, 6, -1):
+            with_dead = match(v).case(lambda x: True, lambda x: 'all').case(5, lambda x: 'dead').default(lambda x: 'd')
+            assert with_dead == match(v).case(lambda x: True, lambda x: 'all').default(lambda x: 'd')
+
+    def test_tests_stop_at_the_first_fit(self):
+        seen = []
+        yes = lambda tag: (lambda x: seen.append(tag) or True)
+        no = lambda tag: (lambda x: seen.append(tag) and False)
+        assert match(1).case(no('a'), lambda x: 'a').case(yes('b'), lambda x: 'b').case(yes('c'), lambda x: 'c').default(lambda x: 'd') == 'b'
+        assert seen == ['a', 'b']
