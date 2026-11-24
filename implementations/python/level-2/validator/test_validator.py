@@ -498,3 +498,80 @@ class TestEdgeCases:
         
         with pytest.raises(ValueError, match="Intentional error"):
             throwing_validator("throw")
+
+class TestProvedRules:
+    """Rules proved in Lean (validator section of proofs/lean/Uncode/Level2.lean), about a model.
+
+    These tests hold this code to them. Python has the stop-at-first-error mode, `and`, `or`
+    and `map`; the collect-all form with a list of messages is not built here.
+    """
+
+    A = staticmethod(validator(lambda x: x > 0, "positive"))
+    B = staticmethod(validator(lambda x: x % 2 == 0, "even"))
+    C = staticmethod(validator(lambda x: x < 100, "under 100"))
+    INPUTS = [-3, -2, 0, 1, 2, 50, 101, 200]
+    PASS = staticmethod(lambda x: Ok(x))
+
+    def test_and_can_be_bracketed_either_way(self):
+        for x in self.INPUTS:
+            left = and_validators(and_validators(self.A, self.B), self.C)(x)
+            right = and_validators(self.A, and_validators(self.B, self.C))(x)
+            assert left == right == validate(x, self.A, self.B, self.C)
+
+    def test_the_always_pass_validator_changes_nothing(self):
+        for x in self.INPUTS:
+            assert and_validators(self.PASS, self.A)(x) == self.A(x) == and_validators(self.A, self.PASS)(x)
+            assert validate(x) == Ok(x)
+
+    def test_the_first_failure_wins_and_nothing_after_it_runs(self):
+        calls = []
+        spy = validator(lambda x: calls.append(x) or True, "never")
+        assert validate(-3, self.A, spy, self.B) == Err("positive")
+        assert calls == []
+
+    def test_and_passes_exactly_when_both_pass(self):
+        for x in self.INPUTS:
+            both = self.A(x).is_ok() and self.B(x).is_ok()
+            assert and_validators(self.A, self.B)(x).is_ok() == both
+
+    def test_or_can_be_bracketed_either_way_on_pass_or_fail(self):
+        for x in self.INPUTS:
+            left = or_validators(or_validators(self.A, self.B), self.C)(x)
+            right = or_validators(self.A, or_validators(self.B, self.C))(x)
+            assert left.is_ok() == right.is_ok() == any(v(x).is_ok() for v in (self.A, self.B, self.C))
+
+    def test_or_first_pass_wins_and_the_second_is_not_run(self):
+        calls = []
+        spy = validator(lambda x: calls.append(x) or True, "never")
+        assert or_validators(self.A, spy)(5) == Ok(5)
+        assert calls == []
+
+    def test_or_keeps_every_message_when_both_fail(self):
+        failed = or_validators(self.A, self.B)(-3)
+        assert failed.is_err()
+        assert "positive" in failed.unwrap_err() and "even" in failed.unwrap_err()
+
+    def test_map_identity_and_a_failure_passes_through(self):
+        for x in self.INPUTS:
+            assert map_validator(self.A, lambda v: v)(x) == self.A(x)
+        calls = []
+        assert map_validator(self.A, calls.append)(-1) == Err("positive")
+        assert calls == []
+
+    def test_the_two_modes_agree_on_pass_or_fail(self):
+        for x in self.INPUTS:
+            assert validate(x, self.A, self.B, self.C).is_ok() == validate_all_errors(x, self.A, self.B, self.C).is_ok()
+
+    def test_the_first_error_is_the_first_one_collected(self):
+        for x in self.INPUTS:
+            first = validate(x, self.A, self.B, self.C)
+            if first.is_err():
+                assert validate_all_errors(x, self.A, self.B, self.C).unwrap_err().split("; ")[0] == first.unwrap_err()
+
+    def test_an_async_check_in_the_plain_validator_is_refused_not_passed_unchecked(self):
+        async def is_positive_later(x):
+            return x > 0
+
+        v = validator(is_positive_later, "positive")
+        with pytest.raises(TypeError):
+            v(-5)

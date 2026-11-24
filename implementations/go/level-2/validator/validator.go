@@ -49,22 +49,39 @@ func NewRuleDynamic[T any](check func(T) bool, msgFn func(T) string) Rule[T] {
 }
 
 // Validator[T] is a composable validator that collects all errors by default.
+//
+// Rules proved in Lean (validator section of proofs/lean/Uncode/Level2.lean), about a model:
+// collect-all passes exactly when every rule passes; its messages are those of the failing
+// rules, in order, none invented and none dropped; stopping at the first failure gives the
+// first of those messages; the two modes never disagree on pass or fail; And and Or can be
+// bracketed either way; when both sides of an Or fail, the messages of both are kept.
+// This code is tested against those rules, not proved.
 type Validator[T any] struct {
-	rules []Rule[T]
+	// Each part gives the messages for what is wrong, or none. A rule is a part that gives
+	// at most one message; an Or is a part that may give several.
+	parts []func(T) []string
 }
 
 // New creates a Validator from the given rules.
 func New[T any](rules ...Rule[T]) *Validator[T] {
-	return &Validator[T]{rules: rules}
+	parts := make([]func(T) []string, len(rules))
+	for i, r := range rules {
+		r := r
+		parts[i] = func(value T) []string {
+			if r.Check(value) {
+				return nil
+			}
+			return []string{r.Message(value)}
+		}
+	}
+	return &Validator[T]{parts: parts}
 }
 
-// Validate runs all rules against value, collecting every error.
+// Validate runs every rule against value and collects every error (no short-circuit).
 func (v *Validator[T]) Validate(value T) ValidationResult[T] {
 	var errs []string
-	for _, r := range v.rules {
-		if !r.Check(value) {
-			errs = append(errs, r.Message(value))
-		}
+	for _, part := range v.parts {
+		errs = append(errs, part(value)...)
 	}
 	if len(errs) > 0 {
 		return ValidationResult[T]{errors: errs}
@@ -72,42 +89,44 @@ func (v *Validator[T]) Validate(value T) ValidationResult[T] {
 	return ValidationResult[T]{ok: true, value: value}
 }
 
-// Call is an alias for Validate, making Validator usable as a function.
+// Call is an alias for Validate, allowing the validator to be used as a function.
 func (v *Validator[T]) Call(value T) ValidationResult[T] {
 	return v.Validate(value)
 }
 
-// ValidateShortCircuit stops at the first failing rule.
+// ValidateShortCircuit stops at the first part that fails and gives its messages.
 func (v *Validator[T]) ValidateShortCircuit(value T) ValidationResult[T] {
-	for _, r := range v.rules {
-		if !r.Check(value) {
-			return ValidationResult[T]{errors: []string{r.Message(value)}}
+	for _, part := range v.parts {
+		if errs := part(value); len(errs) > 0 {
+			return ValidationResult[T]{errors: errs}
 		}
 	}
 	return ValidationResult[T]{ok: true, value: value}
 }
 
-// And combines this validator with another, running all rules from both.
+// And combines two validators: all rules from both must pass.
 func (v *Validator[T]) And(other *Validator[T]) *Validator[T] {
-	combined := make([]Rule[T], 0, len(v.rules)+len(other.rules))
-	combined = append(combined, v.rules...)
-	combined = append(combined, other.rules...)
-	return &Validator[T]{rules: combined}
+	combined := make([]func(T) []string, 0, len(v.parts)+len(other.parts))
+	combined = append(combined, v.parts...)
+	combined = append(combined, other.parts...)
+	return &Validator[T]{parts: combined}
 }
 
-// Or returns a validator that passes if either validator passes.
-// If both fail, returns "neither validator passed".
+// Or creates a validator that passes if either validator passes. The second is tried only
+// if the first fails. If both fail, the messages of both are kept, the first side's first.
+// Until 24 Nov 2026 both lists were replaced by the fixed text "neither validator passed".
 func (v *Validator[T]) Or(other *Validator[T]) *Validator[T] {
-	return &Validator[T]{
-		rules: []Rule[T]{
-			{
-				Check: func(val T) bool {
-					return v.Validate(val).ok || other.Validate(val).ok
-				},
-				Message: func(T) string { return "neither validator passed" },
-			},
-		},
-	}
+	return &Validator[T]{parts: []func(T) []string{func(value T) []string {
+		first := v.Validate(value)
+		if first.ok {
+			return nil
+		}
+		second := other.Validate(value)
+		if second.ok {
+			return nil
+		}
+		return append(append([]string{}, first.errors...), second.errors...)
+	}}}
 }
 
 // Validate applies multiple validators with short-circuit on first failure.

@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Validator — Reasoning Pattern
@@ -56,6 +56,15 @@ The hiring manager doesn't need to remember all criteria. The composed validator
 - **And/Or** — Boolean composition of validators
 - **Option** — Validate only if the value is present (Some); skip validation for None
 - **Matcher** — Match the type first, then validate with type-specific validators
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`validator_*`, `validate_*`, `collect_*`) about a model; implementations are tested against them.
+- **Decide first which answer you owe: the first thing wrong, or everything wrong.** The two always agree on whether something is wrong at all.
+- **If you report everything, report one message per failed check, in the order of the checks.** Never a message for a check that passed, never a failed check without a message.
+- **If you stop at the first failure, do none of the later checks**, and what you report is the first item the full list would have had.
+- **"Either of these" keeps both reasons when both fail.** Do not replace them with "neither worked".
+- **A value that passes comes back unchanged**, unless changing it is a named step.
+- **A check that has not finished is not a pass.**
 
 ## Antidote
 Validation is backward-looking: it checks what is against what should be. It doesn't help you discover what should be. Over-reliance on validation creates rigidity — you reject novel inputs that don't fit your existing criteria but might be exactly what you need. Leave room for inputs that fail validation but deserve consideration anyway.

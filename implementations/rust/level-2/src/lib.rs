@@ -4,3 +4,4 @@
 pub mod option;
 pub mod record;
 pub mod result;
+pub mod validator;

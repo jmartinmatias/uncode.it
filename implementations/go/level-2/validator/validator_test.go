@@ -2,6 +2,7 @@ package validator
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -247,6 +248,93 @@ func TestStringValidation(t *testing.T) {
 						tt.input, result.IsOk(), tt.wantOk, result.GetErrors())
 				}
 			})
+		}
+	})
+}
+
+// Rules proved in Lean (validator section of proofs/lean/Uncode/Level2.lean), about a model.
+// These tests hold this code to them.
+func TestProvedRules(t *testing.T) {
+	rules := []Rule[int]{
+		NewRule(func(x int) bool { return x > 0 }, "positive"),
+		NewRuleDynamic(func(x int) bool { return x%2 == 0 }, func(x int) string { return strconv.Itoa(x) + " is odd" }),
+		NewRule(func(x int) bool { return x < 100 }, "under 100"),
+	}
+	inputs := []int{-3, -2, 0, 1, 2, 50, 101, 200}
+	failing := func(x int) []string {
+		var out []string
+		for _, r := range rules {
+			if !r.Check(x) {
+				out = append(out, r.Message(x))
+			}
+		}
+		return out
+	}
+	a, b, c := New(rules[0]), New(rules[1]), New(rules[2])
+
+	for _, x := range inputs {
+		want := failing(x)
+		all := New(rules...).Validate(x)
+		if all.IsOk() != (len(want) == 0) || !reflect.DeepEqual(all.GetErrors(), want) {
+			t.Errorf("collect-all(%d) = %v, want %v", x, all.GetErrors(), want)
+		}
+		if all.IsOk() && all.GetValue() != x {
+			t.Errorf("collect-all(%d) gave back %d", x, all.GetValue())
+		}
+		first := New(rules...).ValidateShortCircuit(x)
+		if first.IsOk() != all.IsOk() {
+			t.Errorf("the two modes disagree on %d", x)
+		}
+		if !first.IsOk() && (len(first.GetErrors()) != 1 || first.GetErrors()[0] != want[0]) {
+			t.Errorf("first error of %d = %v, want %q", x, first.GetErrors(), want[0])
+		}
+		if !reflect.DeepEqual(a.And(b).And(c).Validate(x).GetErrors(), want) || !reflect.DeepEqual(a.And(b.And(c)).Validate(x).GetErrors(), want) {
+			t.Errorf("and bracketing on %d", x)
+		}
+		if !reflect.DeepEqual(New[int]().And(a).Validate(x).GetErrors(), a.Validate(x).GetErrors()) {
+			t.Errorf("empty validator is not the identity of and on %d", x)
+		}
+		left, right := a.Or(b).Or(c).Validate(x), a.Or(b.Or(c)).Validate(x)
+		anyPass := a.Validate(x).IsOk() || b.Validate(x).IsOk() || c.Validate(x).IsOk()
+		if left.IsOk() != anyPass || right.IsOk() != anyPass || !reflect.DeepEqual(left.GetErrors(), right.GetErrors()) {
+			t.Errorf("or bracketing on %d: %v / %v", x, left.GetErrors(), right.GetErrors())
+		}
+	}
+
+	t.Run("or keeps every message when both sides fail", func(t *testing.T) {
+		got := a.Or(b).Validate(-3).GetErrors()
+		if !reflect.DeepEqual(got, []string{"positive", "-3 is odd"}) {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("or: the first pass wins and the second is not run", func(t *testing.T) {
+		calls := 0
+		spy := New(NewRule(func(int) bool { calls++; return true }, "never"))
+		if !a.Or(spy).Validate(5).IsOk() || calls != 0 {
+			t.Errorf("calls=%d", calls)
+		}
+	})
+
+	t.Run("stop-at-first: nothing after the first failure runs", func(t *testing.T) {
+		calls := 0
+		spy := NewRule(func(int) bool { calls++; return true }, "never")
+		New(rules[0], spy).ValidateShortCircuit(-3)
+		if calls != 0 {
+			t.Errorf("calls=%d", calls)
+		}
+	})
+
+	t.Run("collect-all: every rule is looked at exactly once", func(t *testing.T) {
+		calls := 0
+		counted := make([]Rule[int], len(rules))
+		for i, r := range rules {
+			r := r
+			counted[i] = NewRule(func(x int) bool { calls++; return r.Check(x) }, "m")
+		}
+		New(counted...).Validate(-3)
+		if calls != len(rules) {
+			t.Errorf("calls=%d", calls)
 		}
 	})
 }

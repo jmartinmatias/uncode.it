@@ -415,4 +415,209 @@ theorem option_equals_symmetric (eq : α → α → Bool) (h : ∀ a b, eq a b =
 
 end option
 
+/-! ## validator: checks that give back the value or say what is wrong
+
+A validator takes a value and gives a result: the value, or a list of messages. There are two ways
+to run several. `validate` stops at the first that fails. `validateAll` runs every rule and collects
+every message. The theorems at the end tie the two together: they always agree on pass or fail. -/
+
+section validator
+
+variable {α μ : Type}
+
+open Res
+
+/-- A validator: the value back, or the messages that say what is wrong with it. -/
+abbrev V (α μ : Type) := α → Res α (List μ)
+
+/-- Both must pass, the first one first. The second sees what the first gave back. -/
+def vAnd (v1 v2 : V α μ) : V α μ := fun x => (v1 x).flatMap v2
+
+/-- The validator that always passes. -/
+def vPass : V α μ := fun x => ok x
+
+/-- Either may pass, the first one first. If both fail, the messages of both are kept. -/
+def vOr (v1 v2 : V α μ) : V α μ := fun x =>
+  match v1 x with
+  | ok a => ok a
+  | err e1 =>
+    match v2 x with
+    | ok a => ok a
+    | err e2 => err (e1 ++ e2)
+
+/-- The validator that always fails, with nothing to say. -/
+def vFail : V α μ := fun _ => err []
+
+/-- Change the value after it has passed. -/
+def vMap (v : V α μ) (f : α → α) : V α μ := fun x => (v x).map f
+
+/-- Run them in order and stop at the first that fails. -/
+def validate : List (V α μ) → V α μ
+  | [] => vPass
+  | v :: vs => vAnd v (validate vs)
+
+/-- A rule: a check, and the message to give when the check fails. -/
+structure VRule (α μ : Type) where
+  check : α → Bool
+  msg : α → μ
+
+/-- A rule as a validator: the value itself, or its one message. -/
+def ofRule (r : VRule α μ) : V α μ := fun x => if r.check x then ok x else err [r.msg x]
+
+/-- The messages of every rule that fails, in the order of the rules. -/
+def collect (rs : List (VRule α μ)) (x : α) : List μ :=
+  (rs.filter (fun r => !r.check x)).map (fun r => r.msg x)
+
+/-- Run every rule, whatever the others said, and give every message. -/
+def validateAll (rs : List (VRule α μ)) : V α μ := fun x =>
+  match collect rs x with
+  | [] => ok x
+  | m :: ms => err (m :: ms)
+
+/-- Combining with "and" can be bracketed either way. -/
+theorem validator_and_associative (a b c : V α μ) : vAnd (vAnd a b) c = vAnd a (vAnd b c) := by
+  funext x
+  simp only [vAnd]
+  cases a x <;> rfl
+
+/-- The validator that always passes changes nothing when "and"-ed on either side. -/
+theorem validator_and_identity (v : V α μ) : vAnd vPass v = v ∧ vAnd v vPass = v := by
+  refine ⟨rfl, ?_⟩
+  funext x
+  simp only [vAnd]
+  cases v x <;> rfl
+
+/-- With "and", the first failure is the answer and the second validator is not used. -/
+theorem validator_and_first_failure_wins (v1 v2 w : V α μ) (x : α) (e : List μ) (h : v1 x = err e) :
+    vAnd v1 v2 x = err e ∧ vAnd v1 v2 x = vAnd v1 w x := by
+  simp [vAnd, h, Res.flatMap]
+
+/-- "and" passes exactly when the first passes and the second passes on what the first gave back. -/
+theorem validator_and_passes_iff (v1 v2 : V α μ) (x c : α) :
+    vAnd v1 v2 x = ok c ↔ ∃ b, v1 x = ok b ∧ v2 b = ok c := by
+  simp only [vAnd]
+  cases h : v1 x with
+  | ok b => simp [Res.flatMap]
+  | err e => simp [Res.flatMap]
+
+/-- Combining with "or" can be bracketed either way. -/
+theorem validator_or_associative (a b c : V α μ) : vOr (vOr a b) c = vOr a (vOr b c) := by
+  funext x
+  simp only [vOr]
+  cases a x <;> cases b x <;> cases c x <;> simp
+
+/-- The validator that always fails changes nothing when "or"-ed on either side. -/
+theorem validator_or_identity (v : V α μ) : vOr vFail v = v ∧ vOr v vFail = v := by
+  constructor <;> funext x <;> simp only [vOr, vFail] <;> cases v x <;> simp
+
+/-- With "or", the first pass is the answer and the second validator is not used. -/
+theorem validator_or_first_pass_wins (v1 v2 w : V α μ) (x a : α) (h : v1 x = ok a) :
+    vOr v1 v2 x = ok a ∧ vOr v1 v2 x = vOr v1 w x := by
+  simp [vOr, h]
+
+/-- When both sides of an "or" fail, no message is lost: both lists come out, first side first. -/
+theorem validator_or_keeps_every_message (v1 v2 : V α μ) (x : α) (e1 e2 : List μ)
+    (h1 : v1 x = err e1) (h2 : v2 x = err e2) : vOr v1 v2 x = err (e1 ++ e2) := by
+  simp [vOr, h1, h2]
+
+/-- Changing the value with "do nothing" changes nothing, and a failure passes through a change untouched. -/
+theorem validator_map_identity_and_failure (v : V α μ) (f : α → α) (x : α) (e : List μ) (h : v x = err e) :
+    vMap v id = v ∧ vMap v f x = err e := by
+  refine ⟨?_, by simp [vMap, h, Res.map]⟩
+  funext y
+  simp only [vMap]
+  cases v y <;> rfl
+
+/-- No validators at all: the value passes, unchanged. -/
+theorem validate_nothing_passes (x : α) : validate ([] : List (V α μ)) x = ok x := rfl
+
+/-- Running two lists one after the other is the "and" of running each. -/
+theorem validate_append (vs ws : List (V α μ)) : validate (vs ++ ws) = vAnd (validate vs) (validate ws) := by
+  induction vs with
+  | nil => exact (validator_and_identity (validate ws)).1.symm
+  | cons v rest ih =>
+    simp only [List.cons_append, validate, ih]
+    exact (validator_and_associative v (validate rest) (validate ws)).symm
+
+/-- The messages of two lists of rules are the messages of the first, then of the second. -/
+theorem collect_append (rs1 rs2 : List (VRule α μ)) (x : α) :
+    collect (rs1 ++ rs2) x = collect rs1 x ++ collect rs2 x := by
+  simp [collect]
+
+/-- Every message that comes out belongs to a rule that failed. None is invented. -/
+theorem collect_only_failing_rules (rs : List (VRule α μ)) (x : α) (m : μ) (h : m ∈ collect rs x) :
+    ∃ r ∈ rs, r.check x = false ∧ r.msg x = m := by
+  simp only [collect, List.mem_map, List.mem_filter] at h
+  obtain ⟨r, ⟨hr, hc⟩, hm⟩ := h
+  exact ⟨r, hr, by simpa using hc, hm⟩
+
+/-- One message per failing rule: none dropped, none repeated. -/
+theorem collect_one_message_per_failing_rule (rs : List (VRule α μ)) (x : α) :
+    (collect rs x).length = (rs.filter (fun r => !r.check x)).length := by
+  simp [collect]
+
+/-- There is nothing to report exactly when every rule passes. -/
+theorem collect_empty_iff_all_pass (rs : List (VRule α μ)) (x : α) :
+    collect rs x = [] ↔ ∀ r ∈ rs, r.check x = true := by
+  simp [collect, List.filter_eq_nil_iff]
+
+/-- Collect-all passes exactly when every rule passes, and then gives the value back as it was. -/
+theorem validateAll_passes_iff (rs : List (VRule α μ)) (x y : α) :
+    validateAll rs x = ok y ↔ (∀ r ∈ rs, r.check x = true) ∧ y = x := by
+  rw [← collect_empty_iff_all_pass]
+  simp only [validateAll]
+  cases h : collect rs x with
+  | nil => simp [eq_comm]
+  | cons m ms => simp
+
+/-- When collect-all fails, what it gives is exactly the list of failing rules' messages, and it is not empty. -/
+theorem validateAll_failure_is_every_message (rs : List (VRule α μ)) (x : α) (es : List μ)
+    (h : validateAll rs x = err es) : es = collect rs x ∧ es ≠ [] := by
+  simp only [validateAll] at h
+  cases hc : collect rs x with
+  | nil => simp [hc] at h
+  | cons m ms => simp [hc] at h; simp [← h]
+
+/-- No rules at all: the value passes. -/
+theorem validateAll_nothing_passes (x : α) : validateAll ([] : List (VRule α μ)) x = ok x := rfl
+
+theorem validate_rules_cons (r : VRule α μ) (rs : List (VRule α μ)) (x : α) :
+    validate ((r :: rs).map ofRule) x
+      = if r.check x then validate (rs.map ofRule) x else err [r.msg x] := by
+  simp only [List.map_cons, validate, vAnd, ofRule]
+  by_cases h : r.check x = true <;> simp [h, Res.flatMap]
+
+/-- The two ways of running rules never disagree on pass or fail. -/
+theorem validator_modes_agree (rs : List (VRule α μ)) (x : α) :
+    (validate (rs.map ofRule) x).isOk = (validateAll rs x).isOk := by
+  induction rs with
+  | nil => rfl
+  | cons r rest ih =>
+    rw [validate_rules_cons]
+    by_cases h : r.check x = true
+    · simp only [h, if_true, ih]
+      simp only [validateAll, collect, List.filter_cons, h, Bool.not_true]
+      rfl
+    · have hf : r.check x = false := by simpa using h
+      simp only [hf, validateAll, collect, List.filter_cons, Bool.not_false]
+      rfl
+
+/-- Stopping at the first failure gives exactly the first message that collect-all would give. -/
+theorem validator_first_error_is_first_collected (rs : List (VRule α μ)) (x : α) (e : List μ)
+    (h : validate (rs.map ofRule) x = err e) : ∃ m rest, e = [m] ∧ collect rs x = m :: rest := by
+  induction rs with
+  | nil => simp [validate, vPass] at h
+  | cons r rest ih =>
+    rw [validate_rules_cons] at h
+    by_cases hc : r.check x = true
+    · simp only [hc, if_true] at h
+      obtain ⟨m, more, he, hcol⟩ := ih h
+      exact ⟨m, more, he, by simpa [collect, List.filter_cons, hc] using hcol⟩
+    · have hf : r.check x = false := by simpa using hc
+      simp only [hf] at h
+      refine ⟨r.msg x, collect rest x, ?_, by simp [collect, hf]⟩
+      simpa using h.symm
+
+end validator
+
 end Uncode.L2

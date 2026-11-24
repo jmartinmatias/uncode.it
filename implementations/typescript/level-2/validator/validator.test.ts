@@ -148,6 +148,56 @@ async function run() {
     return combined(50).isOk() === true && combined(51).isOk() === false
   })
 
+  // Rules proved in Lean (validator section of proofs/lean/Uncode/Level2.lean); this code is tested against them
+  const rules = [
+    { check: (x: number) => x > 0, message: 'positive' },
+    { check: (x: number) => x % 2 === 0, message: (x: number) => `${x} is odd` },
+    { check: (x: number) => x < 100, message: 'under 100' },
+  ]
+  const inputs = [-3, -2, 0, 1, 2, 50, 101, 200]
+  const failing = (x: number) => rules.filter(r => !r.check(x)).map(r => (typeof r.message === 'function' ? r.message(x) : r.message))
+
+  await test('rule: it passes exactly when every rule passes, and gives the value back as it was', () =>
+    inputs.every(x => {
+      const r = validator(...rules)(x)
+      return r.isOk() === rules.every(rule => rule.check(x)) && (!r.isOk() || r.getOrElse(-999) === x)
+    }))
+
+  await test('rule: the messages are those of the failing rules, in order, none invented, none dropped', () =>
+    inputs.every(x => validator(...rules)(x).getErrors().join('|') === failing(x).join('|')))
+
+  await test('rule: every rule is looked at exactly once, whatever the others said', () => {
+    let calls = 0
+    const counted = rules.map(r => ({ ...r, check: (x: number) => { calls++; return r.check(x) } }))
+    validator(...counted)(-3)
+    return calls === rules.length
+  })
+
+  await test('rule: .and is the rules of both, in order; bracketing does not matter; the empty validator changes nothing', () => {
+    const [a, b, c] = rules.map(r => validator(r))
+    return inputs.every(x => {
+      const want = failing(x).join('|')
+      return a.and(b).and(c)(x).getErrors().join('|') === want
+        && a.and(b.and(c))(x).getErrors().join('|') === want
+        && validator<number>().and(a)(x).getErrors().join('|') === a(x).getErrors().join('|')
+        && a.and(validator<number>())(x).getErrors().join('|') === a(x).getErrors().join('|')
+    })
+  })
+
+  await test('rule: the async form gives the same answer as the plain form', async () => {
+    const asyncRules = rules.map(r => ({ ...r, check: async (x: number) => r.check(x) }))
+    for (const x of inputs) {
+      const r = await validatorAsync(...asyncRules)(x)
+      if (r.getErrors().join('|') !== failing(x).join('|')) return false
+    }
+    return true
+  })
+
+  await test('rule: an async check in the plain validator is refused, not passed unchecked', () => {
+    const v = validator({ check: (async (x: number) => x > 0) as unknown as (x: number) => boolean, message: 'positive' })
+    try { v(-5); return false } catch (e) { return e instanceof TypeError }
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`validator: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

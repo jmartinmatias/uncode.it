@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import os
+import inspect
 import re
 import sys
 from dataclasses import dataclass
@@ -101,7 +102,13 @@ def validator(predicate: Predicate, error_msg: str) -> ValidatorFn:
         True
     """
     def _validate(value: Any) -> ValidationResult:
-        return Ok(value) if predicate(value) else Err(error_msg)
+        passed = predicate(value)
+        if inspect.isawaitable(passed):
+            # Un-run async work is always "truthy", so an async check would pass everything.
+            if inspect.iscoroutine(passed):
+                passed.close()
+            raise TypeError("validator: the check returned an awaitable; use async_validator for async checks")
+        return Ok(value) if passed else Err(error_msg)
     return _validate
 
 

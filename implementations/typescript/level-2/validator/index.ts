@@ -1,6 +1,14 @@
 /**
  * validator — Level 2 Primitive
  * Composable validation chains that collect all errors (no short-circuit).
+ *
+ * Rules proved in Lean (validator section of proofs/lean/Uncode/Level2.lean), about a model:
+ * it passes exactly when every rule passes, and then gives the value back as it was; its
+ * messages are those of the failing rules, in order, none invented and none dropped;
+ * `.and` is the rules of both, in order. This code is tested against those rules, not proved.
+ *
+ * Not here: the spec's stop-at-first-error `validate`, `or` and `map`. Python has those and
+ * not this collect-all form; Go, Rust and lunna have both. See specs/level-2/validator/SPEC.md.
  */
 
 // ─── Result types ────────────────────────────────────────────────────────────
@@ -64,7 +72,13 @@ function buildValidator<T>(rules: readonly Rule<T>[]): Validator<T> {
   const fn = (value: T): ValidationResult<T> => {
     const errors: string[] = []
     for (const rule of rules) {
-      if (!rule.check(value)) {
+      const passed: unknown = rule.check(value)
+      if (passed !== null && typeof passed === 'object' && typeof (passed as { then?: unknown }).then === 'function') {
+        // A promise is always "truthy", so an async check would pass everything, unchecked.
+        ;(passed as Promise<unknown>).catch(() => {})
+        throw new TypeError('validator: a check returned a promise; use validatorAsync for async checks')
+      }
+      if (!passed) {
         errors.push(resolveMessage(rule.message, value))
       }
     }

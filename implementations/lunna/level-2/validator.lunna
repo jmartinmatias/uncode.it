@@ -1,0 +1,56 @@
+# validator: a check that gives the value back, or a list of messages saying what is wrong.
+# A validator is a function from a value to a result (result.lunna): ok(value) or err([messages]).
+# Two ways to run several: validate stops at the first that fails; validate_all runs every rule
+# and collects every message. The laws are the ones proved in Lean (validator section of
+# Level2.lean), about a model; here they are run on cases.
+use result
+fn v_and(v1, v2) = x => flat_map(v1(x), v2)
+fn v_pass(x) = ok(x)
+fn v_or(v1, v2) = x => let a = v1(x) in if a.ok then a else let b = v2(x) in if b.ok then b else err(a.error + b.error)
+fn v_fail(x) = err([])
+fn v_map(v, f) = x => rmap(v(x), f)
+fn validate(vs) = x => fold(vs, ok(x), (acc, v) => flat_map(acc, v))
+# A rule: a check, and the message to give when it fails.
+fn rule(check, msg) = {check: check, msg: msg}
+fn of_rule(r) = x => if r.check(x) then ok(x) else err([r.msg(x)])
+fn collect(rs, x) = map(filter(rs, r => !r.check(x)), r => r.msg(x))
+fn validate_all(rs) = x => let es = collect(rs, x) in if len(es) == 0 then ok(x) else err(es)
+fn nat(n) = if n < 0 then 0 - n else n
+# Rules made from numbers, so that laws see many different sets.
+fn mk(k) = rule(x => (x + k) % (k % 3 + 2) != 0, x => [k, x])
+fn rules(ks) = map(range(len(ks) % 5), i => mk(i * 7 + len(ks)))
+fn of(k) = of_rule(mk(nat(k) % 9))
+let positive = rule(x => x > 0, x => "positive")
+let even = rule(x => x % 2 == 0, x => "even")
+
+test "S1: all pass" = validate_all([positive, rule(x => x < 100, x => "under 100")])(50) == ok(50)
+test "S2: one fails" = validate_all([positive])(-1) == err(["positive"])
+test "S3: several fail, all messages collected, in order" = validate_all([positive, even])(-3) == err(["positive", "even"])
+test "S5: the message can depend on the value" = validate_all([rule(x => len(x) > 3, x => x + " too short")])("ab") == err(["ab too short"])
+test "S6: no rules, always ok" = validate_all([])(7) == ok(7) && validate([])(7) == ok(7)
+test "S7: composing is joining the rules" = validate_all([positive] + [rule(x => x < 100, x => "under 100")])(-1) == err(["positive"])
+test "S9: ok gives the original value back" = validate_all([rule(x => true, x => "ok")])(42) == ok(42)
+test "stop at the first failure: one message, and nothing after it runs" = validate([of_rule(positive), x => fail("ran")])(-3) == err(["positive"])
+test "or: the first pass wins and the second is not run; both failing keeps both messages" = v_or(of_rule(positive), x => fail("ran"))(5) == ok(5) && v_or(of_rule(positive), of_rule(even))(-3) == err(["positive", "even"])
+test "map changes the value after it passed, and leaves a failure alone" = v_map(of_rule(positive), x => x * 2)(4) == ok(8) && v_map(of_rule(positive), x => fail("ran"))(-4) == err(["positive"])
+law and_can_be_bracketed_either_way(a: Int, b: Int, c: Int, x: Int) = v_and(v_and(of(a), of(b)), of(c))(x) == v_and(of(a), v_and(of(b), of(c)))(x) proved "validator_and_associative"
+law always_pass_changes_nothing_under_and(a: Int, x: Int) = v_and(v_pass, of(a))(x) == of(a)(x) && v_and(of(a), v_pass)(x) == of(a)(x) proved "validator_and_identity"
+law under_and_the_first_failure_wins(a: Int, x: Int) = of(a)(x).ok || v_and(of(a), y => fail("ran"))(x) == of(a)(x) proved "validator_and_first_failure_wins"
+law and_passes_exactly_when_both_pass(a: Int, b: Int, x: Int) = v_and(of(a), of(b))(x).ok == (of(a)(x).ok && of(b)(x).ok) proved "validator_and_passes_iff"
+law or_can_be_bracketed_either_way(a: Int, b: Int, c: Int, x: Int) = v_or(v_or(of(a), of(b)), of(c))(x) == v_or(of(a), v_or(of(b), of(c)))(x) proved "validator_or_associative"
+law always_fail_changes_nothing_under_or(a: Int, x: Int) = v_or(v_fail, of(a))(x) == of(a)(x) && v_or(of(a), v_fail)(x) == of(a)(x) proved "validator_or_identity"
+law under_or_the_first_pass_wins(a: Int, x: Int) = !of(a)(x).ok || v_or(of(a), y => fail("ran"))(x) == of(a)(x) proved "validator_or_first_pass_wins"
+law or_keeps_every_message(a: Int, b: Int, x: Int) = of(a)(x).ok || of(b)(x).ok || v_or(of(a), of(b))(x) == err(of(a)(x).error + of(b)(x).error) proved "validator_or_keeps_every_message"
+law map_identity_and_failure(a: Int, x: Int) = v_map(of(a), y => y)(x) == of(a)(x) && (of(a)(x).ok || v_map(of(a), y => fail("ran"))(x) == of(a)(x)) proved "validator_map_identity_and_failure"
+law no_validators_pass(x: Any) = validate([])(x) == ok(x) proved "validate_nothing_passes"
+law two_lists_one_after_the_other(ks: List, js: List, x: Int) = let vs = map(rules(ks), of_rule) in let ws = map(rules(js), of_rule) in validate(vs + ws)(x) == v_and(validate(vs), validate(ws))(x) proved "validate_append"
+law messages_of_two_lists_are_joined(ks: List, js: List, x: Int) = collect(rules(ks) + rules(js), x) == collect(rules(ks), x) + collect(rules(js), x) proved "collect_append"
+law every_message_belongs_to_a_failing_rule(ks: List, x: Int) = all(collect(rules(ks), x), m => any(rules(ks), r => !r.check(x) && r.msg(x) == m)) proved "collect_only_failing_rules"
+law one_message_per_failing_rule(ks: List, x: Int) = len(collect(rules(ks), x)) == len(filter(rules(ks), r => !r.check(x))) proved "collect_one_message_per_failing_rule"
+law nothing_to_report_exactly_when_all_pass(ks: List, x: Int) = len(collect(rules(ks), x)) == 0 == all(rules(ks), r => r.check(x)) proved "collect_empty_iff_all_pass"
+law collect_all_passes_exactly_when_every_rule_passes(ks: List, x: Int) = let out = validate_all(rules(ks))(x) in out.ok == all(rules(ks), r => r.check(x)) && (!out.ok || out.value == x) proved "validateAll_passes_iff"
+law a_failure_is_every_message(ks: List, x: Int) = let out = validate_all(rules(ks))(x) in out.ok || out.error == collect(rules(ks), x) && len(out.error) > 0 proved "validateAll_failure_is_every_message"
+law no_rules_pass(x: Any) = validate_all([])(x) == ok(x) proved "validateAll_nothing_passes"
+law the_two_modes_agree(ks: List, x: Int) = validate(map(rules(ks), of_rule))(x).ok == validate_all(rules(ks))(x).ok proved "validator_modes_agree"
+law the_first_error_is_the_first_collected(ks: List, x: Int) = let first = validate(map(rules(ks), of_rule))(x) in first.ok || len(first.error) == 1 && first.error == [nth0(collect(rules(ks), x))] proved "validator_first_error_is_first_collected"
+fn nth0(xs) = fold(xs, {got: false, v: nothing}, (s, e) => if s.got then s else {got: true, v: e}).v
