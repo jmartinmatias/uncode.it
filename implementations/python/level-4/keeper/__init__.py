@@ -215,8 +215,25 @@ def _find_in(rules, log, prefix: str) -> dict:
     return hits[0]
 
 
-def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optional[str] = None) -> dict:
+def _whole_tries(attempts: Any) -> int:
+    """How many tries: a whole number, at least 1. Anything else is one try."""
+    try:
+        if isinstance(attempts, bool) or attempts != attempts or attempts < 1:
+            return 1
+        return int(attempts) if attempts != float("inf") else 1
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optional[str] = None,
+        attempts: int = 1, wait_ms: float = 0) -> dict:
     """Carry out an allowed request, at most once.
+
+    With attempts above 1 the effect is tried again when it fails, up to that many times, inside
+    the one "start", waiting wait_ms between tries. Ask for that only when a failed attempt
+    leaves the outside world as it was: the keeper cannot check it. The result then also says
+    how many attempts were made. A process that dies during the tries leaves the request
+    started, and it is not tried again.
 
     "start" is saved to the file before effect runs. effect gets the request and returns the
     result, or raises to report a failure. The outcome is then saved as done or failed.
@@ -231,16 +248,27 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
         return _gate(lambda: gate.start(rules, log, q["id"], now(log, at)))
 
     q = _find_in(rules, update(path, begin), prefix)
-    try:
-        result = effect(q)
-        if inspect.iscoroutine(result):
-            # act does not wait for async work, and a coroutine handed back has not run at all.
-            result.close()
-            raise KeeperError("the effect handed back async work, which act does not run; nothing was done")
-    except Exception as err:  # the effect's own failure is an outcome, not a crash of the keeper
-        reason = (str(err) or type(err).__name__)[:300]
-        update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)))
-        return {"ok": False, "reason": reason}
+    tries, made = _whole_tries(attempts), 0
+    while True:
+        made += 1
+        try:
+            result = effect(q)
+            if inspect.iscoroutine(result):
+                # act does not wait for async work, and a coroutine handed back has not run at all.
+                result.close()
+                tries = made  # trying again would hand back the same
+                raise KeeperError("the effect handed back async work, which act does not run; nothing was done")
+            break
+        except Exception as err:  # the effect's own failure is an outcome, not a crash of the keeper
+            if made < tries:
+                if wait_ms and wait_ms > 0:
+                    time.sleep(wait_ms / 1000.0)
+                continue
+            reason = (str(err) or type(err).__name__)[:300]
+            if made > 1:
+                reason = f"{reason[:270]} (after {made} attempts)"
+            update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)))
+            return {"ok": False, "reason": reason} if tries == 1 else {"ok": False, "reason": reason, "attempts": made}
     # The effect ran. If what it gave cannot be written to the log, the log still says done,
     # with a note in place of the result: "started" is kept for a process that died.
     recorded = result
@@ -249,7 +277,7 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     except Exception:
         recorded = {"result_not_recorded": f"a {type(result).__name__} is not plain data"}
     update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)))
-    return {"ok": True, "result": result}
+    return {"ok": True, "result": result} if tries == 1 else {"ok": True, "result": result, "attempts": made}
 
 
 def resolve(path: str, rules, prefix: str, who: str, done: Any = None, failed: Optional[str] = None, at: Optional[str] = None) -> dict:

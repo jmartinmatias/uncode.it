@@ -3,9 +3,9 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 62,
-  "theorems": 705,
-  "definitions": 272,
-  "links_between_bricks": 53
+  "theorems": 710,
+  "definitions": 277,
+  "links_between_bricks": 55
  },
  "bricks": [
   {
@@ -2922,7 +2922,8 @@
     "L1/fallback and try-catch",
     "L2/fetcher",
     "L3/queue",
-    "L3/worker"
+    "L3/worker",
+    "L4/keeper"
    ]
   },
   {
@@ -9926,7 +9927,9 @@
    "builds_on": [
     "L1/retry"
    ],
-   "used_by": []
+   "used_by": [
+    "L4/keeper"
+   ]
   },
   {
    "id": "L3/worker",
@@ -10474,6 +10477,126 @@
     },
     {
      "kind": "definition",
+     "name": "KTry",
+     "full": "Uncode.L4.KTry",
+     "says": "What can happen when tries are allowed: `act` with a limit, how each attempt would go, and whether the process dies on the way; or a person resolves a request left started.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "kTries",
+     "full": "Uncode.L4.kTries",
+     "says": "The tries of one `act`: the outcome of the last attempt, and how many were made.",
+     "uses": [
+      "Uncode.L1.retryRun"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kStepTry",
+     "full": "Uncode.L4.kStepTry",
+     "says": "One event, counting attempts of the effect.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kTries"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kRunTries",
+     "full": "Uncode.L4.kRunTries",
+     "says": "A run of such events.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kLimit",
+     "full": "Uncode.L4.kLimit",
+     "says": "The limit an event asks for (a resolve asks for none).",
+     "uses": [
+      "Uncode.L4.KTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kTries_bounds",
+     "full": "Uncode.L4.kTries_bounds",
+     "says": "",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_attempts_bounds",
+      "Uncode.L1.retry_limit_zero_attempts",
+      "Uncode.L4.kTries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_tries_stay_within_the_limit",
+     "full": "Uncode.L4.keeper_tries_stay_within_the_limit",
+     "says": "With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kLimit",
+      "Uncode.L4.kRunTries",
+      "Uncode.L4.kStepTry",
+      "Uncode.L4.kTries",
+      "Uncode.L4.kTries_bounds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_one_try_is_act",
+     "full": "Uncode.L4.keeper_one_try_is_act",
+     "says": "Asking for one try is `act` as it was: the same state and the same count.",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_limit_one",
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStep",
+      "Uncode.L4.kStepTry",
+      "Uncode.L4.kTries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_first_success_ends_the_tries",
+     "full": "Uncode.L4.keeper_first_success_ends_the_tries",
+     "says": "The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.",
+     "uses": [
+      "Uncode.L1.retry_first_success",
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry",
+      "Uncode.L4.kTries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_failed_means_every_try_failed",
+     "full": "Uncode.L4.keeper_failed_means_every_try_failed",
+     "says": "A request is recorded as failed only after every try allowed was made and failed.",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_earlier_failed",
+      "Uncode.L3.qDone",
+      "Uncode.L3.qOne",
+      "Uncode.L3.queue_dead_letter_was_tried_every_time",
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry",
+      "Uncode.L4.kTries"
+     ]
+    },
+    {
+     "kind": "definition",
      "name": "KPc",
      "full": "Uncode.L4.KPc",
      "says": "How far a writer has got.",
@@ -10646,7 +10769,10 @@
      ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L1/retry",
+    "L3/queue"
+   ],
    "used_by": []
   }
  ]

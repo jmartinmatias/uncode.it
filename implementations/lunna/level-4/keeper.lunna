@@ -2,6 +2,7 @@
 # write files, by design, so this is not the keeper: it is the four rules the keeper rests on,
 # each on its own small model, as in Lean (keeper section of Level4.lean). The clock, slips,
 # acting at most once, and the lock.
+use retry
 fn nat(n) = if n < 0 then 0 - n else n
 fn small(n) = nat(n) % 7
 fn has(xs, x) = fold(xs, false, (found, y) => found || y == x)
@@ -20,6 +21,14 @@ fn k_run(r, es) = fold(es, r, (acc, e) => k_step(acc, e))
 fn k_event(k) = let i = nat(k) % 6 in if i < 4 then {dies: i == 0, kind: "act", ok: i != 1} else {kind: "resolve", ok: i == 4}
 fn k_events(seed, size) = map(range(nat(size) % 9), i => k_event(nat(seed) + i * 5 + i * i))
 fn k_state(k) = let i = nat(k) % 5 in if i == 0 then "waiting" else if i == 1 then "allowed" else if i == 2 then "started" else if i == 3 then "done" else "failed"
+# Acting with several tries: the caller says a failed attempt changed nothing, and the effect is
+# tried up to `limit` times inside the one start. The tries are the level 1 retry. `outs` lists how
+# each attempt would go (a string succeeds, anything else fails).
+fn k_tries(limit, xs) = retry_run(limit, always, as_outs(xs))
+fn k_step_try(r, e) = if e.kind == "act" && r.state == "allowed" then let t = k_tries(e.limit, e.outs) in {runs: r.runs + t.attempts, state: if e.dies then "started" else if t.out.ok then "done" else "failed"} else if e.kind == "resolve" && r.state == "started" then {runs: r.runs, state: if e.ok then "done" else "failed"} else r
+fn k_run_tries(r, es) = fold(es, r, (acc, e) => k_step_try(acc, e))
+fn k_try_event(k, limit, xs) = let i = nat(k) % 6 in if i < 4 then {dies: i == 0, kind: "act", limit: limit, outs: xs} else {kind: "resolve", ok: i == 4}
+fn k_try_events(seed, size, limit, xs) = map(range(nat(size) % 9), i => k_try_event(nat(seed) + i * 5 + i * i, (limit + i) % (limit + 1), xs))
 # The lock: two writers, a and b, each take the lock, load the file, save it with one more
 # record, release. pc: 0 idle, 1 has the lock, 2 loaded, 3 finished. The file is its length.
 fn disk0() = {a: 0, b: 0, copy_a: 0, copy_b: 0, file: 0, lock: ""}
@@ -35,6 +44,7 @@ fn free_b(d) = if d.b == 0 then {a: d.a, b: 2, copy_a: d.copy_a, copy_b: d.file,
 test "the clock that jumps back" = k_stamps(0, [3, 1, 5, 0, 5, 2, 9]) == [3, 3, 5, 5, 5, 5, 9]
 test "a slip in the inbox twice, and one already in the log" = k_ingest([7, 8], [9, 8, 9, 4]) == [7, 8, 9, 4]
 test "a death leaves it started; a person resolves it" = k_run({runs: 0, state: "allowed"}, [{dies: true, kind: "act", ok: true}, {dies: false, kind: "act", ok: true}, {kind: "resolve", ok: true}]) == {runs: 1, state: "done"}
+test "three tries: fails twice, then done, three attempts" = k_step_try({runs: 0, state: "allowed"}, {dies: false, kind: "act", limit: 3, outs: [1, 2, "sent"]}) == {runs: 3, state: "done"}
 test "with the lock, both records are there" = schedule(disk0(), [true, false, true, false, true, false, false, false]).file == 2
 test "without the lock an update is lost" = let d = free_b(free_a(free_b(free_a(disk0())))) in d.a == 3 && d.b == 3 && d.file == 1
 law now_never_before_the_last_record(last: Int, clock: Int) = last <= k_now(last, clock) proved "keeper_now_never_before_the_last_record"
@@ -50,5 +60,9 @@ law effect_runs_at_most_once(k: Int, seed: Int, size: Int) = k_run({runs: 0, sta
 law started_is_not_run_again(n: Int, k: Int) = let e = k_event(k) in e.kind != "act" || k_step({runs: n, state: "started"}, e) == {runs: n, state: "started"} proved "keeper_started_is_not_run_again"
 law a_death_leaves_it_started(n: Int, seed: Int, size: Int) = let acts = filter(k_events(seed, size), e => e.kind == "act") in k_run(k_step({runs: n, state: "allowed"}, {dies: true, kind: "act", ok: true}), acts) == {runs: n + 1, state: "started"} proved "keeper_a_death_leaves_it_started"
 law done_means_the_effect_ran(seed: Int, size: Int) = let r = k_run({runs: 0, state: "allowed"}, k_events(seed, size)) in if r.state == "allowed" then r.runs == 0 else r.runs == 1 && (r.state == "started" || r.state == "done" || r.state == "failed") proved "keeper_done_means_the_effect_ran"
+law tries_stay_within_the_limit(k: Int, seed: Int, size: Int, n: Int, xs: List) = k_run_tries({runs: 0, state: k_state(k)}, k_try_events(seed, size, small(n) + 1, xs)).runs <= small(n) + 1 proved "keeper_tries_stay_within_the_limit"
+law one_try_is_act(k: Int, n: Int, dies: Bool, xs: List) = let ok = out_of(as_outs(xs), 1).ok in k_step_try({runs: n, state: k_state(k)}, {dies: dies, kind: "act", limit: 1, outs: xs}) == k_step({runs: n, state: k_state(k)}, {dies: dies, kind: "act", ok: ok}) proved "keeper_one_try_is_act"
+law first_success_ends_the_tries(n: Int, limit: Int, xs: List) = k_step_try({runs: n, state: "allowed"}, {dies: false, kind: "act", limit: small(limit), outs: ["yes"] + xs}) == {runs: n + 1, state: "done"} proved "keeper_first_success_ends_the_tries"
+law failed_means_every_try_failed(n: Int, limit: Int, xs: List) = let l = small(limit) + 1 in let r = k_step_try({runs: n, state: "allowed"}, {dies: false, kind: "act", limit: l, outs: xs}) in r.state != "failed" || r.runs == n + l && all(range(l), j => !out_of(as_outs(xs), j + 1).ok) proved "keeper_failed_means_every_try_failed"
 law lock_loses_no_update(seed: Int, size: Int) = let d = schedule(disk0(), turns(seed, size)) in d.file == finished(d) proved "keeper_lock_loses_no_update"
 law lock_lets_one_writer_in(seed: Int, size: Int) = let d = schedule(disk0(), turns(seed, size)) in !(d.a == 2 && d.b == 2) proved "keeper_lock_lets_one_writer_in"

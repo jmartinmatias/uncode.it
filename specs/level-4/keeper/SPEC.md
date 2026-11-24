@@ -16,7 +16,7 @@ now(log, at?)                      → text              UTC time for the next r
 request(path, rules, who, what, rule, data?, at?)       → request id
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
-act(path, rules, id, effect, at?)                       → { ok, result } or { ok, reason }
+act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
 resolve(path, rules, id, who, done or failed, at?)      → request
 
 submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
@@ -74,7 +74,7 @@ Where:
 
 ## What the pseudocode leaves open (added after the first outside use, 24 Nov 2026)
 - **`act` raises when it refuses.** `{ ok: false, reason }` means the effect itself failed and that was recorded. A request that is waiting, denied, already started, done or failed makes `act` raise (Python and TypeScript) or return an error (Go).
-- **Retry goes inside the effect, never around `act`.** A recorded failure is final: the gate never starts that request again, so a second `act` is refused. A retry inside the effect is the caller's promise that a failed attempt changed nothing.
+- **Tries belong to the keeper, never around `act`.** A recorded failure is final: the gate never starts that request again, so a second `act` is refused. Ask `act` for several tries instead (below).
 - **`act` blocks** while it holds the lock, saves and runs the effect. Under asyncio, run it in a thread.
 - **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number.
 - **`audit`'s `at`** is the position in the log of the first entry that should not be there, or −1 when the log is sound.
@@ -84,6 +84,16 @@ Where:
 - **Keys.** `keygen(keyfile)` makes a signing key, writes the secret to the file (readable by its owner only) and returns the public key; `read_key(keyfile)` reads the secret. The public key goes into the rules as `keys: { "<who>": "<public key>" }` (Python; the other languages take the key as text).
 
 `examples/errand-runner/` is a whole program in Python that uses all of this.
+
+## Several tries (added 24 Nov 2026, after the first outside use)
+`act` takes an optional number of attempts and a wait between them: Python `act(..., attempts=3, wait_ms=10)`, TypeScript `act(..., at, { attempts: 3, waitMs: 10 })`, Go `ActWith(..., Tries{Attempts: 3, Wait: ...}, at...)`.
+- "Start" is written once. When the effect fails it is tried again, up to `attempts` times in all, with the wait in between. The first success ends the tries and is recorded as done.
+- When every try failed, the last error is recorded as the failure, with "(after N attempts)" added, and the request is final as before.
+- The outcome then also says how many attempts were made.
+- **Asking for more than one try is the caller's promise that a failed attempt leaves the outside world as it was.** The keeper cannot check it. "At most once" becomes "at most `attempts` times, in one go".
+- A process that dies during the tries leaves the request started. It is not tried again; a person resolves it.
+- An attempts value that is not a whole number of at least 1 means one attempt. With one attempt the log is the same, to the last stamp, as without the option.
+- The same tries at the same times give the same log in the three languages.
 
 ## Where it exists
 | Language | |
@@ -113,7 +123,7 @@ The first real use of the gate needed about 250 lines to store the log, find a r
 the key, and nolo had written the same things for itself. This is that code, once.
 
 ## Rules proved (24 Nov 2026)
-Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on four small models, one for each thing the keeper adds to the gate. The code is tested against these rules, not proved. Assumed, not proved: a rename replaces a file whole, a lock file lets one writer in, and two different slips do not get the same name.
+Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models, one for each thing the keeper adds to the gate. The code is tested against these rules, not proved. Assumed, not proved: a rename replaces a file whole, a lock file lets one writer in, and two different slips do not get the same name.
 
 **The clock** (times are numbers)
 - **The time given to a record is never before the last record,** whatever the clock says; when the clock has not gone back, it is the clock's.
@@ -130,6 +140,12 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on four small mo
 - **The effect runs at most once,** whatever is called, in whatever order, however often the process dies.
 - **A request already started is not run again.** If the process dies while the effect runs, the request stays started and only a person's `resolve` moves it.
 - **A request that is started, done or failed had its effect run exactly once;** one still allowed has not been run.
+
+**Several tries** (the level 1 retry inside one start)
+- **The effect is attempted at most `L` times in all,** whatever is called and however often the process dies, when no call asks for more than `L`. With `L` = 1 this is "at most once".
+- **One try is `act` as it was.**
+- **The first success ends the tries.**
+- **A request is recorded as failed only after every try allowed was made and failed.**
 
 **The lock** (two writers who each load, add one record, and save)
 - **With the lock no update is lost:** in whatever order the two take their steps, the file holds one record for each writer who finished. At most one writer is ever between loading and saving.

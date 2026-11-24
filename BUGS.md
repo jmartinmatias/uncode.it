@@ -374,6 +374,8 @@ Of the 44 "rule" rows, 10 are in the five bricks an agent uses first (gate, stat
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
+Also added and not counted as errors, 24 Nov 2026: the keeper's `act` takes a number of attempts (Python `attempts`, TypeScript `tries`, Go `ActWith`). The first outside user had to wrap a retry around its effect by hand, because a retry around `act` is always refused. A new part, with four Lean rules; no existing test was changed.
+
 Also added and not counted as errors (new parts, so that every language has both limits): TypeScript `attemptTimeout`, `fallbackFn` and `fallback()`; Python `total_timeout`.
 
 A test loosened and then restored, 24 Nov 2026: the Python throttle test `test_spec_s11_firings_are_never_closer_than_the_interval` was flaky (two firings 29.93 ms apart on a 30 ms interval) and was first given 1 ms of slack. At the owner's word the code was fixed instead (row 148): the interval is now counted from the moment the function comes back, and the test is strict again. With a slow function the throttle is therefore a little slower than before: interval plus the time the function takes.

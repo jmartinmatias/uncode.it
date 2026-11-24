@@ -226,6 +226,126 @@ theorem keeper_done_means_the_effect_ran (evs : List KEvent) :
     | (rename_i a b; cases a <;> cases b <;> simp_all)
     | (rename_i a; cases a <;> simp_all)
 
+/-! Acting with several tries. A caller may say that a failed attempt changed nothing, and ask
+for the effect to be tried up to `limit` times inside the one "start". The tries are the level 1
+`retry`. If the process dies during them the request stays started, as before. -/
+
+/-- What can happen when tries are allowed: `act` with a limit, how each attempt would go, and
+whether the process dies on the way; or a person resolves a request left started. -/
+inductive KTry where
+  | act (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool)
+  | resolve (ok : Bool)
+
+/-- The tries of one `act`: the outcome of the last attempt, and how many were made. -/
+def kTries (limit : Nat) (outs : Nat → Except Unit Unit) : Except Unit Unit × Nat :=
+  Uncode.L1.retryRun limit (fun _ _ => true) outs
+
+/-- One event, counting attempts of the effect. -/
+def kStepTry : KState × Nat → KTry → KState × Nat
+  | (.allowed, n), .act limit outs dies =>
+      (if dies then .started
+       else match (kTries limit outs).1 with
+            | .ok _ => .done
+            | .error _ => .failed,
+       n + (kTries limit outs).2)
+  | (.started, n), .resolve ok => (if ok then .done else .failed, n)
+  | s, _ => s
+
+/-- A run of such events. -/
+def kRunTries (s : KState × Nat) (evs : List KTry) : KState × Nat := evs.foldl kStepTry s
+
+/-- The limit an event asks for (a resolve asks for none). -/
+def kLimit : KTry → Nat
+  | .act limit _ _ => limit
+  | .resolve _ => 0
+
+theorem kTries_bounds (limit : Nat) (outs : Nat → Except Unit Unit) (L : Nat) (hL : 1 ≤ L)
+    (h : limit ≤ L) : 1 ≤ (kTries limit outs).2 ∧ (kTries limit outs).2 ≤ L := by
+  have b := Uncode.L1.retry_attempts_bounds limit (fun _ _ => true) outs
+  refine ⟨b.1, ?_⟩
+  cases limit with
+  | zero =>
+      have z := Uncode.L1.retry_limit_zero_attempts (fun (_ : Unit) (_ : Nat) => true) outs
+      show (Uncode.L1.retryRun 0 (fun _ _ => true) outs).2 ≤ L
+      omega
+  | succ k => exact Nat.le_trans (b.2 (by omega)) h
+
+/-- With tries, the effect of one request is attempted at most `L` times in all, whatever is
+called, in whatever order, however often the process dies, when no call asks for more than `L`.
+With `L = 1` this is "at most once". -/
+theorem keeper_tries_stay_within_the_limit (L : Nat) (hL : 1 ≤ L) (st : KState) (evs : List KTry)
+    (h : ∀ e ∈ evs, kLimit e ≤ L) : (kRunTries (st, 0) evs).2 ≤ L := by
+  have key : ∀ (evs : List KTry) (s : KState × Nat), (∀ e ∈ evs, kLimit e ≤ L) →
+      (s.2 = 0 ∨ (s.2 ≤ L ∧ s.1 ≠ .allowed)) →
+      ((kRunTries s evs).2 = 0 ∨ ((kRunTries s evs).2 ≤ L ∧ (kRunTries s evs).1 ≠ .allowed)) := by
+    intro evs
+    induction evs with
+    | nil => intro s _ hs; exact hs
+    | cons e rest ih =>
+        intro s hl hs
+        refine ih (kStepTry s e) (fun x hx => hl x (List.mem_cons_of_mem _ hx)) ?_
+        have he := hl e (by simp)
+        obtain ⟨st, n⟩ := s
+        cases st <;> cases e <;> simp only [kStepTry] <;> try exact hs
+        · rename_i limit outs dies
+          rcases hs with hs | hs
+          · right
+            simp only at hs; subst hs
+            have b := kTries_bounds limit outs L hL he
+            refine ⟨by omega, ?_⟩
+            cases dies
+            · simp only [Bool.false_eq_true, if_false]
+              split <;> simp
+            · simp
+          · exact absurd rfl hs.2
+        · rename_i ok
+          rcases hs with hs | hs
+          · exact Or.inl hs
+          · right; exact ⟨hs.1, by cases ok <;> simp⟩
+  rcases key evs (st, 0) h (Or.inl rfl) with r | r
+  · omega
+  · exact r.1
+
+/-- Asking for one try is `act` as it was: the same state and the same count. -/
+theorem keeper_one_try_is_act (s : KState × Nat) (outs : Nat → Except Unit Unit) (dies : Bool) :
+    kStepTry s (.act 1 outs dies)
+      = kStep s (.act dies (match outs 1 with | .ok _ => true | .error _ => false)) := by
+  obtain ⟨st, n⟩ := s
+  have one : kTries 1 outs = (outs 1, 1) := (Uncode.L1.retry_limit_one (fun _ _ => true) outs).1
+  cases st <;> simp only [kStepTry, kStep, one]
+  cases dies <;> cases outs 1 <;> simp
+
+/-- The first success ends the tries: an effect that succeeds at once is attempted once and the
+request is done. -/
+theorem keeper_first_success_ends_the_tries (limit n : Nat) (outs : Nat → Except Unit Unit)
+    (h : outs 1 = .ok ()) : kStepTry (.allowed, n) (.act limit outs false) = (.done, n + 1) := by
+  have r : kTries limit outs = (.ok (), 1) := Uncode.L1.retry_first_success limit (fun _ _ => true) outs () h
+  simp [kStepTry, r]
+
+/-- A request is recorded as failed only after every try allowed was made and failed. -/
+theorem keeper_failed_means_every_try_failed (r n : Nat) (outs : Nat → Except Unit Unit)
+    (h : (kStepTry (.allowed, n) (.act (r + 1) outs false)).1 = .failed) :
+    (kStepTry (.allowed, n) (.act (r + 1) outs false)).2 = n + (r + 1)
+      ∧ ∀ j, 1 ≤ j → j ≤ r + 1 → ∃ e, outs j = .error e := by
+  have hd : Uncode.L3.qDone r (fun (_ : Unit) => outs) () = false := by
+    simp only [kStepTry, Bool.false_eq_true, if_false] at h
+    simp only [Uncode.L3.qDone, Uncode.L3.qOne]
+    unfold kTries at h
+    split at h
+    · cases h
+    · rename_i e he; simp [he]
+  have dead := Uncode.L3.queue_dead_letter_was_tried_every_time r (fun (_ : Unit) => outs) () hd
+  have cnt : (kTries (r + 1) outs).2 = r + 1 := dead.1
+  refine ⟨by simp [kStepTry, cnt], ?_⟩
+  intro j h1 hj
+  by_cases hlast : j = r + 1
+  · subst hlast; exact dead.2
+  · have := Uncode.L1.retry_earlier_failed (r + 1) (fun _ _ => true) outs j h1
+      (by have : (Uncode.L1.retryRun (r + 1) (fun _ _ => true) outs).2 = r + 1 := cnt
+          omega)
+    obtain ⟨e, he, _⟩ := this
+    exact ⟨e, he⟩
+
 /-! The lock. Two writers, A and B. Each wants to add one record: take the lock, load the file,
 save the file with one more record, release the lock. The file is counted by its length. -/
 

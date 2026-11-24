@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 272 definitions and 705 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 277 definitions and 710 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1436,7 +1436,7 @@ Theorems:
 
 ## Level 4: started
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 17 definitions, 22 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 22 definitions, 27 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1451,6 +1451,11 @@ Definitions:
 - `KEvent`: What can happen: someone calls `act` (the process may die while the effect runs, and the effect may fail), or a person resolves a request that was left started.
 - `kStep`: One event on a request and its count of effect runs.
 - `kRunEvents`: A run of events.
+- `KTry`: What can happen when tries are allowed: `act` with a limit, how each attempt would go, and whether the process dies on the way; or a person resolves a request left started.
+- `kTries`: The tries of one `act`: the outcome of the last attempt, and how many were made.
+- `kStepTry`: One event, counting attempts of the effect.
+- `kRunTries`: A run of such events.
+- `kLimit`: The limit an event asks for (a resolve asks for none).
 - `KPc`: How far a writer has got.
 - `KDisk`: The file, who holds the lock, and each writer's place and loaded copy.
 - `kDisk0`: Nobody has started.
@@ -1477,7 +1482,11 @@ Theorems:
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
 - `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.
 - `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
+- `keeper_one_try_is_act`: Asking for one try is `act` as it was: the same state and the same count.
+- `keeper_first_success_ends_the_tries`: The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.
+- `keeper_failed_means_every_try_failed`: A request is recorded as failed only after every try allowed was made and failed.
 - `keeper_lock_loses_no_update`: With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.
 - `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
-- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kLockOk_stepA`, `kLockOk_stepB`
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`

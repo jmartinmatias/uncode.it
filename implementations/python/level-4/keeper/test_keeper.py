@@ -535,3 +535,81 @@ def test_rule_writers_at_once_lose_no_update(path):
     [t.join() for t in threads]
     assert len(done) == 20 and len(k.load(path)) == 20 and k.audit(path, RULES)["ok"]
     assert not os.path.exists(path + ".lock")
+
+
+# ---- acting with several tries (keeper_tries_stay_within_the_limit and the three rules beside it) ----
+def _flaky(fail_times, calls):
+    def effect(q):
+        calls.append(1)
+        if len(calls) <= fail_times:
+            raise RuntimeError("try %d failed" % len(calls))
+        return {"sent": len(calls)}
+    return effect
+
+
+def test_rule_tries_stay_within_the_limit_and_the_first_success_ends_them(path):
+    # keeper_tries_stay_within_the_limit, keeper_first_success_ends_the_tries
+    for fail_times, attempts, want_calls, want_ok in ((0, 3, 1, True), (2, 3, 3, True), (5, 3, 3, False), (5, 1, 1, False)):
+        calls = []
+        rid = k.request(path, RULES, "agent:a", "note %d %d" % (fail_times, attempts), "notes")
+        out = k.act(path, RULES, rid, _flaky(fail_times, calls), attempts=attempts)
+        assert (len(calls), out["ok"]) == (want_calls, want_ok)
+        assert k.find(path, RULES, rid)["status"] == ("done" if want_ok else "failed")
+        # whatever is asked afterwards, the effect is not attempted again
+        with pytest.raises(k.KeeperError):
+            k.act(path, RULES, rid, _flaky(0, calls), attempts=9)
+        assert len(calls) == want_calls
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_rule_failed_means_every_try_failed_and_the_log_says_how_many(path):
+    # keeper_failed_means_every_try_failed
+    calls = []
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    out = k.act(path, RULES, rid, _flaky(9, calls), at=T[1], attempts=4)
+    assert out == {"ok": False, "reason": "try 4 failed (after 4 attempts)", "attempts": 4} and len(calls) == 4
+    assert k.find(path, RULES, rid)["status"] == "failed"
+
+
+def test_rule_one_try_is_act_as_it_was(tmp_path):
+    # keeper_one_try_is_act: the same log, to the last stamp, with attempts=1 and without it.
+    heads = []
+    for kwargs in ({}, {"attempts": 1}, {"attempts": 0}, {"attempts": -3}, {"attempts": float("nan")}, {"attempts": None}):
+        p = str(tmp_path / ("log-%d.json" % len(heads)))
+        k.init(p)
+        calls = []
+        a = k.request(p, RULES, "agent:a", "works", "notes", at=T[0])
+        assert k.act(p, RULES, a, _flaky(0, calls), at=T[1], **kwargs) == {"ok": True, "result": {"sent": 1}}
+        b = k.request(p, RULES, "agent:a", "fails", "notes", at=T[2])
+        assert k.act(p, RULES, b, _flaky(9, calls), at=T[3], **kwargs) == {"ok": False, "reason": "try 2 failed"}
+        assert len(calls) == 2
+        heads.append(chain.head(k.load(p)))
+    assert len(set(heads)) == 1
+
+
+def test_a_death_during_the_tries_leaves_it_started_and_it_is_not_tried_again(path):
+    # keeper_a_death_leaves_it_started, with tries
+    calls = []
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+
+    def effect(q):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt  # the process is stopped during the second try
+        raise RuntimeError("no")
+
+    with pytest.raises(KeyboardInterrupt):
+        k.act(path, RULES, rid, effect, at=T[1], attempts=5)
+    assert k.find(path, RULES, rid)["status"] == "started" and len(calls) == 2
+    with pytest.raises(k.KeeperError, match="will not be run again"):
+        k.act(path, RULES, rid, effect, at=T[2], attempts=5)
+    assert len(calls) == 2
+
+
+def test_the_wait_between_tries_is_kept(path):
+    import time
+    calls = []
+    rid = k.request(path, RULES, "agent:a", "note", "notes")
+    began = time.monotonic()
+    out = k.act(path, RULES, rid, _flaky(2, calls), attempts=3, wait_ms=40)
+    assert out["ok"] and out["attempts"] == 3 and time.monotonic() - began >= 0.075

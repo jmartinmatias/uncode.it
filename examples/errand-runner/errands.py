@@ -4,7 +4,7 @@
 
 The work folder holds: rules.json (gate rules "small" and "big"), inbox/ (request slips),
 log.json (the keeper's log, made on first run) and effects.txt (the outside world).
-One run: take the slips in, run every allowed errand (2 at a time, each effect retried),
+One run: take the slips in, run every allowed errand (2 at a time, each effect tried up to 3 times),
 print an audit and one line per errand.
 """
 import asyncio
@@ -20,14 +20,13 @@ from bricks import brick  # noqa: E402
 
 keeper = brick(4, "keeper")
 worker_brick = brick(3, "worker")
-retry_brick = brick(1, "retry")
 
 LIVE = {"now": 0, "peak": 0, "lock": threading.Lock()}  # how many effects run at once
 ATTEMPTS = {}  # errand id -> attempts made in this process (only used to simulate failures)
 
 
 def effect_for(work):
-    """The effect handed to keeper.act: append one line, with the level 1 retry around it."""
+    """The effect handed to keeper.act: append one line. The keeper tries it up to 3 times."""
 
     def append_line(req):
         payload = (req["data"] or {}).get("payload") or {}
@@ -48,8 +47,7 @@ def effect_for(work):
             LIVE["peak"] = max(LIVE["peak"], LIVE["now"])
         try:
             time.sleep(((req["data"] or {}).get("payload") or {}).get("sleep_ms", 0) / 1000)  # test hook
-            options = retry_brick.RetryOptions(max_attempts=3, delay_ms=10, backoff=retry_brick.BackoffStrategy.FIXED)
-            return retry_brick.retry(lambda: append_line(req), options)
+            return append_line(req)
         finally:
             with LIVE["lock"]:
                 LIVE["now"] -= 1
@@ -63,12 +61,14 @@ async def run_allowed(work, log, rules):
 
     async def task(errand_id):
         # keeper.act is blocking (file lock, fsync, the effect itself): keep it off the event loop
-        outcome = await asyncio.to_thread(keeper.act, log, rules, errand_id, effect)
+        # attempts=3: a failed append_line has written nothing, so trying again is safe
+        outcome = await asyncio.to_thread(keeper.act, log, rules, errand_id, effect, None, 3, 10)
         if not outcome["ok"]:
             raise RuntimeError(outcome["reason"])
         return outcome["result"]
 
-    # retries=0 on purpose: once act has recorded a failure the gate never lets it start again
+    # retries=0 on purpose: once act has recorded a failure the gate never lets it start again.
+    # The tries belong to the keeper (attempts=3 above), not to the worker.
     w = worker_brick.worker(task, concurrency=2, retries=0)
     w.start()
     allowed = [r["id"] for r in keeper.requests(log, rules) if r["status"] == "allowed"]

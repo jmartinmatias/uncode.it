@@ -258,6 +258,53 @@ test('a log that cannot be locked says why, at once', () => {
   return !reason.includes('locked by another writer') && !reason.startsWith('not a KeeperError') && reason !== 'accepted' && Date.now() - began < 1000;
 });
 
+// ---- acting with several tries (keeper_tries_stay_within_the_limit and the three rules beside it) ----
+const flaky = (failTimes: number, calls: number[]) => (): unknown => { calls.push(1); if (calls.length <= failTimes) throw new Error(`try ${calls.length} failed`); return { sent: calls.length }; };
+
+// keeper_tries_stay_within_the_limit, keeper_first_success_ends_the_tries
+test('rule: tries stay within the limit, and the first success ends them', () => {
+  const p = fresh();
+  const cases: [number, number, number, boolean][] = [[0, 3, 1, true], [2, 3, 3, true], [5, 3, 3, false], [5, 1, 1, false]];
+  return cases.every(([failTimes, attempts, wantCalls, wantOk]) => {
+    const calls: number[] = [];
+    const rid = request(p, RULES, 'agent:a', `note ${failTimes} ${attempts}`, 'notes', null);
+    const out = act(p, RULES, rid, flaky(failTimes, calls), undefined, { attempts });
+    const again = why(() => act(p, RULES, rid, flaky(0, calls), undefined, { attempts: 9 }));
+    return calls.length === wantCalls && out.ok === wantOk && again !== 'accepted' &&
+      find(p, RULES, rid).status === (wantOk ? 'done' : 'failed');
+  }) && audit(p, RULES).ok;
+});
+
+// keeper_failed_means_every_try_failed
+test('rule: failed means every try failed, and the log says how many', () => {
+  const p = fresh(); const calls: number[] = [];
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const out = act(p, RULES, rid, flaky(9, calls), T[1], { attempts: 4 });
+  return JSON.stringify(out) === '{"ok":false,"reason":"try 4 failed (after 4 attempts)","attempts":4}' && calls.length === 4 && find(p, RULES, rid).status === 'failed';
+});
+
+// keeper_one_try_is_act: the same log, to the last stamp, with one try asked for and with none.
+test('rule: one try is act as it was', () => {
+  const heads = [undefined, { attempts: 1 }, { attempts: 0 }, { attempts: -3 }, { attempts: NaN }, { attempts: 1.9 }, {}].map((tries) => {
+    const p = fresh(); const calls: number[] = [];
+    const a = request(p, RULES, 'agent:a', 'works', 'notes', null, T[0]);
+    const first = act(p, RULES, a, flaky(0, calls), T[1], tries);
+    const b = request(p, RULES, 'agent:a', 'fails', 'notes', null, T[2]);
+    const second = act(p, RULES, b, flaky(9, calls), T[3], tries);
+    if (JSON.stringify(first) !== '{"ok":true,"result":{"sent":1}}' || JSON.stringify(second) !== '{"ok":false,"reason":"try 2 failed"}' || calls.length !== 2) return 'wrong';
+    return head(load(p));
+  });
+  return heads[0] !== 'wrong' && heads.every((h) => h === heads[0]);
+});
+
+test('the wait between tries is kept', () => {
+  const p = fresh(); const calls: number[] = [];
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null);
+  const began = Date.now();
+  const out = act(p, RULES, rid, flaky(2, calls), undefined, { attempts: 3, waitMs: 40 });
+  return out.ok && out.attempts === 3 && Date.now() - began >= 75;
+});
+
 // Found by reading: act does not wait. An effect that hands back a promise was recorded as done at
 // once, with nothing as its result, and a later rejection was lost.
 async function asyncEffects(): Promise<void> {
@@ -272,6 +319,18 @@ async function asyncEffects(): Promise<void> {
     const during = find(p, RULES, rid).status;
     const out = await pending2;
     return during === 'started' && out.ok && JSON.stringify(out.result) === '{"sent":1}' && find(p, RULES, rid).status === 'done';
+  });
+  await check2('an effect that hands back a promise is tried again when it fails, within the limit', async () => {
+    const p = fresh(); let calls = 0;
+    const effect = async () => { calls++; await new Promise((r) => setTimeout(r, 5)); if (calls < 3) throw new Error(`try ${calls} failed`); return { sent: calls }; };
+    const a = request(p, RULES, 'agent:a', 'works on the third', 'notes', null, T[0]);
+    const first = await act(p, RULES, a, effect, T[1], { attempts: 3 });
+    calls = -9;
+    const b = request(p, RULES, 'agent:a', 'never works', 'notes', null, T[2]);
+    let made = 0;
+    const second = await act(p, RULES, b, async () => { made++; throw new Error('no route'); }, T[3], { attempts: 2 });
+    return first.ok && first.attempts === 3 && find(p, RULES, a).status === 'done' &&
+      !second.ok && second.reason === 'no route (after 2 attempts)' && made === 2 && find(p, RULES, b).status === 'failed';
   });
   await check2('an effect whose promise rejects is recorded as failed', async () => {
     const p = fresh();

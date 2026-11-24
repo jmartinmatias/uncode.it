@@ -35,6 +35,7 @@ Proved in `proofs/lean/Uncode/Level4.lean` (`keeper_*`) on small models; impleme
 - **The book's dates never go backwards,** even if the clock on the wall does.
 - **Every note handed in is copied into the book once, at the end.** Handing the same note in again changes nothing.
 - **A thing is done to the outside world at most once.** If you were interrupted in the middle, you do not try again: you go and look.
+- **If you say a failed try leaves no mark, you may try a few times,** and never more than you said.
 - **One pen.** With it, nobody's line is lost; without it, two people writing at once lose one.
 
 ## Antidotes

@@ -4,6 +4,8 @@
 //! which reads and writes a JSON file: it is the four small models its rules are proved on,
 //! tested against those rules. The clock, slips, acting at most once, and the lock.
 
+use uncode_level1::retry::{retry_with_sleep, Options};
+
 /// The time for the next record: the clock, but never before the last record.
 pub fn now(last: u64, clock: u64) -> u64 {
     last.max(clock)
@@ -62,6 +64,47 @@ pub fn step((state, runs): (State, u32), event: Event) -> (State, u32) {
 
 pub fn run(start: (State, u32), events: &[Event]) -> (State, u32) {
     events.iter().fold(start, |s, &e| step(s, e))
+}
+
+/// What can happen when tries are allowed: `act` with a limit, how each attempt would go
+/// (`outs[k - 1]` for attempt `k`; past the end every attempt fails), and whether the process
+/// dies on the way; or a person resolves a request left started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Try {
+    Act { limit: i64, outs: Vec<bool>, dies: bool },
+    Resolve { ok: bool },
+}
+
+/// The tries of one `act`, by the level 1 `retry`: whether the last attempt succeeded, and how
+/// many were made.
+pub fn tries(limit: i64, outs: &[bool]) -> (bool, u32) {
+    let mut made = 0u32;
+    let result = retry_with_sleep(
+        || {
+            made += 1;
+            if outs.get(made as usize - 1).copied().unwrap_or(false) {
+                Ok(())
+            } else {
+                Err(())
+            }
+        },
+        Options { max_attempts: limit, delay_ms: 0, ..Options::default() },
+        |_| {},
+    );
+    (result.is_ok(), made)
+}
+
+/// One event, counting attempts of the effect.
+pub fn step_try((state, runs): (State, u32), event: &Try) -> (State, u32) {
+    let ended = |ok| if ok { State::Done } else { State::Failed };
+    match (state, event) {
+        (State::Allowed, Try::Act { limit, outs, dies }) => {
+            let (ok, made) = tries(*limit, outs);
+            (if *dies { State::Started } else { ended(ok) }, runs + made)
+        }
+        (State::Started, Try::Resolve { ok }) => (ended(*ok), runs),
+        _ => (state, runs),
+    }
 }
 
 /// How far a writer has got: take the lock, load the file, save it with one more record.
@@ -205,6 +248,45 @@ mod tests {
         }
         // keeper_started_is_not_run_again
         assert_eq!(step((State::Started, 4), Event::Act { dies: false, ok: true }), (State::Started, 4));
+    }
+
+    #[test]
+    fn acting_with_several_tries() {
+        let states = [State::Waiting, State::Allowed, State::Started, State::Done, State::Failed];
+        for codes in lists(2, 5) {
+            let outs: Vec<bool> = codes.iter().map(|&c| c == 1).collect();
+            for limit in 0..=5i64 {
+                let cap = limit.max(1) as u32;
+                for dies in [false, true] {
+                    let act = Try::Act { limit, outs: outs.clone(), dies };
+                    for start in states {
+                        // keeper_tries_stay_within_the_limit: whatever follows, never more than the limit
+                        let mut s = (start, 0);
+                        for e in [&act, &Try::Resolve { ok: true }, &act, &act] {
+                            s = step_try(s, e);
+                        }
+                        assert!(s.1 <= cap);
+                    }
+                    let (state, runs) = step_try((State::Allowed, 0), &act);
+                    if !dies && state == State::Failed {
+                        // keeper_failed_means_every_try_failed
+                        assert_eq!(runs, cap);
+                        assert!((0..cap as usize).all(|j| !outs.get(j).copied().unwrap_or(false)));
+                    }
+                    if !dies && outs.first() == Some(&true) {
+                        assert_eq!((state, runs), (State::Done, 1)); // keeper_first_success_ends_the_tries
+                    }
+                }
+            }
+            // keeper_one_try_is_act
+            let ok = outs.first().copied().unwrap_or(false);
+            for start in states {
+                for dies in [false, true] {
+                    let one = Try::Act { limit: 1, outs: outs.clone(), dies };
+                    assert_eq!(step_try((start, 3), &one), step((start, 3), Event::Act { dies, ok }));
+                }
+            }
+        }
     }
 
     #[test]

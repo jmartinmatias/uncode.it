@@ -275,6 +275,16 @@ type Outcome struct {
 	Ok     bool
 	Result any
 	Reason string
+	// Attempts is how many times the effect was tried, when more than one try was asked for.
+	Attempts int
+}
+
+// Tries says how often ActWith may try the effect: up to Attempts in all (below 1 means 1),
+// waiting Wait between them. Ask for more than one only when a failed attempt leaves the outside
+// world as it was: the keeper cannot check it.
+type Tries struct {
+	Attempts int
+	Wait     time.Duration
 }
 
 // Act carries out an allowed request, at most once. "start" is saved to the file before effect
@@ -282,6 +292,13 @@ type Outcome struct {
 // request found started, with no outcome, is not run: a person has to find out what happened and
 // call Resolve.
 func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestInfo) (any, error), at ...string) (Outcome, error) {
+	return ActWith(path, rules, prefix, effect, Tries{}, at...)
+}
+
+// ActWith is Act with several tries: when the effect fails it is tried again, up to
+// tries.Attempts times, inside the one "start". A process that dies during the tries leaves the
+// request started, and it is not tried again.
+func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.RequestInfo) (any, error), tries Tries, at ...string) (Outcome, error) {
 	var q gate.RequestInfo
 	_, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		found, err := findIn(rules, log, prefix)
@@ -301,23 +318,48 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 		return Outcome{}, err
 	}
 	// An effect that panics has failed: that is an outcome to record, not the end of the program.
-	result, failure := func() (result any, failure error) {
+	once := func() (result any, failure error) {
 		defer func() {
 			if p := recover(); p != nil {
 				result, failure = nil, fmt.Errorf("the effect panicked: %v", p)
 			}
 		}()
 		return effect(q)
-	}()
+	}
+	limit, made := tries.Attempts, 0
+	if limit < 1 {
+		limit = 1
+	}
+	var result any
+	var failure error
+	for {
+		made++
+		if result, failure = once(); failure == nil || made >= limit {
+			break
+		}
+		if tries.Wait > 0 {
+			time.Sleep(tries.Wait)
+		}
+	}
+	reported := 0
+	if limit > 1 {
+		reported = made
+	}
 	if failure != nil {
 		reason := failure.Error()
 		if len(reason) > 300 {
 			reason = reason[:300]
 		}
+		if made > 1 {
+			if len(reason) > 270 {
+				reason = reason[:270]
+			}
+			reason = fmt.Sprintf("%s (after %d attempts)", reason, made)
+		}
 		_, err = Update(path, func(log []chain.Link) ([]chain.Link, error) {
 			return gate.Fail(rules, log, q.ID, Now(log, at...), reason)
 		})
-		return Outcome{Ok: false, Reason: reason}, err
+		return Outcome{Ok: false, Reason: reason, Attempts: reported}, err
 	}
 	// The effect ran. If what it gave cannot be written to the log, the log still says done, with
 	// a note in place of the result: "started" is kept for a process that died.
@@ -328,7 +370,7 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 	_, err = Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		return gate.Finish(rules, log, q.ID, Now(log, at...), recorded)
 	})
-	return Outcome{Ok: true, Result: result}, err
+	return Outcome{Ok: true, Result: result, Attempts: reported}, err
 }
 
 // Resolve lets a person record how a started request ended, after checking the outside world.

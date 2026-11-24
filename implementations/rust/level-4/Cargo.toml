@@ -6,3 +6,4 @@ description = "uncode.it level 4 in Rust, started: the rules the keeper rests on
 license = "MIT"
 
 [dependencies]
+uncode-level1 = { path = "../level-1" }

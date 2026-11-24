@@ -161,14 +161,17 @@ export function check(path: string, rules: Rules, prefix: string, who: string, r
   return findIn(rules, log, prefix);
 }
 
-export type Outcome = { ok: true; result: unknown } | { ok: false; reason: string };
+export type Outcome = { ok: true; result: unknown; attempts?: number } | { ok: false; reason: string; attempts?: number };
+/** Tries for `act`: up to `attempts` in all (1 when left out), `waitMs` between them. Ask for more
+ *  than one only when a failed attempt leaves the outside world as it was: the keeper cannot check it. */
+export interface Tries { attempts?: number; waitMs?: number }
 
 /** Carry out an allowed request, at most once. "start" is saved to the file before effect runs;
  *  effect gets the request and returns the result, or throws to report a failure. A request found
  *  started, with no outcome, is not run: a person has to find out what happened and call resolve. */
-export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => Promise<unknown>, at?: string): Promise<Outcome>;
-export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string): Outcome;
-export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string): Outcome | Promise<Outcome> {
+export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => Promise<unknown>, at?: string, tries?: Tries): Promise<Outcome>;
+export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string, tries?: Tries): Outcome;
+export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string, tries?: Tries): Outcome | Promise<Outcome> {
   const started = update(path, (log) => {
     const q = findIn(rules, log, prefix);
     if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
@@ -176,10 +179,16 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
     return gate.start(rules, log, q.id, now(log, at));
   });
   const q = findIn(rules, started, prefix);
+  // How many tries: a whole number, at least 1. Anything else is one try.
+  const asked = tries?.attempts;
+  const limit = typeof asked === 'number' && Number.isFinite(asked) && asked >= 1 ? Math.floor(asked) : 1;
+  const waitMs = typeof tries?.waitMs === 'number' && tries.waitMs > 0 ? tries.waitMs : 0;
+  let made = 0;
   const failed = (e: unknown): Outcome => {
-    const reason = (String((e as Error)?.message ?? e) || 'failed').slice(0, 300);
+    let reason = (String((e as Error)?.message ?? e) || 'failed').slice(0, 300);
+    if (made > 1) reason = `${reason.slice(0, 270)} (after ${made} attempts)`;
     update(path, (log) => gate.fail(rules, log, q.id, now(log, at), reason));
-    return { ok: false, reason };
+    return limit === 1 ? { ok: false, reason } : { ok: false, reason, attempts: made };
   };
   const done = (result: unknown): Outcome => {
     // The effect ran. If what it gave cannot be written to the log, the log still says done, with
@@ -191,19 +200,40 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
       recorded = { result_not_recorded: `a ${typeof result} is not plain data` };
     }
     update(path, (log) => gate.done(rules, log, q.id, now(log, at), [recorded]));
-    return { ok: true, result: result ?? null };
+    return limit === 1 ? { ok: true, result: result ?? null } : { ok: true, result: result ?? null, attempts: made };
   };
-  let result: unknown;
-  try {
-    result = effect(q);
-  } catch (e) {
-    return failed(e);
+  const isPromise = (v: unknown): v is Promise<unknown> => v !== null && typeof v === 'object' && typeof (v as { then?: unknown }).then === 'function';
+  // An effect that hands back a promise is still running: its outcome is recorded when it ends,
+  // and a failed one is tried again in the same way.
+  const later = async (first: Promise<unknown>): Promise<Outcome> => {
+    let current = first;
+    for (;;) {
+      try {
+        return done(await current);
+      } catch (e) {
+        if (made >= limit) return failed(e);
+        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        made++;
+        try {
+          current = Promise.resolve(effect(q));
+        } catch (thrown) {
+          current = Promise.reject(thrown);
+        }
+      }
+    }
+  };
+  for (;;) {
+    made++;
+    let result: unknown;
+    try {
+      result = effect(q);
+    } catch (e) {
+      if (made >= limit) return failed(e);
+      if (waitMs > 0) pause(waitMs);
+      continue;
+    }
+    return isPromise(result) ? later(result) : done(result);
   }
-  // An effect that hands back a promise is still running: its outcome is recorded when it ends.
-  if (result !== null && typeof result === 'object' && typeof (result as { then?: unknown }).then === 'function') {
-    return (result as Promise<unknown>).then(done, failed);
-  }
-  return done(result);
 }
 
 /** A person records how a started request ended, after checking the outside world. */
