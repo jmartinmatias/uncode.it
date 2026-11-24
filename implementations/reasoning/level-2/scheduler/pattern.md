@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Scheduler — Reasoning Pattern
@@ -49,6 +49,15 @@ Without scheduler-thinking, you'd either obsess about the vendor delivery every 
 - **Pool** — Schedule access to pooled resources
 - **Emitter** — Emit events when scheduled tasks fire
 - **Batch** — Schedule batch processing at regular intervals
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`schedule_*`, `repeating_*`) about a model; implementations are tested against them. The one-time rules are the defer rules.
+- **"Later" means once, and not before its time.**
+- **Called off in time means it does not happen**, and whoever waits is told at once. Called off too late changes nothing.
+- **"Every so often" means measured from the start, not from when the last turn ended.** Otherwise slow turns stretch the rhythm without anyone deciding so.
+- **After "stop", nothing more happens.** Not even the turn that was just due.
+- **"Starting now" adds one turn at the beginning and moves none of the others.**
+- **One bad turn does not end the series.**
 
 ## Antidote
 Scheduling can become avoidance disguised as organization. "I'll think about that next Tuesday" is sometimes genuine time management and sometimes procrastination. If you keep rescheduling the same task, the problem isn't timing — it's reluctance. Face the task directly.

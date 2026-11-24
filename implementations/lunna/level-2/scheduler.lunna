@@ -1,0 +1,39 @@
+# scheduler: run this later, or again and again. lunna has no clock, so this is the rule, not the
+# waiting. A one-time schedule is defer under another name (level 1). A repeating schedule runs at
+# interval, 2 * interval and so on, strictly before the time it is cancelled; "immediate" adds one
+# run at the start. These are the models the Lean proofs use (scheduler section of Level2.lean).
+fn returns(v) = {ok: true, value: v}
+fn fails(e) = {ok: false, value: e}
+fn outcome_of(work) = if work.ok then {kind: "value", value: work.value} else {error: work.value, kind: "failed"}
+fn first_in_time(d, cancels) = fold(cancels, nothing, (found, c) => if found == nothing && c <= d then c else found)
+# One-time: {at, outcome, runs}. A cancel no later than the delay wins.
+fn schedule_run(d, work, cancels) = let c = first_in_time(d, cancels) in if c == nothing then {at: d, outcome: outcome_of(work), runs: 1} else {at: c, outcome: {kind: "cancelled"}, runs: 0}
+fn div(a, b) = (a - a % b) / b
+# Repeating: the times it runs when cancelled at `stop`.
+fn repeat_times(interval, stop) = if stop <= 0 then [] else map(range(div(stop - 1, interval)), k => (k + 1) * interval)
+fn repeat_times_immediate(interval, stop) = if stop <= 0 then [] else [0] + repeat_times(interval, stop)
+fn nat(n) = if n < 0 then 0 - n else n
+fn pos(n) = nat(n) % 20 + 1
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn is_prefix(xs, ys) = len(xs) <= len(ys) && all(range(len(xs)), i => nth(xs, i) == nth(ys, i))
+
+test "holdout 1: a one-time task runs once, at its delay" = schedule_run(5000, returns("fired"), []) == {at: 5000, outcome: {kind: "value", value: "fired"}, runs: 1}
+test "holdout 3: cancelled early, it never runs and the waiter is told at once" = schedule_run(5000, returns(1), [100]) == {at: 100, outcome: {kind: "cancelled"}, runs: 0}
+test "holdout 5: the task's own error comes out unchanged" = schedule_run(10, fails("boom"), []).outcome == {error: "boom", kind: "failed"}
+test "a cancel after it ran changes nothing" = schedule_run(10, returns(1), [11]) == schedule_run(10, returns(1), [])
+test "holdout 2, 4: a repeating task runs every interval" = repeat_times(1000, 3500) == [1000, 2000, 3000]
+test "a cancel at the very instant of a run wins" = repeat_times(1000, 3000) == [1000, 2000]
+test "cancelled before the first interval is over, it never runs" = repeat_times(1000, 1000) == [] && repeat_times(1000, 1) == [] && repeat_times(1000, 0) == []
+test "immediate adds one run at the start" = repeat_times_immediate(1000, 2500) == [0, 1000, 2000] && repeat_times_immediate(1000, 0) == []
+law it_runs_once_at_the_delay(d: Int, v: Any) = let r = schedule_run(nat(d), returns(v), []) in r.runs == 1 && r.at == nat(d) proved "schedule_runs_once_at_the_delay"
+law cancelled_in_time_never_runs(d: Int, g: Int, v: Any) = let c = nat(d) - nat(g) % (nat(d) + 1) in schedule_run(nat(d), returns(v), [c]) == {at: c, outcome: {kind: "cancelled"}, runs: 0} proved "schedule_cancelled_in_time_never_runs"
+law a_late_cancel_changes_nothing(d: Int, g: Int, v: Any) = schedule_run(nat(d), returns(v), [nat(d) + nat(g) + 1]) == schedule_run(nat(d), returns(v), []) proved "schedule_late_cancel_changes_nothing"
+law cancelled_only_if_it_did_not_run(d: Int, c: Int, v: Any) = let r = schedule_run(nat(d) % 40, returns(v), [nat(c) % 60]) in r.runs != 1 || r.outcome == {kind: "value", value: v} proved "schedule_cancelled_only_if_it_did_not_run"
+law nothing_runs_after_the_cancel(i: Int, s: Int) = all(repeat_times(pos(i), nat(s) % 400), t => t < nat(s) % 400) proved "repeating_never_runs_after_the_cancel"
+law runs_are_on_the_interval(i: Int, s: Int) = all(repeat_times(pos(i), nat(s) % 400), t => t % pos(i) == 0 && t > 0) proved "repeating_runs_on_the_interval"
+law the_number_of_runs(i: Int, s: Int) = let stop = nat(s) % 400 + 1 in len(repeat_times(pos(i), stop)) == div(stop - 1, pos(i)) proved "repeating_number_of_runs"
+law runs_are_evenly_spaced(i: Int, s: Int) = let ts = repeat_times(pos(i), nat(s) % 400) in all(range(len(ts)), k => nth(ts, k) == (k + 1) * pos(i)) proved "repeating_runs_are_evenly_spaced"
+law cancelled_early_never_runs(i: Int, s: Int) = repeat_times(pos(i), nat(s) % (pos(i) + 1)) == [] proved "repeating_cancelled_early_never_runs"
+law longer_only_adds_runs(i: Int, s: Int, more: Int) = is_prefix(repeat_times(pos(i), nat(s) % 300), repeat_times(pos(i), nat(s) % 300 + nat(more) % 100)) proved "repeating_longer_only_adds_runs"
+law immediate_adds_one_run_at_the_start(i: Int, s: Int) = let stop = nat(s) % 400 + 1 in repeat_times_immediate(pos(i), stop) == [0] + repeat_times(pos(i), stop) proved "repeating_immediate_adds_one_run_at_the_start"
+law immediate_cancelled_at_once_never_runs(i: Int) = repeat_times_immediate(pos(i), 0) == [] proved "repeating_immediate_cancelled_at_once_never_runs"

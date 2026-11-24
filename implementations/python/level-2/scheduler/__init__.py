@@ -38,9 +38,16 @@ class TaskCancelledException(SchedulerError):
 # ── ScheduledTask ────────────────────────────────────────────────────────
 
 class ScheduledTask:
-    """A scheduled task that can be cancelled."""
+    """A scheduled task that can be cancelled, and whose result can be read.
 
-    __slots__ = ('task', 'delay_ms', 'repeating', 'cancelled', '_timer', '_future')
+    ``result(timeout)`` waits for the task and gives back what it returned. It raises the
+    task's own error if the task failed, and ``TaskCancelledException`` if the task was
+    cancelled before it started. Until 24 Nov 2026 there was no way to read the result:
+    a failure was only written to the log.
+    """
+
+    __slots__ = ('task', 'delay_ms', 'repeating', 'cancelled', '_timer', '_future',
+                 '_done', '_value', '_error', '_started', '_lock')
 
     def __init__(self, task: Task, delay_ms: float, repeating: bool = False) -> None:
         self.task = task
@@ -49,28 +56,57 @@ class ScheduledTask:
         self.cancelled = False
         self._timer: Optional[threading.Timer] = None
         self._future: Optional[Any] = None
+        self._done = threading.Event()
+        self._value: Any = None
+        self._error: Optional[BaseException] = None
+        self._started = False
+        self._lock = threading.Lock()
 
     def cancel(self) -> None:
-        """Cancel the scheduled task."""
-        self.cancelled = True
+        """Cancel the scheduled task. Once the task has started, this changes nothing."""
+        with self._lock:
+            if self._started:
+                return
+            self.cancelled = True
         if self._timer is not None:
             self._timer.cancel()
         if self._future is not None:
             self._future.cancel()
+        self._done.set()
+
+    def done(self) -> bool:
+        """Whether the task has finished or was cancelled."""
+        return self._done.is_set()
+
+    def result(self, timeout: Optional[float] = None) -> Any:
+        """Wait for the task and return its result, or raise why there is none."""
+        if not self._done.wait(timeout):
+            raise TimeoutError("the scheduled task has not finished")
+        if self.cancelled:
+            raise TaskCancelledException("the scheduled task was cancelled")
+        if self._error is not None:
+            raise self._error
+        return self._value
 
 
 # ── Module-level functions ───────────────────────────────────────────────
 
-def _execute_task(task: Task) -> None:
-    """Run *task*, handling both sync and async callables."""
-    if inspect.iscoroutinefunction(task):
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(task())
-        except RuntimeError:
-            asyncio.run(task())
-    else:
-        task()
+def _execute_task(task: Task) -> Any:
+    """Run *task* and give back its result. Work it hands back to wait for is run too.
+
+    Until 24 Nov 2026 only a function declared ``async`` was recognised: a plain function
+    that handed back a coroutine had it thrown away, never run.
+    """
+    outcome = task()
+    if not inspect.isawaitable(outcome):
+        return outcome
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        async def _wait() -> Any:
+            return await outcome
+        return asyncio.run(_wait())
+    return loop.create_task(outcome) if inspect.iscoroutine(outcome) else asyncio.ensure_future(outcome)
 
 
 def schedule(task: Task, delay_ms: float) -> ScheduledTask:
@@ -81,7 +117,7 @@ def schedule(task: Task, delay_ms: float) -> ScheduledTask:
         delay_ms: Delay in milliseconds.
 
     Returns:
-        ``ScheduledTask`` that can be cancelled via ``.cancel()``.
+        ``ScheduledTask``: cancel it with ``.cancel()``, read it with ``.result()``.
     """
     if delay_ms < 0:
         raise ValueError("delay_ms must be >= 0")
@@ -89,12 +125,17 @@ def schedule(task: Task, delay_ms: float) -> ScheduledTask:
     st = ScheduledTask(task, delay_ms)
 
     def _run() -> None:
-        if st.cancelled:
-            return
+        with st._lock:
+            if st.cancelled:
+                return
+            st._started = True
         try:
-            _execute_task(task)
+            st._value = _execute_task(task)
         except Exception as exc:
+            st._error = exc
             logger.warning("Error in scheduled task: %s", exc)
+        finally:
+            st._done.set()
 
     timer = threading.Timer(delay_ms / 1000.0, _run)
     timer.daemon = True
@@ -106,6 +147,11 @@ def schedule(task: Task, delay_ms: float) -> ScheduledTask:
 def schedule_repeating(task: Task, interval_ms: float) -> UnsubscribeFn:
     """Schedule *task* to run every *interval_ms* milliseconds.
 
+    Runs are planned at start + k * interval, so the time a run takes does not push the
+    later ones back. Until 24 Nov 2026 the next run was timed from the end of the last one:
+    a 30 ms task on a 40 ms interval ran every 70 ms. A run that is still going when the
+    next is due makes that next one late; runs it missed altogether are skipped.
+
     Args:
         task: Function to execute repeatedly.
         interval_ms: Interval in milliseconds.
@@ -116,28 +162,34 @@ def schedule_repeating(task: Task, interval_ms: float) -> UnsubscribeFn:
     if interval_ms <= 0:
         raise ValueError("interval_ms must be > 0")
 
-    cancelled = False
+    interval = interval_ms / 1000.0
+    start = time.monotonic()
+    state = {"cancelled": False, "k": 0, "timer": None}
+
+    def _plan() -> None:
+        now = time.monotonic()
+        state["k"] = max(state["k"] + 1, int((now - start) / interval) + 1)
+        t = threading.Timer(max(0.0, start + state["k"] * interval - now), _run)
+        t.daemon = True
+        state["timer"] = t
+        t.start()
 
     def _run() -> None:
-        nonlocal cancelled
-        if cancelled:
+        if state["cancelled"]:
             return
         try:
             _execute_task(task)
         except Exception as exc:
             logger.warning("Error in repeating task: %s", exc)
-        if not cancelled:
-            t = threading.Timer(interval_ms / 1000.0, _run)
-            t.daemon = True
-            t.start()
+        if not state["cancelled"]:
+            _plan()
 
-    initial = threading.Timer(interval_ms / 1000.0, _run)
-    initial.daemon = True
-    initial.start()
+    _plan()
 
     def unsubscribe() -> None:
-        nonlocal cancelled
-        cancelled = True
+        state["cancelled"] = True
+        if state["timer"] is not None:
+            state["timer"].cancel()
 
     return unsubscribe
 

@@ -7,4 +7,5 @@ pub mod option;
 pub mod pool;
 pub mod record;
 pub mod result;
+pub mod scheduler;
 pub mod validator;

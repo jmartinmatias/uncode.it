@@ -1,7 +1,7 @@
 import Uncode.Level1
 
 /-!
-# uncode.it, level 2, started: record, result, option, validator, circuit-breaker, fetcher, pool
+# uncode.it, level 2, started: record, result, option, validator, circuit-breaker, fetcher, pool, scheduler
 
 The file opens with record. Each later brick has its own section, with a note at its top on
 what its model covers. The fetcher section is proved from the level 1 retry and timeout theorems.
@@ -1067,5 +1067,105 @@ theorem pool_give_up_keeps_the_order [DecidableEq ω] (s : PState ω) (a w b : �
   simp [pGiveUp, hq, hne]
 
 end pool
+
+/-! ## scheduler: run this later, or again and again
+
+Two parts. A one-time schedule is the level 1 `defer` under another name, so its rules are taken
+from the defer theorems. A repeating schedule runs at `interval`, `2 * interval`, and so on, until
+it is cancelled; `immediate` adds one run at the start. Time is a number; a run takes no time in
+this model, so a task slower than its interval is outside it. -/
+
+section scheduler
+
+variable {α ε : Type}
+
+open Uncode.L1 (deferRun DeferOutcome deferOutcomeOf)
+
+/-- A one-time schedule is a deferred call. -/
+abbrev scheduleRun (delay : Nat) (work : Except ε α) (cancels : List Nat) := deferRun delay work cancels
+
+/-- Not cancelled: the task runs exactly once, exactly `delay` after it was scheduled. From level 1. -/
+theorem schedule_runs_once_at_the_delay (delay : Nat) (work : Except ε α) :
+    (scheduleRun delay work []).runs = 1 ∧ (scheduleRun delay work []).settledAt = delay :=
+  Uncode.L1.defer_runs_once_at_the_delay delay work
+
+/-- Cancelled in time: the task never runs, and whoever waits is told at once. From level 1. -/
+theorem schedule_cancelled_in_time_never_runs (delay c : Nat) (work : Except ε α) (rest : List Nat)
+    (h : c ≤ delay) : scheduleRun delay work (c :: rest) = ⟨.cancelled, 0, c⟩ :=
+  Uncode.L1.defer_cancel_in_time delay c work rest h
+
+/-- A cancel after the task has run changes nothing: the result stands. From level 1. -/
+theorem schedule_late_cancel_changes_nothing (delay c : Nat) (work : Except ε α) (h : delay < c) :
+    scheduleRun delay work [c] = scheduleRun delay work [] :=
+  Uncode.L1.defer_cancel_too_late_changes_nothing delay c work h
+
+/-- "Cancelled" is reported only when the task did not run. From level 1. -/
+theorem schedule_cancelled_only_if_it_did_not_run (delay : Nat) (work : Except ε α) (cancels : List Nat)
+    (h : (scheduleRun delay work cancels).runs = 1) :
+    (scheduleRun delay work cancels).outcome = deferOutcomeOf work :=
+  Uncode.L1.defer_cancelled_means_it_did_not_run delay work cancels h
+
+/-- The times a repeating task runs, when it is cancelled at time `stop`: every `interval`, strictly
+before `stop`. A cancel at the very instant of a run wins, as it does for a one-time schedule. -/
+def repeatTimes (interval stop : Nat) : List Nat :=
+  (List.range ((stop - 1) / interval)).map (fun k => (k + 1) * interval)
+
+/-- The same with `immediate`: one more run, at the start. -/
+def repeatTimesImmediate (interval stop : Nat) : List Nat :=
+  if stop = 0 then [] else 0 :: repeatTimes interval stop
+
+/-- Nothing runs at or after the cancel. -/
+theorem repeating_never_runs_after_the_cancel (interval stop : Nat) (hi : 0 < interval) (t : Nat)
+    (h : t ∈ repeatTimes interval stop) : t < stop := by
+  simp only [repeatTimes, List.mem_map, List.mem_range] at h
+  obtain ⟨k, hk, rfl⟩ := h
+  have h1 : (k + 1) * interval ≤ ((stop - 1) / interval) * interval := Nat.mul_le_mul_right _ (by omega)
+  have h2 : ((stop - 1) / interval) * interval ≤ stop - 1 := Nat.div_mul_le_self _ _
+  have h3 : 0 < (k + 1) * interval := Nat.mul_pos (by omega) hi
+  omega
+
+/-- Every run is at a whole number of intervals after the start, and never at the start itself. -/
+theorem repeating_runs_on_the_interval (interval stop : Nat) (hi : 0 < interval) (t : Nat)
+    (h : t ∈ repeatTimes interval stop) : interval ∣ t ∧ 0 < t := by
+  simp only [repeatTimes, List.mem_map, List.mem_range] at h
+  obtain ⟨k, _, rfl⟩ := h
+  exact ⟨Nat.dvd_mul_left _ _, Nat.mul_pos (by omega) hi⟩
+
+/-- How many runs there are: one per whole interval that fits before the cancel. -/
+theorem repeating_number_of_runs (interval stop : Nat) :
+    (repeatTimes interval stop).length = (stop - 1) / interval := by
+  simp [repeatTimes]
+
+/-- The runs are evenly spaced: the k-th one (counting from 0) is at `(k + 1) * interval`. -/
+theorem repeating_runs_are_evenly_spaced (interval stop k : Nat) (h : k < (stop - 1) / interval) :
+    (repeatTimes interval stop)[k]? = some ((k + 1) * interval) := by
+  simp [repeatTimes, h]
+
+/-- Cancelled before the first interval is over: it never runs. -/
+theorem repeating_cancelled_early_never_runs (interval stop : Nat) (hi : 0 < interval) (h : stop ≤ interval) :
+    repeatTimes interval stop = [] := by
+  have : (stop - 1) / interval = 0 := Nat.div_eq_of_lt (by omega)
+  simp [repeatTimes, this]
+
+/-- Letting it run longer only adds runs at the end: the earlier ones are the same. -/
+theorem repeating_longer_only_adds_runs (interval stop stop' : Nat) (h : stop ≤ stop') :
+    repeatTimes interval stop <+: repeatTimes interval stop' := by
+  simp only [repeatTimes]
+  have hle : (stop - 1) / interval ≤ (stop' - 1) / interval := Nat.div_le_div_right (by omega)
+  obtain ⟨extra, he⟩ : ∃ extra, (stop' - 1) / interval = (stop - 1) / interval + extra := ⟨_, (Nat.add_sub_cancel' hle).symm⟩
+  rw [he, List.range_add, List.map_append]
+  exact List.prefix_append _ _
+
+/-- `immediate` adds exactly one run, at the start, and changes none of the others. -/
+theorem repeating_immediate_adds_one_run_at_the_start (interval stop : Nat) (h : 0 < stop) :
+    repeatTimesImmediate interval stop = 0 :: repeatTimes interval stop := by
+  have : stop ≠ 0 := by omega
+  simp [repeatTimesImmediate, this]
+
+/-- Cancelled in the same instant it was started, even an `immediate` task never runs. -/
+theorem repeating_immediate_cancelled_at_once_never_runs (interval : Nat) :
+    repeatTimesImmediate interval 0 = [] := rfl
+
+end scheduler
 
 end Uncode.L2

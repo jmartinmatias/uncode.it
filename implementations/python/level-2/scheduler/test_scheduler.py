@@ -8,7 +8,7 @@ import asyncio
 from unittest.mock import Mock
 from scheduler import (
     schedule, schedule_repeating, delay, async_delay,
-    Scheduler, CronScheduler, ScheduledTask
+    Scheduler, CronScheduler, ScheduledTask, TaskCancelledException
 )
 
 class TestBasicScheduling:
@@ -399,3 +399,80 @@ class TestEdgeCases:
         
         # Should still execute multiple times, though possibly overlapped
         assert execution_count['value'] >= 2
+
+class TestProvedRules:
+    """Rules proved in Lean (scheduler section of proofs/lean/Uncode/Level2.lean; the one-time
+    rules come from the level 1 defer proofs), about a model. These tests hold this code to them.
+    """
+
+    def test_not_cancelled_the_task_runs_exactly_once_never_early_and_its_result_can_be_read(self):
+        runs = []
+        start = time.monotonic()
+        st = schedule(lambda: runs.append(time.monotonic() - start) or 7, 30)
+        assert st.result(timeout=1) == 7
+        time.sleep(0.05)
+        assert len(runs) == 1 and runs[0] >= 0.029
+
+    def test_the_tasks_own_error_comes_out_of_result(self):
+        def boom():
+            raise KeyError("id")
+
+        st = schedule(boom, 5)
+        with pytest.raises(KeyError):
+            st.result(timeout=1)
+
+    def test_cancelled_in_time_the_task_never_runs_and_the_waiter_is_told_at_once(self):
+        runs = []
+        start = time.monotonic()
+        st = schedule(lambda: runs.append(1), 300)
+        st.cancel()
+        st.cancel()
+        with pytest.raises(TaskCancelledException):
+            st.result(timeout=1)
+        assert time.monotonic() - start < 0.1
+        time.sleep(0.35)
+        assert runs == []
+
+    def test_cancelled_is_reported_only_when_the_task_did_not_run(self):
+        def slow():
+            time.sleep(0.05)
+            return 42
+
+        st = schedule(slow, 5)
+        time.sleep(0.025)
+        st.cancel()  # the task is running by now
+        assert st.result(timeout=1) == 42
+        assert st.cancelled is False
+
+    def test_a_plain_function_that_hands_back_async_work_has_it_run(self):
+        ran = []
+
+        async def work():
+            ran.append(1)
+            return "done"
+
+        st = schedule(lambda: work(), 5)
+        assert st.result(timeout=1) == "done"
+        assert ran == [1]
+
+    def test_a_repeating_task_runs_on_the_interval_also_when_a_run_is_slow(self):
+        # Until 24 Nov 2026 the next run was timed from the end of the last one:
+        # this ran every 70 ms, 7 times in half a second.
+        stamps = []
+        start = time.monotonic()
+        stop = schedule_repeating(lambda: (stamps.append(time.monotonic() - start), time.sleep(0.03)), 40)
+        time.sleep(0.5)
+        stop()
+        assert 11 <= len(stamps) <= 12
+        assert all((k + 1) * 0.040 - 0.002 <= at < (k + 1) * 0.040 + 0.025 for k, at in enumerate(stamps))
+
+    def test_nothing_runs_after_the_cancel_and_an_early_cancel_means_it_never_runs(self):
+        early, later = [], []
+        stop_early = schedule_repeating(lambda: early.append(1), 40)
+        stop_early()
+        stop_later = schedule_repeating(lambda: later.append(1), 20)
+        time.sleep(0.07)
+        stop_later()
+        at_cancel = len(later)
+        time.sleep(0.07)
+        assert early == [] and at_cancel >= 2 and len(later) == at_cancel

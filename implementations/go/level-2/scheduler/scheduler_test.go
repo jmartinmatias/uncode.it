@@ -140,3 +140,78 @@ func TestDelay(t *testing.T) {
 		<-ch2
 	})
 }
+
+// Rules proved in Lean (scheduler section of proofs/lean/Uncode/Level2.lean; the one-time rules
+// come from the level 1 defer proofs), about a model. These tests hold this code to them.
+func TestProvedRules(t *testing.T) {
+	t.Run("not cancelled, the task runs exactly once and never before its delay", func(t *testing.T) {
+		var runs int32
+		start := time.Now()
+		s := Schedule(func() int { atomic.AddInt32(&runs, 1); return 7 }, 30)
+		v, err := s.Await()
+		elapsed := time.Since(start)
+		s.Cancel()
+		time.Sleep(40 * time.Millisecond)
+		if v != 7 || err != nil || atomic.LoadInt32(&runs) != 1 || elapsed < 29*time.Millisecond {
+			t.Errorf("v=%d err=%v runs=%d elapsed=%v", v, err, runs, elapsed)
+		}
+	})
+
+	t.Run("cancelled in time, the task never runs and the waiter is told at once", func(t *testing.T) {
+		var runs int32
+		start := time.Now()
+		s := Schedule(func() int { atomic.AddInt32(&runs, 1); return 7 }, 300)
+		s.Cancel()
+		s.Cancel()
+		_, err := s.Await()
+		if !errors.Is(err, ErrCancelled) || time.Since(start) > 100*time.Millisecond || atomic.LoadInt32(&runs) != 0 {
+			t.Errorf("err=%v after %v, runs=%d", err, time.Since(start), runs)
+		}
+	})
+
+	t.Run("a task that panics gives an error and does not end the program", func(t *testing.T) {
+		boom := errors.New("boom")
+		_, err := Schedule(func() int { panic(boom) }, 5).Await()
+		if !errors.Is(err, boom) {
+			t.Errorf("err=%v", err)
+		}
+	})
+
+	t.Run("a repeating task runs on the interval and nothing runs after the stop", func(t *testing.T) {
+		var runs int32
+		rt := ScheduleRepeating(func() { atomic.AddInt32(&runs, 1) }, 20)
+		time.Sleep(110 * time.Millisecond)
+		rt.Stop()
+		atStop := atomic.LoadInt32(&runs)
+		time.Sleep(60 * time.Millisecond)
+		if atStop < 4 || atStop > 6 || atomic.LoadInt32(&runs) != atStop {
+			t.Errorf("runs at stop=%d, later=%d", atStop, runs)
+		}
+	})
+
+	t.Run("stopped before the first interval is over, it never runs", func(t *testing.T) {
+		var runs int32
+		rt := ScheduleRepeating(func() { atomic.AddInt32(&runs, 1) }, 40)
+		rt.Stop()
+		time.Sleep(70 * time.Millisecond)
+		if atomic.LoadInt32(&runs) != 0 {
+			t.Errorf("ran %d times", runs)
+		}
+	})
+
+	t.Run("a bad turn does not stop the later turns, and an interval of zero does not panic", func(t *testing.T) {
+		var runs int32
+		rt := ScheduleRepeating(func() {
+			if atomic.AddInt32(&runs, 1) == 1 {
+				panic("first turn fails")
+			}
+		}, 15)
+		time.Sleep(70 * time.Millisecond)
+		rt.Stop()
+		if atomic.LoadInt32(&runs) < 3 {
+			t.Errorf("only %d turns", runs)
+		}
+		ScheduleRepeating(func() {}, 0).Stop()
+		ScheduleRepeating(func() {}, -5).Stop()
+	})
+}

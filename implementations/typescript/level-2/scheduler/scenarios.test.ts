@@ -142,6 +142,92 @@ async function run() {
     return isOk(result) && unwrap(result) === 99
   })
 
+  // Rules proved in Lean (scheduler section of proofs/lean/Uncode/Level2.lean; the one-time
+  // rules come from the level 1 defer proofs), about a model. This code is tested against them.
+  const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+  await test('rule: not cancelled, the task runs exactly once and never before its delay', async () => {
+    let runs = 0; const start = performance.now(); let at = 0
+    const s = schedule(() => { runs++; at = performance.now() - start; return 7 }, 30)
+    const r = await s.promise
+    await pause(40)
+    return runs === 1 && at >= 29 && r.kind === 'ok' && r.value === 7
+  })
+
+  await test('rule: cancelled in time, the task never runs and the waiter is told at once', async () => {
+    let runs = 0; const start = performance.now()
+    const s = schedule(() => { runs++ }, 200)
+    s.cancel(); s.cancel()
+    const r = await s.promise
+    return runs === 0 && r.kind === 'err' && r.error === 'cancelled' && performance.now() - start < 80
+  })
+
+  await test('rule: "cancelled" is reported only when the task did not run', async () => {
+    let finished = false
+    const s = schedule(async () => { await pause(40); finished = true; return 42 }, 5)
+    await pause(20)
+    s.cancel() // the task is running by now
+    const r = await s.promise
+    return finished && r.kind === 'ok' && r.value === 42
+  })
+
+  await test('rule: a repeating task runs on the interval, evenly spaced, also when a run is slow', async () => {
+    const stamps: number[] = []; const start = performance.now()
+    const r = scheduleRepeating(async () => { stamps.push(performance.now() - start); await pause(15) }, 30)
+    await pause(200)
+    r.cancel()
+    const n = stamps.length
+    // planned at 30, 60, 90 ...: each run is within a few ms after its planned time
+    return n >= 5 && n <= 6 && stamps.every((at, k) => at >= (k + 1) * 30 - 2 && at < (k + 1) * 30 + 20)
+  })
+
+  await test('rule: nothing runs after the cancel, and a cancel before the first interval means it never runs', async () => {
+    let early = 0; let later = 0
+    const a = scheduleRepeating(() => { early++ }, 40)
+    a.cancel()
+    const b = scheduleRepeating(() => { later++ }, 20)
+    await pause(70)
+    b.cancel()
+    const atCancel = later
+    await pause(70)
+    return early === 0 && atCancel >= 2 && later === atCancel && !a.isActive() && !b.isActive()
+  })
+
+  await test('rule: immediate adds exactly one run, at the start', async () => {
+    let plain = 0; let now = 0
+    const a = scheduleRepeating(() => { plain++ }, 30)
+    const b = scheduleRepeating(() => { now++ }, 30, { immediate: true })
+    const atStart = [plain, now].join()
+    await pause(100)
+    a.cancel(); b.cancel()
+    return atStart === '0,1' && now === plain + 1
+  })
+
+  await test('outside the model: a repeating task that fails, at once or later, never reaches the caller', async () => {
+    let unhandled = 0
+    const seen = () => { unhandled++ }
+    process.on('unhandledRejection', seen)
+    const a = scheduleRepeating(async () => { throw new Error('boom') }, 10, { immediate: true })
+    const b = scheduleRepeating(() => { throw new Error('boom') }, 10, { immediate: true })
+    await pause(50)
+    a.cancel(); b.cancel()
+    await pause(10)
+    process.off('unhandledRejection', seen)
+    return unhandled === 0
+  })
+
+  await test('outside the model: a delay or interval too long for one timer does not fire early', async () => {
+    let ticks = 0; let ran = false; let waited = false
+    const month = 30 * 24 * 3600 * 1000
+    const r = scheduleRepeating(() => { ticks++ }, month)
+    const s = schedule(() => { ran = true }, month)
+    const d = delay(month); d.then(() => { waited = true })
+    await pause(40)
+    const early = ticks === 0 && !ran && !waited
+    r.cancel(); s.cancel(); d.cancel()
+    return early
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`scheduler: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

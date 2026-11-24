@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 189 definitions and 498 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 192 definitions and 510 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -792,7 +792,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Res`. 51 definitions, 108 theorems.
+`import Uncode.Level2`, namespace `Res`. 54 definitions, 120 theorems.
 
 
 ### record
@@ -1016,6 +1016,30 @@ Theorems:
 - `pool_release_of_nothing_changes_nothing`: Giving back when nothing is out changes nothing: a pool cannot be made to grow by extra releases.
 - `pool_release_then_acquire_makes_nothing`: What was given back and then asked for again is the same resource: nothing new is made.
 - `pool_give_up_keeps_the_order`: Whoever gives up leaves the line, and the order of everyone else is kept.
+
+### scheduler: run this later, or again and again
+
+
+Definitions:
+
+- `scheduleRun`: A one-time schedule is a deferred call.
+- `repeatTimes`: The times a repeating task runs, when it is cancelled at time `stop`: every `interval`, strictly before `stop`.
+- `repeatTimesImmediate`: The same with `immediate`: one more run, at the start.
+
+Theorems:
+
+- `schedule_runs_once_at_the_delay`: Not cancelled: the task runs exactly once, exactly `delay` after it was scheduled.
+- `schedule_cancelled_in_time_never_runs`: Cancelled in time: the task never runs, and whoever waits is told at once.
+- `schedule_late_cancel_changes_nothing`: A cancel after the task has run changes nothing: the result stands.
+- `schedule_cancelled_only_if_it_did_not_run`: "Cancelled" is reported only when the task did not run.
+- `repeating_never_runs_after_the_cancel`: Nothing runs at or after the cancel.
+- `repeating_runs_on_the_interval`: Every run is at a whole number of intervals after the start, and never at the start itself.
+- `repeating_number_of_runs`: How many runs there are: one per whole interval that fits before the cancel.
+- `repeating_runs_are_evenly_spaced`: The runs are evenly spaced: the k-th one (counting from 0) is at `(k + 1) * interval`.
+- `repeating_cancelled_early_never_runs`: Cancelled before the first interval is over: it never runs.
+- `repeating_longer_only_adds_runs`: Letting it run longer only adds runs at the end: the earlier ones are the same.
+- `repeating_immediate_adds_one_run_at_the_start`: `immediate` adds exactly one run, at the start, and changes none of the others.
+- `repeating_immediate_cancelled_at_once_never_runs`: Cancelled in the same instant it was started, even an `immediate` task never runs.
 
 ## Level 3: the gate
 
