@@ -2,6 +2,8 @@ package circuitbreaker
 
 import (
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -198,6 +200,178 @@ func TestCircuitBreaker(t *testing.T) {
 		cb.Call(nil) // success
 		if cb.State() != Closed {
 			t.Errorf("expected Closed, got %v", cb.State())
+		}
+	})
+}
+
+// Rules proved in Lean (breaker section of proofs/lean/Uncode/Level2.lean), about a model.
+// These tests hold this code to them.
+func TestProvedRules(t *testing.T) {
+	clock := func(cb *CircuitBreaker) *time.Time {
+		now := time.Unix(1000, 0)
+		cb.now = func() time.Time { return now }
+		return &now
+	}
+
+	t.Run("enough failures in a row open it, fewer do not, whenever they happen", func(t *testing.T) {
+		for _, limit := range []int{1, 2, 5} {
+			cb := New(alwaysFail, Options{FailureThreshold: limit})
+			now := clock(cb)
+			for i := 0; i < limit-1; i++ {
+				*now = now.Add(time.Hour)
+				cb.Call(1)
+			}
+			if cb.State() != Closed {
+				t.Fatalf("limit %d: %v after %d failures", limit, cb.State(), limit-1)
+			}
+			cb.Call(1)
+			if cb.State() != Open {
+				t.Fatalf("limit %d: %v after %d failures", limit, cb.State(), limit)
+			}
+		}
+	})
+
+	t.Run("a success wipes the count", func(t *testing.T) {
+		fail := true
+		cb := New(func(any) (any, error) {
+			if fail {
+				return nil, errFail
+			}
+			return 1, nil
+		}, Options{FailureThreshold: 2})
+		cb.Call(1)
+		fail = false
+		cb.Call(1)
+		fail = true
+		cb.Call(1)
+		if cb.State() != Closed {
+			t.Errorf("got %v", cb.State())
+		}
+	})
+
+	t.Run("an open breaker refuses without calling; after the wait a failed trial reopens it", func(t *testing.T) {
+		calls := 0
+		cb := New(func(any) (any, error) { calls++; return nil, errFail }, Options{FailureThreshold: 1, TimeoutMs: 100})
+		now := clock(cb)
+		cb.Call(1)
+		*now = now.Add(99 * time.Millisecond)
+		if _, err := cb.Call(1); !errors.Is(err, ErrOpenCircuit) || calls != 1 {
+			t.Fatalf("err=%v calls=%d", err, calls)
+		}
+		*now = now.Add(1 * time.Millisecond)
+		cb.Call(1)
+		if calls != 2 || cb.State() != Open {
+			t.Fatalf("after the trial: calls=%d state=%v", calls, cb.State())
+		}
+		*now = now.Add(99 * time.Millisecond)
+		if _, err := cb.Call(1); !errors.Is(err, ErrOpenCircuit) || calls != 2 {
+			t.Errorf("the wait did not start again: err=%v calls=%d", err, calls)
+		}
+	})
+
+	t.Run("enough good trials close it; too few leave it half-open", func(t *testing.T) {
+		fail := true
+		cb := New(func(any) (any, error) {
+			if fail {
+				return nil, errFail
+			}
+			return 1, nil
+		}, Options{FailureThreshold: 1, SuccessThreshold: 3, TimeoutMs: 100})
+		now := clock(cb)
+		cb.Call(1)
+		*now = now.Add(time.Second)
+		fail = false
+		cb.Call(1)
+		cb.Call(1)
+		if cb.State() != HalfOpen {
+			t.Fatalf("after two good trials: %v", cb.State())
+		}
+		cb.Call(1)
+		if cb.State() != Closed {
+			t.Errorf("after three good trials: %v", cb.State())
+		}
+	})
+
+	t.Run("reset wipes the count also when the breaker is closed", func(t *testing.T) {
+		// Until 24 Nov 2026: fail, fail, Reset, fail opened a breaker whose limit was three.
+		cb := New(alwaysFail, Options{FailureThreshold: 3})
+		cb.Call(1)
+		cb.Call(1)
+		cb.Reset()
+		cb.Call(1)
+		if cb.State() != Closed {
+			t.Errorf("got %v", cb.State())
+		}
+	})
+
+	t.Run("outside the model: in half-open only one trial runs at a time", func(t *testing.T) {
+		var inFlight, most, ran int32
+		release := make(chan struct{})
+		cb := New(func(any) (any, error) {
+			n := atomic.AddInt32(&inFlight, 1)
+			for {
+				m := atomic.LoadInt32(&most)
+				if n <= m || atomic.CompareAndSwapInt32(&most, m, n) {
+					break
+				}
+			}
+			atomic.AddInt32(&ran, 1)
+			<-release
+			atomic.AddInt32(&inFlight, -1)
+			return 1, nil
+		}, Options{FailureThreshold: 1, TimeoutMs: 10})
+		now := clock(cb)
+		cb.mu.Lock()
+		cb.transitionTo(Open)
+		cb.lastFail = *now
+		cb.mu.Unlock()
+		*now = now.Add(time.Second)
+		var wg sync.WaitGroup
+		var refused int32
+		for i := 0; i < 3; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := cb.Call(1); errors.Is(err, ErrOpenCircuit) {
+					atomic.AddInt32(&refused, 1)
+				}
+			}()
+		}
+		for atomic.LoadInt32(&refused) < 2 {
+			time.Sleep(time.Millisecond)
+		}
+		close(release)
+		wg.Wait()
+		if most != 1 || ran != 1 || refused != 2 || cb.State() != Closed {
+			t.Errorf("most=%d ran=%d refused=%d state=%v", most, ran, refused, cb.State())
+		}
+	})
+
+	t.Run("outside the model: a panicking trial counts as a failure and does not block later trials", func(t *testing.T) {
+		panicking := true
+		cb := New(func(any) (any, error) {
+			if panicking {
+				panic("boom")
+			}
+			return 1, nil
+		}, Options{FailureThreshold: 5, TimeoutMs: 10})
+		now := clock(cb)
+		cb.mu.Lock()
+		cb.transitionTo(Open)
+		cb.lastFail = *now
+		cb.mu.Unlock()
+		*now = now.Add(time.Second)
+		func() {
+			defer func() { recover() }()
+			cb.Call(1)
+		}()
+		if cb.State() != Open {
+			t.Fatalf("after a panicking trial: %v", cb.State())
+		}
+		*now = now.Add(time.Second)
+		panicking = false
+		if v, err := cb.Call(1); err != nil || v != 1 || cb.State() != Closed {
+			t.Errorf("v=%v err=%v state=%v", v, err, cb.State())
 		}
 	})
 }

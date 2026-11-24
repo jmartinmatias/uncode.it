@@ -208,6 +208,96 @@ async function run() {
     return e.name === 'CircuitBreakerOpenError' && e.message === 'Circuit breaker is open' && e instanceof Error
   })
 
+  // Rules proved in Lean (breaker section of proofs/lean/Uncode/Level2.lean), about a model;
+  // this code is tested against them
+  const boom = () => { throw new Error('x') }
+  const tryCall = (h: { call: (...a: any[]) => any }, ...a: any[]) => { try { return h.call(...a) } catch (e) { return e } }
+
+  await test('rule: enough failures in a row always open it, whenever they happen; fewer do not', () => {
+    for (const limit of [1, 2, 5]) {
+      let t = 0
+      const cb = circuitBreaker(boom, { failureThreshold: limit, now: () => t })
+      for (let i = 0; i < limit - 1; i++) { t += 1000; tryCall(cb) }
+      if (cb.getState() !== 'closed') return false
+      t += 1000; tryCall(cb)
+      if (cb.getState() !== 'open') return false
+    }
+    return true
+  })
+
+  await test('rule: a success wipes the count, so only failures in a row count', () => {
+    let fail = true
+    const cb = circuitBreaker(() => { if (fail) throw new Error('x'); return 1 }, { failureThreshold: 2 })
+    tryCall(cb); fail = false; tryCall(cb); fail = true; tryCall(cb)
+    return cb.getState() === 'closed' && cb.getFailureCount() === 1
+  })
+
+  await test('rule: an open breaker refuses without calling, and nothing changes', () => {
+    let calls = 0; let t = 0
+    const cb = circuitBreaker(() => { calls++; throw new Error('x') }, { failureThreshold: 1, timeout: 100, now: () => t })
+    tryCall(cb); t = 99
+    const refused = [tryCall(cb), tryCall(cb)].every(e => e instanceof CircuitBreakerOpenError)
+    return refused && calls === 1 && cb.getState() === 'open'
+  })
+
+  await test('rule: after the wait one trial goes through; a failed trial reopens and the wait starts again', () => {
+    let calls = 0; let t = 0
+    const cb = circuitBreaker(() => { calls++; throw new Error('x') }, { failureThreshold: 1, timeout: 100, now: () => t })
+    tryCall(cb); t = 100; tryCall(cb)
+    const reopened = cb.getState() === 'open' && calls === 2
+    t = 199
+    const stillShut = tryCall(cb) instanceof CircuitBreakerOpenError && calls === 2
+    t = 200; tryCall(cb)
+    return reopened && stillShut && calls === 3
+  })
+
+  await test('rule: enough good trials close it; too few leave it half-open', () => {
+    let fail = true; let t = 0
+    const cb = circuitBreaker(() => { if (fail) throw new Error('x'); return 1 }, { failureThreshold: 1, successThreshold: 3, timeout: 100, now: () => t })
+    tryCall(cb); t = 100; fail = false
+    tryCall(cb); tryCall(cb)
+    const half = cb.getState() === 'half-open'
+    tryCall(cb)
+    return half && cb.getState() === 'closed' && cb.getFailureCount() === 0
+  })
+
+  await test('rule: reset closes it from any state with nothing counted', () => {
+    const cb = circuitBreaker(boom, { failureThreshold: 3 })
+    tryCall(cb); tryCall(cb); cb.reset(); tryCall(cb)
+    const afterClosedReset = cb.getState() === 'closed' && cb.getFailureCount() === 1
+    tryCall(cb); tryCall(cb); cb.reset()
+    return afterClosedReset && cb.getState() === 'closed' && cb.getFailureCount() === 0
+  })
+
+  await test('outside the model: in half-open only one trial runs at a time', async () => {
+    let t = 0; let inFlight = 0; let most = 0
+    const cb = circuitBreaker(async () => { inFlight++; most = Math.max(most, inFlight); await new Promise(r => setTimeout(r, 5)); inFlight--; return 1 }, { failureThreshold: 1, timeout: 10, now: () => t })
+    cb.forceOpen(); t = 20
+    const results = await Promise.allSettled([0, 1, 2].map(async () => cb.call()))
+    return most === 1 && results.filter(r => r.status === 'fulfilled').length === 1
+      && results.filter(r => r.status === 'rejected' && (r as PromiseRejectedResult).reason instanceof CircuitBreakerOpenError).length === 2
+      && cb.getState() === 'closed'
+  })
+
+  await test('outside the model: a call that started before the breaker changed state is not counted afterwards', async () => {
+    let t = 0; let release: (v: number) => void = () => {}; let mode = 'slow'
+    const cb = circuitBreaker((): any => (mode === 'slow' ? new Promise<number>(r => { release = r }) : boom()), { failureThreshold: 1, timeout: 10, now: () => t })
+    const slow = cb.call(); mode = 'fail'
+    tryCall(cb); t = 20
+    const before = cb.getState()
+    release(1)
+    return (await slow) === 1 && before === 'half-open' && cb.getState() === 'half-open'
+  })
+
+  await test('outside the model: a limit or a wait that is not a number does not disable the breaker', () => {
+    const a = circuitBreaker(boom, { failureThreshold: NaN })
+    tryCall(a)
+    let t = 0
+    const b = circuitBreaker(boom, { failureThreshold: 0, timeout: NaN, now: () => t })
+    tryCall(b)
+    return a.getState() === 'open' && b.getState() === 'half-open'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`circuit-breaker: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

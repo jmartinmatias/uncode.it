@@ -620,4 +620,156 @@ theorem validator_first_error_is_first_collected (rs : List (VRule α μ)) (x : 
 
 end validator
 
+/-! ## circuit-breaker: stop calling what keeps failing
+
+A machine with three states. Closed: calls go through, and failures in a row are counted. Open: calls
+are refused without being made, until `wait` has passed. Half-open: calls go through as trials; one
+failure reopens, enough successes close. Time is a number that only goes up, and calls happen one at a
+time: two calls in flight at once are outside this model. -/
+
+section breaker
+
+inductive BMode where
+  | closed
+  | opened
+  | halfOpen
+  deriving DecidableEq
+
+/-- What a breaker remembers. -/
+structure BState where
+  mode : BMode
+  failures : Nat
+  successes : Nat
+  openedAt : Nat
+
+/-- A fresh breaker: closed, nothing counted. -/
+def bStart : BState := ⟨.closed, 0, 0, 0⟩
+
+/-- Before a call at time `t`: an open breaker whose wait is over becomes half-open. -/
+def bTick (wait t : Nat) (s : BState) : BState :=
+  if s.mode = .opened ∧ s.openedAt + wait ≤ t then ⟨.halfOpen, s.failures, 0, s.openedAt⟩ else s
+
+/-- After a call that ran at time `t` and succeeded (`true`) or failed (`false`). -/
+def bRecord (failMax succMax t : Nat) (s : BState) (ok : Bool) : BState :=
+  match s.mode, ok with
+  | .closed, true => ⟨.closed, 0, 0, s.openedAt⟩
+  | .closed, false => if s.failures + 1 ≥ failMax then ⟨.opened, 0, 0, t⟩ else ⟨.closed, s.failures + 1, 0, s.openedAt⟩
+  | .halfOpen, true => if s.successes + 1 ≥ succMax then ⟨.closed, 0, 0, s.openedAt⟩ else ⟨.halfOpen, s.failures, s.successes + 1, s.openedAt⟩
+  | .halfOpen, false => ⟨.opened, 0, 0, t⟩
+  | .opened, _ => s
+
+/-- One call at time `t` whose work would succeed or fail. Gives the new state and whether the work ran. -/
+def bCall (failMax succMax wait t : Nat) (s : BState) (ok : Bool) : BState × Bool :=
+  if (bTick wait t s).mode = .opened then (bTick wait t s, false)
+  else (bRecord failMax succMax t (bTick wait t s) ok, true)
+
+/-- Reset by hand: closed, nothing counted. -/
+def bReset (s : BState) : BState := ⟨.closed, 0, 0, s.openedAt⟩
+
+/-- A closed breaker lets the call through. -/
+theorem breaker_closed_lets_calls_through (failMax succMax wait t : Nat) (s : BState) (ok : Bool)
+    (h : s.mode = .closed) : (bCall failMax succMax wait t s ok).2 = true := by
+  simp [bCall, bTick, h]
+
+/-- An open breaker whose wait is not over refuses the call: the work is not run and nothing changes. -/
+theorem breaker_open_refuses_without_calling (failMax succMax wait t : Nat) (s : BState) (ok : Bool)
+    (h : s.mode = .opened) (ht : t < s.openedAt + wait) : bCall failMax succMax wait t s ok = (s, false) := by
+  have : ¬ (s.openedAt + wait ≤ t) := by omega
+  simp [bCall, bTick, h, this]
+
+/-- Once the wait is over, the next call is let through as a trial. -/
+theorem breaker_tries_again_after_the_wait (failMax succMax wait t : Nat) (s : BState) (ok : Bool)
+    (h : s.mode = .opened) (ht : s.openedAt + wait ≤ t) : (bCall failMax succMax wait t s ok).2 = true := by
+  simp [bCall, bTick, h, ht]
+
+/-- A success while closed wipes the count of failures: only failures in a row count. -/
+theorem breaker_success_resets_the_count (failMax succMax wait t : Nat) (s : BState) (h : s.mode = .closed) :
+    (bCall failMax succMax wait t s true).1 = ⟨.closed, 0, 0, s.openedAt⟩ := by
+  simp [bCall, bTick, bRecord, h]
+
+/-- A failure that does not reach the limit leaves the breaker closed, with one more counted. -/
+theorem breaker_failure_below_the_limit_stays_closed (failMax succMax wait t : Nat) (s : BState)
+    (h : s.mode = .closed) (hf : s.failures + 1 < failMax) :
+    (bCall failMax succMax wait t s false).1 = ⟨.closed, s.failures + 1, 0, s.openedAt⟩ := by
+  have : ¬ (s.failures + 1 ≥ failMax) := by omega
+  simp [bCall, bTick, bRecord, h, this]
+
+/-- The failure that reaches the limit opens the breaker, at the time of that failure. -/
+theorem breaker_opens_at_the_limit (failMax succMax wait t : Nat) (s : BState)
+    (h : s.mode = .closed) (hf : s.failures + 1 ≥ failMax) :
+    (bCall failMax succMax wait t s false).1 = ⟨.opened, 0, 0, t⟩ := by
+  simp [bCall, bTick, bRecord, h, hf]
+
+/-- One failed trial reopens the breaker and the wait starts again. -/
+theorem breaker_failed_trial_reopens (failMax succMax wait t : Nat) (s : BState) (h : s.mode = .halfOpen) :
+    (bCall failMax succMax wait t s false).1 = ⟨.opened, 0, 0, t⟩ := by
+  simp [bCall, bTick, bRecord, h]
+
+/-- Enough successful trials close the breaker, with nothing counted. -/
+theorem breaker_enough_good_trials_close (failMax succMax wait t : Nat) (s : BState)
+    (h : s.mode = .halfOpen) (hs : s.successes + 1 ≥ succMax) :
+    (bCall failMax succMax wait t s true).1 = ⟨.closed, 0, 0, s.openedAt⟩ := by
+  simp [bCall, bTick, bRecord, h, hs]
+
+/-- Too few successful trials leave it half-open, with one more counted. -/
+theorem breaker_too_few_good_trials_stay_half_open (failMax succMax wait t : Nat) (s : BState)
+    (h : s.mode = .halfOpen) (hs : s.successes + 1 < succMax) :
+    (bCall failMax succMax wait t s true).1 = ⟨.halfOpen, s.failures, s.successes + 1, s.openedAt⟩ := by
+  have : ¬ (s.successes + 1 ≥ succMax) := by omega
+  simp [bCall, bTick, bRecord, h, this]
+
+/-- Reset closes the breaker from any state, with nothing counted. -/
+theorem breaker_reset_closes (s : BState) : (bReset s).mode = .closed ∧ (bReset s).failures = 0 ∧ (bReset s).successes = 0 :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- The count stays honest: a closed breaker has always seen fewer failures in a row than the limit. -/
+def bSound (failMax : Nat) (s : BState) : Prop := s.mode = .closed → s.failures < failMax
+
+theorem breaker_count_stays_below_the_limit (failMax succMax wait t : Nat) (s : BState) (ok : Bool)
+    (hpos : 0 < failMax) (h : bSound failMax s) : bSound failMax (bCall failMax succMax wait t s ok).1 := by
+  obtain ⟨mode, failures, successes, openedAt⟩ := s
+  simp only [bSound] at h ⊢
+  cases mode with
+  | closed =>
+    have hlt : failures < failMax := h rfl
+    cases ok with
+    | true => simp [bCall, bTick, bRecord, hpos]
+    | false =>
+      by_cases hf : failures + 1 ≥ failMax
+      · simp [bCall, bTick, bRecord, hf]
+      · simp [bCall, bTick, bRecord, hf]; omega
+  | opened =>
+    by_cases ht : openedAt + wait ≤ t
+    · cases ok with
+      | true => by_cases hs : (0 : Nat) + 1 ≥ succMax <;> simp [bCall, bTick, bRecord, ht, hs, hpos]
+      | false => simp [bCall, bTick, bRecord, ht]
+    · simp [bCall, bTick, ht]
+  | halfOpen =>
+    cases ok with
+    | true => by_cases hs : successes + 1 ≥ succMax <;> simp [bCall, bTick, bRecord, hs, hpos]
+    | false => simp [bCall, bTick, bRecord]
+
+/-- Run `n` failing calls, one after the other, at the times given by `at`. -/
+def bFailures (failMax succMax wait : Nat) (time : Nat → Nat) : Nat → BState → BState
+  | 0, s => s
+  | n + 1, s => bFailures failMax succMax wait time n (bCall failMax succMax wait (time n) s false).1
+
+/-- The promise of the brick: from a closed breaker, enough failures in a row always open it,
+whenever they happen. -/
+theorem breaker_enough_failures_in_a_row_open_it (failMax succMax wait : Nat) (time : Nat → Nat) (n : Nat)
+    (s : BState) (h : s.mode = .closed) (hn : s.failures + n = failMax) (hpos : 0 < n) :
+    (bFailures failMax succMax wait time n s).mode = .opened := by
+  induction n generalizing s with
+  | zero => omega
+  | succ k ih =>
+    simp only [bFailures]
+    by_cases hk : k = 0
+    · subst hk
+      rw [breaker_opens_at_the_limit failMax succMax wait _ s h (by omega)]
+      rfl
+    · rw [breaker_failure_below_the_limit_stays_closed failMax succMax wait _ s h (by omega)]
+      exact ih _ rfl (by simp; omega) (by omega)
+
+end breaker
+
 end Uncode.L2

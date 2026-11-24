@@ -89,6 +89,7 @@ class CircuitBreaker:
     __slots__ = (
         'options', 'state', 'failure_count', 'success_count',
         'last_failure_time', 'state_change_time', 'failure_times',
+        '_epoch', '_trial_in_flight',
     )
 
     def __init__(self, options: Optional[CircuitBreakerOptions] = None) -> None:
@@ -101,6 +102,11 @@ class CircuitBreaker:
         self.state_change_time: float = time.time()
 
         self.failure_times: list[float] = []
+        # Every change of state starts a new epoch. A call that started in an older epoch has
+        # nothing to say about the present one: its result is passed on but not counted.
+        self._epoch: int = 0
+        # In half-open, one trial at a time. Others are refused as if the breaker were open.
+        self._trial_in_flight: bool = False
 
     # ------------------------------------------------------------------
     # Decorator support
@@ -124,54 +130,73 @@ class CircuitBreaker:
     # ------------------------------------------------------------------
 
     def call(self, func: Callable[..., R], *args: Any, **kwargs: Any) -> R:
-        """Execute *func* through the circuit breaker (synchronous).
+        """Call *func* through the breaker.
 
-        Raises:
-            CircuitBreakerOpenError: If the circuit is open.
+        If *func* returns something to wait for (a plain function handing back a coroutine),
+        the outcome is counted when that work finishes, not when it is handed back. Until
+        24 Nov 2026 such work counted as a success at once and its failures were never seen.
         """
-        self._check_and_update_state()
-
-        if self.state == CircuitBreakerState.OPEN:
-            raise CircuitBreakerOpenError("Circuit breaker is open")
-
+        started, is_trial = self._admit()
         try:
             result = func(*args, **kwargs)
-            self._on_success(result)
-            return result
         except self.options.failure_exceptions as exc:
-            self._on_failure(exc)
+            self._settle(started, is_trial, False, exc)
             raise
         except Exception:
+            self._settle(started, is_trial, None, None)
             raise
-
-    # ------------------------------------------------------------------
-    # Async call
-    # ------------------------------------------------------------------
+        if inspect.isawaitable(result):
+            return self._finish(result, started, is_trial)  # type: ignore[return-value]
+        self._settle(started, is_trial, True, result)
+        return result
 
     async def call_async(self, func: Callable[..., R], *args: Any, **kwargs: Any) -> R:
-        """Execute *func* through the circuit breaker (async).
-
-        Raises:
-            CircuitBreakerOpenError: If the circuit is open.
-        """
-        self._check_and_update_state()
-
-        if self.state == CircuitBreakerState.OPEN:
-            raise CircuitBreakerOpenError("Circuit breaker is open")
-
+        """Call async *func* through the breaker."""
+        started, is_trial = self._admit()
         try:
-            result = await func(*args, **kwargs)
-            self._on_success(result)
-            return result
+            awaitable = func(*args, **kwargs)
         except self.options.failure_exceptions as exc:
-            self._on_failure(exc)
+            self._settle(started, is_trial, False, exc)
             raise
         except Exception:
+            self._settle(started, is_trial, None, None)
             raise
+        return await self._finish(awaitable, started, is_trial)
 
-    # ------------------------------------------------------------------
-    # State management
-    # ------------------------------------------------------------------
+    async def _finish(self, awaitable: Any, started: int, is_trial: bool) -> Any:
+        try:
+            result = await awaitable
+        except self.options.failure_exceptions as exc:
+            self._settle(started, is_trial, False, exc)
+            raise
+        except BaseException:
+            self._settle(started, is_trial, None, None)
+            raise
+        self._settle(started, is_trial, True, result)
+        return result
+
+    def _admit(self) -> Tuple[int, bool]:
+        """Let a call in, or refuse it. Returns the epoch it starts in and whether it is a trial."""
+        self._check_and_update_state()
+        if self.state == CircuitBreakerState.OPEN:
+            raise CircuitBreakerOpenError("Circuit breaker is open")
+        is_trial = self.state == CircuitBreakerState.HALF_OPEN
+        if is_trial:
+            if self._trial_in_flight:
+                raise CircuitBreakerOpenError("Circuit breaker is half-open and a trial is already running")
+            self._trial_in_flight = True
+        return self._epoch, is_trial
+
+    def _settle(self, started: int, is_trial: bool, ok: Optional[bool], payload: Any) -> None:
+        """Count a finished call. ok is None for an error that is not counted as a failure."""
+        if started != self._epoch:
+            return
+        if is_trial:
+            self._trial_in_flight = False
+        if ok is True:
+            self._on_success(payload)
+        elif ok is False:
+            self._on_failure(payload)
 
     def _check_and_update_state(self) -> None:
         """Evaluate whether the state should transition."""
@@ -200,6 +225,11 @@ class CircuitBreaker:
             if self.success_count >= self.options.success_threshold:
                 self._change_state(CircuitBreakerState.CLOSED)
                 self.failure_times.clear()
+        elif self.state == CircuitBreakerState.CLOSED:
+            # A success wipes the count: only failures in a row (and inside the window) count.
+            # Until 24 Nov 2026 a success did not, so fail, success, fail opened a breaker
+            # whose limit was two failures.
+            self.failure_times.clear()
 
         if self.options.on_success is not None:
             self.options.on_success(result)
@@ -223,6 +253,8 @@ class CircuitBreaker:
         old_state = self.state
         self.state = new_state
         self.state_change_time = time.time()
+        self._epoch += 1
+        self._trial_in_flight = False
 
         if self.options.on_state_change is not None:
             self.options.on_state_change(old_state, new_state)

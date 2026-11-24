@@ -107,6 +107,11 @@ type CircuitBreaker struct {
 	onChange   func(from, to State)
 	now        func() time.Time // injectable clock for testing
 	mu         sync.Mutex
+	// Every change of state starts a new epoch. A call that started in an older epoch has
+	// nothing to say about the present one: its result is passed on but not counted.
+	epoch uint64
+	// In half-open, one trial at a time. Others are refused as if the breaker were open.
+	trial bool
 }
 
 // New creates a CircuitBreaker wrapping fn with the given options.
@@ -153,12 +158,10 @@ type transition struct{ from, to State }
 
 // Call invokes the wrapped function if the circuit allows it.
 // Returns ErrOpenCircuit when the circuit is Open and the timeout has not elapsed.
-func (cb *CircuitBreaker) Call(input any) (any, error) {
-	// Phase 1: gate check.
+func (cb *CircuitBreaker) Call(input any) (result any, err error) {
 	cb.mu.Lock()
 	var pre []transition
-	switch cb.state {
-	case Open:
+	if cb.state == Open {
 		if cb.now().Sub(cb.lastFail) >= cb.timeout {
 			pre = cb.transitionTo(HalfOpen)
 		} else {
@@ -166,23 +169,45 @@ func (cb *CircuitBreaker) Call(input any) (any, error) {
 			return nil, ErrOpenCircuit
 		}
 	}
+	isTrial := cb.state == HalfOpen
+	if isTrial {
+		if cb.trial {
+			cb.mu.Unlock()
+			fireCBs(cb.onChange, pre)
+			return nil, ErrOpenCircuit
+		}
+		cb.trial = true
+	}
+	started := cb.epoch
 	cb.mu.Unlock()
 	fireCBs(cb.onChange, pre)
 
-	// Phase 2: call fn outside the lock.
-	result, err := cb.fn(input)
-
-	// Phase 3: record outcome.
-	cb.mu.Lock()
-	var post []transition
-	if err != nil {
-		post = cb.recordFailure()
-	} else {
-		post = cb.recordSuccess()
+	settle := func(failed bool) {
+		cb.mu.Lock()
+		var post []transition
+		if started == cb.epoch {
+			if isTrial {
+				cb.trial = false
+			}
+			if failed {
+				post = cb.recordFailure()
+			} else {
+				post = cb.recordSuccess()
+			}
+		}
+		cb.mu.Unlock()
+		fireCBs(cb.onChange, post)
 	}
-	cb.mu.Unlock()
-	fireCBs(cb.onChange, post)
-
+	// A panic in fn is a failure too. Without this a panicking trial would leave the
+	// breaker waiting for a trial that never ends.
+	defer func() {
+		if p := recover(); p != nil {
+			settle(true)
+			panic(p)
+		}
+	}()
+	result, err = cb.fn(input)
+	settle(err != nil)
 	return result, err
 }
 
@@ -214,6 +239,8 @@ func (cb *CircuitBreaker) transitionTo(next State) []transition {
 	}
 	prev := cb.state
 	cb.state = next
+	cb.epoch++
+	cb.trial = false
 	switch next {
 	case Closed:
 		cb.failures = 0
@@ -249,6 +276,12 @@ func (cb *CircuitBreaker) lazyHalfOpen() []transition {
 func (cb *CircuitBreaker) Reset() {
 	cb.mu.Lock()
 	ts := cb.transitionTo(Closed)
+	// Also when it was closed already: until 24 Nov 2026 a reset of a closed breaker kept
+	// the failures counted so far. Calls still in flight belong to before the reset.
+	cb.failures = 0
+	cb.successes = 0
+	cb.epoch++
+	cb.trial = false
 	cb.mu.Unlock()
 	fireCBs(cb.onChange, ts)
 }

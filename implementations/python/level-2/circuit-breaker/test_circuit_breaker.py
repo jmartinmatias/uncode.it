@@ -616,3 +616,137 @@ class TestPerformanceAndEdgeCases:
         # Should transition quickly
         time.sleep(0.002)
         assert cb.get_state() == CircuitBreakerState.HALF_OPEN
+
+class TestProvedRules:
+    """Rules proved in Lean (breaker section of proofs/lean/Uncode/Level2.lean), about a model.
+
+    These tests hold this code to them. This version also keeps a time window: a failure
+    older than ``failure_timeout`` is forgotten. That window is outside the model.
+    """
+
+    @staticmethod
+    def _boom():
+        raise ValueError("x")
+
+    @staticmethod
+    def _try(cb, fn):
+        try:
+            return cb.call(fn)
+        except Exception as error:  # the breaker's own error or the function's
+            return error
+
+    def test_enough_failures_in_a_row_open_it_and_fewer_do_not(self):
+        for limit in (1, 2, 5):
+            cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=limit))
+            for _ in range(limit - 1):
+                self._try(cb, self._boom)
+            assert cb.get_state() == CircuitBreakerState.CLOSED
+            self._try(cb, self._boom)
+            assert cb.get_state() == CircuitBreakerState.OPEN
+
+    def test_a_success_wipes_the_count(self):
+        # Until 24 Nov 2026 this opened the breaker: a success did not reset the count.
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=2))
+        self._try(cb, self._boom)
+        self._try(cb, lambda: 1)
+        self._try(cb, self._boom)
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        assert cb.get_failure_count() == 1
+
+    def test_an_open_breaker_refuses_without_calling(self):
+        calls = []
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, timeout=60))
+        self._try(cb, self._boom)
+        refused = [self._try(cb, lambda: calls.append(1)) for _ in range(3)]
+        assert all(isinstance(r, CircuitBreakerOpenError) for r in refused)
+        assert calls == []
+        assert cb.get_state() == CircuitBreakerState.OPEN
+
+    def test_after_the_wait_a_failed_trial_reopens_and_a_good_one_closes(self):
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, timeout=0.05))
+        self._try(cb, self._boom)
+        time.sleep(0.07)
+        assert isinstance(self._try(cb, self._boom), ValueError)  # the trial ran
+        assert cb.get_state() == CircuitBreakerState.OPEN
+        time.sleep(0.07)
+        assert self._try(cb, lambda: 42) == 42
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+        assert cb.get_failure_count() == 0
+
+    def test_too_few_good_trials_leave_it_half_open(self):
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, success_threshold=3, timeout=0.03))
+        self._try(cb, self._boom)
+        time.sleep(0.05)
+        self._try(cb, lambda: 1)
+        self._try(cb, lambda: 1)
+        assert cb.get_state() == CircuitBreakerState.HALF_OPEN
+        self._try(cb, lambda: 1)
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+
+    def test_reset_closes_it_with_nothing_counted(self):
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=3))
+        self._try(cb, self._boom)
+        self._try(cb, self._boom)
+        cb.reset()
+        assert cb.get_state() == CircuitBreakerState.CLOSED and cb.get_failure_count() == 0
+        for _ in range(3):
+            self._try(cb, self._boom)
+        cb.reset()
+        assert cb.get_state() == CircuitBreakerState.CLOSED and cb.get_failure_count() == 0
+
+    @pytest.mark.asyncio
+    async def test_a_plain_function_that_hands_back_async_work_is_counted_when_it_finishes(self):
+        # Until 24 Nov 2026 such work counted as a success at once; its failures were never seen.
+        async def bad():
+            raise ValueError("x")
+
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=2))
+        wrapped = cb(lambda: bad())
+        for _ in range(2):
+            with pytest.raises(ValueError):
+                await wrapped()
+        assert cb.get_state() == CircuitBreakerState.OPEN
+
+        async def good():
+            return 7
+
+        cb2 = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1))
+        assert await cb2(lambda: good())() == 7
+
+    @pytest.mark.asyncio
+    async def test_in_half_open_only_one_trial_runs_at_a_time(self):
+        in_flight = [0, 0]
+
+        async def slow():
+            in_flight[0] += 1
+            in_flight[1] = max(in_flight[1], in_flight[0])
+            await asyncio.sleep(0.01)
+            in_flight[0] -= 1
+            return 1
+
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, timeout=0.02))
+        cb.force_open()
+        await asyncio.sleep(0.03)
+        results = await asyncio.gather(*(cb.call_async(slow) for _ in range(3)), return_exceptions=True)
+        assert in_flight[1] == 1
+        assert results.count(1) == 1
+        assert sum(isinstance(r, CircuitBreakerOpenError) for r in results) == 2
+        assert cb.get_state() == CircuitBreakerState.CLOSED
+
+    @pytest.mark.asyncio
+    async def test_a_call_from_before_a_change_of_state_is_not_counted_afterwards(self):
+        gate = asyncio.Event()
+
+        async def slow():
+            await gate.wait()
+            return 1
+
+        cb = CircuitBreaker(CircuitBreakerOptions(failure_threshold=1, timeout=0.02))
+        old = asyncio.ensure_future(cb.call_async(slow))
+        await asyncio.sleep(0)
+        self._try(cb, self._boom)  # opens
+        await asyncio.sleep(0.03)
+        assert cb.get_state() == CircuitBreakerState.HALF_OPEN
+        gate.set()
+        assert await old == 1
+        assert cb.get_state() == CircuitBreakerState.HALF_OPEN  # no trial was made

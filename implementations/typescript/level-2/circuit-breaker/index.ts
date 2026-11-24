@@ -71,21 +71,35 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
     now = Date.now,
   } = options
 
+    // A limit that is not a number, or below 1, counts as 1; a wait that is not a number, or
+  // below 0, counts as 0. Otherwise a NaN limit made a breaker that could never open.
+  const atLeastOne = (n: number): number => (typeof n !== 'number' || Number.isNaN(n) || n < 1 ? 1 : n)
+  const failMax = atLeastOne(failureThreshold)
+  const succMax = atLeastOne(successThreshold)
+  const wait = typeof timeout !== 'number' || Number.isNaN(timeout) || timeout < 0 ? 0 : timeout
+
   let state: CircuitState = 'closed'
   let failureCount = 0
   let successCount = 0
   let lastStateChangeTime = now()
+  // Every change of state starts a new epoch. A call that started in an older epoch has
+  // nothing to say about the present one: its result is passed on but not counted.
+  let epoch = 0
+  // In half-open, one trial at a time. Others are refused as if the breaker were open.
+  let trialInFlight = false
 
   const changeState = (next: CircuitState): void => {
     const prev = state
     if (prev === next) return
-    state = next
+        state = next
     lastStateChangeTime = now()
+    epoch++
+    trialInFlight = false
     onStateChange?.(prev, next)
   }
 
   const checkState = (): void => {
-    if (state === 'open' && now() - lastStateChangeTime >= timeout) {
+    if (state === 'open' && now() - lastStateChangeTime >= wait) {
       changeState('half-open')
       successCount = 0
     }
@@ -94,7 +108,7 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
   const onSuccess = (): void => {
     if (state === 'half-open') {
       successCount++
-      if (successCount >= successThreshold) {
+      if (successCount >= succMax) {
         changeState('closed')
         failureCount = 0
       }
@@ -108,35 +122,46 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
       changeState('open')
     } else if (state === 'closed') {
       failureCount++
-      if (failureCount >= failureThreshold) {
+      if (failureCount >= failMax) {
         changeState('open')
       }
     }
   }
 
   const call = ((...args: Parameters<T>): ReturnType<T> => {
-    checkState()
+        checkState()
 
-    if (state === 'open') {
+    if (state === 'open' || (state === 'half-open' && trialInFlight)) {
       throw new CircuitBreakerOpenError()
     }
 
+    const started = epoch
+    const isTrial = state === 'half-open'
+    if (isTrial) trialInFlight = true
+    const settle = (ok: boolean): void => {
+      if (started !== epoch) return
+      if (isTrial) trialInFlight = false
+      if (ok) onSuccess()
+      else onFailure()
+    }
+
+    let result: any
     try {
-      const result = fn(...args)
-
-      if (result && typeof result === 'object' && typeof result.then === 'function') {
-        return (result as Promise<unknown>).then(
-          (value) => { onSuccess(); return value },
-          (error) => { onFailure(); throw error },
-        ) as ReturnType<T>
-      }
-
-      onSuccess()
-      return result
+      result = fn(...args)
     } catch (error) {
-      onFailure()
+      settle(false)
       throw error
     }
+
+    if (result && typeof result === 'object' && typeof result.then === 'function') {
+      return (result as Promise<unknown>).then(
+        (value) => { settle(true); return value },
+        (error) => { settle(false); throw error },
+      ) as ReturnType<T>
+    }
+
+    settle(true)
+    return result
   }) as T
 
   return {
@@ -146,10 +171,12 @@ export function circuitBreaker<T extends (...args: any[]) => any>(
       return state
     },
     getFailureCount: () => failureCount,
-    reset(): void {
+        reset(): void {
       changeState('closed')
       failureCount = 0
       successCount = 0
+      epoch++ // calls still in flight belong to before the reset
+      trialInFlight = false
     },
     forceOpen(): void {
       changeState('open')

@@ -1,0 +1,40 @@
+# circuit-breaker: stop calling what keeps failing. lunna has no clock and calls nothing, so this is
+# the rule, not the calling: given the breaker's state, the time, and whether the work would succeed,
+# what is the new state and did the work run? It is the machine the Lean proofs use (breaker section
+# of Level2.lean). Calls happen one at a time here; two at once are outside it.
+#
+# A state is {failures, mode, opened_at, successes}; mode is "closed", "open" or "half-open".
+let start = {failures: 0, mode: "closed", opened_at: 0, successes: 0}
+fn st(mode, failures, successes, opened_at) = {failures: failures, mode: mode, opened_at: opened_at, successes: successes}
+# Before a call at time t: an open breaker whose wait is over becomes half-open.
+fn tick(wait, t, s) = if s.mode == "open" && s.opened_at + wait <= t then st("half-open", s.failures, 0, s.opened_at) else s
+fn record(fail_max, succ_max, t, s, ok) = if s.mode == "closed" then if ok then st("closed", 0, 0, s.opened_at) else if s.failures + 1 >= fail_max then st("open", 0, 0, t) else st("closed", s.failures + 1, 0, s.opened_at) else if s.mode == "half-open" then if !ok then st("open", 0, 0, t) else if s.successes + 1 >= succ_max then st("closed", 0, 0, s.opened_at) else st("half-open", s.failures, s.successes + 1, s.opened_at) else s
+# One call at time t whose work would succeed (ok) or fail. {ran, state}.
+fn call(fail_max, succ_max, wait, t, s, ok) = let s1 = tick(wait, t, s) in if s1.mode == "open" then {ran: false, state: s1} else {ran: true, state: record(fail_max, succ_max, t, s1, ok)}
+fn reset(s) = st("closed", 0, 0, s.opened_at)
+fn nat(n) = if n < 0 then 0 - n else n
+fn failures_in_a_row(fail_max, succ_max, wait, n, s) = fold(range(n), s, (acc, i) => call(fail_max, succ_max, wait, i * 1000, acc, false).state)
+# A state made from numbers, so that laws see all three modes.
+fn some_state(m, f, k, o) = st(if nat(m) % 3 == 0 then "closed" else if nat(m) % 3 == 1 then "open" else "half-open", nat(f) % 5, nat(k) % 5, nat(o))
+fn sound(fail_max, s) = s.mode != "closed" || s.failures < fail_max
+
+test "S1: a success while closed goes through and it stays closed" = call(3, 1, 100, 0, start, true) == {ran: true, state: start}
+test "S2, S3: failures count up, and the one that reaches the limit opens it" = failures_in_a_row(3, 1, 100, 2, start).mode == "closed" && failures_in_a_row(3, 1, 100, 3, start).mode == "open"
+test "S4: open refuses without calling" = call(1, 1, 100, 50, st("open", 0, 0, 0), true) == {ran: false, state: st("open", 0, 0, 0)}
+test "S5, S6: after the wait a trial runs, and a good one closes it" = call(1, 1, 100, 100, st("open", 0, 0, 0), true) == {ran: true, state: st("closed", 0, 0, 0)}
+test "S7: a failed trial reopens it and the wait starts again" = call(1, 1, 100, 150, st("open", 0, 0, 0), false) == {ran: true, state: st("open", 0, 0, 150)}
+test "S8: a success wipes the count" = call(2, 1, 100, 5, st("closed", 1, 0, 0), true).state.failures == 0
+test "S9: reset closes it" = reset(st("open", 0, 0, 7)) == st("closed", 0, 0, 7) && reset(st("half-open", 0, 2, 7)).mode == "closed"
+test "too few good trials leave it half-open" = call(1, 3, 100, 200, st("half-open", 0, 1, 0), true).state == st("half-open", 0, 2, 0)
+law closed_lets_calls_through(f: Int, k: Int, o: Int, t: Int, ok: Bool) = call(3, 2, 100, nat(t), some_state(0, f, k, o), ok).ran proved "breaker_closed_lets_calls_through"
+law open_refuses_without_calling(f: Int, k: Int, o: Int, g: Int, ok: Bool) = let s = some_state(1, f, k, o) in call(3, 2, 100, nat(o) + nat(g) % 100, s, ok) == {ran: false, state: s} proved "breaker_open_refuses_without_calling"
+law it_tries_again_after_the_wait(f: Int, k: Int, o: Int, g: Int, ok: Bool) = call(3, 2, 100, nat(o) + 100 + nat(g), some_state(1, f, k, o), ok).ran proved "breaker_tries_again_after_the_wait"
+law a_success_resets_the_count(f: Int, k: Int, o: Int, t: Int) = call(9, 2, 100, nat(t), some_state(0, f, k, o), true).state == st("closed", 0, 0, nat(o)) proved "breaker_success_resets_the_count"
+law a_failure_below_the_limit_stays_closed(f: Int, k: Int, o: Int, t: Int) = let s = some_state(0, f, k, o) in call(s.failures + 2, 2, 100, nat(t), s, false).state == st("closed", s.failures + 1, 0, nat(o)) proved "breaker_failure_below_the_limit_stays_closed"
+law it_opens_at_the_limit(f: Int, k: Int, o: Int, t: Int) = let s = some_state(0, f, k, o) in call(s.failures + 1, 2, 100, nat(t), s, false).state == st("open", 0, 0, nat(t)) proved "breaker_opens_at_the_limit"
+law a_failed_trial_reopens(f: Int, k: Int, o: Int, t: Int) = call(3, 2, 100, nat(t), some_state(2, f, k, o), false).state == st("open", 0, 0, nat(t)) proved "breaker_failed_trial_reopens"
+law enough_good_trials_close(f: Int, k: Int, o: Int, t: Int) = let s = some_state(2, f, k, o) in call(3, s.successes + 1, 100, nat(t), s, true).state == st("closed", 0, 0, nat(o)) proved "breaker_enough_good_trials_close"
+law too_few_good_trials_stay_half_open(f: Int, k: Int, o: Int, t: Int) = let s = some_state(2, f, k, o) in call(3, s.successes + 2, 100, nat(t), s, true).state == st("half-open", s.failures, s.successes + 1, nat(o)) proved "breaker_too_few_good_trials_stay_half_open"
+law reset_closes(m: Int, f: Int, k: Int, o: Int) = let r = reset(some_state(m, f, k, o)) in r.mode == "closed" && r.failures == 0 && r.successes == 0 proved "breaker_reset_closes"
+law the_count_stays_below_the_limit(m: Int, f: Int, k: Int, o: Int, t: Int, ok: Bool, lim: Int) = let fm = nat(lim) % 6 + 1 in let s = some_state(m, f, k, o) in !sound(fm, s) || sound(fm, call(fm, 2, 100, nat(t), s, ok).state) proved "breaker_count_stays_below_the_limit"
+law enough_failures_in_a_row_open_it(lim: Int, had: Int, w: Int) = let fm = nat(lim) % 6 + 1 in let k = nat(had) % fm in failures_in_a_row(fm, 2, nat(w), fm - k, st("closed", k, 0, 0)).mode == "open" proved "breaker_enough_failures_in_a_row_open_it"

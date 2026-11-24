@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Circuit Breaker — Reasoning Pattern
@@ -48,6 +48,15 @@ Without this pattern, you'd spend hours re-reading the same unhelpful logs, hopi
 - **Fallback** — When the circuit opens, you need an alternative approach
 - **Result** — Each attempt produces Ok or Err; Err counts toward the failure threshold
 - **Timeout** — Failed attempts that hang should be timed out to count as failures
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`breaker_*`) about a model; implementations are tested against them.
+- **After enough failures in a row, stop trying.** Refuse at once, without making the attempt.
+- **One success in between wipes the count.** Scattered failures are not a pattern.
+- **After waiting, try once.** One trial, not a flood.
+- **If the trial fails, wait the full time again.** If enough trials succeed, carry on as normal.
+- **While stopped, change nothing.** A refused attempt is not a new failure.
+- **Judge an attempt by the state it started in.** An old attempt that finishes late says nothing about now.
 
 ## Antidote
 Before opening the circuit, verify that the failures are actually in the approach and not in your application of it. A surgeon doesn't abandon scalpels because their first three cuts were in the wrong place — they correct their technique. Circuit breaker is for when the tool is broken, not when the operator needs practice.

@@ -74,7 +74,7 @@ Each level inherits from the one below. Never rewrites. Optimization at Level 0 
 |--------|-------|
 | **Unique primitives** | 95 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 3) |
-| **Total implementations** | 474 |
+| **Total implementations** | 476 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
@@ -90,19 +90,19 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 | **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
-| **Rust** | 19 | 23 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **47** |
-| **lunna** | 19 | 23 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **47** |
-| **Total** | 114 | 138 | 72 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **474** |
+| **Rust** | 19 | 23 | 5 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **48** |
+| **lunna** | 19 | 23 | 5 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **48** |
+| **Total** | 114 | 138 | 74 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **476** |
 
-Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option and validator (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
+Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option, validator and circuit-breaker (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
 ### What "proved" means here
 
 Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
 
-- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 462 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 474 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases.
-- **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle and defer the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle and defer are that machine, not a working timer.
+- **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
 - **Each level's proofs stand alone.** Nothing yet proves that the levels fit together, for example that the gate is sound given the chain below it. That is covered by end-to-end tests and one real use.
 - **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom or a theorem count in the documents that differs from the files fails the run.

@@ -21,3 +21,30 @@ circuitBreaker(fetchAPI, { failureThreshold: 5, timeout: 60000 })
 3. Half-open: test single request
 4. State transitions
 5. Reset on success
+
+## Rules proved in Lean, and what the code is held to (24 Nov 2026)
+`proofs/lean/Uncode/Level2.lean`, section breaker: 12 theorems about a model. In the model time is a number that only goes up, and calls happen one at a time. The code in each language is tested against the rules; it is not itself proved.
+- **A closed breaker lets the call through.**
+- **An open breaker whose wait is not over refuses the call: the work is not run and nothing changes.**
+- **Once the wait is over, the next call is let through as a trial.**
+- **A success while closed wipes the count: only failures in a row count.**
+- **A failure below the limit leaves it closed, with one more counted. The failure that reaches the limit opens it, at the time of that failure.**
+- **One failed trial reopens it and the wait starts again.**
+- **Enough good trials close it, with nothing counted; too few leave it half-open.**
+- **Reset closes it from any state, with nothing counted.**
+- **A closed breaker has always seen fewer failures in a row than the limit.**
+- **The promise of the brick: from a closed breaker, enough failures in a row always open it, whenever they happen.**
+
+Outside the model, and fixed by each implementation (TypeScript, Python, Go):
+- **In half-open, one trial at a time.** Other calls are refused as if the breaker were open ("Half-open: test single request"). Before, every call that arrived during half-open ran.
+- **A call that started before the breaker changed state is not counted afterwards.** Its result is passed on. Before, a slow call from the closed period that finished during half-open closed the breaker without any trial.
+- **TypeScript:** a limit that is not a number, or below 1, counts as 1; a wait that is not a number, or below 0, counts as 0. Before, a NaN limit made a breaker that never opened.
+- **Go:** a panic in the work counts as a failure and is passed on.
+
+Still different between languages, not changed:
+- **Python also keeps a time window**: a failure older than `failure_timeout` (10 s by default) is forgotten. Since 24 Nov 2026 a success also wipes the count there, as the rules say; the window remains as an extra.
+- **Python reads the wall clock** (`time.time()`), which can jump; TypeScript takes a clock as an option, Go uses its own.
+- **Python has no lock**: one breaker shared by several threads is not safe.
+- **The scenarios use another style**: `cb(x)` returning a result that never throws, `cb.state()`, `resetTimeMs`. Every implementation throws or returns an error instead and names the wait `timeout`. Read the scenarios for the behaviour, not the spelling.
+
+Rust and lunna hold the machine itself, with time handed in as a number. In Rust `call` borrows the breaker exclusively, so two calls in flight at once cannot be written.
