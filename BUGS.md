@@ -358,6 +358,20 @@ From here on each brick's findings are written down in three classes at the time
 | 196 | keeper | 4 | TypeScript, Python | An effect that handed back async work left the request "started": TypeScript did not wait for the promise, so a later failure was lost; in Python the coroutine was never run. | same | B | SPEC: "`effect` runs ... its result is saved as done, or its error as fail". Silent on async effects. | RC146 | reading, then a repro. |
 | 197 | keeper | 4 | Go | An effect that panicked took the program down and left the request "started"; in Python and TypeScript an effect that throws is recorded as failed. | same | B | SPEC: "its error as fail". Silent on a panic. | RC141 | reading, then a repro. |
 
+## What kind of fault the reading-found ones are (24 Nov 2026)
+
+140 of the 197 items were found by reading the code, not by a Lean rule or a test. Each is sorted here by what could have caught it. The sorting is a judgement, made row by row by the reviewer who found them; it changes no code. Its use: the "rule" rows are the ones worth turning into Lean rules, because there the model was too small.
+
+| Kind | Count | What it means | Rows |
+|---|---|---|---|
+| rule | 44 | The model could have stated it and did not. A candidate for a Lean rule. | 8, 13, 15, 26, 61, 63, 69*, 79, 82, 84, 85, 92, 93, 95, 96, 97, 98, 105, 118, 119, 120, 121, 122, 123, 124, 126, 127, 131, 132, 146, 158, 159, 162, 164, 171, 175, 176, 177, 185, 186, 187, 189, 192, 194 |
+| quirk | 70 | A trap of one language: an un-run coroutine, a timer that overflows, a panic, NaN, shared memory. Not worth modelling; caught by the list of root causes and a test per brick. | 6, 7, 9, 10, 12, 14, 17, 18, 20, 22, 23, 24, 25, 28, 30, 38, 62, 64, 65, 66, 68*, 70*, 71*, 72*, 75, 76, 77, 80, 81, 83, 87, 88, 90, 91, 100, 102, 104, 106, 107, 110, 111, 112, 115, 125, 134, 136, 137, 139, 140, 145, 147, 150, 151, 153, 154, 157, 160, 161, 163, 168, 172, 174, 178, 179, 180, 181, 190, 191, 196, 197 |
+| spec | 16 | The spec contradicted itself or stated a law that is false. Found by reading both files; writing the law in Lean also finds the false ones. | 11, 27, 74, 78, 89, 94, 99, 108, 113, 128, 129, 135, 141, 149, 155, 167 |
+| missing | 8 | A part the spec lists was not built, or a default differed. A checklist, not a proof. | 16, 31, 73*, 103, 130, 165, 166, 173 |
+| world | 2 | The outside world misbehaving: a file already removed, a folder that is not there. An assumption to name and test. | 193, 195 |
+
+Of the 44 "rule" rows, 10 are in the five bricks an agent uses first (gate, state-machine, queue, worker, keeper): 171, 175, 176, 177, 185, 186, 187, 189, 192, 194. Those are the first candidates. Some rows in "rule" are already covered by a rule proved since (for example the retry limit of zero, row 13); the sorting says what kind of fault it was when found, not what is still open.
+
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
 Also added and not counted as errors (new parts, so that every language has both limits): TypeScript `attemptTimeout`, `fallbackFn` and `fallback()`; Python `total_timeout`.
