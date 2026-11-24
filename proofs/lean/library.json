@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 59,
-  "theorems": 659,
-  "definitions": 242,
-  "links_between_bricks": 51
+  "bricks": 60,
+  "theorems": 668,
+  "definitions": 246,
+  "links_between_bricks": 52
  },
  "bricks": [
   {
@@ -2920,7 +2920,8 @@
    "builds_on": [],
    "used_by": [
     "L1/fallback and try-catch",
-    "L2/fetcher"
+    "L2/fetcher",
+    "L3/queue"
    ]
   },
   {
@@ -9772,6 +9773,158 @@
     }
    ],
    "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/queue",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "queue",
+   "plain": "A work buffer where nothing is lost and nothing is done twice",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "qOne",
+     "full": "Uncode.L3.qOne",
+     "says": "Handling one message: the outcome of the last attempt and how many attempts were made.",
+     "uses": [
+      "Uncode.L1.retryRun"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qDone",
+     "full": "Uncode.L3.qDone",
+     "says": "Whether a message ends up consumed.",
+     "uses": [
+      "Uncode.L3.qOne"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qProcess",
+     "full": "Uncode.L3.qProcess",
+     "says": "Work through the line: the messages consumed and the dead letters, each in the order they came.",
+     "uses": [
+      "Uncode.L3.qDone"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qAttempts",
+     "full": "Uncode.L3.qAttempts",
+     "says": "All attempts made on a line of messages.",
+     "uses": [
+      "Uncode.L3.qOne"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_every_message_ends_in_one_place",
+     "full": "Uncode.L3.queue_every_message_ends_in_one_place",
+     "says": "Nothing is lost and nothing is handled to the end twice: every message ends up either consumed or a dead letter, and never both.",
+     "uses": [
+      "Uncode.L3.qDone",
+      "Uncode.L3.qProcess"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_keeps_the_order",
+     "full": "Uncode.L3.queue_keeps_the_order",
+     "says": "First in, first out: the consumed messages keep the order they came in, and so do the dead letters.",
+     "uses": [
+      "Uncode.L3.qDone",
+      "Uncode.L3.qProcess"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_attempts_per_message",
+     "full": "Uncode.L3.queue_attempts_per_message",
+     "says": "Every message is tried at least once and at most `maxRetries + 1` times.",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_attempts_bounds",
+      "Uncode.L3.qOne"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_consumed_means_the_handler_succeeded",
+     "full": "Uncode.L3.queue_consumed_means_the_handler_succeeded",
+     "says": "A consumed message was consumed by its last attempt: the handler really succeeded on it.",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_result_is_last",
+      "Uncode.L3.qDone",
+      "Uncode.L3.qOne"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_dead_letter_was_tried_every_time",
+     "full": "Uncode.L3.queue_dead_letter_was_tried_every_time",
+     "says": "A dead letter was tried every time it could be, `maxRetries + 1` times, and its last attempt failed.",
+     "uses": [
+      "Uncode.L1.retryFrom",
+      "Uncode.L1.retryFrom_error_reason",
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_result_is_last",
+      "Uncode.L3.qDone",
+      "Uncode.L3.qOne"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_first_success_is_one_attempt",
+     "full": "Uncode.L3.queue_first_success_is_one_attempt",
+     "says": "A message whose first attempt succeeds is consumed after exactly one attempt.",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_first_success",
+      "Uncode.L3.qDone",
+      "Uncode.L3.qOne"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_nothing_fails",
+     "full": "Uncode.L3.queue_nothing_fails",
+     "says": "When no handler ever fails, every message is consumed, in the order it came, with one attempt each.",
+     "uses": [
+      "Uncode.L3.qAttempts",
+      "Uncode.L3.qDone",
+      "Uncode.L3.qOne",
+      "Uncode.L3.qProcess",
+      "Uncode.L3.queue_first_success_is_one_attempt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_total_attempts_are_bounded",
+     "full": "Uncode.L3.queue_total_attempts_are_bounded",
+     "says": "The handler is never called more than `maxRetries + 1` times per message, nor fewer than once: the work done is bounded by the length of the line.",
+     "uses": [
+      "Uncode.L3.qAttempts",
+      "Uncode.L3.qOne",
+      "Uncode.L3.queue_attempts_per_message"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_later_pushes_change_nothing_earlier",
+     "full": "Uncode.L3.queue_later_pushes_change_nothing_earlier",
+     "says": "Messages pushed later change nothing for those already in line: working through two batches one after the other is working through them joined.",
+     "uses": [
+      "Uncode.L3.qDone",
+      "Uncode.L3.qProcess"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L1/retry"
+   ],
    "used_by": []
   }
  ]

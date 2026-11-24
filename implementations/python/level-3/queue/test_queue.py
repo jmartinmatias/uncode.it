@@ -259,3 +259,146 @@ class TestEvents:
         q.push(1)
         await asyncio.sleep(0.02)
         assert drained == [True]
+
+
+class TestProvedRules:
+    """Rules proved in Lean (proofs/lean/Uncode/Level3.lean, queue).
+
+    The rules are proved on a model; these tests check this code against them.
+    """
+
+    @pytest.mark.asyncio
+    async def test_every_message_ends_in_one_place_and_attempts_stay_in_bounds(self):
+        # queue_every_message_ends_in_one_place, queue_attempts_per_message,
+        # queue_dead_letter_was_tried_every_time, queue_first_success_is_one_attempt
+        max_retries = 2
+        q = queue(QueueOptions(max_retries=max_retries, retry_delay_ms=0))
+        tries = {}
+        consumed = []
+        q.on('consume', lambda m: consumed.append(m))
+
+        def handler(m):
+            tries[m] = tries.get(m, 0) + 1
+            if tries[m] < m:
+                raise RuntimeError('not yet')
+
+        q.consume(handler)
+        q.push_batch([1, 2, 3, 4, 5])
+        await asyncio.wait_for(q.drain(), 5)
+        dead = q.dead_letter()
+        assert sorted(consumed + dead) == [1, 2, 3, 4, 5]
+        assert consumed == [1, 2, 3] and dead == [4, 5]
+        assert all(1 <= tries[m] <= max_retries + 1 for m in tries)
+        assert all(tries[m] == max_retries + 1 for m in dead)
+        assert tries[1] == 1
+
+    @pytest.mark.asyncio
+    async def test_when_nothing_fails_all_consumed_once_in_order(self):
+        # queue_keeps_the_order, queue_nothing_fails
+        q = queue(QueueOptions(retry_delay_ms=0))
+        got = []
+        q.consume(lambda m: got.append(m))
+        sent = list(range(50))
+        q.push_batch(sent)
+        await asyncio.wait_for(q.drain(), 5)
+        assert got == sent and q.dead_letter() == []
+
+    @pytest.mark.asyncio
+    async def test_a_retried_message_keeps_its_place(self):
+        q = queue(QueueOptions(max_retries=3, retry_delay_ms=5))
+        got = []
+        failed = []
+        q.on('consume', lambda m: got.append(m))
+
+        def handler(m):
+            if m == 1 and not failed:
+                failed.append(True)
+                raise RuntimeError('once')
+
+        q.consume(handler)
+        q.push_batch([1, 2, 3])
+        await asyncio.wait_for(q.drain(), 5)
+        assert got == [1, 2, 3]
+
+    @pytest.mark.asyncio
+    async def test_drain_waits_for_the_message_being_handled(self):
+        # found by reading: drain returned while a message was still being handled
+        q = queue(QueueOptions(retry_delay_ms=0))
+        finished = []
+
+        async def handler(_):
+            await asyncio.sleep(0.06)
+            finished.append(True)
+
+        q.consume(handler)
+        q.push(1)
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(q.drain(), 5)
+        assert finished == [True]
+
+    @pytest.mark.asyncio
+    async def test_drain_waits_for_a_message_waiting_to_be_retried(self):
+        q = queue(QueueOptions(max_retries=1, retry_delay_ms=60))
+        calls = []
+
+        def handler(_):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError('once')
+
+        q.consume(handler)
+        q.push(1)
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(q.drain(), 5)
+        assert len(calls) == 2 and q.dead_letter() == []
+
+    @pytest.mark.asyncio
+    async def test_clear_drops_a_message_waiting_to_be_retried(self):
+        q = queue(QueueOptions(max_retries=2, retry_delay_ms=40))
+        calls = []
+
+        def handler(_):
+            calls.append(1)
+            raise RuntimeError('always')
+
+        q.consume(handler)
+        q.push(1)
+        await asyncio.sleep(0.01)
+        q.clear()
+        await asyncio.sleep(0.2)
+        assert len(calls) == 1 and q.dead_letter() == [] and q.size() == 0
+
+    @pytest.mark.asyncio
+    async def test_push_batch_over_the_limit_adds_nothing(self):
+        # found by reading: a batch over the limit left its first part in the queue
+        q = queue(QueueOptions(max_size=3))
+        q.pause()
+        q.push(1)
+        with pytest.raises(Exception):
+            q.push_batch([2, 3, 4])
+        assert q.size() == 1
+
+    @pytest.mark.asyncio
+    async def test_a_returned_future_is_waited_for(self):
+        # found by reading: a plain function handing back a Future was counted as consumed at once
+        q = queue(QueueOptions(max_retries=0, retry_delay_ms=0))
+        loop = asyncio.get_event_loop()
+        fut = loop.create_future()
+        consumed = []
+        q.on('consume', lambda m: consumed.append(m))
+        q.consume(lambda _: fut)
+        q.push(1)
+        await asyncio.sleep(0.02)
+        assert consumed == []
+        fut.set_exception(RuntimeError('late failure'))
+        await asyncio.wait_for(q.drain(), 5)
+        assert consumed == [] and q.dead_letter() == [1]
+
+    @pytest.mark.asyncio
+    async def test_no_copy_is_kept_for_an_iterator_nobody_started(self):
+        # found by reading: every consumed message was also kept for `async for`, used or not
+        q = queue(QueueOptions(retry_delay_ms=0))
+        q.consume(lambda _: None)
+        q.push_batch(list(range(200)))
+        await asyncio.wait_for(q.drain(), 5)
+        assert q._iter_queue.qsize() == 0

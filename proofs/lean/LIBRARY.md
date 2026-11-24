@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 242 definitions and 659 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 246 definitions and 668 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 21 definitions, 40 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 25 definitions, 49 theorems.
 
 
 ### gate
@@ -1381,3 +1381,25 @@ Theorems:
 - `machine_no_way_out_is_final`: A state with no arrows out is final: the machine stays there, context and all, whatever is sent.
 - `machine_every_notice_is_a_move`: Every notice is an arrow of the table that was really taken, and there is never more than one notice per event sent.
 - `machine_without_guards_ignores_the_context`: With no guards, where the machine goes does not depend on the context: the states it passes through are decided by the events alone.
+
+### queue: a work buffer where nothing is lost and nothing is done twice
+
+
+Definitions:
+
+- `qOne`: Handling one message: the outcome of the last attempt and how many attempts were made.
+- `qDone`: Whether a message ends up consumed.
+- `qProcess`: Work through the line: the messages consumed and the dead letters, each in the order they came.
+- `qAttempts`: All attempts made on a line of messages.
+
+Theorems:
+
+- `queue_every_message_ends_in_one_place`: Nothing is lost and nothing is handled to the end twice: every message ends up either consumed or a dead letter, and never both.
+- `queue_keeps_the_order`: First in, first out: the consumed messages keep the order they came in, and so do the dead letters.
+- `queue_attempts_per_message`: Every message is tried at least once and at most `maxRetries + 1` times.
+- `queue_consumed_means_the_handler_succeeded`: A consumed message was consumed by its last attempt: the handler really succeeded on it.
+- `queue_dead_letter_was_tried_every_time`: A dead letter was tried every time it could be, `maxRetries + 1` times, and its last attempt failed.
+- `queue_first_success_is_one_attempt`: A message whose first attempt succeeds is consumed after exactly one attempt.
+- `queue_nothing_fails`: When no handler ever fails, every message is consumed, in the order it came, with one attempt each.
+- `queue_total_attempts_are_bounded`: The handler is never called more than `maxRetries + 1` times per message, nor fewer than once: the work done is bounded by the length of the line.
+- `queue_later_pushes_change_nothing_earlier`: Messages pushed later change nothing for those already in line: working through two batches one after the other is working through them joined.

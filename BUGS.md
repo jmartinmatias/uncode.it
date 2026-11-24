@@ -50,7 +50,7 @@ When unsure between A and B, I chose B and say so.
 | RC08 | TypeScript timeout: a throwing clean-up left the promise unsettled | 8 |
 | RC09 | Retry spec contradicted itself on exponential waits | 11 |
 | RC10 | Retry: a bad attempt limit ran the work zero times | 12, 13 |
-| RC11 | Python: a plain function returning an awaitable was used un-run | 14, 17, 18, 20, 24, 28, 30, 38, 41, 43, 64 |
+| RC11 | Python: a plain function returning an awaitable was used un-run | 14, 17, 18, 20, 24, 28, 30, 38, 41, 43, 64, 180 |
 | RC12 | Python retry: negative delay made sleep raise | 15 |
 | RC13 | Go retry: no options meant delay 0, not 1000 ms | 16 |
 | RC14 | Python race cancelled the losers | 19 |
@@ -71,7 +71,7 @@ When unsure between A and B, I chose B and say so.
 | RC29 | Python debounce: leading call stayed "waiting", so flush fired it again | 47 |
 | RC30 | Python debounce: fn called while holding the lock | 48 |
 | RC31 | A timer already firing could not be cancelled and acted on newer state | 49, 60 |
-| RC32 | JavaScript timers overflow above 2^31 ms (24.8 days) | 50, 57, 66 |
+| RC32 | JavaScript timers overflow above 2^31 ms (24.8 days) | 50, 57, 66, 102, 178 |
 | RC33 | Go: arguments read at firing time | 51, 59 |
 | RC34 | Python debounce: infinite delay crashed the timer thread | 52 |
 | RC35 | TypeScript throttle: a trailing firing did not start a new interval | 53 |
@@ -334,6 +334,13 @@ From here on each brick's findings are written down in three classes at the time
 | 172 | state-machine | 3 | Go | A guard or effect that panicked left the machine locked for ever: every later call hung. | same | B | Spec silent on effects that fail. | RC125 | reading, then a repro. |
 | 173 | state-machine | 3 | TypeScript, Python | No way to resume from a saved state. | same | A | SPEC: "Restorable: stateMachine(config, savedState) to resume". Scenario S11. | RC126 | reading. |
 | 174 | state-machine | 3 | TypeScript | The context was copied through JSON: a date became text and NaN became null. | same | B | "Serializable: machine.toJSON()". Silent on what a copy may lose. | RC127 | reading, then a repro. |
+| 175 | queue | 3 | TypeScript, Python, Go | `drain` came back while a message was still being handled, or was waiting to be tried again: "empty" looked only at the line, not at the message that had been taken off it. | same | A | SPEC: "drain resolves when all current messages are consumed". | RC128 | reading, then a repro. |
+| 176 | queue | 3 | TypeScript, Python, Go | `clear` did not stop a message that was waiting for its retry: it came back, was handled again, and could end as a dead letter of a queue that had been cleared. | same | B | "queue.clear() → void". Silent on a message that is out. | RC129 | reading, then a repro. |
+| 177 | queue | 3 | TypeScript, Python | A batch that went over `maxSize` left its first part in the queue and then failed. | same | B | "maxSize: if reached, push blocks (backpressure) or rejects". Silent on batches. | RC130 | reading, then a repro. |
+| 178 | queue | 3 | TypeScript | A retry delay above about 24.8 days, or an endless one, retried after 1 ms. | same | B | Silent on limits. The same timer limit as in debounce, throttle, defer and scheduler. | RC32 | reading, then a repro. |
+| 179 | queue | 3 | Go | There was no way to ask for no retries: `MaxRetries: 0` means "the default", so a message was tried 4 times. | same | B | "maxRetries: number (default 3)". Silent on how Go tells 0 from "not set". | RC131 | reading, then a repro. |
+| 180 | queue | 3 | Python | A plain function that handed back a Future was counted as consumed at once; if the Future failed later, nothing was retried. | same | A | SPEC: "If handler throws: message retries after retryDelayMs". | RC11 | reading, then a repro. |
+| 181 | queue | 3 | Python | Every consumed message was also kept for `async for`, whether anyone iterated or not: memory grew with every message for ever. | same | B | The spec has no iterator; it is a Python extra. | RC132 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -345,4 +352,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these one hundred and one: 174 items; A 60, B 92, C 3, L 19; 127 distinct root causes.
+Running figures with these one hundred and eight: 181 items; A 62, B 97, C 3, L 19; 132 distinct root causes.

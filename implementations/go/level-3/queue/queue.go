@@ -86,6 +86,8 @@ type Queue[T any] struct {
 	nextCon    int // round-robin index
 	paused     bool
 	opts       Options
+	busy       int // messages taken off the list and not finished (being handled or waiting to retry)
+	epoch      int // goes up on Clear; a message taken before a Clear is dropped, not re-queued
 
 	// Typed event registries.
 	onEnqueue    eventRegistry[func(T)]
@@ -115,6 +117,9 @@ func New[T any](opts *Options) *Queue[T] {
 	if opts != nil {
 		if opts.MaxRetries > 0 {
 			o.MaxRetries = opts.MaxRetries
+		} else if opts.MaxRetries < 0 {
+			// Zero keeps meaning "the default"; a negative count means no retries.
+			o.MaxRetries = 0
 		}
 		if opts.RetryDelay > 0 {
 			o.RetryDelay = opts.RetryDelay
@@ -240,13 +245,19 @@ func (q *Queue[T]) Peek() (T, bool) {
 func (q *Queue[T]) Clear() {
 	q.mu.Lock()
 	q.items.Init()
+	q.epoch++
+	idle := q.busy == 0
 	q.mu.Unlock()
+	if idle {
+		q.notifyDrain()
+	}
 }
 
-// Drain blocks until the queue is empty or the context is cancelled.
+// Drain blocks until the queue is empty and no message is being handled
+// or waiting for a retry, or until the context is cancelled.
 func (q *Queue[T]) Drain(ctx context.Context) error {
 	q.mu.Lock()
-	if q.items.Len() == 0 {
+	if q.items.Len() == 0 && q.busy == 0 {
 		q.mu.Unlock()
 		emitSafe(q.onDrain.snapshot(), func(fn func()) { fn() })
 		return nil
@@ -341,38 +352,61 @@ func (q *Queue[T]) processLoop() {
 			idx := q.nextCon % len(q.consumers)
 			c := q.consumers[idx]
 			q.nextCon = (q.nextCon + 1) % len(q.consumers)
+			q.busy++
+			taken := q.epoch
 			q.mu.Unlock()
 
 			err := safeHandle(c.handler, msg.item)
 
-			if err != nil {
+			q.mu.Lock()
+			cleared := q.epoch != taken
+			q.mu.Unlock()
+
+			if cleared {
+				// The queue was cleared while this message was out: it is gone.
+				q.finishOne()
+			} else if err != nil {
 				msg.retries++
 				if msg.retries > q.opts.MaxRetries {
 					q.mu.Lock()
 					q.deadLetter = append(q.deadLetter, msg.item)
 					q.mu.Unlock()
 					emitSafe(q.onDeadLetter.snapshot(), func(fn func(T)) { fn(msg.item) })
+					q.finishOne()
 				} else {
 					emitSafe(q.onRetry.snapshot(), func(fn func(T, int)) { fn(msg.item, msg.retries) })
 					go func(m *message[T]) {
 						time.Sleep(q.opts.RetryDelay)
 						q.mu.Lock()
-						q.items.PushBack(m)
+						q.busy--
+						if q.epoch == taken && !q.closed {
+							q.items.PushBack(m)
+						}
+						idle := q.items.Len() == 0 && q.busy == 0
 						q.mu.Unlock()
+						if idle {
+							q.notifyDrain()
+						}
 						q.poke()
 					}(msg)
 				}
 			} else {
 				emitSafe(q.onDequeue.snapshot(), func(fn func(T)) { fn(msg.item) })
-			}
-
-			q.mu.Lock()
-			empty := q.items.Len() == 0
-			q.mu.Unlock()
-			if empty {
-				q.notifyDrain()
+				q.finishOne()
 			}
 		}
+	}
+}
+
+// finishOne records that a taken message is finished and tells the
+// drain waiters when nothing is waiting and nothing is out.
+func (q *Queue[T]) finishOne() {
+	q.mu.Lock()
+	q.busy--
+	idle := q.items.Len() == 0 && q.busy == 0
+	q.mu.Unlock()
+	if idle {
+		q.notifyDrain()
 	}
 }
 

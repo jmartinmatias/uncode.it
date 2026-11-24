@@ -1,0 +1,30 @@
+# queue: a work buffer where nothing is lost and nothing is done twice. Messages wait in line;
+# each is handed to a handler, tried again when it fails, and set aside as a dead letter after
+# max_retries more tries. Handling one message is the level 1 retry with max_retries + 1 attempts.
+# lunna has no clock and no side effects, so a message says itself how its attempts go:
+# {id, need} succeeds from attempt number `need` on. The laws are the ones proved in Lean
+# (queue section of Level3.lean).
+use retry
+fn outs_of(m, max_retries) = map(range(max_retries + 1), i => if i + 1 >= m.need then success(m.id) else failure("not yet"))
+fn q_one(max_retries, m) = retry_run(max_retries + 1, always, outs_of(m, max_retries))
+fn q_done(max_retries, m) = q_one(max_retries, m).out.ok
+# Work through the line, one message at a time: {consumed, dead, attempts}.
+fn q_process(max_retries, ms) = fold(ms, {attempts: 0, consumed: [], dead: []}, (s, m) => let r = q_one(max_retries, m) in if r.out.ok then {attempts: s.attempts + r.attempts, consumed: s.consumed + [m], dead: s.dead} else {attempts: s.attempts + r.attempts, consumed: s.consumed, dead: s.dead + [m]})
+fn has(xs, x) = fold(xs, false, (found, y) => found || y == x)
+fn nat(n) = if n < 0 then 0 - n else n
+fn messages(seed, size) = map(range(nat(size) % 7), i => {id: i, need: (nat(seed) + i * 3) % 6})
+fn easy(size) = map(range(nat(size) % 7), i => {id: i, need: 1})
+
+test "S1, S2: consumed in the order pushed" = q_process(3, easy(4)).consumed == easy(4) && q_process(3, easy(4)).dead == []
+test "S5: a message that fails twice is consumed on the third try" = q_one(3, {id: 0, need: 3}) == {attempts: 3, out: success(0)}
+test "S6: after max_retries more tries it is a dead letter" = let r = q_process(2, [{id: 0, need: 9}, {id: 1, need: 1}]) in r.dead == [{id: 0, need: 9}] && r.consumed == [{id: 1, need: 1}] && r.attempts == 4
+test "no retries: one try each" = q_process(0, [{id: 0, need: 2}, {id: 1, need: 1}]).attempts == 2
+law every_message_ends_in_one_place(seed: Int, size: Int, n: Int) = let ms = messages(seed, size) in let r = q_process(small(n), ms) in len(r.consumed) + len(r.dead) == len(ms) && all(ms, m => has(r.consumed, m) != has(r.dead, m)) proved "queue_every_message_ends_in_one_place"
+law keeps_the_order(seed: Int, size: Int, n: Int) = let ms = messages(seed, size) in let r = q_process(small(n), ms) in r.consumed == filter(ms, m => q_done(small(n), m)) && r.dead == filter(ms, m => !q_done(small(n), m)) proved "queue_keeps_the_order"
+law attempts_per_message(seed: Int, size: Int, n: Int) = all(messages(seed, size), m => let a = q_one(small(n), m).attempts in 1 <= a && a <= small(n) + 1) proved "queue_attempts_per_message"
+law consumed_means_the_handler_succeeded(seed: Int, size: Int, n: Int) = all(messages(seed, size), m => let r = q_one(small(n), m) in !r.out.ok || out_of(outs_of(m, small(n)), r.attempts) == success(m.id)) proved "queue_consumed_means_the_handler_succeeded"
+law dead_letter_was_tried_every_time(seed: Int, size: Int, n: Int) = all(messages(seed, size), m => let r = q_one(small(n), m) in r.out.ok || r.attempts == small(n) + 1 && !out_of(outs_of(m, small(n)), small(n) + 1).ok) proved "queue_dead_letter_was_tried_every_time"
+law first_success_is_one_attempt(id: Int, n: Int) = q_one(small(n), {id: id, need: 1}) == {attempts: 1, out: success(id)} proved "queue_first_success_is_one_attempt"
+law nothing_fails(size: Int, n: Int) = q_process(small(n), easy(size)) == {attempts: len(easy(size)), consumed: easy(size), dead: []} proved "queue_nothing_fails"
+law total_attempts_are_bounded(seed: Int, size: Int, n: Int) = let ms = messages(seed, size) in let a = q_process(small(n), ms).attempts in len(ms) <= a && a <= len(ms) * (small(n) + 1) proved "queue_total_attempts_are_bounded"
+law later_pushes_change_nothing_earlier(a: Int, b: Int, size: Int, n: Int) = let first = messages(a, size) in let later = messages(b, size) in let x = q_process(small(n), first) in let y = q_process(small(n), later) in q_process(small(n), first + later) == {attempts: x.attempts + y.attempts, consumed: x.consumed + y.consumed, dead: x.dead + y.dead} proved "queue_later_pushes_change_nothing_earlier"

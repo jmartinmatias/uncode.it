@@ -2,4 +2,5 @@
 //! Specs: `specs/level-3/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level3.lean`.
 
 pub mod gate;
+pub mod queue;
 pub mod state_machine;

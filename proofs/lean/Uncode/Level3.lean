@@ -844,4 +844,148 @@ theorem machine_without_guards_ignores_the_context (t : Table σ ε κ)
 
 end stateMachine
 
+/-! ## queue: a work buffer where nothing is lost and nothing is done twice
+
+Messages wait in line. Each is handed to a handler; if the handler fails the message is tried
+again, up to `maxRetries` more times, and after that it is set aside as a dead letter. Handling
+one message is the level 1 `retry` with `maxRetries + 1` attempts, so these rules are taken from
+the retry theorems. The model handles one message at a time, in order; time, several consumers
+taking turns, pause and clear are outside it.
+-/
+
+section queue
+
+variable {μ ε : Type}
+
+open Uncode.L1 (retryRun)
+
+/-- Handling one message: the outcome of the last attempt and how many attempts were made.
+`handle m k` is how attempt number `k` (from 1) on message `m` goes. -/
+def qOne (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (m : μ) : Except ε Unit × Nat :=
+  retryRun (maxRetries + 1) (fun _ _ => true) (handle m)
+
+/-- Whether a message ends up consumed. -/
+def qDone (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (m : μ) : Bool :=
+  match (qOne maxRetries handle m).1 with
+  | .ok _ => true
+  | .error _ => false
+
+/-- Work through the line: the messages consumed and the dead letters, each in the order they came. -/
+def qProcess (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (ms : List μ) : List μ × List μ :=
+  (ms.filter (qDone maxRetries handle), ms.filter (fun m => !qDone maxRetries handle m))
+
+/-- All attempts made on a line of messages. -/
+def qAttempts (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (ms : List μ) : Nat :=
+  (ms.map (fun m => (qOne maxRetries handle m).2)).sum
+
+/-- Nothing is lost and nothing is handled to the end twice: every message ends up either
+consumed or a dead letter, and never both. -/
+theorem queue_every_message_ends_in_one_place (maxRetries : Nat) (handle : μ → Nat → Except ε Unit)
+    (ms : List μ) :
+    ((qProcess maxRetries handle ms).1 ++ (qProcess maxRetries handle ms).2).Perm ms
+      ∧ ∀ m, m ∈ (qProcess maxRetries handle ms).1 → m ∈ (qProcess maxRetries handle ms).2 → False := by
+  refine ⟨List.filter_append_perm _ ms, ?_⟩
+  intro m h1 h2
+  simp only [qProcess, List.mem_filter] at h1 h2
+  have := h2.2
+  simp [h1.2] at this
+
+/-- First in, first out: the consumed messages keep the order they came in, and so do the dead letters. -/
+theorem queue_keeps_the_order (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (ms : List μ) :
+    (qProcess maxRetries handle ms).1.Sublist ms ∧ (qProcess maxRetries handle ms).2.Sublist ms :=
+  ⟨List.filter_sublist, List.filter_sublist⟩
+
+/-- Every message is tried at least once and at most `maxRetries + 1` times. -/
+theorem queue_attempts_per_message (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (m : μ) :
+    1 ≤ (qOne maxRetries handle m).2 ∧ (qOne maxRetries handle m).2 ≤ maxRetries + 1 := by
+  have h := Uncode.L1.retry_attempts_bounds (maxRetries + 1) (fun _ _ => true) (handle m)
+  exact ⟨h.1, h.2 (by omega)⟩
+
+/-- A consumed message was consumed by its last attempt: the handler really succeeded on it. -/
+theorem queue_consumed_means_the_handler_succeeded (maxRetries : Nat) (handle : μ → Nat → Except ε Unit)
+    (m : μ) (h : qDone maxRetries handle m = true) :
+    handle m (qOne maxRetries handle m).2 = .ok () := by
+  have hl := Uncode.L1.retry_result_is_last (maxRetries + 1) (fun _ _ => true) (handle m)
+  simp only [qDone] at h
+  simp only [qOne] at h ⊢
+  rw [← hl]
+  cases hr : (retryRun (maxRetries + 1) (fun _ _ => true) (handle m)).1 with
+  | ok u => cases u; rfl
+  | error e => simp [hr] at h
+
+/-- A dead letter was tried every time it could be, `maxRetries + 1` times, and its last attempt failed. -/
+theorem queue_dead_letter_was_tried_every_time (maxRetries : Nat) (handle : μ → Nat → Except ε Unit)
+    (m : μ) (h : qDone maxRetries handle m = false) :
+    (qOne maxRetries handle m).2 = maxRetries + 1
+      ∧ ∃ e, handle m (maxRetries + 1) = .error e := by
+  simp only [qDone] at h
+  cases hr : (qOne maxRetries handle m).1 with
+  | ok u => simp [hr] at h
+  | error e =>
+    have hreason := Uncode.L1.retryFrom_error_reason (fun _ _ => true) (handle m) maxRetries 1 e
+      (by simpa [qOne, retryRun] using hr)
+    have hn : (qOne maxRetries handle m).2 = maxRetries + 1 := by
+      rcases hreason with h1 | h1
+      · simp only [qOne, retryRun, Nat.add_sub_cancel]; omega
+      · simp at h1
+    refine ⟨hn, e, ?_⟩
+    have hl := Uncode.L1.retry_result_is_last (maxRetries + 1) (fun _ _ => true) (handle m)
+    simp only [qOne] at hr hn
+    rw [hn] at hl
+    rw [← hl, hr]
+
+/-- A message whose first attempt succeeds is consumed after exactly one attempt. -/
+theorem queue_first_success_is_one_attempt (maxRetries : Nat) (handle : μ → Nat → Except ε Unit)
+    (m : μ) (h : handle m 1 = .ok ()) :
+    qDone maxRetries handle m = true ∧ (qOne maxRetries handle m).2 = 1 := by
+  have := Uncode.L1.retry_first_success (maxRetries + 1) (fun _ _ => true) (handle m) () h
+  simp [qDone, qOne, this]
+
+/-- When no handler ever fails, every message is consumed, in the order it came, with one attempt each. -/
+theorem queue_nothing_fails (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (ms : List μ)
+    (h : ∀ m ∈ ms, handle m 1 = .ok ()) :
+    qProcess maxRetries handle ms = (ms, []) ∧ qAttempts maxRetries handle ms = ms.length := by
+  have hd : ∀ m ∈ ms, qDone maxRetries handle m = true :=
+    fun m hm => (queue_first_success_is_one_attempt maxRetries handle m (h m hm)).1
+  constructor
+  · simp only [qProcess, Prod.mk.injEq]
+    constructor
+    · exact List.filter_eq_self.mpr hd
+    · apply List.filter_eq_nil_iff.mpr
+      intro m hm; simp [hd m hm]
+  · simp only [qAttempts]
+    induction ms with
+    | nil => rfl
+    | cons m rest ih =>
+      have h1 := (queue_first_success_is_one_attempt maxRetries handle m (h m (List.mem_cons_self ..))).2
+      have ih' := ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
+        (fun x hx => hd x (List.mem_cons_of_mem _ hx))
+      simp only [List.map_cons, List.sum_cons, List.length_cons, h1, ih']
+      omega
+
+/-- The handler is never called more than `maxRetries + 1` times per message, nor fewer than once:
+the work done is bounded by the length of the line. -/
+theorem queue_total_attempts_are_bounded (maxRetries : Nat) (handle : μ → Nat → Except ε Unit) (ms : List μ) :
+    ms.length ≤ qAttempts maxRetries handle ms ∧ qAttempts maxRetries handle ms ≤ ms.length * (maxRetries + 1) := by
+  induction ms with
+  | nil => simp [qAttempts]
+  | cons m rest ih =>
+    have hb := queue_attempts_per_message maxRetries handle m
+    simp only [qAttempts, List.map_cons, List.sum_cons, List.length_cons] at ih ⊢
+    constructor
+    · omega
+    · rw [Nat.succ_mul]; omega
+
+/-- Messages pushed later change nothing for those already in line: working through two batches
+one after the other is working through them joined. This is what pause, resume and "new pushes
+extend the drain" rest on. -/
+theorem queue_later_pushes_change_nothing_earlier (maxRetries : Nat) (handle : μ → Nat → Except ε Unit)
+    (first later : List μ) :
+    qProcess maxRetries handle (first ++ later) =
+      ((qProcess maxRetries handle first).1 ++ (qProcess maxRetries handle later).1,
+       (qProcess maxRetries handle first).2 ++ (qProcess maxRetries handle later).2) := by
+  simp [qProcess, List.filter_append]
+
+end queue
+
 end Uncode.L3

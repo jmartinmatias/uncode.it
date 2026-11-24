@@ -181,6 +181,118 @@ async function run() {
     return received.length === 3 && received[0] === 10
   })
 
+  // ── Rules proved in Lean (proofs/lean/Uncode/Level3.lean, queue) ─────────
+  // The rules are proved on a model; these tests check this code against them.
+
+  // queue_every_message_ends_in_one_place, queue_attempts_per_message,
+  // queue_dead_letter_was_tried_every_time
+  await test('rule: every message ends consumed or dead, never both; attempts stay in bounds', async () => {
+    const maxRetries = 2
+    const q = queue<number>({ maxRetries, retryDelayMs: 0 })
+    const tries = new Map<number, number>()
+    const consumed: number[] = []
+    q.on('consume', m => { consumed.push(m) })
+    // message n succeeds on its n-th attempt; 4 and 5 never get that many
+    q.consume(m => {
+      const n = (tries.get(m) ?? 0) + 1
+      tries.set(m, n)
+      if (n < m) throw new Error('not yet')
+    })
+    q.pushBatch([1, 2, 3, 4, 5])
+    await q.drain()
+    const dead = q.deadLetter()
+    const all = [...consumed, ...dead].sort()
+    const once = all.length === 5 && all.every((v, i) => v === i + 1)
+    const bounds = [1, 2, 3, 4, 5].every(m => {
+      const n = tries.get(m) ?? 0
+      return n >= 1 && n <= maxRetries + 1
+    })
+    const deadTriedAll = dead.every(m => tries.get(m) === maxRetries + 1)
+    const firstTry = tries.get(1) === 1
+    return once && bounds && deadTriedAll && firstTry &&
+      consumed.join() === '1,2,3' && dead.join() === '4,5'
+  })
+
+  // queue_keeps_the_order, queue_nothing_fails
+  await test('rule: when nothing fails, every message is consumed once, in order', async () => {
+    const q = queue<number>({ retryDelayMs: 0 })
+    const got: number[] = []
+    q.consume(m => { got.push(m) })
+    const sent = Array.from({ length: 50 }, (_, i) => i)
+    q.pushBatch(sent)
+    await q.drain()
+    return got.join() === sent.join() && q.deadLetter().length === 0
+  })
+
+  // queue_keeps_the_order with failures: a message that is retried keeps its place
+  await test('rule: a retried message keeps its place in the order', async () => {
+    const q = queue<number>({ maxRetries: 3, retryDelayMs: 5 })
+    const got: number[] = []
+    let failedOnce = false
+    q.on('consume', m => { got.push(m) })
+    q.consume(m => {
+      if (m === 1 && !failedOnce) { failedOnce = true; throw new Error('once') }
+    })
+    q.pushBatch([1, 2, 3])
+    await q.drain()
+    return got.join() === '1,2,3'
+  })
+
+  // found by reading: drain returned while a message was still being handled
+  await test('drain waits for the message being handled', async () => {
+    const q = queue<number>({ retryDelayMs: 0 })
+    let finished = false
+    q.consume(async () => { await tick(60); finished = true })
+    q.push(1)
+    await tick(10)
+    await q.drain()
+    return finished
+  })
+
+  // found by reading: drain returned while a message was waiting for its retry
+  await test('drain waits for a message that is waiting to be retried', async () => {
+    const q = queue<number>({ maxRetries: 1, retryDelayMs: 60 })
+    let calls = 0
+    q.consume(() => { calls++; if (calls === 1) throw new Error('once') })
+    q.push(1)
+    await tick(10)
+    await q.drain()
+    return calls === 2 && q.deadLetter().length === 0
+  })
+
+  // found by reading: clear during a retry wait did not stop the retries
+  await test('clear drops a message that is waiting to be retried', async () => {
+    const q = queue<number>({ maxRetries: 2, retryDelayMs: 40 })
+    let calls = 0
+    q.consume(() => { calls++; throw new Error('always') })
+    q.push(1)
+    await tick(10)
+    q.clear()
+    await tick(200)
+    return calls === 1 && q.deadLetter().length === 0 && q.size() === 0
+  })
+
+  // found by reading: a batch over the limit left the first part in the queue
+  await test('pushBatch over the limit adds nothing', async () => {
+    const q = queue<number>({ maxSize: 3 })
+    q.pause()
+    q.push(1)
+    let threw = false
+    try { q.pushBatch([2, 3, 4]) } catch { threw = true }
+    return threw && q.size() === 1
+  })
+
+  // found by reading: an endless retry delay was cut to one millisecond
+  await test('an endless retry delay does not retry at once', async () => {
+    const q = queue<number>({ maxRetries: 2, retryDelayMs: Infinity })
+    let calls = 0
+    q.consume(() => { calls++; throw new Error('always') })
+    q.push(1)
+    await tick(60)
+    q.clear()
+    return calls === 1
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

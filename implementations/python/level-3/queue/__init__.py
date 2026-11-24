@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import inspect
 import os
 import sys
 from collections import deque
@@ -90,6 +91,14 @@ class Queue:
         self._paused: bool = False
         self._processing: bool = False
         self._closed: bool = False
+        # A message taken from the line and not finished yet: being handled, or waiting to be
+        # tried again. The queue is not empty while there is one.
+        self._busy: bool = False
+        # Goes up on every clear(): a message taken before a clear is dropped when it comes back.
+        self._epoch: int = 0
+        # Messages are kept for `async for` only once someone has started iterating. Keeping
+        # them from the start would hold every message ever pushed, for ever.
+        self._iterating: bool = False
 
         self._emitter = Emitter()
         self._drain_futures: List[asyncio.Future] = []
@@ -102,7 +111,8 @@ class Queue:
     # ── Async iteration protocol ──────────────────────────────────────────
 
     def __aiter__(self):
-        """Support `async for msg in queue:` syntax."""
+        """Support `async for msg in queue:` syntax. Messages pushed from now on are kept for it."""
+        self._iterating = True
         return self
 
     async def __anext__(self):
@@ -132,25 +142,28 @@ class Queue:
             raise OverflowError(f'Queue is full (max_size={self._max_size})')
         self._items.append(_Entry(message=message))
         self._emitter.emit('push', message)
-        # Feed the async iterator
-        try:
-            self._iter_queue.put_nowait(message)
-            self._iter_event.set()
-        except Exception:
-            pass
+        # Feed the async iterator, once there is one
+        if self._iterating:
+            try:
+                self._iter_queue.put_nowait(message)
+                self._iter_event.set()
+            except Exception:
+                pass
         self._schedule_process()
 
     def push_batch(self, messages: List[Any]) -> None:
         """Push multiple messages onto the queue."""
+        # All or nothing: a batch that does not fit is refused whole, not cut off in the middle.
+        if self._max_size is not None and len(self._items) + len(messages) > self._max_size:
+            raise OverflowError(f'Queue is full (max_size={self._max_size})')
         for msg in messages:
-            if self._max_size is not None and len(self._items) >= self._max_size:
-                raise OverflowError(f'Queue is full (max_size={self._max_size})')
             self._items.append(_Entry(message=msg))
             self._emitter.emit('push', msg)
-            try:
-                self._iter_queue.put_nowait(msg)
-            except Exception:
-                pass
+            if self._iterating:
+                try:
+                    self._iter_queue.put_nowait(msg)
+                except Exception:
+                    pass
         self._iter_event.set()
         self._schedule_process()
 
@@ -192,8 +205,11 @@ class Queue:
         return None
 
     def clear(self) -> None:
-        """Clear all pending messages."""
+        """Clear all pending messages. A message that is out being handled, or waiting to be
+        tried again, is dropped when it comes back."""
         self._items.clear()
+        self._epoch += 1
+        self._notify_drain_if_empty()
 
     def close(self) -> None:
         """Close the queue, stopping async iteration."""
@@ -205,8 +221,9 @@ class Queue:
             pass
 
     async def drain(self) -> None:
-        """Wait until the queue is empty."""
-        if not self._items:
+        """Wait until the queue is empty: nothing waiting and nothing out. A message being
+        handled, or waiting to be tried again, is not consumed yet."""
+        if not self._items and not self._busy:
             return
         loop = asyncio.get_event_loop()
         future: asyncio.Future = loop.create_future()
@@ -242,7 +259,7 @@ class Queue:
             pass
 
     def _notify_drain_if_empty(self) -> None:
-        if not self._items:
+        if not self._items and not self._busy:
             self._emitter.emit('drain', {'size': 0})
             for fut in self._drain_futures:
                 if not fut.done():
@@ -262,13 +279,23 @@ class Queue:
                 entry = self._items.popleft()
                 handler = self._consumers[self._consumer_index % len(self._consumers)]
                 self._consumer_index += 1
-
+                taken = self._epoch
+                self._busy = True
+                failed = False
                 try:
                     result = handler(entry.message)
-                    if asyncio.iscoroutine(result):
+                    # Any handler may hand back async work, declared async or not: wait for it.
+                    if inspect.isawaitable(result):
                         await result
-                    self._emitter.emit('consume', entry.message)
                 except Exception:
+                    failed = True
+
+                if taken != self._epoch:
+                    # The queue was cleared while this message was out: not retried, not a dead letter.
+                    pass
+                elif not failed:
+                    self._emitter.emit('consume', entry.message)
+                else:
                     entry.attempts += 1
                     if entry.attempts <= self._max_retries:
                         self._emitter.emit('retry', {
@@ -277,12 +304,15 @@ class Queue:
                         })
                         if self._retry_delay_ms > 0:
                             await asyncio.sleep(self._retry_delay_ms / 1000.0)
-                        # Re-queue at the front for retry
-                        self._items.appendleft(entry)
+                        # Back to the front of the line, unless the queue was cleared meanwhile
+                        if taken == self._epoch:
+                            self._items.appendleft(entry)
                     else:
                         self._dead.append(entry.message)
                         self._emitter.emit('dead-letter', entry.message)
+                self._busy = False
         finally:
+            self._busy = False
             self._processing = False
             self._notify_drain_if_empty()
 
