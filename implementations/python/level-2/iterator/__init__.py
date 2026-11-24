@@ -39,6 +39,15 @@ _SENTINEL = _Sentinel()
 
 # ── Abstract protocol ────────────────────────────────────────────────────
 
+class IteratorExhausted(LookupError):
+    """``next()`` was called on an iterator with nothing left.
+
+    Deliberately not a ``StopIteration``: Python's own loops, ``list(...)`` and
+    generators swallow that one without a word, so asking too often inside them
+    used to give fewer elements and no error.
+    """
+
+
 def _whole_count(n: object) -> int:
     """A count of elements: a whole number, zero or more. 2.5 counts as 2; a negative
     number, or something that is no number, as 0."""
@@ -63,7 +72,7 @@ class IteratorProtocol(ABC, Generic[T]):
         """Return the next element.
 
         Raises:
-            StopIteration: If the iterator is exhausted.
+            IteratorExhausted: If the iterator is exhausted.
         """
 
     @abstractmethod
@@ -121,7 +130,7 @@ class SequenceIterator(IteratorProtocol[T]):
 
     def next(self) -> T:
         if self._index >= len(self._items):
-            raise StopIteration("Iterator is exhausted")
+            raise IteratorExhausted("Iterator is exhausted")
         item = self._items[self._index]
         self._index += 1
         return item
@@ -190,7 +199,7 @@ class FilteredIterator(IteratorProtocol[T]):
     def next(self) -> T:
         self._prime()
         if self._next_item is _SENTINEL:
-            raise StopIteration("FilteredIterator is exhausted")
+            raise IteratorExhausted("FilteredIterator is exhausted")
         item = self._next_item
         # Look for the following match only when it is asked for.
         self._next_item = _SENTINEL
@@ -221,7 +230,7 @@ class TakenIterator(IteratorProtocol[T]):
 
     def next(self) -> T:
         if not self.has_next():
-            raise StopIteration("TakenIterator is exhausted")
+            raise IteratorExhausted("TakenIterator is exhausted")
         self._count += 1
         return self._source.next()
 
@@ -258,7 +267,7 @@ class DroppedIterator(IteratorProtocol[T]):
     def next(self) -> T:
         self._ensure_dropped()
         if not self._source.has_next():
-            raise StopIteration("DroppedIterator is exhausted")
+            raise IteratorExhausted("DroppedIterator is exhausted")
         return self._source.next()
 
     def reset(self) -> None:
@@ -294,7 +303,7 @@ def has_next(it: IteratorProtocol) -> bool:
 
 
 def next_item(it: IteratorProtocol[T]) -> T:
-    """Get the next element (raises ``StopIteration`` when exhausted)."""
+    """Get the next element (raises ``IteratorExhausted`` when exhausted)."""
     return it.next()
 
 
@@ -360,6 +369,7 @@ def to_list(it: IteratorProtocol[T]) -> List[T]:
 
 
 __all__ = [
+    "IteratorExhausted",
     "IteratorProtocol",
     "SequenceIterator",
     "MappedIterator",

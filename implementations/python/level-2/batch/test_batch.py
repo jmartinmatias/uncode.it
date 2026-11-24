@@ -89,7 +89,7 @@ class TestAsyncBatchProcessing:
     
     @pytest.mark.asyncio
     async def test_should_process_multiple_async_operations(self):
-        """Test concurrent async batch processing."""
+        """Async batches are worked on one at a time, in order (changed 24 Nov 2026: was concurrent)."""
         call_order = []
         
         async def process_batch(batch_items):
@@ -100,8 +100,8 @@ class TestAsyncBatchProcessing:
         result = await batch_by([1, 2, 3, 4, 5, 6], 2, process_batch)
         expected = ["batch-1", "batch-3", "batch-5"]
         assert result == expected
-        # All batches should start processing concurrently
-        assert len(call_order) == 3
+        # One at a time, in order
+        assert call_order == [1, 3, 5]
     
     @pytest.mark.asyncio 
     async def test_should_handle_async_exceptions(self):
@@ -473,7 +473,7 @@ class TestPerformance:
     
     @pytest.mark.asyncio
     async def test_async_batch_processing_efficiency(self):
-        """Test that async processing is actually concurrent."""
+        """With concurrent=True batches overlap; by default they do not (changed 24 Nov 2026)."""
         import time
         
         async def slow_process(batch_items):
@@ -481,11 +481,16 @@ class TestPerformance:
             return sum(batch_items)
         
         start_time = time.time()
-        result = await batch_by([1, 2, 3, 4], 2, slow_process)  # 2 batches
+        result = await batch_by([1, 2, 3, 4], 2, slow_process, concurrent=True)  # 2 batches
         end_time = time.time()
         
         # Should take ~100ms (concurrent) not ~200ms (sequential)
         assert end_time - start_time < 0.15  # Allow some overhead
+        assert result == [3, 7]
+
+        start_time = time.time()
+        result = await batch_by([1, 2, 3, 4], 2, slow_process)  # one at a time by default
+        assert time.time() - start_time >= 0.19
         assert result == [3, 7]
 
 class TestProvedRules:
@@ -522,6 +527,23 @@ class TestProvedRules:
 
             with pytest.raises(ValueError):
                 batch_by_sync(list(range(10)), 2, work)
+            assert called == [2 * k for k in range(fail_at + 1)]     # batch_stops_at_the_first_failure
+
+    @pytest.mark.asyncio
+    async def test_async_work_stops_at_the_first_failure(self):
+        for fail_at in range(5):
+            called = []
+
+            async def work(chunk):
+                called.append(chunk[0])
+                await asyncio.sleep(0)
+                if len(called) - 1 == fail_at:
+                    raise ValueError("boom")
+                return chunk
+
+            with pytest.raises(ValueError):
+                await batch_by(list(range(10)), 2, work)
+            await asyncio.sleep(0.01)
             assert called == [2 * k for k in range(fail_at + 1)]     # batch_stops_at_the_first_failure
 
     @pytest.mark.asyncio

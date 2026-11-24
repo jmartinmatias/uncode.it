@@ -158,10 +158,9 @@ class TestProvedRules:
                 time.sleep(0.004)
             time.sleep(0.05)
             assert len(stamps) >= 2
-            # 1 ms of slack. The throttle times the interval from the moment it decides to fire;
-            # these stamps are taken a little later, when the function runs, and that delay
-            # differs from one firing to the next (seen: 29.93 ms apart on a 30 ms interval).
-            assert all(b - a >= 0.029 for a, b in zip(stamps, stamps[1:])), (options, stamps)
+            # No slack: the stamps are taken inside the function, and the interval is counted from
+            # the moment the function comes back, so two stamps cannot be closer than the interval.
+            assert all(b - a >= 0.030 for a, b in zip(stamps, stamps[1:])), (options, stamps)
 
     def test_spec_s12_the_trailing_firing_starts_the_next_interval(self):
         calls = []

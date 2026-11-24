@@ -41,6 +41,7 @@ Outside the model, and fixed by each implementation:
 - An interval that is not a number, or is below zero, counts as 0. An infinite interval lets one call through, ever. An interval longer than one timer can hold still holds (TypeScript).
 - "Never fired yet" is its own state, not time zero: the first call fires however long the interval is.
 - A timer can run a little early or late. Early: it waits out the rest. Late: the waiting call goes first, and the call that found it waits in the interval that firing opens.
+- **Python counts the interval from the moment the function comes back** (24 Nov 2026). Deciding to fire and running are not the same instant, and seen from inside the function two runs could be a hair closer than the interval: 29.93 ms on 30 was measured. Now the next run cannot start sooner than one interval after the last one ended. With a slow function the throttle is a little slower for it. TypeScript and Go still count from the decision; there the same hair is possible and has not been measured.
 - With leading and trailing both off, nothing ever fires.
 - fn is called with nothing locked, so it may call the throttled function or cancel from inside itself. A function that throws still closes the gate.
 

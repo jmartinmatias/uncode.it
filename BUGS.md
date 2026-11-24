@@ -305,19 +305,18 @@ From here on each brick's findings are written down in three classes at the time
 | 143 | lens | 2 | TypeScript | Setting a position outside the array damaged it: position 5 of two elements left three holes; -1 or 0.5 hung a stray property on the array. | same | B | Spec silent; `index` is in the scenarios only. | RC101 | the Lean rule for a position outside the list, then a repro. |
 | 144 | lens | 2 | TypeScript | Setting -0 over 0 was skipped as "already there", so -0 did not read back. | same | B | Spec silent. Breaks lens law 1. | RC102 | the Lean law "you read back what you set", then a repro. |
 | 145 | lens | 2 | Python | `key_lens` crashed when the dict held something that cannot be deep-copied (a lock). | same | B | Spec silent. | RC103 | reading, then a repro. |
+| 146 | batch | 2 | Python | `batch_by` started every chunk at once and a failure did not stop the others. | owner decisions commit, 24 Nov 2026 | B | "Process in batches with concurrency control": silent on the default. Scenarios S7 and S9, TypeScript, Go and the proved rule say one at a time, stop at the first failure. Two existing tests asserted the old way and were changed. | RC104 | reading, then a repro; left open until the owner said "unify". |
+| 147 | iterator | 2 | Python | An exhausted iterator raised `StopIteration`, which Python's own loops swallow: five asked, two given, no error. | same | B | SPEC: "next(exhausted) → ERROR". `StopIteration` is an error only on paper. Three existing assertions were changed. A is arguable. | RC105 | reading, then a repro; left open until the owner said "fix". |
+| 148 | throttle | 1 | Python | Seen from inside the throttled function, two runs could be closer than the interval by the time between deciding to fire and running (29.93 ms on 30 measured). | same | B | S11: "at most once per interval". The proved rule is about a model where firing takes no time. | RC106 | a flaky test, here and on GitHub. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
 Also added and not counted as errors (new parts, so that every language has both limits): TypeScript `attemptTimeout`, `fallbackFn` and `fallback()`; Python `total_timeout`.
 
-Open, not counted and not changed: Python's `batch_by` starts every chunk at once and does not stop at a failure, where TypeScript, Go and the scenarios work one at a time and stop. Python's own tests assert it, so it waits for the owner.
-
-A test loosened, 24 Nov 2026: the Python throttle test `test_spec_s11_firings_are_never_closer_than_the_interval` failed about 2 runs in 25 here and once on GitHub. It saw two firings 29.93 ms apart on a 30 ms interval. The code times the interval from the moment it decides to fire; the test stamps the moment the function runs, a few hundredths of a millisecond later, and that delay varies. The test now allows 1 ms of slack. The code is unchanged: seen from inside the throttled function, two runs can be closer than the interval by that small delay. The proved rule is about the moments of decision, in a model where firing takes no time.
+A test loosened and then restored, 24 Nov 2026: the Python throttle test `test_spec_s11_firings_are_never_closer_than_the_interval` was flaky (two firings 29.93 ms apart on a 30 ms interval) and was first given 1 ms of slack. At the owner's word the code was fixed instead (row 148): the interval is now counted from the moment the function comes back, and the test is strict again. With a slow function the throttle is therefore a little slower than before: interval plus the time the function takes.
 
 A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_call` used a 500 ms limit. With `RUST_BACKTRACE` set, printing the panic's backtrace can take longer, and the call then reported "timed out", correctly by the clock. The limit in the test is now 30 s. This explains the one-off Rust failure noted earlier.
 
-Open, not counted and not changed: in Python an exhausted iterator raises `StopIteration`, which Python's own loops and `list(...)` swallow, so asking too often inside them gives fewer elements and no error. Python's tests assert `StopIteration`; it waits for the owner.
-
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these seventy-two: 145 items; A 55, B 73, C 1, L 16; 103 distinct root causes.
+Running figures with these seventy-five: 148 items; A 55, B 76, C 1, L 16; 106 distinct root causes.

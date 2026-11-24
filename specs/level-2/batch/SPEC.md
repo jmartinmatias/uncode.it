@@ -48,7 +48,7 @@ This file gives `batch(items, size)`, `batchBy(items, size, fn)` and `take`. SCE
 - **Python: `batch_by` refused a plain function** with a TypeError; it took only async ones. It now takes both.
 
 ### Still different between languages, not changed
-- **Python's `batch_by` starts every chunk at once and does not stop at a failure.** TypeScript and Go work one chunk at a time and stop at the first failure, which is what the proved rule and the scenarios (S7, S9) describe. Python's own tests assert the all-at-once behaviour, so changing it is the owner's decision. Python's `batch_by_sync` does stop at the first failure.
+- **Unified on 24 Nov 2026, at the owner's word:** Python's `batch_by` now works one chunk at a time and stops at the first failure, as TypeScript and Go do and as the proved rule says. Before, it started every chunk at once and a failure did not stop the others. Two of its tests asserted the old behaviour and were changed. `batch_by(..., concurrent=True)` keeps the all-at-once way for whoever wants it.
 - **Go joins the results into one flat list; TypeScript and Python give one result per chunk.** The scenarios show the flat list.
 - **A size of zero or less: TypeScript and Python refuse it; Go counts it as 1.** Go's comment said it panics; the comment was wrong and is corrected.
 - **Python has `take_while`, `skip`, `chunk_by`, `windowed` and `batch_iter`; TypeScript has the batch processor.** None of these is in this file.

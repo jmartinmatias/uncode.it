@@ -5,11 +5,15 @@ Tests all spec-defined behaviors, laws, and edge cases.
 30+ scenarios covering all iterator types, composition, and reset behavior.
 """
 
+import builtins
 import pytest
+
+builtins_map = builtins.map
 import sys
 import os
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import (
+    IteratorExhausted,
     IteratorProtocol,
     SequenceIterator,
     MappedIterator,
@@ -87,13 +91,13 @@ class TestHasNextAndNext:
 
     def test_next_raises_when_exhausted(self):
         it = iterator([])
-        with pytest.raises(StopIteration):
+        with pytest.raises(IteratorExhausted):
             next_item(it)
 
     def test_next_raises_after_exhaustion(self):
         it = iterator([1])
         next_item(it)
-        with pytest.raises(StopIteration):
+        with pytest.raises(IteratorExhausted):
             next_item(it)
 
     def test_has_next_does_not_consume(self):
@@ -498,8 +502,14 @@ class TestProvedRules:
             while it.has_next():
                 seen.append(it.next())
             assert seen == list(range(n))
-            with pytest.raises(StopIteration):
+            with pytest.raises(IteratorExhausted):
                 it.next()
+
+    def test_asking_too_often_inside_a_python_loop_is_an_error_not_a_short_answer(self):
+        it = I.iterator([1, 2])
+        with pytest.raises(IteratorExhausted):
+            list(builtins_map(lambda _: it.next(), range(5)))
+        assert list(I.iterator([1, 2])) == [1, 2]          # Python's own for-loop protocol still ends cleanly
 
     def test_reset_brings_everything_back(self):
         it = I.iterator([1, 2, 3, 4])

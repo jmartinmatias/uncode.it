@@ -78,9 +78,9 @@ class ThrottledFunction:
                 else:
                     self._wait(args, kwargs, self._interval_s)
         if late is not None:
-            self._fn(*late[0], **late[1])
+            self._run(late[0], late[1])
         if fire_now:
-            self._fn(*args, **kwargs)
+            self._run(args, kwargs)
 
     def cancel(self) -> None:
         """Drop the waiting trailing call. The interval itself keeps running."""
@@ -95,6 +95,10 @@ class ThrottledFunction:
         if not self._trailing:
             return
         self._pending = (args, kwargs)
+        self._arm(remaining_s)
+
+    def _arm(self, remaining_s: float) -> None:
+        """Start the timer for the waiting call, unless one is running (caller holds lock)."""
         if self._timer is None and remaining_s <= threading.TIMEOUT_MAX:
             timer = threading.Timer(max(remaining_s, 0.0), self._expire, args=(self._gen,))
             timer.daemon = True
@@ -115,9 +119,32 @@ class ThrottledFunction:
             # A timer that was cancelled or replaced after it had already started to fire.
             if gen != self._gen:
                 return
-            pending = self._take_waiting(time.monotonic())
+            now = time.monotonic()
+            if self._window_end is not None and now < self._window_end and self._pending is not None:
+                # The interval was moved on after this timer was set (see _run): wait out the rest.
+                self._timer = None
+                self._arm(self._window_end - now)
+                return
+            pending = self._take_waiting(now)
         if pending is not None:
-            self._fn(*pending[0], **pending[1])
+            self._run(pending[0], pending[1])
+
+    def _run(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        """Call the function, then count the interval from the moment it came back.
+
+        The interval is opened when the firing is decided, so calls that arrive while the
+        function runs are held back. Deciding and running are not the same instant, though,
+        and seen from inside the function two runs could be a hair closer than the interval
+        (29.93 ms on 30 was measured). Moving the end of the interval to "return + interval"
+        closes that: the next run cannot start sooner than one interval after this one ended,
+        so never sooner than one interval after it started."""
+        try:
+            self._fn(*args, **kwargs)
+        finally:
+            with self._lock:
+                end = time.monotonic() + self._interval_s
+                if self._window_end is None or end > self._window_end:
+                    self._window_end = end
 
     def _stop_timer(self) -> None:
         self._gen += 1

@@ -57,12 +57,16 @@ async def batch_by(
     items: Sequence[T],
     batch_size: int,
     process_fn: BatchProcessor[T, U],
+    concurrent: bool = False,
 ) -> List[U]:
-    """Process items in batches with async concurrency control.
+    """Process items in batches, one batch at a time.
 
-    All batches are dispatched concurrently via ``asyncio.gather``, so a batch
-    that fails does not stop the others from running. (TypeScript and Go work
-    one batch at a time and stop at the first failure.)
+    Each batch is finished before the next one starts, and the first batch that
+    fails ends the run: its error comes out and no later batch is worked on.
+    This is the rule proved in Lean and what TypeScript and Go do. (Until
+    24 Nov 2026 every batch was started at once and a failure did not stop the
+    others.) To work on batches at the same time on purpose, pass
+    ``concurrent=True``: results still come back in batch order.
 
     ``process_fn`` may be an async function or a plain one.
 
@@ -96,8 +100,12 @@ async def batch_by(
             out = await out
         return out  # type: ignore[return-value]
 
-    results = await asyncio.gather(*(run(b) for b in batches))
-    return list(results)
+    if concurrent:
+        return list(await asyncio.gather(*(run(b) for b in batches)))
+    results: List[U] = []
+    for b in batches:
+        results.append(await run(b))
+    return results
 
 
 def batch_by_sync(

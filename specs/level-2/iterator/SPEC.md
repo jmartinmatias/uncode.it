@@ -120,7 +120,7 @@ This file gives `hasNext`, `next` (an error when exhausted) and `reset`. SCENARI
 - **TypeScript: a string with an emoji was cut into half-characters**: "a😀b" gave four pieces. It gives three.
 
 ### Still different between languages, not changed
-- **Exhaustion:** TypeScript throws an Error; Go returns `Done`; Python raises `StopIteration`. Python's own loops and `list(...)` swallow `StopIteration` without a word: asking five times from an iterator of two inside `list(map(...))` gives two and no error. Python's tests assert `StopIteration`, so changing it is the owner's decision.
+- **Exhaustion:** TypeScript throws an Error; Go returns `Done`; Python raises `IteratorExhausted`. Until 24 Nov 2026 Python raised `StopIteration`, which Python's own loops and `list(...)` swallow without a word: asking five times from an iterator of two inside `list(map(...))` gave two and no error. Changed at the owner's word; three assertions in its tests were changed with it. A plain `for x in iterator` still ends cleanly.
 - **Go has no `fold` or `toList` by those names** (`ReduceU`, `ToArray`), and TypeScript and Python have no `range`, `generate`, `repeat`, `zip` or `takeWhile`.
 - **An iterator built on another shares its position.** Reading the source directly moves the derived one too. All three languages do this.
 
