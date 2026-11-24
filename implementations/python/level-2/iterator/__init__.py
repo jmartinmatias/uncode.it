@@ -39,6 +39,16 @@ _SENTINEL = _Sentinel()
 
 # ── Abstract protocol ────────────────────────────────────────────────────
 
+def _whole_count(n: object) -> int:
+    """A count of elements: a whole number, zero or more. 2.5 counts as 2; a negative
+    number, or something that is no number, as 0."""
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or n != n or n <= 0:
+        return 0
+    if n == float("inf"):
+        return 2 ** 63
+    return int(n)
+
+
 class IteratorProtocol(ABC, Generic[T]):
     """Abstract base for all iterators in this module."""
 
@@ -151,13 +161,14 @@ class FilteredIterator(IteratorProtocol[T]):
     Peeks ahead so ``has_next`` can be answered without consuming.
     """
 
-    __slots__ = ('_source', '_predicate', '_next_item')
+    __slots__ = ('_source', '_predicate', '_next_item', '_primed')
 
     def __init__(self, source: IteratorProtocol[T], predicate: Callable[[T], bool]) -> None:
         self._source = source
         self._predicate = predicate
         self._next_item = _SENTINEL
-        self._advance()
+        # Lazy: the source is not read and the predicate not called until the first question.
+        self._primed = False
 
     def _advance(self) -> None:
         self._next_item = _SENTINEL
@@ -167,20 +178,29 @@ class FilteredIterator(IteratorProtocol[T]):
                 self._next_item = item
                 return
 
+    def _prime(self) -> None:
+        if not self._primed:
+            self._primed = True
+            self._advance()
+
     def has_next(self) -> bool:
+        self._prime()
         return self._next_item is not _SENTINEL
 
     def next(self) -> T:
+        self._prime()
         if self._next_item is _SENTINEL:
             raise StopIteration("FilteredIterator is exhausted")
         item = self._next_item
-        self._advance()
+        # Look for the following match only when it is asked for.
+        self._next_item = _SENTINEL
+        self._primed = False
         return item  # type: ignore[return-value]
 
     def reset(self) -> None:
         self._source.reset()
         self._next_item = _SENTINEL
-        self._advance()
+        self._primed = False
 
     def __repr__(self) -> str:
         return f"FilteredIterator({self._source!r})"
@@ -193,7 +213,7 @@ class TakenIterator(IteratorProtocol[T]):
 
     def __init__(self, source: IteratorProtocol[T], n: int) -> None:
         self._source = source
-        self._n = max(0, n)
+        self._n = _whole_count(n)
         self._count = 0
 
     def has_next(self) -> bool:
@@ -220,7 +240,7 @@ class DroppedIterator(IteratorProtocol[T]):
 
     def __init__(self, source: IteratorProtocol[T], n: int) -> None:
         self._source = source
-        self._n = max(0, n)
+        self._n = _whole_count(n)
         self._dropped = False
 
     def _ensure_dropped(self) -> None:

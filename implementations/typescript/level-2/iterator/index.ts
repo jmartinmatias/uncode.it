@@ -31,8 +31,9 @@ export type Iterator<T> = Iter<T>
  * while (it.hasNext()) console.log(it.next())
  */
 export function iterator<T>(collection: readonly T[] | string): Iter<T> {
+  // A string is walked character by character, not by half-characters: "a😀b" is three.
   const items: readonly T[] = typeof collection === 'string'
-    ? (collection.split('') as unknown as T[])
+    ? (Array.from(collection) as unknown as T[])
     : collection
   let index = 0
 
@@ -55,25 +56,37 @@ export function iterator<T>(collection: readonly T[] | string): Iter<T> {
  * const it = iteratorFrom(function*() { yield 1; yield 2 })
  */
 export function iteratorFrom<T>(generatorFn: () => globalThis.Iterator<T>): Iter<T> {
-  let gen = generatorFn()
-  let current: IteratorResult<T> = gen.next()
+  // Nothing is started until the first question is asked: building an iterator does no work.
+  let gen: globalThis.Iterator<T> | undefined
+  let current: IteratorResult<T> | undefined
+  const peek = (): IteratorResult<T> => {
+    if (!gen) gen = generatorFn()
+    if (!current) current = gen.next()
+    return current
+  }
 
   return {
-    hasNext: () => !current.done,
+    hasNext: () => !peek().done,
     next(): T {
-      if (current.done) throw new Error('Iterator exhausted')
-      const value = current.value
-      current = gen.next()
-      return value
+      const now = peek()
+      if (now.done) throw new Error('Iterator exhausted')
+      current = undefined
+      return now.value
     },
     reset(): void {
-      gen = generatorFn()
-      current = gen.next()
+      gen = undefined
+      current = undefined
     },
   }
 }
 
 // ─── Lazy transforms ─────────────────────────────────────────────────────────
+
+/** A count of elements: a whole number, zero or more. 2.5 counts as 2; NaN and negatives as 0. */
+function wholeCount(n: number): number {
+  if (!(n > 0)) return 0
+  return n === Infinity ? n : Math.floor(n)
+}
 
 /** Create an iterator that applies `fn` to each element lazily. */
 export function map<T, U>(it: Iter<T>, fn: (value: T) => U): Iter<U> {
@@ -86,7 +99,8 @@ export function map<T, U>(it: Iter<T>, fn: (value: T) => U): Iter<U> {
 
 /**
  * Create an iterator that skips elements not matching the predicate.
- * Eagerly primes the first match so `hasNext()` is immediately accurate.
+ * Lazy: the source is not read and the predicate is not called until the first
+ * `hasNext()` or `next()`. From then on it looks one match ahead, so `hasNext()` is accurate.
  */
 export function filter<T>(it: Iter<T>, predicate: (value: T) => boolean): Iter<T> {
   let buffer: T | undefined
@@ -104,26 +118,39 @@ export function filter<T>(it: Iter<T>, predicate: (value: T) => boolean): Iter<T
     }
   }
 
-  advance()
+  let primed = false
+  const prime = (): void => {
+    if (primed) return
+    primed = true
+    advance()
+  }
 
   return {
-    hasNext: () => hasBuffer,
+    hasNext(): boolean {
+      prime()
+      return hasBuffer
+    },
     next(): T {
+      prime()
       if (!hasBuffer) throw new Error('Iterator exhausted')
       const val = buffer as T
-      advance()
+      primed = false // look for the following match only when it is asked for
+      hasBuffer = false
+      buffer = undefined
       return val
     },
     reset(): void {
       it.reset()
       buffer = undefined
-      advance()
+      hasBuffer = false
+      primed = false
     },
   }
 }
 
 /** Create an iterator that yields at most `n` elements. */
-export function take<T>(it: Iter<T>, n: number): Iter<T> {
+export function take<T>(it: Iter<T>, count: number): Iter<T> {
+  const n = wholeCount(count)
   let taken = 0
 
   return {
@@ -141,7 +168,8 @@ export function take<T>(it: Iter<T>, n: number): Iter<T> {
 }
 
 /** Create an iterator that skips the first `n` elements. */
-export function drop<T>(it: Iter<T>, n: number): Iter<T> {
+export function drop<T>(it: Iter<T>, count: number): Iter<T> {
+  const n = wholeCount(count)
   let dropped = false
 
   const ensureDropped = (): void => {

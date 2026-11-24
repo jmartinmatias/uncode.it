@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Iterator — Reasoning Pattern
@@ -51,6 +51,14 @@ You're a detective reviewing evidence in a case file with 200 items.
 - **Reduce** — Consume the iterator into a cumulative result
 - **Stream** — Iterators over lazy/infinite sources become streams
 - **Batch** — Group iterator output into chunks for batch processing
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`iterator_*`) about a model; implementations are tested against them.
+- **"Is there more?" and "give me the next" never disagree.**
+- **One at a time, in order, none skipped.**
+- **Starting over really starts over**, wherever you had got to.
+- **"The first n" and "all but the first n" together are everything**, with nothing counted twice.
+- **Changing things and then selecting is not the same as selecting and then changing**, unless the selection cannot see the change.
 
 ## Antidote
 Iterator-thinking is sequential and ordered. If your problem benefits from random access, parallel processing, or seeing the whole collection at once (pattern recognition across all elements), forcing an iterator approach creates unnecessary constraints. Not everything needs to be traversed linearly.

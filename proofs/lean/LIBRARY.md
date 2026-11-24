@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 208 definitions and 569 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 214 definitions and 583 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Res`. 70 definitions, 165 theorems.
+`import Uncode.Level2`, namespace `Iter`. 76 definitions, 179 theorems.
 
 
 ### record
@@ -1146,6 +1146,35 @@ Theorems:
 - `emitter_unsubscribe_touches_no_one_else`: Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more.
 - `emitter_cleared_calls_nobody`: With no listeners, nothing is ever called.
 - `emitter_listener_count`: How many are called is how many listen to that event; subscribing adds one.
+
+### iterator: walk through a collection one element at a time
+
+
+Definitions:
+
+- `Iter`: A list and how far we have read.
+- `rest`: What is left to read.
+- `hasNext`
+- `next`: The next element and the iterator after it, or nothing when exhausted.
+- `reset`
+- `drain`: Read everything that is left: the elements, and the iterator afterwards.
+
+Theorems:
+
+- `iterator_starts_with_everything`: A new iterator has everything left to read.
+- `iterator_hasNext_agrees_with_next`: `hasNext` and `next` agree: there is a next element exactly when `hasNext` says so.
+- `iterator_exhausted_gives_nothing`: Exhaustion: once `hasNext` is false, `next` gives nothing.
+- `iterator_next_gives_the_first_left`: `next` gives the first element left, and what is left afterwards is the rest: in order, none skipped.
+- `iterator_reset_gives_everything_again`: Reset goes back to the start, in the middle or after the end: everything is there to read again.
+- `iterator_reset_twice_is_once`: Resetting twice is resetting once.
+- `iterator_drained_is_exhausted`: After reading everything, nothing is left; a reset brings it all back.
+- `iterator_take_gives_the_first_n`: `take n` never gives more than `n`, and gives the first ones.
+- `iterator_take_and_drop_split`: Taking `n` and dropping `n` split the elements: nothing lost, nothing read twice.
+- `iterator_take_after_drop`: Take after drop (law 4): skip `n`, then the next `m`.
+- `iterator_law_filter_and_map_do_not_swap`: Law 1 as the spec states it is false: filtering after a map is not mapping after a filter.
+- `iterator_filter_after_map`: The law that does hold: filtering after a map is mapping after a filter that tests the mapped value.
+- `iterator_filter_and_map_swap_when_test_ignores_map`: So the two orders agree exactly when the test cannot tell a value from its mapped value.
+- `iterator_toList_is_a_fold`: `toList` is a fold that appends each element: fold sees every element once, in order.
 
 ## Level 3: the gate
 

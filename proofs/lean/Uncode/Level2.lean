@@ -1670,4 +1670,141 @@ theorem emitter_listener_count (s : List (Listener ε)) (l : Listener ε) :
 
 end emitter
 
+/-! ## iterator: walk through a collection one element at a time
+
+An iterator is a list and a position in it. `hasNext` asks whether anything is left, `next` gives
+the element at the position and moves on, `reset` goes back to the start. What is left to read is
+the list from the position on; map, filter, take, drop and fold are the list operations on that.
+One thing reads the iterator at a time; two readers sharing one position are outside the model.
+-/
+
+section iterator
+
+variable {α β : Type}
+
+/-- A list and how far we have read. -/
+structure Iter (α : Type) where
+  all : List α
+  pos : Nat
+
+namespace Iter
+
+/-- What is left to read. -/
+def rest (it : Iter α) : List α := it.all.drop it.pos
+
+def hasNext (it : Iter α) : Bool := decide (it.pos < it.all.length)
+
+/-- The next element and the iterator after it, or nothing when exhausted. -/
+def next (it : Iter α) : Option (α × Iter α) :=
+  match it.all[it.pos]? with
+  | some x => some (x, { it with pos := it.pos + 1 })
+  | none => none
+
+def reset (it : Iter α) : Iter α := { it with pos := 0 }
+
+/-- Read everything that is left: the elements, and the iterator afterwards. -/
+def drain (it : Iter α) : List α × Iter α := (it.rest, { it with pos := max it.pos it.all.length })
+
+end Iter
+
+/-- A new iterator has everything left to read. -/
+theorem iterator_starts_with_everything (l : List α) : (Iter.mk l 0).rest = l := by
+  simp [Iter.rest]
+
+/-- `hasNext` and `next` agree: there is a next element exactly when `hasNext` says so. -/
+theorem iterator_hasNext_agrees_with_next (it : Iter α) : it.hasNext = true ↔ it.next.isSome = true := by
+  simp only [Iter.hasNext, Iter.next, decide_eq_true_eq]
+  constructor
+  · intro h
+    simp [List.getElem?_eq_getElem h]
+  · intro h
+    by_cases hp : it.pos < it.all.length
+    · exact hp
+    · simp [List.getElem?_eq_none (Nat.le_of_not_lt hp)] at h
+
+/-- Exhaustion: once `hasNext` is false, `next` gives nothing. -/
+theorem iterator_exhausted_gives_nothing (it : Iter α) (h : it.hasNext = false) : it.next = none := by
+  simp only [Iter.hasNext, decide_eq_false_iff_not, Nat.not_lt] at h
+  simp [Iter.next, List.getElem?_eq_none h]
+
+/-- `next` gives the first element left, and what is left afterwards is the rest: in order, none skipped. -/
+theorem iterator_next_gives_the_first_left (it it' : Iter α) (x : α) (h : it.next = some (x, it')) :
+    it.rest = x :: it'.rest := by
+  simp only [Iter.next] at h
+  cases hx : it.all[it.pos]? with
+  | none => simp [hx] at h
+  | some y =>
+    simp only [hx, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have hlt : it.pos < it.all.length := by
+      by_cases hp : it.pos < it.all.length
+      · exact hp
+      · simp [List.getElem?_eq_none (Nat.le_of_not_lt hp)] at hx
+    have hy : it.all[it.pos] = y := by
+      simpa [List.getElem?_eq_getElem hlt] using hx
+    simp only [Iter.rest]
+    rw [List.drop_eq_getElem_cons hlt, hy]
+
+/-- Reset goes back to the start, in the middle or after the end: everything is there to read again. -/
+theorem iterator_reset_gives_everything_again (it : Iter α) : it.reset.rest = it.all := by
+  simp [Iter.reset, Iter.rest]
+
+/-- Resetting twice is resetting once. -/
+theorem iterator_reset_twice_is_once (it : Iter α) : it.reset.reset = it.reset := rfl
+
+/-- After reading everything, nothing is left; a reset brings it all back. -/
+theorem iterator_drained_is_exhausted (it : Iter α) :
+    it.drain.2.hasNext = false ∧ it.drain.2.reset.rest = it.all := by
+  constructor
+  · have h : ¬ (max it.pos it.all.length < it.all.length) := by omega
+    simp [Iter.drain, Iter.hasNext, h]
+  · simp [Iter.drain, Iter.reset, Iter.rest]
+
+/-- `take n` never gives more than `n`, and gives the first ones. -/
+theorem iterator_take_gives_the_first_n (n : Nat) (l : List α) :
+    (l.take n).length ≤ n ∧ l.take n <+: l :=
+  ⟨by simp only [List.length_take]; omega, List.take_prefix n l⟩
+
+/-- Taking `n` and dropping `n` split the elements: nothing lost, nothing read twice. -/
+theorem iterator_take_and_drop_split (n : Nat) (l : List α) : l.take n ++ l.drop n = l :=
+  List.take_append_drop n l
+
+/-- Take after drop (law 4): skip `n`, then the next `m`. The k-th of them is element `n + k`. -/
+theorem iterator_take_after_drop (n m k : Nat) (l : List α) (h : k < m) :
+    ((l.drop n).take m)[k]? = l[n + k]? := by
+  simp [h]
+
+/-- Law 1 as the spec states it is false: filtering after a map is not mapping after a filter.
+Doubling 1, 2, 3 and keeping what is above 2 gives 4, 6; keeping first and doubling gives 6. -/
+theorem iterator_law_filter_and_map_do_not_swap :
+    (([1, 2, 3] : List Nat).map (· * 2)).filter (fun x => decide (x > 2))
+      ≠ (([1, 2, 3] : List Nat).filter (fun x => decide (x > 2))).map (· * 2) := by
+  decide
+
+/-- The law that does hold: filtering after a map is mapping after a filter that tests the mapped value. -/
+theorem iterator_filter_after_map (f : α → β) (p : β → Bool) (l : List α) :
+    (l.map f).filter p = (l.filter (fun x => p (f x))).map f := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.filter_cons]
+    by_cases h : p (f x) = true <;> simp [h, ih]
+
+/-- So the two orders agree exactly when the test cannot tell a value from its mapped value. -/
+theorem iterator_filter_and_map_swap_when_test_ignores_map (f : α → α) (p : α → Bool) (l : List α)
+    (h : ∀ x, p (f x) = p x) : (l.map f).filter p = (l.filter p).map f := by
+  rw [iterator_filter_after_map]
+  congr 1
+  apply List.filter_congr
+  intro x _; exact h x
+
+/-- `toList` is a fold that appends each element: fold sees every element once, in order. -/
+theorem iterator_toList_is_a_fold (l : List α) : l.foldl (fun acc x => acc ++ [x]) [] = l := by
+  suffices h : ∀ acc : List α, l.foldl (fun acc x => acc ++ [x]) acc = acc ++ l by simpa using h []
+  induction l with
+  | nil => intro acc; simp
+  | cons x xs ih => intro acc; simp [List.foldl_cons, ih]
+
+end iterator
+
 end Uncode.L2

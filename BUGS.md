@@ -287,6 +287,13 @@ From here on each brick's findings are written down in three classes at the time
 | 125 | emitter | 2 | Python | `emit_async` did not wait for async work handed back by a plain function; the work never ran. | same | B | `emit_async` is not in the spec. The same fault as in eleven other Python bricks. | RC11 | reading, then a repro. |
 | 126 | emitter | 2 | Python | `emit_async` did not tell the wildcard listeners; `emit` did. | same | B | Neither is in the spec. | RC89 | reading, then a repro. |
 | 127 | emitter | 2 | Go | Emitting an event named `"*"` called the wildcard listeners twice. | same | B | The wildcard is in the scenarios, not in the spec. | RC90 | reading, then a repro. |
+| 128 | iterator | 2 | spec | Law 1 said filter after map equals map after filter. False: doubling 1, 2, 3 and keeping what is above 2 gives 4, 6; keeping first and doubling gives 6. | iterator commit, 24 Nov 2026 | L | Old law: "next(filter(map(it, f), g)) === next(map(filter(it, g), f)) (for compatible operations)". | RC91 | reading, then a counterexample checked by Lean. |
+| 129 | iterator | 2 | spec | SPEC.md gives `hasNext`, `next`, `reset`; SCENARIOS.md gives `next()` returning `{ value, done }` with `range`, `generate`, `zip` and no `hasNext` or `reset`. TypeScript and Python built the first, Go the second. | same | L | Both read from the files as they stood. | RC92 | reading. |
+| 130 | iterator | 2 | Go | No `hasNext` and no `reset`. | same | A | SPEC protocol: "hasNext() → boolean, next() → T, reset() → void". Go followed the scenarios instead. | RC92 | reading. |
+| 131 | iterator | 2 | TypeScript, Python | Building a filter already read the source and called the predicate: a filter never used had eaten three of four elements. | same | B | Spec silent on when work is done. Scenario S6 and Python's own docstring say lazy. | RC93 | reading, then a repro. |
+| 132 | iterator | 2 | TypeScript | `iteratorFrom` started its generator when built. | same | B | Same as row 131; scenario S4 "no computation until consumed". | RC93 | reading, then a repro. |
+| 133 | iterator | 2 | TypeScript, Python | `take(2.5)` gave three elements; TypeScript's `drop(2.5)` dropped three; Python's crashed. | same | B | Spec silent on counts that are not whole numbers. Breaks the proved rule "never more than n". Same cause as rows 109 and 117. | RC76 | the Lean rule, then a repro. |
+| 134 | iterator | 2 | TypeScript | A string with an emoji was cut into half-characters: "a😀b" gave four pieces. | same | B | SPEC: `iterator("abc") → character iterator`. A is arguable. | RC94 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -298,4 +305,6 @@ A test loosened, 24 Nov 2026: the Python throttle test `test_spec_s11_firings_ar
 
 A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_call` used a 500 ms limit. With `RUST_BACKTRACE` set, printing the panic's backtrace can take longer, and the call then reported "timed out", correctly by the clock. The limit in the test is now 30 s. This explains the one-off Rust failure noted earlier.
 
-Running figures with these fifty-four: 127 items; A 53, B 62, C 1, L 11; 90 distinct root causes.
+Open, not counted and not changed: in Python an exhausted iterator raises `StopIteration`, which Python's own loops and `list(...)` swallow, so asking too often inside them gives fewer elements and no error. Python's tests assert `StopIteration`; it waits for the owner.
+
+Running figures with these sixty-one: 134 items; A 54, B 66, C 1, L 13; 94 distinct root causes.

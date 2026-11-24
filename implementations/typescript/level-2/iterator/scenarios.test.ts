@@ -194,6 +194,65 @@ async function run() {
     return it.hasNext() && it.next() === 42 && !it.hasNext()
   })
 
+  // ── Rules proved in Lean (iterator section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  const same = (a: unknown[], b: unknown[]) => JSON.stringify(a) === JSON.stringify(b)
+  const upTo = (n: number) => Array.from({ length: n }, (_, i) => i)
+  await test('R1: hasNext and next agree, next walks in order, and an exhausted iterator throws', () => {
+    for (let n = 0; n <= 8; n++) {
+      const it = iterator(upTo(n)); const seen: number[] = []
+      while (it.hasNext()) seen.push(it.next())
+      if (!same(seen, upTo(n))) return false
+      try { it.next(); return false } catch { /* exhausted */ }
+    }
+    return true
+  })
+  await test('R2: reset brings everything back, in the middle and after the end; twice is once', () => {
+    const it = iterator([1, 2, 3, 4])
+    it.next(); it.next(); it.reset()
+    const a = toArray(it)
+    it.reset(); it.reset()
+    return same(a, [1, 2, 3, 4]) && same(toArray(it), [1, 2, 3, 4])
+  })
+  await test('R3: take never gives more than asked; take and drop split the elements; take after drop', () => {
+    for (let n = 0; n <= 7; n++) {
+      const all = upTo(6)
+      if (!same([...toArray(take(iterator(all), n)), ...toArray(drop(iterator(all), n))], all)) return false
+      for (let m = 0; m <= 4; m++) if (!same(toArray(take(drop(iterator(all), n), m)), all.slice(n, n + m))) return false
+    }
+    return same(toArray(take(iterator([1, 2, 3, 4]), 2.5)), [1, 2]) && same(toArray(drop(iterator([1, 2, 3, 4]), 2.5)), [3, 4])
+      && same(toArray(take(iterator([1, 2]), NaN)), []) && same(toArray(drop(iterator([1, 2]), -1)), [1, 2])
+  })
+  await test('R4: the corrected law 1: filter after map is map after a filter that tests the mapped value', () => {
+    const f = (x: number) => x * 2, p = (x: number) => x > 2
+    const left = toArray(filter(map(iterator([1, 2, 3]), f), p))
+    return same(left, toArray(map(filter(iterator([1, 2, 3]), x => p(f(x))), f))) && same(left, [4, 6])
+      && !same(left, toArray(map(filter(iterator([1, 2, 3]), p), f)))
+  })
+  await test('R5: fold sees every element once, in order', () => {
+    return same(fold(iterator([3, 1, 2]), [] as number[], (acc, x) => [...acc, x]), [3, 1, 2])
+  })
+  await test('R6: lazy: building a filter or a generator iterator does no work', () => {
+    let tested = 0, started = 0
+    const src = iterator([1, 2, 3, 4])
+    const f = filter(src, x => { tested++; return x > 2 })
+    const g = iteratorFrom(function* () { started++; yield 1; yield 2 })
+    const untouched = tested === 0 && started === 0 && same(toArray(src), [1, 2, 3, 4])
+    src.reset()
+    const first = f.next()
+    const afterOne = tested
+    return untouched && first === 3 && afterOne === 3 && same(toArray(f), [4]) && same(toArray(g), [1, 2]) && started === 1
+  })
+  await test('R7: filter after reset, and a filter that lets nothing through', () => {
+    const f = filter(iterator([1, 2, 3, 4]), x => x % 2 === 0)
+    f.next(); f.reset()
+    const none = filter(iterator([1, 3]), x => x > 9)
+    return same(toArray(f), [2, 4]) && none.hasNext() === false
+  })
+  await test('R8: a string is walked by characters, not half-characters', () => {
+    return same(toArray(iterator<string>('a😀b')), ['a', '😀', 'b'])
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`iterator: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

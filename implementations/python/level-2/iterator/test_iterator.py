@@ -480,3 +480,65 @@ class TestNestedIterators:
         for _ in range(3):
             reset(it)
             assert to_list(it) == [1, 2, 3]
+
+
+class I:
+    """The names imported at the top of this file, under one roof for the rule tests."""
+    iterator, map, filter, take, drop = staticmethod(iterator), staticmethod(map), staticmethod(filter), staticmethod(take), staticmethod(drop)
+    fold, to_list = staticmethod(fold), staticmethod(to_list)
+
+
+class TestProvedRules:
+    """Rules proved in Lean (iterator section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    def test_has_next_and_next_agree_and_walk_in_order(self):
+        for n in range(9):
+            it, seen = I.iterator(range(n)), []
+            while it.has_next():
+                seen.append(it.next())
+            assert seen == list(range(n))
+            with pytest.raises(StopIteration):
+                it.next()
+
+    def test_reset_brings_everything_back(self):
+        it = I.iterator([1, 2, 3, 4])
+        it.next()
+        it.next()
+        it.reset()
+        assert I.to_list(it) == [1, 2, 3, 4]
+        it.reset()
+        it.reset()
+        assert I.to_list(it) == [1, 2, 3, 4]
+
+    def test_take_and_drop(self):
+        everything = list(range(6))
+        for n in range(8):
+            assert I.to_list(I.take(I.iterator(everything), n)) + I.to_list(I.drop(I.iterator(everything), n)) == everything
+            for m in range(5):
+                assert I.to_list(I.take(I.drop(I.iterator(everything), n), m)) == everything[n:n + m]
+        assert I.to_list(I.take(I.iterator([1, 2, 3, 4]), 2.5)) == [1, 2]      # never more than asked
+        assert I.to_list(I.drop(I.iterator([1, 2, 3, 4]), 2.5)) == [3, 4]
+        assert I.to_list(I.take(I.iterator([1, 2]), float("nan"))) == []
+        assert I.to_list(I.take(I.iterator([1, 2]), float("inf"))) == [1, 2]
+
+    def test_the_corrected_law_1(self):
+        f, p = (lambda x: x * 2), (lambda x: x > 2)
+        left = I.to_list(I.filter(I.map(I.iterator([1, 2, 3]), f), p))
+        assert left == I.to_list(I.map(I.filter(I.iterator([1, 2, 3]), lambda x: p(f(x))), f)) == [4, 6]
+        assert left != I.to_list(I.map(I.filter(I.iterator([1, 2, 3]), p), f))  # the law as first written
+
+    def test_fold_sees_every_element_once_in_order(self):
+        assert I.fold(I.iterator([3, 1, 2]), [], lambda acc, x: acc + [x]) == [3, 1, 2]
+
+    def test_building_a_filter_does_no_work(self):
+        tested = []
+        src = I.iterator([1, 2, 3, 4])
+        f = I.filter(src, lambda x: tested.append(x) or x > 2)
+        assert tested == [] and I.to_list(src) == [1, 2, 3, 4]
+        src.reset()
+        assert f.next() == 3 and tested == [1, 2, 3]
+        assert I.to_list(f) == [4]
+        f.reset()
+        assert I.to_list(f) == [3, 4]
+        assert I.filter(I.iterator([1, 3]), lambda x: x > 9).has_next() is False

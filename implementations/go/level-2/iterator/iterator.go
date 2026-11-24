@@ -13,7 +13,9 @@ type IterResult[T any] struct {
 
 // Iterator[T] is a lazy pull-based iterator backed by a pull function.
 type Iterator[T any] struct {
-	pull func() IterResult[T]
+	pull   func() IterResult[T]
+	reset  func()         // puts this iterator, and what it reads from, back at the start
+	peeked *IterResult[T] // read ahead by HasNext, handed out by the next Next
 }
 
 func newIterator[T any](pull func() IterResult[T]) *Iterator[T] {
@@ -21,13 +23,45 @@ func newIterator[T any](pull func() IterResult[T]) *Iterator[T] {
 }
 
 // Next pulls the next value from the iterator.
-func (it *Iterator[T]) Next() IterResult[T] { return it.pull() }
+func (it *Iterator[T]) Next() IterResult[T] {
+	if it.peeked != nil {
+		r := *it.peeked
+		it.peeked = nil
+		return r
+	}
+	return it.pull()
+}
+
+// HasNext reports whether Next would give an element. It may read one element
+// ahead; that element is kept and is the one Next gives.
+func (it *Iterator[T]) HasNext() bool {
+	if it.peeked == nil {
+		r := it.pull()
+		it.peeked = &r
+	}
+	return !it.peeked.Done
+}
+
+// Reset returns the iterator to its start, in the middle or after the end.
+// An iterator built on another (Map, Filter, Take, ...) resets that one too.
+// Calling it twice is the same as calling it once.
+func (it *Iterator[T]) Reset() {
+	it.peeked = nil
+	if it.reset != nil {
+		it.reset()
+	}
+}
+
+func (it *Iterator[T]) withReset(reset func()) *Iterator[T] {
+	it.reset = reset
+	return it
+}
 
 // ToArray consumes the iterator and returns all values as a slice.
 func (it *Iterator[T]) ToArray() []T {
 	var out []T
 	for {
-		r := it.pull()
+		r := it.Next()
 		if r.Done {
 			break
 		}
@@ -43,7 +77,7 @@ func (it *Iterator[T]) ToArray() []T {
 func (it *Iterator[T]) Reduce(initial T, fn func(T, T) T) T {
 	acc := initial
 	for {
-		r := it.pull()
+		r := it.Next()
 		if r.Done {
 			return acc
 		}
@@ -55,7 +89,7 @@ func (it *Iterator[T]) Reduce(initial T, fn func(T, T) T) T {
 func ReduceU[T, U any](it *Iterator[T], initial U, fn func(U, T) U) U {
 	acc := initial
 	for {
-		r := it.pull()
+		r := it.Next()
 		if r.Done {
 			return acc
 		}
@@ -66,22 +100,26 @@ func ReduceU[T, U any](it *Iterator[T], initial U, fn func(U, T) U) U {
 // Map returns a new Iterator that lazily applies fn to each element.
 func (it *Iterator[T]) Map(fn func(T) T) *Iterator[T] {
 	return newIterator(func() IterResult[T] {
-		r := it.pull()
+		r := it.Next()
 		if r.Done {
 			return r
 		}
 		return IterResult[T]{Value: fn(r.Value)}
+	}).withReset(func() {
+		it.Reset()
 	})
 }
 
 // MapTo maps an Iterator[T] to an Iterator[U].
 func MapTo[T, U any](it *Iterator[T], fn func(T) U) *Iterator[U] {
 	return newIterator(func() IterResult[U] {
-		r := it.pull()
+		r := it.Next()
 		if r.Done {
 			return IterResult[U]{Done: true}
 		}
 		return IterResult[U]{Value: fn(r.Value)}
+	}).withReset(func() {
+		it.Reset()
 	})
 }
 
@@ -89,11 +127,13 @@ func MapTo[T, U any](it *Iterator[T], fn func(T) U) *Iterator[U] {
 func (it *Iterator[T]) Filter(pred func(T) bool) *Iterator[T] {
 	return newIterator(func() IterResult[T] {
 		for {
-			r := it.pull()
+			r := it.Next()
 			if r.Done || pred(r.Value) {
 				return r
 			}
 		}
+	}).withReset(func() {
+		it.Reset()
 	})
 }
 
@@ -104,11 +144,14 @@ func (it *Iterator[T]) Take(n int) *Iterator[T] {
 		if taken >= n {
 			return IterResult[T]{Done: true}
 		}
-		r := it.pull()
+		r := it.Next()
 		if !r.Done {
 			taken++
 		}
 		return r
+	}).withReset(func() {
+		taken = 0
+		it.Reset()
 	})
 }
 
@@ -119,12 +162,15 @@ func (it *Iterator[T]) TakeWhile(pred func(T) bool) *Iterator[T] {
 		if done {
 			return IterResult[T]{Done: true}
 		}
-		r := it.pull()
+		r := it.Next()
 		if r.Done || !pred(r.Value) {
 			done = true
 			return IterResult[T]{Done: true}
 		}
 		return r
+	}).withReset(func() {
+		done = false
+		it.Reset()
 	})
 }
 
@@ -135,24 +181,30 @@ func (it *Iterator[T]) Skip(n int) *Iterator[T] {
 		if !skipped {
 			skipped = true
 			for i := 0; i < n; i++ {
-				if r := it.pull(); r.Done {
+				if r := it.Next(); r.Done {
 					return r
 				}
 			}
 		}
-		return it.pull()
+		return it.Next()
+	}).withReset(func() {
+		skipped = false
+		it.Reset()
 	})
 }
 
 // Zip pairs elements from two iterators.
 func Zip[T, U any](a *Iterator[T], b *Iterator[U]) *Iterator[[2]any] {
 	return newIterator(func() IterResult[[2]any] {
-		ra := a.pull()
-		rb := b.pull()
+		ra := a.Next()
+		rb := b.Next()
 		if ra.Done || rb.Done {
 			return IterResult[[2]any]{Done: true}
 		}
 		return IterResult[[2]any]{Value: [2]any{ra.Value, rb.Value}}
+	}).withReset(func() {
+		a.Reset()
+		b.Reset()
 	})
 }
 
@@ -161,13 +213,17 @@ func Concat[T any](a, b *Iterator[T]) *Iterator[T] {
 	aDone := false
 	return newIterator(func() IterResult[T] {
 		if !aDone {
-			r := a.pull()
+			r := a.Next()
 			if !r.Done {
 				return r
 			}
 			aDone = true
 		}
-		return b.pull()
+		return b.Next()
+	}).withReset(func() {
+		aDone = false
+		a.Reset()
+		b.Reset()
 	})
 }
 
@@ -181,6 +237,8 @@ func From[T any](items []T) *Iterator[T] {
 		v := items[pos]
 		pos++
 		return IterResult[T]{Value: v}
+	}).withReset(func() {
+		pos = 0
 	})
 }
 
@@ -198,6 +256,8 @@ func Range(start, end int, step ...int) *Iterator[int] {
 		v := cur
 		cur += s
 		return IterResult[int]{Value: v}
+	}).withReset(func() {
+		cur = start
 	})
 }
 
@@ -220,6 +280,9 @@ func Generate[S any](initial S, fn func(S) S) *Iterator[S] {
 		}
 		cur = fn(cur)
 		return IterResult[S]{Value: cur}
+	}).withReset(func() {
+		cur = initial
+		first = true
 	})
 }
 

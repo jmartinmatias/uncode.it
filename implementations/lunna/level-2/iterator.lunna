@@ -1,0 +1,37 @@
+# iterator: walk through a collection one element at a time. lunna has no state to change, so an
+# iterator here is what it is in the Lean model: the whole list and a position in it. next gives
+# back the element and the iterator after it. The laws are the ones proved in Lean (iterator
+# section of Level2.lean).
+fn iter(xs) = {all: xs, pos: 0}
+fn drop_n(xs, k) = fold(xs, {i: 0, out: []}, (a, x) => {i: a.i + 1, out: if a.i < k then a.out else a.out + [x]}).out
+fn take_n(xs, n) = fold(xs, [], (a, x) => if len(a) < n then a + [x] else a)
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn rest(it) = drop_n(it.all, it.pos)
+fn has_next(it) = it.pos < len(it.all)
+# The next element and the iterator after it, or nothing when exhausted.
+fn next(it) = if has_next(it) then {it: {all: it.all, pos: it.pos + 1}, value: nth(it.all, it.pos)} else nothing
+fn reset(it) = {all: it.all, pos: 0}
+fn drain(it) = {all: it.all, pos: if it.pos > len(it.all) then it.pos else len(it.all)}
+fn nat(n) = if n < 0 then 0 - n else n
+fn items(n) = range(nat(n) % 12)
+fn at(n, p) = {all: items(n), pos: nat(p) % 15}
+fn is_prefix(xs, ys) = len(xs) <= len(ys) && all(range(len(xs)), i => nth(xs, i) == nth(ys, i))
+
+test "holdout 1: an empty iterator has nothing" = !has_next(iter([])) && next(iter([])) == nothing
+test "holdout 2: a single element, then exhausted" = let n = next(iter([7])) in n.value == 7 && !has_next(n.it) && next(n.it) == nothing
+test "holdout 4, 5: reset in the middle and after the end" = rest(reset(next(next(iter([1, 2, 3])).it).it)) == [1, 2, 3] && rest(reset(drain(iter([1, 2, 3])))) == [1, 2, 3]
+test "spec: take after drop" = take_n(drop_n([1, 2, 3, 4], 2), 1) == [3]
+test "law 1 as first written is false" = filter(map([1, 2, 3], x => x * 2), x => x > 2) != map(filter([1, 2, 3], x => x > 2), x => x * 2)
+law starts_with_everything(n: Int) = rest(iter(items(n))) == items(n) proved "iterator_starts_with_everything"
+law has_next_agrees_with_next(n: Int, p: Int) = has_next(at(n, p)) == (next(at(n, p)) != nothing) proved "iterator_hasNext_agrees_with_next"
+law exhausted_gives_nothing(n: Int, p: Int) = has_next(at(n, p)) || next(at(n, p)) == nothing proved "iterator_exhausted_gives_nothing"
+law next_gives_the_first_left(n: Int, p: Int) = let it = at(n, p) in !has_next(it) || rest(it) == [next(it).value] + rest(next(it).it) proved "iterator_next_gives_the_first_left"
+law reset_gives_everything_again(n: Int, p: Int) = rest(reset(at(n, p))) == items(n) proved "iterator_reset_gives_everything_again"
+law reset_twice_is_once(n: Int, p: Int) = reset(reset(at(n, p))) == reset(at(n, p)) proved "iterator_reset_twice_is_once"
+law drained_is_exhausted(n: Int, p: Int) = !has_next(drain(at(n, p))) && rest(reset(drain(at(n, p)))) == items(n) proved "iterator_drained_is_exhausted"
+law take_gives_the_first_n(n: Int, k: Int) = let t = take_n(items(n), nat(k) % 15) in len(t) <= nat(k) % 15 && is_prefix(t, items(n)) proved "iterator_take_gives_the_first_n"
+law take_and_drop_split(n: Int, k: Int) = take_n(items(n), nat(k) % 15) + drop_n(items(n), nat(k) % 15) == items(n) proved "iterator_take_and_drop_split"
+law take_after_drop(n: Int, d: Int, m: Int) = let t = take_n(drop_n(items(n), nat(d) % 8), nat(m) % 8) in all(range(len(t)), k => nth(t, k) == nth(items(n), nat(d) % 8 + k)) proved "iterator_take_after_drop"
+law filter_after_map(n: Int, m: Int, c: Int) = filter(map(items(n), x => x * m), x => x > c) == map(filter(items(n), x => x * m > c), x => x * m) proved "iterator_filter_after_map"
+law filter_and_map_swap_when_the_test_ignores_the_map(n: Int) = filter(map(items(n), x => x + 2), x => x % 2 == 0) == map(filter(items(n), x => x % 2 == 0), x => x + 2) proved "iterator_filter_and_map_swap_when_test_ignores_map"
+law to_list_is_a_fold(n: Int) = fold(items(n), [], (acc, x) => acc + [x]) == items(n) proved "iterator_toList_is_a_fold"

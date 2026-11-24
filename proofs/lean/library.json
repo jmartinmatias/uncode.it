@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 51,
-  "theorems": 569,
-  "definitions": 208,
+  "bricks": 52,
+  "theorems": 583,
+  "definitions": 214,
   "links_between_bricks": 44
  },
  "bricks": [
@@ -7981,6 +7981,198 @@
       "Uncode.L2.eOn",
       "Uncode.L2.emitter_calls_listeners_in_order"
      ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L2/iterator",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "iterator",
+   "plain": "Walk through a collection one element at a time",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Iter",
+     "full": "Uncode.L2.Iter",
+     "says": "A list and how far we have read.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "rest",
+     "full": "Uncode.L2.Iter.rest",
+     "says": "What is left to read.",
+     "uses": [
+      "Uncode.L2.Iter"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "hasNext",
+     "full": "Uncode.L2.Iter.hasNext",
+     "says": "",
+     "uses": [
+      "Uncode.L2.Iter"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "next",
+     "full": "Uncode.L2.Iter.next",
+     "says": "The next element and the iterator after it, or nothing when exhausted.",
+     "uses": [
+      "Uncode.L2.Iter"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "reset",
+     "full": "Uncode.L2.Iter.reset",
+     "says": "",
+     "uses": [
+      "Uncode.L2.Iter"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "drain",
+     "full": "Uncode.L2.Iter.drain",
+     "says": "Read everything that is left: the elements, and the iterator afterwards.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.rest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_starts_with_everything",
+     "full": "Uncode.L2.iterator_starts_with_everything",
+     "says": "A new iterator has everything left to read.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.rest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_hasNext_agrees_with_next",
+     "full": "Uncode.L2.iterator_hasNext_agrees_with_next",
+     "says": "`hasNext` and `next` agree: there is a next element exactly when `hasNext` says so.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.hasNext",
+      "Uncode.L2.Iter.next"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_exhausted_gives_nothing",
+     "full": "Uncode.L2.iterator_exhausted_gives_nothing",
+     "says": "Exhaustion: once `hasNext` is false, `next` gives nothing.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.hasNext",
+      "Uncode.L2.Iter.next"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_next_gives_the_first_left",
+     "full": "Uncode.L2.iterator_next_gives_the_first_left",
+     "says": "`next` gives the first element left, and what is left afterwards is the rest: in order, none skipped.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.next",
+      "Uncode.L2.Iter.rest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_reset_gives_everything_again",
+     "full": "Uncode.L2.iterator_reset_gives_everything_again",
+     "says": "Reset goes back to the start, in the middle or after the end: everything is there to read again.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.reset",
+      "Uncode.L2.Iter.rest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_reset_twice_is_once",
+     "full": "Uncode.L2.iterator_reset_twice_is_once",
+     "says": "Resetting twice is resetting once.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.reset"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_drained_is_exhausted",
+     "full": "Uncode.L2.iterator_drained_is_exhausted",
+     "says": "After reading everything, nothing is left; a reset brings it all back.",
+     "uses": [
+      "Uncode.L2.Iter",
+      "Uncode.L2.Iter.drain",
+      "Uncode.L2.Iter.hasNext",
+      "Uncode.L2.Iter.reset",
+      "Uncode.L2.Iter.rest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_take_gives_the_first_n",
+     "full": "Uncode.L2.iterator_take_gives_the_first_n",
+     "says": "`take n` never gives more than `n`, and gives the first ones.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_take_and_drop_split",
+     "full": "Uncode.L2.iterator_take_and_drop_split",
+     "says": "Taking `n` and dropping `n` split the elements: nothing lost, nothing read twice.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_take_after_drop",
+     "full": "Uncode.L2.iterator_take_after_drop",
+     "says": "Take after drop (law 4): skip `n`, then the next `m`.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_law_filter_and_map_do_not_swap",
+     "full": "Uncode.L2.iterator_law_filter_and_map_do_not_swap",
+     "says": "Law 1 as the spec states it is false: filtering after a map is not mapping after a filter.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_filter_after_map",
+     "full": "Uncode.L2.iterator_filter_after_map",
+     "says": "The law that does hold: filtering after a map is mapping after a filter that tests the mapped value.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_filter_and_map_swap_when_test_ignores_map",
+     "full": "Uncode.L2.iterator_filter_and_map_swap_when_test_ignores_map",
+     "says": "So the two orders agree exactly when the test cannot tell a value from its mapped value.",
+     "uses": [
+      "Uncode.L2.iterator_filter_after_map"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "iterator_toList_is_a_fold",
+     "full": "Uncode.L2.iterator_toList_is_a_fold",
+     "says": "`toList` is a fold that appends each element: fold sees every element once, in order.",
+     "uses": []
     }
    ],
    "builds_on": [],
