@@ -539,3 +539,123 @@ class TestComposition:
         pipeline = map(ok(10), lambda x: x * x)  # ok(100)
         final = fold(pipeline, lambda e: f"error: {e}", lambda x: f"result={x}")
         assert final == "result=100"
+
+
+class _R:
+    """The functions imported at the top of this file, under one name."""
+
+    map = staticmethod(map)
+    map_err = staticmethod(map_err)
+    flat_map = staticmethod(flat_map)
+    or_else = staticmethod(or_else)
+    fold = staticmethod(fold)
+    unwrap = staticmethod(unwrap)
+    unwrap_or = staticmethod(unwrap_or)
+    unwrap_err = staticmethod(unwrap_err)
+    is_ok = staticmethod(is_ok)
+    is_err = staticmethod(is_err)
+    all_ok = staticmethod(all_ok)
+    equals = staticmethod(equals)
+
+
+class TestProvedLaws:
+    """Laws proved in Lean (result section of proofs/lean/Uncode/Level2.lean)."""
+
+    SAMPLES = [Ok(5), Ok(0), Ok(-3), Err("boom"), Err("")]
+
+    @staticmethod
+    def half(x):
+        return Ok(x // 2) if x % 2 == 0 else Err("odd")
+
+    @staticmethod
+    def pos(x):
+        return Ok(x) if x > 0 else Err("not positive")
+
+    def test_map_identity_and_composition(self):
+        R = _R
+
+        for r in self.SAMPLES:
+            assert R.map(r, lambda x: x) == r
+            assert R.map(R.map(r, lambda x: x + 1), lambda x: x * 2) == R.map(r, lambda x: (x + 1) * 2)
+
+    def test_the_monad_laws(self):
+        R = _R
+
+        for r in self.SAMPLES:
+            assert R.flat_map(r, Ok) == r
+            assert R.flat_map(R.flat_map(r, self.half), self.pos) == R.flat_map(r, lambda x: R.flat_map(self.half(x), self.pos))
+        for x in (4, 3, 0):
+            assert R.flat_map(Ok(x), self.half) == self.half(x)
+
+    def test_an_error_passes_through_and_nothing_after_it_is_called(self):
+        R = _R
+
+        calls = []
+        e = Err("boom")
+        assert R.map(e, calls.append) is e
+        assert R.flat_map(e, calls.append) is e
+        assert R.unwrap_or(e, 0) == 0
+        assert calls == []
+
+    def test_map_err_and_or_else_mirror_map_and_flat_map(self):
+        R = _R
+
+        for r in self.SAMPLES:
+            assert R.map_err(r, lambda e: e) == r
+            assert R.map_err(R.map_err(r, lambda e: e + "!"), len) == R.map_err(r, lambda e: len(e + "!"))
+            assert R.or_else(r, Err) == r
+            assert R.map(R.map_err(r, lambda e: e + "!"), lambda x: x + 1) == R.map_err(R.map(r, lambda x: x + 1), lambda e: e + "!")
+
+    def test_fold_picks_the_case_and_loses_nothing(self):
+        R = _R
+
+        for r in self.SAMPLES:
+            assert R.fold(r, Err, Ok) == r
+            assert R.is_ok(r) != R.is_err(r)
+
+    def test_all_is_every_value_in_order_or_the_first_error(self):
+        R = _R
+
+        for vs in ([], [1], [1, 2, 3]):
+            assert R.all_ok([Ok(v) for v in vs]) == Ok(vs)
+        assert R.all_ok([Ok(1), Err("a"), Ok(3), Err("b")]) == Err("a")
+
+    def test_a_result_always_equals_itself(self):
+        R = _R
+
+        nan = float("nan")
+        r, e = Ok(nan), Err(nan)
+        assert R.equals(r, r) and R.equals(e, e)
+        assert not R.equals(Ok(1), Err(1))
+        assert R.equals(Err({"code": 1, "at": 5}), Err({"code": 1, "at": 9}), None, lambda a, b: a["code"] == b["code"])
+
+    def test_unwrap_raises_the_original_exception_unchanged(self):
+        R = _R
+
+        original = KeyError("id")
+        with pytest.raises(KeyError) as caught:
+            R.unwrap(Err(original))
+        assert caught.value is original
+        with pytest.raises(ValueError, match="404") as other:
+            R.unwrap(Err({"code": 404}))
+        assert other.value.error == {"code": 404}
+
+    def test_a_value_that_is_no_result_is_refused_not_treated_as_an_error(self):
+        R = _R
+
+        for call in (
+            lambda: R.unwrap(42),
+            lambda: R.unwrap_or(42, 0),
+            lambda: R.unwrap_err(42),
+            lambda: R.is_ok(42),
+            lambda: R.is_err(None),
+            lambda: R.map(42, lambda x: x),
+            lambda: R.map_err(42, lambda x: x),
+            lambda: R.flat_map(42, Ok),
+            lambda: R.or_else(42, Err),
+            lambda: R.fold(42, lambda e: e, lambda v: v),
+            lambda: R.all_ok([Ok(1), 42]),
+            lambda: R.equals(Ok(1), 1),
+        ):
+            with pytest.raises(TypeError):
+                call()

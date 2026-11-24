@@ -188,3 +188,25 @@ const getUser = pipe(
   )
 )
 ```
+
+## Laws proved in Lean and checked in every language (24 Nov 2026)
+`proofs/lean/Uncode/Level2.lean`, section result: 22 theorems. Nothing in the model can throw, so "short-circuit" is a plain equation: on an error the answer does not depend on the function at all.
+- **A result is a success or a failure, never both and never neither.**
+- **map:** with identity it changes nothing; two maps are one map with both steps; an error passes through untouched and the function is not called.
+- **flatMap:** the three monad laws (left identity, right identity, associativity); the first error ends a chain; map is flatMap that always succeeds.
+- **mapErr and orElse mirror them on the error side:** identity, composition, right identity, associativity; a success passes through untouched. map and mapErr do not get in each other's way.
+- **fold calls exactly the handler for the case it is in, and loses nothing:** fold(res, err, ok) is res.
+- **unwrapOr** gives the value of a success and the default for an error.
+- **all:** no results give a success with no values; all successes give every value in order; otherwise the first error, whatever comes after it; and it succeeds only if every result was a success.
+
+Outside the model, and fixed by each implementation:
+- **A result always equals itself**, also when it holds a value that is not equal to itself (NaN). Errors can be given their own comparison, like values.
+- **unwrap does not lose the error.** An error that is already an exception is thrown as it is, type and trace unchanged. Any other error is carried inside what is thrown (TypeScript: `cause`; Python: `.error`; Go: `errors.Is` sees through the panic value).
+- **tryCatch lets nothing escape**: in Go a panic is caught too.
+- **A value that is not a result is refused** (Python: TypeError), not quietly treated as a failure.
+- tryCatch on a function that returns a promise gives a success holding the promise: the work has not finished, and a later failure is not caught. Use tryCatchAsync.
+
+### The scenarios use other names
+SCENARIOS.md was written for a method style that no implementation has. Read it as: isError = isErr, mapError = mapErr, getOrElse = unwrapOr, getOrThrow = unwrap, match = fold, fromTryCatch = tryCatch. S12 (toOption) belongs with the option brick and is not built yet.
+
+Rust: the standard library's Result is this brick. The Rust module gives the spec's names as thin functions over it and tests the proved laws against what the standard library does.

@@ -4,6 +4,11 @@
  * Represents computation outcomes (success or failure) as first-class values.
  *
  * result<T, E> = Ok(T) | Err(E)
+ *
+ * Laws proved in Lean (`result` section of proofs/lean/Uncode/Level2.lean): the functor and
+ * monad laws for map and flatMap, the same for mapErr and orElse, an error passes through
+ * untouched and nothing after it is called, fold loses nothing, and `all` is a success with
+ * every value in order exactly when every result is a success, otherwise the first error.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -42,9 +47,24 @@ export function isErr<T, E>(result: Result<T, E>): result is Err<E> {
 
 // ─── Unwrapping ──────────────────────────────────────────────────────────────
 
+const describe = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) return String(error)
+  try {
+    return JSON.stringify(error) ?? String(error)
+  } catch {
+    return String(error)
+  }
+}
+
+/**
+ * The value of a success. For a failure it throws: the error itself if it is an Error
+ * (type and stack unchanged), otherwise an Error that says what the error was and carries
+ * it as `cause`.
+ */
 export function unwrap<T, E>(result: Result<T, E>): T {
   if (result.kind === 'ok') return result.value
-  throw new Error(`Called unwrap on Err: ${String(result.error)}`)
+  if (result.error instanceof Error) throw result.error
+  throw new Error(`Called unwrap on Err: ${describe(result.error)}`, { cause: result.error })
 }
 
 export function unwrapOr<T, E>(result: Result<T, E>, defaultValue: T): T {
@@ -119,14 +139,21 @@ export function all<T, E>(results: Result<T, E>[]): Result<T[], E> {
   return ok(values)
 }
 
+/** Equal, where a thing always equals itself (NaN included). */
+const same = (a: unknown, b: unknown): boolean => a === b || (a !== a && b !== b)
+
+/**
+ * Compare two results. A success never equals a failure. Values and errors are compared
+ * with `===` unless a function is given for them. A result always equals itself.
+ */
 export function equals<T, E>(
   res1: Result<T, E>,
   res2: Result<T, E>,
   eqFn?: (a: T, b: T) => boolean,
+  eqErrFn?: (a: E, b: E) => boolean,
 ): boolean {
-  const eq = eqFn ?? ((a: T, b: T) => a === b)
-  if (res1.kind === 'ok' && res2.kind === 'ok') return eq(res1.value, res2.value)
-  if (res1.kind === 'err' && res2.kind === 'err') return res1.error === res2.error
+  if (res1.kind === 'ok' && res2.kind === 'ok') return (eqFn ?? same)(res1.value, res2.value)
+  if (res1.kind === 'err' && res2.kind === 'err') return (eqErrFn ?? same)(res1.error, res2.error)
   return false
 }
 

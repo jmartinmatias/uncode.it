@@ -2,6 +2,8 @@ package result
 
 import (
 	"errors"
+	"math"
+	"reflect"
 	"strconv"
 	"testing"
 )
@@ -537,5 +539,123 @@ func TestAndThen(t *testing.T) {
 		if !Equals(r1, r2) {
 			t.Error("AndThen should behave like FlatMap")
 		}
+	})
+}
+
+// Laws proved in Lean (result section of proofs/lean/Uncode/Level2.lean).
+func TestProvedLaws(t *testing.T) {
+	type R = Result[int, string]
+	samples := []R{Ok[int, string](5), Ok[int, string](0), Ok[int, string](-3), Err[int, string]("boom"), Err[int, string]("")}
+	half := func(x int) R {
+		if x%2 == 0 {
+			return Ok[int, string](x / 2)
+		}
+		return Err[int, string]("odd")
+	}
+	pos := func(x int) R {
+		if x > 0 {
+			return Ok[int, string](x)
+		}
+		return Err[int, string]("not positive")
+	}
+	id := func(x int) int { return x }
+
+	for _, r := range samples {
+		if !Equals(Map(r, id), r) {
+			t.Errorf("map identity: %v", r)
+		}
+		if !Equals(Map(Map(r, func(x int) int { return x + 1 }), func(x int) int { return x * 2 }), Map(r, func(x int) int { return (x + 1) * 2 })) {
+			t.Errorf("map composition: %v", r)
+		}
+		if !Equals(FlatMap(r, Ok[int, string]), r) {
+			t.Errorf("right identity: %v", r)
+		}
+		if !Equals(FlatMap(FlatMap(r, half), pos), FlatMap(r, func(x int) R { return FlatMap(half(x), pos) })) {
+			t.Errorf("associativity: %v", r)
+		}
+		if !Equals(MapErr(r, func(e string) string { return e }), r) || !Equals(OrElse(r, Err[int, string]), r) {
+			t.Errorf("mapErr identity / orElse right identity: %v", r)
+		}
+		if !Equals(Fold(r, Err[int, string], Ok[int, string]), r) {
+			t.Errorf("fold rebuilds: %v", r)
+		}
+		if IsOk(r) == IsErr(r) {
+			t.Errorf("ok and err at once: %v", r)
+		}
+	}
+	for _, x := range []int{4, 3, 0} {
+		if !Equals(FlatMap(Ok[int, string](x), half), half(x)) {
+			t.Errorf("left identity: %d", x)
+		}
+	}
+
+	t.Run("an error passes through untouched and nothing after it is called", func(t *testing.T) {
+		calls := 0
+		e := Err[int, string]("boom")
+		a := Map(e, func(x int) int { calls++; return x })
+		b := FlatMap(e, func(x int) R { calls++; return Ok[int, string](x) })
+		if calls != 0 || !Equals(a, e) || !Equals(b, e) || UnwrapOr(e, 7) != 7 {
+			t.Errorf("calls=%d a=%v b=%v", calls, a, b)
+		}
+	})
+
+	t.Run("all is every value in order, or the first error", func(t *testing.T) {
+		for _, vs := range [][]int{{}, {1}, {1, 2, 3}} {
+			rs := make([]R, len(vs))
+			for i, v := range vs {
+				rs[i] = Ok[int, string](v)
+			}
+			got := All(rs)
+			if !IsOk(got) || !reflect.DeepEqual(Unwrap(got), vs) {
+				t.Errorf("all(%v) = %v", vs, got)
+			}
+		}
+		got := All([]R{Ok[int, string](1), Err[int, string]("a"), Ok[int, string](3), Err[int, string]("b")})
+		if !IsErr(got) || UnwrapErr(got) != "a" {
+			t.Errorf("got %v, want the first error", got)
+		}
+	})
+
+	t.Run("a result always equals itself, also holding NaN", func(t *testing.T) {
+		r := Ok[float64, string](math.NaN())
+		e := Err[string, float64](math.NaN())
+		if !Equals(r, r) || !Equals(e, e) {
+			t.Error("a result did not equal itself")
+		}
+		if Equals(Ok[float64, string](1), Ok[float64, string](math.NaN())) {
+			t.Error("1 equals NaN")
+		}
+	})
+
+	t.Run("values that == cannot compare are compared by content, without a panic", func(t *testing.T) {
+		if !Equals(Ok[any, any]([]int{1, 2}), Ok[any, any]([]int{1, 2})) {
+			t.Error("same slices not equal")
+		}
+		if Equals(Ok[any, any]([]int{1, 2}), Ok[any, any]([]int{1, 3})) {
+			t.Error("different slices equal")
+		}
+		if !Equals(Err[any, any](map[string]int{"a": 1}), Err[any, any](map[string]int{"a": 1})) {
+			t.Error("same maps not equal")
+		}
+	})
+
+	t.Run("TryCatch catches a panic too", func(t *testing.T) {
+		boom := errors.New("boom")
+		a := TryCatch(func() (int, error) { panic(boom) })
+		b := TryCatch(func() (int, error) { var m map[string]int; m["a"] = 1; return 1, nil })
+		if !IsErr(a) || !errors.Is(UnwrapErr(a), boom) || !IsErr(b) {
+			t.Errorf("a=%v b=%v", a, b)
+		}
+	})
+
+	t.Run("Unwrap panics with the original error inside", func(t *testing.T) {
+		boom := errors.New("boom")
+		defer func() {
+			p, ok := recover().(error)
+			if !ok || !errors.Is(p, boom) {
+				t.Errorf("panicked with %v", p)
+			}
+		}()
+		Unwrap(Err[int, error](boom))
 	})
 }

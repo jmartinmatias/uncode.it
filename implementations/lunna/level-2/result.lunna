@@ -1,0 +1,54 @@
+# result: success or failure, as a value. ok(v) is {ok: true, value: v}; err(e) is {error: e, ok: false}.
+# Nothing here can throw, so "the error short-circuits" is a plain fact: on an error, the function is
+# never called. The laws below are the ones proved in Lean (result section of Level2.lean).
+fn ok(v) = {ok: true, value: v}
+fn err(e) = {error: e, ok: false}
+fn is_ok(r) = r.ok
+fn is_err(r) = !r.ok
+fn rmap(r, f) = if r.ok then ok(f(r.value)) else r
+fn map_err(r, f) = if r.ok then r else err(f(r.error))
+fn flat_map(r, f) = if r.ok then f(r.value) else r
+fn or_else(r, f) = if r.ok then r else f(r.error)
+fn rfold(r, when_err, when_ok) = if r.ok then when_ok(r.value) else when_err(r.error)
+fn unwrap_or(r, d) = if r.ok then r.value else d
+fn unwrap(r) = if r.ok then r.value else fail(r.error)
+fn try_catch(thunk) = try(() => ok(thunk()), e => err(e))
+# All of them, in order, or the first error.
+fn all_ok(rs) = fold(rs, ok([]), (acc, r) => if !acc.ok then acc else if r.ok then ok(acc.value + [r.value]) else r)
+# A result made from two numbers, so that laws see successes and failures alike.
+fn pick(n, v) = if n % 3 == 0 then err(v) else ok(v)
+fn half(x) = if x % 2 == 0 then ok(x / 2) else err("odd")
+fn pos(x) = if x > 0 then ok(x) else err("not positive")
+fn boom(x) = fail("called")
+
+test "S1, S2: ok is ok, err is err" = is_ok(ok(42)) && !is_err(ok(42)) && is_err(err("fail")) && !is_ok(err("fail"))
+test "S3, S4: map changes a success and never calls the function on an error" = rmap(ok(5), x => x * 2) == ok(10) && rmap(err("fail"), boom) == err("fail")
+test "S5, S6: map_err changes an error and leaves a success alone" = map_err(err("fail"), e => e + "!") == err("fail!") && map_err(ok(5), boom) == ok(5)
+test "S7: flat_map" = flat_map(ok(4), half) == ok(2) && flat_map(ok(3), half) == err("odd") && flat_map(err("fail"), boom) == err("fail")
+test "S8, S9: unwrap_or and unwrap" = unwrap_or(ok(42), 0) == 42 && unwrap_or(err("fail"), 0) == 0 && unwrap(ok(42)) == 42 && try_catch(() => unwrap(err("boom"))) == err("boom")
+test "S10: fold picks the case" = rfold(ok(42), e => 0, x => x + 1) == 43 && rfold(err("fail"), e => -1, x => x + 1) == -1
+test "S11: try_catch" = try_catch(() => 1 + 1) == ok(2) && try_catch(() => fail("bad")) == err("bad")
+test "S13: chaining" = unwrap_or(flat_map(rmap(ok(5), x => x + 1), x => if x > 5 then ok(x) else err("too small")), 0) == 6 && unwrap_or(flat_map(rmap(ok(3), x => x + 1), x => if x > 5 then ok(x) else err("too small")), 0) == 0
+test "all: every value in order, or the first error" = all_ok([]) == ok([]) && all_ok([ok(1), ok(2), ok(3)]) == ok([1, 2, 3]) && all_ok([ok(1), err("a"), ok(3), err("b")]) == err("a")
+law ok_or_err_never_both(n: Int, v: Any) = is_ok(pick(n, v)) == !is_err(pick(n, v)) proved "result_ok_or_err_not_both"
+law map_with_identity_changes_nothing(n: Int, v: Any) = rmap(pick(n, v), x => x) == pick(n, v) proved "result_map_identity"
+law two_maps_are_one(n: Int, x: Int, f: Fn, g: Fn) = rmap(rmap(pick(n, x), f), g) == rmap(pick(n, x), y => g(f(y))) proved "result_map_composes"
+law an_error_passes_through_map(e: Any) = rmap(err(e), boom) == err(e) proved "result_map_error_passes_through"
+law map_err_identity_and_success(n: Int, v: Any) = map_err(pick(n, v), x => x) == pick(n, v) && map_err(ok(v), boom) == ok(v) proved "result_mapErr_identity_and_ok"
+law two_map_errs_are_one(n: Int, x: Int, f: Fn, g: Fn) = map_err(map_err(pick(n, x), f), g) == map_err(pick(n, x), y => g(f(y))) proved "result_mapErr_composes"
+law map_and_map_err_commute(n: Int, x: Int, f: Fn, g: Fn) = rmap(map_err(pick(n, x), g), f) == map_err(rmap(pick(n, x), f), g) proved "result_map_and_mapErr_commute"
+law flat_map_left_identity(x: Int) = flat_map(ok(x), half) == half(x) proved "result_flatMap_left_identity"
+law flat_map_right_identity(n: Int, v: Any) = flat_map(pick(n, v), ok) == pick(n, v) proved "result_flatMap_right_identity"
+law flat_map_is_associative(n: Int, x: Int) = flat_map(flat_map(pick(n, x), half), pos) == flat_map(pick(n, x), y => flat_map(half(y), pos)) proved "result_flatMap_associative"
+law the_first_error_ends_a_chain(e: Any) = flat_map(err(e), boom) == err(e) proved "result_flatMap_error_short_circuits"
+law map_is_flat_map_that_succeeds(n: Int, x: Int, f: Fn) = rmap(pick(n, x), f) == flat_map(pick(n, x), y => ok(f(y))) proved "result_map_is_flatMap"
+law or_else_leaves_success_and_recovers_error(v: Any, x: Int) = or_else(ok(v), boom) == ok(v) && or_else(err(x), half) == half(x) proved "result_orElse_ok_and_err"
+law or_else_right_identity(n: Int, v: Any) = or_else(pick(n, v), err) == pick(n, v) proved "result_orElse_right_identity"
+law or_else_is_associative(n: Int, x: Int) = or_else(or_else(pick(n, x), half), pos) == or_else(pick(n, x), y => or_else(half(y), pos)) proved "result_orElse_associative"
+law fold_picks_the_case(v: Int, e: Int, f: Fn, g: Fn) = rfold(ok(v), f, g) == g(v) && rfold(err(e), f, g) == f(e) proved "result_fold_picks_the_case"
+law fold_rebuilds_the_result(n: Int, v: Any) = rfold(pick(n, v), err, ok) == pick(n, v) proved "result_fold_rebuilds"
+law unwrap_or_gives_value_or_default(v: Any, d: Any, e: Any) = unwrap_or(ok(v), d) == v && unwrap_or(err(e), d) == d proved "result_unwrapOr"
+law all_of_nothing_is_an_empty_success() = all_ok([]) == ok([]) proved "result_all_empty"
+law all_of_successes_is_every_value_in_order(vs: List) = all_ok(map(vs, ok)) == ok(vs) proved "result_all_of_successes"
+law all_fails_with_the_first_error(vs: List, e: Any, rest: List, n: Int) = all_ok(map(vs, ok) + [err(e)] + map(rest, v => pick(n, v))) == err(e) proved "result_all_first_error"
+law all_succeeds_only_from_successes(vs: List, n: Int) = let rs = map(range(len(vs)), i => pick(n + i, i)) in let out = all_ok(rs) in !out.ok || rs == map(out.value, ok) proved "result_all_ok_only_from_successes"

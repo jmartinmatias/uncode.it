@@ -10,7 +10,7 @@ A result is either Ok(value) or Err(error).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Generic, TypeVar, Optional, List, Iterable
+from typing import Any, Callable, Generic, TypeVar, Optional, List, Iterable
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -40,6 +40,22 @@ class Err(Generic[E]):
 # The Result type alias
 from typing import Union
 Result = Union[Ok[T], Err[E]]
+
+
+def _require(result: Any) -> Any:
+    """A value that is neither Ok nor Err is a mistake in the caller, not a failed result.
+
+    Until 24 Nov 2026 such a value was quietly treated as an error (unwrap_or gave the
+    default, unwrap gave None) or handed back as if it were a result.
+    """
+    if not isinstance(result, (Ok, Err)):
+        raise TypeError(f"expected a result (Ok or Err), got {type(result).__name__}")
+    return result
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal, where a thing always equals itself (NaN included)."""
+    return a is b or a == b
 
 
 def ok(value: T) -> Ok[T]:
@@ -92,7 +108,7 @@ def is_ok(result: Result) -> bool:
         >>> is_ok(err("failed"))
         False
     """
-    return isinstance(result, Ok)
+    return isinstance(_require(result), Ok)
 
 
 def is_err(result: Result) -> bool:
@@ -111,7 +127,7 @@ def is_err(result: Result) -> bool:
         >>> is_err(ok(42))
         False
     """
-    return isinstance(result, Err)
+    return isinstance(_require(result), Err)
 
 
 def unwrap(result: Result[T, E]) -> T:
@@ -134,8 +150,13 @@ def unwrap(result: Result[T, E]) -> T:
     """
     if isinstance(result, Ok):
         return result.value
-    elif isinstance(result, Err):
-        raise ValueError(str(result.error))
+    error = _require(result).error
+    if isinstance(error, BaseException):
+        # The original error, unchanged: its type and traceback are what the caller needs.
+        raise error
+    failure = ValueError(str(error))
+    failure.error = error  # type: ignore[attr-defined]
+    raise failure
 
 
 def unwrap_or(result: Result[T, E], default: T) -> T:
@@ -157,6 +178,7 @@ def unwrap_or(result: Result[T, E], default: T) -> T:
     """
     if isinstance(result, Ok):
         return result.value
+    _require(result)
     return default
 
 
@@ -180,6 +202,7 @@ def unwrap_err(result: Result[T, E]) -> E:
     """
     if isinstance(result, Err):
         return result.error
+    _require(result)
     raise ValueError("Called unwrapErr on Ok")
 
 
@@ -202,7 +225,7 @@ def map(result: Result[T, E], fn: Callable[[T], U]) -> Result[U, E]:
     """
     if isinstance(result, Ok):
         return Ok(fn(result.value))
-    return result
+    return _require(result)
 
 
 def map_err(result: Result[T, E], fn: Callable[[E], F]) -> Result[T, F]:
@@ -224,7 +247,7 @@ def map_err(result: Result[T, E], fn: Callable[[E], F]) -> Result[T, F]:
     """
     if isinstance(result, Ok):
         return result
-    return Err(fn(result.error))
+    return Err(fn(_require(result).error))
 
 
 def flat_map(result: Result[T, E], fn: Callable[[T], Result[U, E]]) -> Result[U, E]:
@@ -248,7 +271,7 @@ def flat_map(result: Result[T, E], fn: Callable[[T], Result[U, E]]) -> Result[U,
     """
     if isinstance(result, Ok):
         return fn(result.value)
-    return result
+    return _require(result)
 
 
 # Aliases per spec
@@ -274,7 +297,7 @@ def flat_map_err(result: Result[T, E], fn: Callable[[E], Result[T, F]]) -> Resul
     """
     if isinstance(result, Ok):
         return result
-    return fn(result.error)
+    return fn(_require(result).error)
 
 
 def or_else(result: Result[T, E], fn: Callable[[E], Result[T, F]]) -> Result[T, F]:
@@ -316,7 +339,7 @@ def fold(result: Result[T, E], when_err: Callable[[E], R], when_ok: Callable[[T]
     """
     if isinstance(result, Ok):
         return when_ok(result.value)
-    return when_err(result.error)
+    return when_err(_require(result).error)
 
 
 def try_catch(fn: Callable[[], T]) -> Result[T, Exception]:
@@ -364,7 +387,7 @@ def all_ok(results: Iterable[Result[T, E]]) -> Result[List[T], E]:
         if isinstance(r, Ok):
             values.append(r.value)
         else:
-            return r
+            return _require(r)
     return Ok(values)
 
 
@@ -372,6 +395,7 @@ def equals(
     res1: Result[T, E],
     res2: Result[T, E],
     eq_fn: Optional[Callable[[T, T], bool]] = None,
+    eq_err_fn: Optional[Callable[[E, E], bool]] = None,
 ) -> bool:
     """
     Compare two results for equality.
@@ -380,6 +404,10 @@ def equals(
         res1: First result
         res2: Second result
         eq_fn: Optional custom equality function for values. Defaults to ==
+        eq_err_fn: Optional custom equality function for errors. Defaults to ==
+
+    A result always equals itself, also when it holds a value that is not equal to
+    itself (NaN).
 
     Returns:
         True if both are Ok with equal values or both Err with equal errors
@@ -392,12 +420,15 @@ def equals(
         >>> equals(ok(5), err("a"))
         False
     """
-    compare = eq_fn or (lambda a, b: a == b)
+    _require(res1)
+    _require(res2)
+    compare = eq_fn or _same
+    compare_err = eq_err_fn or _same
 
     if isinstance(res1, Ok) and isinstance(res2, Ok):
-        return compare(res1.value, res2.value)
+        return bool(compare(res1.value, res2.value))
     elif isinstance(res1, Err) and isinstance(res2, Err):
-        return res1.error == res2.error
+        return bool(compare_err(res1.error, res2.error))
     return False
 
 

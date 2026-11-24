@@ -87,4 +87,185 @@ theorem record_newest_is_latest (time : E → Nat) (log : List E) (h : Ordered t
       | cons b rest' =>
         exact Nat.le_trans (ih h.2 e he) h.1
 
+/-! ## result: success or failure, as a value
+
+A result is `ok a` or `err e`. Nothing here can throw, so "the error short-circuits" is a plain
+equation: on an error, the answer does not depend on the function at all. -/
+
+section result
+
+variable {α β γ ε φ ρ : Type}
+
+inductive Res (α ε : Type) where
+  | ok (a : α)
+  | err (e : ε)
+
+namespace Res
+
+def isOk : Res α ε → Bool
+  | ok _ => true
+  | err _ => false
+
+def isErr : Res α ε → Bool
+  | ok _ => false
+  | err _ => true
+
+def map (r : Res α ε) (f : α → β) : Res β ε :=
+  match r with
+  | ok a => ok (f a)
+  | err e => err e
+
+def mapErr (r : Res α ε) (f : ε → φ) : Res α φ :=
+  match r with
+  | ok a => ok a
+  | err e => err (f e)
+
+def flatMap (r : Res α ε) (f : α → Res β ε) : Res β ε :=
+  match r with
+  | ok a => f a
+  | err e => err e
+
+def flatMapErr (r : Res α ε) (f : ε → Res α φ) : Res α φ :=
+  match r with
+  | ok a => ok a
+  | err e => f e
+
+def fold (r : Res α ε) (whenErr : ε → ρ) (whenOk : α → ρ) : ρ :=
+  match r with
+  | ok a => whenOk a
+  | err e => whenErr e
+
+def unwrapOr (r : Res α ε) (d : α) : α :=
+  match r with
+  | ok a => a
+  | err _ => d
+
+/-- All of them, in order, or the first error. -/
+def all : List (Res α ε) → Res (List α) ε
+  | [] => ok []
+  | ok a :: rest => (all rest).map (a :: ·)
+  | err e :: _ => err e
+
+end Res
+
+open Res
+
+/-- A result is a success or a failure, never both and never neither. -/
+theorem result_ok_or_err_not_both (r : Res α ε) : r.isOk = !r.isErr := by
+  cases r <;> rfl
+
+/-- Mapping with "do nothing" changes nothing. -/
+theorem result_map_identity (r : Res α ε) : r.map id = r := by
+  cases r <;> rfl
+
+/-- Two maps in a row are one map with both steps. -/
+theorem result_map_composes (r : Res α ε) (f : α → β) (g : β → γ) :
+    (r.map f).map g = r.map (fun x => g (f x)) := by
+  cases r <;> rfl
+
+/-- An error passes through map untouched, whatever the function is: the function is not used. -/
+theorem result_map_error_passes_through (e : ε) (f g : α → β) :
+    (err e : Res α ε).map f = err e ∧ (err e : Res α ε).map f = (err e : Res α ε).map g :=
+  ⟨rfl, rfl⟩
+
+/-- mapErr leaves a success alone, and with "do nothing" changes nothing. -/
+theorem result_mapErr_identity_and_ok (r : Res α ε) (a : α) (f : ε → φ) :
+    r.mapErr id = r ∧ (ok a : Res α ε).mapErr f = ok a := by
+  cases r <;> exact ⟨rfl, rfl⟩
+
+/-- Two mapErrs in a row are one with both steps. -/
+theorem result_mapErr_composes (r : Res α ε) (f : ε → φ) (g : φ → ρ) :
+    (r.mapErr f).mapErr g = r.mapErr (fun x => g (f x)) := by
+  cases r <;> rfl
+
+/-- Changing the value and changing the error do not get in each other's way. -/
+theorem result_map_and_mapErr_commute (r : Res α ε) (f : α → β) (g : ε → φ) :
+    (r.mapErr g).map f = (r.map f).mapErr g := by
+  cases r <;> rfl
+
+/-- Monad law, left identity: starting from a success is just calling the function. -/
+theorem result_flatMap_left_identity (a : α) (f : α → Res β ε) : (ok a : Res α ε).flatMap f = f a :=
+  rfl
+
+/-- Monad law, right identity: chaining "wrap as success" changes nothing. -/
+theorem result_flatMap_right_identity (r : Res α ε) : r.flatMap ok = r := by
+  cases r <;> rfl
+
+/-- Monad law, associativity: how a chain is bracketed does not matter. -/
+theorem result_flatMap_associative (r : Res α ε) (f : α → Res β ε) (g : β → Res γ ε) :
+    (r.flatMap f).flatMap g = r.flatMap (fun x => (f x).flatMap g) := by
+  cases r <;> rfl
+
+/-- The first error ends a chain: nothing after it is used. -/
+theorem result_flatMap_error_short_circuits (e : ε) (f g : α → Res β ε) :
+    (err e : Res α ε).flatMap f = err e ∧ (err e : Res α ε).flatMap f = (err e : Res α ε).flatMap g :=
+  ⟨rfl, rfl⟩
+
+/-- map is flatMap that always succeeds. -/
+theorem result_map_is_flatMap (r : Res α ε) (f : α → β) : r.map f = r.flatMap (fun x => ok (f x)) := by
+  cases r <;> rfl
+
+/-- Recovery (orElse, flatMapErr): a success is left alone, an error goes to the function. -/
+theorem result_orElse_ok_and_err (a : α) (e : ε) (f : ε → Res α φ) :
+    (ok a : Res α ε).flatMapErr f = ok a ∧ (err e : Res α ε).flatMapErr f = f e :=
+  ⟨rfl, rfl⟩
+
+/-- Recovering by failing again with the same error changes nothing. -/
+theorem result_orElse_right_identity (r : Res α ε) : r.flatMapErr err = r := by
+  cases r <;> rfl
+
+/-- Recovery is associative too. -/
+theorem result_orElse_associative (r : Res α ε) (f : ε → Res α φ) (g : φ → Res α ρ) :
+    (r.flatMapErr f).flatMapErr g = r.flatMapErr (fun x => (f x).flatMapErr g) := by
+  cases r <;> rfl
+
+/-- fold calls exactly the handler for the case it is in. -/
+theorem result_fold_picks_the_case (a : α) (e : ε) (whenErr : ε → ρ) (whenOk : α → ρ) :
+    (ok a : Res α ε).fold whenErr whenOk = whenOk a ∧ (err e : Res α ε).fold whenErr whenOk = whenErr e :=
+  ⟨rfl, rfl⟩
+
+/-- Folding a result back into a result gives the same result: fold loses nothing. -/
+theorem result_fold_rebuilds (r : Res α ε) : r.fold err ok = r := by
+  cases r <;> rfl
+
+/-- unwrapOr gives the value of a success and the default for an error. -/
+theorem result_unwrapOr (a d : α) (e : ε) :
+    (ok a : Res α ε).unwrapOr d = a ∧ (err e : Res α ε).unwrapOr d = d :=
+  ⟨rfl, rfl⟩
+
+/-- No results at all combine to a success with no values. -/
+theorem result_all_empty : (Res.all ([] : List (Res α ε))) = ok [] := rfl
+
+/-- If every result is a success, `all` is a success with every value, in order. -/
+theorem result_all_of_successes (vs : List α) : Res.all (vs.map (ok : α → Res α ε)) = ok vs := by
+  induction vs with
+  | nil => rfl
+  | cons v rest ih => simp [Res.all, ih, Res.map]
+
+/-- `all` fails with the first error, whatever comes after it. -/
+theorem result_all_first_error (vs : List α) (e : ε) (rest : List (Res α ε)) :
+    Res.all (vs.map (ok : α → Res α ε) ++ err e :: rest) = err e := by
+  induction vs with
+  | nil => rfl
+  | cons v more ih => simp [Res.all, ih, Res.map]
+
+/-- `all` succeeds only if every result was a success: it never drops or invents one. -/
+theorem result_all_ok_only_from_successes (rs : List (Res α ε)) (vs : List α)
+    (h : Res.all rs = ok vs) : rs = vs.map ok := by
+  induction rs generalizing vs with
+  | nil => simp [Res.all] at h; simp [← h]
+  | cons r rest ih =>
+    cases r with
+    | err e => simp [Res.all] at h
+    | ok a =>
+      simp only [Res.all] at h
+      cases hr : Res.all rest with
+      | err e => simp [hr, Res.map] at h
+      | ok ws =>
+        simp only [hr, Res.map, Res.ok.injEq] at h
+        subst h
+        simp [ih ws hr]
+
+end result
+
 end Uncode.L2

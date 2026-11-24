@@ -1,6 +1,28 @@
 package result
 
-import "fmt"
+import (
+	"fmt"
+	"reflect"
+)
+
+// Laws proved in Lean (result section of proofs/lean/Uncode/Level2.lean): the functor and
+// monad laws for Map and FlatMap, the same for MapErr and OrElse, an error passes through
+// untouched and nothing after it is called, Fold loses nothing, and All is a success with
+// every value in order exactly when every result is a success, otherwise the first error.
+
+// UnwrapError is what Unwrap panics with. It carries the original error value, and if that
+// value is an error, errors.Is and errors.As see through to it.
+type UnwrapError struct {
+	Value any
+}
+
+func (u *UnwrapError) Error() string { return fmt.Sprintf("Called Unwrap on Err: %v", u.Value) }
+
+// Unwrap returns the original error, if the Err held one.
+func (u *UnwrapError) Unwrap() error {
+	err, _ := u.Value.(error)
+	return err
+}
 
 // Result[T, E] represents either a success Ok(T) or a failure Err(E).
 type Result[T, E any] struct {
@@ -32,7 +54,7 @@ func IsErr[T, E any](r Result[T, E]) bool {
 // Unwrap extracts the Ok value. Panics if Err.
 func Unwrap[T, E any](r Result[T, E]) T {
 	if !r.isOk {
-		panic(fmt.Sprintf("Called Unwrap on Err: %v", r.err))
+		panic(&UnwrapError{Value: r.err})
 	}
 	return r.value
 }
@@ -107,7 +129,17 @@ func Fold[T, E, U any](r Result[T, E], whenErr func(E) U, whenOk func(T) U) U {
 }
 
 // TryCatch wraps a function that may return an error into a Result.
-func TryCatch[T any](fn func() (T, error)) Result[T, error] {
+// A panic inside fn is caught too and comes back as an Err: nothing escapes.
+func TryCatch[T any](fn func() (T, error)) (res Result[T, error]) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(error); ok {
+				res = Err[T, error](fmt.Errorf("panic: %w", e))
+			} else {
+				res = Err[T, error](fmt.Errorf("panic: %v", p))
+			}
+		}
+	}()
 	val, err := fn()
 	if err != nil {
 		return Err[T, error](err)
@@ -128,14 +160,25 @@ func All[T, E any](results []Result[T, E]) Result[[]T, E] {
 }
 
 // Equals compares two Results with comparable value and error types.
+// A result always equals itself, also when it holds NaN. Values that cannot be compared
+// with == at run time (a slice or map inside an any) are compared by content, not by panic.
 func Equals[T, E comparable](r1, r2 Result[T, E]) bool {
 	if r1.isOk != r2.isOk {
 		return false
 	}
 	if r1.isOk {
-		return r1.value == r2.value
+		return same(r1.value, r2.value)
 	}
-	return r1.err == r2.err
+	return same(r1.err, r2.err)
+}
+
+func same[A comparable](a, b A) (eq bool) {
+	defer func() {
+		if recover() != nil {
+			eq = reflect.DeepEqual(a, b)
+		}
+	}()
+	return a == b || (a != a && b != b)
 }
 
 // EqualsFunc compares two Results using custom equality functions.

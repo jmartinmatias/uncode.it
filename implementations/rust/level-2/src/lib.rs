@@ -2,3 +2,4 @@
 //! Specs: `specs/level-2/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level2.lean`.
 
 pub mod record;
+pub mod result;

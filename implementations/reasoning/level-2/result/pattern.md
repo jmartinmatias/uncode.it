@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Result — Reasoning Pattern
@@ -60,6 +60,16 @@ Result is one of three common ways to represent failure. Each has a distinct rol
 The distinction matters for composition: Result values are first-class and composable — they can be stored, passed, mapped, and chained. Exceptions break normal control flow and are harder to compose.
 
 In languages with error-return conventions (Go's `(value, error)` tuple pattern), the error tuple is semantically equivalent to `Result` — the same behavioral contract, different syntax. The chain short-circuits when the error is non-nil, exactly as Err short-circuits a Result chain.
+
+## Rules Proved (24 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level2.lean` (`result_*`).
+- **Every step ends as a success or a failure, never both, never neither.** Say which.
+- **After the first failure, do none of the later steps.** Carry that failure forward exactly as it was.
+- **Do not change a failure while passing it on**, unless changing it is the step's whole job.
+- **How you group the steps does not change the outcome.** Three checks in a row give the same result whether you think of them as (1, 2) then 3, or 1 then (2, 3).
+- **Recovering is the mirror image:** a success passes through a recovery step untouched.
+- **When many things must all succeed, report every value in order, or the first failure.** Never a partial list presented as a success.
+- **Reading a result out must not lose the reason it failed.**
 
 ## Antidote
 When error handling becomes the majority of your reasoning, step back and ask whether you're solving the right problem. Excessive Err paths may indicate that the approach itself is flawed rather than the individual steps — sometimes you need to re-frame, not just handle errors better.

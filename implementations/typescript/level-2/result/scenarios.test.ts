@@ -226,6 +226,59 @@ async function run() {
       && isOk(ok(null)) && ok(null).value === null
   })
 
+  // Laws proved in Lean (result section of proofs/lean/Uncode/Level2.lean)
+  const samples = [ok(5), ok(0), ok(-3), err('boom'), err('')] as Array<ReturnType<typeof ok<number>> | ReturnType<typeof err<string>>>
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const half = (x: number) => (x % 2 === 0 ? ok(x / 2) : err('odd'))
+  const pos = (x: number) => (x > 0 ? ok(x) : err('not positive'))
+
+  await test('law: map with identity changes nothing; two maps are one', () =>
+    samples.every(r => same(map(r, x => x), r) && same(map(map(r, x => x + 1), x => x * 2), map(r, x => (x + 1) * 2))))
+
+  await test('law: the monad laws for flatMap', () =>
+    samples.every(r => same(flatMap(r, ok), r)
+      && same(flatMap(flatMap(r, half), pos), flatMap(r, x => flatMap(half(x), pos))))
+    && [4, 3, 0].every(x => same(flatMap(ok(x), half), half(x))))
+
+  await test('law: an error passes through untouched and nothing after it is called', () => {
+    let calls = 0
+    const e = err('boom') as ReturnType<typeof err<string>> | ReturnType<typeof ok<number>>
+    const out = [map(e, x => { calls++; return x }), flatMap(e, x => { calls++; return ok(x) }), unwrapOr(e, 0)]
+    return calls === 0 && same(out, [e, e, 0]) && map(e, x => x) === e
+  })
+
+  await test('law: mapErr and orElse mirror map and flatMap', () =>
+    samples.every(r => same(mapErr(r, e => e), r)
+      && same(mapErr(mapErr(r, e => e + '!'), e => e.length), mapErr(r, e => (e + '!').length))
+      && same(orElse(r, err), r)
+      && same(map(mapErr(r, e => e + '!'), x => x + 1), mapErr(map(r, x => x + 1), e => e + '!'))))
+
+  await test('law: fold picks the case and loses nothing', () =>
+    samples.every(r => same(fold(r, e => err(e), x => ok(x)), r)
+      && isOk(r) !== isErr(r)
+      && fold(r, () => 'e', () => 'v') === (isOk(r) ? 'v' : 'e')))
+
+  await test('law: all is every value in order, or the first error', () => {
+    const lists = [[], [1], [1, 2, 3]]
+    const firstErr = all<number, string>([ok(1), err('a'), ok(3), err('b')])
+    return lists.every(vs => same(all(vs.map(v => ok(v))), ok(vs))) && same(firstErr, err('a'))
+  })
+
+  await test('rule: a result always equals itself, also holding NaN; errors can have their own comparison', () => {
+    const n = ok(NaN); const e = err(NaN)
+    return equals(n, n) && equals(e, e) && !equals(ok(1) as any, err(1) as any)
+      && equals(err({ code: 1 }), err({ code: 1 }), undefined, (a, b) => a.code === b.code)
+      && !equals(err({ code: 1 }), err({ code: 1 }))
+  })
+
+  await test('rule: unwrap throws the original Error unchanged; any other error is carried as the cause', () => {
+    const original = new TypeError('bad input')
+    let thrown: unknown; let other: any
+    try { unwrap(err(original)) } catch (e) { thrown = e }
+    try { unwrap(err({ code: 404 })) } catch (e) { other = e }
+    return thrown === original && other instanceof Error && other.cause.code === 404 && other.message.includes('404')
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`result: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
