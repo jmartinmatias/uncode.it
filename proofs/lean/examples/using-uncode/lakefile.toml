@@ -1,0 +1,11 @@
+name = "using-uncode"
+defaultTargets = ["UsingUncode"]
+
+# Inside this repository the library is next door. From anywhere else, use the git form
+# shown in ../../LIBRARY.md.
+[[require]]
+name = "uncode"
+path = "../.."
+
+[[lean_lib]]
+name = "UsingUncode"

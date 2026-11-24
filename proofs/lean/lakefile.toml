@@ -1,4 +1,6 @@
 name = "uncode"
+version = "0.1.0"
+description = "Small, proved models of software bricks: compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker. No dependencies."
 defaultTargets = ["Uncode"]
 
 [[lean_lib]]

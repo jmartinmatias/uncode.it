@@ -105,7 +105,8 @@ Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, 
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
 - **Most levels' proofs stand alone.** The one exception so far is fetcher (level 2), whose theorems are proved from the level 1 retry and timeout theorems. Nothing yet proves that the trust column fits together, for example that the gate is sound given the chain below it. That is covered by end-to-end tests and one real use.
-- **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom or a theorem count in the documents that differs from the files fails the run.
+- **The proofs are a Lean library of their own**, `proofs/lean` (`Uncode`, no dependencies). `proofs/lean/LIBRARY.md` says how to import it and lists every definition and theorem.
+- **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom, a theorem that rests on anything but Lean's three standard axioms, or a count or index in the documents that differs from the files fails the run.
 - **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices.
 
 ### Language-Native Patterns

@@ -1,7 +1,12 @@
 import Uncode.Level1
 
 /-!
-# uncode.it, level 2, started: record
+# uncode.it, level 2, started: record, result, option, validator, circuit-breaker, fetcher
+
+The file opens with record. Each later brick has its own section, with a note at its top on
+what its model covers. The fetcher section is proved from the level 1 retry and timeout theorems.
+
+## record
 
 A decision record log: entries that say who did what, under which rule, and when, kept in a
 level 1 chain. The chain's own proofs (an edit shows) are in `Level1.lean`. Here are the rules

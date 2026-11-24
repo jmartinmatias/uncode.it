@@ -1,4 +1,6 @@
-# Level 0 in Lean
+# The Lean proofs: notes and history
+
+**Start with `LIBRARY.md`** in this folder: what the library is, how to import it, and an index of every definition and theorem. This file keeps the decisions, the gaps and the history.
 
 **Decision, 22 Nov 2026: NaN goes last** (as Java, Rust's `total_cmp`, NumPy, pandas and PostgreSQL do). Python and Go now follow it; TypeScript already did.
 

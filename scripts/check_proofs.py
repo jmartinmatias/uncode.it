@@ -4,6 +4,9 @@
 1. `lake build` in proofs/lean must succeed with no warning.
 2. No proof may be skipped: no `sorry`, `admit`, `native_decide`, and no added `axiom`.
 3. The theorem counts written in proofs/lean/README.md must be the counts in the files.
+4. The axiom audit (proofs/lean/Audit.lean): Lean is asked what every theorem depends on.
+5. The index in proofs/lean/LIBRARY.md must be what the Lean files say.
+6. proofs/lean/examples/using-uncode, a project outside the library, must build against it.
 
 Until 24 Nov 2026 the proofs were built only on the author's machine. Nothing in the test
 runner or on GitHub would have noticed a skipped proof.
@@ -46,8 +49,30 @@ for name, n in counts.items():
     elif int(said.group(1)) != n:
         problems.append(f"proofs/lean/README.md says {said.group(1)} theorems for {name}.lean; the file has {n}")
 
+# 4. Ask Lean itself what every theorem depends on. Only the three standard axioms are allowed.
+audit = subprocess.run(["lake", "env", "lean", "Audit.lean"], cwd=LEAN, capture_output=True, text=True)
+audit_out = (audit.stdout + audit.stderr).strip()
+if audit.returncode != 0 or "audit ok" not in audit_out:
+    problems.append("axiom audit failed:\n" + audit_out[-2000:])
+
+# 5. The index in LIBRARY.md must be what the Lean files say.
+index = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "build_lean_index.py"), "--check"], capture_output=True, text=True)
+if index.returncode != 0:
+    problems.append((index.stdout + index.stderr).strip())
+
+# 6. A project outside the library must be able to import it and build.
+example = os.path.join(LEAN, "examples", "using-uncode")
+used = subprocess.run(["lake", "build"], cwd=example, capture_output=True, text=True)
+used_out = used.stdout + used.stderr
+if used.returncode != 0:
+    problems.append("examples/using-uncode does not build against the library:\n" + used_out[-2000:])
+elif re.search(r"^warning:", used_out, re.M):
+    problems.append("examples/using-uncode builds with warnings:\n" + used_out[-2000:])
+
 if problems:
     print("\n".join(problems))
     sys.exit(1)
 total = sum(counts.values())
 print(f"proofs ok: {total} theorems ({', '.join(f'{k} {v}' for k, v in counts.items())}), no skipped proof, no added axiom")
+print(audit_out.splitlines()[-1])
+print("library index ok; examples/using-uncode builds against the library")
