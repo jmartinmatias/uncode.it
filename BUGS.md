@@ -279,6 +279,14 @@ From here on each brick's findings are written down in three classes at the time
 | 117 | stream | 2 | TypeScript | `take(2.5)` gave three elements, more than asked; `skip(2.5)` skipped three. | same | B | Spec silent on counts that are not whole numbers. Breaks the proved rule "exactly n". Same cause as row 109. | RC76 | the Lean rule, then a repro. |
 | 118 | stream | 2 | TypeScript | `take` never told the source it was done, so a generator's clean-up did not run. | same | B | Spec silent on clean-up. | RC82 | reading, then a repro. |
 | 119 | stream | 2 | Python | `cycle` of a stream with no end never gave an element: it read the whole stream first. | same | B | `cycle` is not in the spec. Holdout 2 says "Infinite streams don't hang", so A is arguable. | RC83 | reading, then a repro. |
+| 120 | emitter | 2 | TypeScript | A listener that threw stopped the listeners after it, and the error came out of `emit`. | emitter commit, 24 Nov 2026 | A | SPEC: "Emit event to all listeners". Scenario S8: "Handler throws — others still run". B is arguable, since the spec does not mention errors. | RC84 | reading, then a repro. |
+| 121 | emitter | 2 | TypeScript | The same function subscribed twice was one listener: called once, and one unsubscribe removed both. | same | B | Spec silent on subscribing the same function twice. Python and Go counted two. | RC85 | reading, then a repro. |
+| 122 | emitter | 2 | TypeScript, Go | `off(event, handler)` did not find a handler registered with `once`; it still ran. | same | B | `off` is in the scenarios, not in the spec. | RC86 | reading, then a repro. |
+| 123 | emitter | 2 | Python | A once-only listener that emitted its own event from inside was called again each time; also in `emit_async`. | same | A | SPEC: "Listen once, then auto-unsubscribe". | RC87 | reading, then a repro. The Lean rule "once is not called twice" is about one emit after another and would not have shown it. |
+| 124 | emitter | 2 | Python | Unsubscribing after `off` left a ghost event with no listeners in `list_events`. | same | B | `list_events` is not in the spec. | RC88 | reading, then a repro. |
+| 125 | emitter | 2 | Python | `emit_async` did not wait for async work handed back by a plain function; the work never ran. | same | B | `emit_async` is not in the spec. The same fault as in eleven other Python bricks. | RC11 | reading, then a repro. |
+| 126 | emitter | 2 | Python | `emit_async` did not tell the wildcard listeners; `emit` did. | same | B | Neither is in the spec. | RC89 | reading, then a repro. |
+| 127 | emitter | 2 | Go | Emitting an event named `"*"` called the wildcard listeners twice. | same | B | The wildcard is in the scenarios, not in the spec. | RC90 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -286,4 +294,8 @@ Also added and not counted as errors (new parts, so that every language has both
 
 Open, not counted and not changed: Python's `batch_by` starts every chunk at once and does not stop at a failure, where TypeScript, Go and the scenarios work one at a time and stop. Python's own tests assert it, so it waits for the owner.
 
-Running figures with these forty-six: 119 items; A 51, B 56, C 1, L 11; 83 distinct root causes.
+Open, not counted and not fixed: the Python throttle test `test_spec_s11_firings_are_never_closer_than_the_interval` fails about 2 runs in 25 on this machine. It saw two firings 29.93 ms apart on a 30 ms interval. The code measures the interval from the moment it decides to fire; the test measures from the moment the function runs, which is a little later. Whether that is a fault in the code or in the test is not settled.
+
+A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_call` used a 500 ms limit. With `RUST_BACKTRACE` set, printing the panic's backtrace can take longer, and the call then reported "timed out", correctly by the clock. The limit in the test is now 30 s. This explains the one-off Rust failure noted earlier.
+
+Running figures with these fifty-four: 127 items; A 53, B 62, C 1, L 11; 90 distinct root causes.

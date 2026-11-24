@@ -1,0 +1,38 @@
+# emitter: tell everyone who asked to be told. lunna has no side effects, so this is the model the
+# Lean proofs use (emitter section of Level2.lean): the listeners are a list, in the order they
+# subscribed; each has a number, the event it listens to, and whether it listens once only.
+fn listener(id, event, once) = {event: event, id: id, once: once}
+fn e_on(s, l) = s + [l]
+fn e_off(s, id) = filter(s, l => l.id != id)
+# Who is called when the event is emitted, in order.
+fn called(s, e) = map(filter(s, l => l.event == e), l => l.id)
+# Who is left afterwards: the once-only listeners of that event are gone.
+fn after(s, e) = filter(s, l => !(l.event == e && l.once))
+fn called_all(s, es) = fold(es, {out: [], s: s}, (a, e) => {out: a.out + called(a.s, e), s: after(a.s, e)}).out
+fn nat(n) = if n < 0 then 0 - n else n
+fn ev(n) = nat(n) % 3
+# A list of listeners made from a number, with ids 0, 1, 2, ... so that laws see every mix.
+fn some(seed, size) = map(range(nat(size) % 9), i => listener(i, ev(seed + i * 7), (nat(seed) + i) % 2 == 0))
+fn has(xs, x) = fold(xs, false, (a, y) => a || y == x)
+fn is_sub(xs, ys) = fold(ys, 0, (i, y) => if i < len(xs) && nth(xs, i) == y then i + 1 else i) == len(xs)
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+
+test "holdout 1, 3: one listener is called" = called([listener(0, "login", false)], "login") == [0]
+test "holdout 2: several listeners, in the order they subscribed" = called(e_on(e_on([listener(0, "x", false)], listener(1, "y", false)), listener(2, "x", false)), "x") == [0, 2]
+test "holdout 4: once is gone after the first emit" = let s = [listener(0, "ready", true), listener(1, "ready", false)] in called(s, "ready") == [0, 1] && called(after(s, "ready"), "ready") == [1]
+test "holdout 5: unsubscribe" = called(e_off([listener(0, "x", false), listener(1, "x", false)], 0), "x") == [1]
+test "holdout 6: the same event several times calls a lasting listener each time" = called_all([listener(0, "x", false), listener(1, "x", true)], ["x", "x", "x"]) == [0, 1, 0, 0]
+test "an event nobody listens to calls nobody" = called([listener(0, "x", false)], "nobody") == []
+law calls_listeners_in_order(seed: Int, size: Int, e: Int, le: Int) = let s = some(seed, size) in let l = listener(99, ev(le), false) in called(e_on(s, l), ev(e)) == called(s, ev(e)) + (if ev(le) == ev(e) then [99] else []) proved "emitter_calls_listeners_in_order"
+law an_event_without_listeners(seed: Int, size: Int) = let s = some(seed, size) in called(s, 7) == [] && after(s, 7) == s proved "emitter_event_without_listeners"
+law other_events_are_not_called(seed: Int, size: Int, e: Int) = let s = some(seed, size) in all(s, l => l.event == ev(e) || !has(called(s, ev(e)), l.id)) proved "emitter_other_events_are_not_called"
+law only_subscribers_are_called(seed: Int, size: Int, e: Int) = let s = some(seed, size) in all(called(s, ev(e)), id => has(map(filter(s, l => l.event == ev(e)), l => l.id), id)) proved "emitter_only_subscribers_are_called"
+law once_listeners_are_gone_after(seed: Int, size: Int, e: Int) = all(after(some(seed, size), ev(e)), l => !(l.event == ev(e) && l.once)) proved "emitter_once_listeners_are_gone_after"
+law once_is_not_called_twice(seed: Int, size: Int, e: Int) = let s = some(seed, size) in all(called(after(s, ev(e)), ev(e)), id => !nth(s, id).once) proved "emitter_once_is_not_called_twice"
+law emit_keeps_the_rest(seed: Int, size: Int, e: Int) = let s = some(seed, size) in all(s, l => l.once && l.event == ev(e) || has(after(s, ev(e)), l)) proved "emitter_emit_keeps_the_rest"
+law emit_only_removes(seed: Int, size: Int, e: Int) = let s = some(seed, size) in is_sub(after(s, ev(e)), s) proved "emitter_emit_only_removes"
+law unsubscribed_is_gone(seed: Int, size: Int, id: Int) = all(e_off(some(seed, size), nat(id) % 9), l => l.id != nat(id) % 9) proved "emitter_unsubscribed_is_gone"
+law unsubscribed_is_never_called(seed: Int, size: Int, id: Int, a: Int, b: Int, c: Int) = !has(called_all(e_off(some(seed, size), nat(id) % 9), [ev(a), ev(b), ev(c), ev(a)]), nat(id) % 9) proved "emitter_unsubscribed_is_never_called"
+law unsubscribe_touches_no_one_else(seed: Int, size: Int, id: Int, e: Int) = let s = some(seed, size) in let i = nat(id) % 9 in i < len(s) && nth(s, i).event == ev(e) || called(e_off(s, i), ev(e)) == called(s, ev(e)) && e_off(e_off(s, i), i) == e_off(s, i) proved "emitter_unsubscribe_touches_no_one_else"
+law cleared_calls_nobody(a: Int, b: Int, c: Int) = called_all([], [ev(a), ev(b), ev(c)]) == [] proved "emitter_cleared_calls_nobody"
+law listener_count(seed: Int, size: Int, le: Int) = let s = some(seed, size) in len(called(e_on(s, listener(99, ev(le), false)), ev(le))) == len(called(s, ev(le))) + 1 proved "emitter_listener_count"

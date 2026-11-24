@@ -15,8 +15,9 @@ import (
 type HandlerFunc func(data any)
 
 type entry struct {
-	id int
-	fn HandlerFunc
+	id   int
+	fn   HandlerFunc
+	orig HandlerFunc // for Once: the handler the caller gave, so Off can find it
 }
 
 // Emitter is a thread-safe event hub. The zero value is not usable;
@@ -38,7 +39,7 @@ func (e *Emitter) On(event string, handler HandlerFunc) func() {
 	e.mu.Lock()
 	id := e.nextID
 	e.nextID++
-	e.handlers[event] = append(e.handlers[event], entry{id, handler})
+	e.handlers[event] = append(e.handlers[event], entry{id: id, fn: handler})
 	e.mu.Unlock()
 
 	var once sync.Once
@@ -49,12 +50,20 @@ func (e *Emitter) On(event string, handler HandlerFunc) func() {
 
 // Once registers a handler that fires exactly once, then auto-unsubscribes.
 func (e *Emitter) Once(event string, handler HandlerFunc) {
-	var unsub func()
+	var fired sync.Once
+	var id int
 	wrapper := HandlerFunc(func(data any) {
-		unsub()
-		handler(data)
+		// Unsubscribe first, and run at most once even when emits overlap.
+		fired.Do(func() {
+			e.offByID(event, id)
+			handler(data)
+		})
 	})
-	unsub = e.On(event, wrapper)
+	e.mu.Lock()
+	id = e.nextID
+	e.nextID++
+	e.handlers[event] = append(e.handlers[event], entry{id: id, fn: wrapper, orig: handler})
+	e.mu.Unlock()
 }
 
 // Off removes handlers for event.
@@ -75,9 +84,13 @@ func (e *Emitter) Off(event string, fn ...HandlerFunc) {
 	entries := e.handlers[event]
 	kept := make([]entry, 0, len(entries))
 	for _, en := range entries {
-		if reflect.ValueOf(en.fn).Pointer() != target {
-			kept = append(kept, en)
+		if reflect.ValueOf(en.fn).Pointer() == target {
+			continue
 		}
+		if en.orig != nil && reflect.ValueOf(en.orig).Pointer() == target {
+			continue // a handler registered with Once
+		}
+		kept = append(kept, en)
 	}
 	if len(kept) == 0 {
 		delete(e.handlers, event)
@@ -110,7 +123,10 @@ func (e *Emitter) offByID(event string, id int) {
 func (e *Emitter) Emit(event string, data any) {
 	e.mu.RLock()
 	regular := snapshotFns(e.handlers[event])
-	wildcards := snapshotFns(e.handlers["*"])
+	var wildcards []HandlerFunc
+	if event != "*" { // an event named "*" is told once, as a plain event
+		wildcards = snapshotFns(e.handlers["*"])
+	}
 	e.mu.RUnlock()
 
 	for _, fn := range regular {

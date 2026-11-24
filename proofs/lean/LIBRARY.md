@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 202 definitions and 556 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 208 definitions and 569 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Res`. 64 definitions, 152 theorems.
+`import Uncode.Level2`, namespace `Res`. 70 definitions, 165 theorems.
 
 
 ### record
@@ -1118,6 +1118,34 @@ Theorems:
 - `stream_filter_never_more_than_asked`: A filter never gives more than was asked for.
 - `stream_filter_looking_further_only_adds`: Looking further down the stream only adds matches at the end.
 - `stream_filter_that_passes_all`: A filter that lets everything through is no filter.
+
+### emitter: tell everyone who asked to be told
+
+
+Definitions:
+
+- `Listener`: One subscription.
+- `eOn`: Subscribe: the new listener goes to the end.
+- `eOff`: Unsubscribe by number.
+- `eCalled`: Who is called when `e` is emitted: the numbers of its listeners, in order.
+- `eAfter`: The listeners left after `e` was emitted: the once-only listeners of `e` are gone.
+- `eCalledAll`: Emit several events in a row: everyone called, in order of calling.
+
+Theorems:
+
+- `emitter_calls_listeners_in_order`: Emit calls exactly the listeners of that event, in the order they subscribed.
+- `emitter_event_without_listeners`: An event nobody listens to calls nobody and changes nothing.
+- `emitter_other_events_are_not_called`: A listener of another event is not called.
+- `emitter_only_subscribers_are_called`: Everyone called was subscribed: emit invents no listener.
+- `emitter_once_listeners_are_gone_after`: After an emit, no once-only listener of that event is left.
+- `emitter_once_is_not_called_twice`: A once-only listener is called the first time its event is emitted and not the second.
+- `emitter_emit_keeps_the_rest`: An emit leaves every lasting listener, and every listener of another event, where it was.
+- `emitter_emit_only_removes`: Emitting never adds a listener and never reorders them.
+- `emitter_unsubscribed_is_gone`: After unsubscribing, that listener is gone.
+- `emitter_unsubscribed_is_never_called`: Once unsubscribed, a listener is never called again, whatever is emitted and however often.
+- `emitter_unsubscribe_touches_no_one_else`: Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more.
+- `emitter_cleared_calls_nobody`: With no listeners, nothing is ever called.
+- `emitter_listener_count`: How many are called is how many listen to that event; subscribing adds one.
 
 ## Level 3: the gate
 

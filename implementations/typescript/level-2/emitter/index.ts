@@ -14,6 +14,12 @@ export type Listener<T> = (data: T) => void
 /** Unsubscribe function returned by on/once. */
 export type Unsubscribe = () => void
 
+/** Options for an emitter. */
+export interface EmitterOptions {
+  /** Told when a listener throws: the error and the event. Without it the error is dropped. */
+  readonly onError?: (error: unknown, event: string) => void
+}
+
 /** Type-safe event emitter interface. */
 export interface Emitter<E extends EventMap> {
   /** Subscribe to an event. Returns an unsubscribe function. */
@@ -42,45 +48,61 @@ export interface Emitter<E extends EventMap> {
  * e.emit('login', { user: 'alice' })
  * unsub()
  */
-export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter<E> {
-  const listeners = new Map<string, Set<Listener<unknown>>>()
+export function emitter<E extends EventMap = Record<string, unknown>>(options: EmitterOptions = {}): Emitter<E> {
+  // One entry per subscription, in the order they subscribed. The same function subscribed twice
+  // is two subscriptions: it is called twice, and each has its own unsubscribe.
+  interface Entry { readonly handler: Listener<unknown>; readonly once: boolean; fired: boolean }
+  const listeners = new Map<string, Entry[]>()
 
-  const getSet = (event: string): Set<Listener<unknown>> => {
-    let set = listeners.get(event)
-    if (!set) {
-      set = new Set()
-      listeners.set(event, set)
-    }
-    return set
+  const remove = (event: string, entry: Entry): void => {
+    const list = listeners.get(event)
+    if (!list) return
+    const i = list.indexOf(entry)
+    if (i >= 0) list.splice(i, 1)
+    if (list.length === 0) listeners.delete(event)
+  }
+
+  const add = (event: string, handler: Listener<unknown>, once: boolean): Unsubscribe => {
+    const entry: Entry = { handler, once, fired: false }
+    const list = listeners.get(event)
+    if (list) list.push(entry)
+    else listeners.set(event, [entry])
+    return () => remove(event, entry)
   }
 
   return {
     on<K extends keyof E & string>(event: K, handler: Listener<E[K]>): Unsubscribe {
-      const set = getSet(event)
-      const h = handler as Listener<unknown>
-      set.add(h)
-      return () => { set.delete(h) }
+      return add(event, handler as Listener<unknown>, false)
     },
 
     once<K extends keyof E & string>(event: K, handler: Listener<E[K]>): Unsubscribe {
-      const set = getSet(event)
-      const wrapper: Listener<unknown> = (data) => {
-        set.delete(wrapper)
-        ;(handler as Listener<unknown>)(data)
-      }
-      set.add(wrapper)
-      return () => { set.delete(wrapper) }
+      return add(event, handler as Listener<unknown>, true)
     },
 
     off<K extends keyof E & string>(event: K, handler: Listener<E[K]>): void {
-      listeners.get(event)?.delete(handler as Listener<unknown>)
+      const list = listeners.get(event)
+      if (!list) return
+      const kept = list.filter((entry) => entry.handler !== handler)
+      if (kept.length === 0) listeners.delete(event)
+      else listeners.set(event, kept)
     },
 
     emit<K extends keyof E & string>(event: K, data: E[K]): void {
-      const set = listeners.get(event)
-      if (!set || set.size === 0) return
-      for (const handler of Array.from(set)) {
-        handler(data)
+      const list = listeners.get(event)
+      if (!list || list.length === 0) return
+      // Those subscribed when the emit started are the ones told, in order.
+      for (const entry of list.slice()) {
+        if (entry.once) {
+          if (entry.fired) continue // already told, by an emit made from inside a listener
+          entry.fired = true
+          remove(event, entry)
+        }
+        try {
+          entry.handler(data)
+        } catch (error) {
+          // One listener that fails must not stop the others from being told.
+          try { options.onError?.(error, event) } catch { /* the reporter's own failure has nowhere to go */ }
+        }
       }
     },
 
@@ -93,7 +115,7 @@ export function emitter<E extends EventMap = Record<string, unknown>>(): Emitter
     },
 
     listenerCount<K extends keyof E & string>(event: K): number {
-      return listeners.get(event)?.size ?? 0
+      return listeners.get(event)?.length ?? 0
     },
   }
 }

@@ -33,3 +33,38 @@ once(evt, 'ready', () => start())
 4. once auto-unsubscribe
 5. unsubscribe function
 6. Same event multiple times
+
+
+## Rules proved (24 Nov 2026)
+Proved in Lean about a model (`emitter_*` in `proofs/lean/Uncode/Level2.lean`): the listeners are a list in the order they subscribed, each with a number, an event and a once-only mark. The code is tested against these rules, not proved. What a listener does while it is being called (subscribe, unsubscribe, emit again) is outside the model; the tests cover the one case that mattered, a once-only listener that emits from inside.
+
+- **Emit calls exactly the listeners of that event, in the order they subscribed.** Listeners of other events are not called, and nobody is called who did not subscribe.
+- **An event nobody listens to calls nobody and changes nothing.**
+- **A once-only listener is called the first time its event is emitted and not the second.** After an emit, no once-only listener of that event is left.
+- **An emit only removes once-only listeners.** Everyone else stays, in the same order.
+- **Once unsubscribed, a listener is never called again**, whatever is emitted and however often. Unsubscribing touches no one else, and doing it twice changes nothing more.
+- **With no listeners, nothing is ever called.** Subscribing adds exactly one to the count for that event.
+
+### What the scenarios add
+SCENARIOS.md asks for more than this file: `off`, a wildcard `"*"`, `listeners`, `clear`, and "a handler that throws does not stop the others". They do not contradict this file. No language has all of them: see below.
+
+### Fixed (each was reproduced before the fix)
+- **TypeScript: a listener that threw stopped the others**, and the error came out of `emit`. Every listener is now told; a new `emitter({ onError })` option receives the error, and without it the error is dropped, as in Go.
+- **TypeScript: the same function subscribed twice counted as one listener**, was called once, and one unsubscribe removed both. Each subscription is now its own, as in Python and Go.
+- **TypeScript and Go: `off(event, handler)` did not find a handler registered with `once`**, so it still ran.
+- **Python: a once-only listener that emitted its own event from inside was called again and again** (five times in the test, without end in general). The same in `emit_async`. It is now unsubscribed before it is called.
+- **Python: unsubscribing after `off` left a ghost event** in `list_events`, with no listeners.
+- **Python: `emit_async` did not wait for async work handed back by a plain function**; the work never ran.
+- **Python: `emit_async` did not tell the wildcard listeners.**
+- **Go: emitting an event named `"*"` called the wildcard listeners twice.**
+
+### Choices made where this spec was silent
+- **TypeScript drops a listener's error unless `onError` is given.** Python writes it to the log; Go drops it.
+- **An emit tells those who were subscribed when it started.** A listener removed by an earlier listener during the same emit is still told that once; a listener added during an emit is told from the next one. All three languages already did this.
+
+### Still different between languages, not changed
+- **Wildcard:** Go tells `"*"` listeners about every event, passing the event name and the data together. Python has `on_any` for that; `on("*")` there is an ordinary event. TypeScript has no wildcard.
+- **TypeScript has no `listeners` and its `off` needs a handler; Go's `Once` returns no unsubscribe function.**
+- **Emitting with no data:** Python calls the listener with no argument; TypeScript and Go pass an empty value.
+
+Rust and lunna hold the model. In Rust `emit` gives back the numbers of the listeners to call, in order, and the caller runs them.

@@ -150,7 +150,9 @@ mod tests {
 
     #[test]
     fn work_that_panics_ends_the_call() {
-        let r: Result<i32, TimeoutError<String>> = timeout(|| panic!("boom"), 500);
+        // A long limit on purpose: with RUST_BACKTRACE set, printing the panic's backtrace can
+        // take longer than half a second, and the call would then honestly report "timed out".
+        let r: Result<i32, TimeoutError<String>> = timeout(|| panic!("boom"), 30_000);
         assert_eq!(r, Err(TimeoutError::Panicked));
     }
 }

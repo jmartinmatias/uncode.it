@@ -45,6 +45,7 @@ class EventListener:
     handler: EventHandler
     once: bool = False
     listener_id: int = field(default_factory=_next_listener_id)
+    fired: bool = False
 
 
 # ── Emitter ──────────────────────────────────────────────────────────────
@@ -83,11 +84,14 @@ class Emitter:
             if removed:
                 return
             removed = True
+            current = self._listeners.get(event)  # .get: looking must not create the event
+            if current is None:
+                return
             try:
-                self._listeners[event].remove(listener)
+                current.remove(listener)
             except ValueError:
                 return
-            if not self._listeners[event]:
+            if not current:
                 del self._listeners[event]
 
         return unsubscribe
@@ -104,11 +108,14 @@ class Emitter:
             if removed:
                 return
             removed = True
+            current = self._listeners.get(event)  # .get: looking must not create the event
+            if current is None:
+                return
             try:
-                self._listeners[event].remove(listener)
+                current.remove(listener)
             except ValueError:
                 return
-            if not self._listeners[event]:
+            if not current:
                 del self._listeners[event]
 
         return unsubscribe
@@ -122,13 +129,10 @@ class Emitter:
             event: Event name to emit.
             data: Optional data passed to each listener.
         """
-        # Snapshot the listener list so mutations during iteration are safe
-        listeners = self._listeners.get(event, [])[:]
-        to_remove: List[EventListener] = []
-
-        for listener in listeners:
-            if listener.once:
-                to_remove.append(listener)
+        # Those subscribed when the emit started are the ones told, in order.
+        for listener in self._listeners.get(event, [])[:]:
+            if not self._take_turn(event, listener):
+                continue
             try:
                 if data is _NO_DATA:
                     listener.handler()
@@ -137,28 +141,32 @@ class Emitter:
             except Exception as exc:
                 logger.warning("Error in event listener for '%s': %s", event, exc)
 
-        # Remove once-listeners
-        current = self._listeners.get(event)
-        if current is not None:
-            for listener in to_remove:
-                try:
-                    current.remove(listener)
-                except ValueError:
-                    pass
-            if not current:
-                del self._listeners[event]
-
         # Wildcard listeners
         for listener in self._wildcard_listeners[:]:
+            if not self._take_turn(None, listener):
+                continue
             try:
                 listener.handler({'event': event, 'data': data})
-                if listener.once:
-                    try:
-                        self._wildcard_listeners.remove(listener)
-                    except ValueError:
-                        pass
             except Exception as exc:
                 logger.warning("Error in wildcard listener: %s", exc)
+
+    def _take_turn(self, event: Optional[str], listener: EventListener) -> bool:
+        """Whether *listener* is to be called now. A one-time listener is unsubscribed
+        before it is called, so an emit made from inside it cannot call it again."""
+        if not listener.once:
+            return True
+        if listener.fired:
+            return False
+        listener.fired = True
+        current = self._wildcard_listeners if event is None else self._listeners.get(event)
+        if current is not None:
+            try:
+                current.remove(listener)
+            except ValueError:
+                pass
+            if event is not None and not current:
+                del self._listeners[event]
+        return True
 
     # ── on_any ───────────────────────────────────────────────────────────
 
@@ -277,36 +285,26 @@ class AsyncEmitter(Emitter):
         import asyncio
         import inspect
 
-        listeners = self._listeners.get(event, [])[:]
-        to_remove: List[EventListener] = []
-
-        for listener in listeners:
+        for listener in self._listeners.get(event, [])[:]:
+            if not self._take_turn(event, listener):
+                continue
             try:
-                if inspect.iscoroutinefunction(listener.handler):
-                    if data is not None:
-                        await listener.handler(data)
-                    else:
-                        await listener.handler()
-                else:
-                    if data is not None:
-                        listener.handler(data)
-                    else:
-                        listener.handler()
-
-                if listener.once:
-                    to_remove.append(listener)
+                out = listener.handler(data) if data is not None else listener.handler()
+                # Any handler may hand back async work, declared async or not: wait for it.
+                if inspect.isawaitable(out):
+                    await out
             except Exception as exc:
                 logger.warning("Error in async event listener for '%s': %s", event, exc)
 
-        current = self._listeners.get(event)
-        if current is not None:
-            for listener in to_remove:
-                try:
-                    current.remove(listener)
-                except ValueError:
-                    pass
-            if not current:
-                del self._listeners[event]
+        for listener in self._wildcard_listeners[:]:
+            if not self._take_turn(None, listener):
+                continue
+            try:
+                out = listener.handler({'event': event, 'data': data})
+                if inspect.isawaitable(out):
+                    await out
+            except Exception as exc:
+                logger.warning("Error in wildcard listener: %s", exc)
 
 
 __all__ = [

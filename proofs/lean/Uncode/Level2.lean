@@ -1518,4 +1518,156 @@ theorem stream_filter_that_passes_all (s : Stream' α) (fuel n : Nat) (h : n ≤
 
 end stream
 
+/-! ## emitter: tell everyone who asked to be told
+
+An emitter keeps a list of listeners, in the order they subscribed. Each has a number of its own,
+the event it listens to, and whether it listens once only. Emitting an event calls the listeners
+of that event, in order. The model is that list; one thing happens at a time, and what a listener
+does while it is being called (subscribe, unsubscribe, emit again) is outside it.
+-/
+
+section emitter
+
+variable {ε : Type} [DecidableEq ε]
+
+/-- One subscription. -/
+structure Listener (ε : Type) where
+  id : Nat
+  event : ε
+  once : Bool
+
+/-- Subscribe: the new listener goes to the end. -/
+def eOn (s : List (Listener ε)) (l : Listener ε) : List (Listener ε) := s ++ [l]
+
+/-- Unsubscribe by number. -/
+def eOff (s : List (Listener ε)) (id : Nat) : List (Listener ε) := s.filter (fun l => l.id != id)
+
+/-- Who is called when `e` is emitted: the numbers of its listeners, in order. -/
+def eCalled (s : List (Listener ε)) (e : ε) : List Nat := (s.filter (fun l => l.event = e)).map (·.id)
+
+/-- The listeners left after `e` was emitted: the once-only listeners of `e` are gone. -/
+def eAfter (s : List (Listener ε)) (e : ε) : List (Listener ε) :=
+  s.filter (fun l => !(decide (l.event = e) && l.once))
+
+/-- Emit several events in a row: everyone called, in order of calling. -/
+def eCalledAll : List (Listener ε) → List ε → List Nat
+  | _, [] => []
+  | s, e :: es => eCalled s e ++ eCalledAll (eAfter s e) es
+
+/-- Emit calls exactly the listeners of that event, in the order they subscribed. -/
+theorem emitter_calls_listeners_in_order (s : List (Listener ε)) (l : Listener ε) (e : ε) :
+    eCalled (eOn s l) e = eCalled s e ++ (if l.event = e then [l.id] else []) := by
+  simp only [eCalled, eOn, List.filter_append, List.map_append]
+  by_cases h : l.event = e <;> simp [h]
+
+/-- An event nobody listens to calls nobody and changes nothing. -/
+theorem emitter_event_without_listeners (s : List (Listener ε)) (e : ε) (h : ∀ l ∈ s, l.event ≠ e) :
+    eCalled s e = [] ∧ eAfter s e = s := by
+  constructor
+  · simp only [eCalled, List.map_eq_nil_iff, List.filter_eq_nil_iff]
+    intro l hl; simpa using h l hl
+  · simp only [eAfter]
+    apply List.filter_eq_self.mpr
+    intro l hl; simp [h l hl]
+
+/-- A listener of another event is not called. -/
+theorem emitter_other_events_are_not_called (s : List (Listener ε)) (e : ε) (l : Listener ε)
+    (h : l.event ≠ e) (hu : ∀ m ∈ s, m.id = l.id → m = l) : l.id ∉ eCalled s e := by
+  simp only [eCalled, List.mem_map, List.mem_filter, decide_eq_true_eq]
+  rintro ⟨m, ⟨hm, hme⟩, hid⟩
+  exact h (hu m hm hid ▸ hme)
+
+/-- Everyone called was subscribed: emit invents no listener. -/
+theorem emitter_only_subscribers_are_called (s : List (Listener ε)) (e : ε) (id : Nat)
+    (h : id ∈ eCalled s e) : ∃ l ∈ s, l.id = id ∧ l.event = e := by
+  simp only [eCalled, List.mem_map, List.mem_filter, decide_eq_true_eq] at h
+  obtain ⟨l, ⟨hl, he⟩, hid⟩ := h
+  exact ⟨l, hl, hid, he⟩
+
+/-- After an emit, no once-only listener of that event is left. -/
+theorem emitter_once_listeners_are_gone_after (s : List (Listener ε)) (e : ε) :
+    ∀ l ∈ eAfter s e, ¬ (l.event = e ∧ l.once = true) := by
+  intro l hl
+  simp only [eAfter, List.mem_filter, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not] at hl
+  rintro ⟨he, ho⟩
+  rcases hl.2 with h | h
+  · exact h he
+  · rw [ho] at h; exact Bool.noConfusion h
+
+/-- A once-only listener is called the first time its event is emitted and not the second. -/
+theorem emitter_once_is_not_called_twice (s : List (Listener ε)) (e : ε) (id : Nat)
+    (h : id ∈ eCalled (eAfter s e) e) : ∃ l ∈ s, l.id = id ∧ l.once = false := by
+  simp only [eCalled, eAfter, List.mem_map, List.mem_filter, decide_eq_true_eq, Bool.not_eq_true',
+    Bool.and_eq_false_iff, decide_eq_false_iff_not] at h
+  obtain ⟨l, ⟨⟨hl, hk⟩, he⟩, hid⟩ := h
+  refine ⟨l, hl, hid, ?_⟩
+  rcases hk with hk | hk
+  · exact absurd he hk
+  · exact hk
+
+/-- An emit leaves every lasting listener, and every listener of another event, where it was. -/
+theorem emitter_emit_keeps_the_rest (s : List (Listener ε)) (e : ε) (l : Listener ε)
+    (hl : l ∈ s) (h : l.once = false ∨ l.event ≠ e) : l ∈ eAfter s e := by
+  simp only [eAfter, List.mem_filter, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  refine ⟨hl, ?_⟩
+  rcases h with h | h
+  · exact Or.inr h
+  · exact Or.inl h
+
+/-- Emitting never adds a listener and never reorders them. -/
+theorem emitter_emit_only_removes (s : List (Listener ε)) (e : ε) : (eAfter s e).Sublist s :=
+  List.filter_sublist
+
+omit [DecidableEq ε] in
+/-- After unsubscribing, that listener is gone. -/
+theorem emitter_unsubscribed_is_gone (s : List (Listener ε)) (id : Nat) :
+    ∀ l ∈ eOff s id, l.id ≠ id := by
+  intro l hl
+  simp only [eOff, List.mem_filter, bne_iff_ne] at hl
+  exact hl.2
+
+/-- Once unsubscribed, a listener is never called again, whatever is emitted and however often. -/
+theorem emitter_unsubscribed_is_never_called (es : List ε) :
+    ∀ (s : List (Listener ε)) (id : Nat), (∀ l ∈ s, l.id ≠ id) → id ∉ eCalledAll s es := by
+  induction es with
+  | nil => intro s id _; simp [eCalledAll]
+  | cons e es ih =>
+    intro s id h
+    simp only [eCalledAll, List.mem_append, not_or]
+    constructor
+    · intro hc
+      obtain ⟨l, hl, hid, _⟩ := emitter_only_subscribers_are_called s e id hc
+      exact h l hl hid
+    · exact ih (eAfter s e) id (fun l hl => h l ((emitter_emit_only_removes s e).subset hl))
+
+/-- Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more. -/
+theorem emitter_unsubscribe_touches_no_one_else (s : List (Listener ε)) (id : Nat) (e : ε)
+    (h : ∀ l ∈ s, l.id = id → l.event ≠ e) :
+    eCalled (eOff s id) e = eCalled s e ∧ eOff (eOff s id) id = eOff s id := by
+  constructor
+  · simp only [eCalled, eOff, List.filter_filter]
+    congr 1
+    apply List.filter_congr
+    intro l hl
+    by_cases he : l.event = e
+    · have : l.id ≠ id := fun hid => h l hl hid he
+      simp [he, this]
+    · simp [he]
+  · simp only [eOff, List.filter_filter]
+    apply List.filter_congr
+    intro l _; simp
+
+/-- With no listeners, nothing is ever called. -/
+theorem emitter_cleared_calls_nobody (es : List ε) : eCalledAll ([] : List (Listener ε)) es = [] := by
+  induction es with
+  | nil => rfl
+  | cons e es ih => simpa [eCalledAll, eCalled, eAfter] using ih
+
+/-- How many are called is how many listen to that event; subscribing adds one. -/
+theorem emitter_listener_count (s : List (Listener ε)) (l : Listener ε) :
+    (eCalled (eOn s l) l.event).length = (eCalled s l.event).length + 1 := by
+  rw [emitter_calls_listeners_in_order]; simp
+
+end emitter
+
 end Uncode.L2

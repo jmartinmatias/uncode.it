@@ -668,3 +668,104 @@ class TestEdgeCases:
         
         evt.emit('test', 'data')
         handler.assert_not_called()
+
+class TestProvedRules:
+    """Rules proved in Lean (emitter section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    def test_emit_calls_the_listeners_of_that_event_in_order(self):
+        from emitter import Emitter
+        e, log = Emitter(), []
+        e.on('x', lambda d: log.append('a'))
+        e.on('y', lambda d: log.append('other'))
+        e.on('x', lambda d: log.append('b'))
+        e.on('x', lambda d: log.append('c'))
+        e.emit('x', 1)
+        e.emit('nobody', 1)
+        assert log == ['a', 'b', 'c'] and e.listener_count('x') == 3
+
+    def test_once_is_called_once_even_when_it_emits_from_inside(self):
+        from emitter import Emitter
+        e, calls = Emitter(), []
+
+        def handler(d):
+            calls.append(d)
+            if len(calls) < 5:
+                e.emit('x', d)
+
+        e.once('x', handler)
+        e.emit('x', 1)
+        e.emit('x', 1)
+        assert len(calls) == 1 and e.listener_count('x') == 0
+
+    def test_an_unsubscribed_listener_is_never_called_again(self):
+        from emitter import Emitter
+        e, log = Emitter(), []
+        off = e.on('x', lambda d: log.append('gone'))
+        e.on('x', lambda d: log.append('stays'))
+        off()
+        off()
+        e.emit('x', 1)
+        e.emit('x', 1)
+        assert log == ['stays', 'stays'] and e.listener_count('x') == 1
+
+    def test_unsubscribing_after_off_leaves_no_ghost_event(self):
+        from emitter import Emitter
+        e = Emitter()
+        off = e.on('x', lambda: None)
+        e.off('x')
+        off()
+        assert e.list_events() == []
+
+    def test_a_listener_that_raises_does_not_stop_the_others(self):
+        from emitter import Emitter
+        e, ran = Emitter(), []
+
+        def bad(d):
+            raise ValueError('boom')
+
+        e.on('x', bad)
+        e.on('x', lambda d: ran.append(d))
+        e.emit('x', 1)
+        assert ran == [1]
+
+    def test_after_clear_nobody_is_called_and_emit_only_removes_once_listeners(self):
+        from emitter import Emitter
+        e, n = Emitter(), []
+        e.on('x', lambda d: n.append(1))
+        e.once('x', lambda d: n.append(1))
+        e.on('y', lambda d: n.append(1))
+        e.emit('x', 1)
+        assert e.listener_count('x') == 1 and e.listener_count('y') == 1
+        e.remove_all_listeners()
+        e.emit('x', 1)
+        e.emit('y', 1)
+        assert len(n) == 2
+
+    @pytest.mark.asyncio
+    async def test_async_emit_waits_for_work_handed_back_by_a_plain_function(self):
+        from emitter import AsyncEmitter
+        a, got = AsyncEmitter(), []
+
+        async def work(d):
+            await asyncio.sleep(0)
+            got.append(d)
+
+        a.on('x', lambda d: work(d))
+        await a.emit_async('x', 7)
+        assert got == [7]
+
+    @pytest.mark.asyncio
+    async def test_async_once_is_called_once_and_wildcards_are_told(self):
+        from emitter import AsyncEmitter
+        a, calls, seen = AsyncEmitter(), [], []
+
+        async def handler(d):
+            calls.append(d)
+            if len(calls) < 4:
+                await a.emit_async('y', d)
+
+        a.once('y', handler)
+        a.on_any(lambda ev: seen.append(ev['event']))
+        await a.emit_async('y', 1)
+        assert len(calls) == 1 and seen.count('y') >= 1

@@ -170,6 +170,58 @@ async function run() {
     return before === 1 && after === 0
   })
 
+  // ── Rules proved in Lean (emitter section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  type Any = Record<string, unknown>
+  await test('R1: emit calls the listeners of that event, in the order they subscribed, and no others', () => {
+    const e = emitter<Any>(); const log: string[] = []
+    e.on('x', () => log.push('a')); e.on('y', () => log.push('other')); e.on('x', () => log.push('b')); e.on('x', () => log.push('c'))
+    e.emit('x', 1); e.emit('nobody', 1)
+    return log.join() === 'a,b,c' && e.listenerCount('x') === 3
+  })
+  await test('R2: once is called the first time and never again, also when it emits from inside', () => {
+    const e = emitter<Any>(); let n = 0
+    e.once('x', () => { n++; if (n < 5) e.emit('x', 1) })
+    e.emit('x', 1); e.emit('x', 1)
+    return n === 1 && e.listenerCount('x') === 0
+  })
+  await test('R3: an unsubscribed listener is never called again; unsubscribing twice changes nothing more', () => {
+    const e = emitter<Any>(); const log: string[] = []
+    const off = e.on('x', () => log.push('gone')); e.on('x', () => log.push('stays'))
+    off(); off(); e.emit('x', 1); e.emit('x', 1)
+    return log.join() === 'stays,stays' && e.listenerCount('x') === 1
+  })
+  await test('R4: a listener that throws does not stop the others; onError is told', () => {
+    const seen: string[] = []
+    const e = emitter<Any>({ onError: (err, event) => seen.push(event + ':' + (err as Error).message) })
+    let ran = 0
+    e.on('x', () => { throw new Error('boom') }); e.on('x', () => { ran++ })
+    e.emit('x', 1)
+    const quiet = emitter<Any>(); quiet.on('x', () => { throw new Error('boom') }); quiet.on('x', () => { ran++ }); quiet.emit('x', 1)
+    return ran === 2 && seen.join() === 'x:boom'
+  })
+  await test('R5: the same function subscribed twice is two listeners, each with its own unsubscribe', () => {
+    const e = emitter<Any>(); let n = 0; const h = () => { n++ }
+    const first = e.on('x', h); e.on('x', h)
+    e.emit('x', 1); first(); e.emit('x', 1)
+    const afterOne = n
+    e.off('x', h); e.emit('x', 1)
+    return afterOne === 3 && n === 3 && e.listenerCount('x') === 0
+  })
+  await test('R6: off finds a listener registered with once', () => {
+    const e = emitter<Any>(); let n = 0; const h = () => { n++ }
+    e.once('x', h); e.off('x', h); e.emit('x', 1)
+    return n === 0
+  })
+  await test('R7: after clear nobody is called; an emit only removes once-listeners', () => {
+    const e = emitter<Any>(); let n = 0
+    e.on('x', () => { n++ }); e.once('x', () => { n++ }); e.on('y', () => { n++ })
+    e.emit('x', 1)
+    const left = e.listenerCount('x') === 1 && e.listenerCount('y') === 1
+    e.clear(); e.emit('x', 1); e.emit('y', 1)
+    return left && n === 2
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`emitter: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

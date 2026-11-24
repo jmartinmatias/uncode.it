@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 50,
-  "theorems": 556,
-  "definitions": 202,
+  "bricks": 51,
+  "theorems": 569,
+  "definitions": 208,
   "links_between_bricks": 44
  },
  "bricks": [
@@ -7773,6 +7773,213 @@
       "Uncode.L2.Stream'",
       "Uncode.L2.sFilterTake",
       "Uncode.L2.sTake"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L2/emitter",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "emitter",
+   "plain": "Tell everyone who asked to be told",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Listener",
+     "full": "Uncode.L2.Listener",
+     "says": "One subscription.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "eOn",
+     "full": "Uncode.L2.eOn",
+     "says": "Subscribe: the new listener goes to the end.",
+     "uses": [
+      "Uncode.L2.Listener"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "eOff",
+     "full": "Uncode.L2.eOff",
+     "says": "Unsubscribe by number.",
+     "uses": [
+      "Uncode.L2.Listener"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "eCalled",
+     "full": "Uncode.L2.eCalled",
+     "says": "Who is called when `e` is emitted: the numbers of its listeners, in order.",
+     "uses": [
+      "Uncode.L2.Listener"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "eAfter",
+     "full": "Uncode.L2.eAfter",
+     "says": "The listeners left after `e` was emitted: the once-only listeners of `e` are gone.",
+     "uses": [
+      "Uncode.L2.Listener"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "eCalledAll",
+     "full": "Uncode.L2.eCalledAll",
+     "says": "Emit several events in a row: everyone called, in order of calling.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter",
+      "Uncode.L2.eCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_calls_listeners_in_order",
+     "full": "Uncode.L2.emitter_calls_listeners_in_order",
+     "says": "Emit calls exactly the listeners of that event, in the order they subscribed.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eCalled",
+      "Uncode.L2.eOn"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_event_without_listeners",
+     "full": "Uncode.L2.emitter_event_without_listeners",
+     "says": "An event nobody listens to calls nobody and changes nothing.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter",
+      "Uncode.L2.eCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_other_events_are_not_called",
+     "full": "Uncode.L2.emitter_other_events_are_not_called",
+     "says": "A listener of another event is not called.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_only_subscribers_are_called",
+     "full": "Uncode.L2.emitter_only_subscribers_are_called",
+     "says": "Everyone called was subscribed: emit invents no listener.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_once_listeners_are_gone_after",
+     "full": "Uncode.L2.emitter_once_listeners_are_gone_after",
+     "says": "After an emit, no once-only listener of that event is left.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_once_is_not_called_twice",
+     "full": "Uncode.L2.emitter_once_is_not_called_twice",
+     "says": "A once-only listener is called the first time its event is emitted and not the second.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter",
+      "Uncode.L2.eCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_emit_keeps_the_rest",
+     "full": "Uncode.L2.emitter_emit_keeps_the_rest",
+     "says": "An emit leaves every lasting listener, and every listener of another event, where it was.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_emit_only_removes",
+     "full": "Uncode.L2.emitter_emit_only_removes",
+     "says": "Emitting never adds a listener and never reorders them.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_unsubscribed_is_gone",
+     "full": "Uncode.L2.emitter_unsubscribed_is_gone",
+     "says": "After unsubscribing, that listener is gone.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eOff"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_unsubscribed_is_never_called",
+     "full": "Uncode.L2.emitter_unsubscribed_is_never_called",
+     "says": "Once unsubscribed, a listener is never called again, whatever is emitted and however often.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter",
+      "Uncode.L2.eCalled",
+      "Uncode.L2.eCalledAll",
+      "Uncode.L2.emitter_emit_only_removes",
+      "Uncode.L2.emitter_only_subscribers_are_called"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_unsubscribe_touches_no_one_else",
+     "full": "Uncode.L2.emitter_unsubscribe_touches_no_one_else",
+     "says": "Unsubscribing leaves everyone else in place, in the same order; doing it twice changes nothing more.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eCalled",
+      "Uncode.L2.eOff"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_cleared_calls_nobody",
+     "full": "Uncode.L2.emitter_cleared_calls_nobody",
+     "says": "With no listeners, nothing is ever called.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eAfter",
+      "Uncode.L2.eCalled",
+      "Uncode.L2.eCalledAll"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_listener_count",
+     "full": "Uncode.L2.emitter_listener_count",
+     "says": "How many are called is how many listen to that event; subscribing adds one.",
+     "uses": [
+      "Uncode.L2.Listener",
+      "Uncode.L2.eCalled",
+      "Uncode.L2.eOn",
+      "Uncode.L2.emitter_calls_listeners_in_order"
      ]
     }
    ],

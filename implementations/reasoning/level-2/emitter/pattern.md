@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Emitter — Reasoning Pattern
@@ -45,6 +45,14 @@ The "once" variant: a new team member asks to be notified when the next deployme
 - **Filter** — Listeners can filter which events they actually respond to
 - **Circuit breaker** — If listeners keep failing, stop emitting to them temporarily
 - **Batch** — Accumulate emissions and process them as a group instead of one at a time
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`emitter_*`) about a model; implementations are tested against them.
+- **Everyone who asked is told, in the order they asked.** Nobody else is.
+- **"Tell me once" means once.** Not twice, even if being told makes the same thing happen again.
+- **"Stop telling me" holds from then on**, whatever happens later, and affects no one else.
+- **One listener who fails does not silence the rest.**
+- **Announcing to an empty room is harmless.**
 
 ## Antidote
 When everything becomes an event, nothing is a decision. Emitter-thinking can diffuse responsibility — if everyone is merely reacting to events, nobody is directing. For situations that need coordinated, sequential action, use pipeline or state-machine instead.

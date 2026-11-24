@@ -3,6 +3,7 @@
 
 pub mod batch;
 pub mod circuit_breaker;
+pub mod emitter;
 pub mod fetcher;
 pub mod option;
 pub mod pool;
