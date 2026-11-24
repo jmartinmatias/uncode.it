@@ -16,7 +16,9 @@ t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "pyt
     # so the run above cannot import their tests. Until 23 Nov 2026 they were left out and never ran.
     for d in level-1/tap level-1/select level-3/queue; do
         (cd implementations/python/$d && "$PY" -m pytest -q --import-mode=importlib) || return 1
-    done; }
+    done
+    # The first program written with the bricks from outside: it must keep working.
+    "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }; }
 t_go() { find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go test ./...) || exit 1; done; }
 t_rust() { cargo test --manifest-path implementations/rust/Cargo.toml; }

@@ -188,6 +188,26 @@ import { compose } from '@uncode/core/compose';
 import { pipe } from '@uncode/core/pipe';
 ```
 
+### From Python
+
+There is no Python package yet. Until there is, use the bricks in place, from a checkout:
+
+```python
+import sys
+sys.path.insert(0, "<checkout>/implementations/python")   # this folder, never a level folder
+from bricks import brick
+
+keeper = brick(4, "keeper")
+worker = brick(3, "worker")
+retry = brick(1, "retry")
+```
+
+- **Never put a `level-N` folder on `sys.path`.** Level 3 holds a brick named `queue`; with it on the path the standard library's `queue` is gone, and thread pools and `asyncio.to_thread` fail. `bricks.py` loads each brick under a private name instead.
+- **The specs use neutral names; Python uses its own.** `maxRetries` is `max_retries`, `deadLetter()` is `dead_letter()`, options are dataclasses. Each brick's real names are in its docstring: `help(brick(3, "queue"))`.
+- **From a read-only checkout** run Python with `-B`, or it writes `__pycache__` folders into the checkout.
+
+`examples/errand-runner/` is a whole small program built this way: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
+
 ```bash
 
 # Cross-language verification
