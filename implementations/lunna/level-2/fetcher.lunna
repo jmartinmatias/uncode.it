@@ -1,0 +1,51 @@
+# fetcher: retry, timeout and fallback put together. lunna has no network and no clock, so this is
+# the rule, not the fetching: given what each attempt would give and how long it would take, what
+# does the caller get? It is the model the Lean proofs use (fetcher section of Level2.lean, built on
+# the level 1 retry and timeout proofs).
+#
+# Attempts are numbered from 1. outs(i) is {ok, value} for attempt i; dur(i) how long it takes;
+# pause(i) the wait after it. should(error, i) says whether to try again.
+use result
+fn good(v) = {ok: true, value: v}
+fn bad(e) = {ok: false, value: e}
+fn to_res(o) = if o.ok then ok(o.value) else err(o.value)
+# {out, made}: the outcome of the last attempt made, and how many were made.
+fn retry_from(should, outs, fuel, k) = let o = outs(k) in if fuel <= 0 || o.ok || !should(o.value, k) then {made: k, out: o} else retry_from(should, outs, fuel - 1, k + 1)
+fn retry_run(max, should, outs) = retry_from(should, outs, max - 1, 1)
+fn fetch_attempts(max, should, outs) = retry_run(max, should, outs).made
+fn fetch_run(max, should, outs) = to_res(retry_run(max, should, outs).out)
+fn fetch_with_fallback(max, should, outs, fallback) = let r = fetch_run(max, should, outs) in if r.ok then r else to_res(fallback(r.error))
+# How long n attempts take in all: each attempt, and the pause after each but the last.
+fn chain_time(dur, pause, n) = fold(range(n), 0, (acc, i) => acc + dur(i + 1) + (if i + 1 < n then pause(i + 1) else 0))
+let timed_out = {kind: "timed_out"}
+# One limit over the whole chain, as SPEC.md's law says.
+fn fetch_whole_limit(limit, max, should, outs, dur, pause) = let r = retry_run(max, should, outs) in if limit <= 0 || chain_time(dur, pause, r.made) >= limit then timed_out else if r.out.ok then {kind: "value", value: r.out.value} else {error: r.out.value, kind: "failed"}
+# A limit on each attempt, as scenario S10 says: too slow counts as a failed attempt.
+fn per_attempt(limit, too_slow, dur, outs) = i => if dur(i) < limit then outs(i) else bad(too_slow)
+fn nat(n) = if n < 0 then 0 - n else n
+fn always(e, i) = true
+# Attempts made from numbers: attempt i fails unless i reaches `first_good`.
+fn plan(first_good) = i => if i >= first_good then good(i) else bad(i * 10)
+fn durs(seed) = i => (i * 7 + nat(seed)) % 9
+
+test "S1: success on the first try, one attempt" = fetch_run(3, always, plan(1)) == ok(1) && fetch_attempts(3, always, plan(1)) == 1
+test "S2: fails twice then succeeds" = fetch_run(3, always, plan(3)) == ok(3) && fetch_attempts(3, always, plan(3)) == 3
+test "S3: every attempt fails, the last error comes out" = fetch_run(3, always, plan(99)) == err(30) && fetch_attempts(3, always, plan(99)) == 3
+test "S5: the fallback is used after the retries, and gets the last error" = fetch_with_fallback(2, always, plan(99), e => good(e + 1)) == ok(21)
+test "the fallback is not used on success" = fetch_with_fallback(3, always, plan(2), e => fail("used")) == ok(2)
+test "an error not worth retrying ends the chain at once" = fetch_attempts(5, (e, i) => false, plan(99)) == 1
+test "S10: a limit per attempt, slow first then quick and good, succeeds" = fetch_run(2, always, per_attempt(100, "too slow", i => if i == 1 then 5000 else 1, plan(1))) == ok(2)
+test "the same run under one limit over the whole chain times out" = fetch_whole_limit(100, 2, always, plan(1), i => if i == 1 then 5000 else 1, i => 0) == timed_out
+test "chain time counts attempts and the pauses between them" = chain_time(i => 10, i => 3, 3) == 36 && chain_time(i => 10, i => 3, 1) == 10 && chain_time(i => 10, i => 3, 0) == 0
+law attempts_stay_within_the_limit(m: Int, g: Int) = let max = nat(m) % 6 + 1 in let n = fetch_attempts(max, always, plan(nat(g) % 8 + 1)) in n >= 1 && n <= max proved "fetcher_attempts_within_the_limit"
+law the_result_is_the_last_attempts(m: Int, g: Int) = let max = nat(m) % 6 + 1 in let outs = plan(nat(g) % 8 + 1) in fetch_run(max, always, outs) == to_res(outs(fetch_attempts(max, always, outs))) proved "fetcher_result_is_the_last_attempts"
+law a_first_success_is_the_answer(m: Int, v: Any) = let outs = i => if i == 1 then good(v) else fail("attempt made") in fetch_run(nat(m) % 6, always, outs) == ok(v) && fetch_attempts(nat(m) % 6, always, outs) == 1 proved "fetcher_first_success_is_the_answer"
+law earlier_attempts_all_failed(m: Int, g: Int) = let max = nat(m) % 6 + 1 in let outs = plan(nat(g) % 8 + 1) in all(range(fetch_attempts(max, always, outs) - 1), j => !outs(j + 1).ok) proved "fetcher_earlier_attempts_all_failed"
+law without_retry_it_is_one_attempt(g: Int) = let outs = plan(nat(g) % 3 + 1) in fetch_run(1, always, outs) == to_res(outs(1)) && fetch_run(0, always, outs) == to_res(outs(1)) proved "fetcher_without_retry_is_one_attempt"
+law the_fallback_is_not_used_on_success(m: Int, g: Int) = let max = nat(m) % 6 + 1 in let outs = plan(nat(g) % 8 + 1) in !fetch_run(max, always, outs).ok || fetch_with_fallback(max, always, outs, e => fail("used")) == fetch_run(max, always, outs) proved "fetcher_fallback_not_used_on_success"
+law the_fallback_decides_after_failure(m: Int, g: Int, v: Any) = let max = nat(m) % 6 + 1 in let outs = plan(nat(g) % 8 + 1) in let r = fetch_run(max, always, outs) in r.ok || fetch_with_fallback(max, always, outs, e => good([e, v])) == ok([r.error, v]) proved "fetcher_fallback_decides_after_failure"
+law the_chain_takes_at_least_as_long_as_each_attempt(n: Int, s: Int, p: Int) = let k = nat(n) % 7 + 1 in all(range(k), i => durs(s)(i + 1) <= chain_time(durs(s), j => nat(p) % 5, k)) proved "chainTime_at_least_each_attempt"
+law a_chain_inside_the_whole_limit_is_unchanged(m: Int, g: Int, s: Int) = let max = nat(m) % 4 + 1 in let outs = plan(nat(g) % 6 + 1) in let r = retry_run(max, always, outs) in let limit = chain_time(durs(s), i => 1, r.made) + 1 in fetch_whole_limit(limit, max, always, outs, durs(s), i => 1) == (if r.out.ok then {kind: "value", value: r.out.value} else {error: r.out.value, kind: "failed"}) proved "fetcher_whole_limit_in_time"
+law a_chain_past_the_whole_limit_times_out(m: Int, g: Int, s: Int, cut: Int) = let max = nat(m) % 4 + 1 in let outs = plan(nat(g) % 6 + 1) in let total = chain_time(durs(s), i => 1, fetch_attempts(max, always, outs)) in fetch_whole_limit(total - nat(cut) % (total + 1), max, always, outs, durs(s), i => 1) == timed_out proved "fetcher_whole_limit_too_late"
+law per_attempt_slow_then_good_succeeds(m: Int, lim: Int, v: Any) = let limit = nat(lim) % 50 + 2 in fetch_run(nat(m) % 5 + 2, always, per_attempt(limit, "too slow", i => if i == 1 then limit else 1, i => if i == 2 then good(v) else bad("x"))) == ok(v) proved "fetcher_per_attempt_slow_then_good_succeeds"
+law whole_limit_slow_then_good_times_out(m: Int, lim: Int, v: Any) = let limit = nat(lim) % 50 + 2 in fetch_whole_limit(limit, nat(m) % 5 + 2, always, i => if i == 2 then good(v) else bad("x"), i => if i == 1 then limit else 1, i => 0) == timed_out proved "fetcher_whole_limit_slow_then_good_times_out"

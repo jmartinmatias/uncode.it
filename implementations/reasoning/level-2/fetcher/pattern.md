@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Fetcher — Reasoning Pattern
@@ -49,6 +49,16 @@ Without fetcher-thinking, you either give up immediately or spend hours on a sin
 - **Timeout** — Every fetch attempt has a time limit
 - **Cache** — Once fetched, cache the result so you don't re-fetch unnecessarily
 - **Option** — The fetched value itself might be absent (source exists but has no data)
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`fetcher_*`), from the level 1 retry and timeout proofs, about a model; implementations are tested against them.
+- **Try at least once, and never more often than you said you would.**
+- **Stop at the first success.** Do not make "one more" attempt.
+- **Report what the last attempt said**, not a summary that loses it.
+- **Use the fallback only after every attempt has failed**, and tell it why.
+- **Say which limit you mean: on each attempt, or on the whole effort.** They give different answers: a slow first try followed by a quick good one succeeds under the first and times out under the second.
+- **Once the limit on the whole effort has passed, start nothing new.**
+- **A timeout the other side reported is not your timeout.** Keep the two apart.
 
 ## Antidote
 Fetcher-thinking can become an avoidance pattern: "I'll go get more information" instead of making a decision with what you have. Information retrieval has diminishing returns. At some point, you have enough to reason with, and further fetching is procrastination.

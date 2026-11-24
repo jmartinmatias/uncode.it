@@ -2,9 +2,11 @@ package fetcher
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -375,6 +377,115 @@ func TestFetchErrorType(t *testing.T) {
 		errStr := fe.Error()
 		if errStr != "fetch error 404: Not Found" {
 			t.Errorf("error = %q, want 'fetch error 404: Not Found'", errStr)
+		}
+	})
+}
+
+// Rules proved in Lean (fetcher section of proofs/lean/Uncode/Level2.lean, built on the level 1
+// retry and timeout proofs), about a model. These tests hold this code to them.
+func TestProvedRules(t *testing.T) {
+	// A fake server: request i (from 1) waits plan[i-1].ms and answers plan[i-1].status.
+	type step struct {
+		ms     int
+		status int
+	}
+	serve := func(plan []step) (*httptest.Server, *int32) {
+		var sent int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := int(atomic.AddInt32(&sent, 1))
+			s := plan[len(plan)-1]
+			if n <= len(plan) {
+				s = plan[n-1]
+			}
+			if s.ms > 0 {
+				time.Sleep(time.Duration(s.ms) * time.Millisecond)
+			}
+			w.WriteHeader(s.status)
+			fmt.Fprintf(w, "attempt %d", n)
+		}))
+		return server, &sent
+	}
+
+	t.Run("a first success is the answer and no other attempt is made", func(t *testing.T) {
+		server, sent := serve([]step{{0, 200}, {0, 500}})
+		defer server.Close()
+		r, err := Fetch(server.URL, Options{MaxRetries: 3, BackoffMs: 1})
+		if err != nil || string(r.Body) != "attempt 1" || atomic.LoadInt32(sent) != 1 {
+			t.Errorf("err=%v sent=%d", err, *sent)
+		}
+	})
+
+	t.Run("never more attempts than the limit, and the error is the last attempt's own", func(t *testing.T) {
+		server, sent := serve([]step{{0, 500}, {0, 502}, {0, 503}, {0, 504}, {0, 200}})
+		defer server.Close()
+		_, err := Fetch(server.URL, Options{MaxRetries: 3, BackoffMs: 1})
+		var fe *FetchError
+		if !errors.As(err, &fe) || fe.StatusCode != 504 || atomic.LoadInt32(sent) != 4 {
+			t.Errorf("err=%v sent=%d", err, *sent)
+		}
+	})
+
+	t.Run("without retry a fetch is its single attempt", func(t *testing.T) {
+		server, sent := serve([]step{{0, 500}, {0, 200}})
+		defer server.Close()
+		_, err := Fetch(server.URL)
+		if err == nil || atomic.LoadInt32(sent) != 1 {
+			t.Errorf("err=%v sent=%d", err, *sent)
+		}
+	})
+
+	t.Run("the fallback is not used on success, and decides after failure, also after a 4xx", func(t *testing.T) {
+		calls := 0
+		fb := func(string) (*FetchResult, error) {
+			calls++
+			return &FetchResult{StatusCode: 200, Body: []byte("from fallback")}, nil
+		}
+		fine, _ := serve([]step{{0, 200}})
+		defer fine.Close()
+		if r, err := Fetch(fine.URL, Options{FallbackFn: fb}); err != nil || string(r.Body) != "attempt 1" || calls != 0 {
+			t.Errorf("on success: err=%v calls=%d", err, calls)
+		}
+		down, _ := serve([]step{{0, 500}})
+		defer down.Close()
+		if r, err := Fetch(down.URL, Options{MaxRetries: 1, BackoffMs: 1, FallbackFn: fb}); err != nil || string(r.Body) != "from fallback" || calls != 1 {
+			t.Errorf("after 5xx: err=%v calls=%d", err, calls)
+		}
+		// Until 24 Nov 2026 a 4xx answer returned at once and skipped the fallback.
+		missing, sent := serve([]step{{0, 404}})
+		defer missing.Close()
+		if r, err := Fetch(missing.URL, Options{MaxRetries: 3, BackoffMs: 1, FallbackFn: fb}); err != nil || string(r.Body) != "from fallback" || atomic.LoadInt32(sent) != 1 {
+			t.Errorf("after 4xx: err=%v sent=%d", err, *sent)
+		}
+	})
+
+	t.Run("a limit per attempt: slow first attempt, quick good second, the fetch succeeds", func(t *testing.T) {
+		server, _ := serve([]step{{200, 200}, {0, 200}})
+		defer server.Close()
+		r, err := Fetch(server.URL, Options{TimeoutMs: 40, MaxRetries: 2, BackoffMs: 1})
+		if err != nil || string(r.Body) != "attempt 2" {
+			t.Errorf("err=%v", err)
+		}
+	})
+
+	t.Run("one limit over the whole chain: the same run times out", func(t *testing.T) {
+		server, _ := serve([]step{{200, 500}, {0, 200}})
+		defer server.Close()
+		_, err := WithTimeout(40, func() (*FetchResult, error) { return Fetch(server.URL, Options{MaxRetries: 2, BackoffMs: 1}) })
+		if err == nil || !strings.Contains(err.Error(), "timeout") {
+			t.Errorf("err=%v", err)
+		}
+	})
+
+	t.Run("Fallback does not start the second unless the first failed", func(t *testing.T) {
+		started := 0
+		second := func() (*FetchResult, error) { started++; return &FetchResult{StatusCode: 200}, nil }
+		Fallback(func() (*FetchResult, error) { return &FetchResult{StatusCode: 200}, nil }, second)
+		if started != 0 {
+			t.Error("second ran though the first succeeded")
+		}
+		Fallback(func() (*FetchResult, error) { return nil, errors.New("down") }, second)
+		if started != 1 {
+			t.Errorf("second ran %d times", started)
 		}
 	})
 }

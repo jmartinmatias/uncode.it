@@ -120,10 +120,12 @@ func Fetch(rawURL string, opts ...Options) (*FetchResult, error) {
 		}
 
 		// Don't retry 4xx client errors.
-		if fe, ok := err.(*FetchError); ok && fe.StatusCode >= 400 && fe.StatusCode < 500 {
-			return nil, err
-		}
 		lastErr = err
+		if fe, ok := err.(*FetchError); ok && fe.StatusCode >= 400 && fe.StatusCode < 500 {
+			// Not worth trying again. The fallback, if there is one, still decides:
+			// until 24 Nov 2026 a 4xx answer skipped it.
+			break
+		}
 	}
 
 	if opt.FallbackFn != nil {

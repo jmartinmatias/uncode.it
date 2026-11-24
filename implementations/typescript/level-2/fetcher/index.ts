@@ -45,6 +45,14 @@ export interface FetcherOptions {
   }
   /** Timeout in milliseconds. 0 or undefined = no timeout. */
   readonly timeout?: number
+  /**
+   * A limit in milliseconds on each attempt, on its own. An attempt that takes longer counts
+   * as a failed attempt and the next one gets a fresh limit. `timeout` is the other kind: one
+   * limit over the whole chain of attempts and pauses. Both may be set.
+   */
+  readonly attemptTimeout?: number
+  /** Called with the last error when every attempt has failed. Its result is the answer. */
+  readonly fallbackFn?: (error: FetcherError) => Promise<FetcherResponse> | FetcherResponse
   /** HTTP headers. */
   readonly headers?: Readonly<Record<string, string>>
   /** HTTP method. Default: 'GET'. */
@@ -114,8 +122,21 @@ export function createFetcher(
       : undefined
     const maxBytes = opts.maxResponseBytes ?? defaults.maxResponseBytes ?? 0
 
+    // Once the whole-chain limit has passed the caller has its answer. No new attempt is
+    // started after that. (The attempt already in flight is not stopped.)
+    let abandoned = false
+    const NOT_SET = Symbol('not set')
+    let chainError: unknown = NOT_SET
+
+    const request = (): Promise<FetcherResponse> => {
+      const attemptLimit = opts.attemptTimeout
+      const sent = () => requestFn(url, { method, headers, body: bodyStr })
+      return attemptLimit && attemptLimit > 0 ? withTimeout(sent, attemptLimit) : sent()
+    }
+
     const operation = async (): Promise<FetcherResponse<T>> => {
-      const res = await requestFn(url, { method, headers, body: bodyStr })
+      if (abandoned) throw new FetcherError('Not sent: the limit over the whole chain had passed')
+      const res = await request()
 
       if (maxBytes > 0 && res.data != null) {
         const serialized = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
@@ -139,21 +160,44 @@ export function createFetcher(
           maxAttempts: opts.retry?.maxAttempts,
           delayMs: opts.retry?.delayMs,
           backoff: opts.retry?.backoff,
-          shouldRetry: opts.retry?.shouldRetry,
+          shouldRetry: (error: unknown, attempt: number) =>
+            !abandoned && (opts.retry?.shouldRetry ? opts.retry.shouldRetry(error, attempt) : true),
           onRetry: opts.retry?.onRetry,
         })
       : operation
 
-    const bounded = opts.timeout && opts.timeout > 0
-      ? () => withTimeout(retried, opts.timeout!)
-      : retried
+    // The chain's own failure is remembered, so that an error the request layer raised
+    // itself is never mistaken for this fetcher's limit, even if it is a TimeoutError.
+    const tracked = (): Promise<FetcherResponse<T>> =>
+      Promise.resolve().then(retried).catch((e) => { chainError = e; throw e })
 
+    const bounded = opts.timeout && opts.timeout > 0
+      ? () => withTimeout(tracked, opts.timeout!)
+      : tracked
+
+    const failure = (e: unknown): FetcherError => {
+      if (e instanceof FetcherError) return e
+      if (e instanceof TimeoutError && e !== chainError) {
+        abandoned = true
+        return new FetcherError('Request timed out', e)
+      }
+      if (e instanceof TimeoutError && opts.attemptTimeout && opts.attemptTimeout > 0) {
+        return new FetcherError('Attempt timed out', e)
+      }
+      return new FetcherError('Fetch failed', e)
+    }
+
+    let failed: FetcherError
     try {
       return ok(await bounded())
     } catch (e) {
-      if (e instanceof FetcherError) return err(e)
-      if (e instanceof TimeoutError) return err(new FetcherError('Request timed out', e))
-      return err(new FetcherError('Fetch failed', e))
+      failed = failure(e)
+    }
+    if (!opts.fallbackFn) return err(failed)
+    try {
+      return ok((await opts.fallbackFn(failed)) as FetcherResponse<T>)
+    } catch (e) {
+      return err(e instanceof FetcherError ? e : new FetcherError('Fallback failed', e))
     }
   }
 }
@@ -203,4 +247,16 @@ export function mapResponse<T, U>(
   return mapResult(result, (res) => ({ ...res, data: fn(res.data) }))
 }
 
-export default { fetcher, createFetcher, mapResponse, FetcherError }
+/**
+ * Try the first; if it fails, the second decides. The second is not started unless the
+ * first has failed. Neither may throw: a fetcher never does.
+ */
+export async function fallback<T, E>(
+  primary: () => Promise<Result<T, E>>,
+  secondary: () => Promise<Result<T, E>>,
+): Promise<Result<T, E>> {
+  const first = await primary()
+  return first.kind === 'ok' ? first : secondary()
+}
+
+export default { fetcher, createFetcher, mapResponse, fallback, FetcherError }

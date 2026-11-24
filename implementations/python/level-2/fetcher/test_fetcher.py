@@ -1005,3 +1005,120 @@ class TestPerformanceAndEdgeCases:
             assert len(results) == 10
             assert all(result.is_ok() for result in results)
             assert len(call_times) == 10  # All calls were made
+
+class TestProvedRules:
+    """Rules proved in Lean (fetcher section of proofs/lean/Uncode/Level2.lean, built on the
+    level 1 retry and timeout proofs), about a model. These tests hold this code to them.
+
+    In this version ``timeout`` is the limit on each attempt and ``total_timeout`` the limit
+    over the whole chain; an error that is not worth retrying ends the chain at once.
+    """
+
+    QUICK = RetryOptions(attempts=4, base_delay=0.001, jitter=False, backoff="constant")
+
+    @staticmethod
+    def _network(plan):
+        """A fake network: attempt i (from 1) sleeps plan[i-1][0] seconds, then gives plan[i-1][1]."""
+        log = {"sent": 0}
+
+        def send(url, options):
+            seconds, status = plan[min(log["sent"], len(plan) - 1)]
+            log["sent"] += 1
+            if seconds:
+                time.sleep(seconds)
+            if status >= 400:
+                return Err(FetchError(type=FetchErrorType.HTTP_ERROR, message=f"HTTP {status}", status_code=status, url=url))
+            return Ok(FetchResponse(data=f"attempt {log['sent']}", status=status, headers={}, url=url))
+
+        return send, log
+
+    @pytest.mark.asyncio
+    async def test_a_first_success_is_the_answer_and_no_other_attempt_is_made(self):
+        send, log = self._network([(0, 200), (0, 500)])
+        with patch("fetcher._sync_fetch", send):
+            result = await fetcher("http://x", FetchOptions(retry=self.QUICK))
+        assert result.is_ok() and result.unwrap().data == "attempt 1" and log["sent"] == 1
+
+    @pytest.mark.asyncio
+    async def test_never_more_attempts_than_the_limit_and_the_last_error_is_kept(self):
+        send, log = self._network([(0, 500), (0, 502), (0, 503), (0, 504), (0, 200)])
+        with patch("fetcher._sync_fetch", send):
+            result = await fetcher("http://x", FetchOptions(retry=self.QUICK))
+        assert result.is_err() and log["sent"] == 4
+        # This version reports "retry exhausted" and keeps the last attempt's own error inside.
+        assert result.unwrap_err().original_error.status_code == 504
+
+    @pytest.mark.asyncio
+    async def test_without_retry_a_fetch_is_its_single_attempt(self):
+        send, log = self._network([(0, 500), (0, 200)])
+        with patch("fetcher._sync_fetch", send):
+            result = await fetcher("http://x", FetchOptions(retry=None))
+        assert result.is_err() and log["sent"] == 1 and result.unwrap_err().status_code == 500
+
+    @pytest.mark.asyncio
+    async def test_fallback_does_not_use_the_second_unless_the_first_failed(self):
+        async def first_ok():
+            return Ok(1)
+
+        async def first_bad():
+            return Err("down")
+
+        used = []
+
+        async def second():
+            used.append(1)
+            return Ok(2)
+
+        late = second()
+        assert (await fallback(first_ok(), late)).unwrap() == 1
+        assert used == []
+        late.close()
+        assert (await fallback(first_bad(), second())).unwrap() == 2
+        assert used == [1]
+
+    @pytest.mark.asyncio
+    async def test_the_limit_on_an_attempt_really_stops_the_wait(self):
+        # Until 24 Nov 2026 the request blocked the event loop, so this limit never fired:
+        # the caller waited the full half second and got a success.
+        send, log = self._network([(0.5, 200)])
+        start = time.monotonic()
+        with patch("fetcher._sync_fetch", send):
+            result = await fetcher("http://x", FetchOptions(timeout=0.05, retry=None))
+        assert result.is_err() and result.unwrap_err().type == FetchErrorType.TIMEOUT
+        assert time.monotonic() - start < 0.3
+
+    @pytest.mark.asyncio
+    async def test_a_limit_per_attempt_slow_first_then_quick_good_succeeds(self):
+        send, log = self._network([(0.3, 200), (0, 200)])
+        with patch("fetcher._sync_fetch", send):
+            result = await fetcher("http://x", FetchOptions(timeout=0.05, retry=self.QUICK))
+        assert result.is_ok() and result.unwrap().data == "attempt 2"
+
+    @pytest.mark.asyncio
+    async def test_one_limit_over_the_whole_chain_the_same_run_times_out(self):
+        send, log = self._network([(0.3, 500), (0, 200)])
+        with patch("fetcher._sync_fetch", send):
+            result = await fetcher("http://x", FetchOptions(timeout=None, total_timeout=0.05, retry=self.QUICK))
+            sent_at_answer = log["sent"]
+            await asyncio.sleep(0.4)
+        assert result.is_err() and result.unwrap_err().type == FetchErrorType.TIMEOUT
+        assert sent_at_answer == 1 and log["sent"] == 1  # no attempt is started after the limit
+
+    @pytest.mark.asyncio
+    async def test_a_chain_inside_the_whole_limit_gives_what_it_would_without_it(self):
+        send, _ = self._network([(0, 500), (0, 200)])
+        with patch("fetcher._sync_fetch", send):
+            limited = await fetcher("http://x", FetchOptions(timeout=None, total_timeout=5, retry=self.QUICK))
+        send, _ = self._network([(0, 500), (0, 200)])
+        with patch("fetcher._sync_fetch", send):
+            free = await fetcher("http://x", FetchOptions(timeout=None, retry=self.QUICK))
+        assert limited.is_ok() and free.is_ok() and limited.unwrap().data == free.unwrap().data == "attempt 2"
+
+    @pytest.mark.asyncio
+    async def test_fetch_all_really_runs_several_at_once(self):
+        send, _ = self._network([(0.15, 200)])
+        start = time.monotonic()
+        with patch("fetcher._sync_fetch", send):
+            results = await fetch_all(["http://a", "http://b", "http://c", "http://d"], FetchOptions(timeout=None, retry=None), concurrency=4)
+        assert all(r.is_ok() for r in results)
+        assert time.monotonic() - start < 0.45  # one after the other would take 0.6 s

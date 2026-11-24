@@ -1,4 +1,6 @@
-import { createFetcher, mapResponse, FetcherError, type FetcherResponse } from './index'
+import { createFetcher, mapResponse, fallback, FetcherError, type FetcherResponse } from './index'
+import { TimeoutError } from '../../level-1/timeout/index'
+import { ok as okResult, err as errResult } from '../result/index'
 import { isOk, isErr, unwrap, unwrapErr } from '../result/index'
 
 let passed = 0; let failed = 0
@@ -180,6 +182,91 @@ async function run() {
       retry: { maxAttempts: 3, delayMs: 10, onRetry: (_e, n) => retryAttempts.push(n) },
     })
     return retryAttempts.length === 2
+  })
+
+  // Rules proved in Lean (fetcher section of proofs/lean/Uncode/Level2.lean, built on the level 1
+  // retry and timeout proofs), about a model. This code is tested against them.
+  const good: FetcherResponse = { status: 200, headers: {}, data: 'ok', ok: true }
+  const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+  /** A fake network: attempt i (from 1) takes plan[i-1].ms and then gives plan[i-1].status. */
+  const network = (plan: Array<{ ms?: number; status?: number; throws?: unknown }>) => {
+    const log = { sent: 0 }
+    const fn = async (): Promise<FetcherResponse> => {
+      const step = plan[Math.min(log.sent, plan.length - 1)]
+      log.sent++
+      if (step.ms) await wait(step.ms)
+      if (step.throws !== undefined) throw step.throws
+      const status = step.status ?? 200
+      return { status, headers: {}, data: `attempt ${log.sent}`, ok: status < 400 }
+    }
+    return { fn, log }
+  }
+  const quick = { maxAttempts: 4, delayMs: 1, backoff: 'fixed' } as any
+
+  await test('rule: a first attempt that succeeds is the answer, and no other attempt is made', async () => {
+    const n = network([{ status: 200 }, { status: 500 }])
+    const r = await createFetcher(n.fn)('http://x', { retry: quick })
+    return isOk(r) && unwrap(r).data === 'attempt 1' && n.log.sent === 1
+  })
+
+  await test('rule: never more attempts than the limit, and the error is the last attempt\'s own', async () => {
+    const n = network([{ status: 500 }, { status: 502 }, { status: 503 }, { status: 504 }, { status: 200 }])
+    const r = await createFetcher(n.fn)('http://x', { retry: quick })
+    return isErr(r) && n.log.sent === 4 && unwrapErr(r).status === 504
+  })
+
+  await test('rule: without retry a fetch is its single attempt', async () => {
+    const n = network([{ status: 500 }, { status: 200 }])
+    const r = await createFetcher(n.fn)('http://x')
+    return isErr(r) && n.log.sent === 1 && unwrapErr(r).status === 500
+  })
+
+  await test('rule: the fallback is not used on success; after failure it gets the last error and decides', async () => {
+    let seen: FetcherError | null = null; let calls = 0
+    const fallbackFn = (e: FetcherError) => { calls++; seen = e; return { ...good, data: 'from fallback' } }
+    const fine = await createFetcher(network([{ status: 200 }]).fn)('http://x', { fallbackFn })
+    const callsAfterSuccess = calls
+    const rescued = await createFetcher(network([{ status: 500 }, { status: 503 }]).fn)('http://x', { retry: { ...quick, maxAttempts: 2 }, fallbackFn })
+    const failedToo = await createFetcher(network([{ status: 500 }]).fn)('http://x', { fallbackFn: () => { throw new Error('also down') } })
+    return isOk(fine) && callsAfterSuccess === 0
+      && isOk(rescued) && unwrap(rescued).data === 'from fallback' && (seen as FetcherError | null)?.status === 503
+      && isErr(failedToo)
+  })
+
+  await test('rule: fallback(first, second) does not start the second unless the first failed', async () => {
+    let started = 0
+    const second = async () => { started++; return okResult(2) }
+    const a = await fallback(async () => okResult(1), second)
+    const b = await fallback(async () => errResult('down') as any, second)
+    return isOk(a) && unwrap(a) === 1 && isOk(b) && unwrap(b) === 2 && started === 1
+  })
+
+  await test('rule: one limit over the whole chain: slow first attempt then a good one still times out', async () => {
+    const n = network([{ ms: 80, status: 500 }, { status: 200 }])
+    const r = await createFetcher(n.fn)('http://x', { timeout: 30, retry: quick })
+    const sentAtAnswer = n.log.sent
+    await wait(120)
+    return isErr(r) && unwrapErr(r).message === 'Request timed out' && sentAtAnswer === 1 && n.log.sent === 1
+  })
+
+  await test('rule: a chain that finishes inside the whole-chain limit gives what it would have given without it', async () => {
+    const withLimit = await createFetcher(network([{ status: 500 }, { status: 200 }]).fn)('http://x', { timeout: 2000, retry: quick })
+    const without = await createFetcher(network([{ status: 500 }, { status: 200 }]).fn)('http://x', { retry: quick })
+    const failing = await createFetcher(network([{ status: 500 }]).fn)('http://x', { timeout: 2000, retry: { ...quick, maxAttempts: 2 } })
+    return isOk(withLimit) && isOk(without) && unwrap(withLimit).data === unwrap(without).data
+      && isErr(failing) && unwrapErr(failing).status === 500
+  })
+
+  await test('rule: a limit per attempt (scenario S10): slow first attempt, quick good second, the fetch succeeds', async () => {
+    const n = network([{ ms: 200, status: 200 }, { status: 200 }])
+    const r = await createFetcher(n.fn)('http://x', { attemptTimeout: 30, retry: quick })
+    return isOk(r) && unwrap(r).data === 'attempt 2' && n.log.sent === 2
+  })
+
+  await test('rule: an error the request layer raised itself is not reported as this fetcher\'s limit', async () => {
+    const own = new (TimeoutError as any)('upstream gateway timed out', 1)
+    const r = await createFetcher(async () => { throw own })('http://x', { timeout: 5000 })
+    return isErr(r) && unwrapErr(r).message === 'Fetch failed' && unwrapErr(r).cause === own
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

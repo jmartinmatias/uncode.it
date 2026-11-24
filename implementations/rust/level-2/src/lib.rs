@@ -2,6 +2,7 @@
 //! Specs: `specs/level-2/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level2.lean`.
 
 pub mod circuit_breaker;
+pub mod fetcher;
 pub mod option;
 pub mod record;
 pub mod result;

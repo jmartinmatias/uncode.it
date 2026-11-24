@@ -26,7 +26,7 @@ import random
 import socket
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import (
     Any, Awaitable, Callable, Dict, Generic, List, Literal,
@@ -165,6 +165,8 @@ class RetryOptions:
 class FetchOptions:
     """Options for fetch operations."""
     timeout: Optional[float] = 30.0
+    #: One limit, in seconds, over the whole chain of attempts and pauses. None: no such limit.
+    total_timeout: Optional[float] = None
     headers: Optional[Dict[str, str]] = None
     method: str = "GET"
     body: Optional[Union[str, bytes, Dict[str, Any]]] = None
@@ -322,7 +324,10 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
         options = FetchOptions()
 
     async def _single_attempt() -> FetchResult:
-        result = _sync_fetch(url, options)
+        # The request blocks, so it runs on a thread. Until 24 Nov 2026 it ran on the event
+        # loop: the limit below could not fire while it blocked, and fetch_all ran its
+        # fetches one after the other whatever "concurrency" said.
+        result = await asyncio.to_thread(_sync_fetch, url, options)
         if inspect.isawaitable(result):
             result = await result
         return result
@@ -342,11 +347,23 @@ async def fetcher(url: str, options: Optional[FetchOptions] = None) -> FetchResu
             return pending.result()
         return await _single_attempt()
 
+    if options.total_timeout:
+        # One limit over the whole chain of attempts and pauses. `timeout` stays the limit on
+        # each attempt. When this one passes, no further attempt is started.
+        chain = asyncio.ensure_future(fetcher(url, replace(options, total_timeout=None)))
+        done, _ = await asyncio.wait({chain}, timeout=options.total_timeout)
+        if not done:
+            chain.cancel()
+            return Err(FetchError(
+                type=FetchErrorType.TIMEOUT,
+                message=f"Request chain timed out after {options.total_timeout}s",
+                url=url,
+            ))
+        return chain.result()
+
     retry_opts = options.retry
     max_attempts = retry_opts.attempts if retry_opts and retry_opts.attempts > 1 else 1
-
     last_error: Optional[FetchError] = None
-
     for attempt in range(1, max_attempts + 1):
         result = await _attempt_with_timeout()
 

@@ -1,3 +1,5 @@
+import Uncode.Level1
+
 /-!
 # uncode.it, level 2, started: record
 
@@ -771,5 +773,159 @@ theorem breaker_enough_failures_in_a_row_open_it (failMax succMax wait : Nat) (t
       exact ih _ rfl (by simp; omega) (by omega)
 
 end breaker
+
+/-! ## fetcher: retry, timeout and fallback put together
+
+This section is the first that stands on the proofs of the level below. A fetch is the level 1
+`retryRun` over the attempts, turned into a level 2 result, with an optional fallback. Its theorems
+are proved from the level 1 retry and timeout theorems, not from scratch.
+
+Attempts are numbered from 1, as in level 1. `outs i` is what attempt `i` gives if it is made, `dur i`
+how long it takes, `wait i` the pause after it. What a real network does is outside the model. -/
+
+section fetcher
+
+variable {α ε : Type}
+
+open Uncode.L1 (retryRun timeoutAt Outcome)
+
+/-- An attempt's outcome as a level 2 result. -/
+def toRes : Except ε α → Res α ε
+  | .ok a => .ok a
+  | .error e => .err e
+
+/-- How many attempts a fetch makes. -/
+def fetchAttempts (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) : Nat :=
+  (retryRun max should outs).2
+
+/-- A fetch with retry: the result of the last attempt made. -/
+def fetchRun (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) : Res α ε :=
+  toRes (retryRun max should outs).1
+
+/-- A fetch with retry and a fallback that is given the last error. -/
+def fetchWithFallback (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α)
+    (fallback : ε → Except ε α) : Res α ε :=
+  match fetchRun max should outs with
+  | .ok a => .ok a
+  | .err e => toRes (fallback e)
+
+/-- At least one attempt is made, and never more than the limit. From level 1. -/
+theorem fetcher_attempts_within_the_limit (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    1 ≤ fetchAttempts max should outs ∧ (1 ≤ max → fetchAttempts max should outs ≤ max) :=
+  Uncode.L1.retry_attempts_bounds max should outs
+
+/-- What comes out is what the last attempt gave: a value, or that attempt's own error, unchanged. -/
+theorem fetcher_result_is_the_last_attempts (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    fetchRun max should outs = toRes (outs (fetchAttempts max should outs)) := by
+  simp only [fetchRun, fetchAttempts]
+  rw [Uncode.L1.retry_result_is_last]
+
+/-- If the first attempt succeeds, that is the answer and no other attempt is made. -/
+theorem fetcher_first_success_is_the_answer (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α)
+    (a : α) (h : outs 1 = .ok a) :
+    fetchRun max should outs = .ok a ∧ fetchAttempts max should outs = 1 := by
+  simp [fetchRun, fetchAttempts, Uncode.L1.retry_first_success max should outs a h, toRes]
+
+/-- Every attempt before the last one failed with an error that was worth retrying. -/
+theorem fetcher_earlier_attempts_all_failed (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α)
+    (j : Nat) (h1 : 1 ≤ j) (hj : j < fetchAttempts max should outs) :
+    ∃ e, outs j = .error e ∧ should e j = true :=
+  Uncode.L1.retry_earlier_failed max should outs j h1 hj
+
+/-- Without retry (a limit of one, or none) a fetch is its single attempt. -/
+theorem fetcher_without_retry_is_one_attempt (should : ε → Nat → Bool) (outs : Nat → Except ε α) :
+    fetchRun 1 should outs = toRes (outs 1) ∧ fetchRun 0 should outs = toRes (outs 1) := by
+  simp [fetchRun, (Uncode.L1.retry_limit_one should outs).1, (Uncode.L1.retry_limit_one should outs).2]
+
+/-- The fallback is not used when the fetch succeeds: the answer does not depend on it. -/
+theorem fetcher_fallback_not_used_on_success (max : Nat) (should : ε → Nat → Bool)
+    (outs : Nat → Except ε α) (fallback : ε → Except ε α) (a : α) (h : fetchRun max should outs = .ok a) :
+    fetchWithFallback max should outs fallback = .ok a := by
+  simp [fetchWithFallback, h]
+
+/-- When every attempt has failed, the fallback is given the last error and decides the answer. -/
+theorem fetcher_fallback_decides_after_failure (max : Nat) (should : ε → Nat → Bool)
+    (outs : Nat → Except ε α) (fallback : ε → Except ε α) (e : ε) (h : fetchRun max should outs = .err e) :
+    fetchWithFallback max should outs fallback = toRes (fallback e) := by
+  simp [fetchWithFallback, h]
+
+/-- How long `n` attempts take in all: each attempt, and the pause after each but the last. -/
+def chainTime (dur wait : Nat → Nat) : Nat → Nat
+  | 0 => 0
+  | 1 => dur 1
+  | n + 2 => chainTime dur wait (n + 1) + wait (n + 1) + dur (n + 2)
+
+/-- One slow attempt is enough: the whole chain takes at least as long as any attempt in it. -/
+theorem chainTime_at_least_each_attempt (dur wait : Nat → Nat) (n i : Nat) (h1 : 1 ≤ i) (hi : i ≤ n) :
+    dur i ≤ chainTime dur wait n := by
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    match n, hi with
+    | 0, hi => omega
+    | 1, hi =>
+      have : i = 1 := by omega
+      subst this
+      simp [chainTime]
+    | m + 2, hi =>
+      simp only [chainTime]
+      by_cases hlast : i = m + 2
+      · subst hlast; omega
+      · have := ih (m + 1) (by omega) (by omega)
+        omega
+
+/-- One limit over the whole chain of attempts, as SPEC.md's law says. Built on level 1 `timeoutAt`. -/
+def fetchWholeLimit (limit : Nat) (max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α)
+    (dur wait : Nat → Nat) : Outcome ε α :=
+  timeoutAt (limit : Int) (some (chainTime dur wait (retryRun max should outs).2, (retryRun max should outs).1))
+
+/-- A chain that finishes inside the limit gives what it would have given with no limit. -/
+theorem fetcher_whole_limit_in_time (limit max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α)
+    (dur wait : Nat → Nat) (h : chainTime dur wait (fetchAttempts max should outs) < limit) :
+    fetchWholeLimit limit max should outs dur wait
+      = (match (retryRun max should outs).1 with | .ok a => Outcome.value a | .error e => Outcome.failed e) := by
+  have hi : ((chainTime dur wait (retryRun max should outs).2 : Nat) : Int) < (limit : Int) := by
+    simp only [fetchAttempts] at h; exact_mod_cast h
+  simp only [fetchWholeLimit]
+  cases hr : (retryRun max should outs).1 with
+  | ok a => exact Uncode.L1.timeout_in_time_value _ _ a hi
+  | error e => exact Uncode.L1.timeout_in_time_own_error _ _ e hi
+
+/-- A chain that runs past the limit times out, whatever its attempts gave. -/
+theorem fetcher_whole_limit_too_late (limit max : Nat) (should : ε → Nat → Bool) (outs : Nat → Except ε α)
+    (dur wait : Nat → Nat) (h : limit ≤ chainTime dur wait (fetchAttempts max should outs)) :
+    fetchWholeLimit limit max should outs dur wait = Outcome.timedOut := by
+  simp only [fetchWholeLimit]
+  exact Uncode.L1.timeout_late _ _ _ (by simp only [fetchAttempts] at h; exact_mod_cast h)
+
+/-- A limit on each attempt, as scenario S10 says: an attempt that is too slow counts as a failed
+attempt with the error `tooSlow`, and the next attempt gets a fresh limit. -/
+def perAttempt (limit : Nat) (tooSlow : ε) (dur : Nat → Nat) (outs : Nat → Except ε α) : Nat → Except ε α :=
+  fun i => if dur i < limit then outs i else .error tooSlow
+
+/-- Scenario S10: the first attempt is too slow, the second is quick and good. With a limit per
+attempt the fetch succeeds. -/
+theorem fetcher_per_attempt_slow_then_good_succeeds (limit max : Nat) (should : ε → Nat → Bool)
+    (outs : Nat → Except ε α) (dur : Nat → Nat) (tooSlow : ε) (a : α)
+    (hslow : limit ≤ dur 1) (hretry : should tooSlow 1 = true) (hmax : 2 ≤ max)
+    (hquick : dur 2 < limit) (hgood : outs 2 = .ok a) :
+    fetchRun max should (perAttempt limit tooSlow dur outs) = .ok a := by
+  have h1 : perAttempt limit tooSlow dur outs 1 = .error tooSlow := by
+    have : ¬ (dur 1 < limit) := by omega
+    simp [perAttempt, this]
+  have h2 : perAttempt limit tooSlow dur outs 2 = .ok a := by simp [perAttempt, hquick, hgood]
+  obtain ⟨k, hk⟩ : ∃ k, max - 1 = k + 1 := ⟨max - 2, by omega⟩
+  simp only [fetchRun, Uncode.L1.retryRun, hk, Uncode.L1.retryFrom, h1, hretry, if_true]
+  cases k <;> simp [Uncode.L1.retryFrom, h2, toRes]
+
+/-- The same run under SPEC.md's law (one limit over the whole chain) times out instead. So the
+spec's law and its scenario S10 are two different bricks: they give different answers here. -/
+theorem fetcher_whole_limit_slow_then_good_times_out (limit max : Nat) (should : ε → Nat → Bool)
+    (outs : Nat → Except ε α) (dur wait : Nat → Nat) (hslow : limit ≤ dur 1) :
+    fetchWholeLimit limit max should outs dur wait = Outcome.timedOut := by
+  apply fetcher_whole_limit_too_late
+  have h1 := (fetcher_attempts_within_the_limit max should outs).1
+  exact Nat.le_trans hslow (chainTime_at_least_each_attempt dur wait _ 1 (Nat.le_refl 1) h1)
+
+end fetcher
 
 end Uncode.L2
