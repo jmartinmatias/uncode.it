@@ -87,7 +87,8 @@ export function prop<S, K extends keyof S>(key: K): Lens<S, S[K]> {
   return lens(
     (source: S) => source[key],
     (source: S, value: S[K]) => {
-      if (source[key] === value) return source
+      // Already there: hand back the same object. Object.is, so that -0 over 0 is a change.
+      if (Object.is(source[key], value)) return source
       return { ...source, [key]: value } as S
     },
   )
@@ -100,11 +101,18 @@ export function prop<S, K extends keyof S>(key: K): Lens<S, S[K]> {
  * const second = index<number>(1)
  * get(second, [10, 20, 30]) // 20
  */
+/** Whether `i` is a position of `arr`: a whole number from 0 up to, not including, its length. */
+function inside(arr: readonly unknown[], i: number): boolean {
+  return Number.isInteger(i) && i >= 0 && i < arr.length
+}
+
 export function index<T>(i: number): Lens<readonly T[], T> {
   return lens(
-    (arr: readonly T[]) => arr[i],
+    (arr: readonly T[]) => (inside(arr, i) ? arr[i] : (undefined as T)),
     (arr: readonly T[], value: T) => {
-      if (arr[i] === value) return arr
+      // Outside the array there is no position to set: nothing changes. Writing there would
+      // leave holes, or hang a stray property on the array for -1 or 0.5.
+      if (!inside(arr, i) || Object.is(arr[i], value)) return arr
       const copy = [...arr]
       copy[i] = value
       return copy

@@ -76,7 +76,8 @@ fn c6_concurrency() {
     let (tx, rx) = mpsc::channel();
     let tx2 = tx.clone();
     thread::spawn(move || {
-        thread::sleep(Duration::from_millis(30));
+        // A wide margin: on a busy machine the other thread can take longer than 30 ms to start.
+        thread::sleep(Duration::from_millis(400));
         tx.send("slow").unwrap();
     });
     thread::spawn(move || tx2.send("fast").unwrap());

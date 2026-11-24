@@ -422,3 +422,62 @@ def test_parametrized_convenience_lenses(lens_type, data, key_or_attr, expected)
         test_lens = index_lens(key_or_attr)
     
     assert get(test_lens, data) == expected
+
+class TestProvedRules:
+    """Rules proved in Lean (lens section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    WHOLE = {'x': 1, 'y': 2, 'in': {'a': 3, 'b': 4}}
+
+    def lenses(self):
+        return [key_lens('x'), compose(key_lens('in'), key_lens('a'))]
+
+    def test_the_three_lens_laws(self):
+        for l in self.lenses():
+            w = self.WHOLE
+            assert get(l, set(l, w, 9)) == 9                       # read back what was set
+            assert set(l, w, get(l, w)) == w                       # setting what is there changes nothing
+            assert set(l, set(l, w, 7), 9) == set(l, w, 9)         # the second set wins
+
+    def test_modify(self):
+        deep, w = self.lenses()[1], self.WHOLE
+        f, g = (lambda v: v + 1), (lambda v: v * 10)
+        assert get(deep, modify(deep, w, f)) == f(get(deep, w))
+        assert modify(deep, w, lambda v: v) == w
+        assert modify(deep, modify(deep, w, f), g) == modify(deep, w, lambda v: g(f(v)))
+        assert set(deep, w, 5) == modify(deep, w, lambda _: 5)
+
+    def test_setting_one_field_leaves_the_others_and_the_original(self):
+        deep, w = self.lenses()[1], self.WHOLE
+        after = set(deep, w, 99)
+        assert after['x'] == 1 and after['y'] == 2 and after['in']['b'] == 4
+        assert w == {'x': 1, 'y': 2, 'in': {'a': 3, 'b': 4}} and after is not w
+
+    def test_composition_reads_through_and_is_associative(self):
+        q = {'p': self.WHOLE}
+        left = compose(compose(key_lens('p'), key_lens('in')), key_lens('a'))
+        right = compose(key_lens('p'), compose(key_lens('in'), key_lens('a')))
+        assert get(left, q) == get(right, q) == 3 and set(left, q, 8) == set(right, q, 8)
+
+    def test_a_position_inside_the_list(self):
+        arr = [10, 20, 30]
+        for i in range(3):
+            out = set(index_lens(i), arr, 99)
+            assert get(index_lens(i), out) == 99 and len(out) == 3
+            assert all(out[j] == arr[j] for j in range(3) if j != i)
+        assert arr == [10, 20, 30]
+
+    def test_outside_the_list_a_set_is_refused(self):
+        with pytest.raises(IndexError):
+            set(index_lens(5), [1, 2], 9)
+
+    def test_a_dict_holding_something_that_cannot_be_copied(self):
+        import threading
+        lock = threading.Lock()
+        w = {'x': 1, 'lock': lock}
+        out = set(key_lens('x'), w, 2)
+        assert out['x'] == 2 and out['lock'] is lock and w['x'] == 1
+
+    def test_the_custom_lens_of_scenario_s11_breaks_the_first_law(self):
+        l = lens(lambda s: len(s['items']), lambda s, v: {**s, 'count': v})
+        assert get(l, set(l, {'items': [1, 2, 3]}, 10)) == 3

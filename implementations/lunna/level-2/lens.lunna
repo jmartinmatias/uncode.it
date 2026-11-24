@@ -1,0 +1,36 @@
+# lens: read and replace one part of a value, without touching the rest. A lens is a record with
+# two functions: get reads the part, set gives a new whole with the part replaced. lunna values
+# cannot be changed, so "the original is untouched" holds by construction. The laws below are the
+# ones proved in Lean (lens section of Level2.lean).
+fn lens(getter, setter) = {get: getter, set: setter}
+fn get(l, s) = l.get(s)
+fn set(l, s, a) = l.set(s, a)
+fn modify(l, s, f) = l.set(s, f(l.get(s)))
+fn compose(outer, inner) = lens(s => inner.get(outer.get(s)), (s, b) => outer.set(s, inner.set(outer.get(s), b)))
+fn whole() = lens(s => s, (s, a) => a)
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+# The lenses used below: the two parts of a pair, and a position of a list.
+fn first() = lens(s => s.a, (s, v) => {a: v, b: s.b})
+fn second() = lens(s => s.b, (s, v) => {a: s.a, b: v})
+fn at(i) = lens(l => nth(l, i), (l, v) => if i < 0 || i >= len(l) then l else map(range(len(l)), j => if j == i then v else nth(l, j)))
+fn deep() = compose(second(), first())
+fn nat(n) = if n < 0 then 0 - n else n
+fn seq(n) = map(range(nat(n) % 8), i => i * 10)
+
+test "holdout 1: simple get and set" = get(first(), {a: 1, b: 2}) == 1 && set(first(), {a: 1, b: 2}, 5) == {a: 5, b: 2}
+test "holdout 2, 5: nested composition" = get(deep(), {a: 0, b: {a: 7, b: 8}}) == 7 && set(deep(), {a: 0, b: {a: 7, b: 8}}, 9) == {a: 0, b: {a: 9, b: 8}}
+test "holdout 4: a chain of modifies" = modify(first(), modify(first(), {a: 1, b: 2}, x => x + 1), x => x * 10) == {a: 20, b: 2}
+test "spec: modify adds one" = modify(first(), {a: 4, b: 0}, x => x + 1) == {a: 5, b: 0}
+law the_three_laws_hold_for_a_composed_lens(x: Any, y: Any, z: Any, v: Any, w: Any) = let s = {a: x, b: {a: y, b: z}} in get(deep(), set(deep(), s, v)) == v && set(deep(), s, get(deep(), s)) == s && set(deep(), set(deep(), s, v), w) == set(deep(), s, w) proved "lens_compose_keeps_the_laws"
+law modify_reads_back(x: Int, y: Int, m: Int) = let s = {a: x, b: y} in get(first(), modify(first(), s, v => v * m + 1)) == x * m + 1 proved "lens_modify_reads_back"
+law modify_identity(x: Any, y: Any) = modify(first(), {a: x, b: y}, v => v) == {a: x, b: y} proved "lens_modify_identity"
+law modify_twice(x: Int, y: Int, m: Int) = let s = {a: x, b: y} in modify(first(), modify(first(), s, v => v + 1), v => v * m) == modify(first(), s, v => (v + 1) * m) proved "lens_modify_twice"
+law set_is_modify_with_a_constant(x: Any, y: Any, v: Any) = set(first(), {a: x, b: y}, v) == modify(first(), {a: x, b: y}, old => v) proved "lens_set_is_modify_with_a_constant"
+law compose_reads_through(x: Any, y: Any, z: Any) = get(deep(), {a: x, b: {a: y, b: z}}) == get(first(), get(second(), {a: x, b: {a: y, b: z}})) proved "lens_compose_reads_through"
+law compose_is_associative(x: Any, y: Any, v: Any) = let s = {a: 0, b: {a: 1, b: {a: x, b: y}}} in let left = compose(compose(second(), second()), first()) in let right = compose(second(), compose(second(), first())) in get(left, s) == get(right, s) && set(left, s, v) == set(right, s, v) proved "lens_compose_is_associative"
+law the_whole_lens_is_neutral(x: Any, y: Any, v: Any) = let s = {a: x, b: y} in get(compose(whole(), first()), s) == get(first(), s) && set(compose(first(), whole()), s, v) == set(first(), s, v) proved "lens_whole_is_neutral"
+law a_field_lens_is_lawful(x: Any, y: Any, v: Any, w: Any) = let s = {a: x, b: y} in get(first(), set(first(), s, v)) == v && set(first(), s, get(first(), s)) == s && set(first(), set(first(), s, v), w) == set(first(), s, w) proved "lens_field_is_lawful"
+law a_field_leaves_the_others(x: Any, y: Any, v: Any) = get(second(), set(first(), {a: x, b: y}, v)) == y proved "lens_field_leaves_the_others"
+law a_position_inside_the_list(n: Int, i: Int, v: Any) = let l = seq(n) in len(l) == 0 || (let k = nat(i) % len(l) in let out = set(at(k), l, v) in get(at(k), out) == v && len(out) == len(l) && all(range(len(l)), j => j == k || nth(out, j) == nth(l, j))) proved "lens_position_inside_the_list"
+law a_position_outside_the_list(n: Int, more: Int, v: Any) = let l = seq(n) in let k = len(l) + nat(more) % 5 in set(at(k), l, v) == l && get(at(k), set(at(k), l, v)) == nothing proved "lens_position_outside_the_list"
+law the_custom_lens_of_the_scenarios_breaks_a_law(k: Int) = let l = lens(s => s.items, (s, v) => {count: v, items: s.items}) in get(l, set(l, {count: 0, items: 3}, nat(k) + 10)) == 3 proved "lens_scenario_custom_lens_breaks_a_law"

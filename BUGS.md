@@ -300,6 +300,11 @@ From here on each brick's findings are written down in three classes at the time
 | 138 | list | 2 | TypeScript, Python, Go | A list holding NaN was not equal to itself under the default comparison. | same | B | "equals(lst1, lst2, eqFn?)". Silent on NaN. Follows the level 0 rule, as rows 68 and 76. | RC43 | the Lean rule "a list equals itself exactly when its elements do", then a repro. |
 | 139 | list | 2 | TypeScript | Two lists holding equal lists compared as different: the inner lists were compared by identity. | same | B | Holdout 8 names "equals with nested lists" without saying the answer. A is arguable. | RC97 | reading, then a repro. |
 | 140 | list | 2 | Python | `==` and `hash` on a list of 20,000 elements ran out of stack; so did `equals` on lists holding long lists. | same | B | Spec silent on size. The module's own text promised loops "to avoid stack overflow on large lists". | RC98 | reading, then a repro. |
+| 141 | lens | 2 | spec | SPEC.md gives `set(lens, obj, val)` and a setter `(obj, val)`; SCENARIOS.md gives `.set(val, obj)` and a setter `(val, obj)`, plus `prop`, `path` and `index`. Go ended up with both orders in one package. | lens commit, 24 Nov 2026 | L | Both read from the files as they stood. | RC99 | reading. |
+| 142 | lens | 2 | spec | The custom lens of scenario S11 (read the number of items, write a separate count) does not read back what is set. The spec states no lens laws, so nothing said it should. | same | L | S11: "l.set(10, { items: [1, 2, 3] }) → { items: [1, 2, 3], count: 10 }", after which `get` gives 3. | RC100 | writing the lens laws in Lean. |
+| 143 | lens | 2 | TypeScript | Setting a position outside the array damaged it: position 5 of two elements left three holes; -1 or 0.5 hung a stray property on the array. | same | B | Spec silent; `index` is in the scenarios only. | RC101 | the Lean rule for a position outside the list, then a repro. |
+| 144 | lens | 2 | TypeScript | Setting -0 over 0 was skipped as "already there", so -0 did not read back. | same | B | Spec silent. Breaks lens law 1. | RC102 | the Lean law "you read back what you set", then a repro. |
+| 145 | lens | 2 | Python | `key_lens` crashed when the dict held something that cannot be deep-copied (a lock). | same | B | Spec silent. | RC103 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -313,4 +318,6 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 Open, not counted and not changed: in Python an exhausted iterator raises `StopIteration`, which Python's own loops and `list(...)` swallow, so asking too often inside them gives fewer elements and no error. Python's tests assert `StopIteration`; it waits for the owner.
 
-Running figures with these sixty-seven: 140 items; A 55, B 70, C 1, L 14; 98 distinct root causes.
+A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
+
+Running figures with these seventy-two: 145 items; A 55, B 73, C 1, L 16; 103 distinct root causes.

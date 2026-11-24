@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 215 definitions and 600 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 222 definitions and 613 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Iter`. 77 definitions, 196 theorems.
+`import Uncode.Level2`, namespace `Iter`. 84 definitions, 209 theorems.
 
 
 ### record
@@ -1202,6 +1202,35 @@ Theorems:
 - `list_equals_needs_same_length`: Lists of different lengths are never equal.
 - `list_equals_itself_iff_elements_do`: If every element equals itself, every list equals itself.
 - `list_equals_is_sameness`: With an exact comparison of elements, `equals` says yes exactly for the same list.
+
+### lens: read and replace one part of a value, without touching the rest
+
+
+Definitions:
+
+- `Lens`
+- `Lens.Lawful`: The three lens laws.
+- `Lens.modify`: Change the part with a function.
+- `Lens.comp`: First `outer`, then `inner` inside what `outer` sees.
+- `Lens.whole`: The lens that sees the whole.
+- `Lens.field`: One field of a record, the record seen as a function from field names to values.
+- `Lens.at`: One position of a list.
+
+Theorems:
+
+- `lens_modify_reads_back`: Modifying reads back as the function applied to what was there.
+- `lens_modify_identity`: Modifying with "do nothing" changes nothing.
+- `lens_modify_twice`: Two modifications in a row are one with both steps (holdout 4).
+- `lens_set_is_modify_with_a_constant`: Setting is modifying with a function that ignores what was there.
+- `lens_compose_keeps_the_laws`: Composing two well-behaved lenses gives a well-behaved lens: nesting keeps the laws (holdouts 2, 5).
+- `lens_compose_reads_through`: A composed lens reads the inner part of the outer part.
+- `lens_compose_is_associative`: Composition is associative: three lenses nest the same way however they are grouped.
+- `lens_whole_is_neutral`: The lens that sees the whole is well-behaved and composing with it changes nothing.
+- `lens_field_is_lawful`: A field lens is well-behaved.
+- `lens_field_leaves_the_others`: Setting one field leaves every other field as it was.
+- `lens_position_inside_the_list`: Inside the list, a position lens gives back what was set, keeps the length and leaves every other position as it was.
+- `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there, and no choice of `set` that keeps the list a list can mend it.
+- `lens_scenario_custom_lens_breaks_a_law`: The custom lens in the scenarios (read the number of items, write a separate count) is not well-behaved: what is set does not read back.
 
 ## Level 3: the gate
 

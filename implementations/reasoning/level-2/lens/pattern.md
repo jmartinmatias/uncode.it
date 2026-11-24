@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Lens — Reasoning Pattern
@@ -46,6 +46,15 @@ A company is evaluating its overall health. The full picture includes finances, 
 - **Pipe** — Chain lens operations: focus, transform, refocus, transform
 - **Option** — The focused value might not exist (lens into a possibly-missing field)
 - **Store** — Use lenses to read and write specific parts of a shared state
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`lens_*`) about a model; implementations are tested against them.
+- **What you put in is what you see when you look again.** If it is not, you are not looking at the part you changed.
+- **Putting back what was there changes nothing.**
+- **The last change wins.**
+- **Focus within focus keeps all three.** Zooming in twice is as trustworthy as zooming in once.
+- **Changing one part leaves the other parts as they were.**
+- **Pointing at a place that does not exist changes nothing**, and you will not read back what you tried to put there.
 
 ## Antidote
 Lenses are for when the whole is too complex to modify safely at once. But some situations require gestalt reasoning — seeing how all aspects interact. If you only ever look through lenses, you miss emergent properties that exist only at the whole-system level. Periodically step back and look without the lens.

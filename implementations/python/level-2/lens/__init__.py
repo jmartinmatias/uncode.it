@@ -153,7 +153,12 @@ def key_lens(key: Any) -> Lens[dict, Any]:
         return obj[key]
 
     def _setter(obj: dict, value: Any) -> dict:
-        new_dict = copy.deepcopy(obj)
+        try:
+            new_dict = copy.deepcopy(obj)
+        except Exception:
+            # Something in the dict cannot be copied (a lock, an open file). The dict itself
+            # is still copied, so the original is never written to.
+            new_dict = dict(obj)
         new_dict[key] = value
         return new_dict
 

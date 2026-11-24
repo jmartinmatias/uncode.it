@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 53,
-  "theorems": 600,
-  "definitions": 215,
+  "bricks": 54,
+  "theorems": 613,
+  "definitions": 222,
   "links_between_bricks": 44
  },
  "bricks": [
@@ -8315,6 +8315,215 @@
      "says": "With an exact comparison of elements, `equals` says yes exactly for the same list.",
      "uses": [
       "Uncode.L2.listEq"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L2/lens",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "lens",
+   "plain": "Read and replace one part of a value, without touching the rest",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Lens",
+     "full": "Uncode.L2.Lens",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "Lens.Lawful",
+     "full": "Uncode.L2.Lens.Lawful",
+     "says": "The three lens laws.",
+     "uses": [
+      "Uncode.L2.Lens"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Lens.modify",
+     "full": "Uncode.L2.Lens.modify",
+     "says": "Change the part with a function.",
+     "uses": [
+      "Uncode.L2.Lens"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Lens.comp",
+     "full": "Uncode.L2.Lens.comp",
+     "says": "First `outer`, then `inner` inside what `outer` sees.",
+     "uses": [
+      "Uncode.L2.Lens"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Lens.whole",
+     "full": "Uncode.L2.Lens.whole",
+     "says": "The lens that sees the whole.",
+     "uses": [
+      "Uncode.L2.Lens"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Lens.field",
+     "full": "Uncode.L2.Lens.field",
+     "says": "One field of a record, the record seen as a function from field names to values.",
+     "uses": [
+      "Uncode.L2.Lens"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "Lens.at",
+     "full": "Uncode.L2.Lens.at",
+     "says": "One position of a list.",
+     "uses": [
+      "Uncode.L2.Lens"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_modify_reads_back",
+     "full": "Uncode.L2.lens_modify_reads_back",
+     "says": "Modifying reads back as the function applied to what was there.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful",
+      "Uncode.L2.Lens.modify"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_modify_identity",
+     "full": "Uncode.L2.lens_modify_identity",
+     "says": "Modifying with \"do nothing\" changes nothing.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful",
+      "Uncode.L2.Lens.modify"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_modify_twice",
+     "full": "Uncode.L2.lens_modify_twice",
+     "says": "Two modifications in a row are one with both steps (holdout 4).",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful",
+      "Uncode.L2.Lens.modify"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_set_is_modify_with_a_constant",
+     "full": "Uncode.L2.lens_set_is_modify_with_a_constant",
+     "says": "Setting is modifying with a function that ignores what was there.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.modify"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_compose_keeps_the_laws",
+     "full": "Uncode.L2.lens_compose_keeps_the_laws",
+     "says": "Composing two well-behaved lenses gives a well-behaved lens: nesting keeps the laws (holdouts 2, 5).",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful",
+      "Uncode.L2.Lens.comp"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_compose_reads_through",
+     "full": "Uncode.L2.lens_compose_reads_through",
+     "says": "A composed lens reads the inner part of the outer part.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.comp"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_compose_is_associative",
+     "full": "Uncode.L2.lens_compose_is_associative",
+     "says": "Composition is associative: three lenses nest the same way however they are grouped.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.comp"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_whole_is_neutral",
+     "full": "Uncode.L2.lens_whole_is_neutral",
+     "says": "The lens that sees the whole is well-behaved and composing with it changes nothing.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful",
+      "Uncode.L2.Lens.comp",
+      "Uncode.L2.Lens.whole"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_field_is_lawful",
+     "full": "Uncode.L2.lens_field_is_lawful",
+     "says": "A field lens is well-behaved.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful",
+      "Uncode.L2.Lens.field"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_field_leaves_the_others",
+     "full": "Uncode.L2.lens_field_leaves_the_others",
+     "says": "Setting one field leaves every other field as it was.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.field"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_position_inside_the_list",
+     "full": "Uncode.L2.lens_position_inside_the_list",
+     "says": "Inside the list, a position lens gives back what was set, keeps the length and leaves every other position as it was.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.at"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_position_outside_the_list",
+     "full": "Uncode.L2.lens_position_outside_the_list",
+     "says": "Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there, and no choice of `set` that keeps the list a list can mend it.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.at"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "lens_scenario_custom_lens_breaks_a_law",
+     "full": "Uncode.L2.lens_scenario_custom_lens_breaks_a_law",
+     "says": "The custom lens in the scenarios (read the number of items, write a separate count) is not well-behaved: what is set does not read back.",
+     "uses": [
+      "Uncode.L2.Lens",
+      "Uncode.L2.Lens.Lawful"
      ]
     }
    ],

@@ -1927,4 +1927,128 @@ theorem list_equals_is_sameness [DecidableEq α] (a b : List α) :
 
 end list
 
+/-! ## lens: read and replace one part of a value, without touching the rest
+
+A lens is two functions: `get` reads a part out of a whole, `set` gives a new whole with that
+part replaced. A lens is well-behaved when three laws hold: you read back what you set, setting
+what is already there changes nothing, and the second of two sets wins. The model is the pair of
+functions; that the old whole is left untouched in memory is a fact about each language.
+-/
+
+section lens
+
+variable {σ α β γ κ : Type}
+
+structure Lens (σ α : Type) where
+  get : σ → α
+  set : σ → α → σ
+
+/-- The three lens laws. -/
+structure Lens.Lawful (l : Lens σ α) : Prop where
+  get_set : ∀ s a, l.get (l.set s a) = a
+  set_get : ∀ s, l.set s (l.get s) = s
+  set_set : ∀ s a b, l.set (l.set s a) b = l.set s b
+
+/-- Change the part with a function. -/
+def Lens.modify (l : Lens σ α) (s : σ) (f : α → α) : σ := l.set s (f (l.get s))
+
+/-- First `outer`, then `inner` inside what `outer` sees. -/
+def Lens.comp (outer : Lens σ α) (inner : Lens α β) : Lens σ β where
+  get s := inner.get (outer.get s)
+  set s b := outer.set s (inner.set (outer.get s) b)
+
+/-- The lens that sees the whole. -/
+def Lens.whole : Lens σ σ := ⟨fun s => s, fun _ a => a⟩
+
+/-- One field of a record, the record seen as a function from field names to values. -/
+def Lens.field [DecidableEq κ] (k : κ) : Lens (κ → α) α where
+  get s := s k
+  set s a := fun j => if j = k then a else s j
+
+/-- One position of a list. Outside the list there is nothing to see and nothing is changed. -/
+def Lens.at (i : Nat) : Lens (List α) (Option α) where
+  get l := l[i]?
+  set l a := match a with
+    | some x => l.set i x
+    | none => l
+
+/-- Modifying reads back as the function applied to what was there. -/
+theorem lens_modify_reads_back (l : Lens σ α) (h : l.Lawful) (s : σ) (f : α → α) :
+    l.get (l.modify s f) = f (l.get s) := h.get_set s _
+
+/-- Modifying with "do nothing" changes nothing. -/
+theorem lens_modify_identity (l : Lens σ α) (h : l.Lawful) (s : σ) : l.modify s (fun a => a) = s :=
+  h.set_get s
+
+/-- Two modifications in a row are one with both steps (holdout 4). -/
+theorem lens_modify_twice (l : Lens σ α) (h : l.Lawful) (s : σ) (f g : α → α) :
+    l.modify (l.modify s f) g = l.modify s (fun a => g (f a)) := by
+  simp only [Lens.modify, h.get_set, h.set_set]
+
+/-- Setting is modifying with a function that ignores what was there. -/
+theorem lens_set_is_modify_with_a_constant (l : Lens σ α) (s : σ) (a : α) :
+    l.set s a = l.modify s (fun _ => a) := rfl
+
+/-- Composing two well-behaved lenses gives a well-behaved lens: nesting keeps the laws (holdouts 2, 5). -/
+theorem lens_compose_keeps_the_laws (outer : Lens σ α) (inner : Lens α β)
+    (ho : outer.Lawful) (hi : inner.Lawful) : (outer.comp inner).Lawful where
+  get_set s b := by simp [Lens.comp, ho.get_set, hi.get_set]
+  set_get s := by simp [Lens.comp, hi.set_get, ho.set_get]
+  set_set s a b := by simp [Lens.comp, ho.get_set, ho.set_set, hi.set_set]
+
+/-- A composed lens reads the inner part of the outer part. -/
+theorem lens_compose_reads_through (outer : Lens σ α) (inner : Lens α β) (s : σ) :
+    (outer.comp inner).get s = inner.get (outer.get s) := rfl
+
+/-- Composition is associative: three lenses nest the same way however they are grouped. -/
+theorem lens_compose_is_associative (a : Lens σ α) (b : Lens α β) (c : Lens β γ) :
+    (a.comp b).comp c = a.comp (b.comp c) := rfl
+
+/-- The lens that sees the whole is well-behaved and composing with it changes nothing. -/
+theorem lens_whole_is_neutral (l : Lens σ α) :
+    (Lens.whole : Lens σ σ).Lawful ∧ Lens.whole.comp l = l ∧ l.comp Lens.whole = l :=
+  ⟨⟨fun _ _ => rfl, fun _ => rfl, fun _ _ _ => rfl⟩, rfl, rfl⟩
+
+/-- A field lens is well-behaved. -/
+theorem lens_field_is_lawful [DecidableEq κ] (k : κ) : (Lens.field k : Lens (κ → α) α).Lawful where
+  get_set s a := by simp [Lens.field]
+  set_get s := by funext j; by_cases h : j = k <;> simp [Lens.field, h]
+  set_set s a b := by funext j; by_cases h : j = k <;> simp [Lens.field, h]
+
+/-- Setting one field leaves every other field as it was. -/
+theorem lens_field_leaves_the_others [DecidableEq κ] (k j : κ) (s : κ → α) (a : α) (h : j ≠ k) :
+    (Lens.field k).get ((Lens.field j).set s a) = s k := by
+  have : k ≠ j := fun e => h e.symm
+  simp [Lens.field, this]
+
+/-- Inside the list, a position lens gives back what was set, keeps the length and leaves every
+other position as it was. -/
+theorem lens_position_inside_the_list (i : Nat) (l : List α) (x : α) (h : i < l.length) :
+    (Lens.at i).get ((Lens.at i).set l (some x)) = some x
+      ∧ ((Lens.at i).set l (some x)).length = l.length
+      ∧ ∀ j, j ≠ i → ((Lens.at i).set l (some x))[j]? = l[j]? := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [Lens.at, h]
+  · simp [Lens.at]
+  · intro j hj
+    have : i ≠ j := fun e => hj e.symm
+    simp [Lens.at, List.getElem?_set_ne this]
+
+/-- Outside the list a set changes nothing, so the value set does not read back: the first lens
+law fails there, and no choice of `set` that keeps the list a list can mend it. -/
+theorem lens_position_outside_the_list (i : Nat) (l : List α) (x : α) (h : l.length ≤ i) :
+    (Lens.at i).set l (some x) = l ∧ (Lens.at i).get ((Lens.at i).set l (some x)) = none := by
+  have hs : l.set i x = l := List.set_eq_of_length_le h
+  simp [Lens.at, hs, List.getElem?_eq_none h]
+
+/-- The custom lens in the scenarios (read the number of items, write a separate count) is not
+well-behaved: what is set does not read back. A whole is modelled as its item count and its count field. -/
+theorem lens_scenario_custom_lens_breaks_a_law :
+    ¬ (Lens.mk (fun s : Nat × Nat => s.1) (fun s v => (s.1, v))).Lawful := by
+  intro h
+  have := h.get_set (3, 0) 10
+  simp at this
+
+end lens
+
 end Uncode.L2
