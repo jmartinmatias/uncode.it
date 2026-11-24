@@ -23,8 +23,10 @@ probes found in uncode on 22 Nov 2026.
 
 ## For agents
 
-- **Safe to run.** lunna code cannot read or write files, open the network, keep state between runs
-  or loop forever: every test and every law case has a step budget (`--max-steps`, default 2,000,000).
+- **Safer to run, not safe without limits.** lunna code cannot read or write files, open the network
+  or keep state between runs, and it cannot loop forever: every test and every law case has a step
+  budget (`--max-steps`, default 2,000,000). Memory is not bounded: a few steps that each double a
+  value can ask for more memory than the machine has. Run untrusted lunna code with a memory limit.
 - **Machine-readable.** `--json` returns one object: totals, and for each failure its kind, name,
   line, message and, for a law, the counterexample as named values.
 - **Deterministic.** The same file gives the same result on every run and every machine; random

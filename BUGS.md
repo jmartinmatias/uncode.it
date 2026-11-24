@@ -1,0 +1,228 @@
+# BUGS.md: every error this project says it found, recounted
+
+This ledger was made on 24 Nov 2026 by an independent reader, not by the author of the fixes. It was asked to recount the "67 errors found and fixed" after an audit found that number overstated. Short version: the 67 are 42 distinct faults; 35 of the 67 places failed the spec as it stood, 28 were behaviour we chose where the spec was silent, 4 were wrong statements in specs. Almost all were found by reading and probing the code while writing its rules, not by a proof failing.
+
+Numbers in square brackets point into the working conversation, which is not in this repository. New findings go at the end, with the same columns.
+
+---
+
+# Ledger of the "errors found and fixed" in uncode.it
+
+Independent recount. Repository read only through `git log` and `git show`. Old code was copied to a scratch folder with `git archive` and run there for some checks; nothing in the checkout was touched. No outside service was contacted.
+
+## 1. What the 67 is
+
+The running totals in the conversation (5, 8, 10, 16, 18, 21, 27, 28, 31, 35, 37, 38, 41, 45, 52, 60, 67) add up exactly. My reconstruction gives the same 67 items: 63 code items and 4 spec items.
+
+Two things differ from how the number is usually described:
+
+- **The 67 stops at defer.** The six "bugs found and fixed" in `result` (commit `cb8985f`, message [493]) were reported but never added to a running total. So the project has claimed 73 items in all. They are rows 68 to 73 below.
+- **The 67 is not "levels −3 to 2".** It holds 2 items at level −3, 3 at level 0, 60 at level 1, 1 at level 2 (fetcher) and 1 at level 3 (worker).
+
+Listed under "Found" in commit messages but **not** counted in the 67, so not rows here: TypeScript retry waiting 200/400 (folded into the retry spec item), Go putting NaN first (changed as policy), Go `MergeAny(a, nil)` (folded into the merge row), Python race tie order, the `iterateUntil` reporting form (called a "design gap" in [455]; it is a new feature, class C), the 49 Python tests that never ran, and the 17 TypeScript test files that could not fail.
+
+## 2. How I classed each item
+
+Judged against `SPEC.md` and `SCENARIOS.md` as they stood in the parent of the fixing commit.
+
+- **A**: broke a spec line or scenario as it stood, or is a defect on any fair reading (crash, hang, wrong result on documented input).
+- **B**: the spec was silent or unclear and the assistant chose a behaviour (hardening, edge-case policy).
+- **C**: a new feature or option.
+- **L**: a wrong statement in a spec or law file, not code.
+
+When unsure between A and B, I chose B and say so.
+
+"How found" uses the conversation's own progress notes. *proof* means a Lean statement failed, or a test written straight from a proved rule failed. *reading/probe* means the code was read or a small script was run. Where the Lean rule was written before the code was checked, I say so, but it is still a probe: Lean never reads the code.
+
+"Checked" in the last column means I ran the old code myself and saw the fault.
+
+## 3. Root cause ids
+
+| Id | Root cause | Rows |
+|---|---|---|
+| RC01 | compare had no rule for NaN | 1 |
+| RC02 | Python equals and deep_equals used different rules for single values | 2 |
+| RC03 | Law "pipe is compose reversed" was false | 3 |
+| RC04 | Law "every function has a fixed point" was false | 4 |
+| RC05 | TypeScript ordered text by UTF-16 unit | 5 |
+| RC06 | Python timeout: thread pool waited for the work on the way out | 6 |
+| RC07 | Python: the work's own TimeoutError was taken for the time limit | 7, 9, 10 |
+| RC08 | TypeScript timeout: a throwing clean-up left the promise unsettled | 8 |
+| RC09 | Retry spec contradicted itself on exponential waits | 11 |
+| RC10 | Retry: a bad attempt limit ran the work zero times | 12, 13 |
+| RC11 | Python: a plain function returning an awaitable was used un-run | 14, 17, 18, 20, 24, 28, 30, 38, 41, 43, 64 |
+| RC12 | Python retry: negative delay made sleep raise | 15 |
+| RC13 | Go retry: no options meant delay 0, not 1000 ms | 16 |
+| RC14 | Python race cancelled the losers | 19 |
+| RC15 | TypeScript settled race replaced the real errors | 21 |
+| RC16 | Python passed the index to functions that did not ask for it | 22, 23, 42 |
+| RC17 | TypeScript reduce ignored an explicit undefined start value | 25 |
+| RC18 | Go filter called the test twice per element | 26 |
+| RC19 | Filter spec example of "truthy" fitted TypeScript only | 27 |
+| RC20 | TypeScript async form: a plain function that throws escaped past `.catch()` | 29, 45 |
+| RC21 | Go split lacked the at-once form and the can-fail form | 31 |
+| RC22 | merge result shared nested data with the inputs | 32, 33, 34 |
+| RC23 | Python merge accepted plain values | 35 |
+| RC24 | join accepted a string or dict as the list | 36 |
+| RC25 | TypeScript join passed missing values as undefined | 37 |
+| RC26 | guard: a check that threw brought guard down | 39, 40 |
+| RC27 | TypeScript iterateUntil: bad limit | 44 |
+| RC28 | debounce leading mode dropped the last call of a burst | 46 |
+| RC29 | Python debounce: leading call stayed "waiting", so flush fired it again | 47 |
+| RC30 | Python debounce: fn called while holding the lock | 48 |
+| RC31 | A timer already firing could not be cancelled and acted on newer state | 49, 60 |
+| RC32 | JavaScript timers overflow above 2^31 ms (24.8 days) | 50, 57, 66 |
+| RC33 | Go: arguments read at firing time | 51, 59 |
+| RC34 | Python debounce: infinite delay crashed the timer thread | 52 |
+| RC35 | TypeScript throttle: a trailing firing did not start a new interval | 53 |
+| RC36 | TypeScript throttle: cancel reopened the gate | 54 |
+| RC37 | TypeScript throttle: zero interval still used a timer | 55 |
+| RC38 | throttle had no `leading` option in TypeScript and Python | 56 |
+| RC39 | Python throttle: "last fired" started at clock zero | 58 |
+| RC40 | Python defer returned a bare coroutine, not a scheduled task | 61, 62, 63 |
+| RC41 | TypeScript defer: cancel rejected a promise nobody handled | 65 |
+| RC42 | Go defer: very long delay overflowed the duration | 67 |
+| RC43 | result equals: NaN not equal to itself | 68 |
+| RC44 | result unwrap: error turned into text | 69 |
+| RC45 | Go result Equals panicked on values `==` cannot compare | 70 |
+| RC46 | Go result TryCatch did not catch a panic | 71 |
+| RC47 | Python result: a non-result was read as a failure | 72 |
+| RC48 | result equals took no function for errors | 73 |
+
+42 root causes cover the 67. 48 cover all 73.
+
+## 4. The ledger
+
+Rows 1 to 67 are the counted items, in the order found. Rows 68 to 73 were claimed but never added to the total.
+
+| # | Brick | Lvl | Lang | What was wrong | Fix | Class | Basis: the spec before the fix | RC | How found |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | compare | 0 | Python (Go changed too) | With NaN, Python answered 1 both ways round, so a list holding NaN did not sort. | `0fd2135` | B | Spec had no NaN rule. Its consistency line reads "if compare(a,b) = -1 then compare(b,a) = 1", which 1/1 does not break as written. The owner chose "NaN last". Unsure A/B; chose B. | RC01 | probe. [53] probed NaN before the Lean file existed ([54]). |
+| 2 | equals | 0 | Python | `equals(1, 1.0)` true but `deep_equals` false; `equals(True, 1)` true but `deep_equals` false. | `4ed7e3c` | B | Spec silent on int/float/bool and on the two agreeing. An existing test pinned `equals(True, 1) is True`; it was changed. | RC02 | proof. [72]: a test written from the proved rule failed in Python. |
+| 3 | category-theory laws | −3 | spec | Law said pipe(f, g) is compose(g, f). Level 0 compose already runs left to right. | `9af477f` | L | Old law: "pipe(f, g)(x) ≡ compose(g, f)(x)". Level 0 spec: "compose(f, g) → g(f(x))". | RC03 | proof. [79]: Lean showed it false. |
+| 4 | lambda-calculus laws | −3 | spec | Law said a fixed point exists; `not` has none. | `9af477f` | L | Old law: "there exists a fixed point where f(x) = x". Loosely worded, but false as written. | RC04 | proof. [79]. |
+| 5 | compare | 0 | TypeScript | Text ordered by UTF-16 unit, so an emoji sorted before U+E000..U+FFFF; Python and Go gave the opposite. | `1c2a9bf` | B | Spec: "lexicographic for strings". Says nothing on which unit. The owner chose code points [739]. | RC05 | probe. Level −1 probe test [90], [119]. |
+| 6 | timeout | 1 | Python | Sync form returned its TimeoutError only when the work had finished: 0.1 s limit on 1 s of work took 1 s. | `eaf7d91` | A | "If the operation doesn't complete within the limit, it fails." The limit did not bound the wait. | RC06 | reading/probe. Fix tests existed [365] before the Lean file built [366]. Report credits the proofs. |
+| 7 | timeout | 1 | Python | The work's own TimeoutError was renamed to the brick's and the clean-up ran. | `eaf7d91` | A | "Must not suppress the operation's own errors"; S9 "rejects with 'custom error' (not TimeoutError)". | RC07 | reading/probe, as row 6. |
+| 8 | timeout | 1 | TypeScript | A clean-up that threw left the caller with no outcome, and an uncaught exception. | `eaf7d91` | A | Spec silent on a throwing clean-up, but a call that never settles is a hang. | RC08 | reading/probe, as row 6. |
+| 9 | worker | 3 | Python | A task failing at once with its own TimeoutError was reported as hitting the limit. | `da6b8e4` | A | Spec: "Timeout: per-task timeout, exceeded tasks are cancelled". The task had not exceeded it. Same fault as row 7. | RC07 | reading. Pattern search [371]. |
+| 10 | fetcher | 2 | Python | Same as row 9, in fetcher. | `da6b8e4` | A | Spec: "Error type preservation: network vs validation vs timeout". Same fault as row 7. | RC07 | reading. Pattern search [371]. |
+| 11 | retry | 1 | spec | Formula said delay × 2^attempt; scenario S4 expected 100, 200, 400. | `c41abab` | L | The two lines were both in the spec. TypeScript followed the formula, Python and Go the example. | RC09 | reading/probe. [385], before the proofs. |
+| 12 | retry | 1 | TypeScript | maxAttempts NaN ran the work zero times and threw `undefined`. | `c41abab` | B | Spec: "maxAttempts: integer (default 3)". Silent on a value that is not a number. | RC10 | reading/probe. [385]. |
+| 13 | retry | 1 | Python | max_attempts 0 or less ran the work zero times and raised TypeError. | `c41abab` | B | Same line. Silent on zero or less. | RC10 | reading/probe. [385]. |
+| 14 | retry | 1 | Python | `retry_async(lambda: fetch())` handed the coroutine back un-run, as a success. | `c41abab` | A | S11: "retry(() => fetch("url").then(...))", a plain function returning a promise. "Must handle both thrown exceptions and async rejections". | RC11 | reading/probe. [385]. |
+| 15 | retry | 1 | Python | A negative delay made `sleep` raise, hiding the real error. | `c41abab` | B | Spec: "delayMs: integer". Silent on negatives. | RC12 | reading/probe. [385]. |
+| 16 | retry | 1 | Go | A bare `Retry(op)` used delay 0. | `c41abab` | A | "delayMs: integer (default 1000)"; S9 "exponential backoff from 1000ms". Old code only defaulted when the delay was below 0. | RC13 | reading/probe. Fixed before the proofs [386]. |
+| 17 | fallback | 1 | Python | Async form took an un-run coroutine as success, so the next function never ran. | `4114a88` | A | "Async variant: fallbackAsync — handles promise-returning functions". | RC11 | reading. [404]: same fault as retry, before the proofs. |
+| 18 | try-catch | 1 | Python | Same, so the handler never ran. | `4114a88` | A | "Async variant: tryCatchAsync — handles promise-returning functions". | RC11 | reading. [404]. |
+| 19 | race | 1 | Python | The losers were cancelled. | `640df0b` | A | "Remaining functions continue to execute (they are not cancelled)"; S6. | RC14 | unknown. |
+| 20 | race | 1 | Python | An un-run coroutine won the race at once. | `640df0b` | A | S1 uses plain functions that return promises. | RC11 | reading. Named as pending in [407]. |
+| 21 | race | 1 | TypeScript | Settled race, all failed: threw a new "All functions rejected" and lost the real errors. | `640df0b` | A | S8: "rejects (last error)". | RC15 | unknown. |
+| 22 | reduce | 1 | Python | The index was always passed, so a two-argument reducer raised TypeError; `reduce(min)([3, 9, 4])` gave 1. | `7bcb64d` | A | S1: "reduce((acc, x) => acc + x, 0)([1, 2, 3, 4]) → 10" failed as written. Checked. | RC16 | reading/probe. [415], before the proofs. |
+| 23 | map, filter | 1 | Python | An optional second parameter received the index: `map(round)([1.26, 2.57])` gave `[1.0, 2.6]`. | `7bcb64d` | B | "fn receives (element, index) — index is optional second argument". An existing test relied on the old behaviour; the assistant changed it and said so [418]. Checked. | RC16 | reading/probe. [415]. |
+| 24 | map, filter, reduce, pipe | 1 | Python | Async forms used an un-run coroutine as the answer; async filter kept every element. | `7bcb64d` | A | pipe: "handles promise/future-returning functions"; filter: "awaits predicate for each element". Checked for filter. | RC11 | reading/probe. [415]. |
+| 25 | reduce | 1 | TypeScript | An explicit `undefined` start value was ignored. | `7bcb64d` | B | "acc = initialValue (if provided)". Silent on `undefined` passed on purpose. Unsure A/B; chose B. | RC17 | reading/probe. [415]. |
+| 26 | filter | 1 | Go | The test ran twice per element, so a test that remembers what it saw kept nothing. | `7bcb64d` | A | "Applies predicate to each element". Old code had two passes, each calling the test. Checked by reading. | RC18 | reading/probe. [415]. |
+| 27 | filter | 1 | spec | The "truthy" example (S6: `{}` passes) fits TypeScript only. | `7bcb64d` | L | "Truthy, not strict true — 1, "yes", {}, [] all pass". Not false, only tied to one language. Weakest of the four L items. | RC19 | reading. [414]: read the specs first. |
+| 28 | select | 1 | Python | Async form took an un-run coroutine as true, so the first case always matched. | `eccad41` | A | "Async variant: selectAsync". No scenario covers it; wrong result on the documented form. | RC11 | reading. Named in [407]; [420]. |
+| 29 | split | 1 | TypeScript | In splitAsync a plain function that threw made the call throw, past `.catch()`. | `3a96e3d` | B | "If any function throws, split throws (fail-fast)". Silent on throw versus rejected promise. Unsure A/B; chose B. | RC20 | unknown. [425] names only Python and Go. |
+| 30 | split | 1 | Python | Async form left an un-run coroutine in the results. | `3a96e3d` | A | S8, S9 use plain functions that return promises. Checked. | RC11 | reading. [425]. |
+| 31 | split | 1 | Go | No at-once form and no form for functions that can fail. | `3a96e3d` | A | "Async variant: splitAsync — runs all concurrently"; S8 could not pass. An omission, not misbehaviour; `SplitErr` is a new function. Unsure A/C; kept A because the spec asked for it. | RC21 | reading. [425]. |
+| 32 | merge | 1 | TypeScript | The result shared nested records and lists with both inputs. | `6be6f4e` | B | "Does NOT mutate any input — always returns new". merge itself did not change the inputs and S8 passed. Deep copy is a stricter reading. Unsure A/B; chose B. | RC22 | probe. [429], [430]. |
+| 33 | merge | 1 | Python | Same, with the first input, and list items with both. | `6be6f4e` | B | As row 32. Checked: changing the result changed the first input. | RC22 | probe. [430]. |
+| 34 | merge | 1 | Go | Same, nested maps; `MergeAny(a, nil)` gave back `a` itself. | `6be6f4e` | B | As row 32. | RC22 | probe. [430]. |
+| 35 | merge | 1 | Python | `merge(1, 2)` gave 2 without complaint. | `6be6f4e` | B | "Mismatched types: throws TypeError (can't merge object with array)". Silent on plain values. [434]: "The old behaviour was written down as intended in the code". Checked. | RC23 | probe. [429]. |
+| 36 | join | 1 | TypeScript, Python | A string was taken as a list of its letters; in Python a dict as its keys. | `92aa6e4` | B | "Receives an array of values". Silent on other inputs. Checked in Python. | RC24 | probe. [438]. |
+| 37 | join | 1 | TypeScript | Too few values reached the joiner as `undefined`, so `a + b` gave NaN. | `92aa6e4` | B | Spec silent. This is how JavaScript calls work. | RC25 | probe. [438]. |
+| 38 | if-then | 1 | Python | Async form took an un-run coroutine as true, so "then" was always taken. | `7a99bc6` | A | "ifThenAsync — handles async predicates and branches". Checked. | RC11 | reading. Named in [407]. |
+| 39 | guard | 1 | TypeScript | A check that threw brought the whole guard down. | `2597844` | A | "Must be pure: no side effects, no mutation, no exceptions thrown"; S8 null input. | RC26 | unknown. |
+| 40 | guard | 1 | Go | Same, with a panic. | `2597844` | A | As row 39. | RC26 | unknown. |
+| 41 | guard | 1 | Python | Async form: an un-run check counted as passed. | `2597844` | A | "Async variant: guardAsync for async checks". Checked: a failing check returned ok. | RC11 | unknown. Same pattern as before, but the notes do not say. |
+| 42 | loop | 1 | Python | map_over, filter_by, reduce_into always passed the index. | `8f1fc84` | A | S1, S4, S6 as written raised TypeError. Checked. | RC16 | unknown. |
+| 43 | loop | 1 | Python | The three async forms took an un-run coroutine as the answer. | `8f1fc84` | A | "Async variants: mapOverAsync, filterByAsync, reduceIntoAsync". Checked. | RC11 | unknown. |
+| 44 | loop | 1 | TypeScript | iterateUntil with a limit that is not a number took no step; zero or less took one. | `8f1fc84` | B | "maxIter: integer (safety limit, default 10000)". The new rule ("zero or less takes no step") was written in the same commit. | RC27 | unknown. |
+| 45 | loop | 1 | TypeScript | mapOverAsync threw past `.catch()` when a plain function threw at once. | `8f1fc84` | B | Spec silent. Same fault as row 29. | RC20 | unknown. |
+| 46 | debounce | 1 | TypeScript, Python | Leading mode never fired the last call of a burst. | `1629eef` | A | S7: "calls → [1, 3]". The behaviour line ("fires on first call, then waits") was unclear and two existing tests said `[1]`; the scenario is explicit. | RC28 | probe. [459]: "reproduced". Lean model was being written at the same time [458]. |
+| 47 | debounce | 1 | Python | After a leading call, flush fired the same call again, even long after. | `1629eef` | A | "flush — executes immediately if pending"; S6 "Flush with nothing pending — no-op". A call already run was run twice. Checked by reading. | RC29 | probe. [459]. |
+| 48 | debounce | 1 | Python | Leading mode called fn while holding the lock; fn calling cancel hung. | `1629eef` | A | Spec silent, but a hang. The old code even says "Release lock before calling fn" and does not. Checked by reading. | RC30 | probe. [459]. |
+| 49 | debounce | 1 | Python, Go | A timer that had started to fire could fire a newer call early. | `1629eef` | A | S8: "No execution before delay". A narrow thread race; plausible from the old Python code, not reproduced by me. | RC31 | probe. [459]. |
+| 50 | debounce | 1 | TypeScript | A delay above 24.8 days, or infinite, fired after 1 ms. | `1629eef` | B | "delayMs: number". Silent on limits. | RC32 | probe. [459]. |
+| 51 | debounce | 1 | Go | Arguments were read at firing time, so a changed slice changed the call. | `1629eef` | B | "calls fn with the arguments from the LAST call". Silent on the caller changing them later. | RC33 | probe. [459]. |
+| 52 | debounce | 1 | Python | An infinite delay crashed the timer thread. | `1629eef` | B | Silent on infinity. The call never ran before or after; only the traceback is gone. | RC34 | probe. [459]. |
+| 53 | throttle | 1 | TypeScript | After a trailing firing the next call fired at once, 1 ms later. | `59cd0f1` | A | "intervalMs: number (minimum time between executions)". | RC35 | probe, Lean rule written first. [467], [468]. |
+| 54 | throttle | 1 | TypeScript | cancel reopened the gate. | `59cd0f1` | B | ".cancel() — cancels any pending trailing execution". Silent on the gate. An existing test was named "after .cancel(), next call fires immediately"; it was changed. | RC36 | probe, Lean rule written first. [468]. |
+| 55 | throttle | 1 | TypeScript | With a zero interval only one call in three fired. | `59cd0f1` | A | S9: "Zero interval — every call fires ... count → 3". | RC37 | probe, Lean rule written first. [468]. |
+| 56 | throttle | 1 | TypeScript, Python | No `leading` option. | `59cd0f1` | A | S10 uses "{ leading: false, trailing: true }" and could not be written. An omission; could be read as C. | RC38 | probe, Lean rule written first. [468]. |
+| 57 | throttle | 1 | TypeScript | An interval above 24.8 days let a call through every millisecond. | `59cd0f1` | B | Silent on limits. | RC32 | probe, Lean rule written first. [468]. |
+| 58 | throttle | 1 | Python | The first call was swallowed when the interval was longer than the machine's uptime; always for infinite or NaN. | `59cd0f1` | A | S1: "First call fires immediately". Old code started "last fired" at 0 on a clock that counts from boot. Checked by reading. The infinite and NaN part alone would be B. | RC39 | probe, Lean rule written first. [468]. |
+| 59 | throttle | 1 | Go | Arguments of the waiting call were read at firing time. | `59cd0f1` | B | As row 51. | RC33 | unknown. [468] confirms only TypeScript and Python items. |
+| 60 | throttle | 1 | Python, Go | A cancelled timer that had started to fire "is now ignored". | `59cd0f1` | B | No wrong outcome is shown. In the old Python code a cancel already emptied the waiting call. Hardening. | RC31 | unknown. Not among the six confirmed in [468]. |
+| 61 | defer | 1 | Python | Nothing was scheduled; the work ran only if awaited, and the delay started then. | `9cb48db` | A | S2: "defer(() => order.push("deferred")); ... await sleep(10); order → ["sync", "deferred"]". | RC40 | reading/probe. [477], [478], before the Lean model. |
+| 62 | defer | 1 | Python | Awaiting the promise twice raised RuntimeError. | `9cb48db` | A | "Returns a promise". A crash; same cause as row 61 (a bare coroutine). | RC40 | reading/probe. [478]. |
+| 63 | defer | 1 | Python | After cancel, the await still waited the whole delay. | `9cb48db` | B | S4: "cancel(); await promise → rejects with CancelledError". It did reject, late. Silent on when. Same cause as row 61. | RC40 | reading/probe. [478]. |
+| 64 | defer | 1 | Python | An async function was handed back un-run. | `9cb48db` | B | "fn: () → A". The spec names no async form for defer. Unsure A/B; chose B. | RC11 | reading/probe. [478]. |
+| 65 | defer | 1 | TypeScript | cancel with nobody awaiting ended the program (unhandled rejection). | `9cb48db` | A | S3 as written does exactly this. | RC41 | reading/probe. [478]. |
+| 66 | defer | 1 | TypeScript | A delay above 24.8 days ran after 1 ms. | `9cb48db` | B | Silent on limits. | RC32 | reading/probe. [478]. |
+| 67 | defer | 1 | Go | A delay above about 292 years wrapped negative and ran at once. | `9cb48db` | B | Silent on limits. | RC42 | unknown. [478] lists "two in TypeScript, five in Python", no Go item. |
+| 68* | result | 2 | TypeScript, Python, Go | equals said a result holding NaN was not equal to itself. | `cb8985f` | B | "equals(res1, res2, eqFn?)". Silent on NaN. Follows the level 0 rule, not this spec. | RC43 | reading. [486], then confirmed after the Lean laws [487]. |
+| 69* | result | 2 | TypeScript, Python, Go | unwrap turned the error into text; an object became "[object Object]". | `cb8985f` | B | "unwrap(Err("failed")) → ERROR: "failed"". The old message did carry the text. An improvement. | RC44 | reading. [486]. |
+| 70* | result | 2 | Go | Equals panicked on values `==` cannot compare (a slice inside an `any`). | `cb8985f` | A | A crash on a plain call. | RC45 | reading. [486]. |
+| 71* | result | 2 | Go | TryCatch let a panic through. | `cb8985f` | A | "tryCatch(fn) — Wrap imperative function that throws, return result". Go's function already returns an error, so B is arguable. | RC46 | reading. [486]. |
+| 72* | result | 2 | Python | A value that was no result was quietly treated as a failure. | `cb8985f` | B | Spec silent on wrong input. | RC47 | reading. [486]. |
+| 73* | result | 2 | TypeScript, Python | equals could not take a function to compare errors. | `cb8985f` | C | The spec gives one function: "equals(res1, res2, eqFn?)". A new option. | RC48 | reading. [486]. |
+
+\* Not in the 67.
+
+## 5. Summary
+
+### The counted 67
+
+| | Count |
+|---|---|
+| Class A (real against the spec, or a defect on any reading) | 35 |
+| Class B (spec silent, behaviour chosen) | 28 |
+| Class C (new feature) | 0 |
+| Class L (wrong spec statement) | 4 |
+| Distinct root causes | 42 |
+| Distinct root causes among class A | 21 |
+| Found by a proof or a law | 3 (rows 2, 3, 4) |
+| Found by reading the code or a probe script | 51 |
+| How found not shown | 13 |
+
+Per level: −3: 2. Level 0: 3. Level 1: 60 (58 code, 2 spec). Level 2: 1 (fetcher). Level 3: 1 (worker).
+
+Class by level: level −3 is 2 L. Level 0 is 3 B. Level 1 is 33 A, 25 B, 2 L. Levels 2 and 3 are 1 A each.
+
+### All 73 claimed (67 plus the six result items)
+
+A 37, B 31, C 1, L 4. Root causes 48, of which 23 have a class A item. Proof 3, reading or probe 57, unknown 13. Level 2 becomes 7.
+
+### What this means
+
+- 63 "bugs in code" is 35 real faults by my reading, and those are 21 different faults. The largest repeat is one Python fault counted 11 times (10 of them class A).
+- 28 of the 63 are choices where the spec said nothing: NaN, very long or infinite delays, zero or negative limits, wrong input types, shared inner data.
+- Of the 4 "wrong laws", 2 are false mathematical laws, 1 is a real contradiction inside a spec, and 1 is an example that fitted one language only.
+- No row was found by Lean rejecting something about the code. Lean never reads the code. Three rows came from a proof or a proved rule: the two level −3 laws, and the Python equals rule. In 6 throttle rows the Lean rule was written before the code was checked; in most other rounds the progress notes put the fixes before the proofs.
+- The repeats are not worthless. Each repeat was a separate place that needed a fix, and I confirmed many by running the old code. The fair headline is "about 21 distinct real faults, fixed in 35 places, plus 28 hardening choices and 4 spec corrections".
+
+## 6. Items I am least sure about
+
+1. **Rows 32 to 34, merge sharing inner data (B).** Many reviewers would call this a real bug. I chose B because the spec line ("does not mutate any input, always returns new") was met as written. If these count as A: 38 A, 25 B, and 22 class A root causes.
+2. **Row 1, NaN in compare (B).** Python's answer was not an order at all, which leans A. The spec was silent, and the task names NaN as a policy matter.
+3. **Rows 31 and 56, missing forms the spec asked for (A).** They are omissions, fixed by adding functions or options. They could be read as C.
+4. **Rows 29 and 45, TypeScript throw past `.catch()` (B).** A common source of real trouble, but the spec did not say.
+5. **Row 25, TypeScript reduce with explicit undefined (B).** The native `reduce` does tell the two cases apart, which leans A.
+6. **Rows 49 and 60, the stale timer.** Row 49 is A from reading the old Python code; I did not reproduce the race, and I did not read the Go side. Row 60 is B because no wrong outcome is shown.
+7. **Row 64, defer with an async function (B)**, though the same fault is A in ten other rows where the spec names an async form.
+8. **Row 71, Go TryCatch and panics (A).** B is arguable.
+9. **Rows 12 and 13 share one root cause (RC10)** and rows 61 to 63 share one (RC40). Splitting them would add 3 to the root cause count.
+10. **"How found" for timeout (rows 6 to 8).** Inferred from the order of two progress notes, not stated. 13 rows have no evidence either way.
+11. **Row 27 as an L item.** It is a clarification more than a wrong law.
+
+I did not run the old TypeScript or Go code. Rows marked "Checked" were run in Python or read line by line in the old source.
+
+```json
+{"claimed_total": 67, "items": 67, "class_A": 35, "class_B": 28, "class_C": 0, "class_L": 4, "distinct_root_causes": 42, "distinct_root_causes_class_A": 21, "found_by_proof": 3, "found_by_reading_or_probe": 51, "found_unknown": 13}
+```
+
+The JSON covers the counted 67. With the six uncounted result items: items 73, A 37, B 31, C 1, L 4, root causes 48 (23 in class A), proof 3, reading or probe 57, unknown 13.

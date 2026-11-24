@@ -30,7 +30,7 @@ the tools that use them.
 
 | Lean | Here | Standing |
 |---|---|---|
-| A proof can be re-checked by an independent checker | A log can be re-checked by three independent programs | **done, step 1** |
+| A proof can be re-checked by an independent checker | A log can be re-checked by three programs in three languages; one of them shares code with the tool that wrote the log | **done in part, step 1** |
 | The checker is small and its rules are stated exactly | `verify/README.md` states what "verified" means | **done, step 1** |
 | Every statement is checked, not just the ones someone remembered | Only actions that go through a gate are checked | step 3 |
 | Who proposed a proof does not matter | Who asked still matters and is only a typed name | step 2 |
@@ -50,3 +50,11 @@ the tools that use them.
 
 A way to know an action was wise. The checker shows that the rules were followed and by whom.
 Choosing the rules, and reading the evidence, stays with people.
+
+## What has not been shown (24 Nov 2026)
+
+- **The likeness to Lean is one idea, not the whole thing.** A small checker decides, not the proposer. Lean's checker decides whether a claim is true; this one decides whether named people signed and a check passed.
+- **The levels are proved one by one.** No theorem yet derives a property of the gate from the theorems of the chain and the record below it. "Trust carries upward" is the aim, not a result.
+- **The proofs are about models, not the code.** See "What proved means here" in the README.
+- **One user, one repository, one signed request.** That is the evidence of real use so far.
+- **The three checkers were written by one author**, and each calls its own language's keeper. See `verify/README.md`.

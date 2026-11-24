@@ -96,6 +96,18 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 
 Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record and result (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
+### What "proved" means here
+
+Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
+
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 418 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases.
+- **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle and defer the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle and defer are that machine, not a working timer.
+- **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
+- **Each level's proofs stand alone.** Nothing yet proves that the levels fit together, for example that the gate is sound given the chain below it. That is covered by end-to-end tests and one real use.
+- **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom or a theorem count in the documents that differs from the files fails the run.
+- **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices.
+
 ### Language-Native Patterns
 
 - **TypeScript**: Discriminated unions, generics, async/await, typed event maps, strict mode
@@ -143,7 +155,7 @@ Run the full factory: `python3 scripts/orchestrator.py build --auto`
 ## Running Tests
 
 ```bash
-# Everything: TypeScript, Python, Go, Rust, lunna, nolo and the README count check.
+# Everything: TypeScript, Python, Go, Rust, lunna, nolo, the README count check and the Lean proofs.
 # A language whose toolchain is not installed is skipped and listed as SKIP.
 npm test
 

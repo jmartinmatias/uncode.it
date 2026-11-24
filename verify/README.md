@@ -1,4 +1,4 @@
-# verify: check a gate log again, independently
+# verify: check a gate log again, with three programs
 
 A gate log says who asked for what, who approved, and what was done. This folder re-checks such a
 log from nothing but two files, with three separate programs that must all agree.
@@ -21,9 +21,16 @@ It needs no access to the machine that wrote the log, no secret key, and none of
 | TypeScript | Node's built-in | Node's built-in |
 | Go | standard library | standard library |
 
-They share a specification and nothing else. A fault in one, or in its libraries, would have to be
-matched by the same fault in the other two for a bad log to pass. At least two must run; a single
-verdict is reported as "not verified".
+A fault in one, or in its libraries, would have to be matched by the same fault in the other two
+for a bad log to pass. At least two must run; a single verdict is reported as "not verified".
+
+How independent they are, plainly:
+- They are three implementations in three languages with different hashing and signature libraries.
+- All three were written by one author from one specification, so a misreading of the spec would be shared.
+- Each one calls the keeper and gate bricks of its own language. A log written by the Python keeper (as
+  the XenHub tool does) is therefore re-checked in Python by the same code that wrote it. The TypeScript
+  and Go verdicts are the ones that come from different code.
+- A checker that shares no code with any keeper is step 5 in `LEAN-FOR-AGENTS.md`.
 
 ## What "verified" means, exactly
 
