@@ -1,0 +1,42 @@
+# pool: a fixed number of resources, shared. lunna has no resources and nothing waits, so this is
+# the rule, not the pooling: given the pool's state and what happens next, what is the new state
+# and who was served? It is the machine the Lean proofs use (pool section of Level2.lean).
+#
+# A state is {idle, in_use, waiting}: resources lying idle, resources handed out, and the line of
+# those waiting, first in line first. One thing happens at a time.
+let start = {idle: 0, in_use: 0, waiting: []}
+fn st(idle, in_use, waiting) = {idle: idle, in_use: in_use, waiting: waiting}
+# w asks for a resource. {served, state}.
+fn acquire(size, s, w) = if s.idle > 0 then {served: true, state: st(s.idle - 1, s.in_use + 1, s.waiting)} else if s.idle + s.in_use < size then {served: true, state: st(s.idle, s.in_use + 1, s.waiting)} else {served: false, state: st(s.idle, s.in_use, s.waiting + [w])}
+fn head(xs) = fold(xs, {got: false, v: nothing}, (a, x) => if a.got then a else {got: true, v: x}).v
+fn tail(xs) = fold(xs, {out: [], skipped: false}, (a, x) => if a.skipped then {out: a.out + [x], skipped: true} else {out: [], skipped: true}).out
+# A resource is given back. {to, state}: to is who it was handed to, or nothing.
+fn release(s) = if s.in_use == 0 then {state: s, to: nothing} else if len(s.waiting) > 0 then {state: st(s.idle, s.in_use, tail(s.waiting)), to: head(s.waiting)} else {state: st(s.idle + 1, s.in_use - 1, []), to: nothing}
+# w gives up waiting. Everyone else keeps their place.
+fn give_up(s, w) = st(s.idle, s.in_use, fold(s.waiting, {gone: false, out: []}, (a, x) => if !a.gone && x == w then {gone: true, out: a.out} else {gone: a.gone, out: a.out + [x]}).out)
+fn sound(size, s) = s.idle + s.in_use <= size && (len(s.waiting) == 0 || s.idle == 0 && s.in_use == size)
+fn nat(n) = if n < 0 then 0 - n else n
+# A history made from numbers: each step is an acquire, a release or a give-up. Returns the state.
+fn run(size, seed, n) = fold(range(nat(n) % 30), start, (s, i) => let x = (i * 7 + nat(seed) * (i + 1)) % 5 in if x < 3 then acquire(size, s, i).state else if x == 3 then release(s).state else give_up(s, head(s.waiting)))
+fn some_state(size, seed, n) = run(nat(size) % 4 + 1, seed, n)
+
+test "holdout 1, 4: an idle resource is reused, none is made" = acquire(3, st(1, 1, []), "a") == {served: true, state: st(0, 2, [])}
+test "with room left a new one is made at once" = acquire(3, st(0, 1, []), "a") == {served: true, state: st(0, 2, [])}
+test "holdout 2: a full pool makes nothing more, the asker joins the line" = acquire(2, st(0, 2, ["a"]), "b") == {served: false, state: st(0, 2, ["a", "b"])}
+test "a resource given back goes to the first in line" = release(st(0, 2, ["a", "b"])) == {state: st(0, 2, ["b"]), to: "a"}
+test "with nobody waiting it lies idle" = release(st(0, 2, [])) == {state: st(1, 1, []), to: nothing}
+test "giving back when nothing is out changes nothing" = release(st(2, 0, [])) == {state: st(2, 0, []), to: nothing}
+test "holdout 3: whoever gives up leaves the line, the rest keep their order" = give_up(st(0, 1, ["a", "b", "c"]), "b") == st(0, 1, ["a", "c"])
+test "five askers on a pool of two: two served, three in line" = fold(range(5), start, (s, i) => acquire(2, s, i).state) == st(0, 2, [2, 3, 4])
+law a_fresh_pool_is_sound(size: Int) = sound(nat(size), start) proved "pool_starts_sound"
+law asking_keeps_it_sound(size: Int, seed: Int, n: Int, w: Any) = let k = nat(size) % 4 + 1 in sound(k, acquire(k, run(k, seed, n), w).state) proved "pool_acquire_keeps_it_sound"
+law giving_back_keeps_it_sound(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in sound(k, release(run(k, seed, n)).state) proved "pool_release_keeps_it_sound"
+law giving_up_keeps_it_sound(size: Int, seed: Int, n: Int, w: Int) = let k = nat(size) % 4 + 1 in sound(k, give_up(run(k, seed, n), nat(w) % 30)) proved "pool_give_up_keeps_it_sound"
+law an_idle_resource_is_reused(size: Int, i: Int, u: Int, w: Any) = acquire(nat(size), st(nat(i) + 1, nat(u), []), w) == {served: true, state: st(nat(i), nat(u) + 1, [])} proved "pool_idle_resource_is_reused"
+law it_makes_one_while_there_is_room(u: Int, room: Int, w: Any) = acquire(nat(u) + nat(room) + 1, st(0, nat(u), []), w) == {served: true, state: st(0, nat(u) + 1, [])} proved "pool_makes_one_while_there_is_room"
+law full_means_wait(size: Int, over: Int, line: List, w: Any) = acquire(nat(size), st(0, nat(size) + nat(over), line), w) == {served: false, state: st(0, nat(size) + nat(over), line + [w])} proved "pool_full_means_wait"
+law release_serves_the_first_in_line(i: Int, u: Int, w: Any, rest: List) = release(st(nat(i), nat(u) + 1, [w] + rest)) == {state: st(nat(i), nat(u) + 1, rest), to: w} proved "pool_release_serves_the_first_in_line"
+law release_with_no_line_goes_idle(i: Int, u: Int) = release(st(nat(i), nat(u) + 1, [])) == {state: st(nat(i) + 1, nat(u), []), to: nothing} proved "pool_release_with_no_line_goes_idle"
+law release_of_nothing_changes_nothing(i: Int, line: List) = release(st(nat(i), 0, line)) == {state: st(nat(i), 0, line), to: nothing} proved "pool_release_of_nothing_changes_nothing"
+law release_then_acquire_makes_nothing(size: Int, i: Int, u: Int, w: Any) = acquire(nat(size), release(st(nat(i), nat(u) + 1, [])).state, w).state == st(nat(i), nat(u) + 1, []) proved "pool_release_then_acquire_makes_nothing"
+law giving_up_keeps_the_order(a: Int, w: Int, b: Int, rest: List) = a == w || give_up(st(0, 1, [a, w, b] + rest), w).waiting == [a, b] + rest proved "pool_give_up_keeps_the_order"

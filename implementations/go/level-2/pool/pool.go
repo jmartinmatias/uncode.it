@@ -9,6 +9,8 @@ package pool
 import (
 	"context"
 	"errors"
+	"reflect"
+	"sync"
 	"time"
 )
 
@@ -20,6 +22,13 @@ type Pool[T any] struct {
 	res     chan T
 	size    int
 	timeout time.Duration
+
+	// What is handed out. A resource can only be given back once per time it was taken:
+	// until 24 Nov 2026 releasing one twice put it in the pool twice, so two holders got
+	// the same resource and another one was lost.
+	mu   sync.Mutex
+	out  int
+	held map[any]int
 }
 
 // NewPool creates a Pool of the given size, pre-populating it with resources
@@ -59,6 +68,15 @@ func (p *Pool[T]) AcquireContext(ctx context.Context) (T, error) {
 
 	select {
 	case r := <-p.res:
+		p.mu.Lock()
+		p.out++
+		if key, ok := keyOf(r); ok {
+			if p.held == nil {
+				p.held = map[any]int{}
+			}
+			p.held[key]++
+		}
+		p.mu.Unlock()
 		return r, nil
 	case <-ctx.Done():
 		var zero T
@@ -72,10 +90,44 @@ func (p *Pool[T]) AcquireContext(ctx context.Context) (T, error) {
 // Release returns a resource to the pool. If the pool is already full the
 // resource is silently dropped.
 func (p *Pool[T]) Release(resource T) {
+	p.mu.Lock()
+	if p.out == 0 {
+		p.mu.Unlock()
+		return // nothing is out: an extra release cannot make the pool grow
+	}
+	if key, ok := keyOf(resource); ok {
+		if p.held[key] == 0 {
+			p.mu.Unlock()
+			return // not handed out, or already given back
+		}
+		p.held[key]--
+		if p.held[key] == 0 {
+			delete(p.held, key)
+		}
+	}
+	p.out--
+	p.mu.Unlock()
 	select {
 	case p.res <- resource:
 	default:
 	}
+}
+
+// keyOf gives a value usable to tell resources apart, when the resource's type allows
+// comparing (pointers, numbers, text). For other types only the count is checked.
+func keyOf[T any](resource T) (key any, ok bool) {
+	defer func() {
+		if recover() != nil {
+			key, ok = nil, false
+		}
+	}()
+	v := any(resource)
+	rt := reflect.TypeOf(v)
+	if rt == nil || !rt.Comparable() {
+		return nil, false
+	}
+	_ = map[any]int{v: 0} // panics for a comparable type holding something that is not
+	return v, true
 }
 
 // Size returns the number of resources currently available.

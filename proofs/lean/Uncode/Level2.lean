@@ -1,7 +1,7 @@
 import Uncode.Level1
 
 /-!
-# uncode.it, level 2, started: record, result, option, validator, circuit-breaker, fetcher
+# uncode.it, level 2, started: record, result, option, validator, circuit-breaker, fetcher, pool
 
 The file opens with record. Each later brick has its own section, with a note at its top on
 what its model covers. The fetcher section is proved from the level 1 retry and timeout theorems.
@@ -932,5 +932,140 @@ theorem fetcher_whole_limit_slow_then_good_times_out (limit max : Nat) (should :
   exact Nat.le_trans hslow (chainTime_at_least_each_attempt dur wait _ 1 (Nat.le_refl 1) h1)
 
 end fetcher
+
+/-! ## pool: a fixed number of resources, shared
+
+A pool owns at most `size` resources. Whoever asks gets an idle one, or a new one while there is
+room, or waits in line. A released resource goes to the first in line, or back to idle. The model
+counts resources and keeps the line; which resource is which is outside it. One thing happens at a
+time: two requests arriving at the very same instant are taken one after the other. -/
+
+section pool
+
+variable {ω : Type}
+
+/-- What a pool remembers: resources lying idle, resources handed out, and who is waiting, first in line first. -/
+structure PState (ω : Type) where
+  idle : Nat
+  inUse : Nat
+  waiting : List ω
+
+/-- A fresh pool: nothing made yet, nobody waiting. -/
+def pStart : PState ω := ⟨0, 0, []⟩
+
+/-- `w` asks for a resource. Gives the new state and whether `w` was served at once. -/
+def pAcquire (size : Nat) (s : PState ω) (w : ω) : PState ω × Bool :=
+  if s.idle > 0 then (⟨s.idle - 1, s.inUse + 1, s.waiting⟩, true)
+  else if s.idle + s.inUse < size then (⟨s.idle, s.inUse + 1, s.waiting⟩, true)
+  else (⟨s.idle, s.inUse, s.waiting ++ [w]⟩, false)
+
+/-- A resource is given back. Gives the new state and who it was handed to, if anyone. -/
+def pRelease (s : PState ω) : PState ω × Option ω :=
+  if s.inUse = 0 then (s, none)
+  else match s.waiting with
+    | w :: rest => (⟨s.idle, s.inUse, rest⟩, some w)
+    | [] => (⟨s.idle + 1, s.inUse - 1, []⟩, none)
+
+/-- `w` gives up waiting. Everyone else keeps their place. -/
+def pGiveUp [DecidableEq ω] (s : PState ω) (w : ω) : PState ω := ⟨s.idle, s.inUse, s.waiting.erase w⟩
+
+/-- What must always hold: never more resources than the size, and nobody waits while one lies idle
+or while there is room to make one. -/
+def pSound (size : Nat) (s : PState ω) : Prop :=
+  s.idle + s.inUse ≤ size ∧ (s.waiting ≠ [] → s.idle = 0 ∧ s.inUse = size)
+
+/-- A fresh pool is sound. -/
+theorem pool_starts_sound (size : Nat) : pSound size (pStart : PState ω) := by
+  simp [pSound, pStart]
+
+/-- Asking never breaks the promise: still at most `size` resources, and nobody waits needlessly. -/
+theorem pool_acquire_keeps_it_sound (size : Nat) (s : PState ω) (w : ω) (h : pSound size s) :
+    pSound size (pAcquire size s w).1 := by
+  obtain ⟨hle, hw⟩ := h
+  unfold pAcquire
+  by_cases hi : s.idle > 0
+  · simp only [hi, if_true, pSound]
+    refine ⟨by omega, fun hne => ?_⟩
+    have := hw hne
+    omega
+  · by_cases hr : s.idle + s.inUse < size
+    · simp only [hi, hr, if_false, if_true, pSound]
+      refine ⟨by omega, fun hne => ?_⟩
+      have := hw hne
+      omega
+    · simp only [hi, hr, if_false, pSound]
+      exact ⟨hle, fun _ => by omega⟩
+
+/-- Giving back never breaks the promise either. -/
+theorem pool_release_keeps_it_sound (size : Nat) (s : PState ω) (h : pSound size s) :
+    pSound size (pRelease s).1 := by
+  obtain ⟨hle, hw⟩ := h
+  unfold pRelease
+  by_cases h0 : s.inUse = 0
+  · simp [h0, pSound]
+    exact ⟨by omega, fun hne => by have := hw hne; omega⟩
+  · cases hq : s.waiting with
+    | nil => simp [h0, pSound]; omega
+    | cons w rest =>
+      have := hw (by simp [hq])
+      simp only [h0, if_false, pSound]
+      exact ⟨hle, fun _ => this⟩
+
+/-- Giving up a place in line never breaks it. -/
+theorem pool_give_up_keeps_it_sound [DecidableEq ω] (size : Nat) (s : PState ω) (w : ω) (h : pSound size s) :
+    pSound size (pGiveUp s w) := by
+  obtain ⟨hle, hw⟩ := h
+  refine ⟨hle, fun hne => hw ?_⟩
+  intro hnil
+  simp [pGiveUp, hnil] at hne
+
+/-- An idle resource is handed over at once, and none is made. -/
+theorem pool_idle_resource_is_reused (size : Nat) (s : PState ω) (w : ω) (h : s.idle > 0) :
+    pAcquire size s w = (⟨s.idle - 1, s.inUse + 1, s.waiting⟩, true) := by
+  simp [pAcquire, h]
+
+/-- With nothing idle and room left, a new one is made and handed over at once. -/
+theorem pool_makes_one_while_there_is_room (size : Nat) (s : PState ω) (w : ω)
+    (h0 : s.idle = 0) (hr : s.inUse < size) :
+    pAcquire size s w = (⟨0, s.inUse + 1, s.waiting⟩, true) := by
+  simp [pAcquire, h0, hr]
+
+/-- A full pool makes nothing more: the asker joins the end of the line and the counts do not move. -/
+theorem pool_full_means_wait (size : Nat) (s : PState ω) (w : ω) (h0 : s.idle = 0) (hf : size ≤ s.inUse) :
+    pAcquire size s w = (⟨0, s.inUse, s.waiting ++ [w]⟩, false) := by
+  have : ¬ (s.inUse < size) := by omega
+  simp [pAcquire, h0, this]
+
+/-- A resource given back goes straight to the first in line: it never lies idle while someone waits. -/
+theorem pool_release_serves_the_first_in_line (s : PState ω) (w : ω) (rest : List ω)
+    (hu : s.inUse ≠ 0) (hq : s.waiting = w :: rest) :
+    pRelease s = (⟨s.idle, s.inUse, rest⟩, some w) := by
+  simp [pRelease, hu, hq]
+
+/-- With nobody waiting, a resource given back lies idle for the next asker. -/
+theorem pool_release_with_no_line_goes_idle (s : PState ω) (hu : s.inUse ≠ 0) (hq : s.waiting = []) :
+    pRelease s = (⟨s.idle + 1, s.inUse - 1, []⟩, none) := by
+  simp [pRelease, hu, hq]
+
+/-- Giving back when nothing is out changes nothing: a pool cannot be made to grow by extra releases. -/
+theorem pool_release_of_nothing_changes_nothing (s : PState ω) (hu : s.inUse = 0) :
+    pRelease s = (s, none) := by
+  simp [pRelease, hu]
+
+/-- What was given back and then asked for again is the same resource: nothing new is made. -/
+theorem pool_release_then_acquire_makes_nothing (size : Nat) (s : PState ω) (w : ω)
+    (hu : s.inUse ≠ 0) (hq : s.waiting = []) :
+    (pAcquire size (pRelease s).1 w).1 = ⟨s.idle, s.inUse, []⟩ := by
+  have : s.inUse - 1 + 1 = s.inUse := by omega
+  simp [pRelease, pAcquire, hu, hq, this]
+
+/-- Whoever gives up leaves the line, and the order of everyone else is kept. -/
+theorem pool_give_up_keeps_the_order [DecidableEq ω] (s : PState ω) (a w b : ω) (rest : List ω)
+    (hq : s.waiting = a :: w :: b :: rest) (haw : a ≠ w) :
+    (pGiveUp s w).waiting = a :: b :: rest := by
+  have hne : (a == w) = false := by simpa using haw
+  simp [pGiveUp, hq, hne]
+
+end pool
 
 end Uncode.L2

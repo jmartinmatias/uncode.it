@@ -214,3 +214,113 @@ for name, obj in list(globals().items()):
 
 print(f"\npool: {passed} passed, {failed} failed")
 assert failed == 0, f"{failed} tests failed"
+
+
+# Rules proved in Lean (pool section of proofs/lean/Uncode/Level2.lean), about a model.
+# These tests hold this code to them.
+
+def _counted(size, **kw):
+    made = []
+
+    def create():
+        made.append(object())
+        return made[-1]
+
+    return Pool(create, PoolOptions(size=size, min_size=0, **kw)), made
+
+
+def test_rule_never_more_resources_than_the_size_however_many_ask_at_once():
+    for size in (1, 2, 3):
+        p, made = _counted(size, timeout=0.05)
+        got, errors = [], []
+
+        def ask():
+            try:
+                got.append(p.acquire())
+            except PoolTimeoutError as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=ask) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(made) == size and len(got) == size and len(errors) == 6 - size
+        assert len({id(r) for r in got}) == size  # no resource handed to two holders
+
+
+def test_rule_an_idle_resource_is_reused_and_none_is_made():
+    p, made = _counted(3)
+    a = p.acquire()
+    p.release(a)
+    assert p.acquire() is a
+    assert len(made) == 1
+
+
+def test_rule_a_full_pool_waits_and_is_served_by_the_next_release():
+    p, made = _counted(1, timeout=1)
+    a = p.acquire()
+    served = []
+    t = threading.Thread(target=lambda: served.append(p.acquire()))
+    t.start()
+    time.sleep(0.03)
+    assert served == [] and len(made) == 1
+    p.release(a)
+    t.join(1)
+    assert served == [a] and len(made) == 1
+
+
+def test_rule_giving_back_what_is_not_out_is_refused():
+    p, made = _counted(1)
+    a = p.acquire()
+    p.release(a)
+    for extra in (a, object()):
+        try:
+            p.release(extra)
+            assert False, "an extra release was accepted"
+        except PoolError:
+            pass
+    assert p.acquire() is a and len(made) == 1
+
+
+def test_rule_released_after_close_is_destroyed_not_dropped():
+    destroyed = []
+    p = Pool(object, PoolOptions(size=1, min_size=0, on_destroy=destroyed.append))
+    r = p.acquire()
+    p.close()
+    p.release(r)
+    assert destroyed == [r]
+
+
+def test_rule_async_pool_follows_the_same_rules():
+    async def main():
+        made = []
+
+        async def create():
+            await asyncio.sleep(0.002)
+            made.append(object())
+            return made[-1]
+
+        p = AsyncPool(lambda: create(), PoolOptions(size=2, min_size=0, timeout=0.05))
+        start = time.monotonic()
+        a = await p.acquire()
+        b = await p.acquire()
+        # Until 24 Nov 2026 each of these first waited 0.1 s for an idle resource.
+        assert time.monotonic() - start < 0.08
+        results = await asyncio.gather(*(p.acquire() for _ in range(3)), return_exceptions=True)
+        assert all(isinstance(r, PoolTimeoutError) for r in results) and len(made) == 2
+
+        waiter = asyncio.ensure_future(p.acquire(timeout=1))
+        await asyncio.sleep(0.01)
+        assert not waiter.done()
+        await p.release(a)
+        assert await waiter is a  # the one given back goes to whoever waits
+        await p.release(a)
+        assert await p.acquire() is a and len(made) == 2  # an idle one is reused
+        destroyed = []
+        p.options.on_destroy = destroyed.append
+        await p.close()
+        await p.release(b)
+        assert b in destroyed
+
+    asyncio.run(main())

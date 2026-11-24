@@ -4,6 +4,7 @@
 pub mod circuit_breaker;
 pub mod fetcher;
 pub mod option;
+pub mod pool;
 pub mod record;
 pub mod result;
 pub mod validator;

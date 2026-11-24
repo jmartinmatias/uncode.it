@@ -70,6 +70,8 @@ export function pool<T>(
   const waiters: Array<{ resolve: (resource: T) => void; reject: (error: Error) => void }> = []
   let totalCreated = 0
   let closed = false
+  // Resources being made or being health-checked: not idle, not handed out, but real.
+  let busy = 0
 
   const createResource = async (): Promise<T> => {
     const resource = await createFn()
@@ -96,7 +98,16 @@ export function pool<T>(
 
       while (available.length > 0) {
         const resource = available.pop()!
-        if (await isHealthy(resource)) {
+        // While it is being checked the resource is in neither list. It still counts
+        // against the size, or another caller would see room that is not there.
+        busy++
+        let healthy: boolean
+        try {
+          healthy = await isHealthy(resource)
+        } finally {
+          busy--
+        }
+        if (healthy) {
           inUse.add(resource)
           return resource
         }
@@ -104,10 +115,18 @@ export function pool<T>(
         await destroyResource(resource)
       }
 
-      if (inUse.size + available.length < maxSize) {
-        const resource = await createResource()
-        inUse.add(resource)
-        return resource
+      if (inUse.size + available.length + busy < maxSize) {
+        // The slot is taken before the wait for the new resource. Until 24 Nov 2026 it was
+        // taken after, so callers arriving together all saw room: a pool of size 2 asked
+        // five times at once made five resources.
+        busy++
+        try {
+          const resource = await createResource()
+          inUse.add(resource)
+          return resource
+        } finally {
+          busy--
+        }
       }
 
       return new Promise<T>((resolve, reject) => {

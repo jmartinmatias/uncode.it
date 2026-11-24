@@ -144,3 +144,95 @@ func TestPool(t *testing.T) {
 		}
 	})
 }
+
+// Rules proved in Lean (pool section of proofs/lean/Uncode/Level2.lean), about a model.
+// These tests hold this code to them.
+func TestProvedRules(t *testing.T) {
+	newPool := func(size, timeoutMs int) (*Pool[*int], *int) {
+		made := 0
+		return NewPool(func() *int { made++; v := made; return &v }, size, timeoutMs), &made
+	}
+
+	t.Run("never more resources than the size, however many ask at once", func(t *testing.T) {
+		p, made := newPool(2, 40)
+		var granted, timedOut int32
+		var wg sync.WaitGroup
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := p.Acquire(); err == nil {
+					atomic.AddInt32(&granted, 1)
+				} else if errors.Is(err, ErrAcquireTimeout) {
+					atomic.AddInt32(&timedOut, 1)
+				}
+			}()
+		}
+		wg.Wait()
+		if *made != 2 || granted != 2 || timedOut != 4 {
+			t.Errorf("made=%d granted=%d timedOut=%d", *made, granted, timedOut)
+		}
+	})
+
+	t.Run("an idle resource is reused; a full pool waits and is served by the next release", func(t *testing.T) {
+		p, made := newPool(1, 1000)
+		a, _ := p.Acquire()
+		served := make(chan *int, 1)
+		go func() { r, _ := p.Acquire(); served <- r }()
+		select {
+		case <-served:
+			t.Fatal("served while the pool was full")
+		case <-time.After(20 * time.Millisecond):
+		}
+		p.Release(a)
+		if r := <-served; r != a || *made != 1 {
+			t.Errorf("got another resource, or one was made: made=%d", *made)
+		}
+	})
+
+	t.Run("giving back twice, or giving back a stranger, cannot grow the pool or share a resource", func(t *testing.T) {
+		// Until 24 Nov 2026: Release(a) twice put a in the pool twice. Two holders then got
+		// the same resource and b was lost.
+		p, _ := newPool(2, 30)
+		a, _ := p.Acquire()
+		b, _ := p.Acquire()
+		p.Release(a)
+		p.Release(a)
+		stranger := 99
+		p.Release(&stranger)
+		if p.Size() != 1 {
+			t.Fatalf("pool holds %d idle resources, want 1", p.Size())
+		}
+		x, _ := p.Acquire()
+		if x != a {
+			t.Error("did not get a back")
+		}
+		if _, err := p.Acquire(); !errors.Is(err, ErrAcquireTimeout) {
+			t.Error("a third resource appeared")
+		}
+		p.Release(b)
+		p.Release(x)
+		if p.Size() != 2 {
+			t.Errorf("after giving both back the pool holds %d", p.Size())
+		}
+	})
+
+	t.Run("a release when nothing is out changes nothing", func(t *testing.T) {
+		p, _ := newPool(1, 10)
+		stranger := 7
+		p.Release(&stranger)
+		if p.Size() != 1 {
+			t.Errorf("size %d", p.Size())
+		}
+	})
+
+	t.Run("resources of a kind that cannot be compared are still limited by count", func(t *testing.T) {
+		p := NewPool(func() []int { return []int{1} }, 1, 10)
+		r, _ := p.Acquire()
+		p.Release(r)
+		p.Release(r)
+		if p.Size() != 1 {
+			t.Errorf("size %d", p.Size())
+		}
+	})
+}

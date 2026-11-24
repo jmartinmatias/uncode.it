@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Pool — Reasoning Pattern
@@ -49,6 +49,15 @@ Another example: a team has three senior reviewers who can approve designs. A fo
 - **Scheduler** — Schedule when resources are acquired and released
 - **Timeout** — Set a maximum wait time for resource acquisition
 - **Batch** — Group requests to use a pooled resource more efficiently per acquisition
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`pool_*`) about a model; implementations are tested against them.
+- **Never hold more than the agreed number.** Count a thing from the moment you start making it, not from the moment it is ready.
+- **Reuse before you make.** If one lies idle, hand that one over.
+- **When all are out, the asker waits in line.** Do not make an extra "just this once".
+- **What comes back goes to whoever has waited longest.** It does not lie idle while someone waits.
+- **A thing can be given back only once per time it was taken.**
+- **Whoever stops waiting leaves the line without disturbing the others.**
 
 ## Antidote
 Pool-thinking assumes the resource is truly limited and reusable. If the "resource" can actually be created cheaply on demand (it just feels expensive), you're adding unnecessary queuing overhead. Verify the constraint is real before pooling. Also, if resources degrade with reuse (unlike database connections), pooling masks the need for renewal.

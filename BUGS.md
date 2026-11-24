@@ -253,9 +253,14 @@ From here on each brick's findings are written down in three classes at the time
 | 91 | fetcher | 2 | TypeScript | An error the request layer raised itself was reported as "Request timed out" if it was a TimeoutError. | same | A | SPEC law "Error type preservation: network vs validation vs timeout". Same fault as the earlier timeout and retry rows (the work's own TimeoutError taken for the limit). | RC07 (the same fault, now in TypeScript) | reading, then a repro. |
 | 92 | fetcher | 2 | TypeScript | After the caller was told "timed out", the retry chain went on sending requests. | same | B | Spec silent on what happens to the chain after the limit. | RC61 | reading, then a repro: 2 requests sent at the answer, 6 in the end. |
 | 93 | fetcher | 2 | Go | An answer in the 400s skipped the fallback. | same | B | SCENARIOS S5 "Fallback used after retries exhausted" does not say what a non-retried failure does. | RC62 | reading, with the Lean rule "the fallback decides after failure" in hand. |
+| 94 | pool | 2 | spec | SPEC.md describes a pool of resources (acquire, release); SCENARIOS.md describes a limiter for running tasks (`pool(2).map`, `run`, `drain`, `clear`). All three built the first; the second exists in no language. | pool commit, 24 Nov 2026 | L | Both read from the files as they stood. Written into the spec; the limiter was not built. | RC63 | reading. |
+| 95 | pool | 2 | TypeScript | More resources than the size when several asked at once: size 2, five askers, five resources made. | same | A | SPEC option "size: n — pool size". | RC64 | reading, then a repro. |
+| 96 | pool | 2 | Go | A resource given back twice went into the pool twice: two holders got the same one and another was lost. | same | B | Spec silent on a double release. | RC65 | reading with the Lean rule "an extra release changes nothing" in hand, then a repro. |
+| 97 | pool | 2 | Python | The async acquire waited 0.1 s for an idle resource before making one, every time; its limit ran 0.1 s long. | same | B | Spec gives no timing. Measured: 101 ms for the first acquire on an empty pool. | RC66 | reading, then a measurement. |
+| 98 | pool | 2 | Python | A resource given back after close was dropped without `on_destroy`. | same | B | SPEC holdout 5 "Cleanup on error" is the nearest line; it does not cover this. | RC67 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
 Also added and not counted as errors (new parts, so that every language has both limits): TypeScript `attemptTimeout`, `fallbackFn` and `fallback()`; Python `total_timeout`.
 
-Running figures with these twenty: 93 items; A 45, B 40, C 1, L 7; 62 distinct root causes.
+Running figures with these twenty-five: 98 items; A 46, B 43, C 1, L 8; 67 distinct root causes.

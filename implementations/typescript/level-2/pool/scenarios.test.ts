@@ -203,6 +203,89 @@ async function run() {
       && pte.name === 'PoolTimeoutError' && pte instanceof PoolError
   })
 
+  // Rules proved in Lean (pool section of proofs/lean/Uncode/Level2.lean), about a model.
+  // This code is tested against them.
+  const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+  const counted = (size: number, timeout = 200) => {
+    const log = { made: 0 }
+    const p = pool(async () => { await pause(3); return { id: ++log.made } }, { size, timeout })
+    return { p, log }
+  }
+
+  await test('rule: never more resources than the size, however many ask at once', async () => {
+    for (const size of [1, 2, 3]) {
+      const { p, log } = counted(size, 60)
+      const settled = await Promise.allSettled([1, 2, 3, 4, 5, 6].map(() => p.acquire()))
+      const granted = settled.filter(r => r.status === 'fulfilled').length
+      if (log.made !== size || granted !== size || p.stats().inUse !== size) return false
+    }
+    return true
+  })
+
+  await test('rule: an idle resource is reused, and none is made', async () => {
+    const { p, log } = counted(3)
+    const a = await p.acquire()
+    p.release(a)
+    const b = await p.acquire()
+    return a === b && log.made === 1
+  })
+
+  await test('rule: a full pool makes nothing more; the asker waits and is served by the next release', async () => {
+    const { p, log } = counted(1)
+    const a = await p.acquire()
+    let served: unknown = null
+    const waiting = p.acquire().then(r => { served = r })
+    await pause(15)
+    const stillWaiting = served === null && log.made === 1
+    p.release(a)
+    await waiting
+    return stillWaiting && served === a && p.stats().available === 0 && p.stats().inUse === 1
+  })
+
+  await test('rule: a resource given back goes to the first in line', async () => {
+    const { p } = counted(1)
+    const a = await p.acquire()
+    const order: string[] = []
+    const first = p.acquire().then(r => { order.push('first'); return r })
+    const second = p.acquire().then(r => { order.push('second'); return r })
+    await pause(10)
+    p.release(a)
+    const r1 = await first
+    p.release(r1)
+    await second
+    return order.join() === 'first,second'
+  })
+
+  await test('rule: with nobody waiting, a resource given back lies idle', async () => {
+    const { p } = counted(2)
+    const a = await p.acquire()
+    p.release(a)
+    return p.stats().available === 1 && p.stats().inUse === 0
+  })
+
+  await test('rule: giving back what is not out is refused, so extra releases cannot grow the pool', async () => {
+    const { p, log } = counted(1)
+    const a = await p.acquire()
+    p.release(a)
+    let refused = 0
+    try { p.release(a) } catch { refused++ }
+    try { p.release({ id: 99 }) } catch { refused++ }
+    const b = await p.acquire()
+    return refused === 2 && b === a && log.made === 1 && p.stats().available === 0
+  })
+
+  await test('rule: whoever gives up waiting leaves the line, and the next in line is still served', async () => {
+    const { p } = counted(1, 30)
+    const a = await p.acquire()
+    const impatient = p.acquire().then(() => 'served', () => 'gave up')
+    await pause(50)
+    const patient = pool(async () => 0, { size: 1 }) // unrelated pool: instances do not share a line
+    void patient
+    const next = p.acquire()
+    p.release(a)
+    return (await impatient) === 'gave up' && (await next) === a
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`pool: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

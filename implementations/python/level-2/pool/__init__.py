@@ -13,6 +13,7 @@ Eager initialisation:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import threading
 import time
@@ -191,8 +192,16 @@ class Pool(Generic[T]):
                 self._condition.wait(timeout=remaining)
 
     def release(self, resource: T) -> None:
-        """Return a resource to the pool."""
+        """Return a resource to the pool. After close it is destroyed instead of kept."""
         if self._closed:
+            # Until 24 Nov 2026 a resource given back after close was dropped without
+            # on_destroy ever being called for it.
+            with self._condition:
+                for pr in list(self._in_use):
+                    if pr.resource is resource:
+                        self._in_use.discard(pr)
+                        self._destroy_resource(pr)
+                        break
             return
 
         with self._condition:
@@ -286,15 +295,17 @@ class AsyncPool(Generic[T]):
         self._available: asyncio.Queue[PooledResource[T]] = asyncio.Queue()
         self._in_use: set[PooledResource[T]] = set()
         self._lock = asyncio.Lock()
+        # Waiters sleep on this until a resource is given back.
+        self._freed = asyncio.Condition(self._lock)
         self._closed = False
         self._total_created = 0
         self._total_destroyed = 0
 
     async def _create_resource(self) -> PooledResource[T]:
-        if asyncio.iscoroutinefunction(self.create_fn):
-            raw = await self.create_fn()
-        else:
-            raw = self.create_fn()
+        raw = self.create_fn()
+        if inspect.isawaitable(raw):
+            # Also a plain function that hands back something to wait for.
+            raw = await raw
         pooled = PooledResource(raw)
         self._total_created += 1
         if self.options.on_create is not None:
@@ -302,64 +313,67 @@ class AsyncPool(Generic[T]):
         return pooled
 
     async def acquire(self, timeout: Optional[float] = None) -> T:
-        """Acquire a resource asynchronously."""
+        """Acquire a resource asynchronously.
+
+        An idle resource is handed over at once; with none idle and room left a new one is
+        made at once; otherwise the caller waits for a release, at most *timeout* seconds.
+        Until 24 Nov 2026 every acquire that had to make a resource first waited 0.1 s for
+        an idle one, and the limit was 0.1 s longer than asked.
+        """
         if self._closed:
             raise PoolError("Pool is closed")
 
-        effective_timeout = timeout or self.options.timeout
+        effective_timeout = self.options.timeout if timeout is None else timeout
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + effective_timeout
 
-        try:
-            pooled = await asyncio.wait_for(self._available.get(), timeout=0.1)
-            pooled.in_use = True
-            pooled.mark_used()
-            async with self._lock:
-                self._in_use.add(pooled)
-            if self.options.on_acquire is not None:
-                self.options.on_acquire(pooled.resource)
-            return pooled.resource
-        except asyncio.TimeoutError:
-            pass
-
-        async with self._lock:
-            current = len(self._in_use) + self._available.qsize()
-            if current < self.options.size:
-                pooled = await self._create_resource()
-                pooled.in_use = True
-                pooled.mark_used()
-                self._in_use.add(pooled)
-                if self.options.on_acquire is not None:
-                    self.options.on_acquire(pooled.resource)
-                return pooled.resource
-
-        try:
-            pooled = await asyncio.wait_for(self._available.get(), timeout=effective_timeout)
-            pooled.in_use = True
-            pooled.mark_used()
-            async with self._lock:
-                self._in_use.add(pooled)
-            return pooled.resource
-        except asyncio.TimeoutError:
-            raise PoolTimeoutError("Timeout waiting for resource")
+        async with self._freed:
+            while True:
+                pooled: Optional[PooledResource[T]] = None
+                try:
+                    pooled = self._available.get_nowait()
+                except asyncio.QueueEmpty:
+                    if len(self._in_use) + self._available.qsize() < self.options.size:
+                        pooled = await self._create_resource()
+                if pooled is not None:
+                    pooled.in_use = True
+                    pooled.mark_used()
+                    self._in_use.add(pooled)
+                    if self.options.on_acquire is not None:
+                        self.options.on_acquire(pooled.resource)
+                    return pooled.resource
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise PoolTimeoutError("Timeout waiting for resource")
+                try:
+                    await asyncio.wait_for(self._freed.wait(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    raise PoolTimeoutError("Timeout waiting for resource") from None
 
     async def release(self, resource: T) -> None:
-        """Release a resource back to the pool."""
-        if self._closed:
-            return
-
-        async with self._lock:
+        """Release a resource back to the pool. After close it is destroyed instead of kept."""
+        async with self._freed:
             pooled = None
             for pr in self._in_use:
                 if pr.resource is resource:
                     pooled = pr
                     break
             if pooled is None:
+                if self._closed:
+                    return
                 raise PoolError("Resource not found in pool")
+
             self._in_use.discard(pooled)
             pooled.in_use = False
+            if self._closed:
+                if self.options.on_destroy is not None:
+                    self.options.on_destroy(pooled.resource)
+                self._total_destroyed += 1
+                return
             if self.options.on_release is not None:
                 self.options.on_release(resource)
-
-        await self._available.put(pooled)
+            self._available.put_nowait(pooled)
+            self._freed.notify()
 
     async def close(self) -> None:
         """Close the async pool."""

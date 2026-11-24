@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 183 definitions and 486 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 189 definitions and 498 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -792,7 +792,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Res`. 45 definitions, 96 theorems.
+`import Uncode.Level2`, namespace `Res`. 51 definitions, 108 theorems.
 
 
 ### record
@@ -989,6 +989,33 @@ Theorems:
 - `fetcher_whole_limit_too_late`: A chain that runs past the limit times out, whatever its attempts gave.
 - `fetcher_per_attempt_slow_then_good_succeeds`: Scenario S10: the first attempt is too slow, the second is quick and good.
 - `fetcher_whole_limit_slow_then_good_times_out`: The same run under SPEC.md's law (one limit over the whole chain) times out instead.
+
+### pool: a fixed number of resources, shared
+
+
+Definitions:
+
+- `PState`: What a pool remembers: resources lying idle, resources handed out, and who is waiting, first in line first.
+- `pStart`: A fresh pool: nothing made yet, nobody waiting.
+- `pAcquire`: `w` asks for a resource.
+- `pRelease`: A resource is given back.
+- `pGiveUp`: `w` gives up waiting.
+- `pSound`: What must always hold: never more resources than the size, and nobody waits while one lies idle or while there is room to make one.
+
+Theorems:
+
+- `pool_starts_sound`: A fresh pool is sound.
+- `pool_acquire_keeps_it_sound`: Asking never breaks the promise: still at most `size` resources, and nobody waits needlessly.
+- `pool_release_keeps_it_sound`: Giving back never breaks the promise either.
+- `pool_give_up_keeps_it_sound`: Giving up a place in line never breaks it.
+- `pool_idle_resource_is_reused`: An idle resource is handed over at once, and none is made.
+- `pool_makes_one_while_there_is_room`: With nothing idle and room left, a new one is made and handed over at once.
+- `pool_full_means_wait`: A full pool makes nothing more: the asker joins the end of the line and the counts do not move.
+- `pool_release_serves_the_first_in_line`: A resource given back goes straight to the first in line: it never lies idle while someone waits.
+- `pool_release_with_no_line_goes_idle`: With nobody waiting, a resource given back lies idle for the next asker.
+- `pool_release_of_nothing_changes_nothing`: Giving back when nothing is out changes nothing: a pool cannot be made to grow by extra releases.
+- `pool_release_then_acquire_makes_nothing`: What was given back and then asked for again is the same resource: nothing new is made.
+- `pool_give_up_keeps_the_order`: Whoever gives up leaves the line, and the order of everyone else is kept.
 
 ## Level 3: the gate
 
