@@ -162,12 +162,14 @@ async function run() {
   })
 
   // S16: leading option — intermediate calls in burst do not fire
-  await test('S16: leading option — intermediate calls in burst do not fire', async () => {
-    let calls = 0
-    const d = debounce(() => { calls++ }, 50, { leading: true })
-    d(); d(); d()
+  // Until 24 Nov 2026 this test expected one firing, against the spec's scenario S7, which Go followed.
+  await test('S16: leading option — middle calls of a burst do not fire, the last one does (spec S7)', async () => {
+    const calls: number[] = []
+    const d = debounce((x: number) => { calls.push(x) }, 50, { leading: true })
+    d(1); d(2); d(3)
+    const atOnce = calls.join()
     await delay(80)
-    return calls === 1
+    return atOnce === '1' && calls.join() === '1,3'
   })
 
   // S17: .cancel() on leading debounce prevents cooldown reset
@@ -206,6 +208,85 @@ async function run() {
     d()
     await delay(50)
     return calls === 1
+  })
+
+  // Rules proved in Lean (debounce section of proofs/lean/Uncode/Level1.lean)
+  await test('spec S11: leading, a single call fires once, not again when the timer runs out', async () => {
+    const calls: number[] = []
+    const d = debounce((x: number) => { calls.push(x) }, 20, { leading: true })
+    d(1)
+    await delay(50)
+    return calls.join() === '1'
+  })
+
+  await test('spec S12: flush fires the waiting call once; the timer does not fire it again', async () => {
+    const calls: number[] = []
+    const d = debounce((x: number) => { calls.push(x) }, 20)
+    d(1); d(2)
+    d.flush(); d.flush()
+    await delay(50)
+    return calls.join() === '2'
+  })
+
+  await test('spec S13: leading, flush ends the burst, so the next call fires at once', async () => {
+    const calls: number[] = []
+    const d = debounce((x: number) => { calls.push(x) }, 40, { leading: true })
+    d(1); d.flush(); d(2)
+    const atOnce = calls.join()
+    d.cancel()
+    return atOnce === '1,2'
+  })
+
+  await test('spec S14: it never fires more often than it was called', async () => {
+    let fired = 0; let called = 0
+    const d = debounce(() => { fired++ }, 5, { leading: true })
+    for (let i = 0; i < 20; i++) {
+      d(); called++
+      if (i % 3 === 0) d.flush()
+      if (i % 5 === 0) d.cancel()
+      if (i % 4 === 0) await delay(8)
+    }
+    await delay(20)
+    return fired <= called && fired > 0
+  })
+
+  await test('spec S16: a delay that is not a number, or below zero, counts as 0', async () => {
+    const calls: number[] = []
+    debounce((x: number) => { calls.push(x) }, NaN)(1)
+    debounce((x: number) => { calls.push(x) }, -50)(2)
+    debounce((x: number) => { calls.push(x) }, 'soon' as unknown as number)(3)
+    const before = calls.length
+    await delay(20)
+    return before === 0 && calls.slice().sort().join() === '1,2,3'
+  })
+
+  await test('spec S17: a delay too long for one timer does not fire at once; an infinite one fires only by flush', async () => {
+    const calls: number[] = []
+    const month = debounce((x: number) => { calls.push(x) }, 30 * 24 * 3600 * 1000)
+    const never = debounce((x: number) => { calls.push(x) }, Infinity)
+    month(1); never(2)
+    await delay(30)
+    const early = calls.length
+    never.flush()
+    month.cancel()
+    return early === 0 && calls.join() === '2'
+  })
+
+  await test('spec S18: the function may cancel, flush or call the debounced function from inside itself', async () => {
+    const calls: number[] = []
+    const d = debounce((x: number) => { calls.push(x); d.cancel(); d.flush(); if (x < 2) d(x + 1) }, 10, { leading: true })
+    d(1)
+    await delay(40)
+    return calls.join() === '1,2'
+  })
+
+  await test('spec S19: leading, a function that throws leaves nothing waiting to be flushed', async () => {
+    let runs = 0
+    const d = debounce(() => { runs++; throw new Error('boom') }, 20, { leading: true })
+    try { d() } catch { /* the caller sees the error */ }
+    d.flush()
+    await delay(40)
+    return runs === 1
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

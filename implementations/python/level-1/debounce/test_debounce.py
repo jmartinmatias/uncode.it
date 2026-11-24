@@ -136,8 +136,11 @@ class TestDebounceLeading:
         # Should have fired immediately
         assert calls == ["immediate"]
 
-    def test_leading_should_not_fire_again_during_wait_period(self):
-        """Leading mode: subsequent calls in burst should NOT fire."""
+    def test_leading_fires_first_and_last_of_a_burst(self):
+        """Leading mode, spec S7: the first call fires at once, the last one when the burst ends.
+
+        Until 24 Nov 2026 this test expected ["first"] only, against the spec's own scenario.
+        """
         calls = []
         d = debounce(calls.append, delay_ms=DELAY, leading=True)
 
@@ -148,7 +151,7 @@ class TestDebounceLeading:
         d("third")   # Still within delay
 
         time.sleep((DELAY + 40) / 1000)  # Wait out the delay
-        assert calls == ["first"]  # Only first fired
+        assert calls == ["first", "third"]
 
     def test_leading_should_allow_firing_again_after_quiet_period(self):
         """Leading mode: should fire again after quiet period."""
@@ -161,3 +164,110 @@ class TestDebounceLeading:
         d("burst 2")  # New burst — should fire immediately
         assert calls == ["burst 1", "burst 2"]
         d.cancel()
+
+
+class TestProvedRules:
+    """Rules proved in Lean (debounce section of proofs/lean/Uncode/Level1.lean)."""
+
+    def test_spec_s11_leading_single_call_fires_once(self):
+        calls = []
+        d = debounce(calls.append, delay_ms=20, leading=True)
+        d(1)
+        time.sleep(0.06)
+        assert calls == [1]
+
+    def test_spec_s12_flush_fires_the_waiting_call_once(self):
+        calls = []
+        d = debounce(calls.append, delay_ms=20)
+        d(1)
+        d(2)
+        d.flush()
+        d.flush()
+        time.sleep(0.06)
+        assert calls == [2]
+
+    def test_spec_s12_leading_then_flush_does_not_fire_the_same_call_again(self):
+        calls = []
+        d = debounce(calls.append, delay_ms=20, leading=True)
+        d(1)
+        d.flush()
+        assert calls == [1]
+        time.sleep(0.06)
+        d.flush()
+        assert calls == [1]
+
+    def test_spec_s13_leading_flush_ends_the_burst(self):
+        calls = []
+        d = debounce(calls.append, delay_ms=40, leading=True)
+        d(1)
+        d.flush()
+        d(2)
+        assert calls == [1, 2]
+        d.cancel()
+
+    def test_spec_s14_never_fires_more_often_than_called(self):
+        fired = []
+        d = debounce(fired.append, delay_ms=5, leading=True)
+        called = 0
+        for i in range(20):
+            d(i)
+            called += 1
+            if i % 3 == 0:
+                d.flush()
+            if i % 5 == 0:
+                d.cancel()
+            if i % 4 == 0:
+                time.sleep(0.008)
+        time.sleep(0.03)
+        assert 0 < len(fired) <= called
+        assert set(fired) <= set(range(20))
+
+    def test_spec_s15_a_timer_that_was_replaced_cannot_fire_the_newer_call_early(self):
+        calls = []
+        d = debounce(calls.append, delay_ms=60)
+        d(1)
+        stale = d._timer
+        d(2)
+        # The old timer had already started to fire when the new call arrived.
+        stale.function(*stale.args)
+        assert calls == []
+        time.sleep(0.1)
+        assert calls == [2]
+
+    def test_spec_s16_a_delay_that_is_no_number_or_below_zero_counts_as_zero(self):
+        calls = []
+        for bad in (float("nan"), -50, "soon", None):
+            debounce(calls.append, delay_ms=bad)(bad)
+        time.sleep(0.05)
+        assert len(calls) == 4
+
+    def test_spec_s17_an_infinite_delay_fires_only_by_flush(self):
+        calls = []
+        for big in (float("inf"), 1e30):
+            d = debounce(calls.append, delay_ms=big)
+            d(big)
+            time.sleep(0.02)
+            assert calls == []
+            d.flush()
+            assert calls == [big]
+            calls.clear()
+
+    def test_spec_s18_the_function_may_cancel_flush_or_call_from_inside(self):
+        import threading
+
+        calls = []
+
+        def fn(x):
+            calls.append(x)
+            d.cancel()
+            d.flush()
+            if x < 2:
+                d(x + 1)
+
+        d = debounce(fn, delay_ms=10, leading=True)
+        t = threading.Thread(target=lambda: d(1), daemon=True)
+        t.start()
+        t.join(1)
+        assert not t.is_alive(), "hung: the function was called while the lock was held"
+        time.sleep(0.05)
+        assert calls == [1, 2]

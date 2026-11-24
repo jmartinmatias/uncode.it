@@ -1,6 +1,7 @@
 package debounce
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -128,6 +129,163 @@ func TestDebounceLeading(t *testing.T) {
 			t.Errorf("after quiet period, calls = %v, want [1, 3]", calls)
 		} else if calls[len(calls)-1] != 3 {
 			t.Errorf("last call = %v, want 3; calls=%v", calls[len(calls)-1], calls)
+		}
+	})
+}
+
+// Rules proved in Lean (debounce section of proofs/lean/Uncode/Level1.lean).
+func TestProvedRules(t *testing.T) {
+	collect := func() (func(args ...any), func() []int) {
+		var mu sync.Mutex
+		var got []int
+		return func(args ...any) { mu.Lock(); got = append(got, args[0].(int)); mu.Unlock() },
+			func() []int { mu.Lock(); defer mu.Unlock(); return append([]int(nil), got...) }
+	}
+	same := func(a, b []int) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+
+	t.Run("spec S7: leading, the first call fires at once and the last when the burst ends", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 30, Options{Leading: true})
+		d.Call(1)
+		d.Call(2)
+		d.Call(3)
+		if !same(got(), []int{1}) {
+			t.Fatalf("at once: %v, want [1]", got())
+		}
+		time.Sleep(70 * time.Millisecond)
+		if !same(got(), []int{1, 3}) {
+			t.Errorf("got %v, want [1 3]", got())
+		}
+	})
+
+	t.Run("spec S11: leading, a single call fires once", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 20, Options{Leading: true})
+		d.Call(1)
+		time.Sleep(50 * time.Millisecond)
+		if !same(got(), []int{1}) {
+			t.Errorf("got %v, want [1]", got())
+		}
+	})
+
+	t.Run("spec S12: flush fires the waiting call once", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 20)
+		d.Call(1)
+		d.Call(2)
+		d.Flush()
+		d.Flush()
+		time.Sleep(50 * time.Millisecond)
+		if !same(got(), []int{2}) {
+			t.Errorf("got %v, want [2]", got())
+		}
+	})
+
+	t.Run("spec S13: leading, flush ends the burst, so the next call fires at once", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 40, Options{Leading: true})
+		d.Call(1)
+		d.Flush()
+		d.Call(2)
+		if !same(got(), []int{1, 2}) {
+			t.Errorf("got %v, want [1 2]", got())
+		}
+		d.Cancel()
+	})
+
+	t.Run("spec S14: it never fires more often than it was called", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 5, Options{Leading: true})
+		called := 0
+		for i := 0; i < 20; i++ {
+			d.Call(i)
+			called++
+			if i%3 == 0 {
+				d.Flush()
+			}
+			if i%5 == 0 {
+				d.Cancel()
+			}
+			if i%4 == 0 {
+				time.Sleep(8 * time.Millisecond)
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+		if n := len(got()); n == 0 || n > called {
+			t.Errorf("fired %d times for %d calls", n, called)
+		}
+	})
+
+	t.Run("spec S15: a timer that was replaced cannot fire the newer call early", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 60)
+		d.Call(1)
+		d.mu.Lock()
+		stale := d.gen
+		d.mu.Unlock()
+		d.Call(2)
+		d.expire(stale) // the old timer had already started to fire when the new call arrived
+		if len(got()) != 0 {
+			t.Fatalf("fired early: %v", got())
+		}
+		time.Sleep(100 * time.Millisecond)
+		if !same(got(), []int{2}) {
+			t.Errorf("got %v, want [2]", got())
+		}
+	})
+
+	t.Run("spec S16: a delay below zero counts as 0", func(t *testing.T) {
+		fn, got := collect()
+		Debounce(fn, -50).Call(1)
+		time.Sleep(30 * time.Millisecond)
+		if !same(got(), []int{1}) {
+			t.Errorf("got %v, want [1]", got())
+		}
+	})
+
+	t.Run("spec S18: the function may cancel, flush or call from inside itself", func(t *testing.T) {
+		var d *Debounced
+		fn, got := collect()
+		d = Debounce(func(args ...any) {
+			fn(args...)
+			d.Cancel()
+			d.Flush()
+			if args[0].(int) < 2 {
+				d.Call(args[0].(int) + 1)
+			}
+		}, 10, Options{Leading: true})
+		done := make(chan struct{})
+		go func() { d.Call(1); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("hung")
+		}
+		time.Sleep(40 * time.Millisecond)
+		if !same(got(), []int{1, 2}) {
+			t.Errorf("got %v, want [1 2]", got())
+		}
+	})
+
+	t.Run("spec S20: the arguments are the ones at the time of the call", func(t *testing.T) {
+		fn, got := collect()
+		d := Debounce(fn, 10)
+		xs := []any{1}
+		d.Call(xs...)
+		xs[0] = 2
+		time.Sleep(40 * time.Millisecond)
+		if !same(got(), []int{1}) {
+			t.Errorf("got %v, want [1]", got())
 		}
 	})
 }

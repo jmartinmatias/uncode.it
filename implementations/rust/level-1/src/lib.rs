@@ -2,6 +2,7 @@
 //! Specs: `specs/level-1/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level1.lean`.
 
 pub mod chain;
+pub mod debounce;
 pub mod fallback;
 pub mod filter;
 pub mod guard;

@@ -1,0 +1,47 @@
+# debounce: wait for calm. lunna has no clock, so this is the rule, not the waiting: given
+# everything that happens to a debounced function and when, which calls fire, and at what time?
+# It is the machine the Lean proofs use, and the other languages' behaviour is tested against it.
+#
+# An event is a call {at, arg}, a cancel {at} or a flush {at}; events come in time order.
+# The machine holds a timer (a deadline) and at most one waiting call. A firing is {arg, at}.
+fn call(t, a) = {arg: a, at: t, kind: "call"}
+fn cancel(t) = {at: t, kind: "cancel"}
+fn flush(t) = {at: t, kind: "flush"}
+let idle = {has: false, out: [], pending: nothing, timer: nothing}
+fn stopped(out) = {has: false, out: out, pending: nothing, timer: nothing}
+fn fired(s, t) = if s.has then s.out + [{arg: s.pending, at: t}] else s.out
+# A timer whose deadline has passed fires the waiting call, at the deadline.
+fn settle(s, now) = if s.timer == nothing then s else if s.timer <= now then stopped(fired(s, s.timer)) else s
+fn apply(leading, d, s, ev) = if ev.kind == "call" then if leading && s.timer == nothing then {has: false, out: s.out + [{arg: ev.arg, at: ev.at}], pending: nothing, timer: ev.at + d} else {has: true, out: s.out, pending: ev.arg, timer: ev.at + d} else if ev.kind == "cancel" then stopped(s.out) else stopped(fired(s, ev.at))
+fn drain(s) = if s.timer == nothing then s.out else fired(s, s.timer)
+fn run(leading, d, evs) = drain(fold(evs, idle, (s, ev) => apply(leading, d, settle(s, ev.at), ev)))
+fn nat(n) = if n < 0 then 0 - n else n
+fn calls_in(evs) = len(filter(evs, ev => ev.kind == "call"))
+# A burst of n more calls after the one at t: each arrives before the timer before it runs out.
+fn burst(t, d, n) = map(range(n), i => call(t + (i + 1) * (d - 1), i))
+# A mixed history made from a list of numbers: calls, flushes and cancels, in time order.
+fn history(xs) = fold(xs, {evs: [], t: 0}, (s, x) => let t = s.t + nat(x) % 7 in {evs: s.evs + [if nat(x) % 5 == 0 then flush(t) else if nat(x) % 5 == 1 then cancel(t) else call(t, x)], t: t}).evs
+
+test "S1, S8: one call fires once, after the delay" = run(false, 100, [call(0, 42)]) == [{arg: 42, at: 100}]
+test "S2, S10: rapid calls, only the last fires" = run(false, 100, [call(0, 1), call(1, 2), call(2, 3)]) == [{arg: 3, at: 102}]
+test "S3: the timer resets on each call" = run(false, 100, [call(0, 1), call(50, 2), call(100, 3)]) == [{arg: 3, at: 200}]
+test "S4: cancel prevents the firing" = run(false, 100, [call(0, 1), cancel(10)]) == []
+test "S5, S12: flush fires at once, and only once" = run(false, 100, [call(0, 42), flush(10), flush(11)]) == [{arg: 42, at: 10}]
+test "S6: flush with nothing waiting does nothing" = run(false, 100, [flush(5)]) == [] && run(true, 100, [flush(5)]) == []
+test "S7: leading fires the first call at once and the last when the burst ends" = run(true, 100, [call(0, 1), call(1, 2), call(2, 3)]) == [{arg: 1, at: 0}, {arg: 3, at: 102}]
+test "S11: leading, a single call fires once" = run(true, 100, [call(0, 1)]) == [{arg: 1, at: 0}]
+test "S13: leading, flush ends the burst" = run(true, 100, [call(0, 1), flush(5), call(6, 2)]) == [{arg: 1, at: 0}, {arg: 2, at: 6}]
+test "a call exactly when the timer runs out starts a new burst" = run(false, 100, [call(0, 1), call(100, 2)]) == [{arg: 1, at: 100}, {arg: 2, at: 200}]
+test "a delay of zero fires every call that is not at the same instant as the next" = run(false, 0, [call(0, 1), call(1, 2)]) == [{arg: 1, at: 0}, {arg: 2, at: 1}]
+law one_call_fires_once_after_the_delay(d: Int, t: Int, a: Any) = run(false, nat(d), [call(nat(t), a)]) == [{arg: a, at: nat(t) + nat(d)}] proved "debounce_single_call"
+law a_second_call_in_time_replaces_the_first(d: Int, t: Int, g: Int, a: Any, b: Any) = let t2 = nat(t) + nat(g) in !(nat(g) < nat(d)) || run(false, nat(d), [call(nat(t), a), call(t2, b)]) == [{arg: b, at: t2 + nat(d)}] proved "debounce_second_call_replaces_first"
+law calls_far_apart_both_fire(d: Int, t: Int, g: Int, a: Any, b: Any) = let t2 = nat(t) + nat(d) + nat(g) in run(false, nat(d), [call(nat(t), a), call(t2, b)]) == [{arg: a, at: nat(t) + nat(d)}, {arg: b, at: t2 + nat(d)}] proved "debounce_spaced_calls_both_fire"
+law cancel_fires_nothing(d: Int, t: Int, g: Int, a: Any) = !(nat(g) < nat(d)) || run(false, nat(d), [call(nat(t), a), cancel(nat(t) + nat(g))]) == [] proved "debounce_cancel_fires_nothing"
+law flush_fires_now_and_once(d: Int, t: Int, g: Int, a: Any) = !(nat(g) < nat(d)) || run(false, nat(d), [call(nat(t), a), flush(nat(t) + nat(g))]) == [{arg: a, at: nat(t) + nat(g)}] proved "debounce_flush_fires_now_once"
+law flush_with_nothing_waiting_does_nothing(d: Int, t: Int, leading: Bool) = run(leading, nat(d), [flush(nat(t))]) == [] proved "debounce_flush_idle"
+law leading_single_call_fires_once(d: Int, t: Int, a: Any) = run(true, nat(d), [call(nat(t), a)]) == [{arg: a, at: nat(t)}] proved "debounce_leading_single_fires_once"
+law leading_burst_fires_first_and_last(d: Int, t: Int, g: Int, a: Any, b: Any) = let t2 = nat(t) + nat(g) in !(nat(g) < nat(d)) || run(true, nat(d), [call(nat(t), a), call(t2, b)]) == [{arg: a, at: nat(t)}, {arg: b, at: t2 + nat(d)}] proved "debounce_leading_burst"
+law leading_flush_ends_the_burst(d: Int, t: Int, g: Int, h: Int, a: Any, b: Any) = let t2 = nat(t) + nat(g) in !(nat(g) < nat(d)) || run(true, nat(d), [call(nat(t), a), flush(t2), call(t2 + nat(h), b)]) == [{arg: a, at: nat(t)}, {arg: b, at: t2 + nat(h)}] proved "debounce_leading_flush_ends_burst"
+law it_never_fires_more_than_it_was_called(n: Int, seed: Int, d: Int, leading: Bool) = let evs = history(map(range(nat(n) % 12), i => i * nat(seed) + i + nat(seed))) in len(run(leading, nat(d) % 9, evs)) <= calls_in(evs) proved "debounce_never_fires_more_than_called"
+law it_fires_only_what_was_called(n: Int, seed: Int, d: Int, leading: Bool) = let evs = history(map(range(nat(n) % 12), i => i * nat(seed) + i + nat(seed))) in all(run(leading, nat(d) % 9, evs), f => any(evs, ev => ev.kind == "call" && ev.arg == f.arg)) proved "debounce_fires_only_what_was_called"
+law a_burst_of_any_length_fires_the_last_call_only(d: Int, t: Int, n: Int, a: Any) = let dd = nat(d) % 50 + 2 in let k = nat(n) % 8 in let evs = [call(nat(t), a)] + burst(nat(t), dd, k) in run(false, dd, evs) == [{arg: if k == 0 then a else k - 1, at: nat(t) + k * (dd - 1) + dd}] proved "debounce_burst_fires_last_only"

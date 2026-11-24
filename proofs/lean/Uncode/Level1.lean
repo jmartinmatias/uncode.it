@@ -1750,4 +1750,249 @@ theorem iterate_larger_limit_same_answer (step : α → α) (done : α → Bool)
 
 end loop
 
+/-! ## debounce: wait for calm
+
+Time is a number that only goes up. The model is a small machine: it holds a timer (a deadline) and at
+most one waiting call. Events arrive in time order: a call, a cancel, a flush. Before each event, a
+timer whose deadline has passed fires. At the end, a timer still running fires at its deadline. -/
+
+section debounce
+
+variable {α : Type}
+
+/-- What a debounced function remembers: when its timer runs out, and the call that is waiting. -/
+structure DState (α : Type) where
+  timer : Option Nat
+  pending : Option α
+
+/-- What can happen to a debounced function, each with the time it happens. -/
+inductive DEv (α : Type) where
+  | call (t : Nat) (a : α)
+  | cancel (t : Nat)
+  | flush (t : Nat)
+
+def DEv.time : DEv α → Nat
+  | .call t _ => t
+  | .cancel t => t
+  | .flush t => t
+
+/-- A timer whose deadline has passed fires the waiting call, at the deadline. -/
+def dSettle (now : Nat) (s : DState α) : DState α × List (Nat × α) :=
+  match s.timer with
+  | some dl =>
+    if dl ≤ now then
+      (⟨none, none⟩, match s.pending with | some a => [(dl, a)] | none => [])
+    else (s, [])
+  | none => (s, [])
+
+def dApply (leading : Bool) (d : Nat) (s : DState α) : DEv α → DState α × List (Nat × α)
+  | .call t a =>
+    if leading && s.timer.isNone then (⟨some (t + d), none⟩, [(t, a)])
+    else (⟨some (t + d), some a⟩, [])
+  | .cancel _ => (⟨none, none⟩, [])
+  | .flush t => (⟨none, none⟩, match s.pending with | some a => [(t, a)] | none => [])
+
+def dStep (leading : Bool) (d : Nat) (s : DState α) (ev : DEv α) : DState α × List (Nat × α) :=
+  ((dApply leading d (dSettle ev.time s).1 ev).1, (dSettle ev.time s).2 ++ (dApply leading d (dSettle ev.time s).1 ev).2)
+
+/-- What is left when the events stop: a running timer fires its waiting call. -/
+def dDrain (s : DState α) : List (Nat × α) :=
+  match s.timer, s.pending with
+  | some dl, some a => [(dl, a)]
+  | _, _ => []
+
+def dRun (leading : Bool) (d : Nat) : DState α → List (DEv α) → List (Nat × α)
+  | s, [] => dDrain s
+  | s, ev :: rest => (dStep leading d s ev).2 ++ dRun leading d (dStep leading d s ev).1 rest
+
+/-- Every firing of a debounced function, as (time, argument), given everything that happened to it. -/
+def debounceRun (leading : Bool) (d : Nat) (evs : List (DEv α)) : List (Nat × α) :=
+  dRun leading d ⟨none, none⟩ evs
+
+/-- One call fires once, exactly `d` later, with its own argument. -/
+theorem debounce_single_call (d t : Nat) (a : α) :
+    debounceRun false d [DEv.call t a] = [(t + d, a)] := by
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain]
+
+/-- A second call inside the waiting time replaces the first: only the second fires, `d` after it. -/
+theorem debounce_second_call_replaces_first (d t1 t2 : Nat) (a b : α) (h : t2 < t1 + d) :
+    debounceRun false d [DEv.call t1 a, DEv.call t2 b] = [(t2 + d, b)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain, DEv.time, this]
+
+/-- Two calls far enough apart both fire, each `d` after its own call. -/
+theorem debounce_spaced_calls_both_fire (d t1 t2 : Nat) (a b : α) (h : t1 + d ≤ t2) :
+    debounceRun false d [DEv.call t1 a, DEv.call t2 b] = [(t1 + d, a), (t2 + d, b)] := by
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain, DEv.time, h]
+
+/-- Cancel before the timer runs out: nothing fires. -/
+theorem debounce_cancel_fires_nothing (d t1 t2 : Nat) (a : α) (h : t2 < t1 + d) :
+    debounceRun false d [DEv.call t1 a, DEv.cancel t2] = [] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain, DEv.time, this]
+
+/-- Flush before the timer runs out: the waiting call fires at once, and only once. -/
+theorem debounce_flush_fires_now_once (d t1 t2 : Nat) (a : α) (h : t2 < t1 + d) :
+    debounceRun false d [DEv.call t1 a, DEv.flush t2] = [(t2, a)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain, DEv.time, this]
+
+/-- Flush with nothing waiting does nothing. -/
+theorem debounce_flush_idle (leading : Bool) (d t : Nat) :
+    debounceRun leading d [(DEv.flush t : DEv α)] = [] := by
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain]
+
+/-- Leading mode, one call: it fires at once, and not a second time when the timer runs out. -/
+theorem debounce_leading_single_fires_once (d t : Nat) (a : α) :
+    debounceRun true d [DEv.call t a] = [(t, a)] := by
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain]
+
+/-- Leading mode, a burst: the first call fires at once, the last one `d` after it. -/
+theorem debounce_leading_burst (d t1 t2 : Nat) (a b : α) (h : t2 < t1 + d) :
+    debounceRun true d [DEv.call t1 a, DEv.call t2 b] = [(t1, a), (t2 + d, b)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain, DEv.time, this]
+
+/-- Leading mode: after a flush the burst is over, so the next call fires at once again. -/
+theorem debounce_leading_flush_ends_burst (d t1 t2 t3 : Nat) (a b : α) (h : t2 < t1 + d) :
+    debounceRun true d [DEv.call t1 a, DEv.flush t2, DEv.call t3 b] = [(t1, a), (t3, b)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [debounceRun, dRun, dStep, dSettle, dApply, dDrain, DEv.time, this]
+
+def dCalls : List (DEv α) → Nat
+  | [] => 0
+  | .call _ _ :: rest => dCalls rest + 1
+  | _ :: rest => dCalls rest
+
+theorem dSettle_length (now : Nat) (s : DState α) :
+    (dSettle now s).2.length + (if (dSettle now s).1.pending.isSome then 1 else 0)
+      ≤ (if s.pending.isSome then 1 else 0) := by
+  unfold dSettle
+  cases ht : s.timer with
+  | none => simp
+  | some dl =>
+    by_cases hd : dl ≤ now
+    · cases hp : s.pending <;> simp [hd]
+    · simp [hd]
+
+theorem dRun_length_le (leading : Bool) (d : Nat) (s : DState α) (evs : List (DEv α)) :
+    (dRun leading d s evs).length ≤ dCalls evs + (if s.pending.isSome then 1 else 0) := by
+  induction evs generalizing s with
+  | nil =>
+    simp only [dRun, dDrain, dCalls]
+    cases s.timer <;> cases s.pending <;> simp
+  | cons ev rest ih =>
+    have hs := dSettle_length ev.time s
+    have hr := ih (dStep leading d s ev).1
+    simp only [dRun, List.length_append]
+    cases ev with
+    | call t a =>
+      simp only [dStep, dApply, dCalls, DEv.time, List.length_append] at hs hr ⊢
+      by_cases hc : (leading && (dSettle t s).1.timer.isNone) = true
+      · simp only [hc, if_true] at hr ⊢
+        cases h0 : s.pending.isSome <;> cases h1 : (dSettle t s).1.pending.isSome <;> simp_all <;> omega
+      · simp only [hc] at hr ⊢
+        cases h0 : s.pending.isSome <;> cases h1 : (dSettle t s).1.pending.isSome <;> simp_all <;> omega
+    | cancel t =>
+      simp only [dStep, dApply, dCalls, DEv.time, List.length_append] at hs hr ⊢
+      cases h0 : s.pending.isSome <;> cases h1 : (dSettle t s).1.pending.isSome <;> simp_all <;> omega
+    | flush t =>
+      simp only [dStep, dApply, dCalls, DEv.time, List.length_append] at hs hr ⊢
+      cases h0 : s.pending.isSome <;> cases hp : (dSettle t s).1.pending <;> simp_all <;> omega
+
+/-- It never fires more often than it was called, whatever the order of calls, cancels and flushes. -/
+theorem debounce_never_fires_more_than_called (leading : Bool) (d : Nat) (evs : List (DEv α)) :
+    (debounceRun leading d evs).length ≤ dCalls evs := by
+  simpa [debounceRun] using dRun_length_le leading d ⟨none, none⟩ evs
+
+theorem dSettle_mem (now : Nat) (s : DState α) :
+    (∀ x ∈ (dSettle now s).2, s.pending = some x.2) ∧
+    ((dSettle now s).1.pending = s.pending ∨ (dSettle now s).1.pending = none) := by
+  unfold dSettle
+  cases ht : s.timer with
+  | none => simp
+  | some dl =>
+    by_cases hd : dl ≤ now
+    · cases hp : s.pending <;> simp [hd]
+    · simp [hd]
+
+theorem dRun_mem (leading : Bool) (d : Nat) (s : DState α) (evs : List (DEv α)) (x : Nat × α)
+    (hx : x ∈ dRun leading d s evs) :
+    s.pending = some x.2 ∨ ∃ t, DEv.call t x.2 ∈ evs := by
+  induction evs generalizing s with
+  | nil =>
+    simp only [dRun, dDrain] at hx
+    cases ht : s.timer <;> cases hp : s.pending <;> simp_all
+  | cons ev rest ih =>
+    have hs := dSettle_mem ev.time s
+    simp only [dRun, List.mem_append] at hx
+    rcases hx with hx | hx
+    · simp only [dStep, List.mem_append] at hx
+      rcases hx with hx | hx
+      · exact Or.inl (hs.1 x hx)
+      · cases ev with
+        | call t a =>
+          simp only [dApply, DEv.time] at hx
+          by_cases hc : (leading && (dSettle t s).1.timer.isNone) = true
+          · simp only [hc, if_true, List.mem_singleton] at hx
+            right; exact ⟨t, by simp [hx]⟩
+          · simp [hc] at hx
+        | cancel t => simp [dApply] at hx
+        | flush t =>
+          simp only [dApply, DEv.time] at hx hs
+          cases hp : (dSettle t s).1.pending with
+          | none => simp [hp] at hx
+          | some p =>
+            simp [hp] at hx
+            rcases hs.2 with h | h
+            · left; rw [← h, hp, hx]
+            · rw [hp] at h; cases h
+    · rcases ih _ hx with h | ⟨t, h⟩
+      · cases ev with
+        | call t a =>
+          simp only [dStep, dApply, DEv.time] at h
+          by_cases hc : (leading && (dSettle t s).1.timer.isNone) = true
+          · simp [hc] at h
+          · simp [hc] at h; right; exact ⟨t, by simp [h]⟩
+        | cancel t => simp [dStep, dApply] at h
+        | flush t => simp [dStep, dApply] at h
+      · right; exact ⟨t, by simp [h]⟩
+
+/-- It never invents an argument: whatever it fires with was handed to it in some call. -/
+theorem debounce_fires_only_what_was_called (leading : Bool) (d : Nat) (evs : List (DEv α)) (x : Nat × α)
+    (hx : x ∈ debounceRun leading d evs) : ∃ t, DEv.call t x.2 ∈ evs := by
+  rcases dRun_mem leading d ⟨none, none⟩ evs x hx with h | h
+  · simp at h
+  · exact h
+
+/-- The calls of a burst: each one arrives before the timer of the one before it has run out. -/
+def dBurst (d : Nat) : Nat → List (Nat × α) → Prop
+  | _, [] => True
+  | t, c :: rest => c.1 < t + d ∧ dBurst d c.1 rest
+
+def dLast : Nat × α → List (Nat × α) → Nat × α
+  | c, [] => c
+  | _, c :: rest => dLast c rest
+
+theorem dRun_burst (d : Nat) (t : Nat) (a : α) (cs : List (Nat × α)) (h : dBurst d t cs) :
+    dRun false d ⟨some (t + d), some a⟩ (cs.map fun c => DEv.call c.1 c.2)
+      = [((dLast (t, a) cs).1 + d, (dLast (t, a) cs).2)] := by
+  induction cs generalizing t a with
+  | nil => simp [dRun, dDrain, dLast]
+  | cons c rest ih =>
+    obtain ⟨h1, h2⟩ := h
+    have : ¬ (t + d ≤ c.1) := by omega
+    simp only [List.map_cons, dRun, dStep, dSettle, dApply, DEv.time, this, dLast]
+    simpa using ih c.1 c.2 h2
+
+/-- A burst of any length fires exactly once: with the last call's argument, `d` after the last call. -/
+theorem debounce_burst_fires_last_only (d : Nat) (t : Nat) (a : α) (cs : List (Nat × α))
+    (h : dBurst d t cs) :
+    debounceRun false d (DEv.call t a :: cs.map fun c => DEv.call c.1 c.2)
+      = [((dLast (t, a) cs).1 + d, (dLast (t, a) cs).2)] := by
+  have := dRun_burst d t a cs h
+  simpa [debounceRun, dRun, dStep, dSettle, dApply, DEv.time] using this
+
+end debounce
+
 end Uncode.L1

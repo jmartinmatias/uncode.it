@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Debounce — Reasoning Pattern
@@ -48,6 +48,16 @@ Debounce manages a timer that resets with each incoming signal. In concurrent co
 - **The executed value is always the most recent input** — not an aggregate, not the first, not a random one. The intermediate inputs are permanently discarded.
 - **Maximum wait cap**: In practice, debounce should be composed with a timeout that sets an upper bound on how long any input can be delayed. Without a cap, a continuously arriving stream means the debounced action never fires.
 - **Leading vs trailing edge**: Two variants exist. Trailing-edge (default): fire after the quiet period ends. Leading-edge: fire immediately on the first input, then suppress subsequent inputs for the quiet period. Leading-edge debounce gives immediate feedback on the first signal while still preventing floods.
+
+## Rules Proved (24 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`debounce_*`).
+- **Act once per burst, on the last input.** Earlier inputs of the same burst are replaced, not queued.
+- **Wait the full quiet period after the last input**, not after the first. Each new input restarts the wait.
+- **Never act more often than you were asked.** One input gives at most one action.
+- **Never act on something nobody sent.** What you act on is exactly one of the inputs.
+- **Cancelled means nothing happens.** Flushed means it happens now, once, and not again later.
+- **If you answer the first input at once (leading), still answer the last one when the burst ends**, and skip the ones between.
+- **Inputs far enough apart are separate bursts**: each one gets its own action.
 
 ## Antidote
 **throttle** — When debouncing means you never respond because input never stops, throttle guarantees you respond at regular intervals.
