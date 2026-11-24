@@ -175,6 +175,65 @@ async function run() {
     return arrEq(s.take(10), [0])
   })
 
+  // ── Rules proved in Lean (stream section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  const nat = () => stream(0, x => x + 1)
+  await test('R1: take gives exactly n, in order, and taking more only adds at the end', () => {
+    for (let n = 0; n <= 30; n++) {
+      const got = nat().take(n)
+      if (got.length !== n || got.some((v, k) => v !== k)) return false
+      if (!arrEq(nat().take(n + 7).slice(0, n), got)) return false
+    }
+    return true
+  })
+  await test('R2: a stream is a value: reading it twice gives the same, also from a one-shot source', () => {
+    const s = nat()
+    function* once() { yield 1; yield 2; yield 3 }
+    const one = fromIterable(once())
+    return arrEq(s.take(3), s.take(3)) && arrEq(one.take(2), [1, 2]) && arrEq(one.take(3), [1, 2, 3]) && arrEq(one.map(x => x * 2).take(5), [2, 4, 6])
+  })
+  await test('R3: lazy: take n calls next n - 1 times and looks no further', () => {
+    for (let n = 1; n <= 10; n++) {
+      let calls = 0
+      stream(0, x => { calls++; if (x >= n - 1) throw new Error('looked too far'); return x + 1 }).take(n)
+      if (calls !== n - 1) return false
+    }
+    return true
+  })
+  await test('R4: a count that is not a whole number never gives more than asked', () => {
+    const s = nat()
+    return arrEq(s.take(2.5), [0, 1]) && arrEq(s.take(NaN), []) && arrEq(s.take(-1), []) && arrEq(s.skip(2.5).take(2), [2, 3]) && arrEq(s.skip(-3).take(2), [0, 1])
+  })
+  await test('R5: map then take is take then map; identity and composition', () => {
+    const f = (x: number) => x * 3, g = (x: number) => x + 1
+    return arrEq(nat().map(f).take(9), nat().take(9).map(f)) && arrEq(nat().map(x => x).take(9), nat().take(9))
+      && arrEq(nat().map(f).map(g).take(9), nat().map(x => g(f(x))).take(9))
+  })
+  await test('R6: skip k then take n is take k + n without the first k; skipping twice adds up', () => {
+    for (let k = 0; k <= 6; k++) for (let n = 0; n <= 6; n++) {
+      if (!arrEq(nat().skip(k).take(n), nat().take(k + n).slice(k))) return false
+      if (!arrEq(nat().skip(k).skip(n).take(4), nat().skip(k + n).take(4))) return false
+    }
+    return true
+  })
+  await test('R7: repeat gives the value n times and is the stream that never moves', () => {
+    return arrEq(repeat(7).take(4), [7, 7, 7, 7]) && arrEq(repeat(7).take(5), stream(7, x => x).take(5)) && arrEq(repeat(2).map(x => x + 1).take(3), repeat(3).take(3))
+  })
+  await test('R8: filter lets only matches through, in order, never more than asked', () => {
+    const even = (x: number) => x % 2 === 0
+    const got = nat().filter(even).take(6)
+    return arrEq(got, [0, 2, 4, 6, 8, 10]) && arrEq(nat().filter(() => true).take(5), nat().take(5)) && arrEq(nat().filter(even).take(3), got.slice(0, 3))
+  })
+  await test('R9: zip pairs position by position', () => {
+    return arrEq(nat().zip(nat().map(x => x * x)).take(4) as unknown as number[][], [[0, 0], [1, 1], [2, 4], [3, 9]])
+  })
+  await test('R10: take tells the source it is done, so its clean-up runs', () => {
+    let closed = 0
+    const src = fromGenerator(function* () { try { let i = 0; while (true) yield i++ } finally { closed++ } })
+    src.take(2); src.map(x => x + 1).filter(x => x > 0).take(2)
+    return closed === 2
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`stream: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

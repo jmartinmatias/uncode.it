@@ -211,10 +211,13 @@ class Stream(Generic[T]):
             [1, 2, 3, 1, 2, 3, 1]
         """
         def cycle_generator():
-            while True:
-                elements = list(self)
-                if not elements:
-                    break
+            # Hand each element on as it comes, and keep it for the later rounds. Reading the
+            # whole stream first would never end on an infinite one.
+            elements = []
+            for item in self:
+                elements.append(item)
+                yield item
+            while elements:
                 yield from elements
         
         return Stream(cycle_generator)
@@ -347,9 +350,31 @@ def from_iterable(iterable: Iterable[T]) -> Stream[T]:
         >>> s.take(3)
         [1, 2, 3]
     """
+    if iter(iterable) is iterable:
+        # Readable once only (an iterator or a generator). A stream is a value, so keep what
+        # has been read and replay it to a later reader before asking the source for more.
+        source, seen, ended = iterable, [], [False]
+
+        def replay_generator():
+            i = 0
+            while True:
+                if i < len(seen):
+                    yield seen[i]
+                    i += 1
+                    continue
+                if ended[0]:
+                    return
+                try:
+                    seen.append(next(source))
+                except StopIteration:
+                    ended[0] = True
+                    return
+
+        return Stream(replay_generator)
+
     def iterable_generator():
         yield from iterable
-    
+
     return Stream(iterable_generator)
 
 def fibonacci() -> Stream[int]:

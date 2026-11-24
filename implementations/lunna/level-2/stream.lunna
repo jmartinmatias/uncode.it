@@ -1,0 +1,44 @@
+# stream: a sequence with no end, read a piece at a time. lunna has no laziness to speak of, so a
+# stream here is what it is in the Lean model: a function from a position to the element there.
+# Reading from it cannot use it up. The laws below are the ones proved in Lean (stream section of
+# Level2.lean). Filtering looks at the first `fuel` elements only, as in the model.
+fn iterate(initial, next) = i => fold(range(i), initial, (a, k) => next(a))
+fn repeat_of(v) = i => v
+fn take(n, s) = map(range(n), s)
+fn smap(f, s) = i => f(s(i))
+fn skip(k, s) = i => s(k + i)
+fn zip(s, t) = i => [s(i), t(i)]
+fn first_n(xs, n) = fold(xs, [], (a, x) => if len(a) < n then a + [x] else a)
+fn drop_n(xs, k) = fold(xs, {i: 0, out: []}, (a, x) => {i: a.i + 1, out: if a.i < k then a.out else a.out + [x]}).out
+fn filter_take(p, s, fuel, n) = first_n(filter(take(fuel, s), p), n)
+fn nat(n) = if n < 0 then 0 - n else n
+fn small(n) = nat(n) % 25
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn is_prefix(xs, ys) = len(xs) <= len(ys) && all(range(len(xs)), i => nth(xs, i) == nth(ys, i))
+fn naturals() = iterate(0, x => x + 1)
+fn from(a, d) = iterate(a, x => x + d)
+fn even(x) = x % 2 == 0
+
+test "spec: stream(1, x => x + 1) starts 1, 2, 3, 4, 5" = take(5, iterate(1, x => x + 1)) == [1, 2, 3, 4, 5]
+test "spec: map doubles each element" = take(3, smap(x => x * 2, iterate(1, x => x + 1))) == [2, 4, 6]
+test "spec: filter keeps the even ones" = filter_take(even, iterate(1, x => x + 1), 10, 3) == [2, 4, 6]
+test "spec: repeat" = take(3, repeat_of(42)) == [42, 42, 42]
+test "holdout 3: take limits what is read" = take(0, naturals()) == [] && len(take(7, naturals())) == 7
+test "holdout 4: a chain of filter and map" = first_n(map(filter(take(10, naturals()), x => x > 2), x => x * 10), 2) == [30, 40]
+law take_gives_exactly_n(n: Int, a: Int, d: Int) = len(take(small(n), from(a, d))) == small(n) proved "stream_take_gives_exactly_n"
+law the_kth_taken_is_the_kth(n: Int, a: Int, d: Int) = let s = from(a, d) in all(range(small(n)), k => nth(take(small(n), s), k) == s(k)) proved "stream_take_kth"
+law take_looks_no_further(n: Int, a: Int, d: Int, junk: Int) = let s = from(a, d) in take(small(n), s) == take(small(n), i => if i < small(n) then s(i) else junk) proved "stream_take_looks_no_further"
+law taking_more_only_adds(n: Int, m: Int, a: Int, d: Int) = is_prefix(take(small(n), from(a, d)), take(small(n) + small(m), from(a, d))) proved "stream_taking_more_only_adds"
+law starts_at_initial_and_steps(n: Int, a: Int, d: Int) = let s = from(a, d) in s(0) == a && s(small(n) + 1) == s(small(n)) + d proved "stream_starts_at_initial_and_steps"
+law the_tail_is_the_stream_from_the_next(n: Int, a: Int, d: Int) = take(small(n), skip(1, from(a, d))) == take(small(n), from(a + d, d)) proved "stream_tail_is_stream_from_the_next"
+law repeat_gives_the_value_n_times(n: Int, v: Any) = all(take(small(n), repeat_of(v)), x => x == v) && len(take(small(n), repeat_of(v))) == small(n) proved "stream_repeat_take"
+law repeat_is_the_stream_that_never_moves(n: Int, v: Any) = take(small(n), repeat_of(v)) == take(small(n), iterate(v, x => x)) proved "stream_repeat_is_iterate_of_identity"
+law map_then_take_is_take_then_map(n: Int, a: Int, d: Int, m: Int) = take(small(n), smap(x => x * m, from(a, d))) == map(take(small(n), from(a, d)), x => x * m) proved "stream_map_then_take"
+law map_identity_and_compose(n: Int, a: Int, d: Int, m: Int) = let s = from(a, d) in take(small(n), smap(x => x, s)) == take(small(n), s) && take(small(n), smap(x => x + 1, smap(x => x * m, s))) == take(small(n), smap(x => x * m + 1, s)) proved "stream_map_identity_and_compose"
+law skip_then_take(k: Int, n: Int, a: Int, d: Int) = take(small(n), skip(small(k), from(a, d))) == drop_n(take(small(k) + small(n), from(a, d)), small(k)) proved "stream_skip_then_take"
+law skip_zero_and_twice(j: Int, k: Int, a: Int, d: Int) = let s = from(a, d) in take(8, skip(0, s)) == take(8, s) && take(8, skip(small(k), skip(small(j), s))) == take(8, skip(small(j) + small(k), s)) proved "stream_skip_zero_and_twice"
+law zip_pairs_position_by_position(n: Int, a: Int, d: Int) = let s = from(a, d) in all(range(small(n)), i => nth(take(small(n), zip(s, naturals())), i) == [s(i), i]) proved "stream_zip_then_take"
+law filter_only_lets_matches_through(n: Int, f: Int, a: Int, d: Int) = all(filter_take(even, from(a, d), small(f), small(n)), x => even(x)) proved "stream_filter_only_lets_matches_through"
+law filter_never_more_than_asked(n: Int, f: Int, a: Int, d: Int) = len(filter_take(even, from(a, d), small(f), small(n))) <= small(n) proved "stream_filter_never_more_than_asked"
+law looking_further_only_adds(n: Int, f: Int, more: Int, a: Int, d: Int) = is_prefix(filter_take(even, from(a, d), small(f), small(n)), filter_take(even, from(a, d), small(f) + small(more), small(n))) proved "stream_filter_looking_further_only_adds"
+law a_filter_that_passes_all_is_no_filter(n: Int, more: Int, a: Int, d: Int) = filter_take(x => true, from(a, d), small(n) + small(more), small(n)) == take(small(n), from(a, d)) proved "stream_filter_that_passes_all"

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 194 definitions and 538 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 202 definitions and 556 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Res`. 56 definitions, 134 theorems.
+`import Uncode.Level2`, namespace `Res`. 64 definitions, 152 theorems.
 
 
 ### record
@@ -1083,6 +1083,41 @@ Theorems:
 - `batch_all_succeed`: When every chunk succeeds, every chunk was worked on once and the results are in chunk order.
 - `batch_stops_at_the_first_failure`: The first chunk that fails ends the run: its error comes out, and no later chunk is worked on.
 - `batch_result_is_all_of_the_chunk_results`: What comes out is `all` from the result brick, applied to each chunk's own result: every value in order, or the first error.
+
+### stream: a sequence with no end, read a piece at a time
+
+
+Definitions:
+
+- `Stream'`: A stream: the element at each position.
+- `iterate`: `stream(initial, next)`: initial, next initial, next (next initial), ...
+- `repeatOf`: The same value for ever.
+- `sTake`: The first `n` elements.
+- `sMap`
+- `sSkip`: Leave out the first `k`.
+- `sZip`
+- `sFilterTake`: The first `n` matches found among the first `fuel` elements.
+
+Theorems:
+
+- `stream_take_gives_exactly_n`: `take n` gives exactly `n` elements: never more than asked, and a stream never runs out.
+- `stream_take_kth`: The k-th element taken is the k-th element of the stream.
+- `stream_take_looks_no_further`: Lazy: `take n` looks at the first `n` elements and no further.
+- `stream_taking_more_only_adds`: Taking more only adds at the end: what was taken before is unchanged.
+- `stream_starts_at_initial_and_steps`: The stream starts with the initial value, and each element is `next` of the one before.
+- `stream_tail_is_stream_from_the_next`: Leaving out the first element of `stream(initial, next)` is `stream(next initial, next)`.
+- `stream_repeat_take`: `repeat` gives the value `n` times.
+- `stream_repeat_is_iterate_of_identity`: `repeat v` is the stream that starts at `v` and never moves.
+- `stream_map_then_take`: Map then take is take then map: mapping changes each element and nothing else.
+- `stream_map_identity_and_compose`: Mapping with "do nothing" changes nothing; two maps in a row are one map with both steps.
+- `stream_skip_then_take`: Skipping `k` then taking `n` is taking `k + n` and dropping the first `k`.
+- `stream_skip_zero_and_twice`: Skipping nothing changes nothing; skipping twice is skipping the sum.
+- `stream_zip_then_take`: Zip pairs the elements position by position.
+- `stream_filter_only_lets_matches_through`: Everything a filter lets through passes the test, and came from the stream.
+- `stream_filter_keeps_the_order`: A filter keeps the order and invents nothing: its output is the stream with elements left out.
+- `stream_filter_never_more_than_asked`: A filter never gives more than was asked for.
+- `stream_filter_looking_further_only_adds`: Looking further down the stream only adds matches at the end.
+- `stream_filter_that_passes_all`: A filter that lets everything through is no filter.
 
 ## Level 3: the gate
 

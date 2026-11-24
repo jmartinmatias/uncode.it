@@ -272,6 +272,13 @@ From here on each brick's findings are written down in three classes at the time
 | 110 | batch | 2 | TypeScript | A batch processor whose work failed on an automatic flush ended the program as an unhandled rejection; the items were gone. | same | B | The batch processor is not in the spec at all. Same cause as row 100. | RC69 | reading, then a repro. |
 | 111 | batch | 2 | Go | Appending to one chunk overwrote the caller's list and the next chunk; the same for `Take`. | same | B | Spec silent on shared memory. TypeScript and Python already copied. | RC77 | reading, then a repro. |
 | 112 | batch | 2 | Python | `batch_by` refused a plain function with a TypeError. | same | B | "`batchBy(items, batchSize, processFn)`": silent on whether the work is async. TypeScript takes both. | RC78 | reading, then a repro. |
+| 113 | stream | 2 | spec | SPEC.md describes a lazy sequence you pull from (`stream(initial, next)`, `take`, `map`, `filter`, `repeat`); SCENARIOS.md describes a source that pushes to subscribers, with unsubscribe, intervals and a merge in time. All three built the first; the second exists in no language. | stream commit, 24 Nov 2026 | L | Both read from the files as they stood. | RC79 | reading. |
+| 114 | stream | 2 | Go | Reading a stream used it up: taking three twice gave 1, 2, 3 then 4, 5, 6; a map used up the stream it was built on; `Zip` lost an element of the longer stream. | same | B | Spec silent on reading twice. Its examples treat a stream as a value; TypeScript and Python already did. | RC80 | the Lean model (a stream is a value), then a repro. |
+| 115 | stream | 2 | Go | The zero value crashed, although its comment called it an empty stream. | same | B | Spec silent; the code's own comment said otherwise. | RC81 | reading, then a repro. |
+| 116 | stream | 2 | TypeScript, Python | A stream made from a read-once source gave different elements on the second read: 1, 2 then 3. | same | B | Spec silent on read-once sources. Same idea as row 114. | RC80 | the Lean model, then a repro. |
+| 117 | stream | 2 | TypeScript | `take(2.5)` gave three elements, more than asked; `skip(2.5)` skipped three. | same | B | Spec silent on counts that are not whole numbers. Breaks the proved rule "exactly n". Same cause as row 109. | RC76 | the Lean rule, then a repro. |
+| 118 | stream | 2 | TypeScript | `take` never told the source it was done, so a generator's clean-up did not run. | same | B | Spec silent on clean-up. | RC82 | reading, then a repro. |
+| 119 | stream | 2 | Python | `cycle` of a stream with no end never gave an element: it read the whole stream first. | same | B | `cycle` is not in the spec. Holdout 2 says "Infinite streams don't hang", so A is arguable. | RC83 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -279,4 +286,4 @@ Also added and not counted as errors (new parts, so that every language has both
 
 Open, not counted and not changed: Python's `batch_by` starts every chunk at once and does not stop at a failure, where TypeScript, Go and the scenarios work one at a time and stop. Python's own tests assert it, so it waits for the owner.
 
-Running figures with these thirty-nine: 112 items; A 51, B 50, C 1, L 10; 78 distinct root causes.
+Running figures with these forty-six: 119 items; A 51, B 56, C 1, L 11; 83 distinct root causes.

@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Stream — Reasoning Pattern
@@ -45,6 +45,14 @@ Another example: monitoring a conversation for when someone changes their mind. 
 - **Map** — Transform each observation as it flows through
 - **Reduce** — Accumulate stream elements into a running summary
 - **Take/Batch** — Consume a fixed chunk from the stream for discrete analysis
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`stream_*`) about a model; implementations are tested against them.
+- **Take what you asked for and look no further.** What lies beyond the part you read cannot change your answer.
+- **Asking for more only adds at the end.** What you already read stays as it was.
+- **Reading does not use the source up.** Whoever reads next starts at the beginning too.
+- **A filter lets through only what passes, in the original order.** It invents nothing and reorders nothing.
+- **A filter on an endless source may never finish.** Decide how far you are willing to look before you start.
 
 ## Antidote
 Stream-thinking can become an excuse for shallow processing — skimming instead of deeply engaging. When a problem requires seeing the full picture before concluding (e.g., understanding a mathematical proof), don't force stream-style incremental processing. Some things need to be held whole.

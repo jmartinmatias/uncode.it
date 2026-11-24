@@ -522,3 +522,70 @@ class TestStreamIteratorProtocol:
         
         result = list(zip(s1, s2))
         assert result == [(1, 'a'), (2, 'b'), (3, 'c'), (4, 'd')]
+
+class TestProvedRules:
+    """Rules proved in Lean (stream section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    @staticmethod
+    def nat():
+        return stream(0, lambda x: x + 1)
+
+    def test_take_gives_exactly_n_and_more_only_adds(self):
+        for n in range(0, 31):
+            got = self.nat().take(n)
+            assert got == list(range(n))                                  # exactly n, the k-th is the k-th
+            assert self.nat().take(n + 7)[:n] == got                      # taking more only adds at the end
+
+    def test_a_stream_is_a_value_even_from_a_one_shot_source(self):
+        s = self.nat()
+        assert s.take(3) == s.take(3)
+        one = from_iterable(iter([1, 2, 3]))
+        assert one.take(2) == [1, 2] and one.take(3) == [1, 2, 3]
+        assert one.map(lambda x: x * 2).take(5) == [2, 4, 6]
+        gen = from_iterable(x for x in range(4))
+        assert gen.take(4) == gen.take(4) == [0, 1, 2, 3]
+
+    def test_lazy_take_calls_next_n_minus_1_times(self):
+        for n in range(1, 11):
+            calls = []
+
+            def nxt(x):
+                calls.append(x)
+                assert x < n - 1, "looked too far"
+                return x + 1
+
+            stream(0, nxt).take(n)
+            assert len(calls) == n - 1
+
+    def test_map_then_take_is_take_then_map(self):
+        f, g = (lambda x: x * 3), (lambda x: x + 1)
+        assert self.nat().map(f).take(9) == [f(x) for x in self.nat().take(9)]
+        assert self.nat().map(lambda x: x).take(9) == self.nat().take(9)
+        assert self.nat().map(f).map(g).take(9) == self.nat().map(lambda x: g(f(x))).take(9)
+
+    def test_skip_then_take(self):
+        for k in range(7):
+            for n in range(7):
+                assert self.nat().skip(k).take(n) == self.nat().take(k + n)[k:]
+                assert self.nat().skip(k).skip(n).take(4) == self.nat().skip(k + n).take(4)
+
+    def test_repeat(self):
+        assert repeat(7).take(4) == [7, 7, 7, 7]
+        assert repeat(7).take(5) == stream(7, lambda x: x).take(5)
+        assert repeat(2).map(lambda x: x + 1).take(3) == repeat(3).take(3)
+
+    def test_filter_lets_only_matches_through_in_order(self):
+        even = lambda x: x % 2 == 0
+        got = self.nat().filter(even).take(6)
+        assert got == [0, 2, 4, 6, 8, 10]
+        assert self.nat().filter(lambda x: True).take(5) == self.nat().take(5)
+        assert self.nat().filter(even).take(3) == got[:3]
+
+    def test_zip_pairs_position_by_position(self):
+        assert self.nat().zip(self.nat().map(lambda x: x * x)).take(4) == [(0, 0), (1, 1), (2, 4), (3, 9)]
+
+    def test_cycle_of_a_stream_with_no_end_does_not_hang(self):
+        assert self.nat().cycle().take(4) == [0, 1, 2, 3]
+        assert from_iterable([1, 2]).cycle().take(5) == [1, 2, 1, 2, 1]
+        assert from_iterable([]).cycle().take(3) == []

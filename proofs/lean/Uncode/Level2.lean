@@ -1363,4 +1363,159 @@ theorem batch_result_is_all_of_the_chunk_results (f : List α → Res β ε) (cs
 
 end batch
 
+/-! ## stream: a sequence with no end, read a piece at a time
+
+A stream is a rule that gives the element at every position: a function from the position to the
+element. It is a value: reading from it does not use it up. `take` reads the first `n`. Filtering
+a stream with no end may never find a match, so the model for filter looks only at the first
+`fuel` elements; "this filter never ends" is outside it.
+-/
+
+section stream
+
+variable {α β γ : Type}
+
+/-- A stream: the element at each position. -/
+abbrev Stream' (α : Type) := Nat → α
+
+/-- `stream(initial, next)`: initial, next initial, next (next initial), ... -/
+def iterate (initial : α) (next : α → α) : Stream' α
+  | 0 => initial
+  | n + 1 => next (iterate initial next n)
+
+/-- The same value for ever. -/
+def repeatOf (v : α) : Stream' α := fun _ => v
+
+/-- The first `n` elements. -/
+def sTake (n : Nat) (s : Stream' α) : List α := (List.range n).map s
+
+def sMap (f : α → β) (s : Stream' α) : Stream' β := fun i => f (s i)
+
+/-- Leave out the first `k`. -/
+def sSkip (k : Nat) (s : Stream' α) : Stream' α := fun i => s (k + i)
+
+def sZip (s : Stream' α) (t : Stream' β) : Stream' (α × β) := fun i => (s i, t i)
+
+/-- The first `n` matches found among the first `fuel` elements. -/
+def sFilterTake (p : α → Bool) (s : Stream' α) (fuel n : Nat) : List α :=
+  ((sTake fuel s).filter p).take n
+
+/-- `take n` gives exactly `n` elements: never more than asked, and a stream never runs out. -/
+theorem stream_take_gives_exactly_n (n : Nat) (s : Stream' α) : (sTake n s).length = n := by
+  simp [sTake]
+
+/-- The k-th element taken is the k-th element of the stream. -/
+theorem stream_take_kth (n k : Nat) (s : Stream' α) (h : k < n) : (sTake n s)[k]? = some (s k) := by
+  simp [sTake, h]
+
+/-- Lazy: `take n` looks at the first `n` elements and no further. Two streams that agree there
+give the same answer, whatever comes later. -/
+theorem stream_take_looks_no_further (n : Nat) (s t : Stream' α) (h : ∀ i, i < n → s i = t i) :
+    sTake n s = sTake n t := by
+  simp only [sTake]
+  apply List.map_congr_left
+  intro i hi
+  exact h i (List.mem_range.mp hi)
+
+/-- Taking more only adds at the end: what was taken before is unchanged. -/
+theorem stream_taking_more_only_adds (n m : Nat) (s : Stream' α) :
+    sTake n s <+: sTake (n + m) s := by
+  simp only [sTake, List.range_add, List.map_append]
+  exact List.prefix_append _ _
+
+/-- The stream starts with the initial value, and each element is `next` of the one before. -/
+theorem stream_starts_at_initial_and_steps (initial : α) (next : α → α) (n : Nat) :
+    iterate initial next 0 = initial ∧ iterate initial next (n + 1) = next (iterate initial next n) :=
+  ⟨rfl, rfl⟩
+
+/-- Leaving out the first element of `stream(initial, next)` is `stream(next initial, next)`. -/
+theorem stream_tail_is_stream_from_the_next (initial : α) (next : α → α) :
+    sSkip 1 (iterate initial next) = iterate (next initial) next := by
+  funext i
+  simp only [sSkip]
+  induction i with
+  | zero => rfl
+  | succ i ih =>
+    have : 1 + (i + 1) = (1 + i) + 1 := by omega
+    rw [this]; simp only [iterate]; rw [ih]
+
+/-- `repeat` gives the value `n` times. -/
+theorem stream_repeat_take (n : Nat) (v : α) : sTake n (repeatOf v) = List.replicate n v := by
+  apply List.ext_getElem
+  · simp [sTake]
+  · intro i h1 h2; simp [sTake, repeatOf]
+
+/-- `repeat v` is the stream that starts at `v` and never moves. -/
+theorem stream_repeat_is_iterate_of_identity (v : α) : repeatOf v = iterate v (fun x => x) := by
+  funext i
+  induction i with
+  | zero => rfl
+  | succ i ih => simp only [iterate, ← ih]; rfl
+
+/-- Map then take is take then map: mapping changes each element and nothing else. -/
+theorem stream_map_then_take (f : α → β) (n : Nat) (s : Stream' α) :
+    sTake n (sMap f s) = (sTake n s).map f := by
+  simp [sTake, sMap]
+
+/-- Mapping with "do nothing" changes nothing; two maps in a row are one map with both steps. -/
+theorem stream_map_identity_and_compose (f : α → β) (g : β → γ) (s : Stream' α) :
+    sMap (fun x => x) s = s ∧ sMap g (sMap f s) = sMap (fun x => g (f x)) s :=
+  ⟨rfl, rfl⟩
+
+/-- Skipping `k` then taking `n` is taking `k + n` and dropping the first `k`. -/
+theorem stream_skip_then_take (k n : Nat) (s : Stream' α) :
+    sTake n (sSkip k s) = (sTake (k + n) s).drop k := by
+  apply List.ext_getElem
+  · simp [sTake]
+  · intro i h1 h2
+    simp [sTake, sSkip]
+
+/-- Skipping nothing changes nothing; skipping twice is skipping the sum. -/
+theorem stream_skip_zero_and_twice (j k : Nat) (s : Stream' α) :
+    sSkip 0 s = s ∧ sSkip k (sSkip j s) = sSkip (j + k) s := by
+  constructor
+  · funext i; simp [sSkip]
+  · funext i; simp [sSkip, Nat.add_assoc]
+
+/-- Zip pairs the elements position by position. -/
+theorem stream_zip_then_take (n : Nat) (s : Stream' α) (t : Stream' β) :
+    sTake n (sZip s t) = (sTake n s).zip (sTake n t) := by
+  apply List.ext_getElem
+  · simp [sTake]
+  · intro i h1 h2; simp [sTake, sZip]
+
+/-- Everything a filter lets through passes the test, and came from the stream. -/
+theorem stream_filter_only_lets_matches_through (p : α → Bool) (s : Stream' α) (fuel n : Nat) :
+    ∀ x ∈ sFilterTake p s fuel n, p x = true ∧ x ∈ sTake fuel s := by
+  intro x hx
+  have := List.mem_of_mem_take hx
+  rw [List.mem_filter] at this
+  exact ⟨this.2, this.1⟩
+
+/-- A filter keeps the order and invents nothing: its output is the stream with elements left out. -/
+theorem stream_filter_keeps_the_order (p : α → Bool) (s : Stream' α) (fuel n : Nat) :
+    (sFilterTake p s fuel n).Sublist (sTake fuel s) :=
+  (List.take_sublist _ _).trans List.filter_sublist
+
+/-- A filter never gives more than was asked for. -/
+theorem stream_filter_never_more_than_asked (p : α → Bool) (s : Stream' α) (fuel n : Nat) :
+    (sFilterTake p s fuel n).length ≤ n := by
+  simp only [sFilterTake, List.length_take]; omega
+
+/-- Looking further down the stream only adds matches at the end. -/
+theorem stream_filter_looking_further_only_adds (p : α → Bool) (s : Stream' α) (fuel more n : Nat) :
+    sFilterTake p s fuel n <+: sFilterTake p s (fuel + more) n := by
+  simp only [sFilterTake, sTake, List.range_add, List.map_append, List.filter_append, List.take_append]
+  exact List.prefix_append _ _
+
+/-- A filter that lets everything through is no filter. -/
+theorem stream_filter_that_passes_all (s : Stream' α) (fuel n : Nat) (h : n ≤ fuel) :
+    sFilterTake (fun _ => true) s fuel n = sTake n s := by
+  obtain ⟨m, rfl⟩ : ∃ m, fuel = n + m := ⟨fuel - n, by omega⟩
+  have hall : ∀ l : List α, l.filter (fun _ => true) = l := fun l => List.filter_eq_self.mpr (fun _ _ => rfl)
+  simp only [sFilterTake, hall, sTake, List.range_add, List.map_append]
+  exact List.take_left' (by simp)
+
+end stream
+
 end Uncode.L2

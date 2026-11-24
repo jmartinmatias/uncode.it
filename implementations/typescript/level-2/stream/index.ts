@@ -27,15 +27,47 @@ export interface Stream<T> {
 
 // ─── Internal constructor ────────────────────────────────────────────────────
 
+/** A count of elements: a whole number, zero or more. 2.5 counts as 2; NaN and negatives as 0. */
+function wholeCount(n: number): number {
+  if (!(n > 0)) return 0
+  return n === Infinity ? n : Math.floor(n)
+}
+
+/**
+ * A source that can be read once only (a generator object, say) made readable again and again:
+ * what has been read is kept, and a later reader gets it replayed before the source is asked for more.
+ */
+function replay<T>(source: globalThis.Iterator<T>): () => globalThis.Iterator<T> {
+  const seen: T[] = []
+  let ended = false
+  return function* () {
+    let i = 0
+    while (true) {
+      if (i < seen.length) { yield seen[i++]; continue }
+      if (ended) return
+      const next = source.next()
+      if (next.done) { ended = true; return }
+      seen.push(next.value)
+    }
+  }
+}
+
 function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
   return {
     take(n: number): T[] {
       const result: T[] = []
+      const limit = wholeCount(n)
+      if (limit === 0) return result
       const gen = generatorFn()
-      for (let i = 0; i < n; i++) {
-        const { value, done } = gen.next()
-        if (done) break
-        result.push(value)
+      try {
+        for (let i = 0; i < limit; i++) {
+          const { value, done } = gen.next()
+          if (done) break
+          result.push(value)
+        }
+      } finally {
+        // Tell the source we are done, so a generator's own clean-up runs.
+        gen.return?.()
       }
       return result
     },
@@ -70,13 +102,11 @@ function createStream<T>(generatorFn: () => globalThis.Iterator<T>): Stream<T> {
 
     skip(n: number): Stream<T> {
       const parent = generatorFn
+      const count = wholeCount(n)
       return createStream(function* () {
-        const gen = parent()
         let skipped = 0
-        while (true) {
-          const { value, done } = gen.next()
-          if (done) return
-          if (skipped < n) { skipped++; continue }
+        for (const value of { [Symbol.iterator]: parent }) {
+          if (skipped < count) { skipped++; continue }
           yield value
         }
       })
@@ -148,8 +178,13 @@ export function repeat<T>(value: T): Stream<T> {
   })
 }
 
-/** Create a stream from an iterable (finite). */
+/**
+ * Create a stream from an iterable. A stream is a value, so reading it twice gives the same
+ * elements twice, also when the iterable itself can be read only once (a generator object).
+ */
 export function fromIterable<T>(iterable: Iterable<T>): Stream<T> {
+  const first = iterable[Symbol.iterator]()
+  if ((first as unknown) === iterable) return createStream(replay(first))
   return createStream(function* () {
     yield* iterable
   })

@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 49,
-  "theorems": 538,
-  "definitions": 194,
+  "bricks": 50,
+  "theorems": 556,
+  "definitions": 202,
   "links_between_bricks": 44
  },
  "bricks": [
@@ -7506,6 +7506,277 @@
    "builds_on": [
     "L2/result"
    ],
+   "used_by": []
+  },
+  {
+   "id": "L2/stream",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "stream",
+   "plain": "A sequence with no end, read a piece at a time",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Stream'",
+     "full": "Uncode.L2.Stream'",
+     "says": "A stream: the element at each position.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "iterate",
+     "full": "Uncode.L2.iterate",
+     "says": "`stream(initial, next)`: initial, next initial, next (next initial), ...",
+     "uses": [
+      "Uncode.L2.Stream'"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "repeatOf",
+     "full": "Uncode.L2.repeatOf",
+     "says": "The same value for ever.",
+     "uses": [
+      "Uncode.L2.Stream'"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sTake",
+     "full": "Uncode.L2.sTake",
+     "says": "The first `n` elements.",
+     "uses": [
+      "Uncode.L2.Stream'"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sMap",
+     "full": "Uncode.L2.sMap",
+     "says": "",
+     "uses": [
+      "Uncode.L2.Stream'"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sSkip",
+     "full": "Uncode.L2.sSkip",
+     "says": "Leave out the first `k`.",
+     "uses": [
+      "Uncode.L2.Stream'"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sZip",
+     "full": "Uncode.L2.sZip",
+     "says": "",
+     "uses": [
+      "Uncode.L2.Stream'"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sFilterTake",
+     "full": "Uncode.L2.sFilterTake",
+     "says": "The first `n` matches found among the first `fuel` elements.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_take_gives_exactly_n",
+     "full": "Uncode.L2.stream_take_gives_exactly_n",
+     "says": "`take n` gives exactly `n` elements: never more than asked, and a stream never runs out.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_take_kth",
+     "full": "Uncode.L2.stream_take_kth",
+     "says": "The k-th element taken is the k-th element of the stream.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_take_looks_no_further",
+     "full": "Uncode.L2.stream_take_looks_no_further",
+     "says": "Lazy: `take n` looks at the first `n` elements and no further.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_taking_more_only_adds",
+     "full": "Uncode.L2.stream_taking_more_only_adds",
+     "says": "Taking more only adds at the end: what was taken before is unchanged.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_starts_at_initial_and_steps",
+     "full": "Uncode.L2.stream_starts_at_initial_and_steps",
+     "says": "The stream starts with the initial value, and each element is `next` of the one before.",
+     "uses": [
+      "Uncode.L2.iterate"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_tail_is_stream_from_the_next",
+     "full": "Uncode.L2.stream_tail_is_stream_from_the_next",
+     "says": "Leaving out the first element of `stream(initial, next)` is `stream(next initial, next)`.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.iterate",
+      "Uncode.L2.sSkip"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_repeat_take",
+     "full": "Uncode.L2.stream_repeat_take",
+     "says": "`repeat` gives the value `n` times.",
+     "uses": [
+      "Uncode.L2.repeatOf",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_repeat_is_iterate_of_identity",
+     "full": "Uncode.L2.stream_repeat_is_iterate_of_identity",
+     "says": "`repeat v` is the stream that starts at `v` and never moves.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.iterate",
+      "Uncode.L2.repeatOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_map_then_take",
+     "full": "Uncode.L2.stream_map_then_take",
+     "says": "Map then take is take then map: mapping changes each element and nothing else.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sMap",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_map_identity_and_compose",
+     "full": "Uncode.L2.stream_map_identity_and_compose",
+     "says": "Mapping with \"do nothing\" changes nothing; two maps in a row are one map with both steps.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sMap"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_skip_then_take",
+     "full": "Uncode.L2.stream_skip_then_take",
+     "says": "Skipping `k` then taking `n` is taking `k + n` and dropping the first `k`.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sSkip",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_skip_zero_and_twice",
+     "full": "Uncode.L2.stream_skip_zero_and_twice",
+     "says": "Skipping nothing changes nothing; skipping twice is skipping the sum.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sSkip"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_zip_then_take",
+     "full": "Uncode.L2.stream_zip_then_take",
+     "says": "Zip pairs the elements position by position.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sTake",
+      "Uncode.L2.sZip"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_filter_only_lets_matches_through",
+     "full": "Uncode.L2.stream_filter_only_lets_matches_through",
+     "says": "Everything a filter lets through passes the test, and came from the stream.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sFilterTake",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_filter_keeps_the_order",
+     "full": "Uncode.L2.stream_filter_keeps_the_order",
+     "says": "A filter keeps the order and invents nothing: its output is the stream with elements left out.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sFilterTake",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_filter_never_more_than_asked",
+     "full": "Uncode.L2.stream_filter_never_more_than_asked",
+     "says": "A filter never gives more than was asked for.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sFilterTake",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_filter_looking_further_only_adds",
+     "full": "Uncode.L2.stream_filter_looking_further_only_adds",
+     "says": "Looking further down the stream only adds matches at the end.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sFilterTake",
+      "Uncode.L2.sTake"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stream_filter_that_passes_all",
+     "full": "Uncode.L2.stream_filter_that_passes_all",
+     "says": "A filter that lets everything through is no filter.",
+     "uses": [
+      "Uncode.L2.Stream'",
+      "Uncode.L2.sFilterTake",
+      "Uncode.L2.sTake"
+     ]
+    }
+   ],
+   "builds_on": [],
    "used_by": []
   },
   {
