@@ -1,8 +1,14 @@
+import Uncode.Level0
+
 /-!
 # uncode.it, level 1, proved: 22 of its 23 bricks, starting with tap and memo
 
 The one brick not here is signature: it rests on mathematics these proofs do not reach, and is
 checked against the official test vectors instead.
+
+Ten bricks here are also proved to be level 0 bricks combined (the theorems marked "Built from
+level 0"): tap, pipe, map, filter, select, split, join, if-then, guard and loop. The others are
+modelled directly and use nothing from level 0.
 
 tap and memoize moved here from level 0 on 22 Nov 2026: tap exists to run a side effect and
 memo keeps a cache, which level 0's constraints forbid (no side effects, no hidden state).
@@ -24,6 +30,11 @@ theorem tap_with_no_effect (a : α) : tap (fun _ => []) a = (a, []) := rfl
 theorem two_taps (e₁ e₂ : α → List String) (a : α) :
     let r₁ := tap e₁ a; let r₂ := tap e₂ r₁.1
     r₂.1 = a ∧ r₁.2 ++ r₂.2 = e₁ a ++ e₂ a := ⟨rfl, rfl⟩
+
+/-- Built from level 0: a tap is `converge` of `pair`, `identity` and the effect. The value goes
+through identity, which is why it comes out untouched. -/
+theorem tap_is_converge_of_identity_and_effect (effect : α → List String) :
+    tap effect = Uncode.L0.converge Uncode.L0.pair Uncode.L0.identity effect := rfl
 
 /-! ## memoize: a cache never changes the answer of a pure function -/
 section memo
@@ -1145,6 +1156,45 @@ theorem pipeE_without_failures {ε : Type u} (steps : List (α → α)) (x : α)
   | nil => rfl
   | cons f rest ih => simp [pipeE, pipe] at ih ⊢; exact ih (f x)
 
+/-! Built from level 0. The four theorems below tie this brick to the level 0 definitions. -/
+
+/-- Built from level 0: a pipe is level 0's `composeAll` over its steps. -/
+theorem pipe_is_composeAll (steps : List (α → α)) : pipe steps = Uncode.L0.composeAll steps := by
+  funext x
+  induction steps generalizing x with
+  | nil => rfl
+  | cons f rest ih =>
+    show pipe rest (f x) = Uncode.L0.composeAll rest (f x)
+    exact ih (f x)
+
+/-- Built from level 0: a pipe of two steps is `compose`. -/
+theorem pipe_of_two_is_compose (f g : α → α) : pipe [f, g] = Uncode.L0.compose f g := rfl
+
+/-- Built from level 0: mapping with `identity` changes nothing, and two maps are one map of `compose`. -/
+theorem map_identity_and_compose {γ : Type u} (xs : List α) (f : α → β) (g : β → γ) :
+    xs.map Uncode.L0.identity = xs ∧ (xs.map f).map g = xs.map (Uncode.L0.compose f g) := by
+  constructor
+  · induction xs with
+    | nil => rfl
+    | cons a rest ih => simp [Uncode.L0.identity]; exact ih
+  · simp [Uncode.L0.compose, List.map_map, Function.comp_def]
+
+/-- Built from level 0: two filters are one filter of the level 0 `and` of their tests. -/
+theorem two_filters_are_one_filter_of_and (xs : List α) (p q : α → Bool) :
+    (xs.filter p).filter q = xs.filter (Uncode.L0.andFn p q) := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih =>
+    by_cases hp : p a = true <;> by_cases hq : q a = true <;> simp [Uncode.L0.andFn, hp, hq, ih]
+
+/-- Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice. -/
+theorem filter_and_its_opposite_split_the_list (xs : List α) (p : α → Bool) :
+    (xs.filter p).length + (xs.filter (Uncode.L0.notFn p)).length = xs.length := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih =>
+    by_cases hp : p a = true <;> simp [Uncode.L0.notFn, hp] <;> omega
+
 end collections
 
 /-! ## select: the first case that matches decides
@@ -1247,6 +1297,12 @@ theorem select_catch_all_hides_default (before : List ((α → Bool) × (α → 
 theorem select_one_case_is_if_then_else (p : α → Bool) (f g : α → β) (x : α) :
     select [(p, f)] (some g) x = some (if p x then f x else g x) := by
   by_cases h : p x <;> simp [select, h]
+
+/-- Built from level 0: a case whose test is `constant true` always decides: it is a catch-all. -/
+theorem select_constant_true_is_a_catch_all (f : α → β) (rest : List ((α → Bool) × (α → β)))
+    (dflt : Option (α → β)) (x : α) :
+    select ((Uncode.L0.constant true, f) :: rest) dflt x = some (f x) := by
+  simp [select, Uncode.L0.constant]
 
 end select
 
@@ -1353,6 +1409,10 @@ theorem splitE_one_result_each (fns : List (α → Except ε β)) (x : α) (bs :
         simp [hf, hr] at h
         subst h
         simp [ih bs' hr]
+
+/-- Built from level 0: a split into two functions is `converge` with "put both in a list". -/
+theorem split_of_two_is_converge (f g : α → β) (x : α) :
+    split [f, g] x = Uncode.L0.converge (fun a b => [a, b]) f g x := rfl
 
 end split
 
@@ -1517,6 +1577,10 @@ theorem join_not_reached_after_a_failed_split (joiner joiner' : List β → γ)
       ∧ (splitE fns x).map (join joiner) = (splitE fns x).map (join joiner') := by
   simp [h, Except.map]
 
+/-- Built from level 0: a join is `apply`: the joiner called with the values. -/
+theorem join_is_apply {γ : Type u} (joiner : List β → γ) (values : List β) :
+    join joiner values = Uncode.L0.apply joiner values := rfl
+
 end join
 
 /-! ## if-then: one test, two ways to go
@@ -1576,6 +1640,22 @@ theorem ifThen_chain_is_select (p q : α → Bool) (f g h : α → β) (x : α) 
 theorem map_after_ifThen {γ : Type u} (k : β → γ) (p : α → Bool) (f g : α → β) (x : α) :
     k (ifThen p f g x) = ifThen p (fun a => k (f a)) (fun a => k (g a)) x := by
   by_cases h : p x <;> simp [ifThen, h]
+
+/-- Built from level 0: turning the test round with `not` swaps the two branches. -/
+theorem ifThen_with_not_swaps_the_branches (p : α → Bool) (f g : α → β) :
+    ifThen (Uncode.L0.notFn p) f g = ifThen p g f := by
+  funext x
+  by_cases hp : p x = true <;> simp [ifThen, Uncode.L0.notFn, hp]
+
+/-- Built from level 0: a test made with `and` is two tests, one inside the other. -/
+theorem ifThen_with_and_is_two_tests (p q : α → Bool) (f g : α → β) (x : α) :
+    ifThen (Uncode.L0.andFn p q) f g x = ifThen p (ifThen q f g) g x := by
+  by_cases hp : p x = true <;> by_cases hq : q x = true <;> simp [ifThen, Uncode.L0.andFn, hp, hq]
+
+/-- Built from level 0: a test made with `or` is two tests, one after the other. -/
+theorem ifThen_with_or_is_two_tests (p q : α → Bool) (f g : α → β) (x : α) :
+    ifThen (Uncode.L0.orFn p q) f g x = ifThen p f (ifThen q f g) x := by
+  by_cases hp : p x = true <;> by_cases hq : q x = true <;> simp [ifThen, Uncode.L0.orFn, hp, hq]
 
 end ifThen
 
@@ -1642,6 +1722,13 @@ theorem guard_both_iff_combined (first second : List ((α → Bool) × String)) 
 theorem guard_again (conds : List ((α → Bool) × String)) (x : α) (h : guard conds x = .ok x) :
     (guard conds x).bind (guard conds) = .ok x := by
   rw [h]; exact h
+
+/-- Built from level 0: a guard has nothing to report exactly when the level 0 `andAll` of its
+conditions holds. -/
+theorem guard_passes_iff_andAll (conds : List ((α → Bool) × String)) (x : α) :
+    guardErrors conds x = [] ↔ Uncode.L0.andAll (conds.map (·.1)) x = true := by
+  rw [guard_passes_iff]
+  simp [Uncode.L0.andAll]
 
 end guard
 
@@ -1750,6 +1837,16 @@ theorem iterate_larger_limit_same_answer (step : α → α) (done : α → Bool)
     · simp [hd]
     · simp only [hd] at h ⊢
       rw [ih (step s) (by simpa using h)]
+
+/-- Built from level 0: taking a step `n` times is `composeAll` of the step repeated `n` times. -/
+theorem stepN_is_composeAll_of_the_step_repeated (step : α → α) (n : Nat) :
+    stepN step n = Uncode.L0.composeAll (List.replicate n step) := by
+  funext s
+  induction n generalizing s with
+  | zero => rfl
+  | succ k ih =>
+    show stepN step k (step s) = Uncode.L0.composeAll (List.replicate k step) (step s)
+    exact ih (step s)
 
 end loop
 

@@ -66,7 +66,10 @@ Level 10: Self and others (3)     mirror, empathy, narrative
 
 The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Level 7 goes horizontal: an ecosystem of cooperating factories.
 
-Each level inherits from the one below. Never rewrites. Optimization at Level 0 cascades upward through everything.
+**What "inherits" means today, measured on 24 Nov 2026.** Each level *may* use the one below. That is the aim; it is not yet how most of it is built.
+- **In the code**, a level 1 brick rarely uses level 0: in TypeScript 2 of 24 level 1 folders import anything from level 0, and both import only `hash` (chain and signature). Python and Go are the same. Retry, timeout, map, debounce and the rest are written from scratch in each language. So a change at level 0 does not cascade through level 1 today.
+- **In the proofs**, ten level 1 bricks are now *proved* to be level 0 bricks combined: tap (converge, pair, identity), pipe (composeAll, compose), map (identity, compose), filter (and, not), select (constant), split (converge), join (apply), if-then (not, and, or), guard (andAll) and loop (composeAll). The other level 1 bricks stand alone, and nothing is gained by forcing them onto level 0.
+- **Where composition is real it is shown**: `proofs/lean/library.json` lists every link between bricks as Lean reports it, and the library page draws them.
 
 ## Factory Stats
 
@@ -100,11 +103,11 @@ Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in 
 
 Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
 
-- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 510 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 524 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases.
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
-- **Most levels' proofs stand alone.** The exceptions so far are fetcher and scheduler (level 2): fetcher is proved from the level 1 retry and timeout theorems, and the one-time part of scheduler from the level 1 defer theorems. Nothing yet proves that the trust column fits together, for example that the gate is sound given the chain below it. That is covered by end-to-end tests and one real use.
+- **Most levels' proofs stand alone.** The exceptions so far: fetcher and scheduler (level 2) are proved from level 1 theorems (retry and timeout; defer), and ten level 1 bricks are proved to be level 0 bricks combined. Nothing yet proves that the trust column fits together, for example that the gate is sound given the chain below it. That is covered by end-to-end tests and one real use.
 - **The proofs are a Lean library of their own**, `proofs/lean` (`Uncode`, no dependencies). `proofs/lean/LIBRARY.md` says how to import it and lists every definition and theorem.
 - **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom, a theorem that rests on anything but Lean's three standard axioms, or a count or index in the documents that differs from the files fails the run.
 - **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices.

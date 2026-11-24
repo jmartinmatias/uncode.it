@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 192 definitions and 510 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 192 definitions and 524 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -361,7 +361,7 @@ Theorems:
 
 ## Level 1: 22 of 23 bricks
 
-`import Uncode.Level1`, namespace `Uncode.L1`. 75 definitions, 211 theorems.
+`import Uncode.Level1`, namespace `Uncode.L1`. 75 definitions, 225 theorems.
 
 
 ### tap: the side effect is recorded beside the value, the value passes through
@@ -374,6 +374,7 @@ Definitions:
 Theorems:
 
 - `two_taps`: Two taps in a row: the value is unchanged and both effects happen, in order.
+- `tap_is_converge_of_identity_and_effect`: Built from level 0: a tap is `converge` of `pair`, `identity` and the effect.
 - Without a sentence (the name says it, or it is a helper step): `tap_passes_value_through`, `tap_with_no_effect`
 
 ### memoize: a cache never changes the answer of a pure function
@@ -561,6 +562,11 @@ Theorems:
 - `pipe_stops_at_a_failure`: When a step fails, its error comes out and the steps after it do not run: the answer no longer depends on them.
 - `pipeE_joins`: A failing pipe joined to more steps fails the same way; a succeeding one hands its value on.
 - `pipeE_without_failures`: When no step fails, the failing kind of pipe gives what the plain pipe gives.
+- `pipe_is_composeAll`: Built from level 0: a pipe is level 0's `composeAll` over its steps.
+- `pipe_of_two_is_compose`: Built from level 0: a pipe of two steps is `compose`.
+- `map_identity_and_compose`: Built from level 0: mapping with `identity` changes nothing, and two maps are one map of `compose`.
+- `two_filters_are_one_filter_of_and`: Built from level 0: two filters are one filter of the level 0 `and` of their tests.
+- `filter_and_its_opposite_split_the_list`: Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice.
 
 ### select: the first case that matches decides
 
@@ -582,6 +588,7 @@ Theorems:
 - `select_tests_run_bounds`: The tests are looked at one by one until the first match: never more than there are cases.
 - `select_catch_all_hides_default`: A case whose test always passes catches everything after it: the default is never reached.
 - `select_one_case_is_if_then_else`: One case and a default is "if the test passes then this, otherwise that".
+- `select_constant_true_is_a_catch_all`: Built from level 0: a case whose test is `constant true` always decides: it is a catch-all.
 
 ### split: one input to several functions, the results in the order of the functions
 
@@ -602,6 +609,7 @@ Theorems:
 - `splitE_first_failure_wins`: If the functions before one all succeed and it fails, its error comes out, whatever the functions after it would do.
 - `splitE_succeeds_iff`: It succeeds exactly when every function does.
 - `splitE_one_result_each`: A success has one result per function.
+- `split_of_two_is_converge`: Built from level 0: a split into two functions is `converge` with "put both in a list".
 
 ### merge: combine two records, or two lists
 
@@ -645,6 +653,7 @@ Theorems:
 - `join_sees_one_value_per_function`: The joiner is handed exactly as many values as there were functions.
 - `reduce_is_a_join`: A reduce is a join: combining the values one by one is one way of joining them.
 - `join_not_reached_after_a_failed_split`: When the split before it fails, the joiner is never consulted: the failure passes through.
+- `join_is_apply`: Built from level 0: a join is `apply`: the joiner called with the values.
 
 ### if-then: one test, two ways to go
 
@@ -666,6 +675,9 @@ Theorems:
 - `ifThen_is_select`: if-then is a select of one case, with the else as its default.
 - `ifThen_chain_is_select`: A chain of if, else-if, else is a select of two cases with a default.
 - `map_after_ifThen`: A step applied after the choice is the same as applying it on both branches.
+- `ifThen_with_not_swaps_the_branches`: Built from level 0: turning the test round with `not` swaps the two branches.
+- `ifThen_with_and_is_two_tests`: Built from level 0: a test made with `and` is two tests, one inside the other.
+- `ifThen_with_or_is_two_tests`: Built from level 0: a test made with `or` is two tests, one after the other.
 
 ### guard: check a value against several conditions and report every one that fails
 
@@ -686,6 +698,7 @@ Theorems:
 - `guard_joins`: Two lists of conditions, one after the other: the messages of the first, then of the second.
 - `guard_both_iff_combined`: Passing two guards is the same as passing one guard with all the conditions.
 - `guard_again`: Guarding a value that already passed, again, changes nothing.
+- `guard_passes_iff_andAll`: Built from level 0: a guard has nothing to report exactly when the level 0 `andAll` of its conditions holds.
 
 ### loop: repeat a step until a condition holds, or a limit is reached
 
@@ -705,6 +718,7 @@ Theorems:
 - `iterate_already_done`: A state where the condition already holds is returned as it is, with no step taken.
 - `iterate_limit_zero`: A limit of zero takes no step.
 - `iterate_larger_limit_same_answer`: Once it has finished within a limit, a larger limit changes nothing.
+- `stepN_is_composeAll_of_the_step_repeated`: Built from level 0: taking a step `n` times is `composeAll` of the step repeated `n` times.
 
 ### debounce: wait for calm
 

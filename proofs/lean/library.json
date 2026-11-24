@@ -3,9 +3,9 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 48,
-  "theorems": 510,
+  "theorems": 524,
   "definitions": 192,
-  "links_between_bricks": 31
+  "links_between_bricks": 43
  },
  "bricks": [
   {
@@ -697,7 +697,9 @@
     "L0/compose",
     "L0/converge",
     "L0/apply",
-    "L0/pair"
+    "L0/pair",
+    "L1/tap",
+    "L1/map, filter, reduce and pipe"
    ]
   },
   {
@@ -817,7 +819,9 @@
     "L-3/Lambda calculus",
     "L-3/Set theory",
     "L0/converge",
-    "L0/pair"
+    "L0/pair",
+    "L1/map, filter, reduce and pipe",
+    "L1/loop"
    ]
   },
   {
@@ -857,7 +861,8 @@
    "used_by": [
     "L-3/Lambda calculus",
     "L0/converge",
-    "L0/apply"
+    "L0/apply",
+    "L1/select"
    ]
   },
   {
@@ -947,7 +952,10 @@
     "L0/compose",
     "L0/constant"
    ],
-   "used_by": []
+   "used_by": [
+    "L1/tap",
+    "L1/split"
+   ]
   },
   {
    "id": "L0/apply",
@@ -1023,7 +1031,8 @@
     "L0/constant"
    ],
    "used_by": [
-    "L-3/Lambda calculus"
+    "L-3/Lambda calculus",
+    "L1/join"
    ]
   },
   {
@@ -1314,7 +1323,11 @@
     }
    ],
    "builds_on": [],
-   "used_by": []
+   "used_by": [
+    "L1/map, filter, reduce and pipe",
+    "L1/if-then",
+    "L1/guard"
+   ]
   },
   {
    "id": "L0/pair",
@@ -1380,7 +1393,9 @@
     "L0/identity",
     "L0/compose"
    ],
-   "used_by": []
+   "used_by": [
+    "L1/tap"
+   ]
   },
   {
    "id": "L0/nothing",
@@ -2230,9 +2245,25 @@
      "uses": [
       "Uncode.L1.tap"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tap_is_converge_of_identity_and_effect",
+     "full": "Uncode.L1.tap_is_converge_of_identity_and_effect",
+     "says": "Built from level 0: a tap is `converge` of `pair`, `identity` and the effect.",
+     "uses": [
+      "Uncode.L0.converge",
+      "Uncode.L0.identity",
+      "Uncode.L0.pair",
+      "Uncode.L1.tap"
+     ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L0/identity",
+    "L0/converge",
+    "L0/pair"
+   ],
    "used_by": []
   },
   {
@@ -3538,9 +3569,61 @@
       "Uncode.L1.pipe",
       "Uncode.L1.pipeE"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipe_is_composeAll",
+     "full": "Uncode.L1.pipe_is_composeAll",
+     "says": "Built from level 0: a pipe is level 0's `composeAll` over its steps.",
+     "uses": [
+      "Uncode.L0.composeAll",
+      "Uncode.L1.pipe"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipe_of_two_is_compose",
+     "full": "Uncode.L1.pipe_of_two_is_compose",
+     "says": "Built from level 0: a pipe of two steps is `compose`.",
+     "uses": [
+      "Uncode.L0.compose",
+      "Uncode.L1.pipe"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "map_identity_and_compose",
+     "full": "Uncode.L1.map_identity_and_compose",
+     "says": "Built from level 0: mapping with `identity` changes nothing, and two maps are one map of `compose`.",
+     "uses": [
+      "Uncode.L0.compose",
+      "Uncode.L0.identity"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "two_filters_are_one_filter_of_and",
+     "full": "Uncode.L1.two_filters_are_one_filter_of_and",
+     "says": "Built from level 0: two filters are one filter of the level 0 `and` of their tests.",
+     "uses": [
+      "Uncode.L0.andFn"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "filter_and_its_opposite_split_the_list",
+     "full": "Uncode.L1.filter_and_its_opposite_split_the_list",
+     "says": "Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice.",
+     "uses": [
+      "Uncode.L0.notFn"
+     ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L0/identity",
+    "L0/compose",
+    "L0/not, and, or"
+   ],
    "used_by": []
   },
   {
@@ -3654,9 +3737,21 @@
      "uses": [
       "Uncode.L1.select"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "select_constant_true_is_a_catch_all",
+     "full": "Uncode.L1.select_constant_true_is_a_catch_all",
+     "says": "Built from level 0: a case whose test is `constant true` always decides: it is a catch-all.",
+     "uses": [
+      "Uncode.L0.constant",
+      "Uncode.L1.select"
+     ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L0/constant"
+   ],
    "used_by": [
     "L1/if-then"
    ]
@@ -3763,9 +3858,21 @@
      "uses": [
       "Uncode.L1.splitE"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "split_of_two_is_converge",
+     "full": "Uncode.L1.split_of_two_is_converge",
+     "says": "Built from level 0: a split into two functions is `converge` with \"put both in a list\".",
+     "uses": [
+      "Uncode.L0.converge",
+      "Uncode.L1.split"
+     ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L0/converge"
+   ],
    "used_by": [
     "L1/join"
    ]
@@ -4031,9 +4138,20 @@
       "Uncode.L1.join",
       "Uncode.L1.splitE"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "join_is_apply",
+     "full": "Uncode.L1.join_is_apply",
+     "says": "Built from level 0: a join is `apply`: the joiner called with the values.",
+     "uses": [
+      "Uncode.L0.apply",
+      "Uncode.L1.join"
+     ]
     }
    ],
    "builds_on": [
+    "L0/apply",
     "L1/split"
    ],
    "used_by": []
@@ -4152,9 +4270,40 @@
      "uses": [
       "Uncode.L1.ifThen"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ifThen_with_not_swaps_the_branches",
+     "full": "Uncode.L1.ifThen_with_not_swaps_the_branches",
+     "says": "Built from level 0: turning the test round with `not` swaps the two branches.",
+     "uses": [
+      "Uncode.L0.notFn",
+      "Uncode.L1.ifThen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ifThen_with_and_is_two_tests",
+     "full": "Uncode.L1.ifThen_with_and_is_two_tests",
+     "says": "Built from level 0: a test made with `and` is two tests, one inside the other.",
+     "uses": [
+      "Uncode.L0.andFn",
+      "Uncode.L1.ifThen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ifThen_with_or_is_two_tests",
+     "full": "Uncode.L1.ifThen_with_or_is_two_tests",
+     "says": "Built from level 0: a test made with `or` is two tests, one after the other.",
+     "uses": [
+      "Uncode.L0.orFn",
+      "Uncode.L1.ifThen"
+     ]
     }
    ],
    "builds_on": [
+    "L0/not, and, or",
     "L1/select"
    ],
    "used_by": []
@@ -4265,9 +4414,22 @@
      "uses": [
       "Uncode.L1.guard"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "guard_passes_iff_andAll",
+     "full": "Uncode.L1.guard_passes_iff_andAll",
+     "says": "Built from level 0: a guard has nothing to report exactly when the level 0 `andAll` of its conditions holds.",
+     "uses": [
+      "Uncode.L0.andAll",
+      "Uncode.L1.guardErrors",
+      "Uncode.L1.guard_passes_iff"
+     ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L0/not, and, or"
+   ],
    "used_by": []
   },
   {
@@ -4365,9 +4527,21 @@
       "Uncode.L1.iterate",
       "Uncode.L1.iterate_already_done"
      ]
+    },
+    {
+     "kind": "theorem",
+     "name": "stepN_is_composeAll_of_the_step_repeated",
+     "full": "Uncode.L1.stepN_is_composeAll_of_the_step_repeated",
+     "says": "Built from level 0: taking a step `n` times is `composeAll` of the step repeated `n` times.",
+     "uses": [
+      "Uncode.L0.composeAll",
+      "Uncode.L1.stepN"
+     ]
     }
    ],
-   "builds_on": [],
+   "builds_on": [
+    "L0/compose"
+   ],
    "used_by": []
   },
   {
