@@ -487,3 +487,51 @@ class TestPerformance:
         # Should take ~100ms (concurrent) not ~200ms (sequential)
         assert end_time - start_time < 0.15  # Allow some overhead
         assert result == [3, 7]
+
+class TestProvedRules:
+    """Rules proved in Lean (batch section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    def test_chunks_join_back_and_have_the_right_sizes(self):
+        for length in range(0, 41):
+            items = list(range(length))
+            for size in range(1, 46):
+                cs = batch(items, size)
+                assert [x for c in cs for x in c] == items            # batch_loses_nothing
+                assert len(cs) == (length + size - 1) // size        # batch_number_of_chunks
+                assert all(0 < len(c) <= size for c in cs)           # none empty, none too big
+                assert all(len(c) == size for c in cs[:-1])          # batch_all_but_the_last_are_full
+                if 0 < length <= size:
+                    assert cs == [items]                             # batch_that_fits_is_one_chunk
+                assert list(batch_iter(items, size)) == cs
+
+    def test_take_is_the_start(self):
+        items = [1, 2, 3, 4, 5]
+        for n in range(0, 9):
+            assert take(items, n) == items[:n] and len(take(items, n)) == min(n, len(items))
+
+    def test_sync_work_stops_at_the_first_failure(self):
+        for fail_at in range(5):
+            called = []
+
+            def work(chunk):
+                called.append(chunk[0])
+                if len(called) - 1 == fail_at:
+                    raise ValueError("boom")
+                return chunk
+
+            with pytest.raises(ValueError):
+                batch_by_sync(list(range(10)), 2, work)
+            assert called == [2 * k for k in range(fail_at + 1)]     # batch_stops_at_the_first_failure
+
+    @pytest.mark.asyncio
+    async def test_a_plain_function_is_accepted_by_batch_by(self):
+        assert await batch_by([1, 2, 3], 2, lambda c: sum(c)) == [3, 3]
+
+    @pytest.mark.asyncio
+    async def test_results_are_in_chunk_order_even_when_later_chunks_finish_first(self):
+        async def work(chunk):
+            await asyncio.sleep(0.01 * (6 - chunk[0]))
+            return chunk[0]
+
+        assert await batch_by([1, 2, 3, 4, 5], 2, work) == [1, 3, 5]

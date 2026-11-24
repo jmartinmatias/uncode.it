@@ -241,6 +241,68 @@ async function run() {
     return e.name === 'BatchOverflowError' && e.message === 'Batch buffer overflow' && e instanceof Error
   })
 
+  // ── Rules proved in Lean (batch section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  await test('R1: chunks join back, none empty, none too big, all but the last full, right count', () => {
+    for (let length = 0; length <= 40; length++) {
+      const items = Array.from({ length }, (_, i) => i)
+      for (let size = 1; size <= 45; size++) {
+        const cs = batch(items, size)
+        if (!arrEq(cs.flat(), items)) return false
+        if (cs.length !== Math.ceil(length / size)) return false
+        if (cs.some((c, k) => c.length === 0 || c.length > size || (k + 1 < cs.length && c.length !== size))) return false
+        if (length > 0 && length <= size && cs.length !== 1) return false
+      }
+    }
+    return true
+  })
+  await test('R2: a size that is not a whole number above zero is refused, never a wrong answer', () => {
+    for (const bad of [NaN, 2.5, 0.5, 0, -1, -Infinity]) {
+      try { batch([1, 2, 3, 4, 5], bad); return false } catch { /* refused */ }
+      try { batchProcessor({ size: bad, process: () => 0 }); return false } catch { /* refused */ }
+    }
+    return arrEq(batch([1, 2, 3], Infinity)[0], [1, 2, 3])
+  })
+  await test('R3: the work stops at the first chunk that fails; later chunks are never worked on', async () => {
+    for (let failAt = 0; failAt < 5; failAt++) {
+      const called: number[] = []
+      let error: unknown
+      try {
+        await batchBy([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 2, async chunk => {
+          called.push(chunk[0])
+          if (called.length - 1 === failAt) throw 'boom'
+          return chunk
+        })
+      } catch (e) { error = e }
+      if (error !== 'boom' || called.length !== failAt + 1 || called[failAt] !== failAt * 2) return false
+    }
+    return true
+  })
+  await test('R4: when every chunk succeeds the results are in chunk order', async () => {
+    const out = await batchBy([1, 2, 3, 4, 5], 2, async chunk => { await new Promise(r => setTimeout(r, 6 - chunk[0])); return chunk[0] })
+    return arrEq(out, [1, 3, 5])
+  })
+  await test('R5: a failed flush nobody awaits does not end the program; onError gets the error and the items', async () => {
+    const seen: unknown[] = []
+    let unhandled = 0
+    const count = () => { unhandled++ }
+    process.on('unhandledRejection', count)
+    const quiet = batchProcessor<number, number>({ size: 2, process: () => { throw new Error('boom') } })
+    quiet.add(1); quiet.add(2)
+    const told = batchProcessor<number, number>({
+      size: 2, process: async () => { throw new Error('later') },
+      onError: (e, items) => { seen.push((e as Error).message, ...items) },
+    })
+    told.add(7); told.add(8)
+    await new Promise(r => setTimeout(r, 30))
+    process.off('unhandledRejection', count)
+    let own = ''
+    const mine = batchProcessor<number, number>({ size: 9, process: () => { throw new Error('mine') } })
+    mine.add(1)
+    try { await mine.flush() } catch (e) { own = (e as Error).message }
+    return unhandled === 0 && seen.length === 3 && seen[0] === 'later' && seen[1] === 7 && seen[2] === 8 && own === 'mine'
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`batch: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

@@ -20,6 +20,12 @@ export interface BatchProcessorOptions<T, R> {
   readonly overflow?: OverflowStrategy
   /** Function to process a batch. */
   readonly process: (items: T[]) => R | Promise<R>
+  /**
+   * Told when a flush that nobody is waiting for fails: one started by a full batch or by the
+   * interval. It gets the error and the items of that batch. Without it such a failure is
+   * dropped. A flush you call yourself, and close, still reject to you.
+   */
+  readonly onError?: (error: unknown, items: T[]) => void
 }
 
 /** Handle for a stateful batch processor. */
@@ -61,9 +67,10 @@ export function batchProcessor<T, R>(
     maxBuffer = 0,
     overflow = 'error',
     process,
+    onError,
   } = options
 
-  if (size <= 0) throw new Error('size must be positive')
+  checkSize(size, 'size')
 
   let buffer: T[] = []
   let timer: ReturnType<typeof setInterval> | null = null
@@ -76,10 +83,17 @@ export function batchProcessor<T, R>(
     return process(items)
   }
 
+  // A flush nobody awaits must not end the program when the work fails.
+  const flushUnwatched = (): void => {
+    if (buffer.length === 0) return
+    const items = buffer
+    flush().catch((error: unknown) => {
+      try { onError?.(error, items) } catch { /* the handler's own failure has nowhere to go */ }
+    })
+  }
+
   if (flushInterval > 0) {
-    timer = setInterval(() => {
-      if (buffer.length > 0) void flush()
-    }, flushInterval)
+    timer = setInterval(flushUnwatched, flushInterval)
   }
 
   return {
@@ -100,9 +114,7 @@ export function batchProcessor<T, R>(
 
       buffer.push(item)
 
-      if (buffer.length >= size) {
-        void flush()
-      }
+      if (buffer.length >= size) flushUnwatched()
     },
 
     flush,
@@ -122,6 +134,12 @@ export function batchProcessor<T, R>(
 
 // ─── Pure batch (stateless) ──────────────────────────────────────────────────
 
+/** A batch size is a whole number above zero, or Infinity for "all in one". NaN and fractions are refused. */
+function checkSize(size: number, name: string): void {
+  if (!(size > 0)) throw new Error(`${name} must be positive`)
+  if (size !== Infinity && !Number.isInteger(size)) throw new Error(`${name} must be a whole number`)
+}
+
 /**
  * Split an array into chunks of at most `batchSize`.
  *
@@ -129,7 +147,7 @@ export function batchProcessor<T, R>(
  * batch([1, 2, 3, 4, 5], 2) // [[1, 2], [3, 4], [5]]
  */
 export function batch<T>(items: readonly T[], batchSize: number): T[][] {
-  if (batchSize <= 0) throw new Error('batchSize must be positive')
+  checkSize(batchSize, 'batchSize')
   if (items.length === 0) return []
   const result: T[][] = []
   for (let i = 0; i < items.length; i += batchSize) {

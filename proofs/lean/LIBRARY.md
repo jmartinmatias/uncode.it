@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 192 definitions and 524 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 194 definitions and 538 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Res`. 54 definitions, 120 theorems.
+`import Uncode.Level2`, namespace `Res`. 56 definitions, 134 theorems.
 
 
 ### record
@@ -1058,6 +1058,31 @@ Theorems:
 - `repeating_longer_only_adds_runs`: Letting it run longer only adds runs at the end: the earlier ones are the same.
 - `repeating_immediate_adds_one_run_at_the_start`: `immediate` adds exactly one run, at the start, and changes none of the others.
 - `repeating_immediate_cancelled_at_once_never_runs`: Cancelled in the same instant it was started, even an `immediate` task never runs.
+
+### batch: cut a list into chunks, and work on them one at a time
+
+
+Definitions:
+
+- `chunk`: Chunks of at most `n`, in order.
+- `batchRun`: Work on the chunks one at a time: which chunks the work was called on, and what comes out.
+
+Theorems:
+
+- `batch_of_nothing_is_no_chunks`: Nothing to cut gives no chunks, not one empty chunk.
+- `batch_first_chunk_then_the_rest`: The first chunk is the first `n` items; the rest are the chunks of what remains.
+- `batch_loses_nothing`: Putting the chunks back end to end gives the list that went in: nothing lost, added or moved.
+- `batch_no_chunk_is_too_big`: No chunk is larger than the batch size.
+- `batch_no_chunk_is_empty`: No chunk is empty.
+- `batch_kth_chunk`: The k-th chunk (counting from 0) is the items from `k * n` on, at most `n` of them.
+- `batch_all_but_the_last_are_full`: Every chunk before the last one is full.
+- `batch_number_of_chunks`: How many chunks: the length divided by the size, rounded up.
+- `batch_that_fits_is_one_chunk`: A list no longer than the batch size is one chunk: the list itself.
+- `take_is_the_start`: `take` gives the start of the list, and never more than there is.
+- `batch_calls_are_the_first_chunks`: The work is only ever called on the chunks from the start, in order, with none skipped.
+- `batch_all_succeed`: When every chunk succeeds, every chunk was worked on once and the results are in chunk order.
+- `batch_stops_at_the_first_failure`: The first chunk that fails ends the run: its error comes out, and no later chunk is worked on.
+- `batch_result_is_all_of_the_chunk_results`: What comes out is `all` from the result brick, applied to each chunk's own result: every value in order, or the first error.
 
 ## Level 3: the gate
 

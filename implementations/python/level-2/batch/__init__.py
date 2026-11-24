@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, Iterator, List, Sequence, TypeVar
 import asyncio
+import inspect
 from itertools import islice
 
 T = TypeVar('T')
@@ -59,7 +60,11 @@ async def batch_by(
 ) -> List[U]:
     """Process items in batches with async concurrency control.
 
-    All batches are dispatched concurrently via ``asyncio.gather``.
+    All batches are dispatched concurrently via ``asyncio.gather``, so a batch
+    that fails does not stop the others from running. (TypeScript and Go work
+    one batch at a time and stop at the first failure.)
+
+    ``process_fn`` may be an async function or a plain one.
 
     Args:
         items: The sequence to process in batches.
@@ -85,7 +90,13 @@ async def batch_by(
         return []
 
     batches = batch(items, batch_size)
-    results = await asyncio.gather(*(process_fn(b) for b in batches))
+    async def run(b: List[T]) -> U:
+        out = process_fn(b)
+        if inspect.isawaitable(out):
+            out = await out
+        return out  # type: ignore[return-value]
+
+    results = await asyncio.gather(*(run(b) for b in batches))
     return list(results)
 
 

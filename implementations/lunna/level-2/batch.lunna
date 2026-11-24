@@ -1,0 +1,40 @@
+# batch: cut a list into chunks of at most n, and work on the chunks one at a time, stopping at
+# the first chunk that fails. lunna has no concurrency, so this is the one-at-a-time rule only.
+# The laws below are the ones proved in Lean (batch section of Level2.lean).
+fn ok(v) = {ok: true, value: v}
+fn err(e) = {error: e, ok: false}
+# Chunks of at most n, in order. n is at least 1.
+fn chunk(n, xs) = let a = fold(xs, {cur: [], done: []}, (a, x) => if len(a.cur) + 1 == n then {cur: [], done: a.done + [a.cur + [x]]} else {cur: a.cur + [x], done: a.done}) in if len(a.cur) == 0 then a.done else a.done + [a.cur]
+fn flatten(cs) = fold(cs, [], (a, c) => a + c)
+fn take(xs, n) = fold(xs, [], (a, x) => if len(a) < n then a + [x] else a)
+# Work on the chunks in turn: {called, out}. called is the chunks the work saw; out is every
+# value in order, or the first error. After a failure the work is not called again.
+fn batch_run(f, cs) = fold(cs, {called: [], out: ok([])}, (a, c) => if !a.out.ok then a else let r = f(c) in {called: a.called + [c], out: if r.ok then ok(a.out.value + [r.value]) else r})
+fn nat(n) = if n < 0 then 0 - n else n
+fn pos(n) = nat(n) % 12 + 1
+fn items(n) = range(nat(n) % 40)
+fn div(a, b) = (a - a % b) / b
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn first(c) = nth(c, 0)
+fn sum(c) = fold(c, 0, (a, x) => a + x)
+# Work that fails on the chunk that starts with `bad`, and gives the chunk's sum otherwise.
+fn fails_on(bad) = c => if first(c) == bad then err("boom") else ok(sum(c))
+
+test "spec: ten items in threes" = chunk(3, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) == [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10]]
+test "holdout 1: exact chunks" = chunk(2, [1, 2, 3, 4]) == [[1, 2], [3, 4]]
+test "holdout 4: nothing to cut gives no chunks" = chunk(3, []) == []
+test "holdout 5: a single item is one chunk" = chunk(5, [42]) == [[42]]
+test "spec: take the first two" = take([1, 2, 3, 4, 5], 2) == [1, 2] && take([1, 2], 5) == [1, 2] && take([1, 2], 0) == []
+test "the work stops at the first failure" = batch_run(fails_on(3), chunk(2, [1, 2, 3, 4, 5, 6])) == {called: [[1, 2], [3, 4]], out: err("boom")}
+test "when every chunk succeeds the results are in order" = batch_run(fails_on(99), chunk(2, [1, 2, 3, 4, 5])) == {called: [[1, 2], [3, 4], [5]], out: ok([3, 7, 5])}
+law nothing_is_lost(n: Int, s: Int) = flatten(chunk(pos(s), items(n))) == items(n) proved "batch_loses_nothing"
+law no_chunk_is_too_big(n: Int, s: Int) = all(chunk(pos(s), items(n)), c => len(c) <= pos(s)) proved "batch_no_chunk_is_too_big"
+law no_chunk_is_empty(n: Int, s: Int) = all(chunk(pos(s), items(n)), c => len(c) > 0) proved "batch_no_chunk_is_empty"
+law the_kth_chunk_starts_at_k_times_n(n: Int, s: Int) = let cs = chunk(pos(s), items(n)) in all(range(len(cs)), k => first(nth(cs, k)) == k * pos(s)) proved "batch_kth_chunk"
+law all_but_the_last_are_full(n: Int, s: Int) = let cs = chunk(pos(s), items(n)) in all(range(len(cs)), k => k + 1 == len(cs) || len(nth(cs, k)) == pos(s)) proved "batch_all_but_the_last_are_full"
+law the_number_of_chunks(n: Int, s: Int) = len(chunk(pos(s), items(n))) == div(len(items(n)) + pos(s) - 1, pos(s)) proved "batch_number_of_chunks"
+law a_list_that_fits_is_one_chunk(n: Int, more: Int) = let xs = range(nat(n) % 40 + 1) in chunk(len(xs) + nat(more) % 5, xs) == [xs] proved "batch_that_fits_is_one_chunk"
+law take_is_the_start(n: Int, k: Int) = let t = take(items(n), nat(k) % 50) in len(t) == (if nat(k) % 50 < len(items(n)) then nat(k) % 50 else len(items(n))) && all(range(len(t)), i => nth(t, i) == i) proved "take_is_the_start"
+law calls_are_the_first_chunks(n: Int, s: Int, bad: Int) = let cs = chunk(pos(s), items(n)) in let r = batch_run(fails_on(nat(bad) % 40), cs) in all(range(len(r.called)), i => nth(r.called, i) == nth(cs, i)) proved "batch_calls_are_the_first_chunks"
+law all_succeed(n: Int, s: Int) = let cs = chunk(pos(s), items(n)) in batch_run(fails_on(0 - 1), cs) == {called: cs, out: ok(map(cs, sum))} proved "batch_all_succeed"
+law stops_at_the_first_failure(n: Int, s: Int, k: Int) = let cs = chunk(pos(s), items(n)) in len(cs) == 0 || (let j = nat(k) % len(cs) in let r = batch_run(fails_on(j * pos(s)), cs) in r.out == err("boom") && len(r.called) == j + 1) proved "batch_stops_at_the_first_failure"

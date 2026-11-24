@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Batch — Reasoning Pattern
@@ -46,6 +46,14 @@ Batch size matters: batches of 5-10 essays are manageable. A batch of all 60 ove
 - **Pool** — Process batches using pooled resources
 - **Map** — Apply the same transformation to every item in the batch
 - **Scheduler** — Trigger batch processing on a schedule or when batch size is reached
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`batch_*`) about a model; implementations are tested against them.
+- **Grouping loses nothing.** Put the groups back end to end and you have what you started with, in the same order.
+- **No group is empty and none is over the limit.** Only the last may be short.
+- **Nothing to group means no groups**, not one empty group to process.
+- **One group at a time, stop at the first that fails.** Later groups are not touched, so you know exactly how far you got.
+- **Results come back in the order of the groups**, whichever finished first.
 
 ## Antidote
 Batching assumes items are similar enough to benefit from group processing. If each item is truly unique and requires deep individual attention (a medical diagnosis, a legal case), batching sacrifices quality for speed. Know when to process one at a time with full care.

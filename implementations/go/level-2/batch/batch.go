@@ -2,8 +2,10 @@
 // processing them in batches with error handling.
 package batch
 
-// Batch splits items into consecutive sub-slices of at most size elements.
-// Returns a non-nil empty slice when items is empty. Panics if size < 1.
+// Batch splits items into consecutive chunks of at most size elements.
+// Returns a non-nil empty slice when items is empty. A size below 1 counts as 1.
+// Each chunk is a copy: appending to a chunk, or writing into it, never changes
+// items or another chunk.
 func Batch[T any](items []T, size int) [][]T {
 	if size <= 0 {
 		size = 1
@@ -19,7 +21,9 @@ func Batch[T any](items []T, size int) [][]T {
 		if end > n {
 			end = n
 		}
-		chunks = append(chunks, items[i:end])
+		chunk := make([]T, end-i)
+		copy(chunk, items[i:end])
+		chunks = append(chunks, chunk)
 	}
 	return chunks
 }
@@ -43,7 +47,8 @@ func BatchBy[T, U any](items []T, size int, fn func([]T) ([]U, error)) ([]U, err
 }
 
 // Take returns the first n elements of items. If n exceeds the length of
-// items the whole slice is returned. Returns a non-nil empty slice for n <= 0.
+// items all of them are returned. Returns a non-nil empty slice for n <= 0.
+// The result is a copy: appending to it never changes items.
 func Take[T any](items []T, n int) []T {
 	if n <= 0 {
 		return []T{}
@@ -51,5 +56,7 @@ func Take[T any](items []T, n int) []T {
 	if n > len(items) {
 		n = len(items)
 	}
-	return items[:n]
+	out := make([]T, n)
+	copy(out, items[:n])
+	return out
 }

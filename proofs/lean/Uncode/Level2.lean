@@ -1168,4 +1168,199 @@ theorem repeating_immediate_cancelled_at_once_never_runs (interval : Nat) :
 
 end scheduler
 
+/-! ## batch: cut a list into chunks, and work on them one at a time
+
+Cut a list into chunks of at most `n`, and run a piece of work on each chunk in turn, stopping at
+the first chunk that fails. The model is a list and a function; no clock and no concurrency, so
+the rules below are about work done one chunk at a time.
+-/
+
+section batch
+
+variable {α β ε : Type}
+
+open Res
+
+/-- Chunks of at most `n`, in order. A size of 0 is not a batch size: the model gives no chunks. -/
+def chunk (n : Nat) (l : List α) : List (List α) :=
+  if _h : n = 0 ∨ l = [] then [] else l.take n :: chunk n (l.drop n)
+termination_by l.length
+decreasing_by
+  have hl : 0 < l.length := List.length_pos_iff.mpr (fun e => _h (Or.inr e))
+  have hn : n ≠ 0 := fun e => _h (Or.inl e)
+  simp only [List.length_drop]
+  omega
+
+/-- Nothing to cut gives no chunks, not one empty chunk. -/
+theorem batch_of_nothing_is_no_chunks (n : Nat) : chunk n ([] : List α) = [] := by
+  unfold chunk; simp
+
+/-- The first chunk is the first `n` items; the rest are the chunks of what remains. -/
+theorem batch_first_chunk_then_the_rest (n : Nat) (l : List α) (hn : 0 < n) (hl : l ≠ []) :
+    chunk n l = l.take n :: chunk n (l.drop n) := by
+  rw [chunk]
+  have : ¬ (n = 0 ∨ l = []) := by
+    intro h; cases h with
+    | inl h => omega
+    | inr h => exact hl h
+  simp [this]
+
+/-- Putting the chunks back end to end gives the list that went in: nothing lost, added or moved. -/
+theorem batch_loses_nothing (n : Nat) (hn : 0 < n) (l : List α) : (chunk n l).flatten = l := by
+  induction hlen : l.length using Nat.strongRecOn generalizing l with
+  | _ k ih =>
+    by_cases hl : l = []
+    · subst hl; simp [batch_of_nothing_is_no_chunks]
+    · rw [batch_first_chunk_then_the_rest n l hn hl, List.flatten_cons]
+      have hpos : 0 < l.length := List.length_pos_iff.mpr hl
+      rw [ih (l.drop n).length (by simp only [List.length_drop]; omega) (l.drop n) rfl]
+      exact List.take_append_drop n l
+
+/-- No chunk is larger than the batch size. -/
+theorem batch_no_chunk_is_too_big (n : Nat) (hn : 0 < n) (l : List α) :
+    ∀ c ∈ chunk n l, c.length ≤ n := by
+  induction hlen : l.length using Nat.strongRecOn generalizing l with
+  | _ k ih =>
+    by_cases hl : l = []
+    · subst hl; simp [batch_of_nothing_is_no_chunks]
+    · rw [batch_first_chunk_then_the_rest n l hn hl]
+      have hpos : 0 < l.length := List.length_pos_iff.mpr hl
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | hc
+      · simp only [List.length_take]; omega
+      · exact ih (l.drop n).length (by simp only [List.length_drop]; omega) (l.drop n) rfl c hc
+
+/-- No chunk is empty. -/
+theorem batch_no_chunk_is_empty (n : Nat) (hn : 0 < n) (l : List α) :
+    ∀ c ∈ chunk n l, c ≠ [] := by
+  induction hlen : l.length using Nat.strongRecOn generalizing l with
+  | _ k ih =>
+    by_cases hl : l = []
+    · subst hl; simp [batch_of_nothing_is_no_chunks]
+    · rw [batch_first_chunk_then_the_rest n l hn hl]
+      have hpos : 0 < l.length := List.length_pos_iff.mpr hl
+      intro c hc
+      rcases List.mem_cons.mp hc with rfl | hc
+      · intro h
+        have := congrArg List.length h
+        simp only [List.length_take, List.length_nil] at this
+        omega
+      · exact ih (l.drop n).length (by simp only [List.length_drop]; omega) (l.drop n) rfl c hc
+
+/-- The k-th chunk (counting from 0) is the items from `k * n` on, at most `n` of them. So every
+chunk but the last is full, and the chunks are in the order of the list. -/
+theorem batch_kth_chunk (n : Nat) (hn : 0 < n) (k : Nat) (l : List α) (h : k * n < l.length) :
+    (chunk n l)[k]? = some ((l.drop (k * n)).take n) := by
+  induction k generalizing l with
+  | zero =>
+    have hl : l ≠ [] := by intro e; subst e; simp at h
+    rw [batch_first_chunk_then_the_rest n l hn hl]; simp
+  | succ k ih =>
+    have hl : l ≠ [] := by intro e; subst e; simp at h
+    rw [batch_first_chunk_then_the_rest n l hn hl, List.getElem?_cons_succ]
+    have h' : k * n < (l.drop n).length := by
+      simp only [List.length_drop]; rw [Nat.succ_mul] at h; omega
+    rw [ih (l.drop n) h', List.drop_drop]
+    have : n + k * n = (k + 1) * n := by rw [Nat.succ_mul]; omega
+    rw [this]
+
+/-- Every chunk before the last one is full. -/
+theorem batch_all_but_the_last_are_full (n : Nat) (hn : 0 < n) (k : Nat) (l : List α)
+    (h : (k + 1) * n ≤ l.length) : ((chunk n l)[k]?).map List.length = some n := by
+  have hk : k * n < l.length := by rw [Nat.succ_mul] at h; omega
+  rw [batch_kth_chunk n hn k l hk]
+  simp only [Option.map_some, List.length_take, List.length_drop]
+  rw [Nat.succ_mul] at h
+  congr 1; omega
+
+/-- How many chunks: the length divided by the size, rounded up. -/
+theorem batch_number_of_chunks (n : Nat) (hn : 0 < n) (l : List α) :
+    (chunk n l).length = (l.length + n - 1) / n := by
+  induction hlen : l.length using Nat.strongRecOn generalizing l with
+  | _ k ih =>
+    by_cases hl : l = []
+    · subst hl
+      have : k = 0 := by simpa using hlen.symm
+      subst this
+      have h0 : (0 + n - 1) / n = 0 := Nat.div_eq_of_lt (by omega)
+      rw [batch_of_nothing_is_no_chunks, h0]; rfl
+    · rw [batch_first_chunk_then_the_rest n l hn hl, List.length_cons]
+      have hpos : 0 < l.length := List.length_pos_iff.mpr hl
+      rw [ih (l.drop n).length (by simp only [List.length_drop]; omega) (l.drop n) rfl]
+      simp only [List.length_drop]
+      by_cases hle : l.length ≤ n
+      · have h1 : l.length - n + n - 1 < n := by omega
+        have h2 : k + n - 1 = n + (k - 1) := by omega
+        have h3 : (k - 1) < n := by omega
+        rw [Nat.div_eq_of_lt h1, h2, Nat.add_div_left _ hn, Nat.div_eq_of_lt h3]
+      · have h2 : k + n - 1 = (l.length - n + n - 1) + n := by omega
+        rw [h2, Nat.add_div_right _ hn]
+
+/-- A list no longer than the batch size is one chunk: the list itself. -/
+theorem batch_that_fits_is_one_chunk (n : Nat) (hn : 0 < n) (l : List α) (hl : l ≠ [])
+    (h : l.length ≤ n) : chunk n l = [l] := by
+  rw [batch_first_chunk_then_the_rest n l hn hl, List.take_of_length_le h, List.drop_of_length_le h,
+    batch_of_nothing_is_no_chunks]
+
+/-- `take` gives the start of the list, and never more than there is. -/
+theorem take_is_the_start (k : Nat) (l : List α) :
+    l.take k <+: l ∧ (l.take k).length = min k l.length :=
+  ⟨List.take_prefix k l, List.length_take⟩
+
+/-- Work on the chunks one at a time: which chunks the work was called on, and what comes out.
+It stops at the first chunk that fails. -/
+def batchRun (f : List α → Res β ε) : List (List α) → List (List α) × Res (List β) ε
+  | [] => ([], ok [])
+  | c :: cs =>
+    match f c with
+    | err e => ([c], err e)
+    | ok v => ((c :: (batchRun f cs).1), (batchRun f cs).2.map (v :: ·))
+
+/-- The work is only ever called on the chunks from the start, in order, with none skipped. -/
+theorem batch_calls_are_the_first_chunks (f : List α → Res β ε) (cs : List (List α)) :
+    (batchRun f cs).1 <+: cs := by
+  induction cs with
+  | nil => simp [batchRun]
+  | cons c cs ih =>
+    simp only [batchRun]
+    cases f c with
+    | err e => exact ⟨cs, rfl⟩
+    | ok v => obtain ⟨t, ht⟩ := ih; exact ⟨t, by simp [ht]⟩
+
+/-- When every chunk succeeds, every chunk was worked on once and the results are in chunk order. -/
+theorem batch_all_succeed (f : List α → Res β ε) (g : List α → β) (cs : List (List α))
+    (h : ∀ c ∈ cs, f c = ok (g c)) : batchRun f cs = (cs, ok (cs.map g)) := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    have hc := h c (List.mem_cons_self)
+    have ih' := ih (fun c' hc' => h c' (List.mem_cons_of_mem _ hc'))
+    simp [batchRun, hc, ih', Res.map]
+
+/-- The first chunk that fails ends the run: its error comes out, and no later chunk is worked on. -/
+theorem batch_stops_at_the_first_failure (f : List α → Res β ε) (g : List α → β)
+    (before after : List (List α)) (c : List α) (e : ε)
+    (h : ∀ b ∈ before, f b = ok (g b)) (hc : f c = err e) :
+    batchRun f (before ++ c :: after) = (before ++ [c], err e) := by
+  induction before with
+  | nil => simp [batchRun, hc]
+  | cons b bs ih =>
+    have hb := h b (List.mem_cons_self)
+    have ih' := ih (fun c' hc' => h c' (List.mem_cons_of_mem _ hc'))
+    simp [batchRun, hb, ih', Res.map]
+
+/-- What comes out is `all` from the result brick, applied to each chunk's own result: every
+value in order, or the first error. -/
+theorem batch_result_is_all_of_the_chunk_results (f : List α → Res β ε) (cs : List (List α)) :
+    (batchRun f cs).2 = Res.all (cs.map f) := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    simp only [batchRun, List.map_cons]
+    cases hf : f c with
+    | err e => rfl
+    | ok v => simp only [ih, Res.all]
+
+end batch
+
 end Uncode.L2

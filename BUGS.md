@@ -267,9 +267,16 @@ From here on each brick's findings are written down in three classes at the time
 | 105 | scheduler | 2 | Python | A repeating task was timed from the end of the last run: 30 ms of work on a 40 ms interval ran every 71 ms, 7 times in half a second where 12 were due. | same | A | SPEC: "runs every 1s"; holdout 4 "Accurate timing". B is arguable. | RC72 | reading, then a measurement. |
 | 106 | scheduler | 2 | Go | A task that panicked ended the whole program and `Await` never returned. | same | A | SPEC holdout 5 "Error handling". Seen by reading the code; not reproduced, since it would end the test run. A test of the fixed behaviour passes. | RC73 | reading. |
 | 107 | scheduler | 2 | Go | An interval of zero or less panicked. | same | B | Spec silent on bad intervals. | RC74 | reading, then a repro. |
+| 108 | batch | 2 | spec | SPEC.md gives `batch(items, size)` and `batchBy(items, size, fn)`; SCENARIOS.md gives `batch(fn, size, options)` with a concurrency limit, a progress callback and one flat result. All three built the first; the second exists in no language. | batch commit, 24 Nov 2026 | L | Both read from the files as they stood. | RC75 | reading. |
+| 109 | batch | 2 | TypeScript | A size that is not a whole number gave wrong chunks: NaN gave one empty chunk and lost every item, 2.5 gave a chunk of three, 0.5 gave empty chunks. | same | B | Spec silent on bad sizes. Breaks the proved rule "nothing is lost". | RC76 | the Lean rule, then a repro. |
+| 110 | batch | 2 | TypeScript | A batch processor whose work failed on an automatic flush ended the program as an unhandled rejection; the items were gone. | same | B | The batch processor is not in the spec at all. Same cause as row 100. | RC69 | reading, then a repro. |
+| 111 | batch | 2 | Go | Appending to one chunk overwrote the caller's list and the next chunk; the same for `Take`. | same | B | Spec silent on shared memory. TypeScript and Python already copied. | RC77 | reading, then a repro. |
+| 112 | batch | 2 | Python | `batch_by` refused a plain function with a TypeError. | same | B | "`batchBy(items, batchSize, processFn)`": silent on whether the work is async. TypeScript takes both. | RC78 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
 Also added and not counted as errors (new parts, so that every language has both limits): TypeScript `attemptTimeout`, `fallbackFn` and `fallback()`; Python `total_timeout`.
 
-Running figures with these thirty-four: 107 items; A 51, B 46, C 1, L 9; 74 distinct root causes.
+Open, not counted and not changed: Python's `batch_by` starts every chunk at once and does not stop at a failure, where TypeScript, Go and the scenarios work one at a time and stop. Python's own tests assert it, so it waits for the owner.
+
+Running figures with these thirty-nine: 112 items; A 51, B 50, C 1, L 10; 78 distinct root causes.
