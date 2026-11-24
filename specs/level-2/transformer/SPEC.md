@@ -75,9 +75,25 @@ This file gives functions: `transform`, `pipe`, `batch`, `parallel`, `map`. SCEN
 - **Python: `chainable(...).reduce` ignored a starting value of `None` given on purpose.**
 
 ### Still different between languages, not changed
-- **`parallel` exists only in Python.** TypeScript has none of this file's functions; Go has no `parallel` and no `map` of transformers.
+- **TypeScript has none of this file's other functions** (`transform`, `pipe`, `batch`, `map`); Go has no `map` of transformers.
 - **TypeScript's `map` and `filter` steps hand the position to the function**, as its built-in ones do, so the trap with number parsing remains (as at level 1).
 - **Go's `Reduce` gives a list of one item**, because its transformer keeps one type throughout.
 - **After a failure in Go's `Batch`, the results so far come back with the error;** Python raises and gives nothing.
 
 Rust holds the row of steps and reuses its batch module for batches, as the proofs do; lunna holds the model.
+
+
+## `parallel` in every language, added 24 Nov 2026
+The owner asked for `parallel(data, transformFn, concurrency)` to be built where it was missing. It now exists in TypeScript (`parallel`, async), Go (`Parallel`) and Rust (`parallel`, on threads), beside Python's.
+
+Its rules:
+- **The results come back in the order of the items**, whichever finished first. Proved in Lean about a model in which the order of finishing is any ordering of the positions (`transformer_parallel_*`): the result filed at a position is the work done on the item at that position, so the whole is the plain map.
+- **Never more at once than allowed.** Tested in each language, not proved: the model has no clock.
+- **After a failure no further item is started.** Items already started run to their end. Tested, not proved.
+
+Still different between languages:
+- **A limit that is no good:** TypeScript refuses anything but a whole number of 1 or more with a RangeError, Python refuses zero or less with a ValueError, Go and Rust count anything below 1 as 1 (as their batch sizes do).
+- **Which error comes out when several items fail:** Go and Rust give the earliest item's; TypeScript the first to fail in time; Python wraps one in `TransformationError`.
+- **A crash in the work:** Go turns a panic into that item's error; in Rust a panic in a worker ends the call with a panic.
+
+lunna runs one thing at a time, so there it is the rule only: results are filed by position, whatever the order of finishing.

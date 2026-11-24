@@ -30,3 +30,15 @@ law later_cases_change_nothing_decided(seed: Int, size: Int, more: Int, x: Int) 
 law the_default_only_when_nothing_fits(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in first_fit(cases, nat(x) % 7) == nothing || run(cases, y => "one default", nat(x) % 7) == run(cases, y => "another", nat(x) % 7) proved "matcher_default_only_when_nothing_fits"
 law a_shadowed_case_never_decides(seed: Int, size: Int, v: Int, x: Int) = let before = some(seed, size) + [on(test_of(y => true), y => "all")] in run(before + [on(value(nat(v) % 7), y => "dead")] + some(v, 2), y => "default", nat(x) % 7) == run(before + some(v, 2), y => "default", nat(x) % 7) proved "matcher_shadowed_case_never_decides"
 law tests_stop_at_the_first_fit(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in let i = first_fit(cases, nat(x) % 7) in tests_run(cases, nat(x) % 7) <= len(cases) && (i == nothing || tests_run(cases, nat(x) % 7) == i + 1) proved "matcher_stops_testing_at_the_first_fit"
+# Shapes (added 24 Nov 2026): a pattern for a value made of parts. A list shape has one pattern per
+# position: it fits a list of the same length whose items fit one by one.
+fn shape_fits(parts, xs) = len(parts) == len(xs) && all(range(len(parts)), i => fits(nth(parts, i), nth(xs, i)))
+fn shape(parts) = test_of(xs => shape_fits(parts, xs))
+fn list_of(n) = map(range(nat(n) % 5), i => (nat(n) + i * 2) % 4)
+fn parts_of(seed) = map(range(nat(seed) % 5), i => if (nat(seed) + i) % 2 == 0 then value((nat(seed) + i * 2) % 4) else test_of(x => x % 2 == i % 2))
+test "a list shape fits item by item" = shape_fits([value(1), test_of(x => x > 10)], [1, 11]) && !shape_fits([value(1), test_of(x => x > 10)], [1, 5]) && !shape_fits([value(1)], [1, 2]) && shape_fits([], [])
+test "a shape is a test like any other" = run([on(shape([value(1), test_of(x => x > 10)]), xs => "pair"), on(shape([test_of(x => true)]), xs => "single")], xs => "other", [7]).out == "single"
+law a_shape_needs_the_same_length(seed: Int, n: Int) = !shape_fits(parts_of(seed), list_of(n)) || len(parts_of(seed)) == len(list_of(n)) proved "matcher_shape_needs_the_same_length"
+law a_shape_fits_iff_every_part_fits(seed: Int, n: Int) = let ps = parts_of(seed) in let xs = list_of(n) in shape_fits(ps, xs) == (len(ps) == len(xs) && fold(range(len(ps)), true, (ok, i) => ok && (i >= len(xs) || fits(nth(ps, i), nth(xs, i))))) proved "matcher_shape_fits_iff_every_part_fits"
+law a_shape_of_values_is_that_list(a: Int, b: Int) = shape_fits(map(list_of(a), v => value(v)), list_of(b)) == (list_of(a) == list_of(b)) proved "matcher_shape_of_values_is_that_list"
+law a_shape_is_a_test(seed: Int, n: Int) = let ps = parts_of(seed) in let xs = list_of(n) in !shape_fits(ps, xs) || run([on(shape(ps), ys => "shape")], ys => "default", xs).out == "shape" proved "matcher_shape_is_a_test"

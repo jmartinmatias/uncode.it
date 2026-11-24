@@ -1,4 +1,4 @@
-import { transformer } from './index'
+import { transformer, parallel } from './index'
 
 let passed = 0; let failed = 0
 
@@ -183,6 +183,46 @@ async function run() {
     const sum = (a: number, x: number) => a + x
     return transformer<number>().map(f).filter(p).filter(q).build()(data).length <= data.length
       && transformer<number>().map(g).reduce(sum, 0).build()(data) === data.reduce((a, x) => a + g(x), 0)
+  })
+
+  // ── parallel (added 24 Nov 2026): several items at once, with a limit.
+  const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+  await test('P1: results come back in the order of the items, whichever finished first', async () => {
+    const out = await parallel([5, 1, 4, 2, 3], async x => { await wait(x * 3); return x * 10 }, 3)
+    return same(out, [50, 10, 40, 20, 30]) && same(await parallel([], async (x: number) => x, 2), [])
+      && same(await parallel([1, 2, 3], x => x + 1, 2), [2, 3, 4])
+  })
+  await test('P2: never more at once than allowed', async () => {
+    for (const limit of [1, 2, 3, 5]) {
+      let running = 0, most = 0
+      await parallel(Array.from({ length: 12 }, (_, i) => i), async x => { running++; most = Math.max(most, running); await wait(4); running--; return x }, limit)
+      if (most > limit || most < 1) return false
+    }
+    return true
+  })
+  await test('P3: with any limit the result is the plain map', async () => {
+    const items = Array.from({ length: 17 }, (_, i) => i)
+    for (const limit of [1, 2, 4, 17, 100, Infinity]) {
+      if (!same(await parallel(items, async x => x * x, limit), items.map(x => x * x))) return false
+    }
+    return true
+  })
+  await test('P4: the first failure rejects and no item is started after it', async () => {
+    const started: number[] = []
+    let error: unknown
+    try {
+      // The failing item fails at once and the others take a while, so whatever the machine's
+      // load, nothing after the first two or three can have been started.
+      await parallel([0, 1, 2, 3, 4, 5, 6, 7], async x => { started.push(x); if (x === 1) throw new Error('boom'); await wait(15); return x }, 2)
+    } catch (e) { error = e }
+    await wait(40)
+    return (error as Error).message === 'boom' && started.length <= 3 && !started.includes(7)
+  })
+  await test('P5: a limit that is not a whole number of 1 or more is refused', async () => {
+    for (const bad of [0, -1, 1.5, NaN]) {
+      try { await parallel([1], x => x, bad); return false } catch (e) { if (!(e instanceof RangeError)) return false }
+    }
+    return true
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

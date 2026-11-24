@@ -1,4 +1,4 @@
-import { matcher, MatchError } from './index'
+import { matcher, shape, MatchError } from './index'
 
 let passed = 0; let failed = 0
 
@@ -214,6 +214,40 @@ async function run() {
   await test('R7: matching does not change the value', () => {
     const value = Object.freeze({ a: [1, 2] })
     return matcher<typeof value, number>().when(v => v.a.length === 2, v => v.a.length).build()(value) === 2 && value.a.length === 2
+  })
+
+  // ── Shapes (added 24 Nov 2026): a pattern for a value made of parts.
+  const isNum = (v: unknown) => typeof v === 'number', isStr = (v: unknown) => typeof v === 'string'
+  await test('H1: a list shape fits a list of the same length whose items fit one by one', () => {
+    const pair = shape([isStr, isNum])
+    return pair(['a', 1]) && !pair(['a', 'b']) && !pair(['a']) && !pair(['a', 1, 2]) && !pair('a1') && !pair(null)
+      && shape([])([]) && !shape([])([1])
+  })
+  await test('H2: a shape of plain values fits exactly that list', () => {
+    const s = shape([1, 'x', NaN])
+    return s([1, 'x', NaN]) && !s([1, 'x', 0]) && !s([1, 'y', NaN]) && !s([1, 'x'])
+  })
+  await test('H3: a record shape fits when every named field fits, and ignores the others', () => {
+    const circle = shape({ kind: 'circle', r: isNum })
+    return circle({ kind: 'circle', r: 2 }) && circle({ kind: 'circle', r: 2, colour: 'red' })
+      && !circle({ kind: 'square', r: 2 }) && !circle({ kind: 'circle' }) && !circle(null) && !circle(5)
+  })
+  await test('H4: shapes nest', () => {
+    const s = shape({ at: [isNum, isNum], tags: [isStr], owner: { name: isStr } })
+    return s({ at: [1, 2], tags: ['a'], owner: { name: 'n', age: 3 } }) && !s({ at: [1, 'x'], tags: ['a'], owner: { name: 'n' } })
+      && !s({ at: [1, 2], tags: ['a'], owner: {} })
+  })
+  await test('H5: a shape is a test like any other: the first case whose shape fits decides', () => {
+    const m = matcher<unknown, string>()
+      .when(shape({ kind: 'circle', r: isNum }), () => 'circle')
+      .when(shape({ kind: isStr }), () => 'some shape')
+      .when(shape([isNum, isNum]), () => 'point')
+      .otherwise(() => 'other').build()
+    return m({ kind: 'circle', r: 1 }) === 'circle' && m({ kind: 'square' }) === 'some shape' && m([1, 2]) === 'point' && m([1]) === 'other'
+  })
+  await test('H6: the handler gets the whole value, and matching does not change it', () => {
+    const value = Object.freeze({ kind: 'circle', r: 2 })
+    return matcher<typeof value, number>().when(shape({ kind: 'circle' }), v => v.r * 2).build()(value) === 4
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

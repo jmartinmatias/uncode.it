@@ -214,3 +214,49 @@ func LT(n float64) func(any) bool {
 		}
 	}
 }
+
+// Shape is a pattern that takes a value apart: it fits when every named part fits.
+//
+// A map[string]any part fits a map[string]any whose named keys fit; keys it does
+// not name are not looked at, and a missing key does not fit. A []any part fits a
+// []any of the same length whose items fit one by one. Any other part is a test
+// (func(any) bool) or a plain value, compared as a value pattern is. Shapes nest.
+// The handler gets the whole value; a shape checks the parts, it does not hand
+// them out one by one.
+//
+//	Matcher().When(Shape(map[string]any{"kind": "circle", "r": IsFloat64()}), onCircle)
+func Shape(parts any) func(any) bool {
+	return func(v any) bool { return fitsPart(parts, v) }
+}
+
+func fitsPart(part, v any) bool {
+	switch p := part.(type) {
+	case func(any) bool:
+		return p(v)
+	case map[string]any:
+		m, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, sub := range p {
+			item, has := m[key]
+			if !has || !fitsPart(sub, item) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		list, ok := v.([]any)
+		if !ok || len(list) != len(p) {
+			return false
+		}
+		for i, sub := range p {
+			if !fitsPart(sub, list[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return same(v, part)
+	}
+}

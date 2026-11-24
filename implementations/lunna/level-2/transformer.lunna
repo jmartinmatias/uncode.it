@@ -31,3 +31,14 @@ law a_tap_sees_its_place(n: Int, m: Int, k: Int) = let before = [step_map(x => x
 law no_step_adds_items(a: Int, n: Int, m: Int) = len(run(some(a), items(n, m))) <= len(items(n, m)) proved "transformer_never_adds_items"
 law map_then_reduce(n: Int, m: Int, k: Int) = fold(run([step_map(x => x * k)], items(n, m)), 0, (acc, x) => acc + x) == fold(items(n, m), 0, (acc, x) => acc + x * k) proved "transformer_map_then_reduce"
 law batches_give_the_same(n: Int, m: Int, size: Int, k: Int) = flatten(map(chunk(nat(size) % 6 + 1, items(n, m)), c => map(c, x => x * k))) == map(items(n, m), x => x * k) proved "transformer_batches_give_the_same"
+# Several items at once (added 24 Nov 2026). lunna runs one thing at a time, so this is the rule
+# only: results are filed at the position of their item, whatever the order of finishing.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn finished(f, l, order) = map(order, i => {at: i, out: f(nth(l, i))})
+fn filed_at(done, i) = fold(done, {found: false, out: nothing}, (a, e) => if a.found || e.at != i then a else {found: true, out: e.out}).out
+# An order of finishing made from a number: the positions rotated and, for odd numbers, reversed.
+fn rotate(n, k) = map(range(n), i => (i + k) % n)
+fn an_order(n, k) = if n == 0 then [] else if nat(k) % 2 == 1 then fold(rotate(n, nat(k) % n), [], (acc, i) => [i] + acc) else rotate(n, nat(k) % n)
+test "results are filed by position, not by order of finishing" = map(range(3), i => filed_at(finished(x => x * 10, [5, 6, 7], [2, 0, 1]), i)) == [50, 60, 70]
+law the_order_of_finishing_does_not_matter(n: Int, m: Int, k: Int, i: Int) = let l = items(n, m) in len(l) == 0 || (let j = nat(i) % len(l) in filed_at(finished(x => x * 3, l, an_order(len(l), k)), j) == nth(l, j) * 3) proved "transformer_parallel_order_of_finishing_does_not_matter"
+law parallel_gives_the_plain_map(n: Int, m: Int, k: Int) = let l = items(n, m) in map(range(len(l)), i => filed_at(finished(x => x * 3, l, an_order(len(l), k)), i)) == map(l, x => x * 3) proved "transformer_parallel_gives_the_plain_map"

@@ -2,6 +2,11 @@
 // plus standalone Transform, Pipe, PipeValues, and Batch utilities.
 package transformer
 
+import (
+	"fmt"
+	"sync"
+)
+
 // stepKind identifies the type of transformation step.
 type stepKind int
 
@@ -158,4 +163,72 @@ func Batch[T, U any](data []T, size int, fn func([]T) ([]U, error)) ([]U, error)
 		out = append(out, r...)
 	}
 	return out, nil
+}
+
+// Parallel works on the items with at most concurrency of them in progress at once.
+//
+// The results come back in the order of the items, whichever finished first.
+// When work fails, no item is started after it; items already started run to
+// their end. The error returned is the one from the earliest item that failed,
+// and the results are nil. A panic in the work is that item's error. A
+// concurrency below 1 counts as 1, as a batch size below 1 does in Batch.
+func Parallel[T, U any](items []T, work func(T) (U, error), concurrency int) ([]U, error) {
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	if concurrency > len(items) {
+		concurrency = len(items)
+	}
+	results := make([]U, len(items))
+	errs := make([]error, len(items))
+	var mu sync.Mutex
+	next, failed := 0, false
+	take := func() (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if failed || next >= len(items) {
+			return 0, false
+		}
+		i := next
+		next++
+		return i, true
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < concurrency; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i, ok := take()
+				if !ok {
+					return
+				}
+				r, err := runOne(work, items[i])
+				if err != nil {
+					mu.Lock()
+					failed = true
+					mu.Unlock()
+					errs[i] = err
+					continue
+				}
+				results[i] = r
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+func runOne[T, U any](work func(T) (U, error), item T) (out U, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("transformer: work panicked: %v", r)
+		}
+	}()
+	return work(item)
 }

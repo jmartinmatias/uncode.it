@@ -28,6 +28,12 @@ impl<'a, T: PartialEq> Pat<'a, T> {
     }
 }
 
+/// A list shape: one pattern per position. It fits a list of the same length whose items fit
+/// one by one. It is a test like any other, so it goes wherever a pattern goes.
+pub fn list_shape<'a, T: PartialEq + 'a>(parts: Vec<Pat<'a, T>>) -> Pat<'a, Vec<T>> {
+    Pat::test(move |items: &Vec<T>| items.len() == parts.len() && parts.iter().zip(items).all(|(p, x)| p.fits(x)))
+}
+
 /// The cases so far. Building on a matcher gives a new one and consumes the old, so a
 /// half-built matcher cannot be changed behind anyone's back.
 pub struct Matcher<'a, T, R> {
@@ -79,6 +85,26 @@ mod tests {
         assert_eq!((m(&5), m(&-3), m(&0)), ("pos", "neg", "zero"));
         assert_eq!(sign().build()(&0), None); // no default, and nothing fits
         assert_eq!(Matcher::new().when(Pat::test(|_| true), |x: &i64| x * 2).build()(&5), Some(10));
+    }
+
+    // Shapes (added 24 Nov 2026). Proved in Lean on a model: matcher_shape_*.
+    #[test]
+    fn shapes() {
+        let pair = || list_shape(vec![Pat::Value(1i64), Pat::test(|x| *x > 10)]);
+        assert!(pair().fits(&vec![1, 11]));
+        assert!(!pair().fits(&vec![1, 5]) && !pair().fits(&vec![2, 11]) && !pair().fits(&vec![1]) && !pair().fits(&vec![1, 11, 0]));
+        assert!(list_shape::<i64>(vec![]).fits(&vec![]) && !list_shape::<i64>(vec![]).fits(&vec![1]));
+        // A shape of values fits exactly that list.
+        for candidate in [vec![1, 2, 3], vec![1, 2], vec![1, 2, 4], vec![]] {
+            let values = list_shape(vec![Pat::Value(1), Pat::Value(2), Pat::Value(3)]);
+            assert_eq!(values.fits(&candidate), candidate == vec![1, 2, 3]);
+        }
+        // A shape is a test like any other: the first case whose shape fits decides.
+        let m = Matcher::new()
+            .when(pair(), |_| "pair")
+            .when(list_shape(vec![Pat::test(|_| true)]), |_| "single")
+            .otherwise(|_| "other");
+        assert_eq!((m(&vec![1, 11]), m(&vec![7]), m(&vec![1, 2])), ("pair", "single", "other"));
     }
 
     // Rules proved in Lean, about a model. These tests hold this code to them.

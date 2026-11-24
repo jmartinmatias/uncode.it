@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 229 definitions and 633 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 233 definitions and 641 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Iter`. 91 definitions, 229 theorems.
+`import Uncode.Level2`, namespace `Iter`. 95 definitions, 237 theorems.
 
 
 ### record
@@ -1240,6 +1240,8 @@ Definitions:
 - `Pat`: A pattern: this very value, or anything that passes a test.
 - `Pat.fits`: Whether a value fits a pattern.
 - `matchRun`: Run a matcher: the cases in order, then the default if there is one.
+- `shapeFits`: A list shape: one pattern per position.
+- `recordFits`: A record shape: a pattern for each named field of a record seen as a function from names to values.
 
 Theorems:
 
@@ -1253,6 +1255,12 @@ Theorems:
 - `matcher_default_only_when_nothing_fits`: The default is used only when nothing fits: if some case fits, the default does not matter.
 - `matcher_shadowed_case_never_decides`: A case that fits nothing an earlier case does not already catch never decides: it can be taken out and no answer changes.
 - `matcher_stops_testing_at_the_first_fit`: Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases.
+- `matcher_shape_needs_the_same_length`: A list shape fits only a list of its own length.
+- `matcher_shape_fits_iff_every_part_fits`: A list shape fits exactly when every part fits its own position, and the lengths agree.
+- `matcher_shape_of_values_is_that_list`: A shape made of value patterns fits exactly that list: taking a value apart and naming each part is naming the value.
+- `matcher_record_shape_fits_iff_every_named_part_fits`: A record shape fits exactly when every named field fits its pattern.
+- `matcher_record_shape_ignores_other_fields`: A record shape does not look at fields it does not name: two records that agree on the named fields get the same answer.
+- `matcher_shape_is_a_test`: A shape is a test like any other, so every matcher rule holds for it: here, the first case whose shape fits decides.
 
 ### transformer: a row of steps that data passes through
 
@@ -1263,6 +1271,8 @@ Definitions:
 - `TStep.apply`: What one step does to the items.
 - `tRun`: Run the steps in order.
 - `tSeen`: What each `tap` saw, in order: the items as they were at its place in the row.
+- `finished`: The results as they come in: each finished position with its result, in the order of finishing.
+- `filedAt`: The result filed at position `i`.
 
 Theorems:
 
@@ -1276,6 +1286,8 @@ Theorems:
 - `transformer_never_adds_items`: No step adds items: what comes out is never longer than what went in.
 - `transformer_map_then_reduce`: A map followed by a final combining step is one combining step that changes each item as it goes.
 - `transformer_batches_give_the_same`: Working in batches gives the same as working on everything at once, whatever the batch size, when the work is done item by item.
+- `transformer_parallel_order_of_finishing_does_not_matter`: Whatever the order of finishing, the result filed at a position is the work done on the item at that position.
+- `transformer_parallel_gives_the_plain_map`: When every position has finished, the results read off in input order are the plain map: doing the work at once and doing it in turn give the same list.
 
 ## Level 3: the gate
 

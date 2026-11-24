@@ -6,7 +6,7 @@ import pytest
 import re
 from typing import Union
 from matcher import (
-    match, match_all, PatternMatcher, MultiValueMatcher,
+    match, match_all, shape, PatternMatcher, MultiValueMatcher,
     MatchError, ExhaustivenessError,
     is_even, is_odd, is_positive, is_negative, is_zero,
     is_empty, is_none, is_truthy, is_falsy,
@@ -627,3 +627,45 @@ class TestProvedRules:
         no = lambda tag: (lambda x: seen.append(tag) and False)
         assert match(1).case(no('a'), lambda x: 'a').case(yes('b'), lambda x: 'b').case(yes('c'), lambda x: 'c').default(lambda x: 'd') == 'b'
         assert seen == ['a', 'b']
+
+
+class TestShapes:
+    """Shapes (added 24 Nov 2026): a pattern for a value made of parts. The rules are proved
+    in Lean (matcher_shape_* and matcher_record_shape_* in Level2.lean), about a model."""
+
+    def test_a_list_shape_fits_a_list_of_the_same_length_item_by_item(self):
+        pair = shape([str, int])
+        assert pair(['a', 1]) and pair(('a', 1))
+        assert not pair(['a', 'b']) and not pair(['a']) and not pair(['a', 1, 2]) and not pair('a1') and not pair(None)
+        assert shape([])([]) and not shape([])([1])
+
+    def test_a_shape_of_plain_values_fits_exactly_that_list(self):
+        s = shape([1, 'x', float('nan')])
+        assert s([1, 'x', float('nan')])
+        assert not s([1, 'x', 0]) and not s([1, 'y', float('nan')]) and not s([1, 'x']) and not s([True, 'x', float('nan')])
+
+    def test_a_record_shape_fits_when_every_named_key_fits_and_ignores_the_others(self):
+        circle = shape({'kind': 'circle', 'r': (int, float)}) if False else shape({'kind': 'circle', 'r': lambda r: isinstance(r, (int, float)) and not isinstance(r, bool)})
+        assert circle({'kind': 'circle', 'r': 2}) and circle({'kind': 'circle', 'r': 2, 'colour': 'red'})
+        assert not circle({'kind': 'square', 'r': 2}) and not circle({'kind': 'circle'}) and not circle(None) and not circle(5)
+        assert not circle({'kind': 'circle', 'r': True})
+
+    def test_shapes_nest(self):
+        s = shape({'at': [int, int], 'tags': [str], 'owner': {'name': str}})
+        assert s({'at': [1, 2], 'tags': ['a'], 'owner': {'name': 'n', 'age': 3}})
+        assert not s({'at': [1, 'x'], 'tags': ['a'], 'owner': {'name': 'n'}})
+        assert not s({'at': [1, 2], 'tags': ['a'], 'owner': {}})
+
+    def test_a_shape_is_a_test_like_any_other(self):
+        run = lambda v: (match(v)
+                         .case(shape({'kind': 'circle', 'r': int}), lambda x: 'circle')
+                         .case(shape({'kind': str}), lambda x: 'some shape')
+                         .case(shape([int, int]), lambda x: 'point')
+                         .default(lambda x: 'other'))
+        assert run({'kind': 'circle', 'r': 1}) == 'circle' and run({'kind': 'square'}) == 'some shape'
+        assert run([1, 2]) == 'point' and run([1]) == 'other'
+
+    def test_the_handler_gets_the_whole_value(self):
+        value = {'kind': 'circle', 'r': 2}
+        assert match(value).case(shape({'kind': 'circle'}), lambda v: v['r'] * 2).default(lambda v: 0) == 4
+        assert value == {'kind': 'circle', 'r': 2}

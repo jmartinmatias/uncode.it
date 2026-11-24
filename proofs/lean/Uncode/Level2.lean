@@ -2177,6 +2177,94 @@ theorem matcher_stops_testing_at_the_first_fit (cases : List (Pat α × (α → 
   have := Uncode.L1.select_tests_run_bounds (cases.map (fun c => (c.1.fits, c.2))) x
   simpa using this
 
+/-! ### Shapes: a pattern for a value made of parts
+
+A shape names a pattern for each part. A list shape fits a list of the same length whose items
+fit one by one. A record shape names some fields; the others are not looked at. -/
+
+/-- A list shape: one pattern per position. -/
+def shapeFits : List (Pat α) → List α → Bool
+  | [], [] => true
+  | p :: ps, x :: xs => p.fits x && shapeFits ps xs
+  | _, _ => false
+
+/-- A record shape: a pattern for each named field of a record seen as a function from names to values. -/
+def recordFits {κ : Type} (parts : List (κ × Pat α)) (r : κ → α) : Bool :=
+  parts.all (fun kp => kp.2.fits (r kp.1))
+
+/-- A list shape fits only a list of its own length. -/
+theorem matcher_shape_needs_the_same_length (ps : List (Pat α)) (xs : List α)
+    (h : shapeFits ps xs = true) : ps.length = xs.length := by
+  induction ps generalizing xs with
+  | nil => cases xs <;> simp_all [shapeFits]
+  | cons p ps ih =>
+    cases xs with
+    | nil => simp [shapeFits] at h
+    | cons x xs =>
+      simp only [shapeFits, Bool.and_eq_true] at h
+      simp [ih xs h.2]
+
+/-- A list shape fits exactly when every part fits its own position, and the lengths agree. -/
+theorem matcher_shape_fits_iff_every_part_fits (ps : List (Pat α)) (xs : List α) :
+    shapeFits ps xs = true ↔
+      ps.length = xs.length ∧ ∀ i (hp : i < ps.length) (hx : i < xs.length), ps[i].fits xs[i] = true := by
+  induction ps generalizing xs with
+  | nil => cases xs <;> simp [shapeFits]
+  | cons p ps ih =>
+    cases xs with
+    | nil => simp [shapeFits]
+    | cons x xs =>
+      simp only [shapeFits, Bool.and_eq_true, ih, List.length_cons, Nat.add_right_cancel_iff]
+      constructor
+      · rintro ⟨hp, hl, hrest⟩
+        refine ⟨hl, ?_⟩
+        intro i hi hx
+        cases i with
+        | zero => simpa using hp
+        | succ j => simpa using hrest j (by omega) (by omega)
+      · rintro ⟨hl, hall⟩
+        refine ⟨by simpa using hall 0 (by omega) (by omega), hl, ?_⟩
+        intro i hi hx
+        have := hall (i + 1) (by omega) (by omega)
+        simp only [List.getElem_cons_succ] at this
+        exact this
+
+/-- A shape made of value patterns fits exactly that list: taking a value apart and naming each
+part is naming the value. -/
+theorem matcher_shape_of_values_is_that_list (vs xs : List α) :
+    shapeFits (vs.map Pat.value) xs = true ↔ xs = vs := by
+  induction vs generalizing xs with
+  | nil => cases xs <;> simp [shapeFits]
+  | cons v vs ih =>
+    cases xs with
+    | nil => simp [shapeFits]
+    | cons x xs => simp [shapeFits, Pat.fits, ih]
+
+/-- A record shape fits exactly when every named field fits its pattern. -/
+theorem matcher_record_shape_fits_iff_every_named_part_fits {κ : Type} (parts : List (κ × Pat α)) (r : κ → α) :
+    recordFits parts r = true ↔ ∀ kp ∈ parts, kp.2.fits (r kp.1) = true := by
+  simp [recordFits, List.all_eq_true]
+
+/-- A record shape does not look at fields it does not name: two records that agree on the named
+fields get the same answer. -/
+theorem matcher_record_shape_ignores_other_fields {κ : Type} (parts : List (κ × Pat α)) (r r' : κ → α)
+    (h : ∀ kp ∈ parts, r kp.1 = r' kp.1) : recordFits parts r = recordFits parts r' := by
+  induction parts with
+  | nil => rfl
+  | cons kp rest ih =>
+    have h0 := h kp (List.mem_cons_self ..)
+    have ih' := ih (fun q hq => h q (List.mem_cons_of_mem _ hq))
+    simp only [recordFits, List.all_cons] at ih' ⊢
+    rw [h0, ih']
+
+/-- A shape is a test like any other, so every matcher rule holds for it: here, the first case
+whose shape fits decides. -/
+theorem matcher_shape_is_a_test (ps : List (Pat α)) (h : List α → β)
+    (rest : List (Pat (List α) × (List α → β))) (d : Option (List α → β)) (xs : List α)
+    (hf : shapeFits ps xs = true) :
+    matchRun ((Pat.test (shapeFits ps), h) :: rest) d xs = some (h xs) := by
+  simp [matchRun, select, Pat.fits, hf]
+
 end matcher
 
 /-! ## transformer: a row of steps that data passes through
@@ -2278,6 +2366,51 @@ when the work is done item by item. Taken from the batch brick: the chunks lose 
 theorem transformer_batches_give_the_same (n : Nat) (hn : 0 < n) (g : α → β) (l : List α) :
     ((chunk n l).map (List.map g)).flatten = l.map g := by
   rw [← List.map_flatten, batch_loses_nothing n hn l]
+
+/-! ### Several items at once
+
+`parallel` works on several items at the same time and puts each result at the position of its
+item. In what order the items finish is not up to the caller. The model is that order: any
+ordering of the positions. What it does not model is time, or the limit on how many run at once. -/
+
+/-- The results as they come in: each finished position with its result, in the order of finishing. -/
+def finished (f : α → β) (l : List α) (order : List Nat) : List (Nat × Option β) :=
+  order.map (fun i => (i, l[i]?.map f))
+
+/-- The result filed at position `i`. -/
+def filedAt (done : List (Nat × Option β)) (i : Nat) : Option β :=
+  (done.find? (fun e => e.1 == i)).bind (·.2)
+
+/-- Whatever the order of finishing, the result filed at a position is the work done on the item
+at that position. So the results come out in the order of the input. -/
+theorem transformer_parallel_order_of_finishing_does_not_matter (f : α → β) (l : List α)
+    (order : List Nat) (i : Nat) (hi : i ∈ order) :
+    filedAt (finished f l order) i = l[i]?.map f := by
+  induction order with
+  | nil => cases hi
+  | cons j rest ih =>
+    by_cases hj : j = i
+    · subst hj; simp [filedAt, finished]
+    · have hin : i ∈ rest := by
+        rcases List.mem_cons.mp hi with h | h
+        · exact absurd h.symm hj
+        · exact h
+      have := ih hin
+      simp only [filedAt, finished, List.map_cons] at this ⊢
+      have hne : (j == i) = false := by simpa using hj
+      simp only [List.find?_cons, hne]
+      exact this
+
+/-- When every position has finished, the results read off in input order are the plain map:
+doing the work at once and doing it in turn give the same list. -/
+theorem transformer_parallel_gives_the_plain_map (f : α → β) (l : List α) (order : List Nat)
+    (h : ∀ i, i < l.length → i ∈ order) :
+    (List.range l.length).map (filedAt (finished f l order)) = (l.map f).map some := by
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    have hi : i < l.length := by simpa using h1
+    simp [transformer_parallel_order_of_finishing_does_not_matter f l order i (h i hi), hi]
 
 end transformer
 

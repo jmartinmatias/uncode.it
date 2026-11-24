@@ -108,6 +108,39 @@ def _matches_pattern(value: Any, pattern: Any, guard: Optional[Callable] = None)
 
 # ── PatternMatcher (single value) ────────────────────────────────────────
 
+def _fits_part(part: Any, value: Any) -> bool:
+    """Whether *value* fits one part of a shape."""
+    if isinstance(part, dict):
+        # A record shape: every named key must fit. Keys it does not name are not looked at.
+        if not isinstance(value, dict):
+            return False
+        return all(key in value and _fits_part(sub, value[key]) for key, sub in part.items())
+    if isinstance(part, (list, tuple)):
+        # A list shape: a list or tuple of the same length whose items fit one by one.
+        if not isinstance(value, (list, tuple)) or len(value) != len(part):
+            return False
+        return all(_fits_part(sub, item) for sub, item in zip(part, value))
+    return _matches_pattern(value, part)
+
+
+def shape(parts: Any) -> Callable[[Any], bool]:
+    """A pattern that takes a value apart: it fits when every named part fits.
+
+    A dict ``{'kind': 'circle', 'r': float}`` fits any dict whose ``kind`` and ``r`` fit;
+    other keys are ignored, and a missing key does not fit. A list or tuple ``[str, int]``
+    fits a list or tuple of exactly two items that fit. A part can be anything ``case``
+    takes (a type, a test, a regular expression, a plain value) or another shape. The
+    handler gets the whole value; a shape checks the parts, it does not hand them out.
+
+    Example::
+
+        (match(event)
+            .case(shape({'kind': 'click', 'at': [int, int]}), on_click)
+            .default(ignore))
+    """
+    return lambda value: _fits_part(parts, value)
+
+
 class PatternMatcher:
     """Fluent pattern matcher for a single value.
 
@@ -360,7 +393,7 @@ class Patterns:
 
 
 __all__ = [
-    'match', 'match_all', 'PatternMatcher', 'MultiValueMatcher',
+    'match', 'match_all', 'shape', 'PatternMatcher', 'MultiValueMatcher',
     'MatchError', 'ExhaustivenessError',
     'is_even', 'is_odd', 'is_positive', 'is_negative', 'is_zero',
     'is_empty', 'is_none', 'is_truthy', 'is_falsy',

@@ -97,4 +97,46 @@ export function transformer<TIn, TOut = TIn[]>(): TransformerBuilder<TIn, TOut> 
   return createBuilder<TIn, TOut>([])
 }
 
-export default { transformer }
+// ─── Several items at once ────────────────────────────────────────────────────
+
+/**
+ * Work on the items with at most `concurrency` of them in progress at once.
+ *
+ * The results come back in the order of the items, whichever finished first. The first failure
+ * rejects, and no item is started after it; items already started run to their end. The work
+ * may be a plain function or an async one.
+ *
+ * @example
+ * await parallel(urls, fetchOne, 4)
+ */
+export async function parallel<T, U>(
+  items: readonly T[],
+  work: (item: T, index: number) => U | Promise<U>,
+  concurrency: number,
+): Promise<U[]> {
+  if (!(concurrency >= 1) || (concurrency !== Infinity && !Number.isInteger(concurrency))) {
+    throw new RangeError('concurrency must be a whole number of 1 or more')
+  }
+  const results = new Array<U>(items.length)
+  let next = 0
+  let failed = false
+  let failure: unknown
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const i = next++
+      try {
+        results[i] = await work(items[i], i)
+      } catch (error) {
+        if (!failed) { failed = true; failure = error }
+        return
+      }
+    }
+  }
+  const workers: Promise<void>[] = []
+  for (let w = 0; w < Math.min(concurrency, items.length); w++) workers.push(worker())
+  await Promise.all(workers)
+  if (failed) throw failure
+  return results
+}
+
+export default { transformer, parallel }

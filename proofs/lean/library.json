@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 56,
-  "theorems": 633,
-  "definitions": 229,
+  "theorems": 641,
+  "definitions": 233,
   "links_between_bricks": 47
  },
  "bricks": [
@@ -8687,6 +8687,94 @@
       "Uncode.L2.Pat",
       "Uncode.L2.Pat.fits"
      ]
+    },
+    {
+     "kind": "definition",
+     "name": "shapeFits",
+     "full": "Uncode.L2.shapeFits",
+     "says": "A list shape: one pattern per position.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "recordFits",
+     "full": "Uncode.L2.recordFits",
+     "says": "A record shape: a pattern for each named field of a record seen as a function from names to values.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_shape_needs_the_same_length",
+     "full": "Uncode.L2.matcher_shape_needs_the_same_length",
+     "says": "A list shape fits only a list of its own length.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.shapeFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_shape_fits_iff_every_part_fits",
+     "full": "Uncode.L2.matcher_shape_fits_iff_every_part_fits",
+     "says": "A list shape fits exactly when every part fits its own position, and the lengths agree.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.shapeFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_shape_of_values_is_that_list",
+     "full": "Uncode.L2.matcher_shape_of_values_is_that_list",
+     "says": "A shape made of value patterns fits exactly that list: taking a value apart and naming each part is naming the value.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.shapeFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_record_shape_fits_iff_every_named_part_fits",
+     "full": "Uncode.L2.matcher_record_shape_fits_iff_every_named_part_fits",
+     "says": "A record shape fits exactly when every named field fits its pattern.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.recordFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_record_shape_ignores_other_fields",
+     "full": "Uncode.L2.matcher_record_shape_ignores_other_fields",
+     "says": "A record shape does not look at fields it does not name: two records that agree on the named fields get the same answer.",
+     "uses": [
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.recordFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_shape_is_a_test",
+     "full": "Uncode.L2.matcher_shape_is_a_test",
+     "says": "A shape is a test like any other, so every matcher rule holds for it: here, the first case whose shape fits decides.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun",
+      "Uncode.L2.shapeFits"
+     ]
     }
    ],
    "builds_on": [
@@ -8840,6 +8928,41 @@
      "uses": [
       "Uncode.L2.batch_loses_nothing",
       "Uncode.L2.chunk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "finished",
+     "full": "Uncode.L2.finished",
+     "says": "The results as they come in: each finished position with its result, in the order of finishing.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "filedAt",
+     "full": "Uncode.L2.filedAt",
+     "says": "The result filed at position `i`.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_parallel_order_of_finishing_does_not_matter",
+     "full": "Uncode.L2.transformer_parallel_order_of_finishing_does_not_matter",
+     "says": "Whatever the order of finishing, the result filed at a position is the work done on the item at that position.",
+     "uses": [
+      "Uncode.L2.filedAt",
+      "Uncode.L2.finished"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_parallel_gives_the_plain_map",
+     "full": "Uncode.L2.transformer_parallel_gives_the_plain_map",
+     "says": "When every position has finished, the results read off in input order are the plain map: doing the work at once and doing it in turn give the same list.",
+     "uses": [
+      "Uncode.L2.filedAt",
+      "Uncode.L2.finished",
+      "Uncode.L2.transformer_parallel_order_of_finishing_does_not_matter"
      ]
     }
    ],

@@ -91,6 +91,56 @@ pub fn in_batches<T: Clone, U>(items: &[T], size: usize, work: impl Fn(Vec<T>) -
     batch(items, size).into_iter().flat_map(work).collect()
 }
 
+/// Work on the items with at most `concurrency` of them in progress at once, on threads.
+///
+/// The results come back in the order of the items, whichever finished first. When work fails,
+/// no item is started after it, and the error of the earliest item that failed comes out. A
+/// concurrency of 0 counts as 1.
+pub fn parallel<T: Sync, U: Send, E: Send>(
+    items: &[T],
+    work: impl Fn(&T) -> Result<U, E> + Sync,
+    concurrency: usize,
+) -> Result<Vec<U>, E> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let slots: Vec<Mutex<Option<Result<U, E>>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..concurrency.max(1).min(items.len()) {
+            scope.spawn(|| loop {
+                if failed.load(Ordering::SeqCst) {
+                    return;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= items.len() {
+                    return;
+                }
+                let out = work(&items[i]);
+                if out.is_err() {
+                    failed.store(true, Ordering::SeqCst);
+                }
+                *slots[i].lock().unwrap() = Some(out);
+            });
+        }
+    });
+    let mut results = Vec::with_capacity(items.len());
+    let mut first_error = None;
+    for slot in slots {
+        match slot.into_inner().unwrap() {
+            Some(Ok(value)) => results.push(value),
+            Some(Err(e)) => {
+                first_error.get_or_insert(e);
+            }
+            None => {} // never started, because something had already failed
+        }
+    }
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(results),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +157,49 @@ mod tests {
         let t1 = Transformer::new().map(|x: i64| x + 1); // S8: adding a step leaves t1 as it was
         let t2 = t1.filter(|x| *x > 2);
         assert_eq!((t1.run(&[1, 2, 3]), t2.run(&[1, 2, 3])), (vec![2, 3, 4], vec![3, 4]));
+    }
+
+    // Parallel (added 24 Nov 2026). "The results are the plain map, in input order" is proved in
+    // Lean on a model of any order of finishing; "never more at once than allowed" is only tested.
+    #[test]
+    fn parallel_work() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+        let items: Vec<u64> = vec![5, 1, 4, 2, 3];
+        let slow = |x: &u64| -> Result<u64, ()> {
+            std::thread::sleep(Duration::from_millis(*x * 2));
+            Ok(x * 10)
+        };
+        assert_eq!(parallel(&items, slow, 3), Ok(vec![50, 10, 40, 20, 30]));
+        let many: Vec<u64> = (0..17).collect();
+        for limit in [0, 1, 2, 4, 17, 100] {
+            assert_eq!(parallel(&many, |x| Ok::<u64, ()>(x * x), limit), Ok(many.iter().map(|x| x * x).collect()));
+        }
+        for limit in [1usize, 2, 3, 5] {
+            let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let _ = parallel(&[0u8; 12], |_| -> Result<(), ()> {
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                most.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(4));
+                running.fetch_sub(1, Ordering::SeqCst);
+                Ok(())
+            }, limit);
+            assert!((1..=limit).contains(&most.load(Ordering::SeqCst)));
+        }
+        let started = AtomicUsize::new(0);
+        let out = parallel(&(0..8u64).collect::<Vec<_>>(), |x| {
+            started.fetch_add(1, Ordering::SeqCst);
+            // The failing item fails at once and the others take a while, so whatever the
+            // machine's load, nothing after the first two or three can have been started.
+            if *x == 1 {
+                return Err("boom");
+            }
+            std::thread::sleep(Duration::from_millis(15));
+            Ok(*x)
+        }, 2);
+        assert_eq!(out, Err("boom"));
+        assert!(started.load(Ordering::SeqCst) <= 3);
+        assert_eq!(parallel(&Vec::<u8>::new(), |x| Ok::<u8, ()>(*x), 3), Ok(vec![]));
     }
 
     // Rules proved in Lean, about a model. These tests hold this code to them.

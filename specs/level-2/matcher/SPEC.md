@@ -74,7 +74,31 @@ This file gives `match(value)`, then `case(pattern)(handler)`, then `default(han
 ### Still different between languages, not changed
 - **A test that fails with an error lets the error out, in every language.** Until 24 Nov 2026 Python counted it as "does not fit" and moved on without a word, which could hide a bug in a test. Changed at the owner's word; one existing Python test asserted the old behaviour and was changed. The cost: a test such as `x > 0` now raises when it meets a value it cannot compare, where it used to be skipped. Guard such tests, or put a type case first.
 - **Nothing fits and there is no default:** TypeScript throws `MatchError`; Go returns `ErrNoMatch`; Python's `execute()` returns `None` unless asked with `exhaustive=True`.
-- **Destructuring is built in no language.** Python has regular expressions, ranges and several values at once; Go has ready-made tests (`IsString`, `GT`); TypeScript has values and tests only.
+- **Each language has extras the others lack:** Python has regular expressions, ranges and several values at once; Go has ready-made tests (`IsString`, `GT`).
 - **Exhaustiveness "at compile time" is not built.** The TypeScript builder does not make the compiler warn about a missing case.
 
 Rust builds the matcher on its level 1 `select`, as the proofs do; lunna holds the model.
+
+
+## Shapes: destructuring, added 24 Nov 2026
+The owner asked for the "Destructuring: `case([a, b])`" of this file to be built. It is built as a **shape**: a pattern that names a pattern for each part of a value.
+
+```
+shape({ kind: "circle", r: isNumber })   fits any record whose kind is "circle" and whose r is a number
+shape([isString, 5])                      fits a list of exactly two items: a string, then 5
+```
+
+- A **list shape** fits a list of the same length whose items fit one by one.
+- A **record shape** fits a record whose named fields fit. Fields it does not name are not looked at; a field it names and the record lacks does not fit.
+- A part is a test, a plain value (compared as a value pattern is) or another shape, so shapes nest.
+- A shape is a test like any other: it goes wherever a pattern goes and every rule above holds for it.
+
+**What is not built:** handing the parts to the handler under names of their own (`case([a, b]) => use a and b`). The handler gets the whole value. The three languages share no way to bind names like that, so it would have been three different things.
+
+Rules proved in Lean about a model (`matcher_shape_*`, `matcher_record_shape_*`):
+- **A list shape fits exactly when every part fits its own position and the lengths agree.**
+- **A shape made of plain values fits exactly that list:** naming each part of a value is naming the value.
+- **A record shape fits exactly when every named field fits**, and two records that agree on the named fields get the same answer.
+- **A shape is a test:** the first case whose shape fits decides.
+
+In code: `shape(...)` in TypeScript and Python, `Shape(...)` in Go, `list_shape(...)` in Rust (lists only, since a Rust record is a type the compiler already takes apart), and list shapes in the lunna model.
