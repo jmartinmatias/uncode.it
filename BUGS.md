@@ -294,7 +294,7 @@ Also added and not counted as errors (new parts, so that every language has both
 
 Open, not counted and not changed: Python's `batch_by` starts every chunk at once and does not stop at a failure, where TypeScript, Go and the scenarios work one at a time and stop. Python's own tests assert it, so it waits for the owner.
 
-Open, not counted and not fixed: the Python throttle test `test_spec_s11_firings_are_never_closer_than_the_interval` fails about 2 runs in 25 on this machine. It saw two firings 29.93 ms apart on a 30 ms interval. The code measures the interval from the moment it decides to fire; the test measures from the moment the function runs, which is a little later. Whether that is a fault in the code or in the test is not settled.
+A test loosened, 24 Nov 2026: the Python throttle test `test_spec_s11_firings_are_never_closer_than_the_interval` failed about 2 runs in 25 here and once on GitHub. It saw two firings 29.93 ms apart on a 30 ms interval. The code times the interval from the moment it decides to fire; the test stamps the moment the function runs, a few hundredths of a millisecond later, and that delay varies. The test now allows 1 ms of slack. The code is unchanged: seen from inside the throttled function, two runs can be closer than the interval by that small delay. The proved rule is about the moments of decision, in a model where firing takes no time.
 
 A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_call` used a 500 ms limit. With `RUST_BACKTRACE` set, printing the panic's backtrace can take longer, and the call then reported "timed out", correctly by the clock. The limit in the test is now 30 s. This explains the one-off Rust failure noted earlier.
 
