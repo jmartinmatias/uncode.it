@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 56,
-  "theorems": 641,
+  "bricks": 57,
+  "theorems": 645,
   "definitions": 233,
-  "links_between_bricks": 47
+  "links_between_bricks": 49
  },
  "bricks": [
   {
@@ -2466,7 +2466,9 @@
     }
    ],
    "builds_on": [],
-   "used_by": []
+   "used_by": [
+    "L3/The gate on the chain"
+   ]
   },
   {
    "id": "L1/timeout",
@@ -9398,6 +9400,80 @@
     }
    ],
    "builds_on": [],
+   "used_by": [
+    "L3/The gate on the chain"
+   ]
+  },
+  {
+   "id": "L3/The gate on the chain",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "The gate on the chain",
+   "plain": "The trust column, joined up",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "gate_state_is_pinned_by_the_head",
+     "full": "Uncode.L3.gate_state_is_pinned_by_the_head",
+     "says": "Two logs with the same head replay to the same gate state: the head pins down what the gate decided.",
+     "uses": [
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chain_head_injective",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.run"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_presented_log_is_the_true_log",
+     "full": "Uncode.L3.gate_presented_log_is_the_true_log",
+     "says": "A chain of links that verifies and ends in the pinned head is the true log, link for link: nobody can present a different history for that head.",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chainValid",
+      "Uncode.L1.chain_head_injective",
+      "Uncode.L1.chain_valid_is_build",
+      "Uncode.L3.Ev"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_done_on_a_pinned_log_was_approved",
+     "full": "Uncode.L3.gate_done_on_a_pinned_log_was_approved",
+     "says": "The trust column in one statement.",
+     "uses": [
+      "Uncode.L1.Link",
+      "Uncode.L1.chainBuild",
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chainValid",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_done_needs_approval",
+      "Uncode.L3.gate_presented_log_is_the_true_log",
+      "Uncode.L3.openReq",
+      "Uncode.L3.run"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_cut_log_has_another_head",
+     "full": "Uncode.L3.gate_a_cut_log_has_another_head",
+     "says": "Cutting the newest events off a log changes its head (unless nothing was cut): with the head pinned, a shortened log is noticed.",
+     "uses": [
+      "Uncode.L1.chainHead",
+      "Uncode.L1.chain_head_injective",
+      "Uncode.L3.Ev"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L1/chain",
+    "L3/gate"
+   ],
    "used_by": []
   }
  ]

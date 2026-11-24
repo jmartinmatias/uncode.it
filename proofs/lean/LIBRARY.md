@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 233 definitions and 641 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 233 definitions and 645 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 12 definitions, 22 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 12 definitions, 26 theorems.
 
 
 ### gate
@@ -1330,3 +1330,13 @@ Theorems:
 - `gate_no_self_check`: Nobody checks their own request.
 - `gate_no_approval_unchecked`: Under a rule that wants a check, no approval counts before a check has passed.
 - Without a sentence (the name says it, or it is a helper step): `gate_open_backed`, `gate_step_keeps_backed`, `gate_run_keeps_backed`, `gate_no_restart`, `gate_open_checked`, `gate_step_keeps_checked`, `gate_run_keeps_checked`
+
+### The gate on the chain: the trust column, joined up
+
+
+Theorems:
+
+- `gate_state_is_pinned_by_the_head`: Two logs with the same head replay to the same gate state: the head pins down what the gate decided.
+- `gate_presented_log_is_the_true_log`: A chain of links that verifies and ends in the pinned head is the true log, link for link: nobody can present a different history for that head.
+- `gate_done_on_a_pinned_log_was_approved`: The trust column in one statement.
+- `gate_a_cut_log_has_another_head`: Cutting the newest events off a log changes its head (unless nothing was cut): with the head pinned, a shortened log is noticed.

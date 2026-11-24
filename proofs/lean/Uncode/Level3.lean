@@ -1,3 +1,5 @@
+import Uncode.Level1
+
 /-!
 # uncode.it, level 3, started: gate
 
@@ -450,5 +452,68 @@ theorem gate_no_self_check (r : Req A) (passed : Bool) : step r (.check r.who pa
 theorem gate_no_approval_unchecked (r : Req A) (a : A) (hn : r.needsCheck = true) (hc : r.checkedBy = none) :
     step r (.approve a) = none := by
   simp [step, hn, hc]
+
+/-! ## The gate on the chain: the trust column, joined up
+
+The gate's guarantees are about the list of events of a request. The chain (level 1) is what
+keeps that list honest: every event is sealed onto the one before. The theorems here join the
+two. They assume what the chain theorems assume and cannot be proved of a real hash such as
+SHA-256: that the seal never gives the same result for two different inputs (`hinj`) and never
+lands back on the starting value (`hg`). Given that, whoever holds the head of the log holds
+the whole history, and so every gate guarantee holds of the log anyone can present for that head.
+-/
+
+section onTheChain
+
+universe w
+variable {H : Type w}
+
+open Uncode.L1 (chainHead chainBuild chainValid Link)
+
+/-- Two logs with the same head replay to the same gate state: the head pins down what the gate decided. -/
+theorem gate_state_is_pinned_by_the_head (sealOf : H → Ev A → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (r : Req A) (es es' : List (Ev A)) (h : chainHead sealOf g es' = chainHead sealOf g es) :
+    run r es' = run r es := by
+  rw [Uncode.L1.chain_head_injective sealOf hinj g hg es' es h]
+
+omit [DecidableEq A] in
+/-- A chain of links that verifies and ends in the pinned head is the true log, link for link:
+nobody can present a different history for that head. -/
+theorem gate_presented_log_is_the_true_log (sealOf : H → Ev A → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (es : List (Ev A)) (c : List (Link H (Ev A))) (hv : chainValid sealOf g c)
+    (hhead : chainHead sealOf g (c.map Link.entry) = chainHead sealOf g es) :
+    c = chainBuild sealOf g es := by
+  have hes := Uncode.L1.chain_head_injective sealOf hinj g hg _ es hhead
+  rw [Uncode.L1.chain_valid_is_build sealOf g c hv, hes]
+
+/-- The trust column in one statement. Someone presents a log that verifies and ends in the
+pinned head, and replaying it shows a guarded action as done. Then the log is the true one, and
+the action was approved by at least `need` different people, none of them the requester, each of
+them permitted to approve. -/
+theorem gate_done_on_a_pinned_log_was_approved (sealOf : H → Ev A → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (who : A) (need : Nat) (may : A → Bool) (es : List (Ev A)) (c : List (Link H (Ev A)))
+    (hv : chainValid sealOf g c)
+    (hhead : chainHead sealOf g (c.map Link.entry) = chainHead sealOf g es)
+    (r : Req A) (hrun : run (openReq who true need may) (c.map Link.entry) = some r)
+    (hd : r.status = .done) :
+    c = chainBuild sealOf g es ∧ r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length
+      ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true :=
+  ⟨gate_presented_log_is_the_true_log sealOf hinj g hg es c hv hhead,
+    gate_done_needs_approval who need may _ r hrun hd⟩
+
+omit [DecidableEq A] in
+/-- Cutting the newest events off a log changes its head (unless nothing was cut): with the head
+pinned, a shortened log is noticed. This is the limit the chain alone could not close. -/
+theorem gate_a_cut_log_has_another_head (sealOf : H → Ev A → H)
+    (hinj : ∀ p q a b, sealOf p a = sealOf q b → p = q ∧ a = b) (g : H) (hg : ∀ p a, sealOf p a ≠ g)
+    (kept cut : List (Ev A)) (h : chainHead sealOf g kept = chainHead sealOf g (kept ++ cut)) :
+    cut = [] := by
+  have := Uncode.L1.chain_head_injective sealOf hinj g hg kept (kept ++ cut) h
+  simpa using this.symm
+
+end onTheChain
 
 end Uncode.L3

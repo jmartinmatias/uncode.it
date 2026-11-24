@@ -54,7 +54,7 @@ Choosing the rules, and reading the evidence, stays with people.
 ## What has not been shown (24 Nov 2026)
 
 - **The likeness to Lean is one idea, not the whole thing.** A small checker decides, not the proposer. Lean's checker decides whether a claim is true; this one decides whether named people signed and a check passed.
-- **The levels are proved one by one.** No theorem yet derives a property of the gate from the theorems of the chain and the record below it. "Trust carries upward" is the aim, not a result.
+- **The trust column is joined in one place.** Since 24 Nov 2026 four theorems derive properties of the gate from the theorems of the chain below it (`gate_done_on_a_pinned_log_was_approved` is the one to cite): given the head of the log, a log that verifies against it and shows an action as done is the true log, and the action was approved. They assume a seal that never collides, which cannot be proved of SHA-256. The record and the signature are not yet in that statement, so "trust carries upward" holds for chain to gate and is still the aim for the rest.
 - **The proofs are about models, not the code.** See "What proved means here" in the README.
 - **One user, one repository, one signed request.** That is the evidence of real use so far.
 - **The three checkers were written by one author**, and each calls its own language's keeper. See `verify/README.md`.
