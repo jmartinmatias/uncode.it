@@ -1807,4 +1807,124 @@ theorem iterator_toList_is_a_fold (l : List α) : l.foldl (fun acc x => acc ++ [
 
 end iterator
 
+/-! ## list: a list that is never changed, only built on
+
+The brick's list is Lean's own list: empty, or a first element in front of a list. Most of the
+rules below are Lean's own facts about lists, restated under the names the spec uses. Sharing of
+memory between lists, and that nothing can write into a list, are facts about each language and
+are outside the model.
+-/
+
+section list
+
+variable {α β γ : Type}
+
+/-- Are two lists equal, given a way to compare two elements? -/
+def listEq (eq : α → α → Bool) : List α → List α → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => eq x y && listEq eq xs ys
+  | _, _ => false
+
+/-- A list is empty exactly when its length is zero. -/
+theorem list_empty_iff_length_zero (l : List α) : l.isEmpty = true ↔ l.length = 0 := by
+  cases l <;> simp
+
+/-- Putting an element in front: it is the head, what was there is the tail, and the length grows by one. -/
+theorem list_cons_head_tail_length (x : α) (l : List α) :
+    (x :: l).head? = some x ∧ (x :: l).tail = l ∧ (x :: l).length = l.length + 1 :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- A list that is not empty is its head in front of its tail. An empty list has no head. -/
+theorem list_is_head_then_tail (l : List α) :
+    (l = [] ∧ l.head? = none) ∨ (∃ x, l.head? = some x ∧ l = x :: l.tail) := by
+  cases l with
+  | nil => exact Or.inl ⟨rfl, rfl⟩
+  | cons x xs => exact Or.inr ⟨x, rfl, rfl⟩
+
+/-- Law 1: two maps in a row are one map with both steps; mapping with "do nothing" changes nothing. -/
+theorem list_map_laws (f : α → β) (g : β → γ) (l : List α) :
+    (l.map f).map g = l.map (fun x => g (f x)) ∧ l.map (fun x => x) = l := by
+  constructor
+  · simp [List.map_map, Function.comp_def]
+  · simp
+
+/-- Map keeps the length; filter never makes a list longer and keeps only what passes. -/
+theorem list_map_and_filter_sizes (f : α → β) (p : α → Bool) (l : List α) :
+    (l.map f).length = l.length ∧ (l.filter p).length ≤ l.length ∧ ∀ x ∈ l.filter p, p x = true :=
+  ⟨List.length_map f, List.length_filter_le p l, fun _ hx => (List.mem_filter.mp hx).2⟩
+
+/-- Law 2, on both sides: appending the empty list changes nothing. -/
+theorem list_append_empty (l : List α) : l ++ [] = l ∧ [] ++ l = l := ⟨List.append_nil l, rfl⟩
+
+/-- Appending is associative: three lists in a row give the same list however they are grouped. -/
+theorem list_append_is_associative (a b c : List α) : (a ++ b) ++ c = a ++ (b ++ c) :=
+  List.append_assoc a b c
+
+/-- Law 4: the length of two lists appended is the sum of their lengths. -/
+theorem list_append_adds_lengths (a b : List α) : (a ++ b).length = a.length + b.length :=
+  List.length_append
+
+/-- Appending keeps both lists whole and in order: the first is the start, the second the end. -/
+theorem list_append_keeps_both (a b : List α) : a <+: a ++ b ∧ b <:+ a ++ b :=
+  ⟨List.prefix_append a b, List.suffix_append a b⟩
+
+/-- Reversing twice gives the list back; reversing keeps the length. -/
+theorem list_reverse_twice (l : List α) : l.reverse.reverse = l ∧ l.reverse.length = l.length :=
+  ⟨List.reverse_reverse l, List.length_reverse⟩
+
+/-- Reversing two lists appended is the second reversed, then the first reversed. -/
+theorem list_reverse_of_append (a b : List α) : (a ++ b).reverse = b.reverse ++ a.reverse :=
+  List.reverse_append
+
+/-- What law 3 should say: folding two lists appended is folding the first, then the second
+from where the first ended. (The law as written folds an accumulator as if it were a list; it
+cannot be written down.) -/
+theorem list_fold_of_append (f : β → α → β) (init : β) (a b : List α) :
+    (a ++ b).foldl f init = b.foldl f (a.foldl f init) :=
+  List.foldl_append
+
+/-- Folding from the left is folding from the right over the reversed list. -/
+theorem list_fold_left_is_fold_right_reversed (f : β → α → β) (init : β) (l : List α) :
+    l.foldl f init = l.reverse.foldr (fun x acc => f acc x) init := by
+  simp [List.foldr_reverse]
+
+/-- Length is a fold that counts. -/
+theorem list_length_is_a_fold (l : List α) : l.foldl (fun n _ => n + 1) 0 = l.length := by
+  suffices h : ∀ k, l.foldl (fun n _ => n + 1) k = k + l.length by simp [h]
+  induction l with
+  | nil => intro k; rfl
+  | cons x xs ih => intro k; simp only [List.foldl_cons, ih, List.length_cons]; omega
+
+/-- Lists of different lengths are never equal. -/
+theorem list_equals_needs_same_length (eq : α → α → Bool) (a b : List α)
+    (h : listEq eq a b = true) : a.length = b.length := by
+  induction a generalizing b with
+  | nil => cases b <;> simp_all [listEq]
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [listEq] at h
+    | cons y ys =>
+      simp only [listEq, Bool.and_eq_true] at h
+      simp [ih ys h.2]
+
+/-- If every element equals itself, every list equals itself. With a comparison that fails on
+some element (NaN under `==`), a list holding it does not equal itself. -/
+theorem list_equals_itself_iff_elements_do (eq : α → α → Bool) (l : List α) :
+    listEq eq l l = true ↔ ∀ x ∈ l, eq x x = true := by
+  induction l with
+  | nil => simp [listEq]
+  | cons x xs ih => simp [listEq, ih]
+
+/-- With an exact comparison of elements, `equals` says yes exactly for the same list. -/
+theorem list_equals_is_sameness [DecidableEq α] (a b : List α) :
+    listEq (fun x y => decide (x = y)) a b = true ↔ a = b := by
+  induction a generalizing b with
+  | nil => cases b <;> simp [listEq]
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [listEq]
+    | cons y ys => simp [listEq, ih]
+
+end list
+
 end Uncode.L2

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 214 definitions and 583 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 215 definitions and 600 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Iter`. 76 definitions, 179 theorems.
+`import Uncode.Level2`, namespace `Iter`. 77 definitions, 196 theorems.
 
 
 ### record
@@ -1175,6 +1175,33 @@ Theorems:
 - `iterator_filter_after_map`: The law that does hold: filtering after a map is mapping after a filter that tests the mapped value.
 - `iterator_filter_and_map_swap_when_test_ignores_map`: So the two orders agree exactly when the test cannot tell a value from its mapped value.
 - `iterator_toList_is_a_fold`: `toList` is a fold that appends each element: fold sees every element once, in order.
+
+### list: a list that is never changed, only built on
+
+
+Definitions:
+
+- `listEq`: Are two lists equal, given a way to compare two elements?
+
+Theorems:
+
+- `list_empty_iff_length_zero`: A list is empty exactly when its length is zero.
+- `list_cons_head_tail_length`: Putting an element in front: it is the head, what was there is the tail, and the length grows by one.
+- `list_is_head_then_tail`: A list that is not empty is its head in front of its tail.
+- `list_map_laws`: Law 1: two maps in a row are one map with both steps; mapping with "do nothing" changes nothing.
+- `list_map_and_filter_sizes`: Map keeps the length; filter never makes a list longer and keeps only what passes.
+- `list_append_empty`: Law 2, on both sides: appending the empty list changes nothing.
+- `list_append_is_associative`: Appending is associative: three lists in a row give the same list however they are grouped.
+- `list_append_adds_lengths`: Law 4: the length of two lists appended is the sum of their lengths.
+- `list_append_keeps_both`: Appending keeps both lists whole and in order: the first is the start, the second the end.
+- `list_reverse_twice`: Reversing twice gives the list back; reversing keeps the length.
+- `list_reverse_of_append`: Reversing two lists appended is the second reversed, then the first reversed.
+- `list_fold_of_append`: What law 3 should say: folding two lists appended is folding the first, then the second from where the first ended.
+- `list_fold_left_is_fold_right_reversed`: Folding from the left is folding from the right over the reversed list.
+- `list_length_is_a_fold`: Length is a fold that counts.
+- `list_equals_needs_same_length`: Lists of different lengths are never equal.
+- `list_equals_itself_iff_elements_do`: If every element equals itself, every list equals itself.
+- `list_equals_is_sameness`: With an exact comparison of elements, `equals` says yes exactly for the same list.
 
 ## Level 3: the gate
 

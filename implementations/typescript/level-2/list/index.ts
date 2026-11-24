@@ -33,7 +33,28 @@ export function nil<T = never>(): List<T> {
 
 /** Prepend an element to a list (O(1) with structural sharing). */
 export function cons<T>(head: T, tail: List<T>): Cons<T> {
-  return { kind: 'cons', head, tail }
+  // Frozen: the list is immutable for real, not only in its types. A write to head or tail
+  // throws in strict code and is ignored elsewhere; it never changes the list.
+  return Object.freeze({ kind: 'cons', head, tail }) as Cons<T>
+}
+
+/** A count of elements: a whole number, zero or more. 2.5 counts as 2; NaN and negatives as 0. */
+function wholeCount(n: number): number {
+  if (!(n > 0)) return 0
+  return n === Infinity ? n : Math.floor(n)
+}
+
+/** Whether a value is one of this brick's lists. */
+function isList(value: unknown): value is List<unknown> {
+  if (typeof value !== 'object' || value === null) return false
+  const kind = (value as { kind?: unknown }).kind
+  return kind === 'nil' || (kind === 'cons' && 'tail' in value)
+}
+
+/** The default "is equal" for elements: the same value, NaN equal to itself, and lists inside lists compared as lists. */
+function sameElement(a: unknown, b: unknown): boolean {
+  if (a === b || (a !== a && b !== b)) return true
+  return isList(a) && isList(b) && equals(a, b)
 }
 
 /** Create a list from an array. */
@@ -175,10 +196,9 @@ export function reverse<T>(list: List<T>): List<T> {
 
 /** Take first n elements. */
 export function take<T>(list: List<T>, n: number): List<T> {
-  if (n <= 0) return nil()
   const items: T[] = []
   let current: List<T> = list
-  let remaining = n
+  let remaining = wholeCount(n)
   while (remaining > 0 && current.kind === 'cons') {
     items.push(current.head)
     current = current.tail
@@ -194,7 +214,7 @@ export function take<T>(list: List<T>, n: number): List<T> {
 /** Drop first n elements. O(n) skip, structural sharing of the tail. */
 export function drop<T>(list: List<T>, n: number): List<T> {
   let current = list
-  let remaining = n
+  let remaining = wholeCount(n)
   while (remaining > 0 && current.kind === 'cons') {
     current = current.tail
     remaining--
@@ -227,7 +247,7 @@ export function equals<T>(
   list2: List<T>,
   eqFn?: (a: T, b: T) => boolean,
 ): boolean {
-  const eq = eqFn ?? ((a: T, b: T) => a === b)
+  const eq = eqFn ?? sameElement
   let a = list1
   let b = list2
   while (a.kind === 'cons' && b.kind === 'cons') {

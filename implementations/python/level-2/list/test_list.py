@@ -509,3 +509,72 @@ class TestLaws:
         """reverse(reverse(lst)) === lst"""
         l = lst(1, 2, 3, 4, 5)
         assert equals(reverse(reverse(l)), l)
+
+
+class TestProvedRules:
+    """Rules proved in Lean (list section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    @staticmethod
+    def L(n, start=0):
+        return from_python(range(start, start + n))
+
+    def test_cons_head_tail_and_length_fit_together(self):
+        for n in range(7):
+            l = self.L(n)
+            c = cons(99, l)
+            assert head(c) == 99 and equals(tail(c), l) and length(c) == n + 1
+            assert is_empty(l) == (length(l) == 0)
+            if n:
+                assert equals(cons(head(l), tail(l)), l)
+
+    def test_map_laws_and_sizes(self):
+        f, g = (lambda x: x + 1), (lambda x: x * 3)
+        for n in range(7):
+            l = self.L(n)
+            assert equals(map(map(l, f), g), map(l, lambda x: g(f(x)))) and equals(map(l, lambda x: x), l)
+            assert length(map(l, f)) == n and length(filter(l, lambda x: x % 2 == 0)) <= n
+
+    def test_append_laws(self):
+        for a in range(5):
+            for b in range(5):
+                for c in range(4):
+                    x, y, z = self.L(a), self.L(b, 10), self.L(c, 20)
+                    assert equals(append(append(x, y), z), append(x, append(y, z)))
+                    assert length(append(x, y)) == a + b
+                    assert to_python(append(x, y)) == to_python(x) + to_python(y)
+        assert equals(append(self.L(3), nil()), self.L(3)) and equals(append(nil(), self.L(3)), self.L(3))
+
+    def test_reverse_and_fold_laws(self):
+        f = lambda acc, x: acc + str(x)
+        for a in range(6):
+            for b in range(6):
+                x, y = self.L(a), self.L(b, 10)
+                assert equals(reverse(reverse(x)), x) and length(reverse(x)) == a
+                assert equals(reverse(append(x, y)), append(reverse(y), reverse(x)))
+                assert fold(append(x, y), "", f) == fold(y, fold(x, "", f), f)
+                assert fold(x, 0, lambda n, _: n + 1) == a
+
+    def test_equals(self):
+        assert not equals(self.L(2), self.L(3)) and not equals(self.L(3), self.L(2))
+        assert equals(from_python([1, float("nan")]), from_python([1, float("nan")]))   # a list equals itself
+        nested = lambda: from_python([from_python([1, 2]), from_python([3])])
+        assert equals(nested(), nested())
+        assert not equals(nested(), from_python([from_python([1, 2]), from_python([4])]))
+
+    def test_long_lists_compare_and_hash_without_running_out_of_stack(self):
+        a, b = self.L(20000), self.L(20000)
+        assert a == b and hash(a) == hash(b) and a != self.L(19999)
+        assert equals(cons(a, nil()), cons(b, nil()))
+        assert not (a == cons(-1, tail(a)))
+
+    def test_a_count_that_is_not_a_whole_number(self):
+        assert to_python(take(self.L(4), 2.5)) == [0, 1] and to_python(drop(self.L(4), 2.5)) == [2, 3]
+        assert to_python(take(self.L(4), float("nan"))) == [] and to_python(drop(self.L(4), -1)) == [0, 1, 2, 3]
+        assert to_python(take(self.L(5), 2)) + to_python(drop(self.L(5), 2)) == to_python(self.L(5))
+
+    def test_a_list_cannot_be_written_into(self):
+        l = self.L(3)
+        with pytest.raises(Exception):
+            l.head = 99
+        assert to_python(l) == [0, 1, 2]

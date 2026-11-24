@@ -204,6 +204,67 @@ async function run() {
     return arrEq(toArray(append(fromArray([1, 2]), nil())), [1, 2])
   })
 
+  // ── Rules proved in Lean (list section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  const L = (n: number, from = 0) => fromArray(Array.from({ length: n }, (_, i) => from + i))
+  const sameArr = (a: unknown[], b: unknown[]) => JSON.stringify(a) === JSON.stringify(b)
+  await test('R1: cons, head, tail and length fit together; empty means length zero', () => {
+    for (let n = 0; n <= 6; n++) {
+      const l = L(n), c = cons(99, l)
+      if (head(c) !== 99 || !equals(tail(c), l) || length(c) !== n + 1) return false
+      if (isEmpty(l) !== (length(l) === 0)) return false
+      if (n > 0 && !equals(cons(head(l), tail(l)), l)) return false
+    }
+    return true
+  })
+  await test('R2: map laws, and the sizes of map and filter', () => {
+    const f = (x: number) => x + 1, g = (x: number) => x * 3
+    for (let n = 0; n <= 6; n++) {
+      const l = L(n)
+      if (!equals(map(map(l, f), g), map(l, x => g(f(x)))) || !equals(map(l, x => x), l)) return false
+      if (length(map(l, f)) !== n || length(filter(l, x => x % 2 === 0)) > n) return false
+    }
+    return true
+  })
+  await test('R3: append: empty on either side, associative, lengths add, both kept whole', () => {
+    for (let a = 0; a <= 4; a++) for (let b = 0; b <= 4; b++) for (let c = 0; c <= 3; c++) {
+      const x = L(a), y = L(b, 10), z = L(c, 20)
+      if (!equals(append(append(x, y), z), append(x, append(y, z)))) return false
+      if (length(append(x, y)) !== a + b) return false
+      if (!sameArr(toArray(append(x, y)), [...toArray(x), ...toArray(y)])) return false
+    }
+    return equals(append(L(3), nil()), L(3)) && equals(append(nil(), L(3)), L(3))
+  })
+  await test('R4: reverse twice is the list; reverse of an append; fold of an append; fold left and right', () => {
+    const f = (acc: string, x: number) => acc + x
+    for (let a = 0; a <= 5; a++) for (let b = 0; b <= 5; b++) {
+      const x = L(a), y = L(b, 10)
+      if (!equals(reverse(reverse(x)), x) || length(reverse(x)) !== a) return false
+      if (!equals(reverse(append(x, y)), append(reverse(y), reverse(x)))) return false
+      if (fold(append(x, y), '', f) !== fold(y, fold(x, '', f), f)) return false
+      if (fold(x, '', f) !== toArray(reverse(x)).reduceRight(f, '')) return false
+      if (fold(x, 0, n => n + 1) !== a) return false
+    }
+    return true
+  })
+  await test('R5: equals: different lengths never; a list equals itself, also with NaN and with lists inside', () => {
+    const nested = () => fromArray([fromArray([1, 2]), fromArray([3])])
+    return !equals(L(2), L(3)) && !equals(L(3), L(2)) && equals(fromArray([1, NaN]), fromArray([1, NaN]))
+      && equals(nested(), nested()) && !equals(nested(), fromArray([fromArray([1, 2]), fromArray([4])]))
+      && !equals(fromArray([NaN]), fromArray([NaN]), (a, b) => a === b)
+  })
+  await test('R6: a list cannot be written into', () => {
+    const l = L(3)
+    try { (l as unknown as { head: number }).head = 99 } catch { /* refused */ }
+    try { (l as unknown as { tail: unknown }).tail = nil() } catch { /* refused */ }
+    return sameArr(toArray(l), [0, 1, 2])
+  })
+  await test('R7: a count that is not a whole number never gives more than asked', () => {
+    return sameArr(toArray(take(L(4), 2.5)), [0, 1]) && sameArr(toArray(drop(L(4), 2.5)), [2, 3])
+      && sameArr(toArray(take(L(4), NaN)), []) && sameArr(toArray(drop(L(4), -1)), [0, 1, 2, 3])
+      && sameArr([...toArray(take(L(5), 2)), ...toArray(drop(L(5), 2))], toArray(L(5)))
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`list: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

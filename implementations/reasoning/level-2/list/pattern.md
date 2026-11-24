@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # List — Reasoning Pattern
@@ -49,6 +49,14 @@ You're building a case for a recommendation. Each piece of evidence is added to 
 - **Reduce/Fold** — Collapse a list into a single conclusion
 - **Option** — Lists of optional values; filtering None gives only the present values
 - **Result** — Lists of results; partition into successes and failures
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`list_*`) about a model; implementations are tested against them.
+- **Adding to the front never disturbs what was there.** The old list is still the old list.
+- **Joining lists keeps each one whole and in order**, and it does not matter how you group three of them.
+- **Turning a list round twice gives it back.**
+- **Working through two joined lists is working through the first, then carrying on through the second.**
+- **Two lists are the same only if they are the same length and agree item by item.**
 
 ## Antidote
 Lists preserve everything, which can be a liability. If you're accumulating endlessly without ever folding into a conclusion, the list becomes an excuse to defer judgment. At some point, fold the list into a decision and move on. Accumulation is not analysis.

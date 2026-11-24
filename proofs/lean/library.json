@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 52,
-  "theorems": 583,
-  "definitions": 214,
+  "bricks": 53,
+  "theorems": 600,
+  "definitions": 215,
   "links_between_bricks": 44
  },
  "bricks": [
@@ -8173,6 +8173,149 @@
      "full": "Uncode.L2.iterator_toList_is_a_fold",
      "says": "`toList` is a fold that appends each element: fold sees every element once, in order.",
      "uses": []
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L2/list",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "list",
+   "plain": "A list that is never changed, only built on",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "listEq",
+     "full": "Uncode.L2.listEq",
+     "says": "Are two lists equal, given a way to compare two elements?",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_empty_iff_length_zero",
+     "full": "Uncode.L2.list_empty_iff_length_zero",
+     "says": "A list is empty exactly when its length is zero.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_cons_head_tail_length",
+     "full": "Uncode.L2.list_cons_head_tail_length",
+     "says": "Putting an element in front: it is the head, what was there is the tail, and the length grows by one.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_is_head_then_tail",
+     "full": "Uncode.L2.list_is_head_then_tail",
+     "says": "A list that is not empty is its head in front of its tail.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_map_laws",
+     "full": "Uncode.L2.list_map_laws",
+     "says": "Law 1: two maps in a row are one map with both steps; mapping with \"do nothing\" changes nothing.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_map_and_filter_sizes",
+     "full": "Uncode.L2.list_map_and_filter_sizes",
+     "says": "Map keeps the length; filter never makes a list longer and keeps only what passes.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_append_empty",
+     "full": "Uncode.L2.list_append_empty",
+     "says": "Law 2, on both sides: appending the empty list changes nothing.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_append_is_associative",
+     "full": "Uncode.L2.list_append_is_associative",
+     "says": "Appending is associative: three lists in a row give the same list however they are grouped.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_append_adds_lengths",
+     "full": "Uncode.L2.list_append_adds_lengths",
+     "says": "Law 4: the length of two lists appended is the sum of their lengths.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_append_keeps_both",
+     "full": "Uncode.L2.list_append_keeps_both",
+     "says": "Appending keeps both lists whole and in order: the first is the start, the second the end.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_reverse_twice",
+     "full": "Uncode.L2.list_reverse_twice",
+     "says": "Reversing twice gives the list back; reversing keeps the length.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_reverse_of_append",
+     "full": "Uncode.L2.list_reverse_of_append",
+     "says": "Reversing two lists appended is the second reversed, then the first reversed.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_fold_of_append",
+     "full": "Uncode.L2.list_fold_of_append",
+     "says": "What law 3 should say: folding two lists appended is folding the first, then the second from where the first ended.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_fold_left_is_fold_right_reversed",
+     "full": "Uncode.L2.list_fold_left_is_fold_right_reversed",
+     "says": "Folding from the left is folding from the right over the reversed list.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_length_is_a_fold",
+     "full": "Uncode.L2.list_length_is_a_fold",
+     "says": "Length is a fold that counts.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "list_equals_needs_same_length",
+     "full": "Uncode.L2.list_equals_needs_same_length",
+     "says": "Lists of different lengths are never equal.",
+     "uses": [
+      "Uncode.L2.listEq"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "list_equals_itself_iff_elements_do",
+     "full": "Uncode.L2.list_equals_itself_iff_elements_do",
+     "says": "If every element equals itself, every list equals itself.",
+     "uses": [
+      "Uncode.L2.listEq"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "list_equals_is_sameness",
+     "full": "Uncode.L2.list_equals_is_sameness",
+     "says": "With an exact comparison of elements, `equals` says yes exactly for the same list.",
+     "uses": [
+      "Uncode.L2.listEq"
+     ]
     }
    ],
    "builds_on": [],

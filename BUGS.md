@@ -294,6 +294,12 @@ From here on each brick's findings are written down in three classes at the time
 | 132 | iterator | 2 | TypeScript | `iteratorFrom` started its generator when built. | same | B | Same as row 131; scenario S4 "no computation until consumed". | RC93 | reading, then a repro. |
 | 133 | iterator | 2 | TypeScript, Python | `take(2.5)` gave three elements; TypeScript's `drop(2.5)` dropped three; Python's crashed. | same | B | Spec silent on counts that are not whole numbers. Breaks the proved rule "never more than n". Same cause as rows 109 and 117. | RC76 | the Lean rule, then a repro. |
 | 134 | iterator | 2 | TypeScript | A string with an emoji was cut into half-characters: "a😀b" gave four pieces. | same | B | SPEC: `iterator("abc") → character iterator`. A is arguable. | RC94 | reading, then a repro. |
+| 135 | list | 2 | spec | Law 3 folded the running result as if it were a list. It cannot be written down in a typed language. | list commit, 24 Nov 2026 | L | Old law: "fold(lst, init, (a,x) => f(fold(a, init, g), x)) === fold(lst, init, (a,x) => g(a,x))". | RC95 | reading, then trying to state it in Lean. |
+| 136 | list | 2 | TypeScript | A list could be written into: `list.head = 99` changed it. | same | A | SPEC purpose: "Immutable singly-linked list". Holdout 9: "Immutability verification". | RC96 | reading, then a repro. |
+| 137 | list | 2 | TypeScript, Python | `take(2.5)` gave three elements and `drop(2.5)` dropped three. | same | B | `take` and `drop` are not in the spec. Same cause as rows 109, 117 and 133. | RC76 | reading, then a repro. |
+| 138 | list | 2 | TypeScript, Python, Go | A list holding NaN was not equal to itself under the default comparison. | same | B | "equals(lst1, lst2, eqFn?)". Silent on NaN. Follows the level 0 rule, as rows 68 and 76. | RC43 | the Lean rule "a list equals itself exactly when its elements do", then a repro. |
+| 139 | list | 2 | TypeScript | Two lists holding equal lists compared as different: the inner lists were compared by identity. | same | B | Holdout 8 names "equals with nested lists" without saying the answer. A is arguable. | RC97 | reading, then a repro. |
+| 140 | list | 2 | Python | `==` and `hash` on a list of 20,000 elements ran out of stack; so did `equals` on lists holding long lists. | same | B | Spec silent on size. The module's own text promised loops "to avoid stack overflow on large lists". | RC98 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -307,4 +313,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 Open, not counted and not changed: in Python an exhausted iterator raises `StopIteration`, which Python's own loops and `list(...)` swallow, so asking too often inside them gives fewer elements and no error. Python's tests assert `StopIteration`; it waits for the owner.
 
-Running figures with these sixty-one: 134 items; A 54, B 66, C 1, L 13; 94 distinct root causes.
+Running figures with these sixty-seven: 140 items; A 55, B 70, C 1, L 14; 98 distinct root causes.

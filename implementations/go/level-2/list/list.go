@@ -155,5 +155,7 @@ func Equals[T any](l1, l2 List[T], eq func(T, T) bool) bool {
 
 // EqualsCmp compares two lists of comparable elements using ==.
 func EqualsCmp[T comparable](l1, l2 List[T]) bool {
-	return Equals(l1, l2, func(a, b T) bool { return a == b })
+	// NaN is the one value that == says is not equal to itself. Here it is, so that every
+	// list equals itself (the level 0 rule for equals).
+	return Equals(l1, l2, func(a, b T) bool { return a == b || (a != a && b != b) })
 }

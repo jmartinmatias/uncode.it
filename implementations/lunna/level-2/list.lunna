@@ -1,0 +1,42 @@
+# list: a list that is never changed, only built on. lunna's own lists are already that, so this
+# file gives the spec's names to them and checks the laws proved in Lean (list section of
+# Level2.lean). Sharing of memory between lists is a fact about a language, not shown here.
+fn nil() = []
+fn cons(x, l) = [x] + l
+fn is_empty(l) = len(l) == 0
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn head(l) = if is_empty(l) then fail("head of an empty list") else nth(l, 0)
+fn tail(l) = if is_empty(l) then fail("tail of an empty list") else fold(l, {first: true, out: []}, (a, x) => {first: false, out: if a.first then a.out else a.out + [x]}).out
+fn append(a, b) = a + b
+fn reverse(l) = fold(l, [], (acc, x) => [x] + acc)
+fn fold_right(l, initial, f) = fold(reverse(l), initial, (acc, x) => f(x, acc))
+# Are two lists equal, given a way to compare two elements?
+fn list_eq(eq, a, b) = len(a) == len(b) && all(range(len(a)), i => eq(nth(a, i), nth(b, i)))
+fn nat(n) = if n < 0 then 0 - n else n
+fn seq(n, from) = map(range(nat(n) % 9), i => from + i)
+fn is_prefix(xs, ys) = len(xs) <= len(ys) && all(range(len(xs)), i => nth(xs, i) == nth(ys, i))
+fn is_suffix(xs, ys) = len(xs) <= len(ys) && all(range(len(xs)), i => nth(xs, i) == nth(ys, len(ys) - len(xs) + i))
+
+test "spec: cons builds [1, 2]" = cons(1, cons(2, nil())) == [1, 2]
+test "spec: head and tail" = head([1, 2, 3]) == 1 && tail([1, 2, 3]) == [2, 3]
+test "holdout 1: the empty list" = is_empty(nil()) && len(nil()) == 0 && try(() => head(nil()), e => "error") == "error" && try(() => tail(nil()), e => "error") == "error"
+test "holdout 7: head and tail of a single element" = head([7]) == 7 && tail([7]) == []
+test "spec: append, reverse, map, filter, fold" = append([1, 2], [3, 4]) == [1, 2, 3, 4] && reverse([1, 2, 3]) == [3, 2, 1] && map([1, 2, 3], x => x * 2) == [2, 4, 6] && filter([1, 2, 3, 4], x => x > 2) == [3, 4] && fold([1, 2, 3], 0, (acc, x) => acc + x) == 6
+test "holdout 8: equals with lists inside" = list_eq((a, b) => a == b, [[1, 2], [3]], [[1, 2], [3]]) && !list_eq((a, b) => a == b, [[1, 2], [3]], [[1, 2], [4]])
+law empty_iff_length_zero(n: Int) = is_empty(seq(n, 0)) == (len(seq(n, 0)) == 0) proved "list_empty_iff_length_zero"
+law cons_head_tail_length(n: Int, x: Any) = let l = seq(n, 0) in head(cons(x, l)) == x && tail(cons(x, l)) == l && len(cons(x, l)) == len(l) + 1 proved "list_cons_head_tail_length"
+law a_list_is_its_head_then_its_tail(n: Int) = let l = seq(n, 0) in is_empty(l) || cons(head(l), tail(l)) == l proved "list_is_head_then_tail"
+law map_laws(n: Int, m: Int) = let l = seq(n, 0) in map(map(l, x => x + 1), x => x * m) == map(l, x => (x + 1) * m) && map(l, x => x) == l proved "list_map_laws"
+law map_and_filter_sizes(n: Int, m: Int) = let l = seq(n, 0) in len(map(l, x => x * m)) == len(l) && len(filter(l, x => x % 2 == 0)) <= len(l) && all(filter(l, x => x % 2 == 0), x => x % 2 == 0) proved "list_map_and_filter_sizes"
+law append_empty(n: Int) = append(seq(n, 0), nil()) == seq(n, 0) && append(nil(), seq(n, 0)) == seq(n, 0) proved "list_append_empty"
+law append_is_associative(a: Int, b: Int, c: Int) = append(append(seq(a, 0), seq(b, 10)), seq(c, 20)) == append(seq(a, 0), append(seq(b, 10), seq(c, 20))) proved "list_append_is_associative"
+law append_adds_lengths(a: Int, b: Int) = len(append(seq(a, 0), seq(b, 10))) == len(seq(a, 0)) + len(seq(b, 10)) proved "list_append_adds_lengths"
+law append_keeps_both(a: Int, b: Int) = is_prefix(seq(a, 0), append(seq(a, 0), seq(b, 10))) && is_suffix(seq(b, 10), append(seq(a, 0), seq(b, 10))) proved "list_append_keeps_both"
+law reverse_twice(n: Int) = reverse(reverse(seq(n, 0))) == seq(n, 0) && len(reverse(seq(n, 0))) == len(seq(n, 0)) proved "list_reverse_twice"
+law reverse_of_append(a: Int, b: Int) = reverse(append(seq(a, 0), seq(b, 10))) == append(reverse(seq(b, 10)), reverse(seq(a, 0))) proved "list_reverse_of_append"
+law fold_of_append(a: Int, b: Int, start: Int) = fold(append(seq(a, 0), seq(b, 10)), start, (acc, x) => acc * 3 + x) == fold(seq(b, 10), fold(seq(a, 0), start, (acc, x) => acc * 3 + x), (acc, x) => acc * 3 + x) proved "list_fold_of_append"
+law fold_left_is_fold_right_reversed(n: Int, start: Int) = fold(seq(n, 0), start, (acc, x) => acc * 3 + x) == fold_right(reverse(seq(n, 0)), start, (x, acc) => acc * 3 + x) proved "list_fold_left_is_fold_right_reversed"
+law length_is_a_fold(n: Int) = fold(seq(n, 0), 0, (k, x) => k + 1) == len(seq(n, 0)) proved "list_length_is_a_fold"
+law equals_needs_the_same_length(a: Int, b: Int) = !list_eq((x, y) => true, seq(a, 0), seq(b, 0)) || len(seq(a, 0)) == len(seq(b, 0)) proved "list_equals_needs_same_length"
+law a_list_equals_itself_iff_its_elements_do(n: Int, bad: Int) = let l = seq(n, 0) in let eq = (x, y) => x == y && x != nat(bad) % 9 in list_eq(eq, l, l) == all(l, x => eq(x, x)) proved "list_equals_itself_iff_elements_do"
+law equals_is_sameness(a: Int, b: Int, f: Int) = list_eq((x, y) => x == y, seq(a, 0), seq(b, nat(f) % 2)) == (seq(a, 0) == seq(b, nat(f) % 2)) proved "list_equals_is_sameness"

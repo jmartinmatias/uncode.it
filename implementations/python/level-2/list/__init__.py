@@ -41,7 +41,7 @@ class Nil(FList):
         return 0
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class Cons(FList, Generic[T]):
     """A list node: ``head`` element paired with a ``tail`` list."""
     head: T
@@ -57,6 +57,41 @@ class Cons(FList, Generic[T]):
 
     def __len__(self) -> int:
         return length(self)
+
+    def __eq__(self, other: object) -> bool:
+        # Walked in a loop, not by the list calling itself: a list of 20,000 elements
+        # must not run out of stack when it is compared.
+        if not isinstance(other, Cons):
+            return NotImplemented
+        a, b = self, other
+        while isinstance(a, Cons) and isinstance(b, Cons):
+            if a is b:
+                return True
+            if not _same_element(a.head, b.head):
+                return False
+            a, b = a.tail, b.tail
+        return isinstance(a, Nil) and isinstance(b, Nil)
+
+    def __hash__(self) -> int:
+        heads = []
+        node: FList = self
+        while isinstance(node, Cons):
+            heads.append(node.head)
+            node = node.tail
+        return hash(tuple(heads))
+
+
+def _same_element(a: Any, b: Any) -> bool:
+    """The default "is equal" for elements: equal, or both NaN (so a list equals itself)."""
+    return a is b or a == b or (a != a and b != b)
+
+
+def _whole_count(n: Any) -> int:
+    """A count of elements: a whole number, zero or more. 2.5 counts as 2; a negative
+    number, or something that is no number, as 0."""
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or n != n or n <= 0:
+        return 0
+    return 2 ** 63 if n == float("inf") else int(n)
 
 
 List = FList
@@ -229,7 +264,7 @@ def equals(
         lst2: Second list.
         eq_fn: Custom element comparison (defaults to ``==``).
     """
-    compare = eq_fn or (lambda a, b: a == b)
+    compare = eq_fn or _same_element
     n1, n2 = lst1, lst2
     while isinstance(n1, Cons) and isinstance(n2, Cons):
         if not compare(n1.head, n2.head):
@@ -278,8 +313,7 @@ def take(lst: FList[T], n: int) -> FList[T]:
         >>> take(from_python([1, 2, 3, 4]), 2)
         [1, 2]
     """
-    if n <= 0:
-        return NIL
+    n = _whole_count(n)
     collected: list[T] = []
     node = lst
     while n > 0 and isinstance(node, Cons):
@@ -300,7 +334,7 @@ def drop(lst: FList[T], n: int) -> FList[T]:
         [3, 4]
     """
     node = lst
-    remaining = n
+    remaining = _whole_count(n)
     while remaining > 0 and isinstance(node, Cons):
         node = node.tail
         remaining -= 1

@@ -6,6 +6,7 @@ pub mod circuit_breaker;
 pub mod emitter;
 pub mod fetcher;
 pub mod iterator;
+pub mod list;
 pub mod option;
 pub mod pool;
 pub mod record;
