@@ -37,7 +37,7 @@ Level 0: Axioms (19)              identity, constant, converge, compose, curry, 
                                    noop, not, and, or, equals, compare, clone, is-type, pair,
                                    nothing, apply, hash
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 1: Molecules (23, proved)         if-then, pipe, guard, select, loop, retry, timeout, filter, map,
+Level 1: Molecules (23; 22 proved)     if-then, pipe, guard, select, loop, retry, timeout, filter, map,
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
                                    throttle, defer, try-catch, chain, signature
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
@@ -94,7 +94,7 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 | **lunna** | 19 | 23 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **45** |
 | **Total** | 114 | 138 | 68 | 46 | 32 | 12 | 12 | 12 | 12 | 12 | 12 | **470** |
 
-Rust and lunna hold level 0 and, above it, the bricks that are proved in Lean: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record and result (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
+Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record and result (level 2) and gate (level 3). lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
 ### Language-Native Patterns
 
