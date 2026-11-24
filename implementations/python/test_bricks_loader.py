@@ -40,3 +40,26 @@ import queue
 print(hasattr(queue, "SimpleQueue"))
 """)
     assert p.stdout.strip() == "False", p.stdout + p.stderr
+
+
+def test_many_threads_asking_for_a_brick_at_once_all_get_the_whole_module():
+    # Found in review: without a lock a second thread could get a module that was still loading.
+    p = _run("""
+import os, sys, threading
+sys.path.insert(0, os.environ["UNCODE_PY"])
+from bricks import brick
+got, errors = [], []
+start = threading.Barrier(8)
+def ask():
+    try:
+        start.wait()
+        got.append(brick(3, "worker").worker)
+    except Exception as e:
+        errors.append(repr(e))
+threads = [threading.Thread(target=ask) for _ in range(8)]
+[t.start() for t in threads]; [t.join() for t in threads]
+assert not errors, errors
+assert len(got) == 8 and len(set(map(id, got))) == 1
+print("ok")
+""")
+    assert p.stdout.strip() == "ok", p.stderr
