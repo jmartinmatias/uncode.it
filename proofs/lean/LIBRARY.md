@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 277 definitions and 710 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 284 definitions and 721 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 34 definitions, 64 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 41 definitions, 75 theorems.
 
 
 ### gate
@@ -1391,6 +1391,13 @@ Definitions:
 - `qDone`: Whether a message ends up consumed.
 - `qProcess`: Work through the line: the messages consumed and the dead letters, each in the order they came.
 - `qAttempts`: All attempts made on a line of messages.
+- `QM`: A queue: the line (each message with the attempts already made on it), the message that is out, what was consumed, the dead letters, and two counts: messages accepted and messages dropped by `clear`.
+- `QEv`: What can happen to it.
+- `qmNew`: An empty queue.
+- `qmOut`: One if a message is out, else nothing.
+- `qmStep`: One event.
+- `qmRun`: A run of events.
+- `qmDrained`: What `drain` waits for: nothing in the line and nothing out.
 
 Theorems:
 
@@ -1403,6 +1410,17 @@ Theorems:
 - `queue_nothing_fails`: When no handler ever fails, every message is consumed, in the order it came, with one attempt each.
 - `queue_total_attempts_are_bounded`: The handler is never called more than `maxRetries + 1` times per message, nor fewer than once: the work done is bounded by the length of the line.
 - `queue_later_pushes_change_nothing_earlier`: Messages pushed later change nothing for those already in line: working through two batches one after the other is working through them joined.
+- `queue_drained_means_nothing_waiting_and_nothing_out`: Drained means nothing waiting and nothing out.
+- `queue_not_drained_while_a_message_is_out`: While a message is out the queue is not drained, and pushing, batching or taking does not change that: only the end of its handling does, or a clear.
+- `queue_clear_leaves_it_drained`: Clear leaves the queue drained, and takes nothing back: what was consumed and the dead letters stay as they were.
+- `queue_cleared_message_never_comes_back`: A message that was out when the queue was cleared never comes back: however its handling ends afterwards, nothing is consumed, nothing becomes a dead letter and nothing is retried.
+- `queue_batch_is_all_or_nothing`: A batch goes in whole or not at all: after it the line is the old line with every message of the batch at the end, or exactly the old queue.
+- `queue_retried_message_keeps_its_place`: A message that failed and may be tried again goes back to the front: it is the next one taken, with one more attempt counted.
+- `queue_machine_loses_nothing`: Nothing is lost when messages are pushed, cleared and handled in any order: the messages accepted are exactly those in the line, out, consumed, dead letters, or dropped by a clear.
+- `queue_at_most_one_over_the_limit`: The size limit holds up to one: the line, with the message that is out, never holds more than `cap + 1` messages.
+- `queue_one_over_the_limit_can_happen`: And one over does happen: with a limit of one, take the message, push another into the free place, and let the first fail.
+- `queue_machine_attempts_stay_bounded`: No message is tried more often than allowed: the attempts counted on every message in the line, and on the one that is out, never exceed `retries`.
+- Without a sentence (the name says it, or it is a helper step): `qmRun_keeps`
 
 ### worker: a background job runner that starts, stops and never loses a task
 

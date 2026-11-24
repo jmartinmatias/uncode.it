@@ -370,7 +370,7 @@ From here on each brick's findings are written down in three classes at the time
 | missing | 8 | A part the spec lists was not built, or a default differed. A checklist, not a proof. | 16, 31, 73*, 103, 130, 165, 166, 173 |
 | world | 2 | The outside world misbehaving: a file already removed, a folder that is not there. An assumption to name and test. | 193, 195 |
 
-Of the 44 "rule" rows, 10 are in the five bricks an agent uses first (gate, state-machine, queue, worker, keeper): 171, 175, 176, 177, 185, 186, 187, 189, 192, 194. Those are the first candidates. Some rows in "rule" are already covered by a rule proved since (for example the retry limit of zero, row 13); the sorting says what kind of fault it was when found, not what is still open.
+Of the 44 "rule" rows, 10 are in the five bricks an agent uses first (gate, state-machine, queue, worker, keeper): 171, 175, 176, 177, 185, 186, 187, 189, 192, 194. Those are the first candidates. Since then rows 175, 176 and 177 (queue: `drain`, `clear`, the batch) have their rules in Lean, in a second queue model; writing it found one thing reading had not, recorded in the queue spec and left for the owner: under a size limit the queue can hold one message more, the one that came back for its retry. Some rows in "rule" are already covered by a rule proved since (for example the retry limit of zero, row 13); the sorting says what kind of fault it was when found, not what is still open.
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 

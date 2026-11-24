@@ -62,6 +62,9 @@ Proved in `proofs/lean/Uncode/Level3.lean` (`queue_*`) about a model; implementa
 - **Each job is tried at least once and never more than the limit.**
 - **A job set aside was really tried every time.**
 - **Jobs that arrive later do not change what happens to those already waiting.**
+- **"All done" means nothing waiting and nothing in hand.**
+- **Clearing the line also cancels the job in hand; it does not come back.**
+- **A stack of jobs is taken whole or refused whole.**
 
 ## Antidote
 Queues add latency and complexity. If the consumer can keep up in real-time, a queue adds unnecessary indirection. Also, queues defer problems — a growing dead-letter queue is a symptom of a deeper issue. Don't let the queue become a graveyard of unresolved problems. Monitor dead-letter growth and address root causes.

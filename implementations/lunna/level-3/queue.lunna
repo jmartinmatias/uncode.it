@@ -28,3 +28,32 @@ law first_success_is_one_attempt(id: Int, n: Int) = q_one(small(n), {id: id, nee
 law nothing_fails(size: Int, n: Int) = q_process(small(n), easy(size)) == {attempts: len(easy(size)), consumed: easy(size), dead: []} proved "queue_nothing_fails"
 law total_attempts_are_bounded(seed: Int, size: Int, n: Int) = let ms = messages(seed, size) in let a = q_process(small(n), ms).attempts in len(ms) <= a && a <= len(ms) * (small(n) + 1) proved "queue_total_attempts_are_bounded"
 law later_pushes_change_nothing_earlier(a: Int, b: Int, size: Int, n: Int) = let first = messages(a, size) in let later = messages(b, size) in let x = q_process(small(n), first) in let y = q_process(small(n), later) in q_process(small(n), first + later) == {attempts: x.attempts + y.attempts, consumed: x.consumed + y.consumed, dead: x.dead + y.dead} proved "queue_later_pushes_change_nothing_earlier"
+# The queue as a machine: messages pushed while others are out, drain, clear, a size limit and a
+# batch. One message at a time is out (taken off the line, being handled or waiting for its retry).
+# A line entry is {m, tries}. Events: {kind: "push", m}, {kind: "batch", ms}, take, ok, fail, clear.
+fn qm_new() = {accepted: 0, consumed: [], dead: [], dropped: 0, line: [], out: nothing}
+fn qm_out(s) = if s.out == nothing then 0 else 1
+fn tail(xs) = fold(xs, {first: true, out: []}, (a, x) => if a.first then {first: false, out: []} else {first: false, out: a.out + [x]}).out
+fn qm_with(s, line, out) = {accepted: s.accepted, consumed: s.consumed, dead: s.dead, dropped: s.dropped, line: line, out: out}
+fn qm_push(cap, s, ms) = if len(s.line) + len(ms) <= cap then {accepted: s.accepted + len(ms), consumed: s.consumed, dead: s.dead, dropped: s.dropped, line: s.line + map(ms, m => {m: m, tries: 0}), out: s.out} else s
+fn qm_take(s) = if s.out != nothing || len(s.line) == 0 then s else qm_with(s, tail(s.line), nth(s.line, 0, nothing))
+fn qm_ok(s) = if s.out == nothing then s else {accepted: s.accepted, consumed: s.consumed + [s.out.m], dead: s.dead, dropped: s.dropped, line: s.line, out: nothing}
+fn qm_fail(retries, s) = if s.out == nothing then s else if s.out.tries < retries then qm_with(s, [{m: s.out.m, tries: s.out.tries + 1}] + s.line, nothing) else {accepted: s.accepted, consumed: s.consumed, dead: s.dead + [s.out.m], dropped: s.dropped, line: s.line, out: nothing}
+fn qm_clear(s) = {accepted: s.accepted, consumed: s.consumed, dead: s.dead, dropped: s.dropped + len(s.line) + qm_out(s), line: [], out: nothing}
+fn qm_step(cap, retries, s, e) = if e.kind == "push" then qm_push(cap, s, [e.m]) else if e.kind == "batch" then qm_push(cap, s, e.ms) else if e.kind == "take" then qm_take(s) else if e.kind == "ok" then qm_ok(s) else if e.kind == "fail" then qm_fail(retries, s) else qm_clear(s)
+fn qm_run(cap, retries, s, es) = fold(es, s, (acc, e) => qm_step(cap, retries, acc, e))
+fn qm_drained(s) = len(s.line) == 0 && s.out == nothing
+fn qm_event(k) = let i = nat(k) % 13 in if i < 3 then {kind: "push", m: nat(k)} else if i == 3 then {kind: "batch", ms: [nat(k), nat(k) + 1]} else if i < 8 then {kind: "take"} else if i < 10 then {kind: "ok"} else if i < 12 then {kind: "fail"} else {kind: "clear"}
+fn qm_events(seed, size) = map(range(nat(size) % 30), i => qm_event(nat(seed) + i * 7 + i * i))
+
+test "drain waits for the message that is out" = let s = qm_run(5, 1, qm_new(), [{kind: "push", m: 1}, {kind: "take"}]) in !qm_drained(s) && qm_drained(qm_step(5, 1, s, {kind: "ok"}))
+test "one over the limit: take, push into the free place, the first fails" = len(qm_run(1, 1, qm_new(), [{kind: "push", m: 7}, {kind: "take"}, {kind: "push", m: 8}, {kind: "fail"}]).line) == 2
+test "a batch that does not fit adds nothing" = qm_run(3, 1, qm_new(), [{kind: "push", m: 1}, {kind: "batch", ms: [2, 3, 4]}]).line == [{m: 1, tries: 0}]
+law not_drained_while_a_message_is_out(seed: Int, size: Int, k: Int) = let s = qm_run(3, 2, qm_new(), qm_events(seed, size)) in let e = qm_event(k) in s.out == nothing || e.kind == "ok" || e.kind == "fail" || e.kind == "clear" || !qm_drained(s) && qm_step(3, 2, s, e).out == s.out proved "queue_not_drained_while_a_message_is_out"
+law clear_leaves_it_drained(seed: Int, size: Int) = let s = qm_run(3, 2, qm_new(), qm_events(seed, size)) in let c = qm_clear(s) in qm_drained(c) && c.consumed == s.consumed && c.dead == s.dead proved "queue_clear_leaves_it_drained"
+law cleared_message_never_comes_back(seed: Int, size: Int, a: Bool, b: Bool) = let c = qm_clear(qm_run(3, 2, qm_new(), qm_events(seed, size))) in qm_run(3, 2, c, map([a, b, a], ok => if ok then {kind: "ok"} else {kind: "fail"})) == c proved "queue_cleared_message_never_comes_back"
+law batch_is_all_or_nothing(seed: Int, size: Int, n: Int) = let s = qm_run(4, 2, qm_new(), qm_events(seed, size)) in let ms = range(small(n)) in let b = qm_push(4, s, ms) in b == s || b.line == s.line + map(ms, m => {m: m, tries: 0}) proved "queue_batch_is_all_or_nothing"
+law retried_message_keeps_its_place(seed: Int, size: Int) = let s = qm_run(3, 2, qm_new(), qm_events(seed, size)) in s.out == nothing || s.out.tries >= 2 || qm_take(qm_fail(2, s)).out == {m: s.out.m, tries: s.out.tries + 1} proved "queue_retried_message_keeps_its_place"
+law machine_loses_nothing(seed: Int, size: Int, n: Int) = let s = qm_run(small(n), 2, qm_new(), qm_events(seed, size)) in s.accepted == len(s.line) + qm_out(s) + len(s.consumed) + len(s.dead) + s.dropped proved "queue_machine_loses_nothing"
+law at_most_one_over_the_limit(seed: Int, size: Int, n: Int) = let s = qm_run(small(n), 2, qm_new(), qm_events(seed, size)) in len(s.line) + qm_out(s) <= small(n) + 1 proved "queue_at_most_one_over_the_limit"
+law machine_attempts_stay_bounded(seed: Int, size: Int, n: Int) = let s = qm_run(3, small(n), qm_new(), qm_events(seed, size)) in all(s.line, x => x.tries <= small(n)) && (s.out == nothing || s.out.tries <= small(n)) proved "queue_machine_attempts_stay_bounded"

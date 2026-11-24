@@ -419,3 +419,36 @@ class TestProvedRules:
         q.clear()
         await asyncio.wait_for(q.drain(), 2)
         assert len(calls) == 1 and q.dead_letter() == [] and q.size() == 0
+
+    # ── The queue as a machine (qm* in Level3.lean) ──
+    # The tests above about drain, clear, the batch and the retried message are the code's side of
+    # queue_not_drained_while_a_message_is_out, queue_cleared_message_never_comes_back,
+    # queue_batch_is_all_or_nothing and queue_retried_message_keeps_its_place.
+
+    @pytest.mark.asyncio
+    async def test_the_size_limit_holds_up_to_one_and_one_over_does_happen(self):
+        # queue_at_most_one_over_the_limit, queue_one_over_the_limit_can_happen. Found by the Lean
+        # model, not by reading: the limit is checked when a message is pushed, not when one comes
+        # back for its retry.
+        q = queue(QueueOptions(max_size=1, max_retries=1, retry_delay_ms=40))
+        failed = []
+        got = []
+        q.on('consume', lambda m: got.append(m))
+
+        def handler(m):
+            if m == 7 and not failed:
+                failed.append(True)
+                raise RuntimeError('once')
+
+        q.consume(handler)
+        q.push(7)
+        await asyncio.sleep(0.01)      # 7 is out, waiting for its retry: the line is empty
+        q.push(8)                      # so 8 is accepted
+        with pytest.raises(Exception):
+            q.push(9)                  # and the line is full again
+        q.pause()
+        await asyncio.sleep(0.08)      # 7 comes back to the front of a full line
+        assert q.size() == 2
+        q.resume()
+        await asyncio.wait_for(q.drain(), 5)
+        assert got == [7, 8] and q.dead_letter() == []

@@ -61,6 +61,20 @@ Proved in Lean about a model (`queue_*` in `proofs/lean/Uncode/Level3.lean`): th
 - **The handler is called at least once per message and at most `maxRetries + 1` times per message in all.**
 - **Messages pushed later change nothing for those already in line.** Pause, resume and "new pushes extend the drain" rest on this.
 
+### The queue as a machine (rules added 24 Nov 2026)
+The rules above work through a line that is given. The faults found by reading were elsewhere: in `drain`, `clear`, the size limit and the batch. A second model covers those: a machine driven by push, batch, take, the end of a handling (ok or fail) and clear, with one message at a time out. Time is still outside it.
+
+- **Drained means nothing waiting and nothing out.** While a message is out the queue is not drained, and pushing or taking does not change that: only the end of its handling does, or a clear.
+- **Clear leaves the queue drained and takes nothing back.**
+- **A message that was out when the queue was cleared never comes back:** however its handling ends, nothing is consumed, nothing becomes a dead letter, nothing is retried.
+- **A batch goes in whole or not at all.**
+- **A message that failed and may be tried again is the next one taken,** with one more attempt counted.
+- **Nothing is lost:** the messages accepted are exactly those in the line, out, consumed, dead letters, or dropped by a clear.
+- **No message is tried more often than allowed.**
+- **The size limit holds up to one, and one over does happen.** The line, with the message that is out, never holds more than `maxSize + 1`. With a limit of one: take the message, push another into the free place, let the first fail, and both are in the line.
+
+**The last rule was found by the model, not by reading, and is true of all three languages** (a test in each shows a size of 2 under a limit of 1). The limit is checked when a message is pushed, not when one comes back for its retry. Nothing was changed: counting the message that is out against the limit would refuse pushes into a line that has room. This is a decision for the owner.
+
 ### Fixed (each was reproduced before the fix)
 - **All three languages: `drain` came back too early.** It looked only at the line. A message that had been taken off the line and was still being handled, or was waiting to be tried again, did not count, so `drain` could return with work unfinished. Empty now means nothing waiting and nothing out.
 - **TypeScript: an endless or very long retry delay retried after one millisecond** (the timer limit of about 24.8 days). Long waits are now waited in pieces.

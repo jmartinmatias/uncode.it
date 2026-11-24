@@ -293,6 +293,34 @@ async function run() {
     return calls === 1
   })
 
+  // ── The queue as a machine (qm* in Level3.lean) ───────────────────────────
+  // The tests above named "drain waits…", "clear drops…", "pushBatch over the limit…" and
+  // "a retried message keeps its place" are the code's side of queue_not_drained_while_a_message_is_out,
+  // queue_cleared_message_never_comes_back, queue_batch_is_all_or_nothing and
+  // queue_retried_message_keeps_its_place.
+
+  // queue_at_most_one_over_the_limit, queue_one_over_the_limit_can_happen. Found by the Lean
+  // model, not by reading: the limit is checked when a message is pushed, not when one comes
+  // back for its retry.
+  await test('rule: the size limit holds up to one, and one over does happen', async () => {
+    const q = queue<number>({ maxSize: 1, maxRetries: 1, retryDelayMs: 40 })
+    let first = true
+    const got: number[] = []
+    q.on('consume', m => { got.push(m) })
+    q.consume(m => { if (m === 7 && first) { first = false; throw new Error('once') } })
+    q.push(7)
+    await tick(10)            // 7 is out, waiting for its retry: the line is empty
+    q.push(8)                 // so 8 is accepted
+    let refused = false
+    try { q.push(9) } catch { refused = true }   // and the line is full again
+    q.pause()
+    await tick(80)            // 7 comes back to the front of a full line
+    const over = q.size()
+    q.resume()
+    await q.drain()
+    return refused && over === 2 && got.join() === '7,8' && q.deadLetter().length === 0
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

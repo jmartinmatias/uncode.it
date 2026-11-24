@@ -986,6 +986,250 @@ theorem queue_later_pushes_change_nothing_earlier (maxRetries : Nat) (handle : �
        (qProcess maxRetries handle first).2 ++ (qProcess maxRetries handle later).2) := by
   simp [qProcess, List.filter_append]
 
+/-! The queue as a machine. The rules above work through a line that is given. These are about
+what the reading of the code found and no rule covered: messages pushed while others are out,
+`drain`, `clear`, a size limit, and a batch. One message at a time is out (taken off the line,
+being handled or waiting for its retry). Time is still outside the model. -/
+
+/-- A queue: the line (each message with the attempts already made on it), the message that is
+out, what was consumed, the dead letters, and two counts: messages accepted and messages dropped
+by `clear`. -/
+structure QM (μ : Type) where
+  line : List (μ × Nat)
+  out : Option (μ × Nat)
+  consumed : List μ
+  dead : List μ
+  accepted : Nat
+  dropped : Nat
+
+/-- What can happen to it. `ok` and `fail` are how the handling of the message that is out ends. -/
+inductive QEv (μ : Type) where
+  | push (m : μ)
+  | batch (ms : List μ)
+  | take
+  | ok
+  | fail
+  | clear
+
+/-- An empty queue. -/
+def qmNew : QM μ := ⟨[], none, [], [], 0, 0⟩
+
+/-- One if a message is out, else nothing. -/
+def qmOut (s : QM μ) : Nat := if s.out.isSome then 1 else 0
+
+/-- One event. `cap` is the size limit of the line, `retries` how often a message is tried again. -/
+def qmStep (cap retries : Nat) (s : QM μ) : QEv μ → QM μ
+  | .push m =>
+      if s.line.length + 1 ≤ cap then { s with line := s.line ++ [(m, 0)], accepted := s.accepted + 1 } else s
+  | .batch ms =>
+      if s.line.length + ms.length ≤ cap then
+        { s with line := s.line ++ ms.map (fun m => (m, 0)), accepted := s.accepted + ms.length }
+      else s
+  | .take =>
+      match s.out, s.line with
+      | none, x :: rest => { s with line := rest, out := some x }
+      | _, _ => s
+  | .ok =>
+      match s.out with
+      | some (m, _) => { s with out := none, consumed := s.consumed ++ [m] }
+      | none => s
+  | .fail =>
+      match s.out with
+      | some (m, k) =>
+          if k < retries then { s with out := none, line := (m, k + 1) :: s.line }
+          else { s with out := none, dead := s.dead ++ [m] }
+      | none => s
+  | .clear => { s with line := [], out := none, dropped := s.dropped + s.line.length + qmOut s }
+
+/-- A run of events. -/
+def qmRun (cap retries : Nat) (s : QM μ) (evs : List (QEv μ)) : QM μ := evs.foldl (qmStep cap retries) s
+
+/-- What `drain` waits for: nothing in the line and nothing out. -/
+def qmDrained (s : QM μ) : Bool := s.line.isEmpty && s.out.isNone
+
+theorem qmRun_keeps (cap retries : Nat) (P : QM μ → Prop)
+    (h : ∀ s e, P s → P (qmStep cap retries s e)) (evs : List (QEv μ)) (s : QM μ) (hs : P s) :
+    P (qmRun cap retries s evs) := by
+  induction evs generalizing s with
+  | nil => exact hs
+  | cons e rest ih => exact ih (qmStep cap retries s e) (h s e hs)
+
+/-- Drained means nothing waiting and nothing out. A message that was taken off the line and is
+being handled, or is waiting to be tried again, is not consumed yet. -/
+theorem queue_drained_means_nothing_waiting_and_nothing_out (s : QM μ) :
+    qmDrained s = true ↔ s.line = [] ∧ s.out = none := by
+  cases hl : s.line <;> cases ho : s.out <;> simp [qmDrained, hl, ho]
+
+/-- While a message is out the queue is not drained, and pushing, batching or taking does not
+change that: only the end of its handling does, or a clear. -/
+theorem queue_not_drained_while_a_message_is_out (cap retries : Nat) (s : QM μ) (x : μ × Nat)
+    (h : s.out = some x) (e : QEv μ) (he : e ≠ .ok ∧ e ≠ .fail ∧ e ≠ .clear) :
+    qmDrained s = false ∧ (qmStep cap retries s e).out = some x := by
+  refine ⟨by simp [qmDrained, h], ?_⟩
+  cases e with
+  | push m => simp only [qmStep]; split <;> exact h
+  | batch ms => simp only [qmStep]; split <;> exact h
+  | take => simp only [qmStep, h]
+  | ok => exact absurd rfl he.1
+  | fail => exact absurd rfl he.2.1
+  | clear => exact absurd rfl he.2.2
+
+/-- Clear leaves the queue drained, and takes nothing back: what was consumed and the dead
+letters stay as they were. -/
+theorem queue_clear_leaves_it_drained (cap retries : Nat) (s : QM μ) :
+    qmDrained (qmStep cap retries s .clear) = true
+      ∧ (qmStep cap retries s .clear).consumed = s.consumed
+      ∧ (qmStep cap retries s .clear).dead = s.dead := by
+  simp [qmStep, qmDrained]
+
+/-- A message that was out when the queue was cleared never comes back: however its handling
+ends afterwards, nothing is consumed, nothing becomes a dead letter and nothing is retried. -/
+theorem queue_cleared_message_never_comes_back (cap retries : Nat) (s : QM μ) (ends : List Bool) :
+    let c := qmStep cap retries s .clear
+    qmRun cap retries c (ends.map (fun ok => if ok then QEv.ok else QEv.fail)) = c := by
+  intro c
+  have hc : c.out = none := rfl
+  induction ends with
+  | nil => rfl
+  | cons b rest ih =>
+      show qmRun cap retries (qmStep cap retries c (if b then QEv.ok else QEv.fail)) _ = c
+      have : qmStep cap retries c (if b then QEv.ok else QEv.fail) = c := by
+        cases b <;> simp [qmStep, hc]
+      rw [this]; exact ih
+
+/-- A batch goes in whole or not at all: after it the line is the old line with every message of
+the batch at the end, or exactly the old queue. -/
+theorem queue_batch_is_all_or_nothing (cap retries : Nat) (s : QM μ) (ms : List μ) :
+    (qmStep cap retries s (.batch ms)).line = s.line ++ ms.map (fun m => (m, 0))
+      ∨ qmStep cap retries s (.batch ms) = s := by
+  simp only [qmStep]; split
+  · exact Or.inl rfl
+  · exact Or.inr rfl
+
+/-- A message that failed and may be tried again goes back to the front: it is the next one taken,
+with one more attempt counted. -/
+theorem queue_retried_message_keeps_its_place (cap retries : Nat) (s : QM μ) (m : μ) (k : Nat)
+    (h : s.out = some (m, k)) (hk : k < retries) :
+    (qmStep cap retries (qmStep cap retries s .fail) .take).out = some (m, k + 1) := by
+  simp [qmStep, h, hk]
+
+/-- Nothing is lost when messages are pushed, cleared and handled in any order: the messages
+accepted are exactly those in the line, out, consumed, dead letters, or dropped by a clear. -/
+theorem queue_machine_loses_nothing (cap retries : Nat) (evs : List (QEv μ)) :
+    let s := qmRun cap retries (qmNew : QM μ) evs
+    s.accepted = s.line.length + qmOut s + s.consumed.length + s.dead.length + s.dropped := by
+  refine qmRun_keeps cap retries
+    (fun s => s.accepted = s.line.length + qmOut s + s.consumed.length + s.dead.length + s.dropped)
+    ?_ evs qmNew (by simp [qmNew, qmOut])
+  intro s e hs
+  obtain ⟨line, out, consumed, dead, accepted, dropped⟩ := s
+  simp only [qmOut] at hs
+  cases e with
+  | push m => simp only [qmStep]; split <;> simp_all [qmOut] <;> omega
+  | batch ms => simp only [qmStep]; split <;> simp_all [qmOut] <;> omega
+  | take =>
+      cases out <;> cases line <;> simp_all [qmStep, qmOut] <;> omega
+  | ok =>
+      cases out with
+      | none => simpa [qmStep, qmOut] using hs
+      | some x => obtain ⟨m, k⟩ := x; simp_all [qmStep, qmOut]; omega
+  | fail =>
+      cases out with
+      | none => simpa [qmStep, qmOut] using hs
+      | some x =>
+          obtain ⟨m, k⟩ := x
+          simp only [qmStep]; split <;> simp_all [qmOut] <;> omega
+  | clear => simp_all [qmStep, qmOut]; omega
+
+/-- The size limit holds up to one: the line, with the message that is out, never holds more
+than `cap + 1` messages. -/
+theorem queue_at_most_one_over_the_limit (cap retries : Nat) (evs : List (QEv μ)) :
+    let s := qmRun cap retries (qmNew : QM μ) evs
+    s.line.length + qmOut s ≤ cap + 1 := by
+  refine qmRun_keeps cap retries (fun s => s.line.length + qmOut s ≤ cap + 1) ?_ evs qmNew
+    (by simp [qmNew, qmOut])
+  intro s e hs
+  obtain ⟨line, out, consumed, dead, accepted, dropped⟩ := s
+  simp only [qmOut] at hs
+  cases e with
+  | push m => simp only [qmStep]; split <;> simp_all [qmOut] <;> (try split) <;> omega
+  | batch ms => simp only [qmStep]; split <;> simp_all [qmOut] <;> (try split) <;> omega
+  | take => cases out <;> cases line <;> simp_all [qmStep, qmOut] <;> omega
+  | ok =>
+      cases out with
+      | none => simpa [qmStep, qmOut] using hs
+      | some x => obtain ⟨m, k⟩ := x; simp_all [qmStep, qmOut]; omega
+  | fail =>
+      cases out with
+      | none => simpa [qmStep, qmOut] using hs
+      | some x =>
+          obtain ⟨m, k⟩ := x
+          simp only [qmStep]; split <;> simp_all [qmOut] <;> omega
+  | clear => simp [qmStep, qmOut]
+
+/-- And one over does happen: with a limit of one, take the message, push another into the free
+place, and let the first fail. Both are now in the line. The limit is checked when a message is
+pushed, not when one comes back for its retry. -/
+theorem queue_one_over_the_limit_can_happen :
+    (qmRun 1 1 (qmNew : QM Nat) [.push 7, .take, .push 8, .fail]).line.length = 2 := by decide
+
+/-- No message is tried more often than allowed: the attempts counted on every message in the
+line, and on the one that is out, never exceed `retries`. -/
+theorem queue_machine_attempts_stay_bounded (cap retries : Nat) (evs : List (QEv μ)) :
+    let s := qmRun cap retries (qmNew : QM μ) evs
+    (∀ x ∈ s.line, x.2 ≤ retries) ∧ (∀ x, s.out = some x → x.2 ≤ retries) := by
+  refine qmRun_keeps cap retries
+    (fun s => (∀ x ∈ s.line, x.2 ≤ retries) ∧ (∀ x, s.out = some x → x.2 ≤ retries))
+    ?_ evs qmNew (by simp [qmNew])
+  intro s e ⟨hl, ho⟩
+  obtain ⟨line, out, consumed, dead, accepted, dropped⟩ := s
+  simp only at hl ho
+  cases e with
+  | push m =>
+      simp only [qmStep]; split
+      · refine ⟨?_, ho⟩
+        intro x hx
+        rcases List.mem_append.mp hx with h | h
+        · exact hl x h
+        · simp at h; subst h; exact Nat.zero_le _
+      · exact ⟨hl, ho⟩
+  | batch ms =>
+      simp only [qmStep]; split
+      · refine ⟨?_, ho⟩
+        intro x hx
+        rcases List.mem_append.mp hx with h | h
+        · exact hl x h
+        · simp at h; obtain ⟨m, _, rfl⟩ := h; exact Nat.zero_le _
+      · exact ⟨hl, ho⟩
+  | take =>
+      cases out with
+      | some y => exact ⟨hl, ho⟩
+      | none =>
+          cases line with
+          | nil => exact ⟨hl, ho⟩
+          | cons y rest =>
+              simp only [qmStep]
+              exact ⟨fun x hx => hl x (List.mem_cons_of_mem _ hx),
+                     fun x hx => by cases hx; exact hl _ (by simp)⟩
+  | ok =>
+      cases out with
+      | none => exact ⟨hl, ho⟩
+      | some y => obtain ⟨m, k⟩ := y; exact ⟨hl, by simp [qmStep]⟩
+  | fail =>
+      cases out with
+      | none => exact ⟨hl, ho⟩
+      | some y =>
+          obtain ⟨m, k⟩ := y
+          simp only [qmStep]; split
+          · rename_i hk
+            refine ⟨?_, by simp⟩
+            intro x hx
+            rcases List.mem_cons.mp hx with h | h
+            · subst h; exact hk
+            · exact hl x h
+          · exact ⟨hl, by simp⟩
+  | clear => exact ⟨by simp [qmStep], by simp [qmStep]⟩
+
 end queue
 
 /-! ## worker: a background job runner that starts, stops and never loses a task

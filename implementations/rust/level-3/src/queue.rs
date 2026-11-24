@@ -50,9 +50,154 @@ pub fn process<M, E, H: FnMut(&M, u32) -> Result<(), E>>(max_retries: u32, mut h
     out
 }
 
+/// The queue as a machine: messages pushed while others are out, drain, clear, a size limit and
+/// a batch. One message at a time is out: taken off the line, being handled or waiting for its
+/// retry. Each message in the line carries the attempts already made on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine<M> {
+    pub line: Vec<(M, u32)>,
+    pub out: Option<(M, u32)>,
+    pub consumed: Vec<M>,
+    pub dead: Vec<M>,
+    pub accepted: usize,
+    pub dropped: usize,
+}
+
+/// What can happen to it. `Ok` and `Fail` are how the handling of the message that is out ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Happens<M> {
+    Push(M),
+    Batch(Vec<M>),
+    Take,
+    Ok,
+    Fail,
+    Clear,
+}
+
+impl<M> Default for Machine<M> {
+    fn default() -> Self {
+        Machine { line: Vec::new(), out: None, consumed: Vec::new(), dead: Vec::new(), accepted: 0, dropped: 0 }
+    }
+}
+
+impl<M> Machine<M> {
+    /// What `drain` waits for: nothing in the line and nothing out.
+    pub fn drained(&self) -> bool {
+        self.line.is_empty() && self.out.is_none()
+    }
+
+    /// The messages the queue still holds: the line and the one that is out.
+    pub fn held(&self) -> usize {
+        self.line.len() + usize::from(self.out.is_some())
+    }
+
+    /// One event. `cap` is the size limit of the line, `retries` how often a message is tried again.
+    pub fn step(mut self, cap: usize, retries: u32, event: Happens<M>) -> Self {
+        match event {
+            Happens::Push(m) => self.step(cap, retries, Happens::Batch(vec![m])),
+            Happens::Batch(ms) => {
+                // All or nothing: a batch that does not fit is refused whole.
+                if self.line.len() + ms.len() <= cap {
+                    self.accepted += ms.len();
+                    self.line.extend(ms.into_iter().map(|m| (m, 0)));
+                }
+                self
+            }
+            Happens::Take => {
+                if self.out.is_none() && !self.line.is_empty() {
+                    self.out = Some(self.line.remove(0));
+                }
+                self
+            }
+            Happens::Ok => {
+                if let Some((m, _)) = self.out.take() {
+                    self.consumed.push(m);
+                }
+                self
+            }
+            Happens::Fail => {
+                if let Some((m, k)) = self.out.take() {
+                    if k < retries {
+                        self.line.insert(0, (m, k + 1)); // back to the front, not checked against the limit
+                    } else {
+                        self.dead.push(m);
+                    }
+                }
+                self
+            }
+            Happens::Clear => {
+                self.dropped += self.held();
+                self.line.clear();
+                self.out = None;
+                self
+            }
+        }
+    }
+
+    pub fn run(self, cap: usize, retries: u32, events: impl IntoIterator<Item = Happens<M>>) -> Self {
+        events.into_iter().fold(self, |s, e| s.step(cap, retries, e))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn happens(code: u32, n: u32) -> Happens<u32> {
+        match code {
+            0 => Happens::Push(n),
+            1 => Happens::Batch(vec![n, n + 100]),
+            2 => Happens::Take,
+            3 => Happens::Ok,
+            4 => Happens::Fail,
+            _ => Happens::Clear,
+        }
+    }
+
+    #[test]
+    fn machine_rules_over_every_short_run() {
+        for len in 0..=6u32 {
+            for code in 0..6u32.pow(len) {
+                let events: Vec<Happens<u32>> = (0..len).map(|i| happens(code / 6u32.pow(i) % 6, i)).collect();
+                for (cap, retries) in [(0usize, 0u32), (1, 1), (2, 1), (3, 2)] {
+                    let s = Machine::default().run(cap, retries, events.clone());
+                    // queue_machine_loses_nothing
+                    assert_eq!(s.accepted, s.held() + s.consumed.len() + s.dead.len() + s.dropped);
+                    assert!(s.held() <= cap + 1); // queue_at_most_one_over_the_limit
+                    // queue_machine_attempts_stay_bounded
+                    assert!(s.line.iter().chain(s.out.iter()).all(|x| x.1 <= retries));
+                    // queue_drained_means_nothing_waiting_and_nothing_out
+                    assert_eq!(s.drained(), s.held() == 0);
+                    if let Some(out) = s.out.clone() {
+                        for e in [Happens::Push(9), Happens::Batch(vec![8, 9]), Happens::Take] {
+                            let after = s.clone().step(cap, retries, e); // queue_not_drained_while_a_message_is_out
+                            assert!(!after.drained() && after.out == Some(out.clone()));
+                        }
+                        if out.1 < retries {
+                            let back = s.clone().step(cap, retries, Happens::Fail).step(cap, retries, Happens::Take);
+                            assert_eq!(back.out, Some((out.0, out.1 + 1))); // queue_retried_message_keeps_its_place
+                        }
+                    }
+                    // queue_clear_leaves_it_drained, queue_cleared_message_never_comes_back
+                    let c = s.clone().step(cap, retries, Happens::Clear);
+                    assert!(c.drained() && c.consumed == s.consumed && c.dead == s.dead);
+                    assert_eq!(c.clone().run(cap, retries, [Happens::Ok, Happens::Fail, Happens::Ok]), c);
+                    // queue_batch_is_all_or_nothing
+                    let b = s.clone().step(cap, retries, Happens::Batch(vec![50, 51, 52]));
+                    let mut whole = s.line.clone();
+                    whole.extend([(50, 0), (51, 0), (52, 0)]);
+                    assert!(b == s || b.line == whole);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_over_the_limit_can_happen() {
+        // queue_one_over_the_limit_can_happen
+        let s = Machine::default().run(1, 1, [Happens::Push(7), Happens::Take, Happens::Push(8), Happens::Fail]);
+        assert_eq!(s.line, vec![(7, 1), (8, 0)]);
+    }
 
     /// A message `(id, need)` succeeds from attempt number `need` on.
     fn handle(m: &(u32, u32), k: u32) -> Result<(), &'static str> {

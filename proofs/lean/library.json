@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 62,
-  "theorems": 710,
-  "definitions": 277,
+  "theorems": 721,
+  "definitions": 284,
   "links_between_bricks": 55
  },
  "bricks": [
@@ -9921,6 +9921,206 @@
      "uses": [
       "Uncode.L3.qDone",
       "Uncode.L3.qProcess"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "QM",
+     "full": "Uncode.L3.QM",
+     "says": "A queue: the line (each message with the attempts already made on it), the message that is out, what was consumed, the dead letters, and two counts: messages accepted and messages dropped by `clear`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "QEv",
+     "full": "Uncode.L3.QEv",
+     "says": "What can happen to it.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "qmNew",
+     "full": "Uncode.L3.qmNew",
+     "says": "An empty queue.",
+     "uses": [
+      "Uncode.L3.QM"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qmOut",
+     "full": "Uncode.L3.qmOut",
+     "says": "One if a message is out, else nothing.",
+     "uses": [
+      "Uncode.L3.QM"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qmStep",
+     "full": "Uncode.L3.qmStep",
+     "says": "One event.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmOut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qmRun",
+     "full": "Uncode.L3.qmRun",
+     "says": "A run of events.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "qmDrained",
+     "full": "Uncode.L3.qmDrained",
+     "says": "What `drain` waits for: nothing in the line and nothing out.",
+     "uses": [
+      "Uncode.L3.QM"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "qmRun_keeps",
+     "full": "Uncode.L3.qmRun_keeps",
+     "says": "",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmRun",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_drained_means_nothing_waiting_and_nothing_out",
+     "full": "Uncode.L3.queue_drained_means_nothing_waiting_and_nothing_out",
+     "says": "Drained means nothing waiting and nothing out.",
+     "uses": [
+      "Uncode.L3.QM",
+      "Uncode.L3.qmDrained"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_not_drained_while_a_message_is_out",
+     "full": "Uncode.L3.queue_not_drained_while_a_message_is_out",
+     "says": "While a message is out the queue is not drained, and pushing, batching or taking does not change that: only the end of its handling does, or a clear.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmDrained",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_clear_leaves_it_drained",
+     "full": "Uncode.L3.queue_clear_leaves_it_drained",
+     "says": "Clear leaves the queue drained, and takes nothing back: what was consumed and the dead letters stay as they were.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmDrained",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_cleared_message_never_comes_back",
+     "full": "Uncode.L3.queue_cleared_message_never_comes_back",
+     "says": "A message that was out when the queue was cleared never comes back: however its handling ends afterwards, nothing is consumed, nothing becomes a dead letter and nothing is retried.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmOut",
+      "Uncode.L3.qmRun",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_batch_is_all_or_nothing",
+     "full": "Uncode.L3.queue_batch_is_all_or_nothing",
+     "says": "A batch goes in whole or not at all: after it the line is the old line with every message of the batch at the end, or exactly the old queue.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_retried_message_keeps_its_place",
+     "full": "Uncode.L3.queue_retried_message_keeps_its_place",
+     "says": "A message that failed and may be tried again goes back to the front: it is the next one taken, with one more attempt counted.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_machine_loses_nothing",
+     "full": "Uncode.L3.queue_machine_loses_nothing",
+     "says": "Nothing is lost when messages are pushed, cleared and handled in any order: the messages accepted are exactly those in the line, out, consumed, dead letters, or dropped by a clear.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmNew",
+      "Uncode.L3.qmOut",
+      "Uncode.L3.qmRun",
+      "Uncode.L3.qmRun_keeps",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_at_most_one_over_the_limit",
+     "full": "Uncode.L3.queue_at_most_one_over_the_limit",
+     "says": "The size limit holds up to one: the line, with the message that is out, never holds more than `cap + 1` messages.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmNew",
+      "Uncode.L3.qmOut",
+      "Uncode.L3.qmRun",
+      "Uncode.L3.qmRun_keeps",
+      "Uncode.L3.qmStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_one_over_the_limit_can_happen",
+     "full": "Uncode.L3.queue_one_over_the_limit_can_happen",
+     "says": "And one over does happen: with a limit of one, take the message, push another into the free place, and let the first fail.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmNew",
+      "Uncode.L3.qmRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "queue_machine_attempts_stay_bounded",
+     "full": "Uncode.L3.queue_machine_attempts_stay_bounded",
+     "says": "No message is tried more often than allowed: the attempts counted on every message in the line, and on the one that is out, never exceed `retries`.",
+     "uses": [
+      "Uncode.L3.QEv",
+      "Uncode.L3.QM",
+      "Uncode.L3.qmNew",
+      "Uncode.L3.qmRun",
+      "Uncode.L3.qmRun_keeps",
+      "Uncode.L3.qmStep"
      ]
     }
    ],

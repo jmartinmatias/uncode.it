@@ -239,3 +239,49 @@ func TestClearEndsALongRetryWait(t *testing.T) {
 		t.Errorf("calls %d, want 2", calls)
 	}
 }
+
+// The queue as a machine (qm* in Level3.lean). The tests above about Drain, Clear, the batch and
+// the retried message are the code's side of queue_not_drained_while_a_message_is_out,
+// queue_cleared_message_never_comes_back, queue_batch_is_all_or_nothing and
+// queue_retried_message_keeps_its_place.
+
+// queue_at_most_one_over_the_limit, queue_one_over_the_limit_can_happen. Found by the Lean model,
+// not by reading: the limit is checked when a message is pushed, not when one comes back for
+// its retry.
+func TestRuleTheSizeLimitHoldsUpToOne(t *testing.T) {
+	q := New[int](&Options{MaxSize: 1, MaxRetries: 1, RetryDelay: 60 * time.Millisecond})
+	defer q.Close()
+	var mu sync.Mutex
+	first := true
+	var got []int
+	q.OnDequeue(func(m int) { mu.Lock(); got = append(got, m); mu.Unlock() })
+	q.Consume(func(m int) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if m == 7 && first {
+			first = false
+			return errors.New("once")
+		}
+		return nil
+	})
+	q.Push(7)
+	time.Sleep(20 * time.Millisecond) // 7 is out, waiting for its retry: the line is empty
+	if !q.Push(8) {                   // so 8 is accepted
+		t.Fatal("8 should fit: the line is empty while 7 is out")
+	}
+	if q.Push(9) { // and the line is full again
+		t.Error("9 should be refused")
+	}
+	q.Pause()
+	time.Sleep(120 * time.Millisecond) // 7 comes back to the front of a full line
+	if n := q.Size(); n != 2 {
+		t.Errorf("size %d, want 2: one over the limit of 1", n)
+	}
+	q.Resume()
+	drainOrFail(t, q)
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(got, []int{7, 8}) {
+		t.Errorf("got %v, want [7 8]", got)
+	}
+}
