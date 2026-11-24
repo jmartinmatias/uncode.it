@@ -72,7 +72,7 @@ This file gives `match(value)`, then `case(pattern)(handler)`, then `default(han
 - **Go: `When` and `Otherwise` changed the builder they were called on**, so two matchers built from one shared start affected each other (scenario S9). Each now gives a new builder.
 
 ### Still different between languages, not changed
-- **A test that fails with an error:** Python treats it as "does not fit" and moves on, without a word; TypeScript and Go let the error out. Python's module text says so on purpose.
+- **A test that fails with an error lets the error out, in every language.** Until 24 Nov 2026 Python counted it as "does not fit" and moved on without a word, which could hide a bug in a test. Changed at the owner's word; one existing Python test asserted the old behaviour and was changed. The cost: a test such as `x > 0` now raises when it meets a value it cannot compare, where it used to be skipped. Guard such tests, or put a type case first.
 - **Nothing fits and there is no default:** TypeScript throws `MatchError`; Go returns `ErrNoMatch`; Python's `execute()` returns `None` unless asked with `exhaustive=True`.
 - **Destructuring is built in no language.** Python has regular expressions, ranges and several values at once; Go has ready-made tests (`IsString`, `GT`); TypeScript has values and tests only.
 - **Exhaustiveness "at compile time" is not built.** The TypeScript builder does not make the compiler warn about a missing case.

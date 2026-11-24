@@ -456,9 +456,10 @@ class TestErrorHandling:
         def failing_predicate(x):
             raise ValueError("Predicate failed")
         
-        # Should not match if predicate fails
-        result = match(5).case_when(failing_predicate, lambda x: "matched").execute()
-        assert result is None
+        # A test that fails lets its error out (changed 24 Nov 2026 at the owner's word:
+        # it used to count as "does not fit", which hid bugs in tests).
+        with pytest.raises(ValueError, match="Predicate failed"):
+            match(5).case_when(failing_predicate, lambda x: "matched").execute()
     
     def test_should_handle_wrong_argument_count_in_multi_match(self):
         # Pattern and value count mismatch should not match
@@ -603,6 +604,22 @@ class TestProvedRules:
         for v in (5, 6, -1):
             with_dead = match(v).case(lambda x: True, lambda x: 'all').case(5, lambda x: 'dead').default(lambda x: 'd')
             assert with_dead == match(v).case(lambda x: True, lambda x: 'all').default(lambda x: 'd')
+
+    def test_a_test_or_guard_that_fails_lets_its_error_out(self):
+        def bad(x):
+            raise RuntimeError("bug in my test")
+
+        with pytest.raises(RuntimeError):
+            match(1).case(bad, lambda x: 'a').default(lambda x: 'fell through')
+        with pytest.raises(RuntimeError):
+            match(1).case(int, lambda x: 'a', guard=bad).default(lambda x: 'fell through')
+        # ...but only if it is reached: an earlier case that fits still decides
+        assert match(1).case(1, lambda x: 'one').case(bad, lambda x: 'a').default(lambda x: 'd') == 'one'
+        # comparing with a literal never raises
+        class Odd:
+            def __eq__(self, other):
+                raise TypeError("cannot compare")
+        assert match(Odd()).case(5, lambda x: 'five').default(lambda x: 'no') == 'no'
 
     def test_tests_stop_at_the_first_fit(self):
         seen = []

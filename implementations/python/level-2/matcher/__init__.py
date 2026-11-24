@@ -14,7 +14,7 @@ Pattern resolution order:
     Two rules from level 0 hold in 1 and 4: ``True`` and ``False`` are booleans,
     not numbers, and NaN fits NaN.
 
-    If a pattern check raises, it is silently treated as a non-match.
+    A test or a guard that raises lets its error out; it is not a non-match.
 """
 
 from __future__ import annotations
@@ -82,22 +82,28 @@ _RE_TYPE = type(re.compile(''))
 
 
 def _matches_pattern(value: Any, pattern: Any, guard: Optional[Callable] = None) -> bool:
-    """Check if *value* matches *pattern* (and optional *guard*)."""
-    try:
-        if isinstance(pattern, type):
-            matched = _fits_type(value, pattern)
-        elif isinstance(pattern, _RE_TYPE):
-            matched = bool(pattern.match(str(value))) if isinstance(value, str) else False
-        elif callable(pattern):
-            matched = bool(pattern(value))
-        else:
-            matched = _same_value(value, pattern)
+    """Check if *value* matches *pattern* (and optional *guard*).
 
-        if matched and guard is not None:
-            matched = bool(guard(value))
-        return matched
-    except Exception:
-        return False
+    A test or a guard that fails with an error lets the error out. (Until
+    24 Nov 2026 it counted as "does not fit" and the matcher moved on, which
+    hid bugs in tests.) Comparing with a literal never raises: values that
+    cannot be compared do not fit.
+    """
+    if isinstance(pattern, type):
+        matched = _fits_type(value, pattern)
+    elif isinstance(pattern, _RE_TYPE):
+        matched = bool(pattern.match(str(value))) if isinstance(value, str) else False
+    elif callable(pattern):
+        matched = bool(pattern(value))
+    else:
+        try:
+            matched = _same_value(value, pattern)
+        except Exception:
+            matched = False  # two values that cannot be compared are not the same value
+
+    if matched and guard is not None:
+        matched = bool(guard(value))
+    return matched
 
 
 # ── PatternMatcher (single value) ────────────────────────────────────────

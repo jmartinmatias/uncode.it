@@ -323,6 +323,7 @@ From here on each brick's findings are written down in three classes at the time
 | 161 | transformer | 2 | Python | Two chainables built from one read-once source ate each other's data. | same | B | Scenario S8 "Immutable builder". Same idea as rows 114 and 116. | RC80 | reading, then a repro. |
 | 162 | transformer | 2 | Python | A batch size below 1 gave an empty result without a word in `chainable(...).batch` and `batch_parallel`, losing every item. | same | B | Spec silent on bad sizes. `batch` itself already refused them. | RC116 | reading, then a repro. |
 | 163 | transformer | 2 | Python | `chainable(...).reduce` ignored a starting value of `None` given on purpose. | same | B | Spec silent. | RC117 | reading, then a repro. |
+| 164 | matcher | 2 | Python | A test or guard that failed with an error counted as "does not fit" and the matcher moved on without a word. | matcher errors commit, 24 Nov 2026 | B | Spec silent. TypeScript and Go let the error out. Python's module text said this was on purpose; one existing test asserted it and was changed. | RC118 | reading, then a repro; left until the owner said "fix it". |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -334,4 +335,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these ninety: 163 items; A 56, B 88, C 1, L 18; 117 distinct root causes.
+Running figures with these ninety-one: 164 items; A 56, B 89, C 1, L 18; 118 distinct root causes.
