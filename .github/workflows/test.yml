@@ -65,6 +65,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
+      - run: pip install pytest pytest-asyncio
       - run: scripts/test_all.sh package
 
   verify:

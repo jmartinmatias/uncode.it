@@ -178,12 +178,12 @@ Where this is going: an agent may propose any action; a small checker that trust
 
 ## Using the bricks from your own code
 
-Nothing is published to a package registry yet, so in every language you use the bricks from a checkout of this repository. `bash examples/from-each-language/run.sh` does exactly what this section says, from a folder outside the checkout, in each language that is installed; it was last run with all five passing. It is not part of the automatic tests.
+Nothing is published to a package registry yet, so in every language you start from a checkout of this repository. `bash examples/from-each-language/run.sh` does exactly what this section says, from a folder outside the checkout, in each language that is installed; it was last run with all five passing. It is not part of the automatic tests.
 
 | Language | How you get a brick today | What is in the way |
 |---|---|---|
 | TypeScript | levels 0 and 1 as one package file; any level by path | no package above level 1 |
-| Python | a loader, `bricks.py` | no package; never put a level folder on the path |
+| Python | levels 0 to 4 as one package file; any level with the loader `bricks.py` | not on PyPI; never put a level folder on the path |
 | Go | `require` and `replace` to the brick's folder | every brick it builds on needs its own `replace` |
 | Rust | a path dependency on the level's crate | holds only the bricks whose rules are proved |
 | lunna | `use <brick>` in a file of your own, or one expression against a brick's file | it holds the rules only: no files, no clock |
@@ -214,6 +214,23 @@ import { queue } from '<checkout>/implementations/typescript/level-3/queue/index
 ```
 
 ### From Python
+
+Levels 0 to 4 build into one package, `uncode`, with one module per brick:
+
+```bash
+python3 scripts/build_python_package.py --verify
+pip install packages/python/uncode-0.0.1-py3-none-any.whl
+```
+
+```python
+from uncode.queue import queue
+from uncode.worker import worker
+from uncode import keeper
+```
+
+The build installs the file in a new environment and, from an empty folder, imports all 76 bricks, runs a small program with keeper, worker, queue and retry, and runs the bricks' own tests against the installed copy (2,555 tests of 75 bricks; keeper's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. Three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+
+Without installing, or for a level above 4, use the loader from a checkout:
 
 ```python
 import sys
