@@ -31,7 +31,9 @@ function applySteps(steps: readonly Step[], input: unknown[]): unknown {
         current = (current as unknown[]).reduce(step.fn, step.init)
         break
       case 'tap':
-        step.fn(current)
+        // A tap looks; it must not be able to change what flows on, or the caller's own input.
+        // So it is handed a copy of the items.
+        step.fn(Array.isArray(current) ? [...current] : current)
         break
     }
   }

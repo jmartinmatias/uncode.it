@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Transformer — Reasoning Pattern
@@ -50,6 +50,14 @@ Each transformation changes the form while preserving the essential customer voi
 - **Result** — Transformations can fail; wrap outcomes in Result
 - **Validator** — Validate between transformation stages to catch corruption
 - **Batch** — Transform items in batches for efficiency
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level2.lean` (`transformer_*`) about a model; implementations are tested against them.
+- **Steps chain.** Adding a step at the end never changes what the earlier steps did.
+- **Two changes in a row are one change; two selections in a row are one selection.**
+- **Looking is not touching.** Take the look away and the outcome is the same.
+- **Changing and selecting never adds anything.** What comes out is no more than what went in.
+- **Doing it in portions gives the same as doing it all at once**, when each item is handled on its own.
 
 ## Antidote
 Not every problem needs transformation. Sometimes the raw form is the most useful form, and reshaping it introduces distortion. Before transforming, ask: "Does the downstream consumer actually need a different form, or am I transforming out of habit?" Direct engagement with raw information is sometimes better than a polished derivative.

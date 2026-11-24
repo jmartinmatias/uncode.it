@@ -97,7 +97,10 @@ func (t *Transformer[T]) Build() func([]T) []T {
 				cur = []T{acc}
 
 			case stepTap:
-				s.fn.(func([]T))(cur)
+				// A tap looks; it must not be able to change what flows on. It gets a copy.
+				seen := make([]T, len(cur))
+				copy(seen, cur)
+				s.fn.(func([]T))(seen)
 			}
 		}
 		return cur
@@ -144,7 +147,11 @@ func Batch[T, U any](data []T, size int, fn func([]T) ([]U, error)) ([]U, error)
 		if end > len(data) {
 			end = len(data)
 		}
-		r, err := fn(data[i:end])
+		// A copy, so that a batch function that appends to its chunk cannot overwrite the
+		// caller's data or the next chunk.
+		chunk := make([]T, end-i)
+		copy(chunk, data[i:end])
+		r, err := fn(chunk)
 		if err != nil {
 			return out, err
 		}

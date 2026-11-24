@@ -153,6 +153,38 @@ async function run() {
            deepEqual(b([1, 2, 3, 4, 5]), [14, 15])
   })
 
+  // ── Rules proved in Lean (transformer section of proofs/lean/Uncode/Level2.lean), about a model.
+  // These tests hold this code to them; they do not prove the code.
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+  const data = [5, -2, 8, 0, 3, -7]
+  const f = (x: number) => x + 1, g = (x: number) => x * 2, p = (x: number) => x > 0, q = (x: number) => x % 2 === 0
+  await test('R1: no steps is identity; steps chain; adding a step does not change the steps before it', () => {
+    const first = transformer<number>().map(f).filter(p)
+    const joined = first.map(g).build()(data)
+    return same(transformer<number>().build()(data), data) && same(joined, transformer<number>().map(g).build()(first.build()(data)))
+      && same(first.build()(data), [6, 9, 1, 4])
+  })
+  await test('R2: two maps are one; two filters are one; map then filter is filter on the changed value then map', () => {
+    return same(transformer<number>().map(f).map(g).build()(data), transformer<number>().map(x => g(f(x))).build()(data))
+      && same(transformer<number>().filter(p).filter(q).build()(data), transformer<number>().filter(x => p(x) && q(x)).build()(data))
+      && same(transformer<number>().map(f).filter(p).build()(data), transformer<number>().filter(x => p(f(x))).map(f).build()(data))
+  })
+  await test('R3: a tap changes nothing and sees the items at its place', () => {
+    const seen: number[][] = []
+    const withTap = transformer<number>().map(f).tap(a => { seen.push([...(a as number[])]) }).filter(p).build()(data)
+    return same(withTap, transformer<number>().map(f).filter(p).build()(data)) && same(seen, [data.map(f)])
+  })
+  await test('R4: a tap that writes cannot change the result or the caller\'s input', () => {
+    const input = [3, 1, 2]
+    const out = transformer<number>().tap(a => { (a as number[]).sort(); (a as number[]).push(99) }).map(g).tap(a => { (a as number[])[0] = -1 }).build()(input)
+    return same(input, [3, 1, 2]) && same(out, [6, 2, 4])
+  })
+  await test('R5: no step adds items; map then reduce is one reduce', () => {
+    const sum = (a: number, x: number) => a + x
+    return transformer<number>().map(f).filter(p).filter(q).build()(data).length <= data.length
+      && transformer<number>().map(g).reduce(sum, 0).build()(data) === data.reduce((a, x) => a + g(x), 0)
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`transformer: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)

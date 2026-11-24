@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 225 definitions and 623 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 229 definitions and 633 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -810,7 +810,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Iter`. 87 definitions, 219 theorems.
+`import Uncode.Level2`, namespace `Iter`. 91 definitions, 229 theorems.
 
 
 ### record
@@ -1253,6 +1253,29 @@ Theorems:
 - `matcher_default_only_when_nothing_fits`: The default is used only when nothing fits: if some case fits, the default does not matter.
 - `matcher_shadowed_case_never_decides`: A case that fits nothing an earlier case does not already catch never decides: it can be taken out and no answer changes.
 - `matcher_stops_testing_at_the_first_fit`: Short-circuit: tests are looked at one by one until the first that fits, never more than there are cases.
+
+### transformer: a row of steps that data passes through
+
+
+Definitions:
+
+- `TStep`: One step: change each item, keep the items that pass, or look without touching.
+- `TStep.apply`: What one step does to the items.
+- `tRun`: Run the steps in order.
+- `tSeen`: What each `tap` saw, in order: the items as they were at its place in the row.
+
+Theorems:
+
+- `transformer_no_steps_is_identity`: A transformer with no steps gives back what it was given.
+- `transformer_steps_chain`: Steps chain: running two rows one after the other is running them joined.
+- `transformer_two_maps_are_one`: Two maps in a row are one map with both changes.
+- `transformer_two_filters_are_one`: Two filters in a row are one filter that asks for both.
+- `transformer_map_then_filter`: A map followed by a filter is a filter on the changed value followed by the map.
+- `transformer_tap_changes_nothing`: Looking changes nothing: a `tap` can be taken out of the row and the result is the same.
+- `transformer_tap_sees_its_place`: A `tap` sees the items as they are at its place: after every step before it, before any step after it.
+- `transformer_never_adds_items`: No step adds items: what comes out is never longer than what went in.
+- `transformer_map_then_reduce`: A map followed by a final combining step is one combining step that changes each item as it goes.
+- `transformer_batches_give_the_same`: Working in batches gives the same as working on everything at once, whatever the batch size, when the work is done item by item.
 
 ## Level 3: the gate
 

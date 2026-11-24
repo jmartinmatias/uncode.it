@@ -314,6 +314,15 @@ From here on each brick's findings are written down in three classes at the time
 | 152 | matcher | 2 | Python, Go | A NaN value pattern did not fit NaN. | same | B | "Value matching: `case(5)`". Silent on NaN. TypeScript already matched. | RC43 | the Lean rule "a value pattern fits that value", then a repro. |
 | 153 | matcher | 2 | Go | A value pattern of a kind Go cannot compare with `==` (a slice, a map) ended the program. | same | B | Spec silent on such values. | RC110 | reading, then a repro. |
 | 154 | matcher | 2 | Go | `When` and `Otherwise` changed the builder they were called on, so matchers built from one shared start affected each other. | same | B | Scenario S9 "Immutable builder". The spec's law of immutability is about the matched value, not the builder. | RC111 | reading scenario S9, then a repro. |
+| 155 | transformer | 2 | spec | SPEC.md gives functions (`transform`, `pipe`, `batch`, `parallel`, `map`); SCENARIOS.md gives a builder (`transformer().map().filter().reduce().tap().build()`). TypeScript built only the builder, Python the functions, Go some of each. | transformer commit, 24 Nov 2026 | L | Both read from the files as they stood. | RC112 | reading. |
+| 156 | transformer | 2 | TypeScript, Go | A `tap` was handed the working list itself: one that sorted or wrote into it changed the result, and in TypeScript the caller's own input. | same | B | Scenario S4 "Tap for logging". Spec silent on a tap that writes. Follows the level 1 tap rule: the value passes through unchanged. | RC113 | the Lean rule "a tap changes nothing", then a repro. |
+| 157 | transformer | 2 | Go | A batch function that appended to its chunk overwrote the caller's data. | same | B | Spec silent on shared memory. The same fault as row 111. | RC77 | reading, then a repro. |
+| 158 | transformer | 2 | Python | `parallel` reported a failure as the work's own error for few items and as `TransformationError` for many. | same | B | Holdout 3 "Error propagation" does not say which. | RC114 | reading, then a repro. |
+| 159 | transformer | 2 | Python | `parallel_async` with a limit of zero waited for ever. | same | B | Spec silent on a limit of zero. `parallel` already refused it. | RC115 | reading, then a repro. |
+| 160 | transformer | 2 | Python | `parallel_async` refused a plain function. | same | B | Spec silent on whether the work is async. Same as row 112. | RC78 | reading, then a repro. |
+| 161 | transformer | 2 | Python | Two chainables built from one read-once source ate each other's data. | same | B | Scenario S8 "Immutable builder". Same idea as rows 114 and 116. | RC80 | reading, then a repro. |
+| 162 | transformer | 2 | Python | A batch size below 1 gave an empty result without a word in `chainable(...).batch` and `batch_parallel`, losing every item. | same | B | Spec silent on bad sizes. `batch` itself already refused them. | RC116 | reading, then a repro. |
+| 163 | transformer | 2 | Python | `chainable(...).reduce` ignored a starting value of `None` given on purpose. | same | B | Spec silent. | RC117 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -325,4 +334,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these eighty-one: 154 items; A 56, B 80, C 1, L 17; 111 distinct root causes.
+Running figures with these ninety: 163 items; A 56, B 88, C 1, L 18; 117 distinct root causes.

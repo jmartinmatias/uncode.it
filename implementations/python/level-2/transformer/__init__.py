@@ -8,6 +8,7 @@ and data processing with batching and parallel capabilities.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -107,7 +108,14 @@ def parallel(
         return []
 
     if len(items) <= concurrency:
-        return [transform_fn(item) for item in items]
+        # Few enough to do in turn. A failure is reported the same way as from the pool.
+        out: List[U] = []
+        for idx, item in enumerate(items):
+            try:
+                out.append(transform_fn(item))
+            except Exception as exc:
+                raise TransformationError(f"Error processing item {idx}: {exc}") from exc
+        return out
 
     pool_cls = ProcessPoolExecutor if use_processes else ThreadPoolExecutor
 
@@ -142,22 +150,28 @@ async def parallel_async(
     Returns:
         Transformed results in original order.
     """
+    if concurrency <= 0:
+        # Zero would wait for ever: nothing is ever allowed to start.
+        raise ValueError("Concurrency must be positive")
     items = list(data)
     if not items:
         return []
-
     sem = asyncio.Semaphore(concurrency)
 
     async def _bounded(item: T, idx: int) -> Tuple[int, U]:
         async with sem:
-            return idx, await async_transform_fn(item)
+            out = async_transform_fn(item)
+            # A plain function is accepted too: only async work is waited for.
+            if inspect.isawaitable(out):
+                out = await out
+            return idx, out
 
     tasks = [_bounded(item, i) for i, item in enumerate(items)]
     raw = await asyncio.gather(*tasks, return_exceptions=True)
 
     results: List[Optional[U]] = [None] * len(items)
     for entry in raw:
-        if isinstance(entry, Exception):
+        if isinstance(entry, BaseException):
             raise TransformationError(f"Async transformation failed: {entry}") from entry
         idx, val = entry
         results[idx] = val
@@ -197,10 +211,11 @@ def batch_parallel(
         concurrency: Number of batches to process concurrently.
         use_processes: Use processes instead of threads.
     """
+    if batch_size <= 0:
+        raise ValueError("Batch size must be positive")
     items = list(data)
     if not items:
         return []
-
     batches = [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
 
     def _process(chunk: List[T]) -> List[U]:
@@ -220,6 +235,9 @@ def batch_parallel(
 
 # ── ChainableTransformer ────────────────────────────────────────────────
 
+_NO_INITIAL: Any = object()
+
+
 class ChainableTransformer:
     """Fluent chainable transformer with lazy evaluation.
 
@@ -235,7 +253,9 @@ class ChainableTransformer:
     __slots__ = ('_data', '_transformations')
 
     def __init__(self, data: Iterable) -> None:
-        self._data = data
+        # Something that can be read only once (an iterator, a generator) is read now and
+        # kept, so that two transformers built from one start do not eat each other's data.
+        self._data = list(data) if iter(data) is data else data
         self._transformations: List[Callable] = []
 
     def _clone(self, extra: Callable) -> ChainableTransformer:
@@ -255,6 +275,9 @@ class ChainableTransformer:
 
     def batch(self, size: int) -> ChainableTransformer:
         """Group elements into batches of *size*."""
+        if size <= 0:
+            raise ValueError("Batch size must be positive")
+
         def _batch(it: Iterable) -> Iterator:
             lst = list(it)
             for i in range(0, len(lst), size):
@@ -281,10 +304,11 @@ class ChainableTransformer:
             result = t(result)
         return iter(result)
 
-    def reduce(self, fn: Callable, initial: Any = None) -> Any:
-        """Reduce the transformed data to a single value."""
+    def reduce(self, fn: Callable, initial: Any = _NO_INITIAL) -> Any:
+        """Reduce the transformed data to a single value. A starting value of ``None``
+        given on purpose is a starting value."""
         it = self.to_iterator()
-        if initial is not None:
+        if initial is not _NO_INITIAL:
             return reduce(fn, it, initial)
         return reduce(fn, it)
 

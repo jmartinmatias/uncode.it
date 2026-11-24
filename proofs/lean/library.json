@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 55,
-  "theorems": 623,
-  "definitions": 225,
-  "links_between_bricks": 45
+  "bricks": 56,
+  "theorems": 633,
+  "definitions": 229,
+  "links_between_bricks": 47
  },
  "bricks": [
   {
@@ -7507,7 +7507,9 @@
    "builds_on": [
     "L2/result"
    ],
-   "used_by": []
+   "used_by": [
+    "L2/transformer"
+   ]
   },
   {
    "id": "L2/stream",
@@ -8177,7 +8179,9 @@
     }
    ],
    "builds_on": [],
-   "used_by": []
+   "used_by": [
+    "L2/transformer"
+   ]
   },
   {
    "id": "L2/list",
@@ -8687,6 +8691,161 @@
    ],
    "builds_on": [
     "L1/select"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L2/transformer",
+   "level": "2",
+   "file": "Uncode/Level2.lean",
+   "title": "transformer",
+   "plain": "A row of steps that data passes through",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "TStep",
+     "full": "Uncode.L2.TStep",
+     "says": "One step: change each item, keep the items that pass, or look without touching.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TStep.apply",
+     "full": "Uncode.L2.TStep.apply",
+     "says": "What one step does to the items.",
+     "uses": [
+      "Uncode.L2.TStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tRun",
+     "full": "Uncode.L2.tRun",
+     "says": "Run the steps in order.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.TStep.apply"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tSeen",
+     "full": "Uncode.L2.tSeen",
+     "says": "What each `tap` saw, in order: the items as they were at its place in the row.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.TStep.apply"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_no_steps_is_identity",
+     "full": "Uncode.L2.transformer_no_steps_is_identity",
+     "says": "A transformer with no steps gives back what it was given.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_steps_chain",
+     "full": "Uncode.L2.transformer_steps_chain",
+     "says": "Steps chain: running two rows one after the other is running them joined.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.TStep.apply",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_two_maps_are_one",
+     "full": "Uncode.L2.transformer_two_maps_are_one",
+     "says": "Two maps in a row are one map with both changes.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_two_filters_are_one",
+     "full": "Uncode.L2.transformer_two_filters_are_one",
+     "says": "Two filters in a row are one filter that asks for both.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_map_then_filter",
+     "full": "Uncode.L2.transformer_map_then_filter",
+     "says": "A map followed by a filter is a filter on the changed value followed by the map.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.iterator_filter_after_map",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_tap_changes_nothing",
+     "full": "Uncode.L2.transformer_tap_changes_nothing",
+     "says": "Looking changes nothing: a `tap` can be taken out of the row and the result is the same.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_tap_sees_its_place",
+     "full": "Uncode.L2.transformer_tap_sees_its_place",
+     "says": "A `tap` sees the items as they are at its place: after every step before it, before any step after it.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.TStep.apply",
+      "Uncode.L2.tRun",
+      "Uncode.L2.tSeen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_never_adds_items",
+     "full": "Uncode.L2.transformer_never_adds_items",
+     "says": "No step adds items: what comes out is never longer than what went in.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.TStep.apply",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_map_then_reduce",
+     "full": "Uncode.L2.transformer_map_then_reduce",
+     "says": "A map followed by a final combining step is one combining step that changes each item as it goes.",
+     "uses": [
+      "Uncode.L2.TStep",
+      "Uncode.L2.tRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transformer_batches_give_the_same",
+     "full": "Uncode.L2.transformer_batches_give_the_same",
+     "says": "Working in batches gives the same as working on everything at once, whatever the batch size, when the work is done item by item.",
+     "uses": [
+      "Uncode.L2.batch_loses_nothing",
+      "Uncode.L2.chunk"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L2/batch",
+    "L2/iterator"
    ],
    "used_by": []
   },

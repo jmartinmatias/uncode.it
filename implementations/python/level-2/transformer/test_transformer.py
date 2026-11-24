@@ -614,3 +614,85 @@ class TestTypePreservation:
         
         result = parallel(mixed_data, type_aware_transform, concurrency=2)
         assert result == [2, "HELLO", 3, ["key"]]
+
+class TestProvedRules:
+    """Rules proved in Lean (transformer section of proofs/lean/Uncode/Level2.lean), about a model.
+    These tests hold this code to them; they do not prove the code."""
+
+    DATA = [5, -2, 8, 0, 3, -7]
+    f = staticmethod(lambda x: x + 1)
+    g = staticmethod(lambda x: x * 2)
+    p = staticmethod(lambda x: x > 0)
+    q = staticmethod(lambda x: x % 2 == 0)
+
+    def test_no_steps_is_identity_and_steps_chain(self):
+        d, f, g, p = self.DATA, self.f, self.g, self.p
+        assert chainable(d).to_list() == d
+        first = chainable(d).map(f).filter(p)
+        assert first.map(g).to_list() == chainable(first.to_list()).map(g).to_list()
+        assert first.to_list() == [6, 9, 1, 4]            # adding a step did not change the steps before it
+
+    def test_two_maps_two_filters_and_map_then_filter(self):
+        d, f, g, p, q = self.DATA, self.f, self.g, self.p, self.q
+        assert chainable(d).map(f).map(g).to_list() == chainable(d).map(lambda x: g(f(x))).to_list()
+        assert chainable(d).filter(p).filter(q).to_list() == chainable(d).filter(lambda x: p(x) and q(x)).to_list()
+        assert chainable(d).map(f).filter(p).to_list() == chainable(d).filter(lambda x: p(f(x))).map(f).to_list()
+
+    def test_no_step_adds_items_and_map_then_reduce(self):
+        d, f, g, p, q = self.DATA, self.f, self.g, self.p, self.q
+        assert len(chainable(d).map(f).filter(p).filter(q).to_list()) <= len(d)
+        assert chainable(d).map(g).reduce(lambda a, x: a + x, 0) == sum(g(x) for x in d)
+        assert chainable([]).reduce(lambda a, x: x, None) is None        # None given on purpose is a start
+
+    def test_batches_give_the_same_whatever_the_size(self):
+        d, g = list(range(23)), self.g
+        for size in range(1, 30):
+            assert batch(d, size, lambda chunk: [g(x) for x in chunk]) == [g(x) for x in d]
+            assert batch_parallel(d, size, lambda chunk: [g(x) for x in chunk], 3) == [g(x) for x in d]
+        for bad in (0, -1):
+            with pytest.raises(ValueError):
+                chainable(d).batch(bad)
+            with pytest.raises(ValueError):
+                batch_parallel(d, bad, lambda c: c)
+
+    def test_parallel_keeps_the_order_and_reports_a_failure_the_same_way_at_any_size(self):
+        g = self.g
+        for n in (0, 1, 3, 4, 5, 20):
+            assert parallel(range(n), g, 4) == [g(x) for x in range(n)]
+
+        def bad(x):
+            if x == 1:
+                raise ValueError("boom")
+            return x
+
+        for n in (2, 10):
+            with pytest.raises(TransformationError):
+                parallel(range(n), bad, 4)
+
+    def test_a_source_that_can_be_read_once_is_not_eaten(self):
+        t1 = chainable(iter([1, 2, 3])).map(lambda x: x + 1)
+        t2 = t1.filter(lambda x: x > 2)
+        assert t2.to_list() == [3, 4] and t1.to_list() == [2, 3, 4] and t2.to_list() == [3, 4]
+
+    @pytest.mark.asyncio
+    async def test_parallel_async(self):
+        async def work(x):
+            await asyncio.sleep(0.001 * (5 - x))
+            return x * 2
+
+        assert await parallel_async(range(5), work, 2) == [0, 2, 4, 6, 8]          # input order
+        assert await parallel_async([1, 2], lambda x: x * 2, 2) == [2, 4]            # a plain function
+        for bad in (0, -1):
+            with pytest.raises(ValueError):
+                await parallel_async([1, 2], work, bad)                              # zero used to wait for ever
+        running, most = [0], [0]
+
+        async def counted(x):
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+            await asyncio.sleep(0.005)
+            running[0] -= 1
+            return x
+
+        await parallel_async(range(12), counted, 3)
+        assert most[0] <= 3                                                          # never more at once than allowed

@@ -2179,4 +2179,106 @@ theorem matcher_stops_testing_at_the_first_fit (cases : List (Pat α × (α → 
 
 end matcher
 
+/-! ## transformer: a row of steps that data passes through
+
+A transformer is a list of steps applied to a list of items, one step after the other: change
+each item, keep some, or just look. A final step may combine what is left into one value. The
+model is that list of steps; work on several items at once (`parallel`) is outside it.
+-/
+
+section transformer
+
+variable {α β : Type}
+
+/-- One step: change each item, keep the items that pass, or look without touching. -/
+inductive TStep (α : Type) where
+  | map (f : α → α)
+  | filter (p : α → Bool)
+  | tap
+
+/-- What one step does to the items. Looking changes nothing. -/
+def TStep.apply : TStep α → List α → List α
+  | .map f, l => l.map f
+  | .filter p, l => l.filter p
+  | .tap, l => l
+
+/-- Run the steps in order. -/
+def tRun (steps : List (TStep α)) (l : List α) : List α := steps.foldl (fun acc s => s.apply acc) l
+
+/-- What each `tap` saw, in order: the items as they were at its place in the row. -/
+def tSeen : List (TStep α) → List α → List (List α)
+  | [], _ => []
+  | .tap :: rest, l => l :: tSeen rest l
+  | s :: rest, l => tSeen rest (s.apply l)
+
+/-- A transformer with no steps gives back what it was given. -/
+theorem transformer_no_steps_is_identity (l : List α) : tRun ([] : List (TStep α)) l = l := rfl
+
+/-- Steps chain: running two rows one after the other is running them joined. So adding a step
+to a transformer never changes what the steps before it do. -/
+theorem transformer_steps_chain (first second : List (TStep α)) (l : List α) :
+    tRun (first ++ second) l = tRun second (tRun first l) := by
+  simp [tRun, List.foldl_append]
+
+/-- Two maps in a row are one map with both changes. -/
+theorem transformer_two_maps_are_one (f g : α → α) (l : List α) :
+    tRun [.map f, .map g] l = tRun [.map (fun x => g (f x))] l := by
+  simp [tRun, TStep.apply, List.map_map, Function.comp_def]
+
+/-- Two filters in a row are one filter that asks for both. -/
+theorem transformer_two_filters_are_one (p q : α → Bool) (l : List α) :
+    tRun [.filter p, .filter q] l = tRun [.filter (fun x => p x && q x)] l := by
+  simp [tRun, TStep.apply, List.filter_filter, Bool.and_comm]
+
+/-- A map followed by a filter is a filter on the changed value followed by the map. Taken from
+the iterator brick's corrected law. -/
+theorem transformer_map_then_filter (f : α → α) (p : α → Bool) (l : List α) :
+    tRun [.map f, .filter p] l = tRun [.filter (fun x => p (f x)), .map f] l := by
+  simp only [tRun, List.foldl_cons, List.foldl_nil, TStep.apply]
+  exact iterator_filter_after_map f p l
+
+/-- Looking changes nothing: a `tap` can be taken out of the row and the result is the same. -/
+theorem transformer_tap_changes_nothing (before after : List (TStep α)) (l : List α) :
+    tRun (before ++ .tap :: after) l = tRun (before ++ after) l := by
+  simp [tRun, TStep.apply]
+
+/-- A `tap` sees the items as they are at its place: after every step before it, before any step after it. -/
+theorem transformer_tap_sees_its_place (before : List (TStep α)) (l : List α)
+    (h : ∀ s ∈ before, s ≠ TStep.tap) : tSeen (before ++ [.tap]) l = [tRun before l] := by
+  induction before generalizing l with
+  | nil => rfl
+  | cons s rest ih =>
+    have hs : s ≠ TStep.tap := h s (List.mem_cons_self ..)
+    have ih' := ih (s.apply l) (fun t ht => h t (List.mem_cons_of_mem _ ht))
+    cases s with
+    | tap => exact absurd rfl hs
+    | map f => simpa [tSeen, tRun] using ih'
+    | filter p => simpa [tSeen, tRun] using ih'
+
+/-- No step adds items: what comes out is never longer than what went in. -/
+theorem transformer_never_adds_items (steps : List (TStep α)) (l : List α) :
+    (tRun steps l).length ≤ l.length := by
+  induction steps generalizing l with
+  | nil => exact Nat.le_refl _
+  | cons s rest ih =>
+    have h1 : (s.apply l).length ≤ l.length := by
+      cases s with
+      | map f => simp [TStep.apply]
+      | filter p => exact List.length_filter_le p l
+      | tap => exact Nat.le_refl _
+    exact Nat.le_trans (ih (s.apply l)) h1
+
+/-- A map followed by a final combining step is one combining step that changes each item as it goes. -/
+theorem transformer_map_then_reduce (g : α → α) (f : β → α → β) (init : β) (l : List α) :
+    (tRun [.map g] l).foldl f init = l.foldl (fun acc x => f acc (g x)) init := by
+  simp [tRun, TStep.apply, List.foldl_map]
+
+/-- Working in batches gives the same as working on everything at once, whatever the batch size,
+when the work is done item by item. Taken from the batch brick: the chunks lose nothing. -/
+theorem transformer_batches_give_the_same (n : Nat) (hn : 0 < n) (g : α → β) (l : List α) :
+    ((chunk n l).map (List.map g)).flatten = l.map g := by
+  rw [← List.map_flatten, batch_loses_nothing n hn l]
+
+end transformer
+
 end Uncode.L2

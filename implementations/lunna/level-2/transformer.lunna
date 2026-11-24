@@ -1,0 +1,33 @@
+# transformer: a row of steps that data passes through. A step is {kind: "map", f}, {kind:
+# "filter", p} or {kind: "tap"}: change each item, keep some, or just look. lunna has no side
+# effects, so what a tap "sees" is given back as a list. The laws are the ones proved in Lean
+# (transformer section of Level2.lean). Work on several items at once is not modelled.
+fn step_map(f) = {f: f, kind: "map"}
+fn step_filter(p) = {kind: "filter", p: p}
+fn step_tap() = {kind: "tap"}
+fn apply_step(s, l) = if s.kind == "map" then map(l, s.f) else if s.kind == "filter" then filter(l, s.p) else l
+fn run(steps, l) = fold(steps, l, (acc, s) => apply_step(s, acc))
+# What each tap saw, in order.
+fn seen(steps, l) = fold(steps, {l: l, out: []}, (a, s) => if s.kind == "tap" then {l: a.l, out: a.out + [a.l]} else {l: apply_step(s, a.l), out: a.out}).out
+fn chunk(n, xs) = let a = fold(xs, {cur: [], done: []}, (a, x) => if len(a.cur) + 1 == n then {cur: [], done: a.done + [a.cur + [x]]} else {cur: a.cur + [x], done: a.done}) in if len(a.cur) == 0 then a.done else a.done + [a.cur]
+fn flatten(cs) = fold(cs, [], (a, c) => a + c)
+fn nat(n) = if n < 0 then 0 - n else n
+fn items(n, m) = map(range(nat(n) % 10), i => (i * 7 + nat(m)) % 11 - 4)
+# A row of steps made from a number, so that laws see every mix.
+fn some(seed) = map(range(nat(seed) % 5), i => if (nat(seed) + i) % 3 == 0 then step_map(x => x + i + 1) else if (nat(seed) + i) % 3 == 1 then step_filter(x => x % 2 == i % 2) else step_tap())
+
+test "S1, S2: map, then map and filter" = run([step_map(x => x * 2)], [1, 2, 3]) == [2, 4, 6] && run([step_map(x => x * 2), step_filter(x => x > 4)], [1, 2, 3]) == [6]
+test "S3: filter, map, then combine" = fold(run([step_filter(x => x > 0), step_map(x => x * 10)], [0 - 1, 2, 3]), 0, (a, x) => a + x) == 50
+test "S4: a tap sees the items at its place" = seen([step_tap(), step_map(x => x * 2)], [1, 2, 3]) == [[1, 2, 3]]
+test "S5: no steps is identity" = run([], [1, 2, 3]) == [1, 2, 3]
+test "S9: several maps" = run([step_map(x => x + 1), step_map(x => x * 2)], [1, 2]) == [4, 6]
+law no_steps_is_identity(n: Int, m: Int) = run([], items(n, m)) == items(n, m) proved "transformer_no_steps_is_identity"
+law steps_chain(a: Int, b: Int, n: Int, m: Int) = run(some(a) + some(b), items(n, m)) == run(some(b), run(some(a), items(n, m))) proved "transformer_steps_chain"
+law two_maps_are_one(n: Int, m: Int, k: Int) = run([step_map(x => x + k), step_map(x => x * 3)], items(n, m)) == run([step_map(x => (x + k) * 3)], items(n, m)) proved "transformer_two_maps_are_one"
+law two_filters_are_one(n: Int, m: Int) = run([step_filter(x => x > 0), step_filter(x => x % 2 == 0)], items(n, m)) == run([step_filter(x => x > 0 && x % 2 == 0)], items(n, m)) proved "transformer_two_filters_are_one"
+law map_then_filter(n: Int, m: Int, k: Int) = run([step_map(x => x + k), step_filter(x => x > 0)], items(n, m)) == run([step_filter(x => x + k > 0), step_map(x => x + k)], items(n, m)) proved "transformer_map_then_filter"
+law a_tap_changes_nothing(a: Int, b: Int, n: Int, m: Int) = run(some(a) + [step_tap()] + some(b), items(n, m)) == run(some(a) + some(b), items(n, m)) proved "transformer_tap_changes_nothing"
+law a_tap_sees_its_place(n: Int, m: Int, k: Int) = let before = [step_map(x => x + k), step_filter(x => x % 2 == 0)] in seen(before + [step_tap()], items(n, m)) == [run(before, items(n, m))] proved "transformer_tap_sees_its_place"
+law no_step_adds_items(a: Int, n: Int, m: Int) = len(run(some(a), items(n, m))) <= len(items(n, m)) proved "transformer_never_adds_items"
+law map_then_reduce(n: Int, m: Int, k: Int) = fold(run([step_map(x => x * k)], items(n, m)), 0, (acc, x) => acc + x) == fold(items(n, m), 0, (acc, x) => acc + x * k) proved "transformer_map_then_reduce"
+law batches_give_the_same(n: Int, m: Int, size: Int, k: Int) = flatten(map(chunk(nat(size) % 6 + 1, items(n, m)), c => map(c, x => x * k))) == map(items(n, m), x => x * k) proved "transformer_batches_give_the_same"
