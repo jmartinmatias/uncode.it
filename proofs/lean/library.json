@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 61,
-  "theorems": 683,
-  "definitions": 255,
+  "bricks": 62,
+  "theorems": 705,
+  "definitions": 272,
   "links_between_bricks": 53
  },
  "bricks": [
@@ -10224,6 +10224,429 @@
    "builds_on": [
     "L1/retry"
    ],
+   "used_by": []
+  },
+  {
+   "id": "L4/keeper",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "keeper",
+   "plain": "One log in a file, shared without losing or repeating anything",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "kNow",
+     "full": "Uncode.L4.kNow",
+     "says": "The time for the next record: the clock, but never before the last record.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "kStamps",
+     "full": "Uncode.L4.kStamps",
+     "says": "The times given to a run of records, each from what the clock said then.",
+     "uses": [
+      "Uncode.L4.kNow"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_now_never_before_the_last_record",
+     "full": "Uncode.L4.keeper_now_never_before_the_last_record",
+     "says": "The time given is never before the last record, whatever the clock says.",
+     "uses": [
+      "Uncode.L4.kNow"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_now_is_the_clock_when_it_runs_forward",
+     "full": "Uncode.L4.keeper_now_is_the_clock_when_it_runs_forward",
+     "says": "When the clock has not gone back, the time given is the clock's.",
+     "uses": [
+      "Uncode.L4.kNow"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kStamps_from",
+     "full": "Uncode.L4.kStamps_from",
+     "says": "",
+     "uses": [
+      "Uncode.L4.kNow",
+      "Uncode.L4.kStamps",
+      "Uncode.L4.keeper_now_never_before_the_last_record"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_times_never_go_back",
+     "full": "Uncode.L4.keeper_times_never_go_back",
+     "says": "A clock that jumps back cannot put a record before an earlier one: the times in the log never go down, whatever the clock did.",
+     "uses": [
+      "Uncode.L4.kNow",
+      "Uncode.L4.kStamps",
+      "Uncode.L4.kStamps_from"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kIngest",
+     "full": "Uncode.L4.kIngest",
+     "says": "Take the slips of an inbox into the log: each one that is not there yet goes to the end.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "kIngest_cons",
+     "full": "Uncode.L4.kIngest_cons",
+     "says": "",
+     "uses": [
+      "Uncode.L4.kIngest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_ingest_only_appends",
+     "full": "Uncode.L4.keeper_ingest_only_appends",
+     "says": "Taking slips in only adds to the end of the log: what was there is still there, in place.",
+     "uses": [
+      "Uncode.L4.kIngest",
+      "Uncode.L4.kIngest_cons"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_ingest_takes_every_slip",
+     "full": "Uncode.L4.keeper_ingest_takes_every_slip",
+     "says": "Every slip in the inbox is in the log afterwards.",
+     "uses": [
+      "Uncode.L4.kIngest",
+      "Uncode.L4.kIngest_cons",
+      "Uncode.L4.keeper_ingest_only_appends"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_ingest_adds_nothing_else",
+     "full": "Uncode.L4.keeper_ingest_adds_nothing_else",
+     "says": "Nothing gets into the log that was not already there or in the inbox.",
+     "uses": [
+      "Uncode.L4.kIngest",
+      "Uncode.L4.kIngest_cons"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_ingest_takes_no_slip_twice",
+     "full": "Uncode.L4.keeper_ingest_takes_no_slip_twice",
+     "says": "No slip is taken twice: a log without repeats stays without repeats, even when the same slip is in the inbox many times.",
+     "uses": [
+      "Uncode.L4.kIngest",
+      "Uncode.L4.kIngest_cons"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kIngest_known",
+     "full": "Uncode.L4.kIngest_known",
+     "says": "",
+     "uses": [
+      "Uncode.L4.kIngest",
+      "Uncode.L4.kIngest_cons"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_ingest_again_changes_nothing",
+     "full": "Uncode.L4.keeper_ingest_again_changes_nothing",
+     "says": "A slip that comes round again changes nothing: taking the same inbox in a second time leaves the log as it was.",
+     "uses": [
+      "Uncode.L4.kIngest",
+      "Uncode.L4.kIngest_known",
+      "Uncode.L4.keeper_ingest_takes_every_slip"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_ingest_in_pieces",
+     "full": "Uncode.L4.keeper_ingest_in_pieces",
+     "says": "Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together.",
+     "uses": [
+      "Uncode.L4.kIngest"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "KState",
+     "full": "Uncode.L4.KState",
+     "says": "Where a request stands.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "KEvent",
+     "full": "Uncode.L4.KEvent",
+     "says": "What can happen: someone calls `act` (the process may die while the effect runs, and the effect may fail), or a person resolves a request that was left started.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "kStep",
+     "full": "Uncode.L4.kStep",
+     "says": "One event on a request and its count of effect runs.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kRunEvents",
+     "full": "Uncode.L4.kRunEvents",
+     "says": "A run of events.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kRunEvents_keeps",
+     "full": "Uncode.L4.kRunEvents_keeps",
+     "says": "",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kRunEvents",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_effect_runs_at_most_once",
+     "full": "Uncode.L4.keeper_effect_runs_at_most_once",
+     "says": "At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kRunEvents",
+      "Uncode.L4.kRunEvents_keeps",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_started_is_not_run_again",
+     "full": "Uncode.L4.keeper_started_is_not_run_again",
+     "says": "A request already started is not run again: `act` on it changes nothing.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_a_death_leaves_it_started",
+     "full": "Uncode.L4.keeper_a_death_leaves_it_started",
+     "says": "If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kRunEvents",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_done_means_the_effect_ran",
+     "full": "Uncode.L4.keeper_done_means_the_effect_ran",
+     "says": "A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kRunEvents",
+      "Uncode.L4.kRunEvents_keeps",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "KPc",
+     "full": "Uncode.L4.KPc",
+     "says": "How far a writer has got.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "KDisk",
+     "full": "Uncode.L4.KDisk",
+     "says": "The file, who holds the lock, and each writer's place and loaded copy.",
+     "uses": [
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kDisk0",
+     "full": "Uncode.L4.kDisk0",
+     "says": "Nobody has started.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kStepA",
+     "full": "Uncode.L4.kStepA",
+     "says": "Writer A takes one step.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kStepB",
+     "full": "Uncode.L4.kStepB",
+     "says": "Writer B takes one step.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kSchedule",
+     "full": "Uncode.L4.kSchedule",
+     "says": "A schedule says whose turn it is, step by step.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.kStepA",
+      "Uncode.L4.kStepB"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kFinished",
+     "full": "Uncode.L4.kFinished",
+     "says": "How many writers have finished.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kLockOk",
+     "full": "Uncode.L4.kLockOk",
+     "says": "What stays true with the lock: at most one writer is inside, the one inside has a fresh copy, and the file holds one record per writer who finished.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc",
+      "Uncode.L4.kFinished"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kLockOk_stepA",
+     "full": "Uncode.L4.kLockOk_stepA",
+     "says": "",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc",
+      "Uncode.L4.kFinished",
+      "Uncode.L4.kLockOk",
+      "Uncode.L4.kStepA"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kLockOk_stepB",
+     "full": "Uncode.L4.kLockOk_stepB",
+     "says": "",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc",
+      "Uncode.L4.kFinished",
+      "Uncode.L4.kLockOk",
+      "Uncode.L4.kStepB"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_lock_loses_no_update",
+     "full": "Uncode.L4.keeper_lock_loses_no_update",
+     "says": "With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc",
+      "Uncode.L4.kDisk0",
+      "Uncode.L4.kFinished",
+      "Uncode.L4.kLockOk",
+      "Uncode.L4.kLockOk_stepA",
+      "Uncode.L4.kLockOk_stepB",
+      "Uncode.L4.kSchedule",
+      "Uncode.L4.kStepA",
+      "Uncode.L4.kStepB"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_lock_lets_one_writer_in",
+     "full": "Uncode.L4.keeper_lock_lets_one_writer_in",
+     "says": "With the lock at most one writer is between loading and saving.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc",
+      "Uncode.L4.kDisk0",
+      "Uncode.L4.kFinished",
+      "Uncode.L4.kLockOk",
+      "Uncode.L4.kLockOk_stepA",
+      "Uncode.L4.kLockOk_stepB",
+      "Uncode.L4.kSchedule",
+      "Uncode.L4.kStepA",
+      "Uncode.L4.kStepB"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kNoLockA",
+     "full": "Uncode.L4.kNoLockA",
+     "says": "The same two writers without a lock: load, then save.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kNoLockB",
+     "full": "Uncode.L4.kNoLockB",
+     "says": "",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_without_the_lock_an_update_is_lost",
+     "full": "Uncode.L4.keeper_without_the_lock_an_update_is_lost",
+     "says": "Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.",
+     "uses": [
+      "Uncode.L4.KDisk",
+      "Uncode.L4.KPc",
+      "Uncode.L4.kDisk0",
+      "Uncode.L4.kNoLockA",
+      "Uncode.L4.kNoLockB"
+     ]
+    }
+   ],
+   "builds_on": [],
    "used_by": []
   }
  ]

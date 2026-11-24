@@ -99,6 +99,11 @@ func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]cha
 			f.Close()
 			break
 		}
+		// Only a lock that exists is worth waiting for. A missing folder, or one that may not
+		// be written, will not get better by waiting.
+		if !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("keeper: cannot take the lock for %s: %v", path, err)
+		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)
 		}
@@ -295,7 +300,15 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 	if err != nil {
 		return Outcome{}, err
 	}
-	result, failure := effect(q)
+	// An effect that panics has failed: that is an outcome to record, not the end of the program.
+	result, failure := func() (result any, failure error) {
+		defer func() {
+			if p := recover(); p != nil {
+				result, failure = nil, fmt.Errorf("the effect panicked: %v", p)
+			}
+		}()
+		return effect(q)
+	}()
 	if failure != nil {
 		reason := failure.Error()
 		if len(reason) > 300 {
@@ -306,8 +319,14 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 		})
 		return Outcome{Ok: false, Reason: reason}, err
 	}
+	// The effect ran. If what it gave cannot be written to the log, the log still says done, with
+	// a note in place of the result: "started" is kept for a process that died.
+	recorded := result
+	if _, bad := hash.Hash(result); bad != nil {
+		recorded = map[string]any{"result_not_recorded": fmt.Sprintf("a %T is not plain data", result)}
+	}
 	_, err = Update(path, func(log []chain.Link) ([]chain.Link, error) {
-		return gate.Finish(rules, log, q.ID, Now(log, at...), result)
+		return gate.Finish(rules, log, q.ID, Now(log, at...), recorded)
 	})
 	return Outcome{Ok: true, Result: result}, err
 }

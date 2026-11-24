@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, KeeperError, Rules } from './index';
 import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
+import { start as gateStart } from '../../level-3/gate/index';
 
 let passed = 0;
 let failed = 0;
@@ -170,5 +171,117 @@ test('who may check, and only signed', () => {
   return tries.every(([who, secret, word]) => why(() => check(p, CHECK_RULES, rid, who, () => [true, null], secret, T[1])).includes(word)) && load(p).length === 1;
 });
 
-console.log(`\n${passed}/${passed + failed} tests passed`);
-process.exit(failed > 0 ? 1 : 0);
+
+// ---- Rules proved in Lean (proofs/lean/Uncode/Level4.lean, keeper) ----
+// The rules are proved on small models; these tests check this code against them.
+const whens = (p: string): string[] => load(p).map((l) => (l.entry as { when: string }).when);
+const slipIds = (p: string): string[] => load(p).map((l) => (l.entry as { detail: { data?: { slip?: string } | null } }).detail.data?.slip).filter((x): x is string => typeof x === 'string');
+
+// keeper_now_never_before_the_last_record, keeper_times_never_go_back, keeper_now_is_the_clock_when_it_runs_forward
+test('rule: times never go back, whatever the clock says', () => {
+  const p = fresh();
+  [T[3], T[1], T[5], T[0], T[5], T[2], T[9]].forEach((at, i) => request(p, RULES, 'agent:a', `note ${i}`, 'notes', null, at));
+  return whens(p).join() === [T[3], T[3], T[5], T[5], T[5], T[5], T[9]].join() && audit(p, RULES).ok;
+});
+
+// keeper_ingest_only_appends, keeper_ingest_takes_every_slip, keeper_ingest_adds_nothing_else,
+// keeper_ingest_takes_no_slip_twice, keeper_ingest_again_changes_nothing
+test('rule: ingest takes every slip once and only appends', () => {
+  const p = fresh(); const inbox = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'inbox');
+  request(p, RULES, 'agent:a', 'first', 'notes', null, T[0]);
+  const before = JSON.stringify(load(p));
+  const ids = [0, 1, 2, 3, 4].map((i) => submit(inbox, 'agent:b', `ask ${i}`, 'notes', { n: i }, T[1]));
+  submit(inbox, 'agent:b', 'ask 2', 'notes', { n: 2 }, T[1]);
+  const report = ingest(p, RULES, inbox, undefined, T[2]);
+  const after = JSON.stringify(load(p));
+  const prefix = JSON.stringify(load(p).slice(0, 1)) === before;
+  [0, 1, 2, 3, 4].forEach((i) => submit(inbox, 'agent:b', `ask ${i}`, 'notes', { n: i }, T[1]));
+  const again = ingest(p, RULES, inbox, undefined, T[3]);
+  return prefix && report.taken.length === 5 && slipIds(p).sort().join() === [...ids].sort().join() &&
+    JSON.stringify(load(p)) === after && again.known === 5 && again.taken.length === 0 && again.refused.length === 0;
+});
+
+// keeper_ingest_in_pieces
+test('rule: slips can arrive in pieces', () => {
+  const run = (pieces: number[][]): string => {
+    const p = fresh();
+    for (const piece of pieces) {
+      const inbox = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'inbox');
+      for (const i of piece) submit(inbox, 'agent:b', `ask ${i}`, 'notes', { n: i }, T[1]);
+      ingest(p, RULES, inbox, undefined, T[2]);
+    }
+    return slipIds(p).sort().join();
+  };
+  const all = run([[0, 1, 2, 3]]);
+  return all === run([[0, 1], [2, 3]]) && all === run([[0, 1, 2], [1, 2, 3]]);
+});
+
+// Found by reading: a second ingest that finds a slip already taken, and its file already removed
+// by the first, crashed. Here the second keeper runs in the middle of the first.
+test('two keepers on one inbox do not trip over each other', () => {
+  const p = fresh(); const inbox = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'inbox');
+  [0, 1, 2].forEach((i) => submit(inbox, 'agent:b', `ask ${i}`, 'notes', { n: i }, T[1]));
+  let inner: ReturnType<typeof ingest> | undefined;
+  const outer = ingest(p, RULES, inbox, () => { if (!inner) inner = ingest(p, RULES, inbox, undefined, T[2]); return null; }, T[3]);
+  return inner!.taken.length === 3 && outer.taken.length === 0 && outer.refused.length === 0 && outer.known === 3 &&
+    slipIds(p).length === 3 && audit(p, RULES).ok;
+});
+
+// keeper_effect_runs_at_most_once, keeper_started_is_not_run_again, keeper_a_death_leaves_it_started,
+// keeper_done_means_the_effect_ran. A process that died is a request left started: here "start" is written by hand.
+test('rule: the effect runs at most once', () => {
+  const p = fresh(); let runs = 0;
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const first = act(p, RULES, rid, () => { runs++; return 1; }, T[1]);
+  const again = [1, 2, 3].map(() => why(() => act(p, RULES, rid, () => { runs++; return 1; }, T[2])));
+  const left = request(p, RULES, 'agent:a', 'other', 'notes', null, T[3]);
+  update(p, (log) => gateStart(RULES, log, left, T[4]));
+  const stuck = why(() => act(p, RULES, left, () => { runs++; return 1; }, T[5]));
+  const resolved = resolve(p, RULES, left, 'person:ana', { done: 'it was sent' }, T[6]).status;
+  return first.ok && runs === 1 && again.every((m) => m.includes('not allowed')) && stuck.includes('will not be run again') && resolved === 'done';
+});
+
+// Found by reading: the effect ran and succeeded, its result could not be written to the log,
+// and the request stayed "started" as if the process had died.
+test('a result that cannot be recorded does not leave the request started', () => {
+  const p = fresh();
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const out = act(p, RULES, rid, () => () => 1, T[1]);
+  return out.ok && find(p, RULES, rid).status === 'done' && audit(p, RULES).ok;
+});
+
+// Found by reading: a folder that does not exist was reported as "locked by another writer", after the full wait.
+test('a log that cannot be locked says why, at once', () => {
+  const missing = join(mkdtempSync(join(tmpdir(), 'keeper-')), 'no-such-folder', 'log.json');
+  const began = Date.now();
+  const reason = why(() => update(missing, (log) => log, 2000));
+  return !reason.includes('locked by another writer') && !reason.startsWith('not a KeeperError') && reason !== 'accepted' && Date.now() - began < 1000;
+});
+
+// Found by reading: act does not wait. An effect that hands back a promise was recorded as done at
+// once, with nothing as its result, and a later rejection was lost.
+async function asyncEffects(): Promise<void> {
+  const check2 = async (name: string, fn: () => Promise<boolean>) => {
+    try { if (await fn()) { console.log(`✅ ${name}`); passed++; } else { console.log(`❌ ${name}`); failed++; } }
+    catch (e) { console.log(`❌ ${name} — ${(e as Error).message}`); failed++; }
+  };
+  await check2('an effect that hands back a promise is waited for: done when it resolves', async () => {
+    const p = fresh();
+    const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+    const pending2 = act(p, RULES, rid, async () => { await new Promise((r) => setTimeout(r, 20)); return { sent: 1 }; }, T[1]);
+    const during = find(p, RULES, rid).status;
+    const out = await pending2;
+    return during === 'started' && out.ok && JSON.stringify(out.result) === '{"sent":1}' && find(p, RULES, rid).status === 'done';
+  });
+  await check2('an effect whose promise rejects is recorded as failed', async () => {
+    const p = fresh();
+    const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+    const out = await act(p, RULES, rid, async () => { throw new Error('no route'); }, T[1]);
+    return !out.ok && out.reason === 'no route' && find(p, RULES, rid).status === 'failed';
+  });
+}
+
+asyncEffects().then(() => {
+  console.log(`\n${passed}/${passed + failed} tests passed`);
+  process.exit(failed > 0 ? 1 : 0);
+});

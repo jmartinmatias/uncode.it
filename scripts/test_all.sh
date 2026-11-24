@@ -29,7 +29,7 @@ t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implem
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py &&
-    "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-neg1/substrate.lunna &&
+    "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-4/*.lunna $l/level-neg1/substrate.lunna &&
     "$PY" $n/nolo.py format --check $e $l; }
 
 needs() { case $1 in typescript|package) echo npx;; lean) echo lake;; verify) echo go;; go) echo go;; rust) echo cargo;; *) echo "$PY";; esac; }

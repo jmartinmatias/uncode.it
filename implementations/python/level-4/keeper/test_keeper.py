@@ -383,3 +383,155 @@ def test_a_slip_that_comes_round_again_is_dropped_before_it_is_judged(path, tmp_
     k.submit(inbox, "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
     report = k.ingest(path, RULES, inbox, accept=lambda s: "we would refuse it now", at=T[6])
     assert report == {"taken": [], "refused": [], "known": 1} and os.listdir(inbox) == []
+
+
+# ---- Rules proved in Lean (proofs/lean/Uncode/Level4.lean, keeper) ----
+# The rules are proved on small models; these tests check this code against them.
+
+def _whens(p):
+    return [link["entry"]["when"] for link in k.load(p)]
+
+
+def _slip_ids(p):
+    return [link["entry"]["detail"]["data"]["slip"] for link in k.load(p)
+            if link["entry"]["detail"].get("kind") == "request" and isinstance(link["entry"]["detail"].get("data"), dict)
+            and "slip" in link["entry"]["detail"]["data"]]
+
+
+def test_rule_times_never_go_back_whatever_the_clock_says(path):
+    # keeper_now_never_before_the_last_record, keeper_times_never_go_back,
+    # keeper_now_is_the_clock_when_it_runs_forward
+    clocks = [T[3], T[1], T[5], T[0], T[5], T[2], T[9]]
+    for i, at in enumerate(clocks):
+        k.request(path, RULES, "agent:a", "note %d" % i, "notes", at=at)
+    whens = _whens(path)
+    assert whens == sorted(whens)
+    assert whens == [T[3], T[3], T[5], T[5], T[5], T[5], T[9]]
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_rule_ingest_takes_every_slip_once_and_only_appends(path, tmp_path):
+    # keeper_ingest_only_appends, keeper_ingest_takes_every_slip, keeper_ingest_adds_nothing_else,
+    # keeper_ingest_takes_no_slip_twice, keeper_ingest_again_changes_nothing
+    inbox = str(tmp_path / "inbox")
+    k.request(path, RULES, "agent:a", "first", "notes", at=T[0])
+    before = k.load(path)
+    ids = [k.submit(inbox, "agent:b", "ask %d" % i, "notes", {"n": i}, at=T[1]) for i in range(5)]
+    k.submit(inbox, "agent:b", "ask 2", "notes", {"n": 2}, at=T[1])  # the same slip again: one file
+    report = k.ingest(path, RULES, inbox, at=T[2])
+    after = k.load(path)
+    assert after[:len(before)] == before
+    assert sorted(_slip_ids(path)) == sorted(ids) and len(report["taken"]) == 5
+    # the same slips come round again, as after a merge
+    for i in range(5):
+        k.submit(inbox, "agent:b", "ask %d" % i, "notes", {"n": i}, at=T[1])
+    again = k.ingest(path, RULES, inbox, at=T[3])
+    assert k.load(path) == after and again["known"] == 5 and again["taken"] == [] and again["refused"] == []
+
+
+def test_rule_slips_can_arrive_in_pieces(tmp_path):
+    # keeper_ingest_in_pieces: two inboxes one after the other, or both together.
+    runs = []
+
+    def run(pieces):
+        runs.append(1)
+        p = str(tmp_path / ("log-%d.json" % len(runs)))
+        k.init(p)
+        for n, piece in enumerate(pieces):
+            inbox = str(tmp_path / ("inbox-%d-%d" % (len(runs), n)))
+            for i in piece:
+                k.submit(inbox, "agent:b", "ask %d" % i, "notes", {"n": i}, at=T[1])
+            k.ingest(p, RULES, inbox, at=T[2])
+        return sorted(_slip_ids(p))
+
+    assert run([[0, 1, 2, 3]]) == run([[0, 1], [2, 3]]) == run([[0, 1, 2], [1, 2, 3]])
+
+
+def test_two_keepers_on_one_inbox_do_not_trip_over_each_other(path, tmp_path):
+    # Found by reading: a second ingest that finds a slip already taken, and its file already
+    # removed by the first, crashed. Here the second keeper runs in the middle of the first.
+    inbox = str(tmp_path / "inbox")
+    for i in range(3):
+        k.submit(inbox, "agent:b", "ask %d" % i, "notes", {"n": i}, at=T[1])
+    ran = []
+
+    def accept(slip):
+        if not ran:
+            ran.append(k.ingest(path, RULES, inbox, at=T[2]))
+        return None
+
+    outer = k.ingest(path, RULES, inbox, accept, at=T[3])
+    assert len(ran[0]["taken"]) == 3
+    assert outer["taken"] == [] and outer["refused"] == [] and outer["known"] == 3
+    assert len(_slip_ids(path)) == 3 and k.audit(path, RULES)["ok"]
+
+
+def test_rule_the_effect_runs_at_most_once(path):
+    # keeper_effect_runs_at_most_once, keeper_started_is_not_run_again,
+    # keeper_a_death_leaves_it_started, keeper_done_means_the_effect_ran
+    runs = []
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+
+    def dies(q):
+        runs.append(1)
+        raise KeyboardInterrupt  # the process is stopped while the effect runs
+
+    with pytest.raises(KeyboardInterrupt):
+        k.act(path, RULES, rid, dies, at=T[1])
+    assert k.find(path, RULES, rid)["status"] == "started"
+    for _ in range(3):
+        with pytest.raises(k.KeeperError, match="will not be run again"):
+            k.act(path, RULES, rid, lambda q: runs.append(1), at=T[2])
+    assert runs == [1] and k.find(path, RULES, rid)["status"] == "started"
+    assert k.resolve(path, RULES, rid, "person:ana", done="it was sent", at=T[3])["status"] == "done"
+    with pytest.raises(k.KeeperError):
+        k.act(path, RULES, rid, lambda q: runs.append(1), at=T[4])
+    assert runs == [1]
+
+
+def test_a_result_that_cannot_be_recorded_does_not_leave_the_request_started(path):
+    # Found by reading: the effect ran and succeeded, its result could not be written to the
+    # log, and the request stayed "started" as if the process had died.
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    out = k.act(path, RULES, rid, lambda q: {1, 2, 3}, at=T[1])
+    assert out["ok"] is True
+    assert k.find(path, RULES, rid)["status"] == "done"
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_an_effect_that_hands_back_a_coroutine_is_a_failure_not_a_done(path):
+    # Found by reading: act is not async. A coroutine handed back has not run.
+    ran = []
+
+    async def effect(q):
+        ran.append(1)
+
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    out = k.act(path, RULES, rid, effect, at=T[1])
+    assert out["ok"] is False and "async" in out["reason"]
+    assert ran == [] and k.find(path, RULES, rid)["status"] == "failed"
+
+
+def test_a_log_that_cannot_be_locked_says_why(tmp_path):
+    # Found by reading: a folder that does not exist was reported as "locked by another writer"
+    # (after the full wait) or as a bare OSError.
+    missing = str(tmp_path / "no-such-folder" / "log.json")
+    with pytest.raises(k.KeeperError) as err:
+        k.update(missing, lambda log: log, wait=0.2)
+    assert "locked by another writer" not in str(err.value)
+
+
+def test_rule_writers_at_once_lose_no_update(path):
+    # keeper_lock_loses_no_update: every writer who finished has its record in the file.
+    done = []
+
+    def writer(n):
+        for i in range(5):
+            k.request(path, RULES, "agent:%d" % n, "note %d %d" % (n, i), "notes")
+            done.append(1)
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(done) == 20 and len(k.load(path)) == 20 and k.audit(path, RULES)["ok"]
+    assert not os.path.exists(path + ".lock")

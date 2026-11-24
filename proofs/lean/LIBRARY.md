@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 255 definitions and 683 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 272 definitions and 705 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1433,3 +1433,51 @@ Theorems:
 - `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed.
 - `worker_task_attempts`: One task is tried at least once and at most `retries + 1` times.
 - Without a sentence (the name says it, or it is a helper step): `wSettle_active`, `wSettle_total`, `wStep_total`, `wSubmitted_cons`
+
+## Level 4: started
+
+`import Uncode.Level4`, namespace `Uncode.L4`. 17 definitions, 22 theorems.
+
+
+### keeper: one log in a file, shared without losing or repeating anything
+
+
+Definitions:
+
+- `kNow`: The time for the next record: the clock, but never before the last record.
+- `kStamps`: The times given to a run of records, each from what the clock said then.
+- `kIngest`: Take the slips of an inbox into the log: each one that is not there yet goes to the end.
+- `KState`: Where a request stands.
+- `KEvent`: What can happen: someone calls `act` (the process may die while the effect runs, and the effect may fail), or a person resolves a request that was left started.
+- `kStep`: One event on a request and its count of effect runs.
+- `kRunEvents`: A run of events.
+- `KPc`: How far a writer has got.
+- `KDisk`: The file, who holds the lock, and each writer's place and loaded copy.
+- `kDisk0`: Nobody has started.
+- `kStepA`: Writer A takes one step.
+- `kStepB`: Writer B takes one step.
+- `kSchedule`: A schedule says whose turn it is, step by step.
+- `kFinished`: How many writers have finished.
+- `kLockOk`: What stays true with the lock: at most one writer is inside, the one inside has a fresh copy, and the file holds one record per writer who finished.
+- `kNoLockA`: The same two writers without a lock: load, then save.
+- `kNoLockB`
+
+Theorems:
+
+- `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
+- `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
+- `keeper_times_never_go_back`: A clock that jumps back cannot put a record before an earlier one: the times in the log never go down, whatever the clock did.
+- `keeper_ingest_only_appends`: Taking slips in only adds to the end of the log: what was there is still there, in place.
+- `keeper_ingest_takes_every_slip`: Every slip in the inbox is in the log afterwards.
+- `keeper_ingest_adds_nothing_else`: Nothing gets into the log that was not already there or in the inbox.
+- `keeper_ingest_takes_no_slip_twice`: No slip is taken twice: a log without repeats stays without repeats, even when the same slip is in the inbox many times.
+- `keeper_ingest_again_changes_nothing`: A slip that comes round again changes nothing: taking the same inbox in a second time leaves the log as it was.
+- `keeper_ingest_in_pieces`: Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together.
+- `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
+- `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
+- `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.
+- `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_lock_loses_no_update`: With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.
+- `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
+- `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kLockOk_stepA`, `kLockOk_stepB`

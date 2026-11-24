@@ -30,6 +30,13 @@ Yield: [one record everyone can read and continue, with no step lost or half wri
 - **One copy.** A record kept in one place can be cut by whoever keeps it. Give the head to someone else.
 - **Two records of the same thing.** When two parties far apart each keep their own copy and add to it, the copies cannot be put back together. Let one keep the record; the others hand in slips.
 
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`keeper_*`) on small models; implementations are tested against them.
+- **The book's dates never go backwards,** even if the clock on the wall does.
+- **Every note handed in is copied into the book once, at the end.** Handing the same note in again changes nothing.
+- **A thing is done to the outside world at most once.** If you were interrupted in the middle, you do not try again: you go and look.
+- **One pen.** With it, nobody's line is lost; without it, two people writing at once lose one.
+
 ## Antidotes
 - Write "start", save, then act; write the outcome after.
 - When a step was started and nobody knows how it ended, ask a person; never retry on a guess.

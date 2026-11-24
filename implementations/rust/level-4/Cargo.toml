@@ -1,0 +1,8 @@
+[package]
+name = "uncode-level4"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level 4 in Rust, started: the rules the keeper rests on, as models"
+license = "MIT"
+
+[dependencies]

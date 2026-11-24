@@ -12,9 +12,9 @@ import sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 LEAN = os.path.join(ROOT, "proofs", "lean")
 OUT = os.path.join(LEAN, "LIBRARY.md")
-ORDER = ["LevelNeg3", "Level0", "Level1", "Level2", "Level3"]
+ORDER = ["LevelNeg3", "Level0", "Level1", "Level2", "Level3", "Level4"]
 TITLE = {"LevelNeg3": "Level −3: the mathematics under the bricks", "Level0": "Level 0: the 19 smallest bricks",
-         "Level1": "Level 1: 22 of 23 bricks", "Level2": "Level 2: started", "Level3": "Level 3: the gate"}
+         "Level1": "Level 1: 22 of 23 bricks", "Level2": "Level 2: started", "Level3": "Level 3: the gate", "Level4": "Level 4: started"}
 DECL = re.compile(r"^(theorem|def|abbrev|structure|inductive)\s+([^\s:({\[]+)")
 
 

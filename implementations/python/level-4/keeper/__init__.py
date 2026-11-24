@@ -19,6 +19,7 @@ As a command:
 
 import datetime
 import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -93,6 +94,9 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tu
             if time.monotonic() >= deadline:
                 raise KeeperError(f"keeper: {path} is locked by another writer; if none is running, delete {lock}")
             time.sleep(0.05)
+        except OSError as err:
+            # Not a lock held by someone: the folder is missing or may not be written. Waiting will not help.
+            raise KeeperError(f"keeper: cannot take the lock for {path}: {err.strerror or err}")
     try:
         log = change(load(path))
         _write(path, log)
@@ -229,11 +233,22 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     q = _find_in(rules, update(path, begin), prefix)
     try:
         result = effect(q)
+        if inspect.iscoroutine(result):
+            # act does not wait for async work, and a coroutine handed back has not run at all.
+            result.close()
+            raise KeeperError("the effect handed back async work, which act does not run; nothing was done")
     except Exception as err:  # the effect's own failure is an outcome, not a crash of the keeper
         reason = (str(err) or type(err).__name__)[:300]
         update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)))
         return {"ok": False, "reason": reason}
-    update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), result)))
+    # The effect ran. If what it gave cannot be written to the log, the log still says done,
+    # with a note in place of the result: "started" is kept for a process that died.
+    recorded = result
+    try:
+        gate._record._hash.hash_value(result)
+    except Exception:
+        recorded = {"result_not_recorded": f"a {type(result).__name__} is not plain data"}
+    update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)))
     return {"ok": True, "result": result}
 
 
@@ -306,6 +321,14 @@ def slips(inbox: str) -> list:
     return out
 
 
+def _remove(file: str) -> None:
+    """Remove a slip's file. Another keeper working on the same inbox may have removed it already."""
+    try:
+        os.remove(file)
+    except FileNotFoundError:
+        pass
+
+
 def _has_slip(log, sid: str) -> bool:
     return any(link["entry"]["detail"].get("kind") == "request" and isinstance(link["entry"]["detail"].get("data"), dict)
                and link["entry"]["detail"]["data"].get("slip") == sid for link in log)
@@ -323,29 +346,30 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
         reason = item.get("problem")
         if reason is None and _has_slip(load(path), item["id"]):  # it came round again: drop it quietly, before judging it
             report["known"] += 1
-            os.remove(item["file"])
+            _remove(item["file"])
             continue
         if reason is None and accept is not None:
             reason = accept(item["slip"])
         if reason is None:
             slip, sid = item["slip"], item["id"]
 
-            def change(log, slip=slip, sid=sid):
-                for link in log:
-                    d = link["entry"]["detail"]
-                    if d.get("kind") == "request" and isinstance(d.get("data"), dict) and d["data"].get("slip") == sid:
-                        return None
+            took = []
+
+            def change(log, slip=slip, sid=sid, took=took):
+                # Asked again inside the lock: another keeper may have taken it in the meantime.
+                if _has_slip(log, sid):
+                    return None
+                took.append(True)
                 data = {"slip": sid, "asked_at": slip["asked_at"], "payload": slip["data"]}
                 return _gate(lambda: gate.request(rules, log, slip["who"], slip["what"], slip["rule"], now(log, at), data))
 
             try:
-                before = load(path)
                 log = update(path, lambda log: change(log) or log)
-                if len(log) == len(before):
+                if not took:
                     report["known"] += 1
                 else:
                     report["taken"].append({"slip": sid, "id": _chain.head(log)})
-                os.remove(item["file"])
+                _remove(item["file"])
                 continue
             except KeeperError as err:
                 if "locked by another writer" in str(err) or "cannot read a log" in str(err) or "was cut" in str(err):
@@ -355,7 +379,7 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
         with open(refused, "w", encoding="utf-8") as fh:
             json.dump({"reason": reason, "slip": item.get("slip")}, fh, ensure_ascii=False, indent=1, sort_keys=True)
             fh.write("\n")
-        os.remove(item["file"])
+        _remove(item["file"])
         report["refused"].append({"file": refused, "reason": reason})
     return report
 

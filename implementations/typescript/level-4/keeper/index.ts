@@ -71,7 +71,10 @@ export function update(path: string, change: (log: Chain) => Chain, waitMs = 500
     try {
       closeSync(openSync(lock, 'wx', 0o600));
       break;
-    } catch {
+    } catch (e) {
+      // Only a lock that exists is worth waiting for. A missing folder, or one that may not be
+      // written, will not get better by waiting.
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw new KeeperError(`keeper: cannot take the lock for ${path}: ${(e as Error).message}`);
       if (Date.now() >= deadline) throw new KeeperError(`keeper: ${path} is locked by another writer; if none is running, delete ${lock}`);
       pause(50);
     }
@@ -163,7 +166,9 @@ export type Outcome = { ok: true; result: unknown } | { ok: false; reason: strin
 /** Carry out an allowed request, at most once. "start" is saved to the file before effect runs;
  *  effect gets the request and returns the result, or throws to report a failure. A request found
  *  started, with no outcome, is not run: a person has to find out what happened and call resolve. */
-export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string): Outcome {
+export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => Promise<unknown>, at?: string): Promise<Outcome>;
+export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string): Outcome;
+export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string): Outcome | Promise<Outcome> {
   const started = update(path, (log) => {
     const q = findIn(rules, log, prefix);
     if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
@@ -171,16 +176,34 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
     return gate.start(rules, log, q.id, now(log, at));
   });
   const q = findIn(rules, started, prefix);
+  const failed = (e: unknown): Outcome => {
+    const reason = (String((e as Error)?.message ?? e) || 'failed').slice(0, 300);
+    update(path, (log) => gate.fail(rules, log, q.id, now(log, at), reason));
+    return { ok: false, reason };
+  };
+  const done = (result: unknown): Outcome => {
+    // The effect ran. If what it gave cannot be written to the log, the log still says done, with
+    // a note in place of the result: "started" is kept for a process that died.
+    let recorded: unknown = result ?? null;
+    try {
+      hash([recorded]);
+    } catch {
+      recorded = { result_not_recorded: `a ${typeof result} is not plain data` };
+    }
+    update(path, (log) => gate.done(rules, log, q.id, now(log, at), [recorded]));
+    return { ok: true, result: result ?? null };
+  };
   let result: unknown;
   try {
     result = effect(q);
   } catch (e) {
-    const reason = (String((e as Error)?.message ?? e) || 'failed').slice(0, 300);
-    update(path, (log) => gate.fail(rules, log, q.id, now(log, at), reason));
-    return { ok: false, reason };
+    return failed(e);
   }
-  update(path, (log) => gate.done(rules, log, q.id, now(log, at), [result ?? null]));
-  return { ok: true, result: result ?? null };
+  // An effect that hands back a promise is still running: its outcome is recorded when it ends.
+  if (result !== null && typeof result === 'object' && typeof (result as { then?: unknown }).then === 'function') {
+    return (result as Promise<unknown>).then(done, failed);
+  }
+  return done(result);
 }
 
 /** A person records how a started request ended, after checking the outside world. */
@@ -239,6 +262,15 @@ export function slips(inbox: string): SlipFile[] {
   return out;
 }
 
+/** Remove a slip's file. Another keeper working on the same inbox may have removed it already. */
+const remove = (file: string): void => {
+  try {
+    unlinkSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+};
+
 const hasSlip = (log: Chain, id: string): boolean =>
   log.some((l) => { const d = (l.entry as { detail: { kind?: string; data?: { slip?: string } | null } }).detail; return d.kind === 'request' && d.data?.slip === id; });
 
@@ -251,21 +283,23 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
   for (const item of slips(inbox)) {
     if ('slip' in item && hasSlip(load(path), item.id)) { // it came round again: drop it quietly, before judging it
       report.known++;
-      unlinkSync(item.file);
+      remove(item.file);
       continue;
     }
     let reason: string | null | undefined = 'problem' in item ? item.problem : accept ? accept(item.slip) : null;
     if (!reason && 'slip' in item) {
       const { slip, id } = item;
       try {
-        const before = load(path).length;
+        let took = false;
         const log = update(path, (log) => {
-          const known = log.some((l) => { const d = (l.entry as { detail: { kind?: string; data?: { slip?: string } } }).detail; return d.kind === 'request' && d.data?.slip === id; });
-          return known ? log : gate.request(rules, log, slip.who, slip.what, slip.rule, now(log, at), { slip: id, asked_at: slip.asked_at, payload: slip.data });
+          // Asked again inside the lock: another keeper may have taken it in the meantime.
+          if (hasSlip(log, id)) return log;
+          took = true;
+          return gate.request(rules, log, slip.who, slip.what, slip.rule, now(log, at), { slip: id, asked_at: slip.asked_at, payload: slip.data });
         });
-        if (log.length === before) report.known++;
+        if (!took) report.known++;
         else report.taken.push({ slip: id, id: head(log) });
-        unlinkSync(item.file);
+        remove(item.file);
         continue;
       } catch (e) {
         const msg = (e as Error).message;
@@ -275,7 +309,7 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
     }
     const refused = item.file.slice(0, -'.json'.length) + '.refused.json';
     writeFileSync(refused, JSON.stringify({ reason, slip: 'slip' in item ? item.slip : null }, null, 1) + '\n');
-    unlinkSync(item.file);
+    remove(item.file);
     report.refused.push({ file: refused, reason: reason as string });
   }
   return report;

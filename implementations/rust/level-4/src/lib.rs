@@ -1,0 +1,6 @@
+//! uncode.it level 4 in Rust, started. Level 4 is where bricks meet files, clocks and other
+//! machines. This workspace takes no dependencies and the standard library has no JSON, so the
+//! keeper itself is not written here: what is here are the models its rules are proved on.
+//! Specs: `specs/level-4/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level4.lean`.
+
+pub mod keeper;

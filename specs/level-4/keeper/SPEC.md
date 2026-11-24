@@ -77,8 +77,8 @@ Where:
 |---|---|
 | Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
 | TypeScript, Go | the brick |
-| Rust | not written: the standard library has no JSON, and this workspace takes no dependencies |
-| lunna | not written: lunna cannot read or write files, by design |
+| Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The four models its rules are proved on are (`level-4/src/keeper.rs`) |
+| lunna | the keeper is not written: lunna cannot read or write files, by design. The four models are (`level-4/keeper.lunna`) |
 
 ## What it does not do
 - **One keeper.** The lock orders writers on one disk, and slips let any number of others ask. But
@@ -91,10 +91,43 @@ Where:
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
   keeper. Read a command someone else proposed before running it.
 - **At most once, not exactly once**, as in the gate.
-- **No proof in Lean.** Atomic rename and file locks are promises of the operating system, not
+- **No proof of the file system.** Its own rules are proved on models (see "Rules proved" below). Atomic rename and file locks are promises of the operating system, not
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
 
 ## Why It Exists
 The first real use of the gate needed about 250 lines to store the log, find a request and handle
 the key, and nolo had written the same things for itself. This is that code, once.
+
+## Rules proved (24 Nov 2026)
+Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on four small models, one for each thing the keeper adds to the gate. The code is tested against these rules, not proved. Assumed, not proved: a rename replaces a file whole, a lock file lets one writer in, and two different slips do not get the same name.
+
+**The clock** (times are numbers)
+- **The time given to a record is never before the last record,** whatever the clock says; when the clock has not gone back, it is the clock's.
+- **The times in the log never go down.**
+
+**Slips** (a slip is its name; the log is a list of them)
+- **Taking slips in only adds to the end of the log.**
+- **Every slip in the inbox is in the log afterwards, and nothing else is added.**
+- **No slip is taken twice,** even when it is in the inbox many times.
+- **Taking the same inbox in again changes nothing.**
+- **Slips can arrive in pieces:** two inboxes one after the other is both together.
+
+**Acting** (one request and a count of how often its effect ran)
+- **The effect runs at most once,** whatever is called, in whatever order, however often the process dies.
+- **A request already started is not run again.** If the process dies while the effect runs, the request stays started and only a person's `resolve` moves it.
+- **A request that is started, done or failed had its effect run exactly once;** one still allowed has not been run.
+
+**The lock** (two writers who each load, add one record, and save)
+- **With the lock no update is lost:** in whatever order the two take their steps, the file holds one record for each writer who finished. At most one writer is ever between loading and saving.
+- **Without the lock an update is lost:** there is an order of steps after which both have finished and the file holds one record.
+
+### Fixed (each was reproduced before the fix)
+- **TypeScript and Python: two keepers working on one inbox tripped over each other.** The second found a slip already taken, tried to remove a file the first had removed, and crashed. A file that is already gone is now fine. In all three languages "taken" or "known" is now decided inside the lock, not by comparing lengths before and after (seen by reading; not reproduced).
+- **All three: a result that is not plain data left the request "started".** The effect had run and succeeded. The log now says done, with `{result_not_recorded: ...}` in place of the result; the caller still gets the result. "Started" is kept for a process that died.
+- **All three: a lock that cannot be taken for another reason says so, at once.** Before, a missing folder was reported as "locked by another writer" after five seconds (TypeScript, Go) or as a bare OSError (Python).
+- **TypeScript: an effect that hands back a promise is waited for.** `act` then returns a promise of the outcome, and records done or failed when the effect ends. Before, the request was left started and a later failure was lost.
+- **Python: an effect that hands back a coroutine is recorded as failed, "nothing was done".** `act` is not async and a coroutine handed back has not run. Before, the request was left started.
+- **Go: an effect that panics is recorded as failed,** as an effect that throws is in the other two. Before, the panic took the program down and left the request started.
+
+No existing test was changed.
