@@ -139,7 +139,7 @@ class Machine:
     Created via :func:`state_machine`.
     """
 
-    def __init__(self, config: MachineConfig):
+    def __init__(self, config: MachineConfig, saved: Optional[Dict[str, Any]] = None):
         if config.initial not in config.states:
             raise ValueError(
                 f"Initial state {config.initial!r} is not defined in states"
@@ -151,6 +151,13 @@ class Machine:
         self._initial_state = config.initial
         self._initial_context: Context = copy.deepcopy(config.context)
         self._emitter = Emitter()
+        if saved is not None:
+            # Resumed from what to_json() gave. reset() still goes back to the configuration's start.
+            if saved.get('state') not in config.states:
+                raise ValueError(f"Saved state {saved.get('state')!r} is not defined in states")
+            self._state = saved['state']
+            if saved.get('context') is not None:
+                self._context = copy.deepcopy(saved['context'])
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -175,7 +182,14 @@ class Machine:
                 )
             )
 
-        transition = _resolve_transition(raw)
+        try:
+            transition = _resolve_transition(raw)
+        except (ValueError, KeyError, TypeError) as e:
+            return err(Exception(f"Transition for event {event!r} is not well formed: {e}"))
+
+        # The arrow must point at a defined state (asked before the guard, as `can` does)
+        if transition.target not in self._config.states:
+            return err(Exception(f"Target state {transition.target!r} is not defined"))
 
         # Check guard
         if transition.guard is not None:
@@ -190,28 +204,28 @@ class Machine:
                     )
                 )
 
-        # Validate target
-        if transition.target not in self._config.states:
-            return err(Exception(f"Target state {transition.target!r} is not defined"))
-
         from_state = self._state
         to_state = transition.target
-
-        # 1. Exit effect
-        if state_conf.exit is not None:
-            state_conf.exit(self._context)
-
-        # 2. Action (can mutate context)
-        if transition.action is not None:
-            transition.action(self._context, payload)
-
-        # 3. Update state
-        self._state = to_state
-
-        # 4. Entry effect
         target_conf = self._config.states[to_state]
-        if target_conf.entry is not None:
-            target_conf.entry(self._context)
+
+        # A move happens whole or not at all. If leaving, the action or entering fails, the
+        # machine is put back as it was, context included, and the failure comes back as an
+        # error. The context dict itself is kept, so a reference a caller holds stays valid.
+        # What an effect already did to the outside world cannot be undone.
+        before = copy.deepcopy(self._context)
+        try:
+            if state_conf.exit is not None:      # 1. leave
+                state_conf.exit(self._context)
+            if transition.action is not None:    # 2. the arrow's action
+                transition.action(self._context, payload)
+            self._state = to_state               # 3. the state changes
+            if target_conf.entry is not None:    # 4. enter
+                target_conf.entry(self._context)
+        except Exception as e:
+            self._state = from_state
+            self._context.clear()
+            self._context.update(before)
+            return err(e)
 
         # 5. Emit transition
         self._emitter.emit(
@@ -244,7 +258,13 @@ class Machine:
         raw = state_conf.on.get(event)
         if raw is None:
             return False
-        transition = _resolve_transition(raw)
+        # The same questions send asks, so the two never disagree.
+        try:
+            transition = _resolve_transition(raw)
+        except (ValueError, KeyError, TypeError):
+            return False
+        if transition.target not in self._config.states:
+            return False
         if transition.guard is not None:
             try:
                 return bool(transition.guard(self._context, payload))
@@ -279,6 +299,7 @@ def state_machine(
     initial: str,
     states: Dict[str, Any],
     context: Optional[Context] = None,
+    saved: Optional[Dict[str, Any]] = None,
 ) -> Machine:
     """
     Create a state machine.
@@ -306,7 +327,7 @@ def state_machine(
         m.state()                  # 'green'
     """
     config = MachineConfig(initial=initial, states=states, context=context)
-    return Machine(config)
+    return Machine(config, saved)
 
 
 __all__ = [

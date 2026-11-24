@@ -79,8 +79,28 @@ function resolveTransition<C extends Context>(
   return raw as { target: string; guard?: (ctx: C, payload: unknown) => boolean; action?: (ctx: C, payload: unknown) => void }
 }
 
-const cloneContext = <C extends Context>(ctx: C): C =>
-  JSON.parse(JSON.stringify(ctx)) as C
+/**
+ * A copy of the context that shares nothing with the original. Dates, NaN, maps and sets are
+ * kept as they are. A context holding something that cannot be copied this way (a function)
+ * falls back to a JSON copy.
+ */
+const cloneContext = <C extends Context>(ctx: C): C => {
+  try {
+    return structuredClone(ctx)
+  } catch {
+    return JSON.parse(JSON.stringify(ctx)) as C
+  }
+}
+
+/** A key the object itself has. `toString` and `constructor` are not states or events. */
+const own = <T>(obj: Readonly<Record<string, T>> | undefined, key: string): T | undefined =>
+  obj !== undefined && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined
+
+/** What `toJSON()` gives, and what a machine can be resumed from. */
+export interface SavedMachine<C extends Context = Context> {
+  readonly state: string
+  readonly context?: C
+}
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
@@ -99,13 +119,20 @@ const cloneContext = <C extends Context>(ctx: C): C =>
  */
 export function stateMachine<C extends Context = Context>(
   config: MachineConfig<C>,
+  saved?: SavedMachine<C>,
 ): Machine<C> {
-  if (!config.states[config.initial]) {
+  if (!own(config.states, config.initial)) {
     throw new Error(`Initial state '${config.initial}' is not defined in states`)
   }
-
-  let currentState = config.initial
-  let currentContext: C = config.context ? cloneContext(config.context) : ({} as C)
+  if (saved !== undefined && !own(config.states, saved.state)) {
+    throw new Error(`Saved state '${saved.state}' is not defined in states`)
+  }
+  // Resumed from what toJSON() gave: the saved state and context. reset() still goes back to
+  // the configuration's own start.
+  let currentState = saved?.state ?? config.initial
+  let currentContext: C = saved?.context !== undefined
+    ? cloneContext(saved.context)
+    : config.context ? cloneContext(config.context) : ({} as C)
 
   const initialState = config.initial
   const initialContext: C = config.context ? cloneContext(config.context) : ({} as C)
@@ -114,35 +141,49 @@ export function stateMachine<C extends Context = Context>(
 
   return {
     send(event: string, payload?: unknown): Result<string, Error> {
-      const stateConf = config.states[currentState]
+      const stateConf = own(config.states, currentState)
       if (!stateConf) {
         return err(new Error(`State '${currentState}' is not defined`))
       }
-
-      const raw = stateConf.on?.[event]
+      const raw = own(stateConf.on, event)
       if (raw === undefined) {
         return err(new Error(`No transition for event '${event}' in state '${currentState}'`))
       }
-
       const transition = resolveTransition(raw)
-
-      if (transition.guard && !transition.guard(currentContext, payload ?? null)) {
-        return err(new Error(`Guard rejected event '${event}' in state '${currentState}'`))
-      }
-
-      if (!config.states[transition.target]) {
+      const targetConf = own(config.states, transition.target)
+      if (!targetConf) {
         return err(new Error(`Target state '${transition.target}' is not defined`))
+      }
+      let passes = true
+      if (transition.guard) {
+        try {
+          passes = Boolean(transition.guard(currentContext, payload ?? null))
+        } catch (error) {
+          return err(new Error(`Guard for event '${event}' failed: ${error instanceof Error ? error.message : String(error)}`))
+        }
+      }
+      if (!passes) {
+        return err(new Error(`Guard rejected event '${event}' in state '${currentState}'`))
       }
 
       const fromState = currentState
       const toState = transition.target
+      // A move happens whole or not at all. If leaving, the action or entering fails, the
+      // machine is put back as it was, context included, and the failure comes back as an error.
+      // What an effect already did to the outside world cannot be undone.
+      const before = cloneContext(currentContext)
+      try {
+        stateConf.exit?.(currentContext)
+        transition.action?.(currentContext, payload ?? null)
+        currentState = toState
+        targetConf.entry?.(currentContext)
+      } catch (error) {
+        currentState = fromState
+        currentContext = before
+        return err(error instanceof Error ? error : new Error(String(error)))
+      }
 
-      stateConf.exit?.(currentContext)
-      transition.action?.(currentContext, payload ?? null)
-      currentState = toState
-      config.states[toState].entry?.(currentContext)
       events.emit('transition', { from: fromState, to: toState, event })
-
       return ok(currentState)
     },
 
@@ -153,12 +194,13 @@ export function stateMachine<C extends Context = Context>(
     matches: (state: string) => currentState === state,
 
     can(event: string, payload?: unknown): boolean {
-      const stateConf = config.states[currentState]
-      const raw = stateConf?.on?.[event]
+      const raw = own(own(config.states, currentState)?.on, event)
       if (raw === undefined) return false
       const transition = resolveTransition(raw as TransitionTarget<C>)
+      // The same questions send asks, so the two never disagree.
+      if (!own(config.states, transition.target)) return false
       if (transition.guard) {
-        try { return transition.guard(currentContext, payload ?? null) } catch { return false }
+        try { return Boolean(transition.guard(currentContext, payload ?? null)) } catch { return false }
       }
       return true
     },

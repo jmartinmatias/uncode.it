@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 58,
-  "theorems": 650,
-  "definitions": 235,
+  "bricks": 59,
+  "theorems": 659,
+  "definitions": 242,
   "links_between_bricks": 51
  },
  "bricks": [
@@ -9584,6 +9584,194 @@
     "L2/record",
     "L3/gate"
    ],
+   "used_by": []
+  },
+  {
+   "id": "L3/state-machine",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "state-machine",
+   "plain": "Only the allowed moves happen",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Move",
+     "full": "Uncode.L3.Move",
+     "says": "One arrow of the table: where to, under which condition, and what it does to the context.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "Table",
+     "full": "Uncode.L3.Table",
+     "says": "A machine's description: the table, and what leaving and entering each state does to the context.",
+     "uses": [
+      "Uncode.L3.Move"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mSend",
+     "full": "Uncode.L3.mSend",
+     "says": "Send an event.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mCan",
+     "full": "Uncode.L3.mCan",
+     "says": "Whether an event would be accepted now.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mAfter",
+     "full": "Uncode.L3.mAfter",
+     "says": "The machine after an event: moved if accepted, exactly as it was if refused.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mSend"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mRun",
+     "full": "Uncode.L3.mRun",
+     "says": "The machine after a list of events, refused ones changing nothing.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mAfter"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mNotices",
+     "full": "Uncode.L3.mNotices",
+     "says": "The notices given out along the way: one `(from, to, event)` for each accepted event.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_can_agrees_with_send",
+     "full": "Uncode.L3.machine_can_agrees_with_send",
+     "says": "`can` and `send` never disagree: an event is accepted exactly when `can` says so.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mCan",
+      "Uncode.L3.mSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_refused_changes_nothing",
+     "full": "Uncode.L3.machine_refused_changes_nothing",
+     "says": "A refused event changes nothing: not the state, not the context.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mAfter",
+      "Uncode.L3.mCan",
+      "Uncode.L3.mSend",
+      "Uncode.L3.machine_can_agrees_with_send"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_only_defined_moves",
+     "full": "Uncode.L3.machine_only_defined_moves",
+     "says": "Only arrows of the table are taken: an accepted event has an arrow from the current state, its guard passed, and the machine is now at that arrow's target.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_exit_then_action_then_entry",
+     "full": "Uncode.L3.machine_exit_then_action_then_entry",
+     "says": "On an accepted event the context is changed in this order: leave the old state, do the arrow's action, enter the new state.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_stays_in_known_states",
+     "full": "Uncode.L3.machine_stays_in_known_states",
+     "says": "If every arrow of the table points at a known state, a machine that starts in a known state is in a known state after any events whatever.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mAfter",
+      "Uncode.L3.mRun",
+      "Uncode.L3.mSend",
+      "Uncode.L3.machine_only_defined_moves"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_run_can_be_resumed",
+     "full": "Uncode.L3.machine_run_can_be_resumed",
+     "says": "Running two lists of events one after the other is running them joined: a machine can be stopped and picked up again at any point without changing where it ends.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mAfter",
+      "Uncode.L3.mRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_no_way_out_is_final",
+     "full": "Uncode.L3.machine_no_way_out_is_final",
+     "says": "A state with no arrows out is final: the machine stays there, context and all, whatever is sent.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mAfter",
+      "Uncode.L3.mRun",
+      "Uncode.L3.mSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_every_notice_is_a_move",
+     "full": "Uncode.L3.machine_every_notice_is_a_move",
+     "says": "Every notice is an arrow of the table that was really taken, and there is never more than one notice per event sent.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mNotices",
+      "Uncode.L3.mSend",
+      "Uncode.L3.machine_only_defined_moves"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_without_guards_ignores_the_context",
+     "full": "Uncode.L3.machine_without_guards_ignores_the_context",
+     "says": "With no guards, where the machine goes does not depend on the context: the states it passes through are decided by the events alone.",
+     "uses": [
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.mAfter",
+      "Uncode.L3.mRun",
+      "Uncode.L3.mSend"
+     ]
+    }
+   ],
+   "builds_on": [],
    "used_by": []
   }
  ]

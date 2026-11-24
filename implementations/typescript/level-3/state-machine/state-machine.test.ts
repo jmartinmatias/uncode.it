@@ -352,6 +352,94 @@ async function run() {
     return run() === run()
   })
 
+  // ── Rules proved in Lean (state-machine section of proofs/lean/Uncode/Level3.lean), about a
+  // model. These tests hold this code to them; they do not prove the code.
+  type Ctx = { n: number; ready: boolean; log: string[] }
+  const doorConfig = () => ({
+    initial: 'closed',
+    context: { n: 0, ready: false, log: [] as string[] },
+    states: {
+      closed: { exit: (c: Ctx) => { c.log.push('exit closed') }, on: {
+        OPEN: { target: 'open', guard: (c: Ctx) => c.ready, action: (c: Ctx) => { c.n++; c.log.push('action') } },
+        ARM: { target: 'closed', action: (c: Ctx) => { c.ready = true } },
+        LOST: 'nowhere', BAD: 'toString' } },
+      open: { entry: (c: Ctx) => { c.log.push('enter open') }, on: { CLOSE: 'closed' } },
+      sealed: {},
+    },
+  })
+  const door = (saved?: { state: string; context?: Ctx }) => stateMachine<Ctx>(doorConfig() as never, saved)
+  const isOk = (r: unknown) => (r as { kind: string }).kind === 'ok'
+  const snap = (m: ReturnType<typeof door>) => JSON.stringify(m.toJSON())
+
+  await test('R1: can and send never disagree, for every event in every state', () => {
+    const events = ['OPEN', 'ARM', 'LOST', 'BAD', 'CLOSE', 'toString', 'constructor', '__proto__', 'nope']
+    for (const prep of [[], ['ARM'], ['ARM', 'OPEN']]) {
+      for (const e of events) {
+        const m = door(); prep.forEach(p => m.send(p))
+        const can = m.can(e)
+        if (can !== isOk(m.send(e))) return false
+      }
+    }
+    return true
+  })
+  await test('R2: a refused event changes nothing: not the state, not the context', () => {
+    for (const e of ['OPEN', 'LOST', 'BAD', 'toString', 'nope']) {
+      const m = door(); const before = snap(m)
+      if (isOk(m.send(e)) || snap(m) !== before) return false
+    }
+    return true
+  })
+  await test('R3: the machine never leaves the states that are defined', () => {
+    const m = door(); const known = ['closed', 'open', 'sealed']
+    for (const e of ['BAD', 'LOST', 'ARM', 'OPEN', 'toString', 'CLOSE', 'constructor', 'OPEN', 'LOST']) {
+      m.send(e); if (!known.includes(m.state())) return false
+    }
+    let refusedInitial = false
+    try { stateMachine({ initial: 'constructor', states: {} }) } catch { refusedInitial = true }
+    return refusedInitial
+  })
+  await test('R4: on an accepted event: leave, then the action, then enter', () => {
+    const m = door(); m.send('ARM'); m.send('OPEN')
+    return JSON.stringify(m.context().log) === JSON.stringify(['exit closed', 'exit closed', 'action', 'enter open']) && m.context().n === 1
+  })
+  await test('R5: a state with no way out is final', () => {
+    const m = door({ state: 'sealed' }); const before = snap(m)
+    for (const e of ['OPEN', 'ARM', 'CLOSE', 'LOST']) m.send(e)
+    return snap(m) === before
+  })
+  await test('R6: one notice per accepted event, each an arrow of the table', () => {
+    const m = door(); const notices: { from: string; to: string; event: string }[] = []
+    m.on('transition', n => notices.push(n))
+    const sent = ['OPEN', 'ARM', 'LOST', 'OPEN', 'OPEN', 'CLOSE', 'nope']
+    const accepted = sent.filter(e => isOk(m.send(e)))
+    return notices.length === accepted.length && JSON.stringify(notices.map(n => n.event)) === JSON.stringify(accepted)
+      && JSON.stringify(notices.map(n => n.from + '>' + n.to)) === JSON.stringify(['closed>closed', 'closed>open', 'open>closed'])
+  })
+  await test('R7: a machine saved and resumed ends where the uninterrupted one does', () => {
+    const events = ['ARM', 'OPEN', 'CLOSE', 'ARM', 'OPEN']
+    const whole = door(); events.forEach(e => whole.send(e))
+    const first = door(); events.slice(0, 2).forEach(e => first.send(e))
+    const resumed = door(JSON.parse(JSON.stringify(first.toJSON()))); events.slice(2).forEach(e => resumed.send(e))
+    let refused = false
+    try { door({ state: 'nowhere' }) } catch { refused = true }
+    return snap(resumed) === snap(whole) && refused
+  })
+  await test('R8: a move happens whole or not at all: an effect that fails puts the machine back', () => {
+    const m = stateMachine<{ n: number }>({
+      initial: 'a', context: { n: 0 },
+      states: { a: { exit: c => { c.n = 99 }, on: { GO: { target: 'b', action: () => { throw new Error('boom') } }, IN: 'c' } },
+        b: {}, c: { entry: () => { throw new Error('no entry') } } },
+    })
+    const seen: unknown[] = []; m.on('transition', n => seen.push(n))
+    const r1 = m.send('GO'), r2 = m.send('IN')
+    return !isOk(r1) && !isOk(r2) && m.state() === 'a' && m.context().n === 0 && seen.length === 0
+  })
+  await test('R9: the context keeps dates and NaN', () => {
+    const m = stateMachine({ initial: 'a', states: { a: {} }, context: { when: new Date(5), n: NaN } })
+    const c = m.context() as { when: Date; n: number }
+    return c.when instanceof Date && c.when.getTime() === 5 && Number.isNaN(c.n)
+  })
+
   // ── Summary ───────────────────────────────────────────────────────────────
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)

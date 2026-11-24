@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 235 definitions and 650 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 242 definitions and 659 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 14 definitions, 31 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 21 definitions, 40 theorems.
 
 
 ### gate
@@ -1356,3 +1356,28 @@ Theorems:
 - `gate_done_was_approved_and_signed`: The trust column with signatures: a signed log that replays to "done" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.
 - `gate_a_wrong_signature_spoils_the_log`: A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.
 - `gate_on_a_record_log`: In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.
+
+### state-machine: only the allowed moves happen
+
+
+Definitions:
+
+- `Move`: One arrow of the table: where to, under which condition, and what it does to the context.
+- `Table`: A machine's description: the table, and what leaving and entering each state does to the context.
+- `mSend`: Send an event.
+- `mCan`: Whether an event would be accepted now.
+- `mAfter`: The machine after an event: moved if accepted, exactly as it was if refused.
+- `mRun`: The machine after a list of events, refused ones changing nothing.
+- `mNotices`: The notices given out along the way: one `(from, to, event)` for each accepted event.
+
+Theorems:
+
+- `machine_can_agrees_with_send`: `can` and `send` never disagree: an event is accepted exactly when `can` says so.
+- `machine_refused_changes_nothing`: A refused event changes nothing: not the state, not the context.
+- `machine_only_defined_moves`: Only arrows of the table are taken: an accepted event has an arrow from the current state, its guard passed, and the machine is now at that arrow's target.
+- `machine_exit_then_action_then_entry`: On an accepted event the context is changed in this order: leave the old state, do the arrow's action, enter the new state.
+- `machine_stays_in_known_states`: If every arrow of the table points at a known state, a machine that starts in a known state is in a known state after any events whatever.
+- `machine_run_can_be_resumed`: Running two lists of events one after the other is running them joined: a machine can be stopped and picked up again at any point without changing where it ends.
+- `machine_no_way_out_is_final`: A state with no arrows out is final: the machine stays there, context and all, whatever is sent.
+- `machine_every_notice_is_a_move`: Every notice is an arrow of the table that was really taken, and there is never more than one notice per event sent.
+- `machine_without_guards_ignores_the_context`: With no guards, where the machine goes does not depend on the context: the states it passes through are decided by the events alone.

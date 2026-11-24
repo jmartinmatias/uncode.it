@@ -1,0 +1,35 @@
+# state-machine: only the allowed moves happen. A machine is {state, ctx}. The table is a list of
+# arrows {from, on, to, guard, action}; leaving and entering a state can change the context too.
+# lunna has no side effects, so "effects" are functions on the context. The laws are the ones
+# proved in Lean (state-machine section of Level3.lean).
+fn arrow(from, on, to, guard, action) = {action: action, from: from, guard: guard, on: on, to: to}
+fn find(table, s, e) = fold(table.arrows, nothing, (found, a) => if found != nothing then found else if a.from == s && a.on == e then a else nothing)
+# Send an event: the machine after it, or nothing when it is refused.
+fn send(table, m, e) = let a = find(table, m.state, e) in if a == nothing then nothing else if !a.guard(m.ctx) then nothing else {ctx: table.entry(a.to, a.action(table.exit(m.state, m.ctx))), state: a.to}
+fn can(table, m, e) = let a = find(table, m.state, e) in a != nothing && a.guard(m.ctx)
+fn after(table, m, e) = let r = send(table, m, e) in if r == nothing then m else r
+fn run(table, m, es) = fold(es, m, (acc, e) => after(table, acc, e))
+fn notices(table, m, es) = fold(es, {m: m, out: []}, (a, e) => let r = send(table, a.m, e) in if r == nothing then a else {m: r, out: a.out + [{event: e, from: a.m.state, to: r.state}]}).out
+fn nat(n) = if n < 0 then 0 - n else n
+# A door: closed, open, sealed. OPEN needs the context to be ready; ARM makes it ready.
+fn door() = {arrows: [arrow("closed", "OPEN", "open", c => c.ready, c => {log: c.log + ["action"], n: c.n + 1, ready: c.ready}), arrow("closed", "ARM", "closed", c => true, c => {log: c.log, n: c.n, ready: true}), arrow("open", "CLOSE", "closed", c => true, c => c)], entry: (s, c) => if s == "open" then {log: c.log + ["enter open"], n: c.n, ready: c.ready} else c, exit: (s, c) => if s == "closed" then {log: c.log + ["exit closed"], n: c.n, ready: c.ready} else c}
+fn start() = {ctx: {log: [], n: 0, ready: false}, state: "closed"}
+fn event(k) = let i = nat(k) % 5 in if i == 0 then "OPEN" else if i == 1 then "ARM" else if i == 2 then "CLOSE" else if i == 3 then "LOST" else "nope"
+fn events(seed, size) = map(range(nat(size) % 7), i => event(nat(seed) + i * 3))
+fn known(s) = s == "closed" || s == "open" || s == "sealed"
+
+test "S1, S2: starts closed; a valid move" = start().state == "closed" && after(door(), start(), "ARM").state == "closed" && run(door(), start(), ["ARM", "OPEN"]).state == "open"
+test "S3: an event with no arrow is refused and changes nothing" = send(door(), start(), "nope") == nothing && after(door(), start(), "nope") == start()
+test "S4, S5: the guard blocks, then allows" = send(door(), start(), "OPEN") == nothing && run(door(), start(), ["ARM", "OPEN"]).ctx.n == 1
+test "S7: leave, then the action, then enter" = run(door(), start(), ["ARM", "OPEN"]).ctx.log == ["exit closed", "exit closed", "action", "enter open"]
+test "S8: can" = can(door(), start(), "ARM") && !can(door(), start(), "OPEN") && !can(door(), start(), "CLOSE")
+test "S10: a notice for each move" = notices(door(), start(), ["OPEN", "ARM", "OPEN", "nope", "CLOSE"]) == [{event: "ARM", from: "closed", to: "closed"}, {event: "OPEN", from: "closed", to: "open"}, {event: "CLOSE", from: "open", to: "closed"}]
+law can_agrees_with_send(seed: Int, size: Int, k: Int) = let m = run(door(), start(), events(seed, size)) in can(door(), m, event(k)) == (send(door(), m, event(k)) != nothing) proved "machine_can_agrees_with_send"
+law a_refused_event_changes_nothing(seed: Int, size: Int, k: Int) = let m = run(door(), start(), events(seed, size)) in can(door(), m, event(k)) || after(door(), m, event(k)) == m proved "machine_refused_changes_nothing"
+law only_defined_moves(seed: Int, size: Int, k: Int) = let m = run(door(), start(), events(seed, size)) in let r = send(door(), m, event(k)) in r == nothing || (let a = find(door(), m.state, event(k)) in a != nothing && a.guard(m.ctx) && r.state == a.to) proved "machine_only_defined_moves"
+law exit_then_action_then_entry(seed: Int, size: Int, k: Int) = let t = door() in let m = run(t, start(), events(seed, size)) in let a = find(t, m.state, event(k)) in a == nothing || !a.guard(m.ctx) || send(t, m, event(k)) == {ctx: t.entry(a.to, a.action(t.exit(m.state, m.ctx))), state: a.to} proved "machine_exit_then_action_then_entry"
+law stays_in_known_states(seed: Int, size: Int) = known(run(door(), start(), events(seed, size)).state) proved "machine_stays_in_known_states"
+law a_run_can_be_resumed(a: Int, b: Int, size: Int) = run(door(), start(), events(a, size) + events(b, size)) == run(door(), run(door(), start(), events(a, size)), events(b, size)) proved "machine_run_can_be_resumed"
+law no_way_out_is_final(seed: Int, size: Int, n: Int) = let m = {ctx: {log: [], n: n, ready: true}, state: "sealed"} in run(door(), m, events(seed, size)) == m proved "machine_no_way_out_is_final"
+law every_notice_is_a_move(seed: Int, size: Int) = let ns = notices(door(), start(), events(seed, size)) in len(ns) <= len(events(seed, size)) && all(ns, n => let a = find(door(), n.from, n.event) in a != nothing && a.to == n.to) proved "machine_every_notice_is_a_move"
+law without_guards_the_context_does_not_decide(seed: Int, size: Int, n: Int) = let t = {arrows: [arrow("a", "OPEN", "b", c => true, c => c + 1), arrow("b", "CLOSE", "a", c => true, c => c * 2), arrow("b", "ARM", "b", c => true, c => c)], entry: (s, c) => c + 1, exit: (s, c) => c} in run(t, {ctx: n, state: "a"}, events(seed, size)).state == run(t, {ctx: 0, state: "a"}, events(seed, size)).state proved "machine_without_guards_ignores_the_context"

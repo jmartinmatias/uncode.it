@@ -44,3 +44,44 @@ machine.reset()                → void (back to initial state + context)
 - Deterministic: same state + event + context = same result
 - Serializable: machine.toJSON() → { state, context } for persistence
 - Restorable: stateMachine(config, savedState) to resume
+
+
+## Rules proved (24 Nov 2026)
+Proved in Lean about a model (`machine_*` in `proofs/lean/Uncode/Level3.lean`): a table that says, for each state and event, where the machine goes, under which guard and with which action, plus what leaving and entering a state does to the context. The code is tested against these rules, not proved. Effects on the outside world, listeners, and effects that fail halfway are outside the model.
+
+- **`can` and `send` never disagree.** An event is accepted exactly when `can` says so.
+- **A refused event changes nothing:** not the state, not the context.
+- **Only arrows of the table are taken.** An accepted event has an arrow from the current state, its guard passed, and the machine is at that arrow's target.
+- **On an accepted event the context changes in this order:** leave the old state, do the arrow's action, enter the new state.
+- **A machine that starts in a defined state is in a defined state after any events whatever**, when every arrow points at a defined state.
+- **A run can be stopped and resumed** at any point without changing where it ends. This is what save and restore rest on.
+- **A state with no arrows out is final:** the machine stays there, context and all.
+- **Every notice is an arrow that was really taken**, and there is never more than one notice per event sent.
+- **With no guards, where the machine goes does not depend on the context.**
+
+"Deterministic: same state + event + context = same result" is true of the model by construction, since `send` is a function; it is not a separate theorem.
+
+### Where the scenarios and this file pull apart
+Scenario S5 writes `m.context().ready = true` and expects the next `send` to see it. This file says the context is mutable and does not say whether `context()` hands out the machine's own data or a copy. TypeScript and Go hand out a copy, so S5 cannot work there as written; Python hands out the machine's own dict.
+
+### Fixed (each was reproduced before the fix)
+- **TypeScript: names such as `toString` and `constructor` counted as defined states and events.** `can("toString")` said yes; an arrow to `"toString"` moved the machine into a state that does not exist; `initial: "constructor"` was accepted. Only a configuration's own entries count now.
+- **TypeScript and Python: `can` said yes and `send` then failed** for an arrow that points at a state the configuration does not define. Both now ask the same questions.
+- **Go: an arrow to an undefined state was taken.** The machine moved there and every later event failed. It is now refused and the machine stays where it was.
+- **TypeScript and Python: an effect that failed left half a move behind.** A failing action came out as an exception after the exit effect had already run on the context; a failing entry left the machine in the new state with no notice. A move now happens whole or not at all: the state and the context are put back and `send` returns the error.
+- **Go: a guard or effect that panicked left the machine locked for ever.** Every later call hung. The lock is now always released, the machine is put back, and `ErrEffectFailed` comes out.
+- **TypeScript and Python: there was no way to resume from a saved state**, which this file promises ("Restorable"). `stateMachine(config, saved)` and `state_machine(..., saved=...)` now do it, and refuse a saved state the configuration does not define.
+- **TypeScript: the context was copied through JSON**, so a date became text and NaN became null. It is now copied as it is.
+
+### Choices made where this spec was silent
+- **A failing effect puts the machine back, but cannot undo what the effect did outside.** If `exit` sent an email and `entry` then failed, the email is sent and the machine is back in the old state.
+- **A guard that fails with an error refuses the event.** `can` says no, `send` returns an error.
+
+### Still different between languages, not changed
+- **Go runs the `Entry` of the initial state when the machine is created and on `Reset`; TypeScript and Python do not.**
+- **Go does not check that `Initial`, or a restored state, is defined; TypeScript and Python refuse.**
+- **Go's guard and effects see only the context, not the event's payload.**
+- **In Go, an effect that calls back into the machine it belongs to waits for ever**, because the machine is locked while effects run.
+- **Go notifies listeners when a guard blocks an event (`OnGuardBlock`); the others do not.**
+
+Rust and lunna hold the model: a machine is a plain value, and `send` gives the next one.

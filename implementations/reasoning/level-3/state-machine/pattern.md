@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # State Machine — Reasoning Pattern
@@ -64,6 +64,15 @@ You're managing a hiring process for a candidate:
 - **Emitter** — Emit events on every transition for monitoring and logging
 - **Validator** — Guards are validators that check whether a transition is allowed
 - **Store** — The machine's context is a mini-store that updates through transitions
+
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`machine_*`) about a model; implementations are tested against them.
+- **Only the moves on the map happen.** Anything else is refused, and a refusal changes nothing.
+- **"May I?" and "do it" never disagree.**
+- **Leave, act, arrive: in that order.**
+- **Start somewhere on the map and you stay on the map.**
+- **You can stop anywhere, write down where you are, and carry on later to the same end.**
+- **A place with no way out is the end.**
 
 ## Antidote
 State machines work when the process is truly sequential and the states are truly discrete. But many real processes are concurrent (multiple phases active simultaneously), continuous (gradual transitions, not discrete jumps), or emergent (the states aren't known in advance). Forcing a state machine on a fluid process creates artificial rigidity. If you find yourself adding states like "sort-of-in-review" or "between-phases," the process might not be a state machine.

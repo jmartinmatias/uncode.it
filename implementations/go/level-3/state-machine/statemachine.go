@@ -14,6 +14,9 @@ var (
 	ErrGuardBlocked = errors.New("transition blocked by guard")
 	ErrNoTransition = errors.New("no transition defined")
 	ErrUnknownState = errors.New("unknown state in configuration")
+	// ErrEffectFailed is returned when a guard, an exit, an action or an entry
+	// panicked. The machine is left as it was before the event.
+	ErrEffectFailed = errors.New("a guard or effect panicked; the machine is unchanged")
 )
 
 // TransitionInfo carries data about a completed or attempted transition.
@@ -121,18 +124,26 @@ func (m *Machine[S, E, C]) Matches(s S) bool {
 	return m.state == s
 }
 
-// Can reports whether event is a valid transition from the current state,
-// including evaluating the guard (if any).
-func (m *Machine[S, E, C]) Can(event E) bool {
+// Can reports whether the event would be accepted now: there is an arrow for it
+// from the current state, the arrow points at a defined state, and its guard passes.
+func (m *Machine[S, E, C]) Can(event E) (can bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
+	defer func() {
+		if recover() != nil { // a guard that panics does not let the event through
+			can = false
+		}
+	}()
 	sc, ok := m.states[m.state]
 	if !ok {
 		return false
 	}
 	tr, ok := sc.On[event]
 	if !ok {
+		return false
+	}
+	// The same questions Send asks, so the two never disagree.
+	if _, known := m.states[tr.Target]; !known {
 		return false
 	}
 	if tr.Guard != nil && !tr.Guard(m.ctx) {
@@ -141,69 +152,60 @@ func (m *Machine[S, E, C]) Can(event E) bool {
 	return true
 }
 
-// Send attempts to transition via event. Returns the new state on success
-// or an error if the transition is invalid or blocked by a guard.
+// Send processes an event. On success it returns the new state. On failure the
+// machine is exactly as it was: the state it returns is the current one.
+//
+// A move happens whole or not at all. An arrow that points at a state the
+// configuration does not define is refused with ErrUnknownState. If a guard, an
+// exit, an action or an entry panics, the state and the context are put back and
+// ErrEffectFailed comes out; what an effect already did to the outside world
+// cannot be undone. The lock is always released, so a failed event never leaves
+// the machine stuck.
 func (m *Machine[S, E, C]) Send(event E) (S, error) {
-	m.mu.Lock()
-
-	sc, ok := m.states[m.state]
-	if !ok {
-		s := m.state
-		m.mu.Unlock()
-		return s, ErrUnknownState
-	}
-
-	tr, ok := sc.On[event]
-	if !ok {
-		s := m.state
-		m.mu.Unlock()
-		return s, ErrInvalidEvent
-	}
-
-	// Evaluate guard.
-	if tr.Guard != nil && !tr.Guard(m.ctx) {
-		info := TransitionInfo[S, E]{From: m.state, To: tr.Target, Event: event}
-		cbs := m.snapshotCBs(m.guardBlockCBs)
-		s := m.state
-		m.mu.Unlock()
-		// Notify guard-block listeners outside the lock.
-		for _, fn := range cbs {
-			fn(info)
-		}
-		return s, ErrGuardBlocked
-	}
-
-	from := m.state
-
-	// Exit effect.
-	if sc.Exit != nil {
-		sc.Exit(&m.ctx)
-	}
-
-	// Action.
-	if tr.Action != nil {
-		tr.Action(&m.ctx)
-	}
-
-	// Transition.
-	m.state = tr.Target
-
-	// Entry effect.
-	if tsc, ok := m.states[m.state]; ok && tsc.Entry != nil {
-		tsc.Entry(&m.ctx)
-	}
-
-	info := TransitionInfo[S, E]{From: from, To: m.state, Event: event}
-	cbs := m.snapshotCBs(m.transitionCBs)
-	newState := m.state
-	m.mu.Unlock()
-
-	// Notify transition listeners outside the lock.
+	state, info, cbs, err := m.move(event)
 	for _, fn := range cbs {
 		fn(info)
 	}
+	return state, err
+}
 
-	return newState, nil
+func (m *Machine[S, E, C]) move(event E) (state S, info TransitionInfo[S, E], cbs []func(TransitionInfo[S, E]), err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from, before := m.state, m.ctx
+	defer func() {
+		if recover() != nil {
+			m.state, m.ctx = from, before
+			state, cbs, err = from, nil, ErrEffectFailed
+		}
+	}()
+	sc, ok := m.states[m.state]
+	if !ok {
+		return m.state, info, nil, ErrUnknownState
+	}
+	tr, ok := sc.On[event]
+	if !ok {
+		return m.state, info, nil, ErrInvalidEvent
+	}
+	target, known := m.states[tr.Target]
+	if !known {
+		return m.state, info, nil, ErrUnknownState
+	}
+	info = TransitionInfo[S, E]{From: from, To: tr.Target, Event: event}
+	if tr.Guard != nil && !tr.Guard(m.ctx) {
+		return m.state, info, m.snapshotCBs(m.guardBlockCBs), ErrGuardBlocked
+	}
+	if sc.Exit != nil {
+		sc.Exit(&m.ctx)
+	}
+	if tr.Action != nil {
+		tr.Action(&m.ctx)
+	}
+	m.state = tr.Target
+	if target.Entry != nil {
+		target.Entry(&m.ctx)
+	}
+	return m.state, info, m.snapshotCBs(m.transitionCBs), nil
 }
 
 // Reset returns the machine to its initial state and context.

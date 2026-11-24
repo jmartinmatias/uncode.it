@@ -433,3 +433,105 @@ class TestDeterminism:
             return m.state()
 
         assert run() == run()
+
+
+class TestProvedRules:
+    """Rules proved in Lean (state-machine section of proofs/lean/Uncode/Level3.lean), about a
+    model. These tests hold this code to them; they do not prove the code."""
+
+    @staticmethod
+    def door(saved=None):
+        def arm(c, p):
+            c['ready'] = True
+
+        def act(c, p):
+            c['n'] += 1
+            c['log'].append('action')
+
+        return state_machine(
+            initial='closed',
+            context={'n': 0, 'ready': False, 'log': []},
+            states={
+                'closed': {'exit': lambda c: c['log'].append('exit closed'), 'on': {
+                    'OPEN': {'target': 'open', 'guard': lambda c, p: c['ready'], 'action': act},
+                    'ARM': {'target': 'closed', 'action': arm},
+                    'LOST': 'nowhere', 'BROKEN': 42}},
+                'open': {'entry': lambda c: c['log'].append('enter open'), 'on': {'CLOSE': 'closed'}},
+                'sealed': {},
+            },
+            saved=saved,
+        )
+
+    def test_can_and_send_never_disagree(self):
+        for prep in ([], ['ARM'], ['ARM', 'OPEN']):
+            for e in ['OPEN', 'ARM', 'LOST', 'BROKEN', 'CLOSE', 'nope']:
+                m = self.door()
+                for p in prep:
+                    m.send(p)
+                assert m.can(e) == isinstance(m.send(e), Ok), (prep, e)
+
+    def test_a_refused_event_changes_nothing(self):
+        for e in ['OPEN', 'LOST', 'BROKEN', 'nope']:
+            m = self.door()
+            before = m.to_json()
+            assert isinstance(m.send(e), Err) and m.to_json() == before
+
+    def test_the_machine_never_leaves_the_defined_states(self):
+        m = self.door()
+        for e in ['LOST', 'ARM', 'OPEN', 'BROKEN', 'CLOSE', 'OPEN', 'LOST']:
+            m.send(e)
+            assert m.state() in ('closed', 'open', 'sealed')
+
+    def test_leave_then_action_then_enter(self):
+        m = self.door()
+        m.send('ARM')
+        m.send('OPEN')
+        assert m.context()['log'] == ['exit closed', 'exit closed', 'action', 'enter open'] and m.context()['n'] == 1
+
+    def test_a_state_with_no_way_out_is_final(self):
+        m = self.door(saved={'state': 'sealed'})
+        before = m.to_json()
+        for e in ['OPEN', 'ARM', 'CLOSE', 'LOST']:
+            m.send(e)
+        assert m.to_json() == before
+
+    def test_one_notice_per_accepted_event(self):
+        m, notices = self.door(), []
+        m.on('transition', notices.append)
+        sent = ['OPEN', 'ARM', 'LOST', 'OPEN', 'OPEN', 'CLOSE', 'nope']
+        accepted = [e for e in sent if isinstance(m.send(e), Ok)]
+        assert [n['event'] for n in notices] == accepted
+        assert [(n['from'], n['to']) for n in notices] == [('closed', 'closed'), ('closed', 'open'), ('open', 'closed')]
+
+    def test_saved_and_resumed_ends_where_the_uninterrupted_one_does(self):
+        events = ['ARM', 'OPEN', 'CLOSE', 'ARM', 'OPEN']
+        whole = self.door()
+        for e in events:
+            whole.send(e)
+        first = self.door()
+        for e in events[:2]:
+            first.send(e)
+        resumed = self.door(saved=first.to_json())
+        for e in events[2:]:
+            resumed.send(e)
+        assert resumed.to_json() == whole.to_json()
+        with pytest.raises(ValueError):
+            self.door(saved={'state': 'nowhere'})
+
+    def test_a_move_happens_whole_or_not_at_all(self):
+        def boom(c, p):
+            raise RuntimeError('boom')
+
+        def no_entry(c):
+            raise RuntimeError('no entry')
+
+        m = state_machine(
+            initial='a', context={'n': 0},
+            states={'a': {'exit': lambda c: c.update(n=99), 'on': {'GO': {'target': 'b', 'action': boom}, 'IN': 'c'}},
+                    'b': {}, 'c': {'entry': no_entry}})
+        seen = []
+        m.on('transition', seen.append)
+        held = m.context()
+        assert isinstance(m.send('GO'), Err) and isinstance(m.send('IN'), Err)
+        assert m.state() == 'a' and m.context() == {'n': 0} and seen == []
+        assert held is m.context()            # the context a caller holds is still the machine's

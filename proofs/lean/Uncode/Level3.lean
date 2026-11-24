@@ -675,4 +675,173 @@ theorem gate_on_a_record_log {R : Type} (good : R → Bool) (time : R → Nat) (
 
 end signedAndDated
 
+/-! ## state-machine: only the allowed moves happen
+
+A machine is in one state at a time and carries some data, its context. A table says, for each
+state and event, where the machine goes, under which condition (the guard) and what it does to the
+context on the way (the action). Leaving a state and entering one can change the context too.
+The model is that table. Effects on the outside world, listeners, and effects that fail halfway
+are outside it.
+-/
+
+section stateMachine
+
+variable {σ ε κ : Type}
+
+/-- One arrow of the table: where to, under which condition, and what it does to the context. -/
+structure Move (σ κ : Type) where
+  target : σ
+  guard : κ → Bool
+  action : κ → κ
+
+/-- A machine's description: the table, and what leaving and entering each state does to the context. -/
+structure Table (σ ε κ : Type) where
+  on : σ → ε → Option (Move σ κ)
+  exit : σ → κ → κ
+  entry : σ → κ → κ
+
+/-- Send an event. `none` means refused: no arrow for this event here, or the guard said no. -/
+def mSend (t : Table σ ε κ) (m : σ × κ) (e : ε) : Option (σ × κ) :=
+  match t.on m.1 e with
+  | none => none
+  | some mv => if mv.guard m.2 then some (mv.target, t.entry mv.target (mv.action (t.exit m.1 m.2))) else none
+
+/-- Whether an event would be accepted now. -/
+def mCan (t : Table σ ε κ) (m : σ × κ) (e : ε) : Bool :=
+  match t.on m.1 e with
+  | none => false
+  | some mv => mv.guard m.2
+
+/-- The machine after an event: moved if accepted, exactly as it was if refused. -/
+def mAfter (t : Table σ ε κ) (m : σ × κ) (e : ε) : σ × κ := (mSend t m e).getD m
+
+/-- The machine after a list of events, refused ones changing nothing. -/
+def mRun (t : Table σ ε κ) (m : σ × κ) (es : List ε) : σ × κ := es.foldl (mAfter t) m
+
+/-- The notices given out along the way: one `(from, to, event)` for each accepted event. -/
+def mNotices (t : Table σ ε κ) : σ × κ → List ε → List (σ × σ × ε)
+  | _, [] => []
+  | m, e :: es =>
+    match mSend t m e with
+    | none => mNotices t m es
+    | some m' => (m.1, m'.1, e) :: mNotices t m' es
+
+/-- `can` and `send` never disagree: an event is accepted exactly when `can` says so. -/
+theorem machine_can_agrees_with_send (t : Table σ ε κ) (m : σ × κ) (e : ε) :
+    mCan t m e = true ↔ (mSend t m e).isSome = true := by
+  simp only [mCan, mSend]
+  cases t.on m.1 e with
+  | none => simp
+  | some mv => by_cases h : mv.guard m.2 = true <;> simp [h]
+
+/-- A refused event changes nothing: not the state, not the context. -/
+theorem machine_refused_changes_nothing (t : Table σ ε κ) (m : σ × κ) (e : ε)
+    (h : mCan t m e = false) : mAfter t m e = m := by
+  have hn : mSend t m e = none := by
+    cases hs : mSend t m e with
+    | none => rfl
+    | some m' =>
+      have := (machine_can_agrees_with_send t m e).mpr (by simp [hs])
+      rw [h] at this; cases this
+  simp [mAfter, hn]
+
+/-- Only arrows of the table are taken: an accepted event has an arrow from the current state,
+its guard passed, and the machine is now at that arrow's target. -/
+theorem machine_only_defined_moves (t : Table σ ε κ) (m m' : σ × κ) (e : ε)
+    (h : mSend t m e = some m') :
+    ∃ mv, t.on m.1 e = some mv ∧ mv.guard m.2 = true ∧ m'.1 = mv.target := by
+  simp only [mSend] at h
+  cases hon : t.on m.1 e with
+  | none => simp [hon] at h
+  | some mv =>
+    simp only [hon] at h
+    by_cases hg : mv.guard m.2 = true
+    · simp only [hg, if_true, Option.some.injEq] at h
+      exact ⟨mv, rfl, hg, by rw [← h]⟩
+    · simp [hg] at h
+
+/-- On an accepted event the context is changed in this order: leave the old state, do the
+arrow's action, enter the new state. -/
+theorem machine_exit_then_action_then_entry (t : Table σ ε κ) (m : σ × κ) (e : ε) (mv : Move σ κ)
+    (hon : t.on m.1 e = some mv) (hg : mv.guard m.2 = true) :
+    mSend t m e = some (mv.target, t.entry mv.target (mv.action (t.exit m.1 m.2))) := by
+  simp [mSend, hon, hg]
+
+/-- If every arrow of the table points at a known state, a machine that starts in a known state
+is in a known state after any events whatever. -/
+theorem machine_stays_in_known_states (t : Table σ ε κ) (known : σ → Prop)
+    (hwf : ∀ s e mv, t.on s e = some mv → known mv.target) (es : List ε) :
+    ∀ m : σ × κ, known m.1 → known (mRun t m es).1 := by
+  induction es with
+  | nil => intro m hm; exact hm
+  | cons e es ih =>
+    intro m hm
+    simp only [mRun, List.foldl_cons]
+    apply ih
+    simp only [mAfter]
+    cases hs : mSend t m e with
+    | none => simpa using hm
+    | some m' =>
+      obtain ⟨mv, hon, _, htar⟩ := machine_only_defined_moves t m m' e hs
+      simp only [Option.getD_some]
+      rw [htar]
+      exact hwf m.1 e mv hon
+
+/-- Running two lists of events one after the other is running them joined: a machine can be
+stopped and picked up again at any point without changing where it ends. -/
+theorem machine_run_can_be_resumed (t : Table σ ε κ) (m : σ × κ) (first second : List ε) :
+    mRun t m (first ++ second) = mRun t (mRun t m first) second := by
+  simp [mRun, List.foldl_append]
+
+/-- A state with no arrows out is final: the machine stays there, context and all, whatever is sent. -/
+theorem machine_no_way_out_is_final (t : Table σ ε κ) (m : σ × κ) (h : ∀ e, t.on m.1 e = none)
+    (es : List ε) : mRun t m es = m := by
+  induction es with
+  | nil => rfl
+  | cons e es ih =>
+    have : mAfter t m e = m := by simp [mAfter, mSend, h e]
+    simp only [mRun, List.foldl_cons, this]
+    exact ih
+
+/-- Every notice is an arrow of the table that was really taken, and there is never more than one
+notice per event sent. -/
+theorem machine_every_notice_is_a_move (t : Table σ ε κ) (es : List ε) :
+    ∀ m : σ × κ, (mNotices t m es).length ≤ es.length
+      ∧ ∀ n ∈ mNotices t m es, ∃ mv, t.on n.1 n.2.2 = some mv ∧ mv.target = n.2.1 := by
+  induction es with
+  | nil => intro m; simp [mNotices]
+  | cons e es ih =>
+    intro m
+    simp only [mNotices]
+    cases hs : mSend t m e with
+    | none =>
+      obtain ⟨hl, hm⟩ := ih m
+      exact ⟨by simp only [List.length_cons]; omega, hm⟩
+    | some m' =>
+      obtain ⟨hl, hm⟩ := ih m'
+      obtain ⟨mv, hon, _, htar⟩ := machine_only_defined_moves t m m' e hs
+      refine ⟨by simp only [List.length_cons]; omega, ?_⟩
+      intro n hn
+      rcases List.mem_cons.mp hn with rfl | hn'
+      · exact ⟨mv, hon, htar.symm⟩
+      · exact hm n hn'
+
+/-- With no guards, where the machine goes does not depend on the context: the states it passes
+through are decided by the events alone. -/
+theorem machine_without_guards_ignores_the_context (t : Table σ ε κ)
+    (hng : ∀ s e mv, t.on s e = some mv → ∀ c, mv.guard c = true) (es : List ε) :
+    ∀ (s : σ) (c c' : κ), (mRun t (s, c) es).1 = (mRun t (s, c') es).1 := by
+  induction es with
+  | nil => intro s c c'; rfl
+  | cons e es ih =>
+    intro s c c'
+    simp only [mRun, List.foldl_cons, mAfter, mSend]
+    cases hon : t.on s e with
+    | none => simpa [mRun] using ih s c c'
+    | some mv =>
+      simp only [hng s e mv hon c, hng s e mv hon c', if_true, Option.getD_some]
+      simpa [mRun] using ih mv.target _ _
+
+end stateMachine
+
 end Uncode.L3
