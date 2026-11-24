@@ -5,7 +5,8 @@
 2. No proof may be skipped: no `sorry`, `admit`, `native_decide`, and no added `axiom`.
 3. The theorem counts written in proofs/lean/README.md must be the counts in the files.
 4. The axiom audit (proofs/lean/Audit.lean): Lean is asked what every theorem depends on.
-5. The index in proofs/lean/LIBRARY.md must be what the Lean files say.
+5. The index in proofs/lean/LIBRARY.md and the graph in proofs/lean/library.json must be what
+   the Lean files say. The graph's links are read from Lean itself (proofs/lean/Graph.lean).
 6. proofs/lean/examples/using-uncode, a project outside the library, must build against it.
 
 Until 24 Nov 2026 the proofs were built only on the author's machine. Nothing in the test
@@ -60,6 +61,10 @@ index = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "build_lea
 if index.returncode != 0:
     problems.append((index.stdout + index.stderr).strip())
 
+graph = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "build_lean_graph.py"), "--check"], capture_output=True, text=True)
+if graph.returncode != 0:
+    problems.append((graph.stdout + graph.stderr).strip()[-2000:])
+
 # 6. A project outside the library must be able to import it and build.
 example = os.path.join(LEAN, "examples", "using-uncode")
 used = subprocess.run(["lake", "build"], cwd=example, capture_output=True, text=True)
@@ -75,4 +80,4 @@ if problems:
 total = sum(counts.values())
 print(f"proofs ok: {total} theorems ({', '.join(f'{k} {v}' for k, v in counts.items())}), no skipped proof, no added axiom")
 print(audit_out.splitlines()[-1])
-print("library index ok; examples/using-uncode builds against the library")
+print("library index and graph ok; examples/using-uncode builds against the library")
