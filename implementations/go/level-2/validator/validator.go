@@ -60,6 +60,8 @@ type Validator[T any] struct {
 	// Each part gives the messages for what is wrong, or none. A rule is a part that gives
 	// at most one message; an Or is a part that may give several.
 	parts []func(T) []string
+	// change is applied to the value after every part has passed. nil means no change.
+	change func(T) T
 }
 
 // New creates a Validator from the given rules.
@@ -86,7 +88,21 @@ func (v *Validator[T]) Validate(value T) ValidationResult[T] {
 	if len(errs) > 0 {
 		return ValidationResult[T]{errors: errs}
 	}
-	return ValidationResult[T]{ok: true, value: value}
+	return ValidationResult[T]{ok: true, value: v.changed(value)}
+}
+
+// changed applies the validator's change, if it has one.
+func (v *Validator[T]) changed(value T) T {
+	if v.change == nil {
+		return value
+	}
+	return v.change(value)
+}
+
+// Map gives a validator that changes the value after it has passed. A failure passes through
+// and fn is not called. The rules themselves always see the value as it was given.
+func (v *Validator[T]) Map(fn func(T) T) *Validator[T] {
+	return &Validator[T]{parts: v.parts, change: func(value T) T { return fn(v.changed(value)) }}
 }
 
 // Call is an alias for Validate, allowing the validator to be used as a function.
@@ -101,7 +117,7 @@ func (v *Validator[T]) ValidateShortCircuit(value T) ValidationResult[T] {
 			return ValidationResult[T]{errors: errs}
 		}
 	}
-	return ValidationResult[T]{ok: true, value: value}
+	return ValidationResult[T]{ok: true, value: v.changed(value)}
 }
 
 // And combines two validators: all rules from both must pass.
@@ -109,13 +125,25 @@ func (v *Validator[T]) And(other *Validator[T]) *Validator[T] {
 	combined := make([]func(T) []string, 0, len(v.parts)+len(other.parts))
 	combined = append(combined, v.parts...)
 	combined = append(combined, other.parts...)
-	return &Validator[T]{parts: combined}
+	and := &Validator[T]{parts: combined}
+	if v.change != nil || other.change != nil {
+		and.change = func(value T) T { return other.changed(v.changed(value)) }
+	}
+	return and
 }
 
 // Or creates a validator that passes if either validator passes. The second is tried only
 // if the first fails. If both fail, the messages of both are kept, the first side's first.
 // Until 24 Nov 2026 both lists were replaced by the fixed text "neither validator passed".
 func (v *Validator[T]) Or(other *Validator[T]) *Validator[T] {
+	or := v.orParts(other)
+	if v.change == nil && other.change == nil {
+		or.change = nil // nothing to change, so no side is run a second time to find out which passed
+	}
+	return or
+}
+
+func (v *Validator[T]) orParts(other *Validator[T]) *Validator[T] {
 	return &Validator[T]{parts: []func(T) []string{func(value T) []string {
 		first := v.Validate(value)
 		if first.ok {
@@ -126,7 +154,13 @@ func (v *Validator[T]) Or(other *Validator[T]) *Validator[T] {
 			return nil
 		}
 		return append(append([]string{}, first.errors...), second.errors...)
-	}}}
+	}}, change: func(value T) T {
+		// The change of whichever side passed, the first side first.
+		if v.Validate(value).ok {
+			return v.changed(value)
+		}
+		return other.changed(value)
+	}}
 }
 
 // Validate applies multiple validators with short-circuit on first failure.
@@ -136,6 +170,7 @@ func Validate[T any](value T, validators ...*Validator[T]) ValidationResult[T] {
 		if !r.ok {
 			return r
 		}
+		value = r.value // each validator sees what the one before gave back
 	}
 	return ValidationResult[T]{ok: true, value: value}
 }

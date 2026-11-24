@@ -242,4 +242,6 @@ From here on each brick's findings are written down in three classes at the time
 | 80 | validator | 2 | TypeScript | The plain validator given an async check passed every value: a promise is truthy. | same | B | The spec has a separate async form; the types forbid this call; the spec is silent on misuse. Now a TypeError. | RC52 | reading, then a repro. |
 | 81 | validator | 2 | Python | The plain validator given an async predicate passed every value: an un-run coroutine is truthy. | same | B | As row 80. Same family as RC11, but here the caller used the wrong form. | RC11 | reading, then a repro. |
 
+Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
+
 Running figures with these eight: 81 items; A 39, B 35, C 1, L 6; 52 distinct root causes.

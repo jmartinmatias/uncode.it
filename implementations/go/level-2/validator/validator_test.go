@@ -338,3 +338,41 @@ func TestProvedRules(t *testing.T) {
 		}
 	})
 }
+
+// The part added on 24 Nov 2026 so that every language has both modes: Map.
+func TestMap(t *testing.T) {
+	positive := New(NewRule(func(x int) bool { return x > 0 }, "positive"))
+	under := New(NewRule(func(x int) bool { return x < 100 }, "under 100"))
+	double := func(x int) int { return x * 2 }
+
+	if r := positive.Map(double).Validate(4); !r.IsOk() || r.GetValue() != 8 {
+		t.Errorf("map on a pass: %v %v", r.GetValue(), r.GetErrors())
+	}
+	ran := false
+	if r := positive.Map(func(x int) int { ran = true; return x }).Validate(-4); r.IsOk() || ran || !reflect.DeepEqual(r.GetErrors(), []string{"positive"}) {
+		t.Errorf("map on a failure: ok=%v ran=%v errors=%v", r.IsOk(), ran, r.GetErrors())
+	}
+	for _, x := range []int{-3, 0, 1, 50} {
+		id := positive.Map(func(v int) int { return v })
+		if !reflect.DeepEqual(id.Validate(x), positive.Validate(x)) {
+			t.Errorf("map with identity changed the result for %d", x)
+		}
+	}
+	// In a chain, the next validator sees what the one before gave back.
+	if r := Validate(60, positive.Map(double), under); r.IsOk() || !reflect.DeepEqual(r.GetErrors(), []string{"under 100"}) {
+		t.Errorf("chain after map: %v", r.GetErrors())
+	}
+	if r := Validate(40, positive.Map(double), under); !r.IsOk() || r.GetValue() != 80 {
+		t.Errorf("chain after map: %v", r.GetValue())
+	}
+	// Stop-at-first applies the change too, and a validator with no change is left as it was.
+	if r := positive.Map(double).ValidateShortCircuit(4); r.GetValue() != 8 {
+		t.Errorf("short circuit after map: %v", r.GetValue())
+	}
+	calls := 0
+	counted := New(NewRule(func(x int) bool { calls++; return x > 0 }, "positive"))
+	counted.Or(under).Validate(5)
+	if calls != 1 {
+		t.Errorf("or ran its first side %d times", calls)
+	}
+}

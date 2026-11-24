@@ -7,8 +7,9 @@
  * messages are those of the failing rules, in order, none invented and none dropped;
  * `.and` is the rules of both, in order. This code is tested against those rules, not proved.
  *
- * Not here: the spec's stop-at-first-error `validate`, `or` and `map`. Python has those and
- * not this collect-all form; Go, Rust and lunna have both. See specs/level-2/validator/SPEC.md.
+ * Both modes are here since 24 Nov 2026: `validator(...rules)` collects every message;
+ * `.first(value)` and `validate(value, ...validators)` stop at the first failure; `and`, `or`
+ * and `map` combine any validators. The two modes never disagree on pass or fail.
  */
 
 // ─── Result types ────────────────────────────────────────────────────────────
@@ -64,6 +65,8 @@ export interface Validator<T> {
   (value: T): ValidationResult<T>
   /** Compose with another validator, combining all rules. */
   and(other: Validator<T>): Validator<T>
+  /** Stop at the first rule that fails and give its one message. */
+  first(value: T): ValidationResult<T>
   /** @internal */
   [RULES]: readonly Rule<T>[]
 }
@@ -88,6 +91,13 @@ function buildValidator<T>(rules: readonly Rule<T>[]): Validator<T> {
   return Object.assign(fn, {
     and: (other: Validator<T>): Validator<T> =>
       buildValidator([...rules, ...other[RULES]]),
+    first: (value: T): ValidationResult<T> => {
+      for (const rule of rules) {
+        const result = buildValidator([rule])(value)
+        if (!result.isOk()) return result
+      }
+      return makeOk(value)
+    },
     [RULES]: rules,
   }) as Validator<T>
 }
@@ -103,6 +113,55 @@ function buildValidator<T>(rules: readonly Rule<T>[]): Validator<T> {
  */
 export function validator<T>(...rules: Rule<T>[]): Validator<T> {
   return buildValidator(rules)
+}
+
+// ─── Stop at the first failure, and combining any validators ─────────────────
+
+/** Anything that takes a value and gives a validation result. A `Validator` is one. */
+export type ValidatorFn<T> = (value: T) => ValidationResult<T>
+
+/** The value a passed result holds. */
+const passedValue = <T>(result: ValidationResult<T>): T => result.getOrElse(undefined as T)
+
+/**
+ * Run the validators in order and stop at the first that fails; nothing after it runs.
+ * Each one sees what the one before gave back. No validators: the value passes.
+ */
+export function validate<T>(value: T, ...validators: ValidatorFn<T>[]): ValidationResult<T> {
+  let current = value
+  for (const v of validators) {
+    const result = v(current)
+    if (!result.isOk()) return result
+    current = passedValue(result)
+  }
+  return makeOk(current)
+}
+
+/** Both must pass, the first one first. The second is not run if the first fails. */
+export function and<T>(v1: ValidatorFn<T>, v2: ValidatorFn<T>): ValidatorFn<T> {
+  return value => validate(value, v1, v2)
+}
+
+/**
+ * Either may pass, the first one first; the second is tried only if the first fails.
+ * If both fail, the messages of both are kept, the first side's first.
+ */
+export function or<T>(v1: ValidatorFn<T>, v2: ValidatorFn<T>): ValidatorFn<T> {
+  return value => {
+    const first = v1(value)
+    if (first.isOk()) return first
+    const second = v2(value)
+    if (second.isOk()) return second
+    return makeErr<T>([...first.getErrors(), ...second.getErrors()])
+  }
+}
+
+/** Change the value after it has passed. A failure passes through and `fn` is not called. */
+export function map<T>(v: ValidatorFn<T>, fn: (value: T) => T): ValidatorFn<T> {
+  return value => {
+    const result = v(value)
+    return result.isOk() ? makeOk(fn(passedValue(result))) : result
+  }
 }
 
 // ─── Async Validator ──────────────────────────────────────────────────────────
@@ -131,4 +190,4 @@ export function validatorAsync<T>(...rules: AsyncRule<T>[]): AsyncValidator<T> {
   }
 }
 
-export default { validator, validatorAsync }
+export default { validator, validatorAsync, validate, and, or, map }

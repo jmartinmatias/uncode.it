@@ -80,17 +80,24 @@ async(checkEmailExists) → async validator
 - **They never disagree on pass or fail.**
 - **Stopping at the first failure gives exactly the first message that collect-all would give.**
 
-### This spec described two different bricks, and three languages built three
-The text above says `validate` "short-circuit[s] on first error". SCENARIOS.md S3 and S4 say "all errors collected" and "Does not short-circuit". The holdout list here names both ("Early exit on first error", "Collect all errors mode"). Read together: the brick has both modes. What each language has today:
+### This spec described two different bricks, and three languages had built three
+The text above says `validate` "short-circuit[s] on first error". SCENARIOS.md S3 and S4 say "all errors collected" and "Does not short-circuit". The holdout list here names both ("Early exit on first error", "Collect all errors mode"). Read together: the brick has both modes. Until 24 Nov 2026 TypeScript had only collect-all, Python only stop-at-first, and Go both.
 
-| | stop at first failure | `or` | `map` | collect every message, as a list | message can depend on the value | async form |
-|---|---|---|---|---|---|---|
-| TypeScript | no | no | no | yes | yes | yes |
-| Python | yes | yes | yes | no: `validate_all_errors` joins them into one text with "; " | no | yes |
-| Go | yes | yes | no | yes | yes | no |
-| Rust, lunna (new) | yes | yes | yes | yes | yes | no |
+**Unified on 24 Nov 2026, by adding parts and changing none.** What each language has now:
 
-Making TypeScript, Python and Go offer the same parts is a redesign that would change existing tests. It has not been done; it waits for a real use or a decision.
+| | stop at first failure | `and` | `or` | `map` | collect every message, as a list | message can depend on the value | async form |
+|---|---|---|---|---|---|---|---|
+| TypeScript | `validate(value, ...vs)`, `v.first(value)` | `and`, `v.and` | `or` | `map` | `validator(...rules)(value)` | yes | `validatorAsync` |
+| Python | `validate(value, *vs)` | `and_validators` | `or_validators` | `map_validator` | `validate_all(value, *vs)` | yes: the message may be a function | `async_validator`, `validate_async` |
+| Go | `Validate(value, vs...)`, `v.ValidateShortCircuit` | `v.And` | `v.Or` | `v.Map` | `v.Validate`, `ValidateAll` | `NewRuleDynamic` | none |
+| Rust | `validate`, `validate_first` | `and` | `or` | `map` | `validate_all` | yes | none |
+| lunna | `validate` | `v_and` | `v_or` | `v_map` | `validate_all` | yes | none |
+
+Still different, on purpose or for lack of need:
+- **The names differ** per language, as the table shows. One spelling everywhere would break existing callers.
+- **Python's failure holds one message as text** in stop-at-first mode and a list in collect-all mode. Its `or` joins both sides' messages into one text. `validate_all_errors` (the older form that joins with "; ") is kept.
+- **Go, Rust and lunna have no async form.** A check there simply takes as long as it takes.
+- In Go, the rules of one validator always see the value as it was given; a `Map` is applied after they pass, and the next validator in a `Validate` chain sees the changed value.
 
 ### Fixed
 - **Go `Or`** replaced the messages of both sides with the fixed text "neither validator passed". The law above ("errors preserve through validation chains") says to keep them. It now gives both lists.

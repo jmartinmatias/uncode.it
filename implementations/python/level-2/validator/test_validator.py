@@ -7,7 +7,7 @@ import asyncio
 from typing import Any
 from validator import (
     validator, validate, and_validators, or_validators, map_validator,
-    async_validator, validate_async, validate_all_errors,
+    async_validator, validate_async, validate_all_errors, validate_all,
     min_length, max_length, is_positive, is_non_empty, matches_pattern,
     Ok, Err, ValidationError
 )
@@ -575,3 +575,37 @@ class TestProvedRules:
         v = validator(is_positive_later, "positive")
         with pytest.raises(TypeError):
             v(-5)
+
+    # The parts added on 24 Nov 2026 so that every language has both modes
+
+    def test_collect_all_gives_one_message_per_failing_validator_in_order(self):
+        vs = (self.A, self.B, self.C)
+        for x in self.INPUTS:
+            want = [v(x).unwrap_err() for v in vs if v(x).is_err()]
+            out = validate_all(x, *vs)
+            assert out == (Err(want) if want else Ok(x))
+
+    def test_collect_all_looks_at_every_validator_once_and_no_validators_pass(self):
+        calls = []
+        spy = validator(lambda x: calls.append(x) or False, "m")
+        assert validate_all(1, spy, spy, spy) == Err(["m", "m", "m"])
+        assert calls == [1, 1, 1]
+        assert validate_all(7) == Ok(7)
+
+    def test_the_two_modes_agree_and_the_first_error_is_the_first_collected_as_a_list(self):
+        vs = (self.A, self.B, self.C)
+        for x in self.INPUTS:
+            first, every = validate(x, *vs), validate_all(x, *vs)
+            assert first.is_ok() == every.is_ok()
+            if first.is_err():
+                assert every.unwrap_err()[0] == first.unwrap_err()
+
+    def test_a_message_holding_the_separator_stays_one_message(self):
+        odd = validator(lambda x: False, "a; b")
+        assert validate_all(1, odd, self.B) == Err(["a; b", "even"])
+
+    def test_the_message_can_depend_on_the_value(self):
+        short = validator(lambda s: len(s) > 3, lambda s: f'"{s}" too short')
+        assert short("ab") == Err('"ab" too short')
+        assert short("abcd") == Ok("abcd")
+        assert validate_all("ab", short) == Err(['"ab" too short'])

@@ -108,7 +108,10 @@ def validator(predicate: Predicate, error_msg: str) -> ValidatorFn:
             if inspect.iscoroutine(passed):
                 passed.close()
             raise TypeError("validator: the check returned an awaitable; use async_validator for async checks")
-        return Ok(value) if passed else Err(error_msg)
+        if passed:
+            return Ok(value)
+        # The message may depend on the value: pass a function instead of a text.
+        return Err(error_msg(value) if callable(error_msg) else error_msg)
     return _validate
 
 
@@ -235,6 +238,24 @@ def validate_all_errors(value: Any, *validators: ValidatorFn) -> ValidationResul
     return Ok(current)
 
 
+def validate_all(value: Any, *validators: ValidatorFn) -> ValidationResult:
+    """Run every validator on the value, whatever the others said, and give every message.
+
+    Returns ``Ok(value)`` if all pass, else ``Err([message, ...])``: one message per failing
+    validator, in order. Each validator sees the value as it was given. This is the
+    collect-all mode; ``validate`` is the stop-at-first mode. They never disagree on pass
+    or fail, and the first message here is the one ``validate`` gives.
+
+    (``validate_all_errors`` is the older form that joins the messages into one text.)
+    """
+    errors: List[Any] = []
+    for v in validators:
+        result = v(value)
+        if result.is_err():
+            errors.append(result.unwrap_err())
+    return Err(errors) if errors else Ok(value)
+
+
 # ── Common validators ────────────────────────────────────────────────────
 
 def min_length(min_len: int) -> ValidatorFn:
@@ -272,7 +293,7 @@ __all__ = [
     'Result', 'Ok', 'Err', 'ValidationResult', 'ValidatorFn', 'AsyncValidatorFn',
     'ValidationError',
     'validator', 'validate', 'and_validators', 'or_validators', 'map_validator',
-    'async_validator', 'validate_async', 'validate_all_errors',
+    'async_validator', 'validate_async', 'validate_all_errors', 'validate_all',
     'min_length', 'max_length', 'is_positive', 'is_non_empty', 'matches_pattern',
     'and_', 'or_', 'map_',
 ]

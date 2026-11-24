@@ -1,4 +1,4 @@
-import { validator, validatorAsync } from './index'
+import { validator, validatorAsync, validate, and, or, map } from './index'
 
 let passed = 0; let failed = 0
 
@@ -196,6 +196,48 @@ async function run() {
   await test('rule: an async check in the plain validator is refused, not passed unchecked', () => {
     const v = validator({ check: (async (x: number) => x > 0) as unknown as (x: number) => boolean, message: 'positive' })
     try { v(-5); return false } catch (e) { return e instanceof TypeError }
+  })
+
+  // The parts added on 24 Nov 2026 so that every language has both modes
+  const [vA, vB, vC] = rules.map(r => validator(r))
+
+  await test('rule: the two modes never disagree, and the first error is the first one collected', () =>
+    inputs.every(x => {
+      const all = validator(...rules)(x); const first = validator(...rules).first(x); const chain = validate(x, vA, vB, vC)
+      const one = failing(x).slice(0, 1).join('|')
+      return first.isOk() === all.isOk() && chain.isOk() === all.isOk()
+        && first.getErrors().join('|') === one && chain.getErrors().join('|') === one
+        && (!first.isOk() || first.getOrElse(-999) === x)
+    }))
+
+  await test('rule: stopping at the first failure runs nothing after it', () => {
+    let ran = false
+    const spy = validator({ check: () => { ran = true; return true }, message: 'never' })
+    return !validate(-3, vA, spy).isOk() && !ran && !and(vA, spy)(-3).isOk() && !ran && validate(7).getOrElse(0) === 7
+  })
+
+  await test('rule: and can be bracketed either way; passing nothing changes nothing', () =>
+    inputs.every(x => and(and(vA, vB), vC)(x).getErrors().join('|') === and(vA, and(vB, vC))(x).getErrors().join('|')
+      && and(validator<number>(), vA)(x).getErrors().join('|') === vA(x).getErrors().join('|')))
+
+  await test('rule: or can be bracketed either way; the first pass wins; both failing keeps every message', () => {
+    let ran = false
+    const spy = validator({ check: () => { ran = true; return true }, message: 'never' })
+    const never = validator<number>({ check: () => false, message: 'never passes' })
+    return inputs.every(x => {
+      const left = or(or(vA, vB), vC)(x); const right = or(vA, or(vB, vC))(x)
+      return left.isOk() === [vA, vB, vC].some(v => v(x).isOk()) && left.getErrors().join('|') === right.getErrors().join('|')
+    }) && or(vA, spy)(5).isOk() && !ran
+      && or(vA, vB)(-3).getErrors().join('|') === 'positive|-3 is odd'
+      && or(vA, never)(-3).getErrors().join('|') === 'positive|never passes'
+  })
+
+  await test('rule: map changes a passed value, leaves a failure alone, and the next validator sees the change', () => {
+    let ran = false
+    return map(vA, x => x * 2)(4).getOrElse(0) === 8
+      && inputs.every(x => map(vA, y => y)(x).getErrors().join('|') === vA(x).getErrors().join('|'))
+      && !map(vA, x => { ran = true; return x })(-4).isOk() && !ran
+      && validate(60, map(vA, x => x * 2), vC).getErrors().join('|') === 'under 100'
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
