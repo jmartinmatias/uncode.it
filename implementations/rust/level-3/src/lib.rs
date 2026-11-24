@@ -4,3 +4,4 @@
 pub mod gate;
 pub mod queue;
 pub mod state_machine;
+pub mod worker;

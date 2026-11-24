@@ -7,8 +7,9 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -91,7 +92,7 @@ type Options struct {
 
 // Worker[T, R] processes tasks of input type T producing results of type R.
 type Worker[T, R any] struct {
-	mu sync.RWMutex
+	mu sync.Mutex
 
 	taskFn      func(context.Context, T) (R, error)
 	concurrency int
@@ -99,22 +100,22 @@ type Worker[T, R any] struct {
 	defTimeout  time.Duration
 
 	status WorkerStatus
-	taskQ  chan task[T, R]
+	// Tasks waiting, in the order they were submitted, and the tasks running now with the
+	// way to cancel each.
+	waiting []*task[T, R]
+	running map[*task[T, R]]context.CancelFunc
+	// Kill is for good: a killed worker does not start again.
+	killed bool
+	// Closed when the worker becomes stopped; whoever waits in Stop is told.
+	stopWaiters []chan struct{}
 
-	// metrics
+	// metrics (under mu)
 	completed  int64
 	failed     int64
-	pending    int64
 	totalDurNs int64
 
-	// lifecycle
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	killed atomic.Bool
-
 	// typed event handlers
-	emu               sync.RWMutex // separate lock for event handlers
+	emu                  sync.RWMutex // separate lock for event handlers
 	taskStartHandlers    []taskStartEntry[T]
 	taskCompleteHandlers []taskCompleteEntry[T, R]
 	taskErrorHandlers    []taskErrorEntry[T]
@@ -135,7 +136,7 @@ func New[T, R any](taskFn func(context.Context, T) (R, error), opts Options) *Wo
 		defRetries:  opts.Retries,
 		defTimeout:  opts.Timeout,
 		status:      Idle,
-		taskQ:       make(chan task[T, R], 1024),
+		running:     make(map[*task[T, R]]context.CancelFunc),
 	}
 }
 
@@ -314,119 +315,162 @@ func (w *Worker[T, R]) emitWorkerStop() {
 	}
 }
 
-// Start begins processing submitted tasks. No-op if already running.
+// ErrTaskPanicked is the error of a task that panicked: the panic is caught, the task fails,
+// and the worker goes on.
+var ErrTaskPanicked = errors.New("worker: task panicked")
+
+// Start begins processing submitted tasks. No-op if already running or stopping, and after
+// Kill: a killed worker does not start again.
 func (w *Worker[T, R]) Start() {
 	w.mu.Lock()
-	if w.status == Running {
+	if w.killed || (w.status != Idle && w.status != Stopped) {
 		w.mu.Unlock()
 		return
 	}
-	w.ctx, w.cancel = context.WithCancel(context.Background())
 	w.status = Running
-	w.killed.Store(false)
 	w.mu.Unlock()
 
 	w.emitWorkerStart()
+	w.pump()
+}
 
-	// Launch worker goroutines.
-	for i := 0; i < w.concurrency; i++ {
-		w.wg.Add(1)
-		go w.processingLoop()
+// pump begins waiting tasks, front first, while the worker is running and under its limit.
+func (w *Worker[T, R]) pump() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for w.status == Running && len(w.running) < w.concurrency && len(w.waiting) > 0 {
+		t := w.waiting[0]
+		w.waiting[0] = nil
+		w.waiting = w.waiting[1:]
+		ctx, cancel := context.WithCancel(context.Background())
+		w.running[t] = cancel
+		go w.processTask(ctx, t)
 	}
 }
 
-func (w *Worker[T, R]) processingLoop() {
-	defer w.wg.Done()
-	for {
+// settle makes a stopping worker with nothing running stopped, and turns away what waited.
+func (w *Worker[T, R]) settle() {
+	w.mu.Lock()
+	if w.status != Stopping || len(w.running) > 0 {
+		w.mu.Unlock()
+		return
+	}
+	turnedAway := w.waiting
+	w.waiting = nil
+	w.status = Stopped
+	waiters := w.stopWaiters
+	w.stopWaiters = nil
+	w.mu.Unlock()
+
+	for _, t := range turnedAway {
+		t.resultC <- Result[R]{Err: context.Canceled}
+		close(t.resultC)
+	}
+	w.emitWorkerStop()
+	for _, ch := range waiters {
+		close(ch)
+	}
+}
+
+// attempt runs the task function once. The answer is the function's own, unless the limit
+// passes or the task is cancelled first: then it is the context's error, and whatever the
+// function gives later is dropped. A panic comes out as ErrTaskPanicked.
+func (w *Worker[T, R]) attempt(ctx context.Context, input T, timeout time.Duration) (R, error) {
+	attemptCtx, cancel := context.WithCancel(ctx)
+	if timeout > 0 {
+		attemptCtx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	defer cancel()
+
+	type outcome struct {
+		value R
+		err   error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- outcome{err: fmt.Errorf("%w: %v", ErrTaskPanicked, p)}
+			}
+		}()
+		v, err := w.taskFn(attemptCtx, input)
+		done <- outcome{v, err}
+	}()
+
+	select {
+	case o := <-done:
+		return o.value, o.err
+	case <-attemptCtx.Done():
+		// A task that honours its context is given a moment to say so itself.
 		select {
-		case t, ok := <-w.taskQ:
-			if !ok {
-				return
+		case o := <-done:
+			if o.err != nil {
+				return o.value, o.err
 			}
-			w.processTask(t)
-		case <-w.ctx.Done():
-			// Drain remaining tasks in queue for graceful shutdown.
-			for {
-				select {
-				case t, ok := <-w.taskQ:
-					if !ok {
-						return
-					}
-					if w.killed.Load() {
-						// Kill mode: reject remaining tasks.
-						t.resultC <- Result[R]{Err: context.Canceled}
-						close(t.resultC)
-						atomic.AddInt64(&w.pending, -1)
-						continue
-					}
-					w.processTask(t)
-				default:
-					return
-				}
-			}
+		case <-time.After(time.Millisecond):
 		}
+		var zero R
+		return zero, attemptCtx.Err()
 	}
 }
 
-func (w *Worker[T, R]) processTask(t task[T, R]) {
+func (w *Worker[T, R]) processTask(ctx context.Context, t *task[T, R]) {
 	w.emitTaskStart(t.input)
 
-	retries := t.opts.Retries
-	timeout := t.opts.Timeout
+	// At least one attempt, whatever the retries setting says.
+	attempts := t.opts.Retries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
 
 	start := time.Now()
 	var lastErr error
 	var value R
-
-	for attempt := 0; attempt <= retries; attempt++ {
-		if w.killed.Load() {
-			t.resultC <- Result[R]{Err: context.Canceled}
-			close(t.resultC)
-			atomic.AddInt64(&w.pending, -1)
-			return
-		}
-
-		var taskCtx context.Context
-		var taskCancel context.CancelFunc
-		if timeout > 0 {
-			taskCtx, taskCancel = context.WithTimeout(w.ctx, timeout)
-		} else {
-			taskCtx, taskCancel = context.WithCancel(w.ctx)
-		}
-
-		v, err := w.taskFn(taskCtx, t.input)
-		taskCancel()
-
-		if err == nil {
-			value = v
-			lastErr = nil
+	for i := 0; i < attempts; i++ {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
 			break
 		}
-		lastErr = err
+		value, lastErr = w.attempt(ctx, t.input, t.opts.Timeout)
+		if lastErr == nil {
+			break
+		}
 	}
-
 	dur := time.Since(start)
 
+	w.mu.Lock()
+	cancel, mine := w.running[t]
+	if !mine {
+		// Killed while this task ran: Kill answered it, and it counts for nothing.
+		w.mu.Unlock()
+		return
+	}
+	delete(w.running, t)
+	cancel()
 	if lastErr != nil {
-		atomic.AddInt64(&w.failed, 1)
-		atomic.AddInt64(&w.pending, -1)
-		atomic.AddInt64(&w.totalDurNs, int64(dur))
+		w.failed++
+	} else {
+		w.completed++
+	}
+	w.totalDurNs += int64(dur)
+	w.mu.Unlock()
+
+	if lastErr != nil {
 		t.resultC <- Result[R]{Err: lastErr}
 		close(t.resultC)
 		w.emitTaskError(t.input, lastErr)
-		return
+	} else {
+		t.resultC <- Result[R]{Value: value, IsOk: true}
+		close(t.resultC)
+		w.emitTaskComplete(t.input, value, dur)
 	}
 
-	atomic.AddInt64(&w.completed, 1)
-	atomic.AddInt64(&w.pending, -1)
-	atomic.AddInt64(&w.totalDurNs, int64(dur))
-	t.resultC <- Result[R]{Value: value, IsOk: true}
-	close(t.resultC)
-	w.emitTaskComplete(t.input, value, dur)
+	w.pump()
+	w.settle()
 }
 
-// Submit queues a task and returns a channel that will receive the result.
-// If the worker is stopped or killed, the result will contain an error.
+// Submit enqueues a task with default options and returns a channel that will
+// receive exactly one Result when the task completes.
 func (w *Worker[T, R]) Submit(input T) <-chan Result[R] {
 	return w.SubmitWithOptions(input, TaskOptions{
 		Retries: w.defRetries,
@@ -434,118 +478,105 @@ func (w *Worker[T, R]) Submit(input T) <-chan Result[R] {
 	})
 }
 
-// SubmitWithOptions queues a task with per-task options.
+// SubmitWithOptions enqueues a task with per-task overrides. A stopped worker turns the task
+// away at once; a stopping one turns it away when it becomes stopped.
 func (w *Worker[T, R]) SubmitWithOptions(input T, opts TaskOptions) <-chan Result[R] {
 	resultC := make(chan Result[R], 1)
 
-	w.mu.RLock()
-	status := w.status
-	w.mu.RUnlock()
-
-	if status == Stopped {
+	w.mu.Lock()
+	if w.status == Stopped {
+		w.mu.Unlock()
 		resultC <- Result[R]{Err: context.Canceled}
 		close(resultC)
 		return resultC
 	}
+	w.waiting = append(w.waiting, &task[T, R]{input: input, opts: opts, resultC: resultC})
+	w.mu.Unlock()
 
-	atomic.AddInt64(&w.pending, 1)
-
-	t := task[T, R]{
-		input:   input,
-		opts:    opts,
-		resultC: resultC,
-	}
-
-	// Non-blocking send; if queue is full, spin up a goroutine to avoid blocking caller.
-	select {
-	case w.taskQ <- t:
-	default:
-		go func() { w.taskQ <- t }()
-	}
-
+	w.pump()
 	return resultC
 }
 
-// Stop performs a graceful shutdown: finishes in-flight tasks but does not accept
-// new ones. The provided context can set a deadline. Blocks until complete.
+// Stop gracefully stops the worker: the tasks that are running finish undisturbed, the ones
+// that are waiting are turned away. It comes back when the worker is stopped, or when ctx is
+// done; in that case the worker is still stopping and becomes stopped when its last running
+// task finishes. Stopping a worker that was never started turns away what waited.
 func (w *Worker[T, R]) Stop(ctx context.Context) {
 	w.mu.Lock()
-	if w.status != Running {
+	if w.status == Stopped {
 		w.mu.Unlock()
 		return
 	}
 	w.status = Stopping
-	cancel := w.cancel
+	done := make(chan struct{})
+	w.stopWaiters = append(w.stopWaiters, done)
 	w.mu.Unlock()
 
-	// Signal workers to drain.
-	cancel()
-
-	// Wait for workers to finish.
-	done := make(chan struct{})
-	go func() {
-		w.wg.Wait()
-		close(done)
-	}()
+	w.settle()
 
 	select {
 	case <-done:
 	case <-ctx.Done():
 	}
-
-	w.mu.Lock()
-	w.status = Stopped
-	w.mu.Unlock()
-
-	w.emitWorkerStop()
 }
 
-// Kill immediately cancels all in-flight tasks and stops the worker.
+// Kill stops the worker at once and for good. The running tasks are cancelled and answered
+// with an error without waiting for them; the waiting ones are turned away; the worker does
+// not start again.
 func (w *Worker[T, R]) Kill() {
 	w.mu.Lock()
-	if w.status != Running && w.status != Stopping {
+	if w.killed {
 		w.mu.Unlock()
 		return
 	}
-	w.killed.Store(true)
-	w.status = Stopping
-	cancel := w.cancel
-	w.mu.Unlock()
-
-	cancel()
-	w.wg.Wait()
-
-	w.mu.Lock()
+	w.killed = true
+	wasStopped := w.status == Stopped
 	w.status = Stopped
+	dropped := w.waiting
+	w.waiting = nil
+	for t, cancel := range w.running {
+		cancel()
+		dropped = append(dropped, t)
+	}
+	w.running = make(map[*task[T, R]]context.CancelFunc)
+	waiters := w.stopWaiters
+	w.stopWaiters = nil
 	w.mu.Unlock()
 
-	w.emitWorkerStop()
+	for _, t := range dropped {
+		t.resultC <- Result[R]{Err: context.Canceled}
+		close(t.resultC)
+	}
+	if !wasStopped {
+		w.emitWorkerStop()
+	}
+	for _, ch := range waiters {
+		close(ch)
+	}
 }
 
-// Status returns the current lifecycle state.
+// Status returns the current worker status.
 func (w *Worker[T, R]) Status() WorkerStatus {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	return w.status
 }
 
-// Metrics returns current throughput statistics.
+// Metrics returns a snapshot of worker metrics. Pending counts the tasks waiting and the
+// tasks running.
 func (w *Worker[T, R]) Metrics() Metrics {
-	completed := atomic.LoadInt64(&w.completed)
-	failed := atomic.LoadInt64(&w.failed)
-	pending := atomic.LoadInt64(&w.pending)
-	totalNs := atomic.LoadInt64(&w.totalDurNs)
+	w.mu.Lock()
+	defer w.mu.Unlock()
 
-	total := completed + failed
+	total := w.completed + w.failed
 	var avg time.Duration
 	if total > 0 {
-		avg = time.Duration(totalNs / total)
+		avg = time.Duration(w.totalDurNs / total)
 	}
-
 	return Metrics{
-		Completed:   completed,
-		Failed:      failed,
-		Pending:     pending,
+		Completed:   w.completed,
+		Failed:      w.failed,
+		Pending:     int64(len(w.waiting) + len(w.running)),
 		AvgDuration: avg,
 	}
 }

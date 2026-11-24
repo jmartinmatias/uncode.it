@@ -50,7 +50,7 @@ When unsure between A and B, I chose B and say so.
 | RC08 | TypeScript timeout: a throwing clean-up left the promise unsettled | 8 |
 | RC09 | Retry spec contradicted itself on exponential waits | 11 |
 | RC10 | Retry: a bad attempt limit ran the work zero times | 12, 13 |
-| RC11 | Python: a plain function returning an awaitable was used un-run | 14, 17, 18, 20, 24, 28, 30, 38, 41, 43, 64, 180 |
+| RC11 | Python: a plain function returning an awaitable was used un-run | 14, 17, 18, 20, 24, 28, 30, 38, 41, 43, 64, 180, 191 |
 | RC12 | Python retry: negative delay made sleep raise | 15 |
 | RC13 | Go retry: no options meant delay 0, not 1000 ms | 16 |
 | RC14 | Python race cancelled the losers | 19 |
@@ -342,6 +342,16 @@ From here on each brick's findings are written down in three classes at the time
 | 180 | queue | 3 | Python | A plain function that handed back a Future was counted as consumed at once; if the Future failed later, nothing was retried. | same | A | SPEC: "If handler throws: message retries after retryDelayMs". | RC11 | reading, then a repro. |
 | 181 | queue | 3 | Python | Every consumed message was also kept for `async for`, whether anyone iterated or not: memory grew with every message for ever. | same | B | The spec has no iterator; it is a Python extra. | RC132 | reading, then a repro. |
 | 182 | queue | 3 | Go | A failed message went to the back of the line, so it was consumed after the ones behind it; TypeScript and Python keep it at the front. Unified at the owner's word: it keeps its place and the line waits for its retry. | same | A | SPEC: "FIFO ordering — first pushed, first consumed". | RC133 | the Lean rule "keeps the order", then a repro. |
+| 183 | worker | 3 | TypeScript, Python, Go | A killed worker started again on `start`. | same | A | SPEC: "Worker can be restarted after stop (not after kill)". | RC134 | the Lean rule "killed is final", then a repro. |
+| 184 | worker | 3 | TypeScript, Go | `kill` did not abort the running task. TypeScript let it run on and counted it as completed after the kill; Go waited inside `Kill` until the task came back, however long, and counted it. | same | A | SPEC: "kill() aborts everything immediately". | RC135 | the Lean rule "killed is final", then a repro. |
+| 185 | worker | 3 | Go | `Stop` cancelled the tasks that were running and then ran the waiting ones, already cancelled, instead of turning them away. | same | A | SPEC: "stop() finishes currently running tasks, rejects queued tasks". | RC136 | reading, then a repro. |
+| 186 | worker | 3 | TypeScript, Python, Go | A lifecycle call in an unexpected state left someone waiting for ever: in Python and Go, `stop` on a worker never started did nothing and its queued tasks were never answered (Go: `Kill` too); in Go a task submitted while stopping was never answered; in TypeScript `kill` while stopping left `stop()` pending. Python also said "stopped" twice. | same | B | Spec silent on these orders of calls. | RC137 | reading, then a repro. |
+| 187 | worker | 3 | TypeScript, Python | A concurrency of 0, a negative one or not-a-number meant no task ever ran and every submit waited for ever; in Python 1.5 raised a TypeError on `start`. | same | B | "concurrency: number (default 1)". Silent on bad limits. | RC138 | reading, then a repro. |
+| 188 | worker | 3 | Python, Go | With a negative `retries` the task was never run: Python answered with an error holding nothing, Go answered Ok with an empty value. | same | B | "retries: number (default 0)". Silent on negative. | RC139 | the Lean rule "a task is tried at least once", then a repro. |
+| 189 | worker | 3 | TypeScript, Python | A progress callback that threw lost the task: in TypeScript the error escaped as an unhandled rejection and the submit never answered; in Python it killed the processing loop, so every later task hung too. | same | B | "onProgress: (progress) → void". Silent on a callback that fails. | RC140 | reading, then a repro. |
+| 190 | worker | 3 | Go | A task that panicked ended the whole program. | same | B | Spec silent on a task that crashes. | RC141 | reading, then a repro. |
+| 191 | worker | 3 | Python | A plain function that handed back a coroutine was answered with the coroutine itself, un-run. | same | A | SPEC: "submit() ... returns promise that resolves when that task completes". | RC11 | reading, then a repro. |
+| 192 | worker | 3 | Go | The per-task timeout held only for tasks that watch their context: a task that did not ran to its end and was answered Ok. | same | A | SPEC: "Timeout: per-task timeout, exceeded tasks are cancelled". | RC142 | reading, then a repro. |
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
@@ -353,4 +363,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these one hundred and nine: 182 items; A 63, B 97, C 3, L 19; 133 distinct root causes.
+Running figures with these one hundred and nineteen: 192 items; A 68, B 102, C 3, L 19; 142 distinct root causes.

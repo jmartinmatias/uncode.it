@@ -66,7 +66,14 @@ export interface Worker<T, R> {
 interface QueueItem<T, R> {
   readonly task: T
   readonly resolve: (result: Result<R, unknown>) => void
+  /** Set once the submitter has its answer: a task is answered exactly once. */
+  answered: boolean
 }
+
+// How many tasks may run at once: a whole number, at least 1. Zero, a negative number or
+// not-a-number would mean no task ever runs and every submit waits for ever.
+const wholeLimit = (n: number): number =>
+  Number.isNaN(n) || n < 1 ? 1 : Math.floor(n)
 
 // ─── Implementation ────────────────────────────────────────────────────────────
 
@@ -83,17 +90,27 @@ export function worker<T, R>(
   taskFn: (task: T) => R | Promise<R>,
   options: WorkerOptions<T> = {},
 ): Worker<T, R> {
-  const {
-    concurrency = 1,
-    retries = 0,
-    timeoutMs,
-    onProgress,
-  } = options
+  const { retries = 0, timeoutMs, onProgress } = options
+  const concurrency = wholeLimit(options.concurrency ?? 1)
 
   const emitterInstance = createEmitter()
   let workerStatus: WorkerStatus = 'idle'
   const queue: Array<QueueItem<T, R>> = []
   let active = 0
+  // The tasks that are running now, so that kill can answer them.
+  const running = new Set<QueueItem<T, R>>()
+  // Kill is for good: a killed worker does not start again.
+  let killed = false
+
+  const answer = (item: QueueItem<T, R>, result: Result<R, unknown>): void => {
+    if (item.answered) return
+    item.answered = true
+    item.resolve(result)
+  }
+  // A listener or progress callback that throws must not lose the task or stop the worker.
+  const safely = (fn: () => void): void => {
+    try { fn() } catch { /* the caller's own code failed; the task goes on */ }
+  }
   let stopResolve: (() => void) | null = null
   let stopPromise: Promise<void> | null = null
 
@@ -104,21 +121,23 @@ export function worker<T, R>(
   const checkDone = (): void => {
     if (workerStatus === 'stopping' && active === 0) {
       while (queue.length > 0) {
-        queue.shift()!.resolve(err(new Error('Worker stopped')))
+        answer(queue.shift()!, err(new Error('Worker stopped')))
       }
       workerStatus = 'stopped'
-      emitterInstance.emit('worker:stop', undefined)
+      safely(() => emitterInstance.emit('worker:stop', undefined))
       stopResolve?.()
+      stopResolve = null
     }
   }
 
   const runTask = async (item: QueueItem<T, R>): Promise<void> => {
     active++
-    emitterInstance.emit('task:start', item.task)
-    onProgress?.(item.task)
+    running.add(item)
+    safely(() => emitterInstance.emit('task:start', item.task))
+    safely(() => onProgress?.(item.task))
 
     const start = Date.now()
-
+    let outcome: Result<R, unknown>
     try {
       const run = () => taskFn(item.task)
       let resultValue: R
@@ -132,20 +151,28 @@ export function worker<T, R>(
           ? await timeout(run, timeoutMs)
           : await run()
       }
+      outcome = ok(resultValue)
+    } catch (e) {
+      outcome = err(e)
+    }
 
+    // Killed while this task ran: it was answered by kill, and it counts for nothing.
+    if (!running.has(item)) return
+    running.delete(item)
+    active--
+    if (outcome.kind === 'ok') {
       totalDuration += Date.now() - start
       completed++
-      emitterInstance.emit('task:complete', resultValue)
-      item.resolve(ok(resultValue))
-    } catch (e) {
+      const value = outcome.value
+      safely(() => emitterInstance.emit('task:complete', value))
+    } else {
       failed++
-      emitterInstance.emit('task:error', e)
-      item.resolve(err(e))
-    } finally {
-      active--
-      pump()
-      checkDone()
+      const error = outcome.error
+      safely(() => emitterInstance.emit('task:error', error))
     }
+    answer(item, outcome)
+    pump()
+    checkDone()
   }
 
   const pump = (): void => {
@@ -156,9 +183,10 @@ export function worker<T, R>(
 
   return {
     start(): void {
+      if (killed) return
       if (workerStatus !== 'idle' && workerStatus !== 'stopped') return
       workerStatus = 'running'
-      emitterInstance.emit('worker:start', undefined)
+      safely(() => emitterInstance.emit('worker:start', undefined))
       pump()
     },
 
@@ -172,11 +200,21 @@ export function worker<T, R>(
     },
 
     kill(): void {
+      const wasStopped = workerStatus === 'stopped'
+      killed = true
       workerStatus = 'stopped'
       while (queue.length > 0) {
-        queue.shift()!.resolve(err(new Error('Worker killed')))
+        answer(queue.shift()!, err(new Error('Worker killed')))
       }
-      emitterInstance.emit('worker:stop', undefined)
+      // The running tasks are answered now. Their work cannot be interrupted from here, but
+      // whatever it gives later is ignored: no count, no event.
+      for (const item of running) answer(item, err(new Error('Worker killed')))
+      running.clear()
+      active = 0
+      if (!wasStopped) safely(() => emitterInstance.emit('worker:stop', undefined))
+      // Whoever is waiting on stop() is told too.
+      stopResolve?.()
+      stopResolve = null
     },
 
     submit(task: T): Promise<Result<R, unknown>> {
@@ -185,7 +223,7 @@ export function worker<T, R>(
           resolve(err(new Error('Worker stopped')))
           return
         }
-        queue.push({ task, resolve })
+        queue.push({ task, resolve, answered: false })
         if (workerStatus === 'running') pump()
       })
     },

@@ -83,6 +83,19 @@ class _QueueItem:
         self.future = future
 
 
+def _whole_limit(n: Any) -> int:
+    """How many tasks may run at once: a whole number, at least 1. Zero, a negative number or
+    not-a-number would mean no task ever runs and every submit waits for ever."""
+    try:
+        if n != n or n < 1:
+            return 1
+        if n == float('inf'):
+            return sys.maxsize
+        return int(n)
+    except TypeError:
+        return 1
+
+
 # ─── Worker ────────────────────────────────────────────────────────────────────
 
 class Worker:
@@ -93,7 +106,7 @@ class Worker:
     - Configurable concurrency
     - Per-task retries
     - Per-task timeout
-    - Graceful stop (finish current) and kill (immediate)
+    - Graceful stop (finish current) and kill (immediate, for good)
     - Event emission for lifecycle events
     - Metrics tracking
     """
@@ -108,7 +121,7 @@ class Worker:
         on_progress: Optional[Callable] = None,
     ):
         self._task_fn = task_fn
-        self._concurrency = concurrency
+        self._concurrency = _whole_limit(concurrency)
         self._retries = retries
         self._timeout_ms = timeout_ms
         self._on_progress = on_progress
@@ -116,12 +129,13 @@ class Worker:
         self._status: WorkerStatus = 'idle'
         self._emitter = Emitter()
 
-        # Queue and workers created lazily on start()
-        self._queue: Optional[asyncio.Queue] = None
-        self._worker_tasks: List[asyncio.Task] = []
-
-        # Track pending futures for kill/stop
-        self._pending_futures: List[asyncio.Future] = []
+        # Tasks waiting, in the order they were submitted, and the tasks running now.
+        self._waiting: List[_QueueItem] = []
+        self._running: Dict[int, Tuple[_QueueItem, Any]] = {}
+        # Kill is for good: a killed worker does not start again.
+        self._killed = False
+        # Whoever is waiting on stop().
+        self._stop_waiters: List[asyncio.Future] = []
 
         # Metrics
         self._completed = 0
@@ -134,100 +148,88 @@ class Worker:
         """Register an event listener. Returns unsubscribe function."""
         return self._emitter.on(event, fn)
 
+    def _safely(self, fn: Callable, *args: Any) -> None:
+        """A listener or progress callback that fails must not lose the task or stop the worker."""
+        try:
+            fn(*args)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _answer(item: _QueueItem, result: Any) -> None:
+        """A task is answered exactly once."""
+        if not item.future.done():
+            item.future.set_result(result)
+
     # ── Lifecycle ───────────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Begin processing tasks from the queue."""
+        """Begin processing tasks from the queue. A killed worker does not start again."""
+        if self._killed:
+            return
         if self._status not in ('idle', 'stopped'):
             return
-
-        # Create queue if not already created (pre-start submits may have created one)
-        if self._queue is None:
-            self._queue = asyncio.Queue()
-
         self._status = 'running'
-        self._worker_tasks = []
+        self._safely(self._emitter.emit, 'worker:start')
+        self._pump()
 
-        for _ in range(self._concurrency):
-            t = asyncio.ensure_future(self._worker_loop())
-            self._worker_tasks.append(t)
+    def _pump(self) -> None:
+        while self._status == 'running' and len(self._running) < self._concurrency and self._waiting:
+            item = self._waiting.pop(0)
+            if item.future.done():
+                continue
+            runner = asyncio.ensure_future(self._run_task(item))
+            self._running[id(item)] = (item, runner)
 
-        self._emitter.emit('worker:start')
+    def _check_done(self) -> None:
+        if self._status == 'stopping' and not self._running:
+            for item in self._waiting:
+                self._answer(item, err(Exception('Worker stopped')))
+            self._waiting.clear()
+            self._status = 'stopped'
+            self._safely(self._emitter.emit, 'worker:stop')
+            self._release_stop_waiters()
+
+    def _release_stop_waiters(self) -> None:
+        waiters, self._stop_waiters = self._stop_waiters, []
+        for fut in waiters:
+            if not fut.done():
+                fut.set_result(None)
 
     async def stop(self) -> None:
         """
-        Graceful stop: finish currently-active tasks, reject queued (waiting) tasks.
+        Graceful stop: finish the tasks that are running, turn away the ones that are waiting.
+        Comes back when the worker is stopped. Stopping a worker that was never started turns
+        away what was waiting and leaves it stopped.
         """
         if self._status == 'stopped':
             return
-        if self._status != 'running':
-            return
-
-        self._status = 'stopping'
-
-        if self._queue is not None:
-            # First: drain and reject all items currently waiting in the queue
-            # (not yet picked up by workers).  Active tasks will finish naturally.
-            drained: List[_QueueItem] = []
-            while not self._queue.empty():
-                try:
-                    item = self._queue.get_nowait()
-                    if item is not None:
-                        drained.append(item)
-                    self._queue.task_done()
-                except asyncio.QueueEmpty:
-                    break
-
-            for item in drained:
-                if not item.future.done():
-                    item.future.set_result(err(Exception('Worker stopped')))
-
-            # Then: send sentinels so the worker loops exit after finishing active tasks
-            for _ in range(self._concurrency):
-                await self._queue.put(None)
-
-            # Wait for worker loops to drain
-            if self._worker_tasks:
-                await asyncio.gather(*self._worker_tasks, return_exceptions=True)
-
-        # Reject any pending futures that haven't been resolved
-        for fut in list(self._pending_futures):
-            if not fut.done():
-                fut.set_result(err(Exception('Worker stopped')))
-        self._pending_futures.clear()
-
-        self._status = 'stopped'
-        self._queue = None
-        self._emitter.emit('worker:stop')
+        if self._status in ('idle', 'running'):
+            self._status = 'stopping'
+        fut: asyncio.Future = asyncio.get_event_loop().create_future()
+        self._stop_waiters.append(fut)
+        self._check_done()
+        await fut
 
     def kill(self) -> None:
-        """Immediate stop: cancel worker tasks, reject all pending."""
-        prev_status = self._status
+        """Immediate stop, for good: the running tasks are cancelled and answered with an error,
+        the waiting ones are turned away, and the worker does not start again."""
+        was_stopped = self._status == 'stopped'
+        self._killed = True
         self._status = 'stopped'
 
-        # Cancel all worker coroutines
-        for t in self._worker_tasks:
-            t.cancel()
-        self._worker_tasks.clear()
+        for item in self._waiting:
+            self._answer(item, err(Exception('Worker killed')))
+        self._waiting.clear()
 
-        # Drain queue
-        if self._queue is not None:
-            while not self._queue.empty():
-                try:
-                    item = self._queue.get_nowait()
-                    if item is not None and not item.future.done():
-                        item.future.set_result(err(Exception('Worker killed')))
-                except asyncio.QueueEmpty:
-                    break
+        running, self._running = self._running, {}
+        for item, runner in running.values():
+            self._answer(item, err(Exception('Worker killed')))
+            runner.cancel()
 
-        # Reject all pending futures
-        for fut in list(self._pending_futures):
-            if not fut.done():
-                fut.set_result(err(Exception('Worker killed')))
-        self._pending_futures.clear()
-
-        if prev_status != 'stopped':
-            self._emitter.emit('worker:stop')
+        if not was_stopped:
+            self._safely(self._emitter.emit, 'worker:stop')
+        self._release_stop_waiters()
 
     async def submit(self, task: Any) -> Any:
         """
@@ -238,50 +240,12 @@ class Worker:
         if self._status == 'stopped':
             return err(Exception('Worker stopped'))
 
-        loop = asyncio.get_event_loop()
-        fut: asyncio.Future = loop.create_future()
-        self._pending_futures.append(fut)
+        fut: asyncio.Future = asyncio.get_event_loop().create_future()
+        self._waiting.append(_QueueItem(task=task, future=fut))
+        self._pump()
+        return await fut
 
-        item = _QueueItem(task=task, future=fut)
-
-        if self._queue is None:
-            # Not yet started — create a temporary queue to hold pre-start tasks
-            self._queue = asyncio.Queue()
-
-        await self._queue.put(item)
-
-        try:
-            result = await fut
-        finally:
-            # Remove from pending list
-            try:
-                self._pending_futures.remove(fut)
-            except ValueError:
-                pass
-
-        return result
-
-    # ── Internal worker loop ────────────────────────────────────────────────
-
-    async def _worker_loop(self) -> None:
-        """Process items from the queue until sentinel (None) received."""
-        while True:
-            item = await self._queue.get()
-
-            if item is None:
-                # Sentinel — time to stop
-                self._queue.task_done()
-                break
-
-            if item.future.done():
-                # Already cancelled/rejected
-                self._queue.task_done()
-                continue
-
-            try:
-                await self._run_task(item)
-            finally:
-                self._queue.task_done()
+    # ── Running one task ────────────────────────────────────────────────────
 
     async def _run_one(self, task: Any) -> Any:
         """Execute the task function once, with optional timeout."""
@@ -289,7 +253,15 @@ class Worker:
             coro = self._task_fn(task)
         else:
             loop = asyncio.get_event_loop()
-            coro = loop.run_in_executor(None, self._task_fn, task)
+
+            async def in_thread() -> Any:
+                value = await loop.run_in_executor(None, self._task_fn, task)
+                # A plain function may hand back async work: it is waited for, not returned un-run.
+                if inspect.isawaitable(value):
+                    value = await value
+                return value
+
+            coro = in_thread()
 
         if self._timeout_ms is not None:
             timeout_s = self._timeout_ms / 1000.0
@@ -297,7 +269,11 @@ class Worker:
             # asyncio.TimeoutError is the builtin TimeoutError, which the task itself may raise
             # (a socket timeout). That error must come out as the task's own (level 1 timeout, S12).
             pending = asyncio.ensure_future(coro)
-            done, _ = await asyncio.wait({pending}, timeout=timeout_s)
+            try:
+                done, _ = await asyncio.wait({pending}, timeout=timeout_s)
+            except asyncio.CancelledError:
+                pending.cancel()
+                raise
             if not done:
                 pending.cancel()
                 raise WorkerTimeoutError(f'Task timed out after {self._timeout_ms}ms')
@@ -308,40 +284,46 @@ class Worker:
     async def _run_task(self, item: _QueueItem) -> None:
         """Run a task with retries, emit events, update metrics."""
         task = item.task
-        fut = item.future
 
-        if fut.done():
-            return
-
-        self._emitter.emit('task:start', {'task': task})
+        self._safely(self._emitter.emit, 'task:start', {'task': task})
         if self._on_progress:
-            self._on_progress(task)
+            self._safely(self._on_progress, task)
 
         start_time = time.monotonic()
-        max_attempts = self._retries + 1
+        # At least one attempt, whatever the retries setting says.
+        try:
+            max_attempts = max(1, int(self._retries) + 1)
+        except (TypeError, ValueError, OverflowError):
+            max_attempts = 1
+        succeeded = False
+        value: Any = None
         last_exc: Optional[Exception] = None
 
-        for attempt in range(max_attempts):
+        for _attempt in range(max_attempts):
             try:
-                result_value = await self._run_one(task)
-                duration = (time.monotonic() - start_time) * 1000
-                self._durations.append(duration)
-                self._completed += 1
-                self._emitter.emit('task:complete', {'result': result_value, 'task': task})
-                if not fut.done():
-                    fut.set_result(ok(result_value))
-                return
+                value = await self._run_one(task)
+                succeeded = True
+                break
             except Exception as e:
                 last_exc = e
-                # If more retries remain, continue
-                if attempt < max_attempts - 1:
-                    continue
 
-        # All attempts exhausted
-        self._failed += 1
-        self._emitter.emit('task:error', {'error': last_exc, 'task': task})
-        if not fut.done():
-            fut.set_result(err(last_exc))
+        # Killed while this task ran: kill answered it, and it counts for nothing.
+        if id(item) not in self._running:
+            return
+        del self._running[id(item)]
+
+        if succeeded:
+            self._durations.append((time.monotonic() - start_time) * 1000)
+            self._completed += 1
+            self._safely(self._emitter.emit, 'task:complete', {'result': value, 'task': task})
+            self._answer(item, ok(value))
+        else:
+            self._failed += 1
+            self._safely(self._emitter.emit, 'task:error', {'error': last_exc, 'task': task})
+            self._answer(item, err(last_exc))
+
+        self._pump()
+        self._check_done()
 
     # ── Status & Metrics ────────────────────────────────────────────────────
 
@@ -356,7 +338,7 @@ class Worker:
         """
         n = len(self._durations)
         avg_duration = sum(self._durations) / n if n else 0.0
-        queue_size = self._queue.qsize() if self._queue is not None else 0
+        queue_size = len(self._waiting)
         return {
             'completed': self._completed,
             'failed': self._failed,

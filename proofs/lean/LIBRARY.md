@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 246 definitions and 668 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 255 definitions and 683 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 25 definitions, 49 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 34 definitions, 64 theorems.
 
 
 ### gate
@@ -1403,3 +1403,33 @@ Theorems:
 - `queue_nothing_fails`: When no handler ever fails, every message is consumed, in the order it came, with one attempt each.
 - `queue_total_attempts_are_bounded`: The handler is never called more than `maxRetries + 1` times per message, nor fewer than once: the work done is bounded by the length of the line.
 - `queue_later_pushes_change_nothing_earlier`: Messages pushed later change nothing for those already in line: working through two batches one after the other is working through them joined.
+
+### worker: a background job runner that starts, stops and never loses a task
+
+
+Definitions:
+
+- `WStatus`: Where a worker is in its life.
+- `Worker`: A worker: its status, the tasks waiting (in order), how many are running, and what became of the others.
+- `WEvent`: What can happen to a worker.
+- `wNew`: A new worker: idle, nothing waiting, nothing running.
+- `wSettle`: A stopping worker with nothing running is stopped, and turns away what was waiting.
+- `wStep`: One event.
+- `wRun`: A run of events.
+- `wTotal`: Every task the worker knows of: waiting, running, completed, failed or turned away.
+- `wSubmitted`: How many tasks were submitted in a run of events.
+
+Theorems:
+
+- `wRun_keeps`: What holds at the start and is kept by every event holds after any run.
+- `worker_never_over_the_limit`: Never more than `limit` tasks run at once, whatever happens.
+- `worker_every_task_is_in_one_place`: No task is lost and none is counted twice: after any run, the tasks waiting, running, completed, failed and turned away add up to exactly the tasks submitted.
+- `worker_counts_never_exceed_submitted`: So the counts a worker reports never claim more than was asked of it.
+- `worker_nothing_begins_unless_running`: A waiting task begins only while the worker is running: not before start, not while it is stopping, not after.
+- `worker_first_in_first_begun`: Tasks begin in the order they were submitted: the one that begins is the one at the front.
+- `worker_stopped_means_nothing_left`: A stopped worker has nothing running and nothing waiting: stop does not come back early.
+- `worker_stop_waits_for_the_last_task`: Stop finishes what is running: a stopping worker becomes stopped exactly when its last running task finishes, however that task ends.
+- `worker_restarts_after_stop`: A worker that was stopped can be started again.
+- `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed.
+- `worker_task_attempts`: One task is tried at least once and at most `retries + 1` times.
+- Without a sentence (the name says it, or it is a helper step): `wSettle_active`, `wSettle_total`, `wStep_total`, `wSubmitted_cons`

@@ -1,0 +1,42 @@
+# worker: a background job runner that starts, stops and never loses a task. The worker is a
+# small machine driven by events: start, stop, kill, a task is submitted, a waiting task begins,
+# a running task finishes. Running tasks are counted, not named. lunna has no clock and no side
+# effects, so this is the machine only; one task is the level 1 retry. The laws are the ones
+# proved in Lean (worker section of Level3.lean).
+use retry
+fn w_new() = {active: 0, completed: 0, failed: 0, queue: [], rejected: 0, status: "idle"}
+fn with_status(w, s) = {active: w.active, completed: w.completed, failed: w.failed, queue: w.queue, rejected: w.rejected, status: s}
+# A stopping worker with nothing running is stopped, and turns away what was waiting.
+fn settle(w) = if w.status == "stopping" && w.active == 0 then {active: 0, completed: w.completed, failed: w.failed, queue: [], rejected: w.rejected + len(w.queue), status: "stopped"} else w
+fn rest(xs) = fold(xs, {first: true, out: []}, (s, x) => if s.first then {first: false, out: []} else {first: false, out: s.out + [x]}).out
+fn on_start(w) = if w.status == "idle" || w.status == "stopped" then with_status(w, "running") else w
+fn on_stop(w) = if w.status == "idle" || w.status == "running" then settle(with_status(w, "stopping")) else w
+fn on_kill(w) = {active: 0, completed: w.completed, failed: w.failed, queue: [], rejected: w.rejected + len(w.queue) + w.active, status: "killed"}
+fn on_submit(w, t) = if w.status == "stopped" || w.status == "killed" then {active: w.active, completed: w.completed, failed: w.failed, queue: w.queue, rejected: w.rejected + 1, status: w.status} else {active: w.active, completed: w.completed, failed: w.failed, queue: w.queue + [t], rejected: w.rejected, status: w.status}
+fn on_begin(limit, w) = if len(w.queue) == 0 || w.status != "running" || w.active >= limit then w else {active: w.active + 1, completed: w.completed, failed: w.failed, queue: rest(w.queue), rejected: w.rejected, status: w.status}
+fn on_finish(w, ok) = if w.active <= 0 then w else settle({active: w.active - 1, completed: w.completed + (if ok then 1 else 0), failed: w.failed + (if ok then 0 else 1), queue: w.queue, rejected: w.rejected, status: w.status})
+fn step(limit, w, e) = if e.kind == "start" then on_start(w) else if e.kind == "stop" then on_stop(w) else if e.kind == "kill" then on_kill(w) else if e.kind == "submit" then on_submit(w, e.task) else if e.kind == "begin" then on_begin(limit, w) else on_finish(w, e.ok)
+fn run(limit, w, es) = fold(es, w, (acc, e) => step(limit, acc, e))
+fn total(w) = len(w.queue) + w.active + w.completed + w.failed + w.rejected
+fn submitted(es) = len(filter(es, e => e.kind == "submit"))
+fn nat(n) = if n < 0 then 0 - n else n
+# Any number into an event; kill and stop are rare so that runs get somewhere.
+fn event(k) = let i = nat(k) % 16 in if i == 0 then {kind: "stop"} else if i == 1 then {kind: "kill"} else if i < 4 then {kind: "start"} else if i < 9 then {kind: "submit", task: nat(k)} else if i < 13 then {kind: "begin"} else {kind: "finish", ok: i != 13}
+fn events(seed, size) = map(range(nat(size) % 24), i => event(nat(seed) + i * 7 + i * i))
+fn no_kill(seed, size) = filter(events(seed, size), e => e.kind != "kill")
+
+test "S1, S10: submit, start, begin, finish" = run(1, w_new(), [{kind: "submit", task: 5}, {kind: "start"}, {kind: "begin"}, {kind: "finish", ok: true}]) == {active: 0, completed: 1, failed: 0, queue: [], rejected: 0, status: "running"}
+test "S2: no more than the limit begin" = run(2, w_new(), [{kind: "start"}, {kind: "submit", task: 1}, {kind: "submit", task: 2}, {kind: "submit", task: 3}, {kind: "begin"}, {kind: "begin"}, {kind: "begin"}]).active == 2
+test "S3: stop finishes what runs and turns away what waits" = let w = run(1, w_new(), [{kind: "start"}, {kind: "submit", task: 1}, {kind: "submit", task: 2}, {kind: "begin"}, {kind: "stop"}]) in w.status == "stopping" && step(1, w, {kind: "finish", ok: true}) == {active: 0, completed: 1, failed: 0, queue: [], rejected: 1, status: "stopped"}
+test "S4: kill drops everything, for good" = let w = run(1, w_new(), [{kind: "start"}, {kind: "submit", task: 1}, {kind: "submit", task: 2}, {kind: "begin"}, {kind: "kill"}, {kind: "start"}, {kind: "finish", ok: true}]) in w == {active: 0, completed: 0, failed: 0, queue: [], rejected: 2, status: "killed"}
+test "S7: idle, running, stopped, and running again" = w_new().status == "idle" && run(1, w_new(), [{kind: "start"}]).status == "running" && run(1, w_new(), [{kind: "start"}, {kind: "stop"}]).status == "stopped" && run(1, w_new(), [{kind: "start"}, {kind: "stop"}, {kind: "start"}]).status == "running"
+law never_over_the_limit(seed: Int, size: Int, n: Int) = run(small(n), w_new(), events(seed, size)).active <= small(n) proved "worker_never_over_the_limit"
+law every_task_is_in_one_place(seed: Int, size: Int, n: Int) = total(run(small(n), w_new(), events(seed, size))) == submitted(events(seed, size)) proved "worker_every_task_is_in_one_place"
+law counts_never_exceed_submitted(seed: Int, size: Int, n: Int) = let w = run(small(n), w_new(), events(seed, size)) in w.completed + w.failed <= submitted(events(seed, size)) proved "worker_counts_never_exceed_submitted"
+law nothing_begins_unless_running(seed: Int, size: Int, n: Int) = let w = run(small(n), w_new(), events(seed, size)) in w.status == "running" || step(small(n), w, {kind: "begin"}) == w proved "worker_nothing_begins_unless_running"
+law first_in_first_begun(seed: Int, size: Int, n: Int) = let w = run(small(n) + 1, w_new(), no_kill(seed, size)) in let b = step(small(n) + 1, w, {kind: "begin"}) in w.status != "running" || w.active >= small(n) + 1 || len(w.queue) == 0 || w.queue == [nth(w.queue, 0, nothing)] + b.queue && b.active == w.active + 1 proved "worker_first_in_first_begun"
+law stopped_means_nothing_left(seed: Int, size: Int, n: Int) = let w = run(small(n), w_new(), events(seed, size)) in w.status != "stopped" || w.active == 0 && w.queue == [] proved "worker_stopped_means_nothing_left"
+law stop_waits_for_the_last_task(seed: Int, size: Int, n: Int, ok: Bool) = let w = run(small(n), w_new(), no_kill(seed, size)) in w.status != "stopping" || w.active <= 0 || step(small(n), w, {kind: "finish", ok: ok}).status == "stopped" == (w.active == 1) proved "worker_stop_waits_for_the_last_task"
+law restarts_after_stop(seed: Int, size: Int, n: Int) = let w = run(small(n), w_new(), no_kill(seed, size)) in w.status != "stopped" || step(small(n), w, {kind: "start"}).status == "running" proved "worker_restarts_after_stop"
+law killed_is_final(a: Int, b: Int, size: Int, n: Int) = let w = run(small(n), w_new(), events(a, size)) in let k = run(small(n), on_kill(w), events(b, size)) in k.status == "killed" && k.active == 0 && k.queue == [] && k.completed == w.completed && k.failed == w.failed proved "worker_killed_is_final"
+law task_attempts(xs: List, n: Int) = let a = retry_run(small(n) + 1, always, as_outs(xs)).attempts in 1 <= a && a <= small(n) + 1 proved "worker_task_attempts"

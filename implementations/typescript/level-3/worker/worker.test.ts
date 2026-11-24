@@ -324,6 +324,133 @@ async function run() {
     return calls === 1
   })
 
+  // ── Rules proved in Lean (proofs/lean/Uncode/Level3.lean, worker) ─────────
+  // The rules are proved on a model; these tests check this code against them.
+
+  const within = <X>(p: Promise<X>, ms: number): Promise<X | 'HUNG'> =>
+    Promise.race([p, delay(ms).then(() => 'HUNG' as const)])
+
+  // worker_never_over_the_limit, worker_every_task_is_in_one_place,
+  // worker_counts_never_exceed_submitted
+  await test('rule: never over the limit, and every task is answered and counted once', async () => {
+    let running = 0, max = 0
+    const w = worker<number, number>(async (t) => {
+      running++; max = Math.max(max, running)
+      await delay(3)
+      running--
+      if (t % 3 === 0) throw new Error('no')
+      return t
+    }, { concurrency: 3, retries: 1 })
+    w.start()
+    const answers = await Promise.all(Array.from({ length: 30 }, (_, i) => w.submit(i)))
+    const m = w.metrics()
+    const oks = answers.filter(r => r.kind === 'ok').length
+    return max <= 3 && max >= 2 && answers.length === 30 &&
+      m.completed === oks && m.failed === 30 - oks && m.pending === 0 && m.completed === 20
+  })
+
+  // worker_first_in_first_begun
+  await test('rule: tasks begin in the order they were submitted', async () => {
+    const begun: number[] = []
+    const w = worker<number, number>(async (t) => { begun.push(t); await delay(1); return t }, { concurrency: 2 })
+    const ps = [5, 3, 9, 1, 7].map(t => w.submit(t))
+    w.start()
+    await Promise.all(ps)
+    return begun.join() === '5,3,9,1,7'
+  })
+
+  // worker_nothing_begins_unless_running, worker_stopped_means_nothing_left,
+  // worker_stop_waits_for_the_last_task
+  await test('rule: stop finishes what runs, turns away what waits, and only then is stopped', async () => {
+    let finished = 0
+    const begun: number[] = []
+    const w = worker<number, number>(async (t) => { begun.push(t); await delay(30); finished++; return t }, { concurrency: 2 })
+    w.start()
+    const ps = [1, 2, 3, 4].map(t => w.submit(t))
+    await delay(5)
+    const stopping = w.stop()
+    const during = w.status()
+    await stopping
+    const rs = await Promise.all(ps)
+    return during === 'stopping' && w.status() === 'stopped' && finished === 2 &&
+      begun.join() === '1,2' && rs.map(r => r.kind).join() === 'ok,ok,err,err' &&
+      w.metrics().pending === 0
+  })
+
+  // worker_restarts_after_stop
+  await test('rule: a stopped worker starts again', async () => {
+    const w = worker<number, number>(async (t) => t + 1)
+    w.start(); await w.stop(); w.start()
+    const r = await w.submit(1)
+    return w.status() === 'running' && r.kind === 'ok'
+  })
+
+  // worker_killed_is_final. Found by the Lean rule: the running task went on and was counted.
+  await test('rule: kill answers the running task at once and counts nothing afterwards', async () => {
+    const events: string[] = []
+    const w = worker<number, number>(async (t) => { await delay(40); return t })
+    w.on('task:complete', () => { events.push('complete') })
+    w.start()
+    const p = w.submit(1)
+    const q = w.submit(2)
+    await delay(5)
+    w.kill()
+    const r = await within(p, 20)
+    const r2 = await within(q, 20)
+    await delay(80)
+    return r !== 'HUNG' && r.kind === 'err' && r2 !== 'HUNG' && r2.kind === 'err' &&
+      w.metrics().completed === 0 && events.length === 0 && w.status() === 'stopped'
+  })
+
+  // worker_killed_is_final. SPEC: "Worker can be restarted after stop (not after kill)".
+  await test('rule: a killed worker does not start again', async () => {
+    let ran = 0
+    const w = worker<number, number>(async (t) => { ran++; return t })
+    w.start(); w.kill(); w.start()
+    const r = await within(w.submit(1), 50)
+    return w.status() === 'stopped' && r !== 'HUNG' && r.kind === 'err' && ran === 0
+  })
+
+  await test('kill while stopping: stop() still comes back', async () => {
+    const w = worker<number, number>(async (t) => { await delay(30); return t })
+    w.start(); void w.submit(1); await delay(5)
+    const s = w.stop(); w.kill()
+    return (await within(s.then(() => 'back'), 200)) === 'back'
+  })
+
+  await test('a limit of 0, a negative one or not-a-number runs one task at a time', async () => {
+    for (const c of [0, -2, NaN, 1.9]) {
+      let running = 0, max = 0
+      const w = worker<number, number>(async (t) => { running++; max = Math.max(max, running); await delay(2); running--; return t }, { concurrency: c })
+      w.start()
+      const rs = await within(Promise.all([w.submit(1), w.submit(2), w.submit(3)]), 500)
+      if (rs === 'HUNG' || max !== 1) return false
+    }
+    return true
+  })
+
+  await test('a progress callback or a listener that throws does not lose the task', async () => {
+    const w = worker<number, number>(async (t) => t * 2, { onProgress: () => { throw new Error('boom') } })
+    w.on('task:start', () => { throw new Error('boom') })
+    w.on('task:complete', () => { throw new Error('boom') })
+    w.start()
+    const a = await within(w.submit(1), 200)
+    const b = await within(w.submit(2), 200)
+    return a !== 'HUNG' && a.kind === 'ok' && b !== 'HUNG' && b.kind === 'ok' && w.metrics().completed === 2
+  })
+
+  // worker_task_attempts
+  await test('rule: a task is tried at least once and at most retries + 1 times', async () => {
+    for (const retries of [0, 1, 3]) {
+      let calls = 0
+      const w = worker<number, number>(async () => { calls++; throw new Error('always') }, { retries })
+      w.start()
+      const r = await w.submit(1)
+      if (r.kind !== 'err' || calls !== retries + 1) return false
+    }
+    return true
+  })
+
   // ── summary ────────────────────────────────────────────────────────────────
 
   console.log(`\n${passed} passed, ${failed} failed`)

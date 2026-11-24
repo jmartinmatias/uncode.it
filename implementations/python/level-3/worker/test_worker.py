@@ -413,3 +413,214 @@ class TestWorkerEvents:
         await w.submit(2)
         await w.stop()
         assert len(calls) == 1
+
+
+class TestProvedRules:
+    """Rules proved in Lean (proofs/lean/Uncode/Level3.lean, worker).
+
+    The rules are proved on a model; these tests check this code against them.
+    """
+
+    @staticmethod
+    async def _within(aw, seconds):
+        try:
+            return await asyncio.wait_for(aw, seconds)
+        except asyncio.TimeoutError:
+            return 'HUNG'
+
+    @pytest.mark.asyncio
+    async def test_never_over_the_limit_and_every_task_counted_once(self):
+        # worker_never_over_the_limit, worker_every_task_is_in_one_place,
+        # worker_counts_never_exceed_submitted
+        running = [0]
+        peak = [0]
+
+        async def task(t):
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+            await asyncio.sleep(0.003)
+            running[0] -= 1
+            if t % 3 == 0:
+                raise RuntimeError('no')
+            return t
+
+        w = worker(task, concurrency=3, retries=1)
+        w.start()
+        answers = await asyncio.gather(*[w.submit(i) for i in range(30)])
+        m = w.metrics()
+        oks = sum(1 for r in answers if isinstance(r, Ok))
+        assert 2 <= peak[0] <= 3
+        assert len(answers) == 30 and oks == 20
+        assert m['completed'] == oks and m['failed'] == 30 - oks and m['pending'] == 0
+        await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_tasks_begin_in_the_order_submitted(self):
+        # worker_first_in_first_begun
+        begun = []
+
+        async def task(t):
+            begun.append(t)
+            await asyncio.sleep(0.001)
+            return t
+
+        w = worker(task, concurrency=2)
+        pending = [asyncio.ensure_future(w.submit(t)) for t in (5, 3, 9, 1, 7)]
+        await asyncio.sleep(0.01)
+        w.start()
+        await asyncio.gather(*pending)
+        assert begun == [5, 3, 9, 1, 7]
+        await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_stop_finishes_what_runs_and_turns_away_what_waits(self):
+        # worker_nothing_begins_unless_running, worker_stopped_means_nothing_left,
+        # worker_stop_waits_for_the_last_task
+        begun = []
+        finished = []
+
+        async def task(t):
+            begun.append(t)
+            await asyncio.sleep(0.03)
+            finished.append(t)
+            return t
+
+        w = worker(task, concurrency=2)
+        w.start()
+        pending = [asyncio.ensure_future(w.submit(t)) for t in (1, 2, 3, 4)]
+        await asyncio.sleep(0.005)
+        stopping = asyncio.ensure_future(w.stop())
+        await asyncio.sleep(0)
+        assert w.status() == 'stopping'
+        await stopping
+        results = await asyncio.gather(*pending)
+        assert w.status() == 'stopped'
+        assert begun == [1, 2] and finished == [1, 2]
+        assert [isinstance(r, Ok) for r in results] == [True, True, False, False]
+        assert w.metrics()['pending'] == 0
+
+    @pytest.mark.asyncio
+    async def test_a_stopped_worker_starts_again(self):
+        # worker_restarts_after_stop
+        w = worker(double)
+        w.start()
+        await w.stop()
+        w.start()
+        assert w.status() == 'running'
+        assert isinstance(await w.submit(2), Ok)
+        await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_killed_worker_does_not_start_again(self):
+        # worker_killed_is_final. SPEC: "Worker can be restarted after stop (not after kill)".
+        ran = []
+
+        async def task(t):
+            ran.append(t)
+            return t
+
+        w = worker(task)
+        w.start()
+        w.kill()
+        w.start()
+        assert w.status() == 'stopped'
+        r = await self._within(w.submit(1), 0.2)
+        assert isinstance(r, Err) and ran == []
+
+    @pytest.mark.asyncio
+    async def test_kill_answers_the_running_task_and_counts_nothing_afterwards(self):
+        # worker_killed_is_final
+        w = worker(slow)
+        w.start()
+        p = asyncio.ensure_future(w.submit(1))
+        q = asyncio.ensure_future(w.submit(2))
+        await asyncio.sleep(0.005)
+        w.kill()
+        assert isinstance(await self._within(p, 0.05), Err)
+        assert isinstance(await self._within(q, 0.05), Err)
+        await asyncio.sleep(0.1)
+        m = w.metrics()
+        assert m['completed'] == 0 and m['failed'] == 0 and w.status() == 'stopped'
+
+    @pytest.mark.asyncio
+    async def test_kill_while_stopping_tells_stop_and_says_stopped_once(self):
+        stops = []
+        w = worker(slow)
+        w.on('worker:stop', lambda *a: stops.append(1))
+        w.start()
+        p = asyncio.ensure_future(w.submit(1))
+        await asyncio.sleep(0.005)
+        stopping = asyncio.ensure_future(w.stop())
+        await asyncio.sleep(0.005)
+        w.kill()
+        assert await self._within(stopping, 0.3) is None
+        assert stops == [1]
+        assert isinstance(await self._within(p, 0.05), Err)
+        w.start()
+        assert w.status() == 'stopped'
+
+    @pytest.mark.asyncio
+    async def test_stopping_a_worker_never_started_turns_away_what_waits(self):
+        w = worker(identity)
+        p = asyncio.ensure_future(w.submit(1))
+        await asyncio.sleep(0.005)
+        assert await self._within(w.stop(), 0.3) is None
+        assert w.status() == 'stopped'
+        assert isinstance(await self._within(p, 0.05), Err)
+
+    @pytest.mark.asyncio
+    async def test_a_bad_limit_runs_one_task_at_a_time(self):
+        for limit in (0, -2, float('nan'), 1.9):
+            running = [0]
+            peak = [0]
+
+            async def task(t):
+                running[0] += 1
+                peak[0] = max(peak[0], running[0])
+                await asyncio.sleep(0.002)
+                running[0] -= 1
+                return t
+
+            w = worker(task, concurrency=limit)
+            w.start()
+            got = await self._within(asyncio.gather(w.submit(1), w.submit(2), w.submit(3)), 1)
+            assert got != 'HUNG' and peak[0] == 1, limit
+            await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_callback_or_listener_that_fails_does_not_lose_the_task(self):
+        def boom(*_):
+            raise RuntimeError('boom')
+
+        w = worker(double, on_progress=boom)
+        w.on('task:complete', boom)
+        w.start()
+        a = await self._within(w.submit(1), 0.3)
+        b = await self._within(w.submit(2), 0.3)
+        assert isinstance(a, Ok) and isinstance(b, Ok)
+        assert w.metrics()['completed'] == 2
+        await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_task_is_tried_between_once_and_retries_plus_one_times(self):
+        # worker_task_attempts. A negative retries setting still means one attempt.
+        for retries, expected in ((-1, 1), (0, 1), (1, 2), (3, 4)):
+            calls = []
+
+            async def task(t):
+                calls.append(t)
+                raise RuntimeError('always')
+
+            w = worker(task, retries=retries)
+            w.start()
+            r = await w.submit(1)
+            assert isinstance(r, Err) and len(calls) == expected, retries
+            await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_a_plain_function_that_hands_back_async_work_is_waited_for(self):
+        w = worker(lambda t: double(t))
+        w.start()
+        r = await self._within(w.submit(4), 1)
+        assert isinstance(r, Ok) and r.value == 8
+        await w.stop()

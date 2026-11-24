@@ -988,4 +988,273 @@ theorem queue_later_pushes_change_nothing_earlier (maxRetries : Nat) (handle : �
 
 end queue
 
+/-! ## worker: a background job runner that starts, stops and never loses a task
+
+A worker takes tasks, runs up to `limit` of them at once, and can be stopped (finish what is
+running, turn away what is waiting) or killed (drop everything, for good). The model is a small
+machine driven by events: start, stop, kill, a task is submitted, a waiting task begins, a
+running task finishes. Running tasks are counted, not named. One task is the level 1 `retry`
+with `retries + 1` attempts. Time, timeouts and what a task does are outside the model.
+-/
+
+section worker
+
+/-- Where a worker is in its life. `killed` is shown to the outside as stopped, but is final. -/
+inductive WStatus where
+  | idle | running | stopping | stopped | killed
+  deriving DecidableEq, Repr
+
+/-- A worker: its status, the tasks waiting (in order), how many are running, and what became of
+the others. -/
+structure Worker where
+  status : WStatus
+  queue : List Nat
+  active : Nat
+  completed : Nat
+  failed : Nat
+  rejected : Nat
+
+/-- What can happen to a worker. -/
+inductive WEvent where
+  | start | stop | kill
+  | submit (task : Nat)
+  | begin
+  | finish (ok : Bool)
+
+/-- A new worker: idle, nothing waiting, nothing running. -/
+def wNew : Worker := ⟨.idle, [], 0, 0, 0, 0⟩
+
+/-- A stopping worker with nothing running is stopped, and turns away what was waiting. -/
+def wSettle (w : Worker) : Worker :=
+  if w.status = .stopping ∧ w.active = 0 then
+    { w with status := .stopped, queue := [], rejected := w.rejected + w.queue.length }
+  else w
+
+/-- One event. -/
+def wStep (limit : Nat) (w : Worker) : WEvent → Worker
+  | .start => if w.status = .idle ∨ w.status = .stopped then { w with status := .running } else w
+  | .stop =>
+      if w.status = .idle ∨ w.status = .running then wSettle { w with status := .stopping } else w
+  | .kill =>
+      { w with status := .killed, queue := [], active := 0,
+               rejected := w.rejected + w.queue.length + w.active }
+  | .submit t =>
+      if w.status = .stopped ∨ w.status = .killed then { w with rejected := w.rejected + 1 }
+      else { w with queue := w.queue ++ [t] }
+  | .begin =>
+      match w.queue with
+      | [] => w
+      | _ :: rest =>
+          if w.status = .running ∧ w.active < limit then
+            { w with queue := rest, active := w.active + 1 }
+          else w
+  | .finish ok =>
+      if 0 < w.active then
+        wSettle { w with active := w.active - 1,
+                         completed := w.completed + (if ok then 1 else 0),
+                         failed := w.failed + (if ok then 0 else 1) }
+      else w
+
+/-- A run of events. -/
+def wRun (limit : Nat) (w : Worker) (evs : List WEvent) : Worker := evs.foldl (wStep limit) w
+
+/-- Every task the worker knows of: waiting, running, completed, failed or turned away. -/
+def wTotal (w : Worker) : Nat := w.queue.length + w.active + w.completed + w.failed + w.rejected
+
+/-- How many tasks were submitted in a run of events. -/
+def wSubmitted : List WEvent → Nat
+  | [] => 0
+  | .submit _ :: rest => wSubmitted rest + 1
+  | _ :: rest => wSubmitted rest
+
+/-- What holds at the start and is kept by every event holds after any run. -/
+theorem wRun_keeps (limit : Nat) (P : Worker → Prop) (h : ∀ w e, P w → P (wStep limit w e))
+    (evs : List WEvent) (w : Worker) (hw : P w) : P (wRun limit w evs) := by
+  induction evs generalizing w with
+  | nil => exact hw
+  | cons e rest ih => exact ih (wStep limit w e) (h w e hw)
+
+theorem wSettle_active (w : Worker) : (wSettle w).active = w.active := by
+  unfold wSettle; split <;> rfl
+
+theorem wSettle_total (w : Worker) : wTotal (wSettle w) = wTotal w := by
+  unfold wSettle; split
+  · simp [wTotal]; omega
+  · rfl
+
+/-- Never more than `limit` tasks run at once, whatever happens. -/
+theorem worker_never_over_the_limit (limit : Nat) (evs : List WEvent) :
+    (wRun limit wNew evs).active ≤ limit := by
+  refine wRun_keeps limit (fun w => w.active ≤ limit) ?_ evs wNew (Nat.zero_le _)
+  intro w e hw
+  cases e <;> simp only [wStep]
+  · split <;> exact hw
+  · split
+    · rw [wSettle_active]; exact hw
+    · exact hw
+  · exact Nat.zero_le _
+  · split <;> exact hw
+  · split
+    · exact hw
+    · split
+      · rename_i h; show w.active + 1 ≤ limit; omega
+      · exact hw
+  · split
+    · rw [wSettle_active]; show w.active - 1 ≤ limit; omega
+    · exact hw
+
+theorem wStep_total (limit : Nat) (w : Worker) (e : WEvent) :
+    wTotal (wStep limit w e) = wTotal w + wSubmitted [e] := by
+  cases e <;> simp only [wStep, wSubmitted]
+  · split <;> rfl
+  · split
+    · rw [wSettle_total]; rfl
+    · rfl
+  · simp [wTotal]; omega
+  · split <;> simp [wTotal] <;> omega
+  · split
+    · rfl
+    · rename_i hq
+      split
+      · simp [wTotal, hq]; omega
+      · rfl
+  · split
+    · rename_i ok h
+      rw [wSettle_total]
+      cases ok <;> simp [wTotal] <;> omega
+    · rfl
+
+theorem wSubmitted_cons (e : WEvent) (rest : List WEvent) :
+    wSubmitted (e :: rest) = wSubmitted [e] + wSubmitted rest := by
+  cases e <;> simp [wSubmitted] <;> omega
+
+/-- No task is lost and none is counted twice: after any run, the tasks waiting, running,
+completed, failed and turned away add up to exactly the tasks submitted. -/
+theorem worker_every_task_is_in_one_place (limit : Nat) (evs : List WEvent) :
+    wTotal (wRun limit wNew evs) = wSubmitted evs := by
+  have h : ∀ (evs : List WEvent) (w : Worker), wTotal (wRun limit w evs) = wTotal w + wSubmitted evs := by
+    intro evs
+    induction evs with
+    | nil => intro w; rfl
+    | cons e rest ih =>
+        intro w
+        show wTotal (wRun limit (wStep limit w e) rest) = _
+        rw [ih, wStep_total, wSubmitted_cons e rest]; omega
+  simpa [wTotal, wNew] using h evs wNew
+
+/-- So the counts a worker reports never claim more than was asked of it. -/
+theorem worker_counts_never_exceed_submitted (limit : Nat) (evs : List WEvent) :
+    (wRun limit wNew evs).completed + (wRun limit wNew evs).failed ≤ wSubmitted evs := by
+  have h := worker_every_task_is_in_one_place limit evs
+  simp only [wTotal] at h; omega
+
+/-- A waiting task begins only while the worker is running: not before start, not while it is
+stopping, not after. -/
+theorem worker_nothing_begins_unless_running (limit : Nat) (w : Worker) (h : w.status ≠ .running) :
+    wStep limit w .begin = w := by
+  simp only [wStep]; split
+  · rfl
+  · simp [h]
+
+/-- Tasks begin in the order they were submitted: the one that begins is the one at the front. -/
+theorem worker_first_in_first_begun (limit : Nat) (w : Worker) (t : Nat) (rest : List Nat)
+    (hq : w.queue = t :: rest) (hr : w.status = .running) (hl : w.active < limit) :
+    (wStep limit w .begin).queue = rest ∧ (wStep limit w .begin).active = w.active + 1 := by
+  simp [wStep, hq, hr, hl]
+
+/-- A stopped worker has nothing running and nothing waiting: stop does not come back early. -/
+theorem worker_stopped_means_nothing_left (limit : Nat) (evs : List WEvent) :
+    (wRun limit wNew evs).status = .stopped →
+      (wRun limit wNew evs).active = 0 ∧ (wRun limit wNew evs).queue = [] := by
+  refine wRun_keeps limit (fun w => w.status = .stopped → w.active = 0 ∧ w.queue = []) ?_ evs wNew
+    (by intro h; cases h)
+  intro w e hw
+  have settle : ∀ v : Worker, v.status ≠ .stopped →
+      (wSettle v).status = .stopped → (wSettle v).active = 0 ∧ (wSettle v).queue = [] := by
+    intro v hv
+    unfold wSettle; split
+    · rename_i h; intro _; exact ⟨h.2, rfl⟩
+    · intro h; exact absurd h hv
+  cases e <;> simp only [wStep]
+  · split
+    · intro h; cases h
+    · exact hw
+  · split
+    · exact settle _ (by simp)
+    · exact hw
+  · intro h; cases h
+  · split
+    · rename_i h
+      intro hs
+      rcases h with h | h
+      · exact hw h
+      · rw [h] at hs; cases hs
+    · rename_i h
+      intro hs
+      exact absurd hs (fun hs' => h (Or.inl hs'))
+  · split
+    · exact hw
+    · split
+      · rename_i h; intro hs; rw [h.1] at hs; cases hs
+      · exact hw
+  · split
+    · rename_i h
+      intro hs
+      by_cases hst : w.status = .stopped
+      · have := (hw hst).1; omega
+      · exact settle _ (by simpa using hst) hs
+    · exact hw
+
+/-- Stop finishes what is running: a stopping worker becomes stopped exactly when its last
+running task finishes, however that task ends. -/
+theorem worker_stop_waits_for_the_last_task (limit : Nat) (w : Worker) (ok : Bool)
+    (hs : w.status = .stopping) (ha : 0 < w.active) :
+    ((wStep limit w (.finish ok)).status = .stopped ↔ w.active = 1) := by
+  simp only [wStep, ha, if_true, wSettle, hs, true_and]
+  by_cases h : w.active - 1 = 0
+  · rw [if_pos h]; constructor
+    · intro _; omega
+    · intro _; rfl
+  · rw [if_neg h]; constructor
+    · intro hst; cases hst
+    · intro h1; omega
+
+/-- A worker that was stopped can be started again. -/
+theorem worker_restarts_after_stop (limit : Nat) (w : Worker) (h : w.status = .stopped) :
+    (wStep limit w .start).status = .running := by
+  simp [wStep, h]
+
+/-- Kill is for good: nothing is left running or waiting, and afterwards no event starts the
+worker again, runs a task or changes what it completed. Tasks submitted later are turned away. -/
+theorem worker_killed_is_final (limit : Nat) (w : Worker) (evs : List WEvent) :
+    let k := wStep limit w .kill
+    k.status = .killed ∧ k.active = 0 ∧ k.queue = [] ∧
+      (wRun limit k evs).status = .killed ∧ (wRun limit k evs).active = 0 ∧
+      (wRun limit k evs).queue = [] ∧ (wRun limit k evs).completed = w.completed ∧
+      (wRun limit k evs).failed = w.failed := by
+  intro k
+  have hk : k.status = .killed ∧ k.active = 0 ∧ k.queue = [] ∧ k.completed = w.completed ∧
+      k.failed = w.failed := ⟨rfl, rfl, rfl, rfl, rfl⟩
+  have keep := wRun_keeps limit
+    (fun v => v.status = .killed ∧ v.active = 0 ∧ v.queue = [] ∧ v.completed = w.completed ∧
+      v.failed = w.failed) ?_ evs k hk
+  · exact ⟨hk.1, hk.2.1, hk.2.2.1, keep.1, keep.2.1, keep.2.2.1, keep.2.2.2.1, keep.2.2.2.2⟩
+  · intro v e ⟨h1, h2, h3, h4, h5⟩
+    cases e <;> simp only [wStep]
+    · simp [h1, h2, h3, h4, h5]
+    · simp [h1, h2, h3, h4, h5]
+    · simp [h4, h5]
+    · simp [h1, h2, h3, h4, h5]
+    · simp [h1, h2, h3, h4, h5]
+    · simp [h1, h2, h3, h4, h5]
+
+/-- One task is tried at least once and at most `retries + 1` times. -/
+theorem worker_task_attempts {α ε : Type} (retries : Nat) (outs : Nat → Except ε α) :
+    1 ≤ (Uncode.L1.retryRun (retries + 1) (fun _ _ => true) outs).2
+      ∧ (Uncode.L1.retryRun (retries + 1) (fun _ _ => true) outs).2 ≤ retries + 1 := by
+  have h := Uncode.L1.retry_attempts_bounds (retries + 1) (fun _ _ => true) outs
+  exact ⟨h.1, h.2 (by omega)⟩
+
+end worker
+
 end Uncode.L3

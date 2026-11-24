@@ -56,5 +56,13 @@ Without worker-thinking, you'd either process records sequentially (too slow), b
 - **Emitter** — Lifecycle and task events for monitoring and dashboards
 - **Pool** — Workers themselves can be pooled for multi-type task processing
 
+## Rules Proved (24 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`worker_*`) about a model; implementations are tested against them.
+- **Never more hands at work than you allowed.**
+- **Every job handed in is somewhere: waiting, in hand, done, failed, or turned away.** The numbers always add up.
+- **Nothing new is picked up unless the shift is on.**
+- **"Stopped" means the bench is clear.**
+- **Stop lets people finish; kill does not, and kill is for good.**
+
 ## Antidote
 Workers add operational complexity: lifecycle management, monitoring, failure recovery. If the task is quick enough to run inline, a worker is over-engineering. Also, workers create temporal decoupling — the result isn't available immediately. If the caller needs the result right now to proceed, a worker forces awkward waiting. Use workers for genuinely long-running, independently completable tasks, not for everything that "might be slow."

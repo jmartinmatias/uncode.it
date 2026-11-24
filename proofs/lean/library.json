@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 60,
-  "theorems": 668,
-  "definitions": 246,
-  "links_between_bricks": 52
+  "bricks": 61,
+  "theorems": 683,
+  "definitions": 255,
+  "links_between_bricks": 53
  },
  "bricks": [
   {
@@ -2921,7 +2921,8 @@
    "used_by": [
     "L1/fallback and try-catch",
     "L2/fetcher",
-    "L3/queue"
+    "L3/queue",
+    "L3/worker"
    ]
   },
   {
@@ -9919,6 +9920,304 @@
      "uses": [
       "Uncode.L3.qDone",
       "Uncode.L3.qProcess"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L1/retry"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L3/worker",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "worker",
+   "plain": "A background job runner that starts, stops and never loses a task",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "WStatus",
+     "full": "Uncode.L3.WStatus",
+     "says": "Where a worker is in its life.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "Worker",
+     "full": "Uncode.L3.Worker",
+     "says": "A worker: its status, the tasks waiting (in order), how many are running, and what became of the others.",
+     "uses": [
+      "Uncode.L3.WStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "WEvent",
+     "full": "Uncode.L3.WEvent",
+     "says": "What can happen to a worker.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "wNew",
+     "full": "Uncode.L3.wNew",
+     "says": "A new worker: idle, nothing waiting, nothing running.",
+     "uses": [
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wSettle",
+     "full": "Uncode.L3.wSettle",
+     "says": "A stopping worker with nothing running is stopped, and turns away what was waiting.",
+     "uses": [
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wStep",
+     "full": "Uncode.L3.wStep",
+     "says": "One event.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wSettle"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wRun",
+     "full": "Uncode.L3.wRun",
+     "says": "A run of events.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wTotal",
+     "full": "Uncode.L3.wTotal",
+     "says": "Every task the worker knows of: waiting, running, completed, failed or turned away.",
+     "uses": [
+      "Uncode.L3.Worker"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wSubmitted",
+     "full": "Uncode.L3.wSubmitted",
+     "says": "How many tasks were submitted in a run of events.",
+     "uses": [
+      "Uncode.L3.WEvent"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "wRun_keeps",
+     "full": "Uncode.L3.wRun_keeps",
+     "says": "What holds at the start and is kept by every event holds after any run.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "wSettle_active",
+     "full": "Uncode.L3.wSettle_active",
+     "says": "",
+     "uses": [
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wSettle"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "wSettle_total",
+     "full": "Uncode.L3.wSettle_total",
+     "says": "",
+     "uses": [
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wTotal"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_never_over_the_limit",
+     "full": "Uncode.L3.worker_never_over_the_limit",
+     "says": "Never more than `limit` tasks run at once, whatever happens.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wRun_keeps",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wSettle_active",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "wStep_total",
+     "full": "Uncode.L3.wStep_total",
+     "says": "",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wSettle_total",
+      "Uncode.L3.wStep",
+      "Uncode.L3.wSubmitted",
+      "Uncode.L3.wTotal"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "wSubmitted_cons",
+     "full": "Uncode.L3.wSubmitted_cons",
+     "says": "",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.wSubmitted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_every_task_is_in_one_place",
+     "full": "Uncode.L3.worker_every_task_is_in_one_place",
+     "says": "No task is lost and none is counted twice: after any run, the tasks waiting, running, completed, failed and turned away add up to exactly the tasks submitted.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wStep",
+      "Uncode.L3.wStep_total",
+      "Uncode.L3.wSubmitted",
+      "Uncode.L3.wSubmitted_cons",
+      "Uncode.L3.wTotal"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_counts_never_exceed_submitted",
+     "full": "Uncode.L3.worker_counts_never_exceed_submitted",
+     "says": "So the counts a worker reports never claim more than was asked of it.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wSubmitted",
+      "Uncode.L3.wTotal",
+      "Uncode.L3.worker_every_task_is_in_one_place"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_nothing_begins_unless_running",
+     "full": "Uncode.L3.worker_nothing_begins_unless_running",
+     "says": "A waiting task begins only while the worker is running: not before start, not while it is stopping, not after.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_first_in_first_begun",
+     "full": "Uncode.L3.worker_first_in_first_begun",
+     "says": "Tasks begin in the order they were submitted: the one that begins is the one at the front.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_stopped_means_nothing_left",
+     "full": "Uncode.L3.worker_stopped_means_nothing_left",
+     "says": "A stopped worker has nothing running and nothing waiting: stop does not come back early.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wRun_keeps",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_stop_waits_for_the_last_task",
+     "full": "Uncode.L3.worker_stop_waits_for_the_last_task",
+     "says": "Stop finishes what is running: a stopping worker becomes stopped exactly when its last running task finishes, however that task ends.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_restarts_after_stop",
+     "full": "Uncode.L3.worker_restarts_after_stop",
+     "says": "A worker that was stopped can be started again.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_killed_is_final",
+     "full": "Uncode.L3.worker_killed_is_final",
+     "says": "Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wRun_keeps",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_task_attempts",
+     "full": "Uncode.L3.worker_task_attempts",
+     "says": "One task is tried at least once and at most `retries + 1` times.",
+     "uses": [
+      "Uncode.L1.retryRun",
+      "Uncode.L1.retry_attempts_bounds"
      ]
     }
    ],

@@ -41,3 +41,44 @@ Events: 'task:start', 'task:complete', 'task:error', 'worker:start', 'worker:sto
 - Metrics track throughput and error rates
 - Worker can be restarted after stop (not after kill)
 - Submit before start: tasks queue and process when started
+
+## Rules proved (24 Nov 2026)
+Proved in Lean about a model (`worker_*` in `proofs/lean/Uncode/Level3.lean`): a small machine driven by events (start, stop, kill, a task is submitted, a waiting task begins, a running task finishes). Running tasks are counted, not named. The code is tested against these rules, not proved. Time, timeouts, events to listeners and what a task does are outside the model.
+
+- **Never more than the limit run at once,** whatever happens.
+- **No task is lost and none is counted twice.** The tasks waiting, running, completed, failed and turned away always add up to exactly the tasks submitted. So the counts never claim more than was asked.
+- **A waiting task begins only while the worker is running:** not before start, not while stopping, not after.
+- **Tasks begin in the order they were submitted.**
+- **A stopped worker has nothing running and nothing waiting:** stop does not come back early.
+- **A stopping worker becomes stopped exactly when its last running task finishes,** however that task ends.
+- **A stopped worker can be started again.**
+- **Kill is for good.** Nothing is left running or waiting, and afterwards nothing starts the worker again, runs a task or changes what it completed.
+- **One task is tried at least once and at most `retries + 1` times** (from the level 1 retry).
+
+### Fixed (each was reproduced before the fix)
+- **All three languages: a killed worker started again.** This file says "not after kill".
+- **TypeScript and Go: `kill` did not abort the running task.** TypeScript let it run on and counted it completed after the kill. Go waited inside `Kill` until the task came back and counted it. Now the running task's submitter gets an error at once and whatever the task gives later counts for nothing. (Python already did this.)
+- **Go: `Stop` was not graceful.** It cancelled the running tasks and then ran the waiting ones, already cancelled. Now running tasks finish undisturbed and waiting ones are turned away.
+- **Go: the timeout held only for tasks that watch their context.** Now the limit holds for any task.
+- **Python: a plain function that hands back async work was answered with the un-run coroutine.** It is now waited for.
+
+### Choices made where this spec was silent
+- **`stop` on a worker that was never started** turns away what is waiting and leaves it stopped (TypeScript did this; Python and Go did nothing and the waiting tasks were never answered). The same for `Kill` in Go.
+- **A task submitted while the worker is stopping** is turned away when the worker becomes stopped (Go never answered it).
+- **`kill` while stopping** lets `stop()` come back (TypeScript left it waiting for ever) and says "stopped" once (Python said it twice).
+- **A concurrency of 0, a negative one or not-a-number means one at a time;** a fraction is rounded down (TypeScript and Python ran nothing, for ever).
+- **A negative `retries` still means one attempt** (Python and Go did not run the task at all; Go answered Ok).
+- **A progress callback or listener that fails does not lose the task** (TypeScript: the submit never answered; Python: the whole worker stopped working).
+- **Go: a task that panics is a failed task** (`ErrTaskPanicked`), not the end of the program.
+- **Go: when the context given to `Stop` runs out, `Stop` comes back but the worker is still stopping,** and becomes stopped when its last task finishes. Before, it was called stopped while tasks were still running.
+
+### Not stopped, only abandoned
+A task that is killed or that times out is answered at once, but its work cannot always be interrupted: a TypeScript promise cannot be cancelled, a Python thread cannot be stopped, a Go function that does not watch its context runs on. What it gives later is dropped. One consequence is measured and not fixed: in TypeScript, with a timeout and retries, the next attempt starts while the abandoned one is still running, so more than `concurrency` pieces of the caller's work can be going at once (3 at a limit of 1 in a test). The worker's own count of running tasks stays within the limit.
+
+### Still different between languages, not changed
+- **`pending` counts waiting tasks in TypeScript and Python, waiting plus running in Go.**
+- **`avgDuration` is over completed tasks in TypeScript and Python, over completed and failed in Go.**
+- **Go has per-task options and typed callbacks instead of `on(event, fn)`; Python's events carry `{task, result}` records, TypeScript's the bare value.**
+- **The spec lists `stream` and `circuit-breaker` under "Composed From"; none of the three uses them.**
+
+Rust and lunna hold the model: the machine, one event at a time.
