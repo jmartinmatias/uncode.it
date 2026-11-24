@@ -1,5 +1,8 @@
 /-!
-# uncode.it, level 1, started: tap and memo
+# uncode.it, level 1, proved: 22 of its 23 bricks, starting with tap and memo
+
+The one brick not here is signature: it rests on mathematics these proofs do not reach, and is
+checked against the official test vectors instead.
 
 tap and memoize moved here from level 0 on 22 Nov 2026: tap exists to run a side effect and
 memo keeps a cache, which level 0's constraints forbid (no side effects, no hidden state).

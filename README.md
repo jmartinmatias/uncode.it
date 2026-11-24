@@ -37,7 +37,7 @@ Level 0: Axioms (19)              identity, constant, converge, compose, curry, 
                                    noop, not, and, or, equals, compare, clone, is-type, pair,
                                    nothing, apply, hash
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 1: Molecules (23)           if-then, pipe, guard, select, loop, retry, timeout, filter, map,
+Level 1: Molecules (23, proved)         if-then, pipe, guard, select, loop, retry, timeout, filter, map,
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
                                    throttle, defer, try-catch, chain, signature
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
