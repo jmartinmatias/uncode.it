@@ -1,4 +1,5 @@
 import Uncode.Level1
+import Uncode.Level2
 
 /-!
 # uncode.it, level 3, started: gate
@@ -515,5 +516,163 @@ theorem gate_a_cut_log_has_another_head (sealOf : H → Ev A → H)
   simpa using this.symm
 
 end onTheChain
+
+/-! ## Signatures and records: who approved, and when
+
+Two more links of the trust column. A **signature** ties an approval to a person: each event in
+the log comes with a signature, checked against the key of the person the event names. A
+**record** ties the log to time: entries are dated and time never goes backwards.
+
+What a signature scheme is assumed to give, and what cannot be proved here: a signature that
+checks out under a person's key was made by that person (`hsound`). That is "nobody can forge a
+signature", which rests on mathematics outside these proofs, as the collision-free seal does.
+-/
+
+section signedAndDated
+
+/-- Who an event says did it. -/
+def Ev.actor : Ev A → A
+  | .approve a => a
+  | .deny a => a
+  | .check a _ => a
+  | .start a => a
+  | .done a => a
+  | .fail a => a
+
+/-- Every approver of a request that started with none appears in the events as an approval:
+the gate invents no approver. -/
+theorem gate_approvers_are_in_the_events (es : List (Ev A)) :
+    ∀ (r r' : Req A), run r es = some r' →
+      ∀ a ∈ r'.approvedBy, a ∈ r.approvedBy ∨ Ev.approve a ∈ es := by
+  induction es with
+  | nil =>
+    intro r r' h a ha
+    simp only [run, Option.some.injEq] at h
+    subst h
+    exact Or.inl ha
+  | cons e es ih =>
+    intro r r' h a ha
+    simp only [run] at h
+    cases hs : step r e with
+    | none => simp [hs] at h
+    | some r1 =>
+      simp only [hs] at h
+      rcases ih r1 r' h a ha with h1 | h1
+      · -- a was already an approver of r1: either it was one of r, or this very event added it
+        cases e with
+        | approve b =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs
+            subst hs
+            rcases List.mem_cons.mp h1 with rfl | h2
+            · exact Or.inr (List.mem_cons_self ..)
+            · exact Or.inl h2
+          · cases hs
+        | deny b =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs; subst hs; exact Or.inl h1
+          · cases hs
+        | check b passed =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs; subst hs; exact Or.inl h1
+          · cases hs
+        | start b =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs; subst hs; exact Or.inl h1
+          · cases hs
+        | done b =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs; subst hs; exact Or.inl h1
+          · cases hs
+        | fail b =>
+          simp only [step] at hs
+          split at hs
+          · simp only [Option.some.injEq] at hs; subst hs; exact Or.inl h1
+          · cases hs
+      · exact Or.inr (List.mem_cons_of_mem _ h1)
+
+variable {K S : Type}
+
+/-- A signed log: every event comes with a signature that checks out under the key of the person
+the event names. -/
+def WellSigned (keyOf : A → K) (verify : K → Ev A → S → Bool) (log : List (Ev A × S)) : Prop :=
+  ∀ es ∈ log, verify (keyOf es.1.actor) es.1 es.2 = true
+
+/-- Every approver of a done action really signed their approval. With signatures on the log,
+"Ana approved" is no longer only a name in a record: it is Ana's own signature on that approval,
+given that nobody can forge one (`hsound`). -/
+theorem gate_every_approver_signed (keyOf : A → K) (verify : K → Ev A → S → Bool)
+    (Signed : A → Ev A → Prop)
+    (hsound : ∀ a e s, verify (keyOf a) e s = true → Signed a e)
+    (who : A) (need : Nat) (may : A → Bool) (log : List (Ev A × S)) (r : Req A)
+    (hw : WellSigned keyOf verify log)
+    (hrun : run (openReq who true need may) (log.map Prod.fst) = some r) :
+    ∀ a ∈ r.approvedBy, Signed a (.approve a) := by
+  intro a ha
+  rcases gate_approvers_are_in_the_events _ _ r hrun a ha with h | h
+  · simp [openReq] at h
+  · obtain ⟨⟨e, s⟩, hmem, he⟩ := List.mem_map.mp h
+    simp only at he
+    subst he
+    exact hsound a _ s (hw _ hmem)
+
+/-- The trust column with signatures: a signed log that replays to "done" under a rule asking for
+`need` approvals shows at least `need` different people, none the requester, each permitted, and
+each of them signed their own approval. -/
+theorem gate_done_was_approved_and_signed (keyOf : A → K) (verify : K → Ev A → S → Bool)
+    (Signed : A → Ev A → Prop)
+    (hsound : ∀ a e s, verify (keyOf a) e s = true → Signed a e)
+    (who : A) (need : Nat) (may : A → Bool) (log : List (Ev A × S)) (r : Req A)
+    (hw : WellSigned keyOf verify log)
+    (hrun : run (openReq who true need may) (log.map Prod.fst) = some r) (hd : r.status = .done) :
+    r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length
+      ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true ∧ Signed a (.approve a) := by
+  obtain ⟨hnd, hlen, hmem⟩ := gate_done_needs_approval who need may _ r hrun hd
+  have hs := gate_every_approver_signed keyOf verify Signed hsound who need may log r hw hrun
+  exact ⟨hnd, hlen, fun a ha => ⟨(hmem a ha).1, (hmem a ha).2, hs a ha⟩⟩
+
+omit [DecidableEq A] in
+/-- A signature made by someone else does not count: if the key under which an approval checks
+out is not the named approver's, the log is not well signed for that entry, whatever else is in it. -/
+theorem gate_a_wrong_signature_spoils_the_log (keyOf : A → K) (verify : K → Ev A → S → Bool)
+    (log : List (Ev A × S)) (e : Ev A) (s : S) (hin : (e, s) ∈ log)
+    (hbad : verify (keyOf e.actor) e s = false) : ¬ WellSigned keyOf verify log := by
+  intro hw
+  have := hw (e, s) hin
+  simp only at this
+  rw [hbad] at this
+  cases this
+
+/-! The record below the gate: the log is a list of dated entries, newest first, each added by the
+level 2 record brick, which refuses anything that is not a good record or is dated before the
+newest entry. -/
+
+open Uncode.L2 (Good Ordered lastTime)
+
+/-- In a log kept by the record brick nothing is dated after its newest entry; and when the gate,
+replaying that log oldest first, shows the action as done, the approvals were there. So the whole
+column holds of one object: a dated log, in order, that the gate accepts. -/
+theorem gate_on_a_record_log {R : Type} (good : R → Bool) (time : R → Nat) (event : R → Ev A)
+    (who : A) (need : Nat) (may : A → Bool) (log : List R) (r : Req A)
+    (hg : Good good time log)
+    (hrun : run (openReq who true need may) (log.reverse.map event) = some r) (hd : r.status = .done) :
+    (∀ e ∈ log, good e = true ∧ time e ≤ lastTime time log)
+      ∧ r.approvedBy.Nodup ∧ need ≤ r.approvedBy.length
+      ∧ ∀ a ∈ r.approvedBy, a ≠ who ∧ may a = true ∧ ∃ e ∈ log, event e = .approve a := by
+  obtain ⟨hnd, hlen, hmem⟩ := gate_done_needs_approval who need may _ r hrun hd
+  refine ⟨fun e he => ⟨hg.1 e he, Uncode.L2.record_newest_is_latest time log hg.2 e he⟩, hnd, hlen, ?_⟩
+  intro a ha
+  refine ⟨(hmem a ha).1, (hmem a ha).2, ?_⟩
+  rcases gate_approvers_are_in_the_events _ _ r hrun a ha with h | h
+  · simp [openReq] at h
+  · obtain ⟨e, he, hev⟩ := List.mem_map.mp h
+    exact ⟨e, List.mem_reverse.mp he, hev⟩
+
+end signedAndDated
 
 end Uncode.L3

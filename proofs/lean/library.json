@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 57,
-  "theorems": 645,
-  "definitions": 233,
-  "links_between_bricks": 49
+  "bricks": 58,
+  "theorems": 650,
+  "definitions": 235,
+  "links_between_bricks": 51
  },
  "bricks": [
   {
@@ -5576,7 +5576,9 @@
     }
    ],
    "builds_on": [],
-   "used_by": []
+   "used_by": [
+    "L3/Signatures and records"
+   ]
   },
   {
    "id": "L2/result",
@@ -9401,7 +9403,8 @@
    ],
    "builds_on": [],
    "used_by": [
-    "L3/The gate on the chain"
+    "L3/The gate on the chain",
+    "L3/Signatures and records"
    ]
   },
   {
@@ -9472,6 +9475,113 @@
    ],
    "builds_on": [
     "L1/chain",
+    "L3/gate"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L3/Signatures and records",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "Signatures and records",
+   "plain": "Who approved, and when",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "Ev.actor",
+     "full": "Uncode.L3.Ev.actor",
+     "says": "Who an event says did it.",
+     "uses": [
+      "Uncode.L3.Ev"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_approvers_are_in_the_events",
+     "full": "Uncode.L3.gate_approvers_are_in_the_events",
+     "says": "Every approver of a request that started with none appears in the events as an approval: the gate invents no approver.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.run",
+      "Uncode.L3.step"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "WellSigned",
+     "full": "Uncode.L3.WellSigned",
+     "says": "A signed log: every event comes with a signature that checks out under the key of the person the event names.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.actor"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_every_approver_signed",
+     "full": "Uncode.L3.gate_every_approver_signed",
+     "says": "Every approver of a done action really signed their approval.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.WellSigned",
+      "Uncode.L3.gate_approvers_are_in_the_events",
+      "Uncode.L3.openReq",
+      "Uncode.L3.run"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_done_was_approved_and_signed",
+     "full": "Uncode.L3.gate_done_was_approved_and_signed",
+     "says": "The trust column with signatures: a signed log that replays to \"done\" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.WellSigned",
+      "Uncode.L3.gate_done_needs_approval",
+      "Uncode.L3.gate_every_approver_signed",
+      "Uncode.L3.openReq",
+      "Uncode.L3.run"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_a_wrong_signature_spoils_the_log",
+     "full": "Uncode.L3.gate_a_wrong_signature_spoils_the_log",
+     "says": "A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.",
+     "uses": [
+      "Uncode.L3.Ev",
+      "Uncode.L3.Ev.actor",
+      "Uncode.L3.WellSigned"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gate_on_a_record_log",
+     "full": "Uncode.L3.gate_on_a_record_log",
+     "says": "In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.",
+     "uses": [
+      "Uncode.L2.Good",
+      "Uncode.L2.Ordered",
+      "Uncode.L2.lastTime",
+      "Uncode.L2.record_newest_is_latest",
+      "Uncode.L3.Ev",
+      "Uncode.L3.Req",
+      "Uncode.L3.Status",
+      "Uncode.L3.gate_approvers_are_in_the_events",
+      "Uncode.L3.gate_done_needs_approval",
+      "Uncode.L3.openReq",
+      "Uncode.L3.run"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L2/record",
     "L3/gate"
    ],
    "used_by": []

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 233 definitions and 645 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 235 definitions and 650 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 12 definitions, 26 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 14 definitions, 31 theorems.
 
 
 ### gate
@@ -1340,3 +1340,19 @@ Theorems:
 - `gate_presented_log_is_the_true_log`: A chain of links that verifies and ends in the pinned head is the true log, link for link: nobody can present a different history for that head.
 - `gate_done_on_a_pinned_log_was_approved`: The trust column in one statement.
 - `gate_a_cut_log_has_another_head`: Cutting the newest events off a log changes its head (unless nothing was cut): with the head pinned, a shortened log is noticed.
+
+### Signatures and records: who approved, and when
+
+
+Definitions:
+
+- `Ev.actor`: Who an event says did it.
+- `WellSigned`: A signed log: every event comes with a signature that checks out under the key of the person the event names.
+
+Theorems:
+
+- `gate_approvers_are_in_the_events`: Every approver of a request that started with none appears in the events as an approval: the gate invents no approver.
+- `gate_every_approver_signed`: Every approver of a done action really signed their approval.
+- `gate_done_was_approved_and_signed`: The trust column with signatures: a signed log that replays to "done" under a rule asking for `need` approvals shows at least `need` different people, none the requester, each permitted, and each of them signed their own approval.
+- `gate_a_wrong_signature_spoils_the_log`: A signature made by someone else does not count: if the key under which an approval checks out is not the named approver's, the log is not well signed for that entry, whatever else is in it.
+- `gate_on_a_record_log`: In a log kept by the record brick nothing is dated after its newest entry; and when the gate, replaying that log oldest first, shows the action as done, the approvals were there.
