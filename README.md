@@ -4,6 +4,13 @@
 
 Universal behavioral primitives that produce optimized implementations in any programming language. From `identity(x) => x` to a self-evolving intelligence, through eleven tested levels of code (L0 to L10), on three levels of foundations below them (maths, hardware, substrate).
 
+## Where it stands (24 Nov 2026)
+
+- **What you can use today:** 95 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 4 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
+- **What is proved:** the rules of 62 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker) and 1 of 8 at level 4 (keeper). 705 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
+- **What the review found:** 197 faults fixed, listed in `BUGS.md`: 68 failed the spec as it stood, 107 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
+- **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it. Levels 5 to 10 have code and tests, no proofs, and no user.
+
 ## What Is This?
 
 An AI-driven software factory that builds software from the absolute bottom up:
@@ -28,12 +35,12 @@ Every primitive is:
 - **Evaluated** by a council of 5 specialist agents (correctness, performance, security, elegance, composability)
 - **Tested** against holdout scenarios the builder never saw
 - **Scored** 5.0/5.0 across all dimensions before locking
-- **Implemented** in TypeScript, Python, Go and as a Reasoning pattern; level 0 and the trust bricks also in Rust and lunna
+- **Implemented** in TypeScript, Python, Go and as a Reasoning pattern; level 0 and the bricks whose rules are proved also in Rust and lunna
 
 ## The Inheritance Chain
 
 ```
-Level 0: Axioms (19)              identity, constant, converge, compose, curry, partial, flip,
+Level 0: Axioms (19; 19 proved)   identity, constant, converge, compose, curry, partial, flip,
                                    noop, not, and, or, equals, compare, clone, is-type, pair,
                                    nothing, apply, hash
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
@@ -41,13 +48,13 @@ Level 1: Molecules (23; 22 proved)     if-then, pipe, guard, select, loop, retry
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
                                    throttle, defer, try-catch, chain, signature
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 2: Proteins (16)            option, result, list, iterator, validator, transformer, matcher,
+Level 2: Proteins (16; 16 proved) option, result, list, iterator, validator, transformer, matcher,
                                    fetcher, stream, emitter, circuit-breaker, scheduler, pool, lens, batch, record
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 3: Cells (11)               api-client, cache, middleware, monitor, pipeline, queue, router,
+Level 3: Cells (11; 4 proved)     api-client, cache, middleware, monitor, pipeline, queue, router,
                                    state-machine, store, worker, gate
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 4: Organs (8)               api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
+Level 4: Organs (8; 1 proved)     api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
                                    notification-system, task-engine, keeper
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 5: Organisms (3)            web-service, cli-tool, agent
@@ -76,7 +83,7 @@ The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Le
 | Metric | Value |
 |--------|-------|
 | **Unique primitives** | 95 |
-| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 3) |
+| **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 4) |
 | **Total implementations** | 506 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
@@ -107,10 +114,10 @@ Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, 
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases.
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
-- **Most levels' proofs stand alone.** The exceptions so far: fetcher and scheduler (level 2) are proved from level 1 theorems (retry and timeout; defer), one batch theorem ties its result to the result brick's `all`, matcher is proved from the level 1 select theorems, two transformer theorems are taken from the batch and iterator bricks, and ten level 1 bricks are proved to be level 0 bricks combined. The trust column is joined: nine level 3 theorems derive properties of the gate from the bricks below it. From the chain (level 1): whoever holds the head of a gate log holds its whole history, so a log that verifies against that head and shows an action as done proves the action was approved. With signatures: every approver of a done action signed their own approval. From the record (level 2): the same holds of a dated log kept in time order. Two things are assumed and cannot be proved here: a seal that never collides (SHA-256) and a signature nobody can forge (Ed25519). Signature itself is still checked against test vectors, not proved.
+- **Most levels' proofs stand alone.** The exceptions so far: fetcher and scheduler (level 2) are proved from level 1 theorems (retry and timeout; defer), one batch theorem ties its result to the result brick's `all`, matcher is proved from the level 1 select theorems, two transformer theorems are taken from the batch and iterator bricks, and ten level 1 bricks are proved to be level 0 bricks combined. Queue and worker (level 3) take their bounds on attempts from the level 1 retry theorems. The trust column is joined: nine level 3 theorems derive properties of the gate from the bricks below it. From the chain (level 1): whoever holds the head of a gate log holds its whole history, so a log that verifies against that head and shows an action as done proves the action was approved. With signatures: every approver of a done action signed their own approval. From the record (level 2): the same holds of a dated log kept in time order. Two things are assumed and cannot be proved here: a seal that never collides (SHA-256) and a signature nobody can forge (Ed25519). Signature itself is still checked against test vectors, not proved.
 - **The proofs are a Lean library of their own**, `proofs/lean` (`Uncode`, no dependencies). `proofs/lean/LIBRARY.md` says how to import it and lists every definition and theorem.
 - **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom, a theorem that rests on anything but Lean's three standard axioms, or a count or index in the documents that differs from the files fails the run.
-- **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices.
+- **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices. 140 of the 197 were found by reading the code, not by a rule or a test; `BUGS.md` sorts those by what could have caught them: 44 could have been a rule of the model, 70 are traps of one language, 16 are a spec contradicting itself, 8 are missing parts, 2 are the outside world.
 
 ### Language-Native Patterns
 
@@ -356,8 +363,15 @@ implementations/                Idiomatic projections
   python/level-{0-10}/          Python implementations
   go/level-{0-10}/              Go implementations
   reasoning/level-{0-10}/       Reasoning patterns
-  rust/, lunna/                 level 0 and the trust bricks (chain, signature, record, gate)
+  rust/, lunna/                 level 0 and the bricks whose rules are proved (levels 1 to 4)
   nolo/                         the agent language
+  python/bricks.py              loads a Python brick from a checkout
+
+proofs/lean/                    the Lean library: Uncode/Level{Neg3,0,1,2,3,4}.lean, LIBRARY.md
+examples/                       errand-runner (a whole program), from-each-language (one brick per language)
+packages/                       generated: the TypeScript and Python package files (not committed)
+verify/                         three independent checkers of a gate log
+BUGS.md                         every fault found, with its class and how it was found
 
 council/                        Evaluation criteria
   {typescript,python,go}/       Language-specific council rules
@@ -370,6 +384,9 @@ scripts/                        Dark factory automation
   escalation.py                 Failure escalation
   planner.py                    Spec generation
   publish.py                    Publishing pipeline
+  test_all.sh                   every test, by group
+  build_packages.py             the TypeScript package, built and tried in an empty folder
+  build_python_package.py       the Python package, the same
 ```
 
 ## License
