@@ -72,6 +72,19 @@ Where:
   the public key in the rules.
 - Errors from the gate and the record pass through with their reason.
 
+## What the pseudocode leaves open (added after the first outside use, 24 Nov 2026)
+- **`act` raises when it refuses.** `{ ok: false, reason }` means the effect itself failed and that was recorded. A request that is waiting, denied, already started, done or failed makes `act` raise (Python and TypeScript) or return an error (Go).
+- **Retry goes inside the effect, never around `act`.** A recorded failure is final: the gate never starts that request again, so a second `act` is refused. A retry inside the effect is the caller's promise that a failed attempt changed nothing.
+- **`act` blocks** while it holds the lock, saves and runs the effect. Under asyncio, run it in a thread.
+- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number.
+- **`audit`'s `at`** is the position in the log of the first entry that should not be there, or −1 when the log is sound.
+- **A slip's id is not the request's id.** The request made from a slip carries it as `data.slip`.
+- **Two identical slips in the same second are one slip**, because the name comes from the content and the content holds the time to the second. To ask for the same thing twice, make `data` differ.
+- **`ingest` takes slips in name order**, not in the order they were asked; `data.asked_at` keeps when each was asked.
+- **Keys.** `keygen(keyfile)` makes a signing key, writes the secret to the file (readable by its owner only) and returns the public key; `read_key(keyfile)` reads the secret. The public key goes into the rules as `keys: { "<who>": "<public key>" }` (Python; the other languages take the key as text).
+
+`examples/errand-runner/` is a whole program in Python that uses all of this.
+
 ## Where it exists
 | Language | |
 |---|---|
