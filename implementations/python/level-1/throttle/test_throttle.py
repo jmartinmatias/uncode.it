@@ -124,3 +124,133 @@ class TestThrottleTrailing:
 
         assert "start" in calls   # leading edge
         assert "end" in calls     # trailing edge
+
+
+class TestProvedRules:
+    """Rules proved in Lean (throttle section of proofs/lean/Uncode/Level1.lean)."""
+
+    def test_spec_s9_zero_interval_every_call_fires(self):
+        calls = []
+        t = throttle(calls.append, interval_ms=0)
+        t(1)
+        t(2)
+        t(3)
+        assert calls == [1, 2, 3]
+
+    def test_spec_s10_leading_off_trailing_on_skips_first_and_fires_last(self):
+        calls = []
+        t = throttle(calls.append, interval_ms=40, leading=False, trailing=True)
+        t(1)
+        t(2)
+        t(3)
+        assert calls == []
+        time.sleep(0.08)
+        assert calls == [3]
+
+    def test_spec_s11_firings_are_never_closer_than_the_interval(self):
+        for options in ({}, {"trailing": True}, {"leading": False, "trailing": True}):
+            stamps = []
+            t = throttle(lambda: stamps.append(time.monotonic()), interval_ms=30, **options)
+            for i in range(40):
+                t()
+                if i % 7 == 0:
+                    t.cancel()
+                time.sleep(0.004)
+            time.sleep(0.05)
+            assert len(stamps) >= 2
+            assert all(b - a >= 0.030 for a, b in zip(stamps, stamps[1:])), (options, stamps)
+
+    def test_spec_s12_the_trailing_firing_starts_the_next_interval(self):
+        calls = []
+        t = throttle(calls.append, interval_ms=40, trailing=True)
+        t(1)
+        t(2)
+        time.sleep(0.055)
+        t(3)  # inside the interval the trailing firing opened
+        assert calls == [1, 2]
+        time.sleep(0.07)
+        assert calls == [1, 2, 3]
+
+    def test_spec_s13_never_fires_more_often_than_called(self):
+        fired = []
+        t = throttle(fired.append, interval_ms=5, trailing=True)
+        for i in range(20):
+            t(i)
+            if i % 4 == 0:
+                time.sleep(0.007)
+        time.sleep(0.03)
+        assert 0 < len(fired) <= 20
+        assert set(fired) <= set(range(20))
+
+    def test_spec_s14_an_interval_that_is_no_number_or_below_zero_counts_as_zero(self):
+        calls = []
+        for bad in (float("nan"), -50, "soon", None):
+            t = throttle(calls.append, interval_ms=bad)
+            t(1)
+            t(2)
+        assert len(calls) == 8
+
+    def test_spec_s15_the_first_call_fires_however_long_the_interval(self):
+        # The interval is longer than this machine has been running. Until 24 Nov 2026 the
+        # first call was swallowed: "never fired" was stored as time 0 on a clock that
+        # starts at an arbitrary point.
+        for big in ((time.monotonic() + 3600) * 1000, float("inf")):
+            calls = []
+            t = throttle(calls.append, interval_ms=big, trailing=True)
+            t(1)
+            t(2)
+            assert calls == [1]
+            t.cancel()
+
+    def test_spec_s16_a_function_that_raises_still_closes_the_gate(self):
+        runs = []
+
+        def boom():
+            runs.append(1)
+            raise ValueError("boom")
+
+        t = throttle(boom, interval_ms=50)
+        with pytest.raises(ValueError):
+            t()
+        t()
+        assert runs == [1]
+
+    def test_spec_s17_cancel_does_not_reopen_the_gate(self):
+        calls = []
+        t = throttle(calls.append, interval_ms=50)
+        t(1)
+        t.cancel()
+        t(2)
+        assert calls == [1]
+
+    def test_spec_s18_a_cancelled_timer_that_already_started_to_fire_does_nothing(self):
+        calls = []
+        t = throttle(calls.append, interval_ms=40, trailing=True)
+        t(1)
+        t(2)
+        stale = t._timer
+        t.cancel()
+        t(3)  # waits again, with a new timer
+        stale.function(*stale.args)
+        assert calls == [1]
+        time.sleep(0.07)
+        assert calls == [1, 3]
+
+    def test_spec_s19_the_function_may_call_back_in(self):
+        import threading
+
+        calls = []
+
+        def fn(x):
+            calls.append(x)
+            t.cancel()
+            t(x + 1)
+
+        t = throttle(fn, interval_ms=30, trailing=True)
+        th = threading.Thread(target=lambda: t(1), daemon=True)
+        th.start()
+        th.join(1)
+        assert not th.is_alive()
+        time.sleep(0.05)
+        t.cancel()
+        assert calls[:2] == [1, 2]

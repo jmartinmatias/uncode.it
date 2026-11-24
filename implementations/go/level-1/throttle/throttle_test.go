@@ -1,6 +1,7 @@
 package throttle
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -135,6 +136,160 @@ func TestThrottle(t *testing.T) {
 		time.Sleep(60 * time.Millisecond)
 		if len(calls) != 1 || calls[0] != 3 {
 			t.Errorf("calls = %v, want [3]", calls)
+		}
+	})
+}
+
+// Rules proved in Lean (throttle section of proofs/lean/Uncode/Level1.lean).
+func TestProvedRules(t *testing.T) {
+	collect := func() (func(args ...any), func() []int) {
+		var mu sync.Mutex
+		var got []int
+		return func(args ...any) { mu.Lock(); got = append(got, args[0].(int)); mu.Unlock() },
+			func() []int { mu.Lock(); defer mu.Unlock(); return append([]int(nil), got...) }
+	}
+	same := func(a, b []int) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+
+	t.Run("spec S11: two firings are never closer than the interval, in any mode", func(t *testing.T) {
+		for _, opts := range []Options{{}, {Trailing: true}, {Leading: boolPtr(false), Trailing: true}} {
+			var mu sync.Mutex
+			var stamps []time.Time
+			th := Throttle(func(args ...any) { mu.Lock(); stamps = append(stamps, time.Now()); mu.Unlock() }, 30, opts)
+			for i := 0; i < 40; i++ {
+				th.Call()
+				if i%7 == 0 {
+					th.Cancel()
+				}
+				time.Sleep(4 * time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond)
+			mu.Lock()
+			if len(stamps) < 2 {
+				t.Errorf("%+v: fired %d times", opts, len(stamps))
+			}
+			for i := 1; i < len(stamps); i++ {
+				if gap := stamps[i].Sub(stamps[i-1]); gap < 30*time.Millisecond {
+					t.Errorf("%+v: firings %v apart", opts, gap)
+				}
+			}
+			mu.Unlock()
+		}
+	})
+
+	t.Run("spec S12: the trailing firing starts the next interval", func(t *testing.T) {
+		fn, got := collect()
+		th := Throttle(fn, 40, Options{Trailing: true})
+		th.Call(1)
+		th.Call(2)
+		time.Sleep(55 * time.Millisecond)
+		th.Call(3)
+		if !same(got(), []int{1, 2}) {
+			t.Fatalf("got %v, want [1 2]", got())
+		}
+		time.Sleep(70 * time.Millisecond)
+		if !same(got(), []int{1, 2, 3}) {
+			t.Errorf("got %v, want [1 2 3]", got())
+		}
+	})
+
+	t.Run("spec S13: it never fires more often than it was called", func(t *testing.T) {
+		fn, got := collect()
+		th := Throttle(fn, 5, Options{Trailing: true})
+		for i := 0; i < 20; i++ {
+			th.Call(i)
+			if i%4 == 0 {
+				time.Sleep(7 * time.Millisecond)
+			}
+		}
+		time.Sleep(30 * time.Millisecond)
+		if n := len(got()); n == 0 || n > 20 {
+			t.Errorf("fired %d times for 20 calls", n)
+		}
+	})
+
+	t.Run("spec S14: an interval below zero counts as 0", func(t *testing.T) {
+		fn, got := collect()
+		th := Throttle(fn, -50)
+		th.Call(1)
+		th.Call(2)
+		if !same(got(), []int{1, 2}) {
+			t.Errorf("got %v, want [1 2]", got())
+		}
+	})
+
+	t.Run("spec S17: cancel does not reopen the gate", func(t *testing.T) {
+		fn, got := collect()
+		th := Throttle(fn, 50)
+		th.Call(1)
+		th.Cancel()
+		th.Call(2)
+		if !same(got(), []int{1}) {
+			t.Errorf("got %v, want [1]", got())
+		}
+	})
+
+	t.Run("spec S18: a cancelled timer that already started to fire does nothing", func(t *testing.T) {
+		fn, got := collect()
+		th := Throttle(fn, 40, Options{Trailing: true})
+		th.Call(1)
+		th.Call(2)
+		th.mu.Lock()
+		stale := th.gen
+		th.mu.Unlock()
+		th.Cancel()
+		th.Call(3)
+		th.expire(stale)
+		if !same(got(), []int{1}) {
+			t.Fatalf("got %v, want [1]", got())
+		}
+		time.Sleep(70 * time.Millisecond)
+		if !same(got(), []int{1, 3}) {
+			t.Errorf("got %v, want [1 3]", got())
+		}
+	})
+
+	t.Run("spec S19: the function may call back in", func(t *testing.T) {
+		var th *Throttled
+		fn, got := collect()
+		th = Throttle(func(args ...any) {
+			fn(args...)
+			th.Cancel()
+			th.Call(args[0].(int) + 1)
+		}, 30, Options{Trailing: true})
+		done := make(chan struct{})
+		go func() { th.Call(1); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("hung")
+		}
+		time.Sleep(50 * time.Millisecond)
+		th.Cancel()
+		if g := got(); len(g) < 2 || g[0] != 1 || g[1] != 2 {
+			t.Errorf("got %v, want it to start [1 2]", g)
+		}
+	})
+
+	t.Run("spec S20: the arguments are the ones at the time of the call", func(t *testing.T) {
+		fn, got := collect()
+		th := Throttle(fn, 20, Options{Trailing: true})
+		th.Call(0)
+		xs := []any{1}
+		th.Call(xs...)
+		xs[0] = 2
+		time.Sleep(50 * time.Millisecond)
+		if !same(got(), []int{0, 1}) {
+			t.Errorf("got %v, want [0 1]", got())
 		}
 	})
 }

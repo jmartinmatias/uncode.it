@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-11-24
 ---
 
 # Throttle — Reasoning Pattern
@@ -49,6 +49,15 @@ Throttle enforces a rate limit on execution. In concurrent contexts:
 - **Trailing edge**: Only the last input in a window executes, at the end of the cooldown. This is debounce with a hard maximum wait — the response is always delayed by at most one interval.
 - **Dropped inputs**: Unlike debounce (which always processes the latest), throttle may permanently drop inputs that arrive during cooldown. If no input can be safely dropped, throttle is the wrong primitive — use a queue instead.
 - **Critical bypass**: Throttle should always allow a bypass mechanism for critical signals. An emergency that arrives during cooldown must not be silently dropped. Compose throttle with a guard that routes critical inputs directly, bypassing the rate limit.
+
+## Rules Proved (24 Nov 2026)
+These hold in every implementation and are proved in `proofs/lean/Uncode/Level1.lean` (`throttle_*`).
+- **Never act twice within one interval.** This holds whatever arrives and in whatever order; it is the whole point.
+- **Act on the first input at once**, then ignore the rest of the interval.
+- **If you also act at the end of the interval, act on the last input that arrived, once**, and count that action as the start of the next interval.
+- **Cancelling drops what was waiting. It does not let the next input through early.**
+- **Never act more often than you were asked, and only on something that was actually sent.**
+- **Unlike debounce, new inputs do not push the end of the interval back.** A steady stream still gets through once per interval; with debounce it would never get through.
 
 ## Antidote
 **debounce** — When throttle's regular cadence misses the natural rhythm of the input, debounce adapts to the input's own settling pace.

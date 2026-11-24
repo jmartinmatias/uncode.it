@@ -15,6 +15,11 @@ type Options struct {
 
 // Throttled is a throttled function handle with Cancel support.
 //
+// Rules proved in Lean (throttle section of proofs/lean/Uncode/Level1.lean): two firings are
+// never closer than the interval, in any mode; it never fires more often than it was called;
+// the trailing firing starts the next interval; Cancel drops the waiting call and does not
+// reopen the gate. With Leading and Trailing both off nothing ever fires.
+//
 // The fn callback is always invoked outside the internal mutex to prevent
 // deadlocks if fn calls back into the Throttled instance.
 type Throttled struct {
@@ -24,15 +29,20 @@ type Throttled struct {
 	trailing bool
 
 	mu         sync.Mutex
-	lastRun    time.Time
+	opened     bool // an interval has been opened at least once
+	windowEnd  time.Time
 	timer      *time.Timer
+	gen        uint64 // every new timer and Cancel makes older timers stale
 	lastArgs   []any
 	hasPending bool
 }
 
 // Throttle creates a throttled version of fn that fires at most once per intervalMs.
-// Default: leading=true, trailing=false.
+// Default: leading=true, trailing=false. An interval below zero counts as 0.
 func Throttle(fn func(args ...any), intervalMs int, opts ...Options) *Throttled {
+	if intervalMs < 0 {
+		intervalMs = 0
+	}
 	t := &Throttled{
 		fn:       fn,
 		interval: time.Duration(intervalMs) * time.Millisecond,
@@ -48,67 +58,95 @@ func Throttle(fn func(args ...any), intervalMs int, opts ...Options) *Throttled 
 }
 
 // Call attempts to invoke fn, subject to throttle rules.
+// The arguments are copied now, so changing the caller's slice later changes nothing.
 func (t *Throttled) Call(args ...any) {
+	cp := copyArgs(args)
+	var late []any
+	fireLate, fireNow := false, false
+
 	t.mu.Lock()
-
 	now := time.Now()
-	elapsed := now.Sub(t.lastRun)
-	expired := t.interval == 0 || elapsed >= t.interval
-
-	if expired && t.leading {
-		t.lastRun = now
-		t.hasPending = false
-		if t.timer != nil {
-			t.timer.Stop()
-			t.timer = nil
+	switch {
+	case t.opened && now.Before(t.windowEnd):
+		t.wait(cp, t.windowEnd.Sub(now))
+	case t.hasPending:
+		// The interval is over but its timer has not run yet: the waiting call goes first,
+		// and this one waits in the interval that firing opens.
+		late, fireLate = t.takeWaiting(now)
+		t.wait(cp, t.interval)
+	default:
+		t.opened = true
+		t.windowEnd = now.Add(t.interval)
+		if t.leading {
+			fireNow = true
+		} else {
+			t.wait(cp, t.interval)
 		}
-		fn := t.fn
-		cp := copyArgs(args)
-		t.mu.Unlock()
-		fn(cp...)
+	}
+	t.mu.Unlock()
+
+	if fireLate {
+		t.fn(late...)
+	}
+	if fireNow {
+		t.fn(cp...)
+	}
+}
+
+// wait keeps this call for the end of the interval. The caller holds the lock.
+func (t *Throttled) wait(args []any, remaining time.Duration) {
+	if !t.trailing {
 		return
 	}
-
-	if t.trailing {
-		t.lastArgs = args
-		t.hasPending = true
-		if t.timer == nil {
-			remaining := t.interval - elapsed
-			if remaining <= 0 {
-				remaining = t.interval
-			}
-			t.timer = time.AfterFunc(remaining, t.trailingFire)
-		}
-	}
-	t.mu.Unlock()
-}
-
-func (t *Throttled) trailingFire() {
-	t.mu.Lock()
-	var fn func(args ...any)
-	var cp []any
-	if t.hasPending {
-		t.lastRun = time.Now()
-		t.hasPending = false
-		t.timer = nil
-		fn = t.fn
-		cp = copyArgs(t.lastArgs)
-	}
-	t.mu.Unlock()
-	if fn != nil {
-		fn(cp...)
+	t.lastArgs = args
+	t.hasPending = true
+	if t.timer == nil {
+		gen := t.gen
+		t.timer = time.AfterFunc(remaining, func() { t.expire(gen) })
 	}
 }
 
-// Cancel cancels any pending trailing execution.
-func (t *Throttled) Cancel() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// takeWaiting hands back the waiting call and opens the next interval for it.
+// The caller holds the lock.
+func (t *Throttled) takeWaiting(now time.Time) (args []any, ok bool) {
+	t.stop()
+	args, ok = t.lastArgs, t.hasPending
+	t.lastArgs, t.hasPending = nil, false
+	if ok {
+		t.windowEnd = now.Add(t.interval)
+	}
+	return args, ok
+}
+
+// stop stops the timer and makes it stale. The caller holds the lock.
+func (t *Throttled) stop() {
+	t.gen++
 	if t.timer != nil {
 		t.timer.Stop()
 		t.timer = nil
 	}
-	t.hasPending = false
+}
+
+// expire is called when the trailing timer runs out.
+func (t *Throttled) expire(gen uint64) {
+	t.mu.Lock()
+	if gen != t.gen {
+		t.mu.Unlock()
+		return
+	}
+	args, ok := t.takeWaiting(time.Now())
+	t.mu.Unlock()
+	if ok {
+		t.fn(args...)
+	}
+}
+
+// Cancel drops the waiting trailing call. The interval itself keeps running.
+func (t *Throttled) Cancel() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stop()
+	t.lastArgs, t.hasPending = nil, false
 }
 
 func copyArgs(args []any) []any {

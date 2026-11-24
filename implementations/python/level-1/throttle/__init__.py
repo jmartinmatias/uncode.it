@@ -4,12 +4,13 @@ Guarantees *fn* runs at most once per interval.  Leading-edge fires
 immediately on first call; optional trailing-edge fires at end of interval.
 
 Exports:
-    throttle(fn, interval_ms, trailing=False)
+    throttle(fn, interval_ms, trailing=False, leading=True)
     ThrottledFunction
 """
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -22,101 +23,121 @@ class ThrottledFunction:
 
     Args:
         fn: Function to throttle (fire-and-forget).
-        interval_ms: Minimum milliseconds between executions.
-        trailing: Also fire at end of interval with last-called args.
+        interval_ms: Minimum milliseconds between executions. Not a number, or below zero,
+            counts as 0 (every call fires). Infinite lets one call through, ever.
+        trailing: Also fire at the end of the interval with the last args that arrived inside it.
+        leading: Fire on the first call of each interval (default). With both off nothing fires.
+
+    Rules proved in Lean (``throttle`` section of proofs/lean/Uncode/Level1.lean): two firings
+    are never closer than the interval, in any mode; it never fires more often than it was
+    called; the trailing firing starts the next interval; cancel drops the waiting call and
+    does not reopen the gate.
+
+    *fn* is always called outside the lock, so it may call the throttled function or cancel.
     """
 
-    __slots__ = (
-        "_fn",
-        "_interval_s",
-        "_trailing",
-        "_last_call_time",
-        "_trailing_timer",
-        "_pending_args",
-        "_pending_kwargs",
-        "_lock",
-    )
+    __slots__ = ("_fn", "_interval_s", "_trailing", "_leading", "_window_end", "_timer", "_pending", "_lock", "_gen")
 
     def __init__(
         self,
         fn: Callable[..., Any],
         interval_ms: float,
         trailing: bool = False,
+        leading: bool = True,
     ) -> None:
         self._fn = fn
-        self._interval_s = interval_ms / 1000.0
+        self._interval_s = _clean_interval(interval_ms)
         self._trailing = trailing
-        self._last_call_time: float = 0.0
-        self._trailing_timer: Optional[threading.Timer] = None
-        self._pending_args: Optional[tuple[Any, ...]] = None
-        self._pending_kwargs: Optional[dict[str, Any]] = None
+        self._leading = leading
+        # None until the first interval opens. Never compared with zero: the monotonic
+        # clock starts at an arbitrary point, often the time the machine was started.
+        self._window_end: Optional[float] = None
+        self._timer: Optional[threading.Timer] = None
+        self._pending: Optional[tuple[tuple[Any, ...], dict[str, Any]]] = None
         self._lock = threading.Lock()
+        self._gen = 0  # every new timer and cancel makes older timers stale
 
     # -- public interface ----------------------------------------------------
 
     def __call__(self, *args: Any, **kwargs: Any) -> None:
-        now = time.monotonic()
-
+        late = None
+        fire_now = False
         with self._lock:
-            elapsed = now - self._last_call_time
-
-            if elapsed >= self._interval_s:
-                # Interval passed -- fire immediately (leading edge).
-                self._last_call_time = now
-                self._pending_args = None
-                self._pending_kwargs = None
-                self._cancel_trailing()
+            now = time.monotonic()
+            if self._window_end is not None and now < self._window_end:
+                self._wait(args, kwargs, self._window_end - now)
+            elif self._pending is not None:
+                # The interval is over but its timer has not run yet: the waiting call goes
+                # first, and this one waits in the interval that firing opens.
+                late = self._take_waiting(now)
+                self._wait(args, kwargs, self._interval_s)
             else:
-                # Within interval -- throttled.
-                if self._trailing:
-                    self._pending_args = args
-                    self._pending_kwargs = kwargs
-                    self._schedule_trailing(self._interval_s - elapsed)
-                return
-
-        self._fn(*args, **kwargs)
+                self._window_end = now + self._interval_s
+                if self._leading:
+                    fire_now = True
+                else:
+                    self._wait(args, kwargs, self._interval_s)
+        if late is not None:
+            self._fn(*late[0], **late[1])
+        if fire_now:
+            self._fn(*args, **kwargs)
 
     def cancel(self) -> None:
-        """Cancel any pending trailing execution."""
+        """Drop the waiting trailing call. The interval itself keeps running."""
         with self._lock:
-            self._cancel_trailing()
-            self._pending_args = None
-            self._pending_kwargs = None
+            self._stop_timer()
+            self._pending = None
 
     # -- internals -----------------------------------------------------------
 
-    def _schedule_trailing(self, delay_s: float) -> None:
-        """Schedule a trailing-edge fire (caller holds lock)."""
-        self._cancel_trailing()
+    def _wait(self, args: tuple[Any, ...], kwargs: dict[str, Any], remaining_s: float) -> None:
+        """Keep this call for the end of the interval (caller holds lock)."""
+        if not self._trailing:
+            return
+        self._pending = (args, kwargs)
+        if self._timer is None and remaining_s <= threading.TIMEOUT_MAX:
+            timer = threading.Timer(max(remaining_s, 0.0), self._expire, args=(self._gen,))
+            timer.daemon = True
+            timer.start()
+            self._timer = timer
 
-        def _fire() -> None:
-            with self._lock:
-                args = self._pending_args
-                kwargs = self._pending_kwargs or {}
-                self._pending_args = None
-                self._pending_kwargs = None
-                self._trailing_timer = None
-                self._last_call_time = time.monotonic()
+    def _take_waiting(self, now: float) -> Optional[tuple[tuple[Any, ...], dict[str, Any]]]:
+        """Hand back the waiting call and open the next interval for it (caller holds lock)."""
+        self._stop_timer()
+        pending = self._pending
+        self._pending = None
+        if pending is not None:
+            self._window_end = now + self._interval_s
+        return pending
 
-            if args is not None:
-                self._fn(*args, **kwargs)
+    def _expire(self, gen: int) -> None:
+        with self._lock:
+            # A timer that was cancelled or replaced after it had already started to fire.
+            if gen != self._gen:
+                return
+            pending = self._take_waiting(time.monotonic())
+        if pending is not None:
+            self._fn(*pending[0], **pending[1])
 
-        timer = threading.Timer(delay_s, _fire)
-        timer.daemon = True
-        timer.start()
-        self._trailing_timer = timer
+    def _stop_timer(self) -> None:
+        self._gen += 1
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
 
-    def _cancel_trailing(self) -> None:
-        """Cancel the active trailing timer (caller holds lock)."""
-        if self._trailing_timer is not None:
-            self._trailing_timer.cancel()
-            self._trailing_timer = None
+
+def _clean_interval(interval_ms: Any) -> float:
+    """Seconds between firings; 0 for an interval that is no number or below zero."""
+    if isinstance(interval_ms, bool) or not isinstance(interval_ms, (int, float)) or interval_ms != interval_ms or interval_ms < 0:
+        return 0.0
+    return math.inf if interval_ms == math.inf else interval_ms / 1000.0
 
 
 def throttle(
     fn: Callable[..., Any],
     interval_ms: float,
     trailing: bool = False,
+    leading: bool = True,
 ) -> ThrottledFunction:
     """Create a throttled version of *fn*.
 
@@ -124,8 +145,9 @@ def throttle(
         fn: Function to throttle (return value is ignored).
         interval_ms: Minimum milliseconds between executions.
         trailing: Also fire at end of interval with last args.
+        leading: Fire on the first call of each interval (default True).
 
     Returns:
         A ``ThrottledFunction`` with a ``.cancel()`` method.
     """
-    return ThrottledFunction(fn, interval_ms=interval_ms, trailing=trailing)
+    return ThrottledFunction(fn, interval_ms=interval_ms, trailing=trailing, leading=leading)

@@ -109,14 +109,18 @@ async function run() {
     return calls === 1
   })
 
-  // S11: .cancel() allows next call to fire immediately
-  await test('S11: after .cancel(), next call fires immediately', async () => {
+  // Until 24 Nov 2026 this test expected cancel to reopen the gate (two firings inside one
+  // interval). The spec says cancel drops the waiting trailing call; Python and Go agreed.
+  await test('S11: .cancel() does not reopen the gate; the next call inside the interval is still ignored', async () => {
     let calls = 0
     const t = throttle(() => { calls++ }, 50)
     t()          // fires: calls=1
-    t.cancel()   // cancels interval
-    t()          // fires again: calls=2
-    return calls === 2
+    t.cancel()
+    t()          // still inside the interval
+    const inside = calls
+    await delay(70)
+    t()          // the interval is over
+    return inside === 1 && calls === 2
   })
 
   // S12: Timer is per-instance
@@ -151,7 +155,9 @@ async function run() {
     let log: number[] = []
     const t = throttle((x: number) => { log.push(x) }, 40, { trailing: true })
     t(1); t(2)         // interval 1: leading=1, trailing=2
-    await delay(80)
+    // 100, not 80: the trailing firing at 40 opens an interval that lasts until 80, so a
+    // call at exactly 80 sat on the edge and failed about one run in six.
+    await delay(100)
     t(3); t(4)         // interval 2: leading=3, trailing=4
     await delay(80)
     return log.length === 4 && log[0] === 1 && log[1] === 2 && log[2] === 3 && log[3] === 4
@@ -181,6 +187,98 @@ async function run() {
     t()
     await delay(60)
     return calls === 1
+  })
+
+  // Rules proved in Lean (throttle section of proofs/lean/Uncode/Level1.lean)
+  await test('spec S9: zero interval, every call fires', () => {
+    let calls = 0
+    const t = throttle(() => { calls++ }, 0)
+    t(); t(); t()
+    return calls === 3
+  })
+
+  await test('spec S10: leading off, trailing on, skips the first and fires the last', async () => {
+    const calls: number[] = []
+    const t = throttle((x: number) => { calls.push(x) }, 40, { leading: false, trailing: true })
+    t(1); t(2); t(3)
+    const atOnce = calls.length
+    await delay(70)
+    return atOnce === 0 && calls.join() === '3'
+  })
+
+  await test('spec S11: two firings are never closer than the interval, in any mode', async () => {
+    for (const options of [{}, { trailing: true }, { leading: false, trailing: true }]) {
+      const stamps: number[] = []
+      const t = throttle(() => { stamps.push(performance.now()) }, 30, options)
+      for (let i = 0; i < 40; i++) {
+        t()
+        if (i % 7 === 0) t.cancel()
+        await delay(4)
+      }
+      await delay(50)
+      if (stamps.length < 2) return false
+      for (let i = 1; i < stamps.length; i++) if (stamps[i] - stamps[i - 1] < 30) return false
+    }
+    return true
+  })
+
+  await test('spec S12: the trailing firing starts the next interval', async () => {
+    const calls: number[] = []
+    const t = throttle((x: number) => { calls.push(x) }, 40, { trailing: true })
+    t(1); t(2)
+    await delay(50)   // 2 has fired at the end of the interval
+    t(3)              // inside the interval that firing opened
+    const now = calls.join()
+    await delay(60)
+    return now === '1,2' && calls.join() === '1,2,3'
+  })
+
+  await test('spec S13: it never fires more often than it was called', async () => {
+    let fired = 0; let called = 0
+    const t = throttle(() => { fired++ }, 5, { trailing: true })
+    for (let i = 0; i < 20; i++) {
+      t(); called++
+      if (i % 4 === 0) await delay(7)
+    }
+    await delay(20)
+    return fired <= called && fired > 0
+  })
+
+  await test('spec S14: an interval that is not a number, or below zero, counts as 0', () => {
+    let calls = 0
+    for (const bad of [NaN, -50, 'soon' as unknown as number]) {
+      const t = throttle(() => { calls++ }, bad)
+      t(); t()
+    }
+    return calls === 6
+  })
+
+  await test('spec S15: an interval too long for one timer still holds; an infinite one lets one call through', async () => {
+    let month = 0; let ever = 0; const last: number[] = []
+    const m = throttle(() => { month++ }, 30 * 24 * 3600 * 1000)
+    const e = throttle(() => { ever++ }, Infinity)
+    const tr = throttle((x: number) => { last.push(x) }, 30 * 24 * 3600 * 1000, { trailing: true })
+    m(); e(); tr(1); tr(2)
+    await delay(30)
+    m(); e()
+    tr.cancel()
+    return month === 1 && ever === 1 && last.join() === '1'
+  })
+
+  await test('spec S16: a function that throws still closes the gate', () => {
+    let runs = 0
+    const t = throttle(() => { runs++; throw new Error('boom') }, 50)
+    try { t() } catch { /* the caller sees the error */ }
+    t()
+    return runs === 1
+  })
+
+  await test('spec S17: with both options off nothing fires', async () => {
+    let calls = 0
+    const t = throttle(() => { calls++ }, 10, { leading: false })
+    t(); t()
+    await delay(30)
+    return calls === 0
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

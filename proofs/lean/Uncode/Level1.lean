@@ -1995,4 +1995,283 @@ theorem debounce_burst_fires_last_only (d : Nat) (t : Nat) (a : α) (cs : List (
 
 end debounce
 
+/-! ## throttle: at most once per interval
+
+The same kind of machine as debounce, with one difference that matters: a call inside the window
+does not restart it. The window opens when something fires and stays shut for `d`. With `trailing`,
+the last call that arrived inside the window fires when it ends, and that firing opens a new window. -/
+
+section throttle
+
+variable {α : Type}
+
+/-- What can happen to a throttled function, each with the time it happens. -/
+inductive TEv (α : Type) where
+  | call (t : Nat) (a : α)
+  | cancel (t : Nat)
+
+def TEv.time : TEv α → Nat
+  | .call t _ => t
+  | .cancel t => t
+
+/-- A window whose end has passed: the waiting call fires at the end, and that opens the next window. -/
+def tSettle (d now : Nat) (s : DState α) : DState α × List (Nat × α) :=
+  match s.timer with
+  | none => (s, [])
+  | some w =>
+    if w ≤ now then
+      match s.pending with
+      | some a => (⟨if w + d ≤ now then none else some (w + d), none⟩, [(w, a)])
+      | none => (⟨none, none⟩, [])
+    else (s, [])
+
+def tApply (leading trailing : Bool) (d : Nat) (s : DState α) : TEv α → DState α × List (Nat × α)
+  | .call t a =>
+    match s.timer with
+    | none =>
+      if leading then (⟨some (t + d), none⟩, [(t, a)])
+      else (⟨some (t + d), if trailing then some a else none⟩, [])
+    | some w => (⟨some w, if trailing then some a else s.pending⟩, [])
+  | .cancel _ => (⟨s.timer, none⟩, [])
+
+def tStep (leading trailing : Bool) (d : Nat) (s : DState α) (ev : TEv α) : DState α × List (Nat × α) :=
+  ((tApply leading trailing d (tSettle d ev.time s).1 ev).1,
+   (tSettle d ev.time s).2 ++ (tApply leading trailing d (tSettle d ev.time s).1 ev).2)
+
+def tRun (leading trailing : Bool) (d : Nat) : DState α → List (TEv α) → List (Nat × α)
+  | s, [] => dDrain s
+  | s, ev :: rest => (tStep leading trailing d s ev).2 ++ tRun leading trailing d (tStep leading trailing d s ev).1 rest
+
+/-- Every firing of a throttled function, as (time, argument), given everything that happened to it. -/
+def throttleRun (leading trailing : Bool) (d : Nat) (evs : List (TEv α)) : List (Nat × α) :=
+  tRun leading trailing d ⟨none, none⟩ evs
+
+/-- The first call fires at once. -/
+theorem throttle_first_call_fires_at_once (trailing : Bool) (d t : Nat) (a : α) :
+    throttleRun true trailing d [TEv.call t a] = [(t, a)] := by
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain]
+
+/-- A call inside the window is ignored (without `trailing`). -/
+theorem throttle_call_in_window_ignored (d t1 t2 : Nat) (a b : α) (h : t2 < t1 + d) :
+    throttleRun true false d [TEv.call t1 a, TEv.call t2 b] = [(t1, a)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, this]
+
+/-- A call after the window fires at once, like a first call. -/
+theorem throttle_call_after_window_fires (trailing : Bool) (d t1 t2 : Nat) (a b : α) (h : t1 + d ≤ t2) :
+    throttleRun true trailing d [TEv.call t1 a, TEv.call t2 b] = [(t1, a), (t2, b)] := by
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, h]
+
+/-- An interval of zero: every call fires. -/
+theorem throttle_zero_interval_every_call_fires (trailing : Bool) (t1 t2 t3 : Nat) (a b c : α)
+    (h12 : t1 ≤ t2) (h23 : t2 ≤ t3) :
+    throttleRun true trailing 0 [TEv.call t1 a, TEv.call t2 b, TEv.call t3 c] = [(t1, a), (t2, b), (t3, c)] := by
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, h12, h23]
+
+/-- With `trailing`: of the calls inside the window, the last one fires, when the window ends. -/
+theorem throttle_trailing_fires_last_at_window_end (d t1 t2 t3 : Nat) (a b c : α)
+    (h2 : t2 < t1 + d) (h3 : t3 < t1 + d) :
+    throttleRun true true d [TEv.call t1 a, TEv.call t2 b, TEv.call t3 c] = [(t1, a), (t1 + d, c)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  have : ¬ (t1 + d ≤ t3) := by omega
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, *]
+
+/-- Cancel drops the waiting call: nothing fires when the window ends. -/
+theorem throttle_cancel_drops_the_waiting_call (d t1 t2 t3 : Nat) (a b : α)
+    (h2 : t2 < t1 + d) (h3 : t3 < t1 + d) :
+    throttleRun true true d [TEv.call t1 a, TEv.call t2 b, TEv.cancel t3] = [(t1, a)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  have : ¬ (t1 + d ≤ t3) := by omega
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, *]
+
+/-- Cancel does not reopen the gate: a call still inside the window stays ignored. -/
+theorem throttle_cancel_keeps_the_window (d t1 t2 t3 : Nat) (a b : α)
+    (h2 : t2 < t1 + d) (h3 : t3 < t1 + d) :
+    throttleRun true false d [TEv.call t1 a, TEv.cancel t2, TEv.call t3 b] = [(t1, a)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  have : ¬ (t1 + d ≤ t3) := by omega
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, *]
+
+/-- Leading off, trailing on: the first call does not fire at once; the last of the window fires at its end. -/
+theorem throttle_trailing_only (d t1 t2 : Nat) (a b : α) (h : t2 < t1 + d) :
+    throttleRun false true d [TEv.call t1 a, TEv.call t2 b] = [(t1 + d, b)] := by
+  have : ¬ (t1 + d ≤ t2) := by omega
+  simp [throttleRun, tRun, tStep, tSettle, tApply, dDrain, TEv.time, this]
+
+/-- Events in time order, none before `now`. -/
+def tOrdered : Nat → List (TEv α) → Prop
+  | _, [] => True
+  | now, ev :: rest => now ≤ ev.time ∧ tOrdered ev.time rest
+
+/-- Nothing can fire before this: the end of the window if one is open, else now. -/
+def tBound (s : DState α) (now : Nat) : Nat :=
+  match s.timer with
+  | some w => w
+  | none => now
+
+theorem tStep_spacing (leading trailing : Bool) (d : Nat) (s : DState α) (ev : TEv α) (now : Nat)
+    (h : now ≤ ev.time) :
+    tBound s now ≤ tBound (tStep leading trailing d s ev).1 ev.time ∧
+    (∀ e ∈ (tStep leading trailing d s ev).2,
+      tBound s now ≤ e.1 ∧ e.1 + d ≤ tBound (tStep leading trailing d s ev).1 ev.time) ∧
+    (tStep leading trailing d s ev).2.Pairwise (fun x y => x.1 + d ≤ y.1) := by
+  obtain ⟨timer, pending⟩ := s
+  cases ev with
+  | call t a =>
+    simp only [TEv.time] at h
+    cases timer with
+    | none => cases leading <;> simp [tStep, tSettle, tApply, tBound] <;> omega
+    | some w =>
+      by_cases hw : w ≤ t
+      · cases pending with
+        | none => cases leading <;> simp [tStep, tSettle, tApply, tBound, TEv.time, hw] <;> omega
+        | some p =>
+          by_cases hwd : w + d ≤ t
+          · cases leading <;> simp [tStep, tSettle, tApply, tBound, TEv.time, hw, hwd] <;> omega
+          · simp [tStep, tSettle, tApply, tBound, TEv.time, hw, hwd]
+      · simp [tStep, tSettle, tApply, tBound, TEv.time, hw]
+  | cancel t =>
+    simp only [TEv.time] at h
+    cases timer with
+    | none => simp [tStep, tSettle, tApply, tBound, TEv.time]; omega
+    | some w =>
+      by_cases hw : w ≤ t
+      · cases pending with
+        | none => simp [tStep, tSettle, tApply, tBound, TEv.time, hw]
+        | some p =>
+          by_cases hwd : w + d ≤ t
+          · simp [tStep, tSettle, tApply, tBound, TEv.time, hw, hwd]
+          · simp [tStep, tSettle, tApply, tBound, TEv.time, hw, hwd]
+      · simp [tStep, tSettle, tApply, tBound, TEv.time, hw]
+
+theorem tRun_spacing (leading trailing : Bool) (d : Nat) (s : DState α) (evs : List (TEv α)) (now : Nat)
+    (h : tOrdered now evs) :
+    (∀ e ∈ tRun leading trailing d s evs, tBound s now ≤ e.1) ∧
+    (tRun leading trailing d s evs).Pairwise (fun x y => x.1 + d ≤ y.1) := by
+  induction evs generalizing s now with
+  | nil =>
+    obtain ⟨timer, pending⟩ := s
+    cases timer <;> cases pending <;> simp [tRun, dDrain, tBound]
+  | cons ev rest ih =>
+    obtain ⟨h1, h2⟩ := h
+    obtain ⟨hb, he, hp⟩ := tStep_spacing leading trailing d s ev now h1
+    obtain ⟨ihb, ihp⟩ := ih (tStep leading trailing d s ev).1 ev.time h2
+    simp only [tRun]
+    refine ⟨?_, ?_⟩
+    · intro e hmem
+      rcases List.mem_append.mp hmem with hm | hm
+      · exact (he e hm).1
+      · exact Nat.le_trans hb (ihb e hm)
+    · rw [List.pairwise_append]
+      refine ⟨hp, ihp, ?_⟩
+      intro x hx y hy
+      exact Nat.le_trans (he x hx).2 (ihb y hy)
+
+/-- The point of throttle: whatever happens, in whatever mode, two firings are never closer than `d`. -/
+theorem throttle_firings_at_least_an_interval_apart (leading trailing : Bool) (d : Nat)
+    (evs : List (TEv α)) (h : tOrdered 0 evs) :
+    (throttleRun leading trailing d evs).Pairwise (fun x y => x.1 + d ≤ y.1) :=
+  (tRun_spacing leading trailing d ⟨none, none⟩ evs 0 h).2
+
+def tCalls : List (TEv α) → Nat
+  | [] => 0
+  | .call _ _ :: rest => tCalls rest + 1
+  | _ :: rest => tCalls rest
+
+theorem tStep_length (leading trailing : Bool) (d : Nat) (s : DState α) (ev : TEv α) :
+    (tStep leading trailing d s ev).2.length
+        + (if (tStep leading trailing d s ev).1.pending.isSome then 1 else 0)
+      ≤ tCalls [ev] + (if s.pending.isSome then 1 else 0) := by
+  obtain ⟨timer, pending⟩ := s
+  cases ev with
+  | call t a =>
+    cases timer with
+    | none => cases leading <;> cases trailing <;> cases pending <;> simp [tStep, tSettle, tApply, tCalls]
+    | some w =>
+      by_cases hw : w ≤ t
+      · by_cases hwd : w + d ≤ t <;> cases leading <;> cases trailing <;> cases pending <;>
+          simp [tStep, tSettle, tApply, tCalls, TEv.time, hw, hwd]
+      · cases trailing <;> cases pending <;> simp [tStep, tSettle, tApply, tCalls, TEv.time, hw]
+  | cancel t =>
+    cases timer with
+    | none => cases pending <;> simp [tStep, tSettle, tApply, tCalls]
+    | some w =>
+      by_cases hw : w ≤ t
+      · cases pending <;> simp [tStep, tSettle, tApply, tCalls, TEv.time, hw]
+      · cases pending <;> simp [tStep, tSettle, tApply, tCalls, TEv.time, hw]
+
+theorem tCalls_cons (ev : TEv α) (rest : List (TEv α)) : tCalls (ev :: rest) = tCalls [ev] + tCalls rest := by
+  cases ev <;> simp [tCalls] <;> omega
+
+theorem tRun_length_le (leading trailing : Bool) (d : Nat) (s : DState α) (evs : List (TEv α)) :
+    (tRun leading trailing d s evs).length ≤ tCalls evs + (if s.pending.isSome then 1 else 0) := by
+  induction evs generalizing s with
+  | nil =>
+    simp only [tRun, dDrain, tCalls]
+    cases s.timer <;> cases s.pending <;> simp
+  | cons ev rest ih =>
+    have hs := tStep_length leading trailing d s ev
+    have hr := ih (tStep leading trailing d s ev).1
+    rw [tCalls_cons]
+    simp only [tRun, List.length_append]
+    omega
+
+/-- It never fires more often than it was called. -/
+theorem throttle_never_fires_more_than_called (leading trailing : Bool) (d : Nat) (evs : List (TEv α)) :
+    (throttleRun leading trailing d evs).length ≤ tCalls evs := by
+  simpa [throttleRun] using tRun_length_le leading trailing d ⟨none, none⟩ evs
+
+theorem tStep_mem (leading trailing : Bool) (d : Nat) (s : DState α) (ev : TEv α) (x : α) :
+    ((∃ τ, (τ, x) ∈ (tStep leading trailing d s ev).2) ∨ (tStep leading trailing d s ev).1.pending = some x) →
+    s.pending = some x ∨ ∃ t, ev = TEv.call t x := by
+  obtain ⟨timer, pending⟩ := s
+  cases ev with
+  | call t a =>
+    cases timer with
+    | none => cases leading <;> cases trailing <;> simp [tStep, tSettle, tApply] <;> intro h <;> simp [h]
+    | some w =>
+      by_cases hw : w ≤ t
+      · cases pending with
+        | none => cases leading <;> cases trailing <;> simp [tStep, tSettle, tApply, TEv.time, hw] <;> intro h <;> simp [h]
+        | some p =>
+          by_cases hwd : w + d ≤ t <;> cases leading <;> cases trailing <;>
+            simp [tStep, tSettle, tApply, TEv.time, hw, hwd] <;> grind
+      · cases trailing <;> simp [tStep, tSettle, tApply, TEv.time, hw] <;> grind
+  | cancel t =>
+    cases timer with
+    | none => simp [tStep, tSettle, tApply]
+    | some w =>
+      by_cases hw : w ≤ t
+      · cases pending <;> simp [tStep, tSettle, tApply, TEv.time, hw] <;> grind
+      · simp [tStep, tSettle, tApply, TEv.time, hw]
+
+theorem tRun_mem (leading trailing : Bool) (d : Nat) (s : DState α) (evs : List (TEv α)) (x : Nat × α)
+    (hx : x ∈ tRun leading trailing d s evs) :
+    s.pending = some x.2 ∨ ∃ t, TEv.call t x.2 ∈ evs := by
+  induction evs generalizing s with
+  | nil =>
+    simp only [tRun, dDrain] at hx
+    cases ht : s.timer <;> cases hp : s.pending <;> simp_all
+  | cons ev rest ih =>
+    have hs := tStep_mem leading trailing d s ev x.2
+    simp only [tRun, List.mem_append] at hx
+    rcases hx with hx | hx
+    · rcases hs (Or.inl ⟨x.1, hx⟩) with h | ⟨t, h⟩
+      · exact Or.inl h
+      · exact Or.inr ⟨t, by simp [h]⟩
+    · rcases ih _ hx with h | ⟨t, h⟩
+      · rcases hs (Or.inr h) with h | ⟨t, h⟩
+        · exact Or.inl h
+        · exact Or.inr ⟨t, by simp [h]⟩
+      · exact Or.inr ⟨t, by simp [h]⟩
+
+/-- It never invents an argument: whatever it fires with was handed to it in some call. -/
+theorem throttle_fires_only_what_was_called (leading trailing : Bool) (d : Nat) (evs : List (TEv α))
+    (x : Nat × α) (hx : x ∈ throttleRun leading trailing d evs) : ∃ t, TEv.call t x.2 ∈ evs := by
+  rcases tRun_mem leading trailing d ⟨none, none⟩ evs x hx with h | h
+  · simp at h
+  · exact h
+
+end throttle
+
 end Uncode.L1

@@ -21,5 +21,6 @@ mod sha512;
 pub mod signature;
 pub mod split;
 pub mod tap;
+pub mod throttle;
 pub mod timeout;
 pub mod try_catch;
