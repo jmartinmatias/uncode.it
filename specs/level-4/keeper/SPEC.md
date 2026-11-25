@@ -140,6 +140,7 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **The effect runs at most once,** whatever is called, in whatever order, however often the process dies.
 - **A request already started is not run again.** If the process dies while the effect runs, the request stays started and only a person's `resolve` moves it.
 - **A request that is started, done or failed had its effect run exactly once;** one still allowed has not been run.
+- **Only a death leaves a request started.** An `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed. So "started" always means the process died in the middle. (The fault this covers: a result that could not be written down left the request started.)
 
 **Several tries** (the level 1 retry inside one start)
 - **The effect is attempted at most `L` times in all,** whatever is called and however often the process dies, when no call asks for more than `L`. With `L` = 1 this is "at most once".

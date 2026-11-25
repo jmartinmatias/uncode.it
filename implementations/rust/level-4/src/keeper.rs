@@ -246,6 +246,14 @@ mod tests {
             let died = step((State::Allowed, 0), Event::Act { dies: true, ok: true });
             assert_eq!(run(died, &acts), (State::Started, 1));
         }
+        // keeper_only_a_death_leaves_it_started, keeper_tries_only_a_death_leaves_it_started
+        for dies in [false, true] {
+            for ok in [false, true] {
+                assert_eq!(step((State::Allowed, 0), Event::Act { dies, ok }).0 == State::Started, dies);
+                let t = Try::Act { limit: 3, outs: vec![false, ok], dies };
+                assert_eq!(step_try((State::Allowed, 0), &t).0 == State::Started, dies);
+            }
+        }
         // keeper_started_is_not_run_again
         assert_eq!(step((State::Started, 4), Event::Act { dies: false, ok: true }), (State::Started, 4));
     }

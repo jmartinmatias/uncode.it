@@ -243,6 +243,7 @@ test('rule: the effect runs at most once', () => {
 
 // Found by reading: the effect ran and succeeded, its result could not be written to the log,
 // and the request stayed "started" as if the process had died.
+// keeper_only_a_death_leaves_it_started
 test('a result that cannot be recorded does not leave the request started', () => {
   const p = fresh();
   const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);

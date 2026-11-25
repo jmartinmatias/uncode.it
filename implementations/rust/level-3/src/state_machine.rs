@@ -121,6 +121,18 @@ impl<S: Clone + Eq + Hash, E: Clone + Eq + Hash, C: Clone> Table<S, E, C> {
     }
 }
 
+/// A move whose effects can fail: leave, act, enter, each giving a new context or nothing. The
+/// move happens whole, or the context is given back exactly as it was. What an effect did to
+/// the outside world before failing is not undone.
+pub fn whole_move<C: Clone>(
+    context: &C,
+    exit: impl Fn(C) -> Option<C>,
+    action: impl Fn(C) -> Option<C>,
+    entry: impl Fn(C) -> Option<C>,
+) -> Result<C, C> {
+    exit(context.clone()).and_then(action).and_then(entry).ok_or_else(|| context.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +183,19 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_move_happens_whole_or_not_at_all() {
+        // machine_whole_move_or_none, machine_a_failed_effect_changes_nothing,
+        // machine_effects_that_never_fail_are_send
+        let step = |bad: i64, add: i64| move |c: i64| if c == bad { None } else { Some(c + add) };
+        for c in -3..=3i64 {
+            assert_eq!(whole_move(&c, step(99, 1000), step(99, 10), step(99, 1)), Ok(c + 1011));
+            assert_eq!(whole_move(&c, step(c, 1000), step(99, 10), step(99, 1)), Err(c));
+            assert_eq!(whole_move(&c, step(99, 1000), step(c + 1000, 10), step(99, 1)), Err(c));
+            assert_eq!(whole_move(&c, step(99, 1000), step(99, 10), step(c + 1010, 1)), Err(c));
         }
     }
 

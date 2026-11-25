@@ -518,6 +518,7 @@ class TestProvedRules:
         with pytest.raises(ValueError):
             self.door(saved={'state': 'nowhere'})
 
+    # machine_whole_move_or_none, machine_a_failed_effect_changes_nothing
     def test_a_move_happens_whole_or_not_at_all(self):
         def boom(c, p):
             raise RuntimeError('boom')

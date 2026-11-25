@@ -842,6 +842,94 @@ theorem machine_without_guards_ignores_the_context (t : Table σ ε κ)
       simp only [hng s e mv hon c, hng s e mv hon c', if_true, Option.getD_some]
       simpa [mRun] using ih mv.target _ _
 
+/-! Effects that can fail. Above, leaving a state, the arrow's action and entering a state always
+work. In the code they are the caller's functions and can fail halfway. Here each gives a new
+context or nothing, and a move happens whole or not at all. What an effect did to the outside
+world before failing is outside the model. -/
+
+/-- An arrow whose action can fail. -/
+structure FMove (σ κ : Type) where
+  target : σ
+  guard : κ → Bool
+  action : κ → Option κ
+
+/-- A table whose effects can fail. -/
+structure FTable (σ ε κ : Type) where
+  on : σ → ε → Option (FMove σ κ)
+  exit : σ → κ → Option κ
+  entry : σ → κ → Option κ
+
+/-- Send an event: the machine after the whole move, or nothing when the event is refused or any
+of the three effects fails. -/
+def fSend (t : FTable σ ε κ) (m : σ × κ) (e : ε) : Option (σ × κ) :=
+  match t.on m.1 e with
+  | none => none
+  | some mv =>
+      if mv.guard m.2 then
+        (t.exit m.1 m.2).bind fun c1 =>
+          (mv.action c1).bind fun c2 =>
+            (t.entry mv.target c2).map fun c3 => (mv.target, c3)
+      else none
+
+/-- The machine after an event: moved, or exactly as it was. -/
+def fAfter (t : FTable σ ε κ) (m : σ × κ) (e : ε) : σ × κ := (fSend t m e).getD m
+
+/-- A table whose effects never fail, seen as one whose effects can. -/
+def fLift (t : Table σ ε κ) : FTable σ ε κ where
+  on := fun s e => (t.on s e).map fun mv => ⟨mv.target, mv.guard, fun c => some (mv.action c)⟩
+  exit := fun s c => some (t.exit s c)
+  entry := fun s c => some (t.entry s c)
+
+/-- A move happens whole or not at all: after an event the machine is exactly as it was, or it is
+at the arrow's target with all three effects done, in order. There is no half of a move. -/
+theorem machine_whole_move_or_none (t : FTable σ ε κ) (m : σ × κ) (e : ε) :
+    fAfter t m e = m ∨
+      ∃ mv c1 c2 c3, t.on m.1 e = some mv ∧ mv.guard m.2 = true ∧ t.exit m.1 m.2 = some c1
+        ∧ mv.action c1 = some c2 ∧ t.entry mv.target c2 = some c3 ∧ fAfter t m e = (mv.target, c3) := by
+  unfold fAfter fSend
+  cases hon : t.on m.1 e with
+  | none => exact Or.inl rfl
+  | some mv =>
+      cases hg : mv.guard m.2 with
+      | false => exact Or.inl (by simp [hg])
+      | true =>
+          cases h1 : t.exit m.1 m.2 with
+          | none => exact Or.inl (by simp [hg])
+          | some c1 =>
+              cases h2 : mv.action c1 with
+              | none => exact Or.inl (by simp [hg, h2])
+              | some c2 =>
+                  cases h3 : t.entry mv.target c2 with
+                  | none => exact Or.inl (by simp [hg, h2, h3])
+                  | some c3 => exact Or.inr ⟨mv, c1, c2, c3, rfl, hg, rfl, h2, h3, by simp [hg, h2, h3]⟩
+
+/-- An effect that fails changes nothing: whichever of leaving, the action or entering fails, the
+machine is in the state it was in, with the context it had. -/
+theorem machine_a_failed_effect_changes_nothing (t : FTable σ ε κ) (m : σ × κ) (e : ε) (mv : FMove σ κ)
+    (hon : t.on m.1 e = some mv)
+    (h : t.exit m.1 m.2 = none
+      ∨ (∃ c1, t.exit m.1 m.2 = some c1 ∧ mv.action c1 = none)
+      ∨ (∃ c1 c2, t.exit m.1 m.2 = some c1 ∧ mv.action c1 = some c2 ∧ t.entry mv.target c2 = none)) :
+    fAfter t m e = m := by
+  unfold fAfter fSend
+  rw [hon]
+  cases hg : mv.guard m.2 with
+  | false => simp [hg]
+  | true =>
+      rcases h with h | ⟨c1, h1, h2⟩ | ⟨c1, c2, h1, h2, h3⟩
+      · simp [hg, h]
+      · simp [hg, h1, h2]
+      · simp [hg, h1, h2, h3]
+
+/-- When no effect ever fails this is the machine of the rules above: nothing was added but the
+way out for a failure. -/
+theorem machine_effects_that_never_fail_are_send (t : Table σ ε κ) (m : σ × κ) (e : ε) :
+    fSend (fLift t) m e = mSend t m e := by
+  cases hon : t.on m.1 e with
+  | none => simp [fSend, mSend, fLift, hon]
+  | some mv =>
+      cases hg : mv.guard m.2 <;> simp [fSend, mSend, fLift, hon, hg]
+
 end stateMachine
 
 /-! ## queue: a work buffer where nothing is lost and nothing is done twice

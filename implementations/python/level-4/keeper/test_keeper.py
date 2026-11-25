@@ -489,6 +489,7 @@ def test_rule_the_effect_runs_at_most_once(path):
     assert runs == [1]
 
 
+# keeper_only_a_death_leaves_it_started
 def test_a_result_that_cannot_be_recorded_does_not_leave_the_request_started(path):
     # Found by reading: the effect ran and succeeded, its result could not be written to the
     # log, and the request stayed "started" as if the process had died.

@@ -226,6 +226,13 @@ theorem keeper_done_means_the_effect_ran (evs : List KEvent) :
     | (rename_i a b; cases a <;> cases b <;> simp_all)
     | (rename_i a; cases a <;> simp_all)
 
+/-- Only a death leaves a request started: an `act` that comes back, whether the effect
+succeeded or failed and whatever it handed back, leaves the request done or failed. "Started"
+always means the process died in the middle, and so always needs a person. -/
+theorem keeper_only_a_death_leaves_it_started (n : Nat) (dies ok : Bool) :
+    (kStep (.allowed, n) (.act dies ok)).1 = .started ↔ dies = true := by
+  cases dies <;> cases ok <;> simp [kStep]
+
 /-! Acting with several tries. A caller may say that a failed attempt changed nothing, and ask
 for the effect to be tried up to `limit` times inside the one "start". The tries are the level 1
 `retry`. If the process dies during them the request stays started, as before. -/
@@ -345,6 +352,14 @@ theorem keeper_failed_means_every_try_failed (r n : Nat) (outs : Nat → Except 
           omega)
     obtain ⟨e, he, _⟩ := this
     exact ⟨e, he⟩
+
+/-- The same with several tries: only a death leaves the request started. -/
+theorem keeper_tries_only_a_death_leaves_it_started (n limit : Nat) (outs : Nat → Except Unit Unit)
+    (dies : Bool) : (kStepTry (.allowed, n) (.act limit outs dies)).1 = .started ↔ dies = true := by
+  cases dies
+  · simp only [kStepTry, Bool.false_eq_true, if_false, iff_false]
+    split <;> simp
+  · simp [kStepTry]
 
 /-! The lock. Two writers, A and B. Each wants to add one record: take the lock, load the file,
 save the file with one more record, release the lock. The file is counted by its length. -/

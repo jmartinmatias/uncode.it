@@ -61,6 +61,14 @@ Proved in Lean about a model (`machine_*` in `proofs/lean/Uncode/Level3.lean`): 
 
 "Deterministic: same state + event + context = same result" is true of the model by construction, since `send` is a function; it is not a separate theorem.
 
+### Effects that can fail (rules added 25 Nov 2026)
+The rules above are about effects that always work. Reading the code found that an effect failing halfway left half a move behind. A second model gives each effect a way to fail, and three rules say what then holds:
+- **A move happens whole or not at all.** After an event the machine is exactly as it was, or it is at the arrow's target with all three effects done, in order.
+- **An effect that fails changes nothing:** whichever of leaving, the action or entering fails, the machine has the state and the context it had.
+- **When no effect ever fails this is the machine of the rules above.**
+
+What an effect did to the outside world before failing is outside the model, and is not undone.
+
 ### Where the scenarios and this file pull apart
 Scenario S5 writes `m.context().ready = true` and expects the next `send` to see it. This file says the context is mutable and does not say whether `context()` hands out the machine's own data or a copy. TypeScript and Go hand out a copy, so S5 cannot work there as written; Python hands out the machine's own dict.
 

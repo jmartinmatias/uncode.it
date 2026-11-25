@@ -109,6 +109,7 @@ func TestRulesFinalStateNoticesAndResume(t *testing.T) {
 	}
 }
 
+// machine_whole_move_or_none, machine_a_failed_effect_changes_nothing
 func TestRulesAMoveHappensWholeOrNotAtAll(t *testing.T) {
 	m := New(Config[string, string, int]{Initial: "a", States: map[string]StateConfig[string, string, int]{
 		"a": {Exit: func(c *int) { *c = 99 }, On: map[string]Transition[string, string, int]{

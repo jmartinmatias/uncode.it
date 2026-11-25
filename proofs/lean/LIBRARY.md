@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 284 definitions and 726 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 289 definitions and 731 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 41 definitions, 80 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 46 definitions, 83 theorems.
 
 
 ### gate
@@ -1369,6 +1369,11 @@ Definitions:
 - `mAfter`: The machine after an event: moved if accepted, exactly as it was if refused.
 - `mRun`: The machine after a list of events, refused ones changing nothing.
 - `mNotices`: The notices given out along the way: one `(from, to, event)` for each accepted event.
+- `FMove`: An arrow whose action can fail.
+- `FTable`: A table whose effects can fail.
+- `fSend`: Send an event: the machine after the whole move, or nothing when the event is refused or any of the three effects fails.
+- `fAfter`: The machine after an event: moved, or exactly as it was.
+- `fLift`: A table whose effects never fail, seen as one whose effects can.
 
 Theorems:
 
@@ -1381,6 +1386,9 @@ Theorems:
 - `machine_no_way_out_is_final`: A state with no arrows out is final: the machine stays there, context and all, whatever is sent.
 - `machine_every_notice_is_a_move`: Every notice is an arrow of the table that was really taken, and there is never more than one notice per event sent.
 - `machine_without_guards_ignores_the_context`: With no guards, where the machine goes does not depend on the context: the states it passes through are decided by the events alone.
+- `machine_whole_move_or_none`: A move happens whole or not at all: after an event the machine is exactly as it was, or it is at the arrow's target with all three effects done, in order.
+- `machine_a_failed_effect_changes_nothing`: An effect that fails changes nothing: whichever of leaving, the action or entering fails, the machine is in the state it was in, with the context it had.
+- `machine_effects_that_never_fail_are_send`: When no effect ever fails this is the machine of the rules above: nothing was added but the way out for a failure.
 
 ### queue: a work buffer where nothing is lost and nothing is done twice
 
@@ -1459,7 +1467,7 @@ Theorems:
 
 ## Level 4: started
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 22 definitions, 27 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 22 definitions, 29 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1505,10 +1513,12 @@ Theorems:
 - `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
 - `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.
 - `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
 - `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
 - `keeper_one_try_is_act`: Asking for one try is `act` as it was: the same state and the same count.
 - `keeper_first_success_ends_the_tries`: The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.
 - `keeper_failed_means_every_try_failed`: A request is recorded as failed only after every try allowed was made and failed.
+- `keeper_tries_only_a_death_leaves_it_started`: The same with several tries: only a death leaves the request started.
 - `keeper_lock_loses_no_update`: With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.
 - `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.

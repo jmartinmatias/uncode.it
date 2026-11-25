@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 62,
-  "theorems": 726,
-  "definitions": 284,
+  "theorems": 731,
+  "definitions": 289,
   "links_between_bricks": 55
  },
  "bricks": [
@@ -9772,6 +9772,93 @@
       "Uncode.L3.mRun",
       "Uncode.L3.mSend"
      ]
+    },
+    {
+     "kind": "definition",
+     "name": "FMove",
+     "full": "Uncode.L3.FMove",
+     "says": "An arrow whose action can fail.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "FTable",
+     "full": "Uncode.L3.FTable",
+     "says": "A table whose effects can fail.",
+     "uses": [
+      "Uncode.L3.FMove"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fSend",
+     "full": "Uncode.L3.fSend",
+     "says": "Send an event: the machine after the whole move, or nothing when the event is refused or any of the three effects fails.",
+     "uses": [
+      "Uncode.L3.FMove",
+      "Uncode.L3.FTable"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fAfter",
+     "full": "Uncode.L3.fAfter",
+     "says": "The machine after an event: moved, or exactly as it was.",
+     "uses": [
+      "Uncode.L3.FTable",
+      "Uncode.L3.fSend"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fLift",
+     "full": "Uncode.L3.fLift",
+     "says": "A table whose effects never fail, seen as one whose effects can.",
+     "uses": [
+      "Uncode.L3.FMove",
+      "Uncode.L3.FTable",
+      "Uncode.L3.Move",
+      "Uncode.L3.Table"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_whole_move_or_none",
+     "full": "Uncode.L3.machine_whole_move_or_none",
+     "says": "A move happens whole or not at all: after an event the machine is exactly as it was, or it is at the arrow's target with all three effects done, in order.",
+     "uses": [
+      "Uncode.L3.FMove",
+      "Uncode.L3.FTable",
+      "Uncode.L3.fAfter",
+      "Uncode.L3.fSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_a_failed_effect_changes_nothing",
+     "full": "Uncode.L3.machine_a_failed_effect_changes_nothing",
+     "says": "An effect that fails changes nothing: whichever of leaving, the action or entering fails, the machine is in the state it was in, with the context it had.",
+     "uses": [
+      "Uncode.L3.FMove",
+      "Uncode.L3.FTable",
+      "Uncode.L3.fAfter",
+      "Uncode.L3.fSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "machine_effects_that_never_fail_are_send",
+     "full": "Uncode.L3.machine_effects_that_never_fail_are_send",
+     "says": "When no effect ever fails this is the machine of the rules above: nothing was added but the way out for a failure.",
+     "uses": [
+      "Uncode.L3.FMove",
+      "Uncode.L3.FTable",
+      "Uncode.L3.Move",
+      "Uncode.L3.Table",
+      "Uncode.L3.fLift",
+      "Uncode.L3.fSend",
+      "Uncode.L3.mSend"
+     ]
     }
    ],
    "builds_on": [],
@@ -10754,6 +10841,17 @@
      ]
     },
     {
+     "kind": "theorem",
+     "name": "keeper_only_a_death_leaves_it_started",
+     "full": "Uncode.L4.keeper_only_a_death_leaves_it_started",
+     "says": "Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.",
+     "uses": [
+      "Uncode.L4.KEvent",
+      "Uncode.L4.KState",
+      "Uncode.L4.kStep"
+     ]
+    },
+    {
      "kind": "definition",
      "name": "KTry",
      "full": "Uncode.L4.KTry",
@@ -10867,6 +10965,18 @@
       "Uncode.L3.qDone",
       "Uncode.L3.qOne",
       "Uncode.L3.queue_dead_letter_was_tried_every_time",
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry",
+      "Uncode.L4.kTries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_tries_only_a_death_leaves_it_started",
+     "full": "Uncode.L4.keeper_tries_only_a_death_leaves_it_started",
+     "says": "The same with several tries: only a death leaves the request started.",
+     "uses": [
       "Uncode.L4.KState",
       "Uncode.L4.KTry",
       "Uncode.L4.kStepTry",

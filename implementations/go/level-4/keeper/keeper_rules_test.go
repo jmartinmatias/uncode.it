@@ -194,6 +194,7 @@ func TestRuleTheEffectRunsAtMostOnce(t *testing.T) {
 
 // Found by reading: the effect ran and succeeded, its result could not be written to the log,
 // and the request stayed "started" as if the process had died.
+// keeper_only_a_death_leaves_it_started
 func TestAResultThatCannotBeRecordedDoesNotLeaveTheRequestStarted(t *testing.T) {
 	p, r := fresh(t), rules(t)
 	rid, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))

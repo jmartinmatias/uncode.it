@@ -424,6 +424,7 @@ async function run() {
     try { door({ state: 'nowhere' }) } catch { refused = true }
     return snap(resumed) === snap(whole) && refused
   })
+  // machine_whole_move_or_none, machine_a_failed_effect_changes_nothing
   await test('R8: a move happens whole or not at all: an effect that fails puts the machine back', () => {
     const m = stateMachine<{ n: number }>({
       initial: 'a', context: { n: 0 },
