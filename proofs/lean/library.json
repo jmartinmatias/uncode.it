@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 62,
-  "theorems": 737,
-  "definitions": 291,
-  "links_between_bricks": 55
+  "bricks": 63,
+  "theorems": 744,
+  "definitions": 292,
+  "links_between_bricks": 57
  },
  "bricks": [
   {
@@ -10664,7 +10664,9 @@
    "builds_on": [
     "L1/retry"
    ],
-   "used_by": []
+   "used_by": [
+    "L5/toolbox"
+   ]
   },
   {
    "id": "L4/keeper",
@@ -11232,6 +11234,112 @@
    "builds_on": [
     "L1/retry",
     "L3/queue"
+   ],
+   "used_by": [
+    "L5/toolbox"
+   ]
+  },
+  {
+   "id": "L5/toolbox",
+   "level": "5",
+   "file": "Uncode/Level5.lean",
+   "title": "toolbox",
+   "plain": "An agent's tools, reachable only through the gate",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "tAsk",
+     "full": "Uncode.L5.tAsk",
+     "says": "Ask with a key: the keys in the log afterwards.",
+     "uses": [
+      "Uncode.L4.kIngest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_ask_twice_is_once",
+     "full": "Uncode.L5.toolbox_ask_twice_is_once",
+     "says": "Asking twice with one key is one request: the second ask leaves the log as it was.",
+     "uses": [
+      "Uncode.L4.keeper_ingest_again_changes_nothing",
+      "Uncode.L5.tAsk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_ask_files_the_key",
+     "full": "Uncode.L5.toolbox_ask_files_the_key",
+     "says": "The key asked for is in the log afterwards, and what was there is still there, in place.",
+     "uses": [
+      "Uncode.L4.keeper_ingest_only_appends",
+      "Uncode.L4.keeper_ingest_takes_every_slip",
+      "Uncode.L5.tAsk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_keys_are_never_asked_twice",
+     "full": "Uncode.L5.toolbox_keys_are_never_asked_twice",
+     "says": "No key is in the log twice, however often and in whatever order calls are asked.",
+     "uses": [
+      "Uncode.L4.keeper_ingest_takes_no_slip_twice",
+      "Uncode.L5.tAsk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_repeated_stays_within_the_tries",
+     "full": "Uncode.L5.toolbox_call_repeated_stays_within_the_tries",
+     "says": "A call repeated runs its tool no more often than the tool's tries allow: whatever is called, in whatever order and however often the process dies, the tool of one request is attempted at most `L` times in all.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kLimit",
+      "Uncode.L4.kRunTries",
+      "Uncode.L4.keeper_tries_stay_within_the_limit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_not_allowed_never_runs",
+     "full": "Uncode.L5.toolbox_not_allowed_never_runs",
+     "says": "A call that is not allowed runs nothing: on a request that is waiting, started, done or failed, `act` changes neither the state nor the count, however often it is called.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kRunTries",
+      "Uncode.L4.kStepTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_only_a_death_leaves_it_started",
+     "full": "Uncode.L5.toolbox_only_a_death_leaves_it_started",
+     "says": "Only a death leaves a call started: a call that comes back leaves its request done or failed.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry",
+      "Uncode.L4.keeper_tries_only_a_death_leaves_it_started"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_never_more_than_the_limit_at_once",
+     "full": "Uncode.L5.toolbox_never_more_than_the_limit_at_once",
+     "says": "Running what is allowed a few at a time never has more than the limit running at once.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.worker_never_over_the_limit"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L3/worker",
+    "L4/keeper"
    ],
    "used_by": []
   }

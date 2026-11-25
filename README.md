@@ -6,8 +6,8 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 ## Where it stands (24 Nov 2026)
 
-- **What you can use today:** 95 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 4 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
-- **What is proved:** the rules of 62 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker) and 1 of 8 at level 4 (keeper). 737 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
+- **What you can use today:** 95 bricks in TypeScript, Python and Go, and one more, the toolbox, in Python only so far. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
+- **What is proved:** the rules of 63 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker), 1 of 8 at level 4 (keeper) and 1 of 4 at level 5 (toolbox). 744 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
 - **What the review found:** 198 faults fixed, listed in `BUGS.md`: 69 failed the spec as it stood, 107 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
 
@@ -20,7 +20,7 @@ An AI-driven software factory that builds software from the absolute bottom up:
 3. **Proteins (L2)** — 16 composition patterns built from molecules (result, option, stream, pool...)
 4. **Cells (L3)** — 11 functional units built from proteins (api-client, router, state-machine...)
 5. **Organs (L4)** — 8 system components built from cells (api-gateway, auth-system, event-bus...)
-6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent)
+6. **Organisms (L5)** — 3 complete applications built from organs (web-service, cli-tool, agent), and the toolbox, an agent's tools behind the gate
 7. **Factory (L6)** — 3 meta-primitives that build all other levels (factory, council, evolver)
 8. **Ecosystem (L7)** — 3 ecosystem primitives for multi-factory coordination (federation, registry, genesis)
 9. **Intelligence (L8)** — 3 meta-cognitive primitives that evolve the system itself (observer, discoverer, governor)
@@ -57,7 +57,7 @@ Level 3: Cells (11; 4 proved)     api-client, cache, middleware, monitor, pipeli
 Level 4: Organs (8; 1 proved)     api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
                                    notification-system, task-engine, keeper
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 5: Organisms (3)            web-service, cli-tool, agent
+Level 5: Organisms (4; 1 proved)  web-service, cli-tool, agent, toolbox (Python only so far)
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 6: Factory (3)              factory, council, evolver
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
@@ -82,9 +82,9 @@ The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Le
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 95 |
+| **Unique primitives** | 96 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 4) |
-| **Total implementations** | 506 |
+| **Total implementations** | 509 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
@@ -97,12 +97,12 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 | Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | L9 | L10 | Total |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | **TypeScript** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
-| **Python** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **Python** | 19 | 23 | 16 | 11 | 8 | 4 | 3 | 3 | 3 | 3 | 3 | **96** |
 | **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
-| **Reasoning** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **Reasoning** | 19 | 23 | 16 | 11 | 8 | 4 | 3 | 3 | 3 | 3 | 3 | **96** |
 | **Rust** | 19 | 23 | 16 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | **63** |
-| **lunna** | 19 | 23 | 16 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | **63** |
-| **Total** | 114 | 138 | 96 | 52 | 34 | 12 | 12 | 12 | 12 | 12 | 12 | **506** |
+| **lunna** | 19 | 23 | 16 | 4 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | **64** |
+| **Total** | 114 | 138 | 96 | 52 | 34 | 15 | 12 | 12 | 12 | 12 | 12 | **509** |
 
 Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option, validator, circuit-breaker, fetcher, pool, scheduler, batch, stream, emitter, iterator, list, lens, matcher and transformer (level 2, all 16) and gate, state-machine, queue and worker (level 3). At level 4 they hold the models the keeper's rules are proved on, not the keeper itself, which reads and writes a file. lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
@@ -110,7 +110,7 @@ Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in 
 
 Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
 
-- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 737 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 744 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases.
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
@@ -222,7 +222,7 @@ import { queue } from '<checkout>/implementations/typescript/level-3/queue/index
 
 ### From Python
 
-Levels 0 to 4 build into one package, `uncode`, with one module per brick:
+Levels 0 to 5 build into one package, `uncode`, with one module per brick:
 
 ```bash
 python3 scripts/build_python_package.py --verify
@@ -235,11 +235,11 @@ from uncode.worker import worker
 from uncode import keeper
 ```
 
-The build installs the file in a new environment and, from an empty folder, imports all 76 bricks, runs a small program with keeper, worker, queue and retry, and runs the bricks' own tests against the installed copy (2,555 tests of 75 bricks; keeper's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+The build installs the file in a new environment and, from an empty folder, imports all 80 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/`, and runs the bricks' own tests against the installed copy (2,637 tests of 79 bricks; keeper's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
 
 Bricks that can refuse or fail hand back a result, `Ok(value)` or `Err(error)`. Test it with `is_ok` and `is_err` from `uncode.result`, and read `.value` or `.error`. An `Err` is truthy like any object, so `if machine.send(event):` does not tell you whether the event was accepted.
 
-Without installing, or for a level above 4, use the loader from a checkout:
+Without installing, or for a level above 5, use the loader from a checkout:
 
 ```python
 import sys
@@ -316,7 +316,7 @@ nolo is a small language for agents whose every tool call goes through the gate:
 
 `examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
 
-`examples/agent-harness/` is the second, written against the installed Python package: a supervised agent whose every tool call goes through the gate, with a state machine for its workflow, two calls at a time, and a restart that repeats nothing. Its README lists what an agent harness still has to write itself.
+`examples/agent-harness/` is the second, written against the installed Python package: a supervised agent whose every tool call goes through the gate, with a state machine for its workflow, two calls at a time, and a restart that repeats nothing. Its README lists what an agent harness still has to write itself. Most of that list is what the toolbox brick (level 5, `uncode.toolbox`) was then written to do: one request per key, the whole story of each call, and "run everything allowed, two at a time".
 
 
 ## L6: The Self-Building Factory

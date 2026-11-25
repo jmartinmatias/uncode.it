@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 291 definitions and 737 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 292 definitions and 744 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1531,3 +1531,25 @@ Theorems:
 - `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
 - Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`
+
+## Level 5: started
+
+`import Uncode.Level5`, namespace `Uncode.L5`. 1 definitions, 7 theorems.
+
+
+### toolbox: an agent's tools, reachable only through the gate
+
+
+Definitions:
+
+- `tAsk`: Ask with a key: the keys in the log afterwards.
+
+Theorems:
+
+- `toolbox_ask_twice_is_once`: Asking twice with one key is one request: the second ask leaves the log as it was.
+- `toolbox_ask_files_the_key`: The key asked for is in the log afterwards, and what was there is still there, in place.
+- `toolbox_keys_are_never_asked_twice`: No key is in the log twice, however often and in whatever order calls are asked.
+- `toolbox_call_repeated_stays_within_the_tries`: A call repeated runs its tool no more often than the tool's tries allow: whatever is called, in whatever order and however often the process dies, the tool of one request is attempted at most `L` times in all.
+- `toolbox_not_allowed_never_runs`: A call that is not allowed runs nothing: on a request that is waiting, started, done or failed, `act` changes neither the state nor the count, however often it is called.
+- `toolbox_only_a_death_leaves_it_started`: Only a death leaves a call started: a call that comes back leaves its request done or failed.
+- `toolbox_never_more_than_the_limit_at_once`: Running what is allowed a few at a time never has more than the limit running at once.

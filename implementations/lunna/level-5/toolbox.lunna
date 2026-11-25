@@ -1,0 +1,16 @@
+# toolbox: an agent's tools, reachable only through the gate. lunna cannot read or write files, so
+# this is not the toolbox: it is the models its rules are proved on, which are the keeper's own
+# (toolbox section of Level5.lean). A key is a number, the log is the list of keys asked so far,
+# and one call is one keeper act with tries.
+use keeper
+fn t_ask(log, key) = k_ingest(log, [key])
+fn t_calls(seed, size, limit, xs) = filter(k_try_events(seed, size, limit, xs), e => e.kind == "act")
+
+test "the same key twice is one request" = t_ask(t_ask([4, 7], 9), 9) == [4, 7, 9] && t_ask([4, 7], 7) == [4, 7]
+test "a waiting call never runs" = k_run_tries({runs: 0, state: "waiting"}, [{dies: false, kind: "act", limit: 3, outs: ["yes"]}, {dies: false, kind: "act", limit: 3, outs: ["yes"]}]) == {runs: 0, state: "waiting"}
+law ask_twice_is_once(log: List, key: Int) = t_ask(t_ask(log, key), key) == t_ask(log, key) proved "toolbox_ask_twice_is_once"
+law ask_files_the_key(log: List, key: Int) = has(t_ask(log, key), key) && take(t_ask(log, key), len(log)) == log proved "toolbox_ask_files_the_key"
+law keys_are_never_asked_twice(keys: List, more: List) = nodup(fold(more + keys, fold(keys, [], (l, k) => t_ask(l, k)), (l, k) => t_ask(l, k))) proved "toolbox_keys_are_never_asked_twice"
+law call_repeated_stays_within_the_tries(k: Int, seed: Int, size: Int, n: Int, xs: List) = k_run_tries({runs: 0, state: k_state(k)}, k_try_events(seed, size, small(n) + 1, xs)).runs <= small(n) + 1 proved "toolbox_call_repeated_stays_within_the_tries"
+law not_allowed_never_runs(k: Int, n: Int, seed: Int, size: Int, limit: Int, xs: List) = let st = k_state(k) in st == "allowed" || k_run_tries({runs: n, state: st}, t_calls(seed, size, small(limit) + 1, xs)) == {runs: n, state: st} proved "toolbox_not_allowed_never_runs"
+law only_a_death_leaves_it_started(n: Int, limit: Int, dies: Bool, xs: List) = k_step_try({runs: n, state: "allowed"}, {dies: dies, kind: "act", limit: small(limit), outs: xs}).state == "started" == dies proved "toolbox_only_a_death_leaves_it_started"

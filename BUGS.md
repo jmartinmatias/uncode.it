@@ -388,6 +388,8 @@ So of the 44 "rule" rows in all: 25 now have a rule (15 that had one, 8 in the a
 
 Not counted as errors: on 24 Nov 2026 the owner asked for validator to be unified. The missing parts were added in TypeScript (stop-at-first, or, map), Python (collect-all as a list, message from the value) and Go (Map). These are new parts (class C work), not faults, and no existing test was changed.
 
+Also added and not counted as errors, 25 Nov 2026: the toolbox brick (level 5, Python only so far). Two outside users each wrote the same glue on top of the keeper; this is that glue as a brick: one request per key, the whole story of each call, and running what is allowed a few at a time. Seven Lean rules, taken from the keeper's and the worker's.
+
 Also added and not counted as errors, 24 Nov 2026: the keeper's `act` takes a number of attempts (Python `attempts`, TypeScript `tries`, Go `ActWith`). The first outside user had to wrap a retry around its effect by hand, because a retry around `act` is always refused. A new part, with four Lean rules; no existing test was changed.
 
 Also added and not counted as errors (new parts, so that every language has both limits): TypeScript `attemptTimeout`, `fallbackFn` and `fallback()`; Python `total_timeout`.

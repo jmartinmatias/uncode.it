@@ -1,0 +1,236 @@
+"""Tests for the `toolbox` level 5 brick."""
+import importlib.util
+import os
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("toolbox_module", os.path.join(HERE, "__init__.py"))
+t = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(t)
+k = t.keeper
+
+# RFC 8032 test key 1: a published test key, not a secret.
+SK, PK = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": PK}}}
+
+
+@pytest.fixture
+def path(tmp_path):
+    p = str(tmp_path / "log.json")
+    k.init(p)
+    return p
+
+
+def box_with(path, ran, who="agent:a", fail_times=0, **extra):
+    def note(args):
+        ran.append(args)
+        if len([a for a in ran if a == args]) <= fail_times:
+            raise RuntimeError("not yet")
+        return {"did": args}
+
+    tools = {"note": {"fn": note, "rule": "free", **extra}, "pay": {"fn": note, "rule": "money"}}
+    return t.toolbox(path, RULES, who, tools)
+
+
+# ---- one request per key (toolbox_ask_twice_is_once, toolbox_keys_are_never_asked_twice) ----
+def test_rule_asking_twice_with_one_key_is_one_request(path):
+    box = box_with(path, [])
+    first = box.ask("note", {"n": 1}, key="a")
+    size = len(k.load(path))
+    assert box.ask("note", {"n": 1}, key="a") == first and len(k.load(path)) == size
+    other = box.ask("note", {"n": 2}, key="b")
+    assert other != first and [s["key"] for s in box.history()] == ["a", "b"]
+    assert box.ask("note", {"n": 1}) != box.ask("note", {"n": 1})  # without a key every ask is new
+
+
+def test_a_key_used_for_a_different_call_is_refused(path):
+    box = box_with(path, [])
+    box.ask("note", {"n": 1}, key="a")
+    for tool, args in (("note", {"n": 2}), ("pay", {"n": 1})):
+        with pytest.raises(t.ToolboxError, match="different call"):
+            box.ask(tool, args, key="a")
+    assert len(box.history()) == 1
+
+
+def test_two_askers_may_use_the_same_key(path):
+    a, b = box_with(path, [], "agent:a"), box_with(path, [], "agent:b")
+    assert a.ask("note", 1, key="k") != b.ask("note", 1, key="k")
+    assert len(a.history()) == 1 and len(b.history()) == 1
+
+
+# ---- call: at most once, however often it is repeated (toolbox_call_again_runs_nothing_more) ----
+def test_rule_a_call_repeated_runs_the_tool_once(path):
+    ran = []
+    box = box_with(path, ran)
+    first = box.call("note", {"n": 1}, key="a")
+    again = [box.call("note", {"n": 1}, key="a") for _ in range(3)]
+    assert first["status"] == "done" and first["result"] == {"did": {"n": 1}}
+    assert all(s == first for s in again) and ran == [{"n": 1}]
+
+
+def test_rule_a_tool_that_is_not_allowed_never_runs(path):
+    # toolbox_not_allowed_never_runs: waiting and denied calls do not run, however often called
+    ran = []
+    box = box_with(path, ran)
+    waiting = box.call("pay", {"to": "bob"}, key="p1")
+    assert waiting["status"] == "waiting" and ran == []
+    assert box.call("pay", {"to": "bob"}, key="p1")["status"] == "waiting" and ran == []
+    k.answer(path, RULES, "deny", waiting["id"], "person:ana", SK)
+    denied = box.call("pay", {"to": "bob"}, key="p1")
+    assert denied["status"] == "denied" and denied["denied_by"] == "person:ana" and ran == []
+    with pytest.raises(t.ToolboxError, match="not allowed"):
+        box.run(waiting["id"])
+    assert ran == []
+
+
+def test_an_approved_call_runs_on_the_next_call(path):
+    ran = []
+    box = box_with(path, ran)
+    rid = box.call("pay", {"to": "bob"}, key="p1")["id"]
+    k.answer(path, RULES, "approve", rid, "person:ana", SK)
+    done = box.call("pay", {"to": "bob"}, key="p1")
+    assert done["status"] == "done" and done["approved_by"] == ["person:ana"] and ran == [{"to": "bob"}]
+
+
+def test_the_tools_tries_come_from_the_keeper(path):
+    ran = []
+    box = box_with(path, ran, fail_times=2, attempts=3)
+    story = box.call("note", "flaky", key="f")
+    assert story["status"] == "done" and len(ran) == 3
+    ran2 = []
+    box2 = box_with(path, ran2, who="agent:b", fail_times=9, attempts=2)
+    failed = box2.call("note", "broken", key="g")
+    assert failed["status"] == "failed" and failed["reason"] == "not yet (after 2 attempts)" and len(ran2) == 2
+    assert box2.call("note", "broken", key="g") == failed and len(ran2) == 2
+
+
+# ---- a restart (toolbox_only_a_death_leaves_it_started) ----
+def test_a_call_left_started_is_reported_and_not_run_again(path):
+    ran = []
+
+    def dies(args):
+        ran.append(args)
+        raise KeyboardInterrupt  # the process is stopped while the tool runs
+
+    box = t.toolbox(path, RULES, "agent:a", {"pay": {"fn": dies, "rule": "free"}})
+    with pytest.raises(KeyboardInterrupt):
+        box.call("pay", 7, key="p")
+    after = t.toolbox(path, RULES, "agent:a", {"pay": {"fn": dies, "rule": "free"}})  # the restart
+    story = after.call("pay", 7, key="p")
+    assert story["status"] == "started" and ran == [7] and after.stuck() == [story]
+    k.resolve(path, RULES, story["id"], "person:ana", done="the money left")
+    resolved = after.call("pay", 7, key="p")
+    assert resolved["status"] == "done" and resolved["resolved_by"] == "person:ana" and ran == [7] and after.stuck() == []
+
+
+def test_a_restart_in_another_process_repeats_nothing(tmp_path):
+    work = str(tmp_path)
+    program = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("tb", sys.argv[1]); tb = importlib.util.module_from_spec(spec); spec.loader.exec_module(tb)
+work = sys.argv[2]
+log = os.path.join(work, "log.json")
+if not os.path.exists(log):
+    tb.keeper.init(log)
+def append(args):
+    with open(os.path.join(work, "out.txt"), "a") as fh:
+        fh.write(str(args) + "\\n")
+    if args == 2 and not os.path.exists(os.path.join(work, "died")):
+        open(os.path.join(work, "died"), "w").close()
+        os._exit(3)
+    return args
+box = tb.toolbox(log, {"free": {"approval": False}}, "agent:a", {"append": {"fn": append, "rule": "free"}})
+for n in (1, 2, 3):
+    if box.call("append", n, key="step-%d" % n)["status"] == "started":
+        sys.exit(4)
+"""
+    run = lambda: subprocess.run([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), work]).returncode
+    assert run() == 3      # killed in the middle of step 2
+    assert run() == 4      # the restart: step 1 is not repeated, step 2 is left started
+    assert open(os.path.join(work, "out.txt")).read().split() == ["1", "2"]
+
+
+# ---- run_allowed (toolbox_never_more_than_the_limit_at_once) ----
+def test_rule_run_allowed_runs_everything_allowed_and_never_more_than_the_limit(path):
+    now, peak, lock = [0], [0], threading.Lock()
+
+    def slow(args):
+        with lock:
+            now[0] += 1
+            peak[0] = max(peak[0], now[0])
+        time.sleep(0.3)  # longer than the keeper's wait for the lock, so two calls do overlap
+        with lock:
+            now[0] -= 1
+        return args
+
+    box = t.toolbox(path, RULES, "agent:a", {"slow": {"fn": slow, "rule": "free"}, "pay": {"fn": slow, "rule": "money"}})
+    ids = [box.ask("slow", n, key="s%d" % n) for n in range(5)]
+    waiting = box.ask("pay", 1, key="p")
+    stories = box.run_allowed(limit=2)
+    assert [s["id"] for s in stories] == ids and all(s["status"] == "done" for s in stories)
+    assert 1 <= peak[0] <= 2 and box._status(waiting) == "waiting"
+    assert peak[0] == 2  # and the limit is used, not only kept
+    assert box.run_allowed(limit=2) == []  # nothing is left to run, and nothing runs twice
+
+
+# ---- history ----
+def test_history_tells_the_whole_story(path):
+    box = box_with(path, [], fail_times=9)
+    box.call("note", "x", key="fails")
+    rid = box.call("pay", 5, key="money")["id"]
+    k.answer(path, RULES, "approve", rid, "person:ana", SK)
+    box2 = box_with(path, [])
+    box2.call("pay", 5, key="money")
+    by_key = {s["key"]: s for s in box2.history()}
+    assert by_key["fails"]["status"] == "failed" and by_key["fails"]["reason"] == "not yet"
+    assert by_key["fails"]["started_at"] and by_key["fails"]["ended_at"]
+    money = by_key["money"]
+    assert money["status"] == "done" and money["approved_by"] == ["person:ana"] and money["result"] == {"did": 5}
+    assert set(money) == {"id", "key", "tool", "args", "status", "asked_at", "approved_by", "denied_by", "started_at",
+                          "ended_at", "result", "reason", "resolved_by"}
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_history_holds_only_this_toolboxs_calls(path):
+    a, b = box_with(path, [], "agent:a"), box_with(path, [], "agent:b")
+    a.call("note", 1, key="x")
+    b.call("note", 2, key="x")
+    k.request(path, RULES, "agent:a", "something else", "free", {"not": "a tool call"})
+    assert [s["args"] for s in a.history()] == [1] and [s["args"] for s in b.history()] == [2]
+    foreign = k.requests(path, RULES)[-1]["id"]
+    with pytest.raises(t.ToolboxError, match="not one of this toolbox"):
+        a.run(foreign)
+
+
+# ---- refusals ----
+def test_what_a_toolbox_refuses(path, tmp_path):
+    with pytest.raises(t.ToolboxError, match="needs a function"):
+        t.toolbox(path, RULES, "agent:a", {"x": {"rule": "free"}})
+    with pytest.raises(t.ToolboxError, match="rules do not have"):
+        t.toolbox(path, RULES, "agent:a", {"x": {"fn": print, "rule": "nope"}})
+    with pytest.raises(t.ToolboxError, match="asker"):
+        t.toolbox(path, RULES, "", {})
+    box = box_with(path, [])
+    with pytest.raises(t.ToolboxError, match="no tool"):
+        box.ask("fly")
+    with pytest.raises(t.ToolboxError, match="key"):
+        box.ask("note", 1, key="")
+    with pytest.raises(t.ToolboxError, match="cannot read a log"):
+        box_with(str(tmp_path / "missing.json"), []).ask("note", 1)
+    with pytest.raises(t.ToolboxError, match="plain data|canonical"):
+        box.ask("note", {1, 2})
+
+
+def test_two_toolboxes_at_once_lose_nothing(path):
+    ran = []
+    boxes = [box_with(path, ran, "agent:%d" % n) for n in range(4)]
+    threads = [threading.Thread(target=lambda b=b: [b.call("note", i, key="k%d" % i) for i in range(5)]) for b in boxes]
+    [th.start() for th in threads]
+    [th.join() for th in threads]
+    assert len(ran) == 20 and all(len(b.history()) == 5 and all(s["status"] == "done" for s in b.history()) for b in boxes)
+    assert k.audit(path, RULES)["ok"]

@@ -1,0 +1,200 @@
+"""toolbox: an agent's tools, reachable only through the gate (specs/level-5/toolbox/SPEC.md).
+
+A toolbox holds a set of tools for one asker (an agent) on one keeper log. Every use of a tool is
+a request in that log; the tool runs only inside the keeper's `act`, so only when the gate allows
+it and at most once. On top of the keeper it adds what every caller otherwise writes by hand:
+
+  ask(tool, args, key)    one request per key: asking again gives the same request, adds nothing
+  call(tool, args, key)   ask, then run if allowed; safe to repeat after a restart
+  run_allowed(limit)      run everything that is allowed, at most `limit` at a time
+  history()               the whole story of each call: who decided, what came back, who resolved it
+  stuck()                 calls left started by a process that died: a person has to look
+
+    box = toolbox("log.json", rules, "agent:a", {
+        "write_file": {"fn": write_file, "rule": "free"},
+        "send_money": {"fn": send_money, "rule": "money", "attempts": 3, "wait_ms": 100},
+    })
+    box.call("write_file", {"path": "a.txt", "text": "hi"}, key="step-1")   # {'status': 'done', ...}
+    box.call("send_money", {"to": "bob", "amount": 10}, key="step-2")       # {'status': 'waiting', ...}
+
+A tool is a function of one argument, the `args` given to `ask`, which must be plain data.
+"""
+import importlib.util
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, List, Optional
+
+__all__ = ["ToolboxError", "Toolbox", "toolbox", "keeper"]
+
+_spec = importlib.util.spec_from_file_location(
+    "toolbox_keeper",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "level-4", "keeper", "__init__.py"))
+keeper = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(keeper)
+_gate, _chain = keeper.gate, keeper._chain
+
+
+class ToolboxError(Exception):
+    """A use of the toolbox that is refused, with the reason."""
+
+
+def _whole(n: Any) -> int:
+    """A whole number of at least 1; anything else is 1."""
+    try:
+        if isinstance(n, bool) or n != n or n < 1 or n == float("inf"):
+            return 1
+        return int(n)
+    except (TypeError, ValueError, OverflowError):
+        return 1
+
+
+class Toolbox:
+    def __init__(self, path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]):
+        if not isinstance(who, str) or not who:
+            raise ToolboxError("toolbox: who is the asker's name")
+        kept: Dict[str, Dict[str, Any]] = {}
+        for name, tool in (tools or {}).items():
+            if not isinstance(tool, dict) or not callable(tool.get("fn")):
+                raise ToolboxError(f"toolbox: tool {name!r} needs a function: {{'fn': ..., 'rule': ...}}")
+            if tool.get("rule") not in rules:
+                raise ToolboxError(f"toolbox: tool {name!r} names the rule {tool.get('rule')!r}, which the rules do not have")
+            kept[name] = {"fn": tool["fn"], "rule": tool["rule"], "attempts": _whole(tool.get("attempts", 1)),
+                          "wait_ms": tool.get("wait_ms", 0)}
+        self._path, self._rules, self._who, self._tools = path, rules, who, kept
+
+    # ---- asking ----
+    def _mine(self, q: dict) -> bool:
+        return q["who"] == self._who and isinstance(q.get("data"), dict) and q["data"].get("tool") in self._tools
+
+    def ask(self, tool: str, args: Any = None, key: Optional[str] = None, at: Optional[str] = None) -> str:
+        """Record a request to use a tool and return its id. With a key, asking again with the same
+        key gives the request that is already there and writes nothing. A key used for a different
+        tool or different args is refused."""
+        if tool not in self._tools:
+            raise ToolboxError(f"toolbox: no tool {tool!r}")
+        if key is not None and (not isinstance(key, str) or not key):
+            raise ToolboxError("toolbox: a key is a text that is not empty")
+        data = {"tool": tool, "args": args, "key": key}
+        found: List[str] = []
+
+        def change(log):
+            if key is not None:  # asked again inside the lock: another process may have asked meanwhile
+                for q in _gate.requests(self._rules, log):
+                    if q["who"] == self._who and isinstance(q.get("data"), dict) and q["data"].get("key") == key:
+                        if q["data"].get("tool") != tool or q["data"].get("args") != args:
+                            raise ToolboxError(f"toolbox: the key {key!r} was already used for a different call")
+                        found.append(q["id"])
+                        return log
+            try:
+                new = _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], keeper.now(log, at), data)
+            except TypeError:
+                raise ToolboxError("toolbox: the args of a call must be plain data")
+            found.append(_chain.head(new))
+            return new
+
+        self._guard(lambda: keeper.update(self._path, change))
+        return found[0]
+
+    # ---- running ----
+    def run(self, rid: str, at: Optional[str] = None) -> dict:
+        """Run one allowed request of this toolbox, through the keeper's act. Raises ToolboxError
+        when the request is not this toolbox's or is not allowed."""
+        q = self._guard(lambda: keeper.find(self._path, self._rules, rid))
+        if not self._mine(q):
+            raise ToolboxError("toolbox: that request is not one of this toolbox's")
+        tool = self._tools[q["data"]["tool"]]
+        return self._guard(lambda: keeper.act(self._path, self._rules, q["id"], lambda r: tool["fn"](r["data"]["args"]),
+                                              at, tool["attempts"], tool["wait_ms"]))
+
+    def call(self, tool: str, args: Any = None, key: Optional[str] = None, at: Optional[str] = None) -> dict:
+        """Ask, then run if the gate allows it now. Gives the call's story (see history). Safe to
+        repeat with the same key: a call that is done, failed, denied or left started is not run again."""
+        rid = self.ask(tool, args, key, at)
+        if self._status(rid) == "allowed":
+            self._run_if_still_allowed(rid, at)
+        return self._story(rid)
+
+    def run_allowed(self, limit: int = 2, at: Optional[str] = None) -> List[dict]:
+        """Run every allowed request of this toolbox, in the order they were asked, at most `limit`
+        at a time. Gives their stories."""
+        ids = [q["id"] for q in self._requests() if q["status"] == "allowed"]
+
+        def one(rid):
+            self._run_if_still_allowed(rid, at)
+            return rid
+
+        with ThreadPoolExecutor(max_workers=_whole(limit)) as pool:
+            list(pool.map(one, ids))
+        stories = {s["id"]: s for s in self.history()}
+        return [stories[i] for i in ids]
+
+    # ---- reading ----
+    def history(self) -> List[dict]:
+        """Every call of this toolbox, oldest first: {id, key, tool, args, status, asked_at,
+        approved_by, denied_by, started_at, ended_at, result, reason, resolved_by}."""
+        log = self._guard(lambda: keeper.load(self._path))
+        out: Dict[str, dict] = {}
+        for q in self._guard(lambda: _gate.requests(self._rules, log)):
+            if self._mine(q):
+                out[q["id"]] = {"id": q["id"], "key": q["data"].get("key"), "tool": q["data"]["tool"], "args": q["data"].get("args"),
+                                "status": q["status"], "asked_at": q["when"], "approved_by": list(q["approvals"]),
+                                "denied_by": None, "started_at": None, "ended_at": None, "result": None, "reason": None,
+                                "resolved_by": None}
+        for link in log:
+            entry = link["entry"]
+            detail = entry.get("detail") if isinstance(entry, dict) else None
+            story = out.get(detail.get("ref")) if isinstance(detail, dict) else None
+            if story is None:
+                continue
+            kind = detail.get("kind")
+            if kind == "denial":
+                story["denied_by"] = entry["who"]
+            elif kind == "start":
+                story["started_at"] = entry["when"]
+            elif kind == "done":
+                story["ended_at"], story["result"] = entry["when"], detail.get("result")
+                if isinstance(story["result"], dict) and set(story["result"]) == {"resolved_by", "found"}:
+                    story["resolved_by"] = story["result"]["resolved_by"]
+            elif kind == "failure":
+                story["ended_at"], story["reason"] = entry["when"], detail.get("reason")
+                reason = story["reason"] or ""
+                if reason.startswith("resolved by ") and ": " in reason:
+                    story["resolved_by"] = reason[len("resolved by "):].split(": ", 1)[0]
+        return list(out.values())
+
+    def stuck(self) -> List[dict]:
+        """Calls left started with no outcome: the process died while the tool ran. They are not
+        run again; a person finds out what happened and calls the keeper's resolve."""
+        return [s for s in self.history() if s["status"] == "started"]
+
+    # ---- inside ----
+    def _run_if_still_allowed(self, rid: str, at: Optional[str]) -> None:
+        """Run it, unless another process took it between the look and the run: then the keeper
+        refuses, which is right, and the story says what happened. Any other refusal is passed on."""
+        try:
+            self.run(rid, at)
+        except ToolboxError as err:
+            if "not allowed" not in str(err) and "will not be run again" not in str(err):
+                raise
+
+    def _requests(self) -> List[dict]:
+        return [q for q in self._guard(lambda: keeper.requests(self._path, self._rules)) if self._mine(q)]
+
+    def _status(self, rid: str) -> str:
+        return self._guard(lambda: keeper.find(self._path, self._rules, rid))["status"]
+
+    def _story(self, rid: str) -> dict:
+        return next(s for s in self.history() if s["id"] == rid)
+
+    @staticmethod
+    def _guard(call: Callable[[], Any]) -> Any:
+        try:
+            return call()
+        except (keeper.KeeperError, ValueError) as err:
+            raise ToolboxError(str(err))
+
+
+def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]) -> Toolbox:
+    """A toolbox for `who` on the keeper log at `path` (made with the keeper's init).
+    tools: {name: {"fn": function of args, "rule": rule name, "attempts": 1, "wait_ms": 0}}."""
+    return Toolbox(path, rules, who, tools)

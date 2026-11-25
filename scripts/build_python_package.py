@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Python bricks of levels 0 to 4 into one installable package, and prove it installs.
+"""Build the Python bricks of levels 0 to 5 into one installable package, and prove it installs.
 
     python3 scripts/build_python_package.py            build packages/python/uncode-<version>-py3-none-any.whl
     python3 scripts/build_python_package.py --verify   also install it in a new environment and, from an empty
@@ -31,7 +31,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "implementations", "python")
 OUT = os.path.join(ROOT, "packages", "python")
-LEVELS = (0, 1, 2, 3, 4)
+LEVELS = (0, 1, 2, 3, 4, 5)
 NAME, VERSION = "uncode", "0.0.1"
 TREE = ("_tree", "implementations", "python")
 

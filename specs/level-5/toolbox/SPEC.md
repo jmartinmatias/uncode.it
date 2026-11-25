@@ -1,0 +1,87 @@
+# SPEC: toolbox
+
+## Purpose
+An agent's tools, reachable only through the gate. A toolbox holds a set of tools for one asker on
+one keeper log. Every use of a tool is a request in that log, and the tool runs only inside the
+keeper's `act`: only when the gate allows it, and at most once. On top of the keeper (level 4) it
+adds the things two outside users each had to write by hand.
+
+## Composed From (Level 4)
+- `keeper` — the log in a file, the lock, at most once, several tries; through it the gate (level 3)
+
+## Interface (pseudocode)
+```
+toolbox(path, rules, who, tools)            → Toolbox
+  tools: { name: { fn, rule, attempts?, wait? } }      fn takes the args of a call and gives a result, or fails
+
+box.ask(tool, args?, key?, at?)             → request id     one request per key
+box.run(id, at?)                            → { ok, result } or { ok, reason }     refused unless allowed
+box.call(tool, args?, key?, at?)            → story          ask, then run if allowed now
+box.run_allowed(limit = 2, at?)             → list of stories
+box.history()                               → list of stories, oldest first
+box.stuck()                                 → the stories left started
+
+story: { id, key, tool, args, status, asked_at, approved_by, denied_by, started_at, ended_at,
+         result, reason, resolved_by }
+status: as the gate's: waiting, allowed, denied, started, done, failed
+```
+
+## Behavior
+- **One request per key.** `ask` with a key the asker already used gives the request that is
+  already in the log and writes nothing. So a program that is stopped and started again can ask
+  for the same step again without asking twice. Two askers may use the same key. A key used for a
+  different tool or different args is refused. Without a key every `ask` is a new request.
+- **A tool runs only through `act`.** `run` and `call` hand the tool's function to the keeper's
+  `act` and never call it otherwise. So a tool whose rule needs an approval does not run before
+  it is approved, a denied call never runs, and no call runs twice.
+- **`call` is safe to repeat.** It asks, and runs the tool only if the request is allowed now.
+  A call that is done, failed, denied, waiting or left started is not run; `call` gives its story.
+  After an approval, the next `call` with the same key runs it.
+- **Tries belong to the tool.** `attempts` and `wait` are handed to the keeper's `act`; they are
+  the tool author's promise that a failed attempt leaves the outside world as it was.
+- **`run_allowed`** runs every allowed request of this toolbox, in the order they were asked,
+  at most `limit` at a time, and gives their stories.
+- **`history`** tells the whole story of each call from the log: who approved, who denied, when
+  it started and ended, the result or the reason, and who resolved it if a person had to.
+- **`stuck`** lists the calls left started by a process that died while the tool ran. They are
+  not run again. A person finds out what happened and calls the keeper's `resolve`.
+- A toolbox sees only its own calls: requests by its asker that name one of its tools.
+- Refused with a reason: a tool without a function, a tool whose rule the rules do not have, an
+  unknown tool, an empty key, args that are not plain data, a request that is not this
+  toolbox's, and whatever the keeper and the gate refuse.
+
+## What it does not do
+- **It does not keep a workflow.** Which step comes next is the caller's; a state machine kept
+  across restarts is still the caller's to save (see `examples/agent-harness/`).
+- **It cannot stop code that holds a tool's function from calling it directly.** It never does
+  so itself. Give the functions to the toolbox and to nothing else.
+- **The whole result goes into the log.** A tool that returns a large value makes every later
+  write slower; return a summary or a fingerprint.
+- **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
+
+## Where it exists
+| Language | |
+|---|---|
+| Python | the brick (`uncode.toolbox`) |
+| TypeScript, Go | not written yet |
+| lunna | the model the rules are proved on |
+| Rust | not written yet |
+
+## Rules proved (25 Nov 2026)
+Proved in Lean (`toolbox_*` in `proofs/lean/Uncode/Level5.lean`) on small models, mostly taken
+from the rules of the keeper and the worker below it. The code is tested against these rules,
+not proved.
+- **Asking twice with one key is one request:** the log is as it was and the request is the same.
+- **No key is in the log twice,** however often and in whatever order calls are asked.
+- **A call repeated runs its tool no more often than the tool's tries allow,** and after a call
+  has ended, calling again runs nothing.
+- **A call that is not allowed runs nothing:** waiting and denied calls never run, however often
+  they are called.
+- **Only a death leaves a call started.**
+- **`run_allowed` never has more than the limit running at once.**
+
+## Why It Exists
+On 24 and 25 Nov 2026 two developers who had never seen the library each built a program on the
+keeper, and each wrote the same glue: a way to find their own requests again after a restart, a
+loop to run what is allowed a few at a time, and a reader for the raw log to learn who denied a
+call and what came back. This is that glue, once.
