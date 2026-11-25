@@ -6,7 +6,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 ## Where it stands (24 Nov 2026)
 
-- **What you can use today:** 95 bricks in TypeScript, Python and Go, and two more, the toolbox and the kept-machine, in Python only so far. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
+- **What you can use today:** 95 bricks in TypeScript, Python and Go, and two more at level 5: the toolbox (Python and TypeScript) and the kept-machine (Python only so far). [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
 - **What is proved:** the rules of 64 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker), 1 of 8 at level 4 (keeper) and 2 of 5 at level 5 (toolbox, kept-machine). 749 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
 - **What the review found:** 199 faults fixed, listed in `BUGS.md`: 69 failed the spec as it stood, 108 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
@@ -57,7 +57,7 @@ Level 3: Cells (11; 4 proved)     api-client, cache, middleware, monitor, pipeli
 Level 4: Organs (8; 1 proved)     api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
                                    notification-system, task-engine, keeper
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 5: Organisms (5; 2 proved)  web-service, cli-tool, agent, toolbox, kept-machine (the last two Python only so far)
+Level 5: Organisms (5; 2 proved)  web-service, cli-tool, agent, toolbox (Python, TypeScript), kept-machine (Python only so far)
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 6: Factory (3)              factory, council, evolver
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
@@ -84,7 +84,7 @@ The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Le
 |--------|-------|
 | **Unique primitives** | 97 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 4) |
-| **Total implementations** | 512 |
+| **Total implementations** | 513 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
@@ -96,13 +96,13 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 
 | Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | L9 | L10 | Total |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **TypeScript** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
+| **TypeScript** | 19 | 23 | 16 | 11 | 8 | 4 | 3 | 3 | 3 | 3 | 3 | **96** |
 | **Python** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
 | **Go** | 19 | 23 | 16 | 11 | 8 | 3 | 3 | 3 | 3 | 3 | 3 | **95** |
 | **Reasoning** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
 | **Rust** | 19 | 23 | 16 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | **63** |
 | **lunna** | 19 | 23 | 16 | 4 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | **65** |
-| **Total** | 114 | 138 | 96 | 52 | 34 | 18 | 12 | 12 | 12 | 12 | 12 | **512** |
+| **Total** | 114 | 138 | 96 | 52 | 34 | 19 | 12 | 12 | 12 | 12 | 12 | **513** |
 
 Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option, validator, circuit-breaker, fetcher, pool, scheduler, batch, stream, emitter, iterator, list, lens, matcher and transformer (level 2, all 16) and gate, state-machine, queue and worker (level 3). At level 4 they hold the models the keeper's rules are proved on, not the keeper itself, which reads and writes a file. lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 

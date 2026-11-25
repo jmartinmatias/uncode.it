@@ -1,0 +1,182 @@
+/**
+ * toolbox: an agent's tools, reachable only through the gate (specs/level-5/toolbox/SPEC.md).
+ *
+ * A toolbox holds a set of tools for one asker on one keeper log. Every use of a tool is a request
+ * in that log; the tool runs only inside the keeper's `act`, so only when the gate allows it and at
+ * most once. The log is the same file the Python toolbox writes: a call asked in one language can
+ * be read, and its story told, in the other.
+ *
+ *   const box = toolbox('log.json', rules, 'agent:a', {
+ *     write_file: { fn: writeFile, rule: 'free' },
+ *     send_money: { fn: sendMoney, rule: 'money', attempts: 3, waitMs: 100 },
+ *   });
+ *   await box.call('write_file', { path: 'a.txt', text: 'hi' }, 'step-1');   // { status: 'done', ... }
+ *
+ * A tool is a function of one argument, the `args` given to `ask`, which must be plain data. It may
+ * return a promise.
+ */
+import { hash } from '../../level-0/hash/index';
+import { Chain, head } from '../../level-1/chain/index';
+import * as gate from '../../level-3/gate/index';
+import * as keeper from '../../level-4/keeper/index';
+
+export class ToolboxError extends Error {}
+export type Rules = gate.Rules;
+export interface Tool { fn: (args: unknown) => unknown; rule: string; attempts?: number; waitMs?: number }
+export interface Story {
+  id: string; who: string; key: string | null; tool: string; args: unknown; status: gate.Status; asked_at: string;
+  approved_by: string[]; denied_by: string | null; started_at: string | null; ended_at: string | null;
+  result: unknown; reason: string | null; resolved_by: string | null;
+}
+export interface Toolbox {
+  /** Record a request to use a tool and return its id. With a key, asking again gives the request already there. */
+  ask(tool: string, args?: unknown, key?: string | null, at?: string): string;
+  /** Run one allowed request of this toolbox, through the keeper's act. */
+  run(id: string, at?: string): Promise<keeper.Outcome>;
+  /** Ask, then run if the gate allows it now. Safe to repeat with the same key. */
+  call(tool: string, args?: unknown, key?: string | null, at?: string): Promise<Story>;
+  /** Run every allowed request of this toolbox, in the order asked, at most `limit` at a time. */
+  runAllowed(limit?: number, at?: string): Promise<Story[]>;
+  /** Every call of this toolbox, oldest first. */
+  history(): Story[];
+  /** Calls left started by a process that died: a person has to look. */
+  stuck(): Story[];
+}
+
+const guard = <T>(call: () => T): T => {
+  try {
+    return call();
+  } catch (e) {
+    if (e instanceof ToolboxError) throw e;
+    throw new ToolboxError((e as Error).message);
+  }
+};
+const whole = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1);
+type CallData = { tool: string; args: unknown; key: string | null };
+const callData = (q: gate.RequestInfo): CallData | null => {
+  const d = q.data as CallData | null;
+  return typeof d === 'object' && d !== null && !Array.isArray(d) && typeof d.tool === 'string' ? d : null;
+};
+
+/** The story of every tool call in the log, oldest first, or of one asker's calls. For whoever
+ *  reads the log without holding the tools: a reviewer, a report, another program. */
+export function history(path: string, rules: Rules, who?: string): Story[] {
+  const log = guard(() => keeper.load(path));
+  const out = new Map<string, Story>();
+  for (const q of guard(() => gate.requests(rules, log))) {
+    const d = callData(q);
+    if (d && (who === undefined || q.who === who)) {
+      out.set(q.id, { id: q.id, who: q.who, key: d.key ?? null, tool: d.tool, args: d.args ?? null, status: q.status, asked_at: q.when,
+        approved_by: [...q.approvals], denied_by: null, started_at: null, ended_at: null, result: null, reason: null, resolved_by: null });
+    }
+  }
+  for (const link of log) {
+    const entry = link.entry as { who: string; when: string; detail?: { kind?: string; ref?: string; result?: unknown; reason?: string } };
+    const detail = entry?.detail;
+    const story = detail && typeof detail.ref === 'string' ? out.get(detail.ref) : undefined;
+    if (!story || !detail) continue;
+    if (detail.kind === 'denial') story.denied_by = entry.who;
+    else if (detail.kind === 'start') story.started_at = entry.when;
+    else if (detail.kind === 'done') {
+      story.ended_at = entry.when;
+      story.result = detail.result ?? null;
+      const r = story.result as { resolved_by?: unknown; found?: unknown } | null;
+      if (typeof r === 'object' && r !== null && !Array.isArray(r) && Object.keys(r).sort().join() === 'found,resolved_by') story.resolved_by = String(r.resolved_by);
+    } else if (detail.kind === 'failure') {
+      story.ended_at = entry.when;
+      story.reason = detail.reason ?? null;
+      const reason = story.reason ?? '';
+      if (reason.startsWith('resolved by ') && reason.includes(': ')) story.resolved_by = reason.slice('resolved by '.length).split(': ')[0];
+    }
+  }
+  return [...out.values()];
+}
+
+/** A toolbox for `who` on the keeper log at `path` (made with the keeper's init). */
+export function toolbox(path: string, rules: Rules, who: string, tools: Record<string, Tool>): Toolbox {
+  if (typeof who !== 'string' || !who) throw new ToolboxError("toolbox: who is the asker's name");
+  const kept = new Map<string, Required<Tool>>();
+  for (const [name, tool] of Object.entries(tools ?? {})) {
+    if (typeof tool !== 'object' || tool === null || typeof tool.fn !== 'function') throw new ToolboxError(`toolbox: tool '${name}' needs a function: { fn, rule }`);
+    if (!Object.prototype.hasOwnProperty.call(rules, tool.rule)) throw new ToolboxError(`toolbox: tool '${name}' names the rule '${tool.rule}', which the rules do not have`);
+    kept.set(name, { fn: tool.fn, rule: tool.rule, attempts: whole(tool.attempts), waitMs: typeof tool.waitMs === 'number' && tool.waitMs > 0 ? tool.waitMs : 0 });
+  }
+  const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
+  const own = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));
+  const storyOf = (id: string): Story => own().find((s) => s.id === id)!;
+
+  const ask = (tool: string, args: unknown = null, key: string | null = null, at?: string): string => {
+    if (!kept.has(tool)) throw new ToolboxError(`toolbox: no tool '${tool}'`);
+    if (key !== null && (typeof key !== 'string' || !key)) throw new ToolboxError('toolbox: a key is a text that is not empty');
+    const data: CallData = { tool, args: args ?? null, key };
+    let fingerprint: string;
+    try {
+      fingerprint = hash(data.args);
+    } catch {
+      throw new ToolboxError('toolbox: the args of a call must be plain data');
+    }
+    let id = '';
+    guard(() => keeper.update(path, (log: Chain) => {
+      if (key !== null) { // asked again inside the lock: another process may have asked meanwhile
+        for (const q of gate.requests(rules, log)) {
+          const d = callData(q);
+          if (q.who === who && d && d.key === key) {
+            if (d.tool !== tool || hash(d.args ?? null) !== fingerprint) throw new ToolboxError(`toolbox: the key '${key}' was already used for a different call`);
+            id = q.id;
+            return log;
+          }
+        }
+      }
+      const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), data);
+      id = head(next);
+      return next;
+    }));
+    return id;
+  };
+
+  const run = async (id: string, at?: string): Promise<keeper.Outcome> => {
+    const q = guard(() => keeper.find(path, rules, id));
+    if (!mine(q)) throw new ToolboxError("toolbox: that request is not one of this toolbox's");
+    const tool = kept.get(callData(q)!.tool)!;
+    try {
+      return await keeper.act(path, rules, q.id, (r) => tool.fn((r.data as CallData).args), at, { attempts: tool.attempts, waitMs: tool.waitMs });
+    } catch (e) {
+      throw new ToolboxError((e as Error).message);
+    }
+  };
+
+  // Run it, unless another process took it between the look and the run: then the keeper refuses,
+  // which is right, and the story says what happened. Any other refusal is passed on.
+  const runIfStillAllowed = async (id: string, at?: string): Promise<void> => {
+    try {
+      await run(id, at);
+    } catch (e) {
+      const message = (e as Error).message;
+      if (!message.includes('not allowed') && !message.includes('will not be run again')) throw e;
+    }
+  };
+
+  return {
+    ask,
+    run,
+    async call(tool, args = null, key = null, at) {
+      const id = ask(tool, args, key, at);
+      if (storyOf(id).status === 'allowed') await runIfStillAllowed(id, at);
+      return storyOf(id);
+    },
+    async runAllowed(limit = 2, at) {
+      const ids = own().filter((s) => s.status === 'allowed').map((s) => s.id);
+      let next = 0;
+      const lane = async (): Promise<void> => {
+        while (next < ids.length) await runIfStillAllowed(ids[next++], at);
+      };
+      await Promise.all(Array.from({ length: Math.min(whole(limit), ids.length) }, lane));
+      const stories = new Map(own().map((s) => [s.id, s]));
+      return ids.map((id) => stories.get(id)!);
+    },
+    history: own,
+    stuck: () => own().filter((s) => s.status === 'started'),
+  };
+}
+
+export default { toolbox, history, ToolboxError };

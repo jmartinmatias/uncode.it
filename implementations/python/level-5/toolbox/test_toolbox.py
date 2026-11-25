@@ -244,3 +244,22 @@ def test_a_reader_without_the_tools_reads_everyones_story(path):
     everyone = t.history(path, RULES)
     assert [(c["who"], c["tool"], c["status"]) for c in everyone] == [("agent:a", "note", "done"), ("agent:b", "pay", "waiting")]
     assert t.history(path, RULES, "agent:b") == [everyone[1]] and b.history() == [everyone[1]]
+
+
+# ---- the log is the same in every language ----
+FIXTURE = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "toolbox")
+T = ["2026-11-25T10:00:0%dZ" % i for i in range(10)]
+
+
+def test_shared_head_the_same_steps_give_the_same_log_in_every_language(path):
+    import json
+    with open(os.path.join(FIXTURE, "fixture-rules.json")) as fh:
+        rules = json.load(fh)
+    box = t.toolbox(path, rules, "agent:a", {"note": {"fn": lambda a: {"did": a}, "rule": "free"},
+                                             "pay": {"fn": lambda a: {"did": a}, "rule": "money"}})
+    assert box.call("note", {"n": 1}, "a", T[0])["status"] == "done"
+    rid = box.ask("pay", {"to": "bob"}, "p1", T[1])
+    k.answer(path, rules, "approve", rid, "person:ana", SK, at=T[2])
+    assert box.call("pay", {"to": "bob"}, "p1", T[3])["status"] == "done"
+    head = k._chain.head(k.load(path))
+    assert head == open(os.path.join(FIXTURE, "fixture-head.txt")).read().strip()

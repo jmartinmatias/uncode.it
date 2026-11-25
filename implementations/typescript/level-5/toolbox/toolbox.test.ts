@@ -1,0 +1,181 @@
+/**
+ * toolbox — tests, and the rules proved in Lean (proofs/lean/Uncode/Level5.lean, toolbox).
+ */
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { head } from '../../level-1/chain/index';
+import { start as gateStart } from '../../level-3/gate/index';
+import * as keeper from '../../level-4/keeper/index';
+import { toolbox, history, ToolboxError, Rules, Tool } from './index';
+
+let passed = 0;
+let failed = 0;
+async function test(name: string, fn: () => boolean | Promise<boolean>) {
+  try {
+    if (await fn()) { console.log(`✅ ${name}`); passed++; } else { console.log(`❌ ${name}`); failed++; }
+  } catch (e) {
+    console.log(`❌ ${name} — ${(e as Error).message}`);
+    failed++;
+  }
+}
+const why = async (fn: () => unknown): Promise<string> => {
+  try { await fn(); return 'accepted'; } catch (e) { return e instanceof ToolboxError ? e.message : 'not a ToolboxError: ' + (e as Error).message; }
+};
+const FIXTURE = join(__dirname, '..', '..', '..', '..', 'specs', 'level-5', 'toolbox');
+// RFC 8032 test key 1: a published test key, not a secret.
+const SK = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
+const RULES: Rules = JSON.parse(readFileSync(join(FIXTURE, 'fixture-rules.json'), 'utf8'));
+const T = [...Array(10).keys()].map((i) => `2026-11-25T10:00:0${i}Z`);
+const fresh = (): string => { const p = join(mkdtempSync(join(tmpdir(), 'toolbox-')), 'log.json'); keeper.init(p); return p; };
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const boxWith = (path: string, ran: unknown[], who = 'agent:a', failTimes = 0, extra: Partial<Tool> = {}) => {
+  const note = (args: unknown): unknown => {
+    ran.push(args);
+    if (ran.filter((a) => JSON.stringify(a) === JSON.stringify(args)).length <= failTimes) throw new Error('not yet');
+    return { did: args };
+  };
+  return toolbox(path, RULES, who, { note: { fn: note, rule: 'free', ...extra }, pay: { fn: note, rule: 'money' } });
+};
+
+async function run() {
+  // toolbox_ask_twice_is_once, toolbox_ask_files_the_key, toolbox_keys_are_never_asked_twice
+  await test('rule: asking twice with one key is one request', () => {
+    const p = fresh(); const box = boxWith(p, []);
+    const first = box.ask('note', { n: 1 }, 'a');
+    const size = keeper.load(p).length;
+    const again = box.ask('note', { n: 1 }, 'a');
+    const other = box.ask('note', { n: 2 }, 'b');
+    return again === first && keeper.load(p).length === size + 1 && other !== first &&
+      box.history().map((s) => s.key).join() === 'a,b' && box.ask('note', { n: 1 }) !== box.ask('note', { n: 1 });
+  });
+
+  await test('a key used for a different call is refused; two askers may share a key', async () => {
+    const p = fresh(); const a = boxWith(p, []); const b = boxWith(p, [], 'agent:b');
+    a.ask('note', { n: 1 }, 'k');
+    const other = await why(() => a.ask('note', { n: 2 }, 'k'));
+    const otherTool = await why(() => a.ask('pay', { n: 1 }, 'k'));
+    return other.includes('different call') && otherTool.includes('different call') && b.ask('note', { n: 1 }, 'k') !== a.ask('note', { n: 1 }, 'k') &&
+      a.history().length === 1 && b.history().length === 1;
+  });
+
+  // toolbox_call_repeated_stays_within_the_tries
+  await test('rule: a call repeated runs the tool once', async () => {
+    const p = fresh(); const ran: unknown[] = []; const box = boxWith(p, ran);
+    const first = await box.call('note', { n: 1 }, 'a');
+    const again = [await box.call('note', { n: 1 }, 'a'), await box.call('note', { n: 1 }, 'a')];
+    return first.status === 'done' && JSON.stringify(first.result) === '{"did":{"n":1}}' && ran.length === 1 &&
+      again.every((s) => JSON.stringify(s) === JSON.stringify(first));
+  });
+
+  // toolbox_not_allowed_never_runs
+  await test('rule: a tool that is not allowed never runs', async () => {
+    const p = fresh(); const ran: unknown[] = []; const box = boxWith(p, ran);
+    const waiting = await box.call('pay', { to: 'bob' }, 'p1');
+    const stillWaiting = await box.call('pay', { to: 'bob' }, 'p1');
+    const direct = await why(() => box.run(waiting.id));
+    keeper.answer(p, RULES, 'deny', waiting.id, 'person:ana', SK);
+    const denied = await box.call('pay', { to: 'bob' }, 'p1');
+    return waiting.status === 'waiting' && stillWaiting.status === 'waiting' && direct.includes('not allowed') &&
+      denied.status === 'denied' && denied.denied_by === 'person:ana' && ran.length === 0;
+  });
+
+  await test('an approved call runs on the next call', async () => {
+    const p = fresh(); const ran: unknown[] = []; const box = boxWith(p, ran);
+    const id = (await box.call('pay', { to: 'bob' }, 'p1')).id;
+    keeper.answer(p, RULES, 'approve', id, 'person:ana', SK);
+    const done = await box.call('pay', { to: 'bob' }, 'p1');
+    return done.status === 'done' && done.approved_by.join() === 'person:ana' && ran.length === 1;
+  });
+
+  await test("the tool's tries come from the keeper", async () => {
+    const p = fresh(); const ran: unknown[] = [];
+    const story = await boxWith(p, ran, 'agent:a', 2, { attempts: 3 }).call('note', 'flaky', 'f');
+    const ran2: unknown[] = [];
+    const box2 = boxWith(p, ran2, 'agent:b', 9, { attempts: 2 });
+    const broken = await box2.call('note', 'broken', 'g');
+    const again = await box2.call('note', 'broken', 'g');
+    return story.status === 'done' && ran.length === 3 && broken.status === 'failed' && broken.reason === 'not yet (after 2 attempts)' &&
+      ran2.length === 2 && JSON.stringify(again) === JSON.stringify(broken);
+  });
+
+  await test('a tool that returns a promise is waited for', async () => {
+    const p = fresh();
+    const box = toolbox(p, RULES, 'agent:a', { slow: { fn: async (a) => { await delay(10); return { did: a }; }, rule: 'free' } });
+    const story = await box.call('slow', 5, 's');
+    return story.status === 'done' && JSON.stringify(story.result) === '{"did":5}';
+  });
+
+  // toolbox_only_a_death_leaves_it_started. A process that died is a request left started: "start" is written by hand.
+  await test('rule: a call left started is reported and not run again', async () => {
+    const p = fresh(); const ran: unknown[] = []; const box = boxWith(p, ran);
+    const id = box.ask('note', 7, 'p');
+    keeper.update(p, (log) => gateStart(RULES, log, id, keeper.now(log)));
+    const story = await box.call('note', 7, 'p');
+    const stuck = box.stuck();
+    keeper.resolve(p, RULES, id, 'person:ana', { done: 'it was written' });
+    const resolved = await box.call('note', 7, 'p');
+    return story.status === 'started' && ran.length === 0 && stuck.length === 1 && stuck[0].id === id &&
+      resolved.status === 'done' && resolved.resolved_by === 'person:ana' && box.stuck().length === 0;
+  });
+
+  // toolbox_never_more_than_the_limit_at_once
+  await test('rule: runAllowed runs everything allowed, never more than the limit at once', async () => {
+    const p = fresh(); let now = 0, peak = 0;
+    const slow = async (a: unknown) => { now++; peak = Math.max(peak, now); await delay(30); now--; return a; };
+    const box = toolbox(p, RULES, 'agent:a', { slow: { fn: slow, rule: 'free' }, pay: { fn: slow, rule: 'money' } });
+    const ids = [0, 1, 2, 3, 4].map((n) => box.ask('slow', n, `s${n}`));
+    const waiting = box.ask('pay', 1, 'p');
+    const stories = await box.runAllowed(2);
+    const nothingLeft = await box.runAllowed(2);
+    return stories.map((s) => s.id).join() === ids.join() && stories.every((s) => s.status === 'done') && peak === 2 &&
+      keeper.find(p, RULES, waiting).status === 'waiting' && nothingLeft.length === 0;
+  });
+
+  await test('history tells the whole story, to a reader without the tools too', async () => {
+    const p = fresh();
+    await boxWith(p, [], 'agent:a', 9).call('note', 'x', 'fails');
+    const b = boxWith(p, [], 'agent:b');
+    await b.call('pay', 2, 'y');
+    keeper.request(p, RULES, 'agent:a', 'something else', 'free', { not: 'a tool call' });
+    const everyone = history(p, RULES);
+    const fields = 'approved_by,args,asked_at,denied_by,ended_at,id,key,reason,resolved_by,result,started_at,status,tool,who';
+    return everyone.map((c) => `${c.who} ${c.tool} ${c.status}`).join('; ') === 'agent:a note failed; agent:b pay waiting' &&
+      everyone[0].reason === 'not yet' && Object.keys(everyone[0]).sort().join() === fields &&
+      JSON.stringify(history(p, RULES, 'agent:b')) === JSON.stringify([everyone[1]]) && JSON.stringify(b.history()) === JSON.stringify([everyone[1]]) &&
+      keeper.audit(p, RULES).ok;
+  });
+
+  await test('what a toolbox refuses', async () => {
+    const p = fresh(); const box = boxWith(p, []);
+    const foreign = keeper.request(p, RULES, 'agent:a', 'something else', 'free', null);
+    const reasons = [
+      await why(() => toolbox(p, RULES, 'agent:a', { x: { rule: 'free' } as unknown as Tool })),
+      await why(() => toolbox(p, RULES, 'agent:a', { x: { fn: () => 1, rule: 'nope' } })),
+      await why(() => toolbox(p, RULES, '', {})),
+      await why(() => box.ask('fly')),
+      await why(() => box.ask('note', 1, '')),
+      await why(() => boxWith(join(tmpdir(), 'no-such-toolbox-log.json'), []).ask('note', 1)),
+      await why(() => box.ask('note', () => 1)),
+      await why(() => box.run(foreign)),
+    ];
+    const words = ['needs a function', 'rules do not have', 'asker', 'no tool', 'key', 'cannot read a log', 'plain data', "not one of this toolbox"];
+    return reasons.every((r, i) => r.includes(words[i]));
+  });
+
+  // The log is the same in every language: the same steps at the same times give the same head.
+  await test('shared head: the same steps give the same log as in Python', async () => {
+    const p = fresh();
+    const box = toolbox(p, RULES, 'agent:a', { note: { fn: (a) => ({ did: a }), rule: 'free' }, pay: { fn: (a) => ({ did: a }), rule: 'money' } });
+    const first = await box.call('note', { n: 1 }, 'a', T[0]);
+    const id = box.ask('pay', { to: 'bob' }, 'p1', T[1]);
+    keeper.answer(p, RULES, 'approve', id, 'person:ana', SK, T[2]);
+    const second = await box.call('pay', { to: 'bob' }, 'p1', T[3]);
+    return first.status === 'done' && second.status === 'done' && head(keeper.load(p)) === readFileSync(join(FIXTURE, 'fixture-head.txt'), 'utf8').trim();
+  });
+
+  console.log(`\n${passed}/${passed + failed} tests passed`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+run();

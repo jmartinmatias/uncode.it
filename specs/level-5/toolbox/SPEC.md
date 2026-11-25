@@ -64,7 +64,8 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 | Language | |
 |---|---|
 | Python | the brick (`uncode.toolbox`) |
-| TypeScript, Go | not written yet |
+| TypeScript | the brick (`level-5/toolbox/index`). `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
+| Go | not written yet |
 | lunna | the model the rules are proved on |
 | Rust | not written yet |
 
