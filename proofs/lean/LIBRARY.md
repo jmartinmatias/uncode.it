@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 284 definitions and 721 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 284 definitions and 726 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1291,7 +1291,7 @@ Theorems:
 
 ## Level 3: the gate
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 41 definitions, 75 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 41 definitions, 80 theorems.
 
 
 ### gate
@@ -1449,6 +1449,11 @@ Theorems:
 - `worker_stop_waits_for_the_last_task`: Stop finishes what is running: a stopping worker becomes stopped exactly when its last running task finishes, however that task ends.
 - `worker_restarts_after_stop`: A worker that was stopped can be started again.
 - `worker_killed_is_final`: Kill is for good: nothing is left running or waiting, and afterwards no event starts the worker again, runs a task or changes what it completed.
+- `worker_stop_always_ends`: A stop always ends: from a worker that is idle or running, after `stop` and the end of each running task, however each ends, the worker is stopped.
+- `worker_stop_disturbs_nothing_running`: A stop does not disturb what is running: the count of running tasks and what was completed and failed are as they were, and a task that finishes well while the worker is stopping still counts as completed.
+- `worker_killed_means_nothing_left`: A killed worker has nothing running and nothing waiting, like a stopped one.
+- `worker_everyone_is_answered_in_the_end`: Everyone is answered in the end: once the worker is stopped or killed, every task that was ever submitted was completed, failed or turned away.
+- `worker_a_limit_of_zero_runs_nothing`: A limit of zero runs nothing, ever: no task begins, none completes, none fails.
 - `worker_task_attempts`: One task is tried at least once and at most `retries + 1` times.
 - Without a sentence (the name says it, or it is a helper step): `wSettle_active`, `wSettle_total`, `wStep_total`, `wSubmitted_cons`
 

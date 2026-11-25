@@ -624,3 +624,39 @@ class TestProvedRules:
         r = await self._within(w.submit(4), 1)
         assert isinstance(r, Ok) and r.value == 8
         await w.stop()
+
+    @pytest.mark.asyncio
+    async def test_in_whatever_order_the_calls_come_everyone_is_answered_in_the_end(self):
+        # worker_everyone_is_answered_in_the_end, worker_stop_always_ends: start, stop, kill and
+        # submit in any order, and at the end nobody is left waiting.
+        import random
+        for seed in range(1, 41):
+            rng = random.Random(seed)
+
+            async def task(t, rng=rng):
+                await asyncio.sleep(rng.randrange(4) / 1000)
+                if t % 5 == 0:
+                    raise RuntimeError('no')
+                return t
+
+            w = worker(task, concurrency=1 + rng.randrange(3))
+            waiting = []
+            for i in range(14):
+                op = rng.randrange(10)
+                if op < 5:
+                    waiting.append(asyncio.ensure_future(w.submit(i)))
+                elif op < 7:
+                    w.start()
+                elif op < 9:
+                    waiting.append(asyncio.ensure_future(w.stop()))
+                elif seed % 4 == 0:
+                    w.kill()
+                if rng.randrange(3) == 0:
+                    await asyncio.sleep(rng.randrange(5) / 1000)
+            waiting.append(asyncio.ensure_future(w.stop()))
+            got = await self._within(asyncio.gather(*waiting), 3)
+            assert got != 'HUNG', seed
+            assert w.status() == 'stopped' and w.metrics()['pending'] == 0, seed
+
+    # worker_stop_disturbs_nothing_running is the code's side of "stop finishes what runs" above;
+    # worker_a_limit_of_zero_runs_nothing is why a bad limit runs one task at a time.

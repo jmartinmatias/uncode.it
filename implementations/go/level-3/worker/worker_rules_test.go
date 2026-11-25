@@ -6,6 +6,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -269,3 +270,58 @@ func TestATaskThatIgnoresItsContextStillTimesOut(t *testing.T) {
 	}
 	w.Kill()
 }
+
+// worker_everyone_is_answered_in_the_end, worker_stop_always_ends: Start, Stop, Kill and Submit in
+// any order, and at the end nobody is left waiting.
+func TestRuleInWhateverOrderEveryoneIsAnsweredInTheEnd(t *testing.T) {
+	for seed := int64(1); seed <= 40; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		var mu sync.Mutex
+		pick := func(n int) int { mu.Lock(); defer mu.Unlock(); return rng.Intn(n) }
+		w := New(func(_ context.Context, n int) (int, error) {
+			time.Sleep(time.Duration(pick(4)) * time.Millisecond)
+			if n%5 == 0 {
+				return 0, errors.New("no")
+			}
+			return n, nil
+		}, Options{Concurrency: 1 + pick(3)})
+		var answers []<-chan Result[int]
+		var stops sync.WaitGroup
+		stop := func() { stops.Add(1); go func() { defer stops.Done(); w.Stop(context.Background()) }() }
+		for i := 0; i < 14; i++ {
+			switch op := pick(10); {
+			case op < 5:
+				answers = append(answers, w.Submit(i))
+			case op < 7:
+				w.Start()
+			case op < 9:
+				stop()
+			case seed%4 == 0:
+				w.Kill()
+			}
+			if pick(3) == 0 {
+				time.Sleep(time.Duration(pick(5)) * time.Millisecond)
+			}
+		}
+		stop()
+		done := make(chan struct{})
+		go func() {
+			stops.Wait()
+			for _, c := range answers {
+				<-c
+			}
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("seed %d: someone was left waiting", seed)
+		}
+		if w.Status() != Stopped || w.Metrics().Pending != 0 {
+			t.Fatalf("seed %d: status %d, metrics %+v", seed, w.Status(), w.Metrics())
+		}
+	}
+}
+
+// worker_stop_disturbs_nothing_running is the code's side of "stop finishes what runs" above;
+// worker_a_limit_of_zero_runs_nothing is why a limit below one means one.

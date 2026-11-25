@@ -451,6 +451,33 @@ async function run() {
     return true
   })
 
+  // worker_everyone_is_answered_in_the_end, worker_stop_always_ends: start, stop, kill and submit
+  // in any order, and at the end nobody is left waiting.
+  await test('rule: in whatever order the calls come, everyone is answered in the end', async () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      let x = seed * 2654435761 % 4294967296
+      const next = (n: number) => { x = (x * 1664525 + 1013904223) % 4294967296; return Math.floor(x / 4294967296 * n) }
+      const w = worker<number, number>(async (t) => { await delay(next(4)); if (t % 5 === 0) throw new Error('no'); return t }, { concurrency: 1 + next(3) })
+      const answers: Promise<unknown>[] = []
+      const stops: Promise<void>[] = []
+      for (let i = 0; i < 14; i++) {
+        const op = next(10)
+        if (op < 5) answers.push(w.submit(i))
+        else if (op < 7) w.start()
+        else if (op < 9) stops.push(w.stop())
+        else if (seed % 4 === 0) w.kill()
+        if (next(3) === 0) await delay(next(5))
+      }
+      stops.push(w.stop())
+      const all = await within(Promise.all([...answers, ...stops]), 3000)
+      if (all === 'HUNG' || w.status() !== 'stopped' || w.metrics().pending !== 0) return false
+    }
+    return true
+  })
+
+  // worker_stop_disturbs_nothing_running is the code's side of "stop finishes what runs" above;
+  // worker_a_limit_of_zero_runs_nothing is why "a limit of 0 … runs one task at a time".
+
   // ── summary ────────────────────────────────────────────────────────────────
 
   console.log(`\n${passed} passed, ${failed} failed`)

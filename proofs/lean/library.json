@@ -3,7 +3,7 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 62,
-  "theorems": 721,
+  "theorems": 726,
   "definitions": 284,
   "links_between_bricks": 55
  },
@@ -10407,6 +10407,84 @@
       "Uncode.L3.WEvent",
       "Uncode.L3.WStatus",
       "Uncode.L3.Worker",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wRun_keeps",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_stop_always_ends",
+     "full": "Uncode.L3.worker_stop_always_ends",
+     "says": "A stop always ends: from a worker that is idle or running, after `stop` and the end of each running task, however each ends, the worker is stopped.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_stop_disturbs_nothing_running",
+     "full": "Uncode.L3.worker_stop_disturbs_nothing_running",
+     "says": "A stop does not disturb what is running: the count of running tasks and what was completed and failed are as they were, and a task that finishes well while the worker is stopping still counts as completed.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wSettle_active",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_killed_means_nothing_left",
+     "full": "Uncode.L3.worker_killed_means_nothing_left",
+     "says": "A killed worker has nothing running and nothing waiting, like a stopped one.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wRun_keeps",
+      "Uncode.L3.wSettle",
+      "Uncode.L3.wStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_everyone_is_answered_in_the_end",
+     "full": "Uncode.L3.worker_everyone_is_answered_in_the_end",
+     "says": "Everyone is answered in the end: once the worker is stopped or killed, every task that was ever submitted was completed, failed or turned away.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
+      "Uncode.L3.wRun",
+      "Uncode.L3.wSubmitted",
+      "Uncode.L3.wTotal",
+      "Uncode.L3.worker_every_task_is_in_one_place",
+      "Uncode.L3.worker_killed_means_nothing_left",
+      "Uncode.L3.worker_stopped_means_nothing_left"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "worker_a_limit_of_zero_runs_nothing",
+     "full": "Uncode.L3.worker_a_limit_of_zero_runs_nothing",
+     "says": "A limit of zero runs nothing, ever: no task begins, none completes, none fails.",
+     "uses": [
+      "Uncode.L3.WEvent",
+      "Uncode.L3.WStatus",
+      "Uncode.L3.Worker",
+      "Uncode.L3.wNew",
       "Uncode.L3.wRun",
       "Uncode.L3.wRun_keeps",
       "Uncode.L3.wSettle",

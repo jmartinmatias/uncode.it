@@ -55,6 +55,17 @@ Proved in Lean about a model (`worker_*` in `proofs/lean/Uncode/Level3.lean`): a
 - **Kill is for good.** Nothing is left running or waiting, and afterwards nothing starts the worker again, runs a task or changes what it completed.
 - **One task is tried at least once and at most `retries + 1` times** (from the level 1 retry).
 
+### Rules added for what reading had found (25 Nov 2026)
+Three of the faults found by reading the code were things the model could say and had not. They are now rules, on the same model.
+- **A stop always ends.** From a worker that is idle or running, after `stop` and the end of each running task, however each ends, the worker is stopped. Nobody waits on `stop` for ever.
+- **A stop does not disturb what is running.** The running tasks and the counts are as they were, and a task that finishes well while the worker is stopping still counts as completed.
+- **Everyone is answered in the end.** Once the worker is stopped or killed, every task ever submitted was completed, failed or turned away, in whatever order start, stop, kill and submit were called. A killed worker, like a stopped one, has nothing running and nothing waiting.
+- **A limit of zero runs nothing, ever.** This is why the code treats a limit below one as one.
+
+In each language a test now makes the calls in 40 random orders and checks that nobody is left waiting. It found nothing new.
+
+Two reading-found faults stay outside the model, because they are about things it does not have: a progress callback that fails (the model has no callbacks) and a timeout that must hold for a task that ignores it (the model has no time). They are covered by tests only.
+
 ### Fixed (each was reproduced before the fix)
 - **All three languages: a killed worker started again.** This file says "not after kill".
 - **TypeScript and Go: `kill` did not abort the running task.** TypeScript let it run on and counted it completed after the kill. Go waited inside `Kill` until the task came back and counted it. Now the running task's submitter gets an error at once and whatever the task gives later counts for nothing. (Python already did this.)

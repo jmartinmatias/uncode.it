@@ -63,6 +63,7 @@ Proved in `proofs/lean/Uncode/Level3.lean` (`worker_*`) about a model; implement
 - **Nothing new is picked up unless the shift is on.**
 - **"Stopped" means the bench is clear.**
 - **Stop lets people finish; kill does not, and kill is for good.**
+- **Whoever handed in a job gets an answer in the end,** whatever order things were called in.
 
 ## Antidote
 Workers add operational complexity: lifecycle management, monitoring, failure recovery. If the task is quick enough to run inline, a worker is over-engineering. Also, workers create temporal decoupling — the result isn't available immediately. If the caller needs the result right now to proceed, a worker forces awkward waiting. Use workers for genuinely long-running, independently completable tasks, not for everything that "might be slow."

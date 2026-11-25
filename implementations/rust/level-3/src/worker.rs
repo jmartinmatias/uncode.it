@@ -177,6 +177,24 @@ mod tests {
                         assert_eq!(f.status == Status::Stopped, w.active == 1);
                     }
                 }
+                if matches!(w.status, Status::Stopped | Status::Killed) {
+                    // worker_killed_means_nothing_left, worker_everyone_is_answered_in_the_end
+                    assert!(w.active == 0 && w.queue.is_empty());
+                    assert_eq!(w.completed + w.failed + w.rejected, submitted);
+                }
+                // worker_stop_disturbs_nothing_running
+                let s = w.clone().step(limit, Event::Stop);
+                assert_eq!((s.active, s.completed, s.failed), (w.active, w.completed, w.failed));
+                if matches!(w.status, Status::Idle | Status::Running) {
+                    for ok in [true, false] {
+                        // worker_stop_always_ends
+                        let ended = s.clone().run(limit, (0..w.active).map(|_| Event::Finish(ok)));
+                        assert_eq!(ended.status, Status::Stopped);
+                    }
+                }
+                if limit == 0 {
+                    assert_eq!((w.active, w.completed, w.failed), (0, 0, 0)); // worker_a_limit_of_zero_runs_nothing
+                }
                 // worker_killed_is_final: after a kill, the same events again change nothing that counts.
                 let k = w.clone().step(limit, Event::Kill);
                 let later = k.clone().run(limit, events);

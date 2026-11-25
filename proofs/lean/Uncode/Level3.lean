@@ -1492,6 +1492,138 @@ theorem worker_killed_is_final (limit : Nat) (w : Worker) (evs : List WEvent) :
     · simp [h1, h2, h3, h4, h5]
     · simp [h1, h2, h3, h4, h5]
 
+/-! What reading the worker's code found and no rule above said outright: a stop that disturbed
+running tasks, calls in an unexpected order that left a submitter waiting for ever, and a limit
+of zero. -/
+
+/-- A stop always ends: from a worker that is idle or running, after `stop` and the end of each
+running task, however each ends, the worker is stopped. Nobody waits on `stop` for ever. -/
+theorem worker_stop_always_ends (limit : Nat) (w : Worker) (ends : List Bool)
+    (hs : w.status = .idle ∨ w.status = .running) (hn : ends.length = w.active) :
+    (wRun limit (wStep limit w .stop) (ends.map WEvent.finish)).status = .stopped := by
+  have going : ∀ (ends : List Bool) (v : Worker), v.status = .stopping → 0 < v.active →
+      ends.length = v.active → (wRun limit v (ends.map WEvent.finish)).status = .stopped := by
+    intro ends
+    induction ends with
+    | nil => intro v _ ha hl; simp at hl; omega
+    | cons b rest ih =>
+        intro v hv ha hl
+        show (wRun limit (wStep limit v (.finish b)) (rest.map WEvent.finish)).status = .stopped
+        simp only [wStep, ha, if_true, wSettle, hv, true_and]
+        simp only [List.length_cons] at hl
+        by_cases h1 : v.active - 1 = 0
+        · rw [if_pos h1]
+          have : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
+          subst this; rfl
+        · rw [if_neg h1]
+          exact ih _ rfl (by show 0 < v.active - 1; omega) (by show rest.length = v.active - 1; omega)
+  have hstop : wStep limit w .stop = wSettle { w with status := .stopping } := by
+    simp only [wStep]; rw [if_pos hs]
+  rw [hstop]
+  by_cases h0 : w.active = 0
+  · have : ends = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst this
+    simp [wSettle, h0, wRun]
+  · have : wSettle { w with status := .stopping } = { w with status := .stopping } := by
+      simp [wSettle, h0]
+    rw [this]
+    exact going ends _ rfl (by show 0 < w.active; omega) hn
+
+/-- A stop does not disturb what is running: the count of running tasks and what was completed
+and failed are as they were, and a task that finishes well while the worker is stopping still
+counts as completed. -/
+theorem worker_stop_disturbs_nothing_running (limit : Nat) (w : Worker) :
+    (wStep limit w .stop).active = w.active
+      ∧ (wStep limit w .stop).completed = w.completed
+      ∧ (wStep limit w .stop).failed = w.failed
+      ∧ (w.status = .stopping → 0 < w.active →
+          (wStep limit w (.finish true)).completed = w.completed + 1) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · simp only [wStep]; split
+    · rw [wSettle_active]
+    · rfl
+  · simp only [wStep, wSettle]; split
+    · split <;> rfl
+    · rfl
+  · simp only [wStep, wSettle]; split
+    · split <;> rfl
+    · rfl
+  · intro _ ha
+    simp only [wStep, ha, if_true, wSettle]
+    split <;> simp
+
+/-- A killed worker has nothing running and nothing waiting, like a stopped one. -/
+theorem worker_killed_means_nothing_left (limit : Nat) (evs : List WEvent) :
+    (wRun limit wNew evs).status = .killed →
+      (wRun limit wNew evs).active = 0 ∧ (wRun limit wNew evs).queue = [] := by
+  refine wRun_keeps limit (fun w => w.status = .killed → w.active = 0 ∧ w.queue = []) ?_ evs wNew
+    (by intro h; cases h)
+  intro w e hw
+  cases e <;> simp only [wStep]
+  · split
+    · intro h; cases h
+    · exact hw
+  · split
+    · simp only [wSettle]; split
+      · intro h; cases h
+      · intro h; cases h
+    · exact hw
+  · intro _; simp
+  · split
+    · exact hw
+    · rename_i h
+      intro hs
+      exact absurd (Or.inr hs) h
+  · split
+    · exact hw
+    · split
+      · rename_i h; intro hs; rw [h.1] at hs; cases hs
+      · exact hw
+  · split
+    · rename_i h
+      simp only [wSettle]; split
+      · intro hs; cases hs
+      · intro hs
+        have := (hw hs).1
+        omega
+    · exact hw
+
+/-- Everyone is answered in the end: once the worker is stopped or killed, every task that was
+ever submitted was completed, failed or turned away. None is left waiting, in whatever order
+start, stop, kill and submit were called. -/
+theorem worker_everyone_is_answered_in_the_end (limit : Nat) (evs : List WEvent)
+    (h : (wRun limit wNew evs).status = .stopped ∨ (wRun limit wNew evs).status = .killed) :
+    (wRun limit wNew evs).completed + (wRun limit wNew evs).failed + (wRun limit wNew evs).rejected
+      = wSubmitted evs := by
+  have total := worker_every_task_is_in_one_place limit evs
+  have left : (wRun limit wNew evs).active = 0 ∧ (wRun limit wNew evs).queue = [] := by
+    rcases h with h | h
+    · exact worker_stopped_means_nothing_left limit evs h
+    · exact worker_killed_means_nothing_left limit evs h
+  simp only [wTotal, left.1, left.2, List.length_nil] at total
+  omega
+
+/-- A limit of zero runs nothing, ever: no task begins, none completes, none fails. This is why
+the code treats a limit below one as one. -/
+theorem worker_a_limit_of_zero_runs_nothing (evs : List WEvent) :
+    (wRun 0 wNew evs).active = 0 ∧ (wRun 0 wNew evs).completed = 0 ∧ (wRun 0 wNew evs).failed = 0 := by
+  refine wRun_keeps 0 (fun w => w.active = 0 ∧ w.completed = 0 ∧ w.failed = 0) ?_ evs wNew
+    ⟨rfl, rfl, rfl⟩
+  intro w e ⟨ha, hc, hf⟩
+  cases e <;> simp only [wStep]
+  · split <;> exact ⟨ha, hc, hf⟩
+  · split
+    · simp only [wSettle]; split <;> exact ⟨ha, hc, hf⟩
+    · exact ⟨ha, hc, hf⟩
+  · simp [hc, hf]
+  · split <;> exact ⟨ha, hc, hf⟩
+  · split
+    · exact ⟨ha, hc, hf⟩
+    · split
+      · rename_i h; exact absurd h.2 (Nat.not_lt_zero _)
+      · exact ⟨ha, hc, hf⟩
+  · rw [if_neg (by omega)]; exact ⟨ha, hc, hf⟩
+
 /-- One task is tried at least once and at most `retries + 1` times. -/
 theorem worker_task_attempts {α ε : Type} (retries : Nat) (outs : Nat → Except ε α) :
     1 ≤ (Uncode.L1.retryRun (retries + 1) (fun _ _ => true) outs).2
