@@ -38,5 +38,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "uncode-level5"
+version = "0.1.0"
+dependencies = [
+ "uncode-level3",
+ "uncode-level4",
+]
+
+[[package]]
 name = "uncode-substrate"
 version = "0.1.0"

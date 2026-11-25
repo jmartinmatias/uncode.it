@@ -67,7 +67,7 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 | TypeScript | the brick (`level-5/toolbox/index`). `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
 | Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `Stuck`. An empty key means no key. The same steps give the same head as in Python and TypeScript |
 | lunna | the model the rules are proved on |
-| Rust | not written yet |
+| Rust | the model the rules are proved on (`level-5/src/toolbox.rs`), as lunna; not the brick, which reads and writes a file |
 
 ## Rules proved (25 Nov 2026)
 Proved in Lean (`toolbox_*` in `proofs/lean/Uncode/Level5.lean`) on small models, mostly taken

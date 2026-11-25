@@ -58,7 +58,7 @@ m.events()                         → list of { id, n, event, payload, key, whe
 | Python | the brick (`uncode.kept_machine`) |
 | TypeScript | the brick (`level-5/kept-machine/index`): `keptMachine(path, rules, who, name, config, rule)`. The log is the same file, and the same events at the same times give the same head as in Python (`fixture-head.txt`) |
 | Go | the brick (`level-5/kept-machine`). States and events are text and the context is a map; inside a guard or action a number is always a float64, because the context is copied through JSON whenever the machine is read. Go's state machine gives guards and actions the context only: a payload is recorded but they do not see it. `Send` gives the state, whether it was accepted, why not, and a separate error for what is wrong with the call or the log. The same events, sent without a payload, give the same head as in Python (`fixture-head-plain.txt`) |
-| Rust | not written yet |
+| Rust | the model the rules are proved on (`level-5/src/kept_machine.rs`), as lunna; not the brick, which reads and writes a file |
 | lunna | the model the rules are proved on |
 
 ## Rules proved (25 Nov 2026)

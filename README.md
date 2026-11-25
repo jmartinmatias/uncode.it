@@ -84,7 +84,7 @@ The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Le
 |--------|-------|
 | **Unique primitives** | 97 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 4) |
-| **Total implementations** | 516 |
+| **Total implementations** | 518 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
 | **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
@@ -100,11 +100,11 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 | **Python** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
 | **Go** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
 | **Reasoning** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **Rust** | 19 | 23 | 16 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | **63** |
+| **Rust** | 19 | 23 | 16 | 4 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | **65** |
 | **lunna** | 19 | 23 | 16 | 4 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | **65** |
-| **Total** | 114 | 138 | 96 | 52 | 34 | 22 | 12 | 12 | 12 | 12 | 12 | **516** |
+| **Total** | 114 | 138 | 96 | 52 | 34 | 24 | 12 | 12 | 12 | 12 | 12 | **518** |
 
-Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option, validator, circuit-breaker, fetcher, pool, scheduler, batch, stream, emitter, iterator, list, lens, matcher and transformer (level 2, all 16) and gate, state-machine, queue and worker (level 3). At level 4 they hold the models the keeper's rules are proved on, not the keeper itself, which reads and writes a file. lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
+Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option, validator, circuit-breaker, fetcher, pool, scheduler, batch, stream, emitter, iterator, list, lens, matcher and transformer (level 2, all 16) and gate, state-machine, queue and worker (level 3). At levels 4 and 5 they hold the models the rules of the keeper, the toolbox and the kept-machine are proved on, not those bricks themselves, which read and write a file. lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
 ### What "proved" means here
 
