@@ -69,9 +69,43 @@ impl<'a, T: PartialEq + 'a, R: 'a> Matcher<'a, T, R> {
     }
 }
 
+/// A test that can fail, with what to give when it fits.
+pub type FallibleCase<'a, T, R, E> = (Box<dyn Fn(&T) -> Result<bool, E> + 'a>, Box<dyn Fn(&T) -> R + 'a>);
+
+/// Run a matcher whose tests can fail: the cases in order. A test that fails ends the match with
+/// its error; it is not a "no". `Ok(None)` when nothing fits.
+pub fn match_fallible<T, R, E>(cases: &[FallibleCase<'_, T, R, E>], x: &T) -> Result<Option<R>, E> {
+    for (test, give) in cases {
+        if test(x)? {
+            return Ok(Some(give(x)));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_that_fails_ends_the_match() {
+        fn case<'a>(t: impl Fn(&i32) -> Result<bool, &'static str> + 'a, r: &'static str) -> FallibleCase<'a, i32, &'static str, &'static str> {
+            (Box::new(t), Box::new(move |_| r))
+        }
+        let no = || case(|_| Ok(false), "no");
+        let yes = || case(|_| Ok(true), "yes");
+        let broken = || case(|_| Err("bad test"), "never");
+        // matcher_a_failed_test_ends_the_match
+        assert_eq!(match_fallible(&[no(), broken(), yes()], &1), Err("bad test"));
+        // matcher_a_failure_after_the_fit_is_not_seen
+        assert_eq!(match_fallible(&[no(), yes(), broken()], &1), Ok(Some("yes")));
+        // matcher_tests_that_never_fail_are_matchRun
+        let plain = Matcher::new().when(Pat::Test(Box::new(|x: &i32| *x < 0)), |_| "neg").when(Pat::Value(7), |_| "seven").build();
+        for x in [-2, 0, 7] {
+            let cases = [case(|x| Ok(*x < 0), "neg"), case(|x| Ok(*x == 7), "seven")];
+            assert_eq!(match_fallible(&cases, &x), Ok(plain(&x)));
+        }
+    }
     use std::cell::Cell;
 
     fn sign<'a>() -> Matcher<'a, i64, &'static str> {
