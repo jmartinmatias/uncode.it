@@ -1,0 +1,327 @@
+// Package toolbox is an agent's tools, reachable only through the gate
+// (specs/level-5/toolbox/SPEC.md).
+//
+// A toolbox holds a set of tools for one asker on one keeper log. Every use of a tool is a
+// request in that log; the tool runs only inside the keeper's Act, so only when the gate allows
+// it and at most once. The log is the same file the Python and TypeScript toolboxes write.
+//
+//	box, _ := toolbox.New("log.json", rules, "agent:a", map[string]toolbox.Tool{
+//		"write_file": {Fn: writeFile, Rule: "free"},
+//		"send_money": {Fn: sendMoney, Rule: "money", Attempts: 3, Wait: 100 * time.Millisecond},
+//	})
+//	story, _ := box.Call("write_file", map[string]any{"path": "a.txt"}, "step-1")
+//
+// A tool is a function of one argument, the args given to Ask, which must be plain data.
+package toolbox
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-4/keeper"
+)
+
+// Tool is a function with the rule its use falls under and the tries it may have. Ask for more
+// than one attempt only when a failed attempt leaves the outside world as it was.
+type Tool struct {
+	Fn       func(args any) (any, error)
+	Rule     string
+	Attempts int
+	Wait     time.Duration
+}
+
+// Story is everything the log says about one call. A Key of "" means the call was asked without one.
+type Story struct {
+	ID, Who, Key, Tool string
+	Args               any
+	Status, AskedAt    string
+	ApprovedBy         []string
+	DeniedBy           string
+	StartedAt, EndedAt string
+	Result             any
+	Reason, ResolvedBy string
+}
+
+// Toolbox is a set of tools for one asker on one keeper log.
+type Toolbox struct {
+	path  string
+	rules gate.Rules
+	who   string
+	tools map[string]Tool
+}
+
+// New makes a toolbox for who on the keeper log at path (made with the keeper's Init).
+func New(path string, rules gate.Rules, who string, tools map[string]Tool) (*Toolbox, error) {
+	if who == "" {
+		return nil, errors.New("toolbox: who is the asker's name")
+	}
+	kept := map[string]Tool{}
+	for name, tool := range tools {
+		if tool.Fn == nil {
+			return nil, fmt.Errorf("toolbox: tool %q needs a function", name)
+		}
+		if _, ok := rules[tool.Rule]; !ok {
+			return nil, fmt.Errorf("toolbox: tool %q names the rule %q, which the rules do not have", name, tool.Rule)
+		}
+		if tool.Attempts < 1 {
+			tool.Attempts = 1
+		}
+		kept[name] = tool
+	}
+	return &Toolbox{path: path, rules: rules, who: who, tools: kept}, nil
+}
+
+// callData reads a request's data as a tool call: the tool, the args and the key.
+func callData(q gate.RequestInfo) (tool string, args any, key string, ok bool) {
+	d, isMap := q.Data.(map[string]any)
+	if !isMap {
+		return "", nil, "", false
+	}
+	tool, ok = d["tool"].(string)
+	key, _ = d["key"].(string)
+	return tool, d["args"], key, ok
+}
+
+// Ask records a request to use a tool and returns its id. With a key, asking again with the
+// same key gives the request that is already there and writes nothing. A key used for a
+// different tool or different args is refused. An empty key means no key: a new request each time.
+func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, error) {
+	t, ok := b.tools[tool]
+	if !ok {
+		return "", fmt.Errorf("toolbox: no tool %q", tool)
+	}
+	fingerprint, err := hash.Hash(args)
+	if err != nil {
+		return "", errors.New("toolbox: the args of a call must be plain data")
+	}
+	var keyValue any
+	if key != "" {
+		keyValue = key
+	}
+	id := ""
+	_, err = keeper.Update(b.path, func(log []chain.Link) ([]chain.Link, error) {
+		if key != "" { // asked again inside the lock: another process may have asked meanwhile
+			requests, err := gate.Requests(b.rules, log)
+			if err != nil {
+				return nil, err
+			}
+			for _, q := range requests {
+				qTool, qArgs, qKey, isCall := callData(q)
+				if q.Who == b.who && isCall && qKey == key {
+					if seen, _ := hash.Hash(qArgs); qTool != tool || seen != fingerprint {
+						return nil, fmt.Errorf("toolbox: the key %q was already used for a different call", key)
+					}
+					id = q.ID
+					return log, nil
+				}
+			}
+		}
+		next, err := gate.Request(b.rules, log, b.who, tool, t.Rule, keeper.Now(log, at...), map[string]any{"tool": tool, "args": args, "key": keyValue})
+		if err != nil {
+			return nil, err
+		}
+		id = chain.Head(next)
+		return next, nil
+	})
+	return id, err
+}
+
+// Run runs one allowed request of this toolbox, through the keeper's Act. It is refused when the
+// request is not this toolbox's or is not allowed.
+func (b *Toolbox) Run(id string, at ...string) (keeper.Outcome, error) {
+	q, err := keeper.Find(b.path, b.rules, id)
+	if err != nil {
+		return keeper.Outcome{}, err
+	}
+	name, _, _, isCall := callData(q)
+	tool, mine := b.tools[name]
+	if q.Who != b.who || !isCall || !mine {
+		return keeper.Outcome{}, errors.New("toolbox: that request is not one of this toolbox's")
+	}
+	return keeper.ActWith(b.path, b.rules, q.ID, func(r gate.RequestInfo) (any, error) {
+		_, args, _, _ := callData(r)
+		return tool.Fn(args)
+	}, keeper.Tries{Attempts: tool.Attempts, Wait: tool.Wait}, at...)
+}
+
+// runIfStillAllowed runs it, unless another process took it between the look and the run: then
+// the keeper refuses, which is right, and the story says what happened. Any other refusal is passed on.
+func (b *Toolbox) runIfStillAllowed(id string, at ...string) error {
+	_, err := b.Run(id, at...)
+	if err != nil && (strings.Contains(err.Error(), "not allowed") || strings.Contains(err.Error(), "will not be run again")) {
+		return nil
+	}
+	return err
+}
+
+func (b *Toolbox) story(id string) (Story, error) {
+	stories, err := b.History()
+	for _, s := range stories {
+		if s.ID == id {
+			return s, err
+		}
+	}
+	return Story{}, err
+}
+
+// Call asks, then runs the tool if the gate allows it now, and gives the call's story. It is
+// safe to repeat with the same key: a call that is done, failed, denied or left started is not run again.
+func (b *Toolbox) Call(tool string, args any, key string, at ...string) (Story, error) {
+	id, err := b.Ask(tool, args, key, at...)
+	if err != nil {
+		return Story{}, err
+	}
+	s, err := b.story(id)
+	if err != nil {
+		return Story{}, err
+	}
+	if s.Status == gate.Allowed {
+		if err := b.runIfStillAllowed(id, at...); err != nil {
+			return Story{}, err
+		}
+	}
+	return b.story(id)
+}
+
+// RunAllowed runs every allowed request of this toolbox, in the order they were asked, at most
+// limit at a time (a limit below one is one), and gives their stories.
+func (b *Toolbox) RunAllowed(limit int, at ...string) ([]Story, error) {
+	before, err := b.History()
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, s := range before {
+		if s.Status == gate.Allowed {
+			ids = append(ids, s.ID)
+		}
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var first error
+	slots := make(chan struct{}, limit)
+	for _, id := range ids {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func(id string) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			if err := b.runIfStillAllowed(id, at...); err != nil {
+				mu.Lock()
+				if first == nil {
+					first = err
+				}
+				mu.Unlock()
+			}
+		}(id)
+	}
+	wg.Wait()
+	if first != nil {
+		return nil, first
+	}
+	after, err := b.History()
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]Story{}
+	for _, s := range after {
+		byID[s.ID] = s
+	}
+	out := make([]Story, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, byID[id])
+	}
+	return out, nil
+}
+
+// History gives every call of this toolbox, oldest first.
+func (b *Toolbox) History() ([]Story, error) {
+	all, err := History(b.path, b.rules, b.who)
+	out := make([]Story, 0, len(all))
+	for _, s := range all {
+		if _, mine := b.tools[s.Tool]; mine {
+			out = append(out, s)
+		}
+	}
+	return out, err
+}
+
+// Stuck gives the calls left started with no outcome: the process died while the tool ran. They
+// are not run again; a person finds out what happened and calls the keeper's Resolve.
+func (b *Toolbox) Stuck() ([]Story, error) {
+	all, err := b.History()
+	var out []Story
+	for _, s := range all {
+		if s.Status == gate.Started {
+			out = append(out, s)
+		}
+	}
+	return out, err
+}
+
+// History gives the story of every tool call in the log, oldest first, or of one asker's calls
+// when who is not empty. For whoever reads the log without holding the tools.
+func History(path string, rules gate.Rules, who string) ([]Story, error) {
+	log, err := keeper.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	requests, err := gate.Requests(rules, log)
+	if err != nil {
+		return nil, err
+	}
+	index := map[string]int{}
+	var out []Story
+	for _, q := range requests {
+		tool, args, key, isCall := callData(q)
+		if isCall && (who == "" || q.Who == who) {
+			index[q.ID] = len(out)
+			out = append(out, Story{ID: q.ID, Who: q.Who, Key: key, Tool: tool, Args: args, Status: q.Status, AskedAt: q.When,
+				ApprovedBy: append([]string{}, q.Approvals...)})
+		}
+	}
+	for _, link := range log {
+		entry, _ := link.Entry.(map[string]any)
+		detail, _ := entry["detail"].(map[string]any)
+		ref, _ := detail["ref"].(string)
+		i, known := index[ref]
+		if !known {
+			continue
+		}
+		s := &out[i]
+		when, _ := entry["when"].(string)
+		switch detail["kind"] {
+		case "denial":
+			s.DeniedBy, _ = entry["who"].(string)
+		case "start":
+			s.StartedAt = when
+		case "done":
+			s.EndedAt, s.Result = when, detail["result"]
+			if r, isMap := s.Result.(map[string]any); isMap && len(r) == 2 {
+				if by, has := r["resolved_by"].(string); has {
+					if _, found := r["found"]; found {
+						s.ResolvedBy = by
+					}
+				}
+			}
+		case "failure":
+			s.EndedAt = when
+			s.Reason, _ = detail["reason"].(string)
+			if rest, isResolved := strings.CutPrefix(s.Reason, "resolved by "); isResolved {
+				if by, _, has := strings.Cut(rest, ": "); has {
+					s.ResolvedBy = by
+				}
+			}
+		}
+	}
+	return out, nil
+}

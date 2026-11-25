@@ -156,3 +156,14 @@ def test_shared_head_the_same_events_give_the_same_log_in_every_language(path):
     assert m.context() == {"step": 1, "fails": 1, "last": {"note": "x"}}
     fixture = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "kept-machine", "fixture-head.txt")
     assert k._chain.head(k.load(path)) == open(fixture).read().strip()
+
+
+def test_shared_head_without_a_payload_as_in_go(path):
+    # Go's guards and actions see the context only, so this run sends no payload: the head all three languages share.
+    t = ["2026-11-25T10:00:0%dZ" % i for i in range(6)]
+    m = machine(path)
+    assert m.send("PROPOSE", at=t[0]) and m.send("FAIL", key="c1", at=t[1]) and m.send("FAIL", key="c1", at=t[2])
+    assert m.send("NEXT", at=t[3]) and not m.send("nope", at=t[4])
+    assert m.context() == {"step": 1, "fails": 1, "last": None}
+    fixture = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "kept-machine", "fixture-head-plain.txt")
+    assert k._chain.head(k.load(path)) == open(fixture).read().strip()
