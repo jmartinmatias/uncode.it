@@ -324,3 +324,49 @@ def test_rule_async_pool_follows_the_same_rules():
         assert b in destroyed
 
     asyncio.run(main())
+
+
+def test_rule_after_close_and_all_back_everything_made_was_destroyed_once():
+    made, destroyed = [], []
+
+    def create():
+        made.append(object())
+        return made[-1]
+
+    p = Pool(create, PoolOptions(size=3, min_size=0, on_destroy=destroyed.append))
+    a, b, c = p.acquire(), p.acquire(), p.acquire()
+    p.release(a)  # one idle, two out
+    p.close()
+    assert destroyed == [a]  # close destroys the idle one
+    try:
+        p.acquire()
+        assert False, "a closed pool handed out a resource"
+    except PoolError:
+        pass
+    p.release(b)
+    p.release(c)
+    assert len(made) == 3 and len(destroyed) == 3  # each exactly once
+    assert {id(x) for x in destroyed} == {id(x) for x in made}
+    p.release(b)  # given back a second time: not destroyed a second time
+    assert len(destroyed) == 3 and p.get_stats()['available'] == 0
+
+
+def test_rule_async_after_close_and_all_back_everything_made_was_destroyed_once():
+    async def main():
+        made, destroyed = [], []
+
+        def create():
+            made.append(object())
+            return made[-1]
+
+        p = AsyncPool(create, PoolOptions(size=3, min_size=0, on_destroy=destroyed.append))
+        a, b, c = await p.acquire(), await p.acquire(), await p.acquire()
+        await p.release(a)
+        await p.close()
+        assert destroyed == [a]
+        await p.release(b)
+        await p.release(c)
+        assert len(made) == 3 and len(destroyed) == 3
+        assert {id(x) for x in destroyed} == {id(x) for x in made}
+
+    asyncio.run(main())

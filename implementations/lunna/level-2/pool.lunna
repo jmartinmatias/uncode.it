@@ -40,3 +40,24 @@ law release_with_no_line_goes_idle(i: Int, u: Int) = release(st(nat(i), nat(u) +
 law release_of_nothing_changes_nothing(i: Int, line: List) = release(st(nat(i), 0, line)) == {state: st(nat(i), 0, line), to: nothing} proved "pool_release_of_nothing_changes_nothing"
 law release_then_acquire_makes_nothing(size: Int, i: Int, u: Int, w: Any) = acquire(nat(size), release(st(nat(i), nat(u) + 1, [])).state, w).state == st(nat(i), nat(u) + 1, []) proved "pool_release_then_acquire_makes_nothing"
 law giving_up_keeps_the_order(a: Int, w: Int, b: Int, rest: List) = a == w || give_up(st(0, 1, [a, w, b] + rest), w).waiting == [a, b] + rest proved "pool_give_up_keeps_the_order"
+# The whole life of a pool, to closing: {idle, in_use, destroyed, made, closed}. Who waits is left out.
+let life_start = {closed: false, destroyed: 0, idle: 0, in_use: 0, made: 0}
+fn life(idle, in_use, destroyed, made, closed) = {closed: closed, destroyed: destroyed, idle: idle, in_use: in_use, made: made}
+fn l_acquire(size, s) = if s.closed then s else if s.idle > 0 then life(s.idle - 1, s.in_use + 1, s.destroyed, s.made, false) else if s.idle + s.in_use < size then life(s.idle, s.in_use + 1, s.destroyed, s.made + 1, false) else s
+fn l_release(s) = if s.in_use == 0 then s else if s.closed then life(s.idle, s.in_use - 1, s.destroyed + 1, s.made, true) else life(s.idle + 1, s.in_use - 1, s.destroyed, s.made, false)
+fn l_close(s) = life(0, s.in_use, s.destroyed + s.idle, s.made, true)
+fn accounted(s) = s.made == s.idle + s.in_use + s.destroyed
+# A life made from numbers: acquire, release, and now and then a close.
+fn l_run(size, seed, n) = fold(range(nat(n) % 30), life_start, (s, i) => let x = (i * 7 + nat(seed) * (i + 1)) % 9 in if x < 5 then l_acquire(size, s) else if x < 8 then l_release(s) else l_close(s))
+fn l_drain(s) = fold(range(s.in_use), s, (a, i) => l_release(a))
+test "close destroys the idle one; the two given back later are destroyed too" = let s = l_close(l_release(l_acquire(3, l_acquire(3, l_acquire(3, life_start))))) in s == life(0, 2, 1, 3, true) && l_release(l_release(s)) == life(0, 0, 3, 3, true)
+test "a closed pool hands out nothing" = let s = l_close(life_start) in l_acquire(3, s) == s
+law a_fresh_life_is_accounted(x: Int) = accounted(life_start) proved "pool_life_starts_accounted"
+law asking_keeps_the_account(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in accounted(l_acquire(k, l_run(k, seed, n))) proved "pool_life_acquire_keeps_account"
+law giving_back_keeps_the_account(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in accounted(l_release(l_run(k, seed, n))) proved "pool_life_release_keeps_account"
+law closing_keeps_the_account(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in accounted(l_close(l_run(k, seed, n))) proved "pool_life_close_keeps_account"
+law a_closed_pool_refuses(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in let s = l_close(l_run(k, seed, n)) in l_acquire(k, s) == s proved "pool_closed_refuses"
+law a_closed_pool_keeps_nothing(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in let s = l_release(l_close(l_run(k, seed, n))) in s.closed && s.idle == 0 proved "pool_closed_keeps_nothing"
+law given_back_after_close_is_destroyed(i: Int, u: Int, d: Int, m: Int) = l_release(life(nat(i), nat(u) + 1, nat(d), nat(m), true)).destroyed == nat(d) + 1 proved "pool_release_after_close_destroys"
+law close_destroys_the_idle(i: Int, u: Int, d: Int, m: Int) = let s = l_close(life(nat(i), nat(u), nat(d), nat(m), false)) in s.idle == 0 && s.destroyed == nat(d) + nat(i) && s.closed proved "pool_close_destroys_the_idle"
+law closed_and_all_back_destroys_everything(size: Int, seed: Int, n: Int) = let k = nat(size) % 4 + 1 in let s = l_drain(l_close(l_run(k, seed, n))) in s.destroyed == s.made proved "pool_closed_and_all_back_destroys_everything"

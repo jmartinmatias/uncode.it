@@ -32,7 +32,7 @@ release(pool, conn)
 5. Cleanup on error
 
 ## Rules proved in Lean, and what the code is held to (24 Nov 2026)
-`proofs/lean/Uncode/Level2.lean`, section pool: 12 theorems about a model. The model counts resources and keeps the line of those waiting; one thing happens at a time. The code in each language is tested against the rules; it is not itself proved.
+`proofs/lean/Uncode/Level2.lean`, section pool: 21 theorems about a model. The model counts resources and keeps the line of those waiting; a second, smaller model follows a pool to its closing and counts what becomes of every resource; one thing happens at a time. The code in each language is tested against the rules; it is not itself proved.
 - **There are never more resources than the size**, through every acquire, release and give-up.
 - **Nobody waits while a resource lies idle, or while there is room to make one.**
 - **An idle resource is handed over at once, and none is made.** With nothing idle and room left, one is made and handed over at once.
@@ -40,6 +40,11 @@ release(pool, conn)
 - **A resource given back goes straight to the first in line.** With nobody waiting it lies idle for the next asker.
 - **Giving back when nothing is out changes nothing:** extra releases cannot make a pool grow.
 - **Whoever gives up waiting leaves the line, and everyone else keeps their place.**
+- **Every resource ever made is in exactly one place: idle, handed out, or destroyed** (added 25 Nov 2026, with the four below). None is lost and none is destroyed twice, through every acquire, release and close.
+- **Close destroys every idle resource.** A closed pool hands out nothing and makes nothing, and stays closed.
+- **A resource given back after close is destroyed, not kept and not dropped.**
+- **After close, once everything handed out has come back, every resource ever made has been destroyed.**
+- Held to the closing rules: Python (both pools) and TypeScript. Go's pool has no close, so the rules say nothing about it. Rust holds the first model only; lunna holds both.
 
 ### The scenarios describe a different brick
 This file describes a pool of resources: `acquire`, `release`, a size, a timeout. SCENARIOS.md describes a limiter for running tasks: `pool(2).map(fn, items)`, `run`, `drain`, `clear`. All three implementations built the resource pool described here; the task limiter is not built in any language. It could be built on this brick (acquire, run the task, release), and the first rule above would then give "never more than `size` tasks at once".

@@ -1066,6 +1066,95 @@ theorem pool_give_up_keeps_the_order [DecidableEq ω] (s : PState ω) (a w b : �
   have hne : (a == w) = false := by simpa using haw
   simp [pGiveUp, hq, hne]
 
+/-- A pool from first use to closing, counting what becomes of every resource: lying idle, handed
+out, destroyed, and how many were ever made. Who waits is left out here. -/
+structure PLife where
+  idle : Nat
+  inUse : Nat
+  destroyed : Nat
+  made : Nat
+  closed : Bool
+
+/-- A fresh pool, open, nothing made. -/
+def plStart : PLife := ⟨0, 0, 0, 0, false⟩
+
+/-- Someone asks. A closed pool refuses; an open one reuses an idle resource or makes one while there is room. -/
+def plAcquire (size : Nat) (s : PLife) : PLife × Bool :=
+  if s.closed then (s, false)
+  else if s.idle > 0 then (⟨s.idle - 1, s.inUse + 1, s.destroyed, s.made, false⟩, true)
+  else if s.idle + s.inUse < size then (⟨s.idle, s.inUse + 1, s.destroyed, s.made + 1, false⟩, true)
+  else (s, false)
+
+/-- A resource is given back. An open pool keeps it idle; a closed pool destroys it. -/
+def plRelease (s : PLife) : PLife :=
+  if s.inUse = 0 then s
+  else if s.closed then ⟨s.idle, s.inUse - 1, s.destroyed + 1, s.made, true⟩
+  else ⟨s.idle + 1, s.inUse - 1, s.destroyed, s.made, false⟩
+
+/-- Close: every idle resource is destroyed; the ones handed out are still out. -/
+def plClose (s : PLife) : PLife := ⟨0, s.inUse, s.destroyed + s.idle, s.made, true⟩
+
+/-- Every resource ever made is in exactly one place: idle, handed out, or destroyed. -/
+def plAccounted (s : PLife) : Prop := s.made = s.idle + s.inUse + s.destroyed
+
+/-- A fresh pool has every resource accounted for. -/
+theorem pool_life_starts_accounted : plAccounted plStart := by simp [plAccounted, plStart]
+
+/-- Asking loses no resource and destroys none twice. -/
+theorem pool_life_acquire_keeps_account (size : Nat) (s : PLife) (h : plAccounted s) :
+    plAccounted (plAcquire size s).1 := by
+  unfold plAccounted at *
+  unfold plAcquire
+  split
+  · exact h
+  · split
+    · simp only; omega
+    · split
+      · simp only; omega
+      · exact h
+
+/-- Giving back loses no resource, before or after close. -/
+theorem pool_life_release_keeps_account (s : PLife) (h : plAccounted s) : plAccounted (plRelease s) := by
+  unfold plAccounted at *
+  unfold plRelease
+  split
+  · exact h
+  · split
+    · simp only; omega
+    · simp only; omega
+
+/-- Closing loses no resource. -/
+theorem pool_life_close_keeps_account (s : PLife) (h : plAccounted s) : plAccounted (plClose s) := by
+  unfold plAccounted at *
+  simp only [plClose]; omega
+
+/-- A closed pool hands out nothing and makes nothing. -/
+theorem pool_closed_refuses (size : Nat) (s : PLife) (h : s.closed = true) : plAcquire size s = (s, false) := by
+  simp [plAcquire, h]
+
+/-- Once closed, a pool stays closed and keeps nothing idle, whatever is given back. -/
+theorem pool_closed_keeps_nothing (s : PLife) (h : s.closed = true) (hi : s.idle = 0) :
+    (plRelease s).closed = true ∧ (plRelease s).idle = 0 := by
+  unfold plRelease
+  split
+  · exact ⟨h, hi⟩
+  · simp [hi]
+
+/-- A resource given back after close is destroyed, not dropped. -/
+theorem pool_release_after_close_destroys (s : PLife) (h : s.closed = true) (hu : s.inUse ≠ 0) :
+    (plRelease s).destroyed = s.destroyed + 1 := by
+  simp [plRelease, h, hu]
+
+/-- Close destroys every idle resource. -/
+theorem pool_close_destroys_the_idle (s : PLife) :
+    (plClose s).idle = 0 ∧ (plClose s).destroyed = s.destroyed + s.idle ∧ (plClose s).closed = true := by
+  simp [plClose]
+
+/-- After close, once everything handed out has come back, every resource ever made was destroyed. -/
+theorem pool_closed_and_all_back_destroys_everything (s : PLife) (h : plAccounted s)
+    (hi : s.idle = 0) (hu : s.inUse = 0) : s.destroyed = s.made := by
+  unfold plAccounted at h; omega
+
 end pool
 
 /-! ## scheduler: run this later, or again and again
@@ -1667,6 +1756,69 @@ theorem emitter_cleared_calls_nobody (es : List ε) : eCalledAll ([] : List (Lis
 theorem emitter_listener_count (s : List (Listener ε)) (l : Listener ε) :
     (eCalled (eOn s l) l.event).length = (eCalled s l.event).length + 1 := by
   rw [emitter_calls_listeners_in_order]; simp
+
+/-- A subscription that may be to every event: `none` listens to all of them. -/
+structure WListener (ε : Type) where
+  id : Nat
+  event : Option ε
+
+/-- Who is called when `e` is emitted and some listen to everything: the listeners of `e` in
+order, then the listeners of every event in order. -/
+def wCalled (s : List (WListener ε)) (e : ε) : List Nat :=
+  ((s.filter (fun l => l.event = some e)).map (·.id)) ++ ((s.filter (fun l => l.event = none)).map (·.id))
+
+/-- A listener of every event is told about each event, whatever its name. -/
+theorem emitter_wildcard_hears_every_event (s : List (WListener ε)) (l : WListener ε) (e : ε)
+    (hl : l ∈ s) (hw : l.event = none) : l.id ∈ wCalled s e := by
+  simp only [wCalled, List.mem_append, List.mem_map, List.mem_filter]
+  exact Or.inr ⟨l, ⟨hl, by simp [hw]⟩, rfl⟩
+
+/-- Nobody is called twice for one event: a listener of every event is told once, not once as a
+listener of that event and once more as a listener of all. -/
+theorem emitter_nobody_is_called_twice (s : List (WListener ε)) (e : ε)
+    (hn : (s.map (·.id)).Nodup) : (wCalled s e).Nodup := by
+  induction s with
+  | nil => simp [wCalled]
+  | cons a t ih =>
+    have hn' := List.nodup_cons.mp hn
+    have iht := ih hn'.2
+    have hsub : ∀ x ∈ wCalled t e, x ∈ t.map (·.id) := by
+      intro x hx
+      simp only [wCalled, List.mem_append, List.mem_map, List.mem_filter] at hx
+      rcases hx with ⟨l, ⟨hl, _⟩, rfl⟩ | ⟨l, ⟨hl, _⟩, rfl⟩ <;> exact List.mem_map.mpr ⟨l, hl, rfl⟩
+    have hna : a.id ∉ wCalled t e := fun hx => hn'.1 (hsub _ hx)
+    simp only [wCalled] at iht hna ⊢
+    cases hev : a.event with
+    | none =>
+      simp only [List.filter_cons, hev]
+      simp only [reduceCtorEq, decide_false, decide_true, Bool.false_eq_true, ↓reduceIte, List.map_cons]
+      rw [List.nodup_append] at iht ⊢
+      refine ⟨iht.1, List.nodup_cons.mpr ⟨fun hx => hna (List.mem_append.mpr (Or.inr hx)), iht.2.1⟩, ?_⟩
+      intro x hx y hy
+      rcases List.mem_cons.mp hy with rfl | hy
+      · intro hxy; exact hna (List.mem_append.mpr (Or.inl (hxy ▸ hx)))
+      · exact iht.2.2 x hx y hy
+    | some v =>
+      by_cases hve : v = e
+      · subst hve
+        simp only [List.filter_cons, hev]
+        simp only [reduceCtorEq, decide_false, decide_true, Bool.false_eq_true, ↓reduceIte, List.map_cons, List.cons_append]
+        exact List.nodup_cons.mpr ⟨hna, iht⟩
+      · have : (some v = some e) = False := by simp [hve]
+        simp only [List.filter_cons, hev, this]
+        simpa using iht
+
+/-- The listeners of the event are called first, in order, then the listeners of every event. -/
+theorem emitter_wildcard_comes_after (s : List (WListener ε)) (l : WListener ε) (e : ε) (hw : l.event = none) :
+    wCalled (s ++ [l]) e = wCalled s e ++ [l.id] := by
+  simp [wCalled, List.filter_append, hw]
+
+/-- With no listener of every event, emit calls exactly the listeners of that event. -/
+theorem emitter_without_wildcards (s : List (WListener ε)) (e : ε) (h : ∀ l ∈ s, l.event ≠ none) :
+    wCalled s e = (s.filter (fun l => l.event = some e)).map (·.id) := by
+  have : s.filter (fun l => decide (l.event = none)) = [] := by
+    rw [List.filter_eq_nil_iff]; intro l hl; simpa using h l hl
+  simp [wCalled, this]
 
 end emitter
 

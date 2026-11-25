@@ -286,6 +286,21 @@ async function run() {
     return (await impatient) === 'gave up' && (await next) === a
   })
 
+  // Rule proved in Lean (pool_closed_and_all_back_destroys_everything, pool_closed_refuses)
+  await test('rule: after close and all back, everything made was destroyed once', async () => {
+    const made: object[] = []; const destroyed: object[] = []
+    const p = pool(() => { const r = {}; made.push(r); return r }, { size: 3, onDestroy: (r) => { destroyed.push(r) } })
+    const a = await p.acquire(); const b = await p.acquire(); const c = await p.acquire()
+    p.release(a)
+    await p.close()
+    const idleDestroyed = destroyed.length === 1 && destroyed[0] === a
+    let refused = false
+    try { await p.acquire() } catch (e) { refused = e instanceof PoolError }
+    p.release(b); p.release(c)
+    await pause(5)
+    return idleDestroyed && refused && made.length === 3 && destroyed.length === 3 && made.every((r) => destroyed.filter((d) => d === r).length === 1) && p.stats().available === 0
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`pool: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

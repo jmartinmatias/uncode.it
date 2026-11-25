@@ -86,3 +86,32 @@ func TestRulesAnEventNamedStarIsToldOnce(t *testing.T) {
 		t.Fatalf("wildcard listener ran %d times for two emits", n)
 	}
 }
+
+// Rules proved in Lean: emitter_wildcard_hears_every_event, emitter_nobody_is_called_twice,
+// emitter_wildcard_comes_after.
+func TestRulesWildcardHearsEveryEventOnceAfterTheNamed(t *testing.T) {
+	e := NewEmitter()
+	var log []string
+	e.On("*", func(d any) {
+		if pair, ok := d.([]any); ok {
+			log = append(log, "any-1:"+pair[0].(string))
+		} else {
+			log = append(log, "any-1:*")
+		}
+	})
+	e.On("a", func(any) { log = append(log, "a-listener") })
+	e.On("*", func(d any) {
+		if pair, ok := d.([]any); ok {
+			log = append(log, "any-2:"+pair[0].(string))
+		} else {
+			log = append(log, "any-2:*")
+		}
+	})
+	e.Emit("a", 1)
+	e.Emit("b", 2)
+	e.Emit("*", 3)
+	want := []string{"a-listener", "any-1:a", "any-2:a", "any-1:b", "any-2:b", "any-1:*", "any-2:*"}
+	if !reflect.DeepEqual(log, want) {
+		t.Fatalf("called %v, want %v", log, want)
+	}
+}

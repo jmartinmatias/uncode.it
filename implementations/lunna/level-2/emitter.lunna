@@ -36,3 +36,12 @@ law unsubscribed_is_never_called(seed: Int, size: Int, id: Int, a: Int, b: Int, 
 law unsubscribe_touches_no_one_else(seed: Int, size: Int, id: Int, e: Int) = let s = some(seed, size) in let i = nat(id) % 9 in i < len(s) && nth(s, i).event == ev(e) || called(e_off(s, i), ev(e)) == called(s, ev(e)) && e_off(e_off(s, i), i) == e_off(s, i) proved "emitter_unsubscribe_touches_no_one_else"
 law cleared_calls_nobody(a: Int, b: Int, c: Int) = called_all([], [ev(a), ev(b), ev(c)]) == [] proved "emitter_cleared_calls_nobody"
 law listener_count(seed: Int, size: Int, le: Int) = let s = some(seed, size) in len(called(e_on(s, listener(99, ev(le), false)), ev(le))) == len(called(s, ev(le))) + 1 proved "emitter_listener_count"
+# Listeners of every event: the event is "any". Called after the listeners of the event itself.
+fn w_called(s, e) = map(filter(s, l => l.event == e), l => l.id) + map(filter(s, l => l.event == "any"), l => l.id)
+fn w_some(seed, size) = map(range(nat(size) % 9), i => {event: if (nat(seed) + i) % 3 == 0 then "any" else ev(seed + i * 7), id: i})
+fn count(xs, x) = fold(xs, 0, (a, y) => if y == x then a + 1 else a)
+test "a listener of every event hears each one, once, after the named" = let s = [{event: "any", id: 0}, {event: 1, id: 1}, {event: "any", id: 2}] in w_called(s, 1) == [1, 0, 2] && w_called(s, 2) == [0, 2]
+law a_wildcard_hears_every_event(seed: Int, size: Int, e: Int) = let s = w_some(seed, size) in all(s, l => l.event != "any" || has(w_called(s, ev(e)), l.id)) proved "emitter_wildcard_hears_every_event"
+law nobody_is_called_twice(seed: Int, size: Int, e: Int) = let c = w_called(w_some(seed, size), ev(e)) in all(c, id => count(c, id) == 1) proved "emitter_nobody_is_called_twice"
+law a_wildcard_comes_after(seed: Int, size: Int, e: Int) = let s = w_some(seed, size) in w_called(s + [{event: "any", id: 99}], ev(e)) == w_called(s, ev(e)) + [99] proved "emitter_wildcard_comes_after"
+law without_wildcards(seed: Int, size: Int, e: Int) = let s = filter(w_some(seed, size), l => l.event != "any") in w_called(s, ev(e)) == map(filter(s, l => l.event == ev(e)), l => l.id) proved "emitter_without_wildcards"

@@ -45,6 +45,8 @@ Proved in Lean about a model (`emitter_*` in `proofs/lean/Uncode/Level2.lean`): 
 - **Once unsubscribed, a listener is never called again**, whatever is emitted and however often. Unsubscribing touches no one else, and doing it twice changes nothing more.
 - **With no listeners, nothing is ever called.** Subscribing adds exactly one to the count for that event.
 
+- **A listener of every event (the wildcard) is told about each event, once**, after the listeners of that event, in the order the wildcard listeners subscribed (added 25 Nov 2026). Nobody is called twice for one event, whatever the event is named. With no wildcard listeners, emit calls exactly the listeners of the event. Held to this: Python (`emit` and `emit_async`, which must tell the same listeners in the same order) and Go. TypeScript has no wildcard.
+
 ### What the scenarios add
 SCENARIOS.md asks for more than this file: `off`, a wildcard `"*"`, `listeners`, `clear`, and "a handler that throws does not stop the others". They do not contradict this file. No language has all of them: see below.
 

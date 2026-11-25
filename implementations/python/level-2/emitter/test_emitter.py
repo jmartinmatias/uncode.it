@@ -769,3 +769,39 @@ class TestProvedRules:
         a.on_any(lambda ev: seen.append(ev['event']))
         await a.emit_async('y', 1)
         assert len(calls) == 1 and seen.count('y') >= 1
+
+
+class TestRulesWildcard:
+    """Rules proved in Lean (emitter_wildcard_*, emitter_nobody_is_called_twice)."""
+
+    def _emitter(self, log):
+        from emitter import Emitter
+        e = Emitter()
+        e.on('a', lambda d: log.append(('a-listener', d)))
+        e.on_any(lambda ev: log.append(('any-1', ev['event'])))
+        e.on_any(lambda ev: log.append(('any-2', ev['event'])))
+        return e
+
+    def test_every_event_reaches_each_wildcard_listener_once_after_the_named(self):
+        log = []
+        e = self._emitter(log)
+        e.emit('a', 1)
+        e.emit('b', 2)
+        e.emit('*', 3)  # an event that happens to be named "*" is an event like any other
+        assert log == [('a-listener', 1), ('any-1', 'a'), ('any-2', 'a'),
+                       ('any-1', 'b'), ('any-2', 'b'), ('any-1', '*'), ('any-2', '*')]
+
+    @pytest.mark.asyncio
+    async def test_emit_async_tells_the_same_listeners_in_the_same_order(self):
+        from emitter import AsyncEmitter
+        sync_log, async_log = [], []
+        e = self._emitter(sync_log)
+        for name in ('a', 'b', '*'):
+            e.emit(name, 0)
+        a = AsyncEmitter()
+        a.on('a', lambda d: async_log.append(('a-listener', d)))
+        a.on_any(lambda ev: async_log.append(('any-1', ev['event'])))
+        a.on_any(lambda ev: async_log.append(('any-2', ev['event'])))
+        for name in ('a', 'b', '*'):
+            await a.emit_async(name, 0)
+        assert async_log == sync_log and len(async_log) == 7

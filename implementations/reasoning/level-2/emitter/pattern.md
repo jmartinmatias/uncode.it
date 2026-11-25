@@ -51,6 +51,7 @@ Proved in `proofs/lean/Uncode/Level2.lean` (`emitter_*`) about a model; implemen
 - **Everyone who asked is told, in the order they asked.** Nobody else is.
 - **"Tell me once" means once.** Not twice, even if being told makes the same thing happen again.
 - **"Stop telling me" holds from then on**, whatever happens later, and affects no one else.
+- **"Tell me everything" means every event, once each.** Not skipped on one path, not doubled on another.
 - **One listener who fails does not silence the rest.**
 - **Announcing to an empty room is harmless.**
 

@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 64,
-  "theorems": 749,
-  "definitions": 293,
+  "theorems": 762,
+  "definitions": 301,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -7211,6 +7211,151 @@
       "Uncode.L2.PState",
       "Uncode.L2.pGiveUp"
      ]
+    },
+    {
+     "kind": "definition",
+     "name": "PLife",
+     "full": "Uncode.L2.PLife",
+     "says": "A pool from first use to closing, counting what becomes of every resource: lying idle, handed out, destroyed, and how many were ever made.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "plStart",
+     "full": "Uncode.L2.plStart",
+     "says": "A fresh pool, open, nothing made.",
+     "uses": [
+      "Uncode.L2.PLife"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "plAcquire",
+     "full": "Uncode.L2.plAcquire",
+     "says": "Someone asks.",
+     "uses": [
+      "Uncode.L2.PLife"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "plRelease",
+     "full": "Uncode.L2.plRelease",
+     "says": "A resource is given back.",
+     "uses": [
+      "Uncode.L2.PLife"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "plClose",
+     "full": "Uncode.L2.plClose",
+     "says": "Close: every idle resource is destroyed; the ones handed out are still out.",
+     "uses": [
+      "Uncode.L2.PLife"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "plAccounted",
+     "full": "Uncode.L2.plAccounted",
+     "says": "Every resource ever made is in exactly one place: idle, handed out, or destroyed.",
+     "uses": [
+      "Uncode.L2.PLife"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_life_starts_accounted",
+     "full": "Uncode.L2.pool_life_starts_accounted",
+     "says": "A fresh pool has every resource accounted for.",
+     "uses": [
+      "Uncode.L2.plAccounted",
+      "Uncode.L2.plStart"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_life_acquire_keeps_account",
+     "full": "Uncode.L2.pool_life_acquire_keeps_account",
+     "says": "Asking loses no resource and destroys none twice.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plAccounted",
+      "Uncode.L2.plAcquire"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_life_release_keeps_account",
+     "full": "Uncode.L2.pool_life_release_keeps_account",
+     "says": "Giving back loses no resource, before or after close.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plAccounted",
+      "Uncode.L2.plRelease"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_life_close_keeps_account",
+     "full": "Uncode.L2.pool_life_close_keeps_account",
+     "says": "Closing loses no resource.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plAccounted",
+      "Uncode.L2.plClose"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_closed_refuses",
+     "full": "Uncode.L2.pool_closed_refuses",
+     "says": "A closed pool hands out nothing and makes nothing.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plAcquire"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_closed_keeps_nothing",
+     "full": "Uncode.L2.pool_closed_keeps_nothing",
+     "says": "Once closed, a pool stays closed and keeps nothing idle, whatever is given back.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plRelease"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_release_after_close_destroys",
+     "full": "Uncode.L2.pool_release_after_close_destroys",
+     "says": "A resource given back after close is destroyed, not dropped.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plRelease"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_close_destroys_the_idle",
+     "full": "Uncode.L2.pool_close_destroys_the_idle",
+     "says": "Close destroys every idle resource.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plClose"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pool_closed_and_all_back_destroys_everything",
+     "full": "Uncode.L2.pool_closed_and_all_back_destroys_everything",
+     "says": "After close, once everything handed out has come back, every resource ever made was destroyed.",
+     "uses": [
+      "Uncode.L2.PLife",
+      "Uncode.L2.plAccounted"
+     ]
     }
    ],
    "builds_on": [],
@@ -8024,6 +8169,62 @@
       "Uncode.L2.eCalled",
       "Uncode.L2.eOn",
       "Uncode.L2.emitter_calls_listeners_in_order"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "WListener",
+     "full": "Uncode.L2.WListener",
+     "says": "A subscription that may be to every event: `none` listens to all of them.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "wCalled",
+     "full": "Uncode.L2.wCalled",
+     "says": "Who is called when `e` is emitted and some listen to everything: the listeners of `e` in order, then the listeners of every event in order.",
+     "uses": [
+      "Uncode.L2.WListener"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_wildcard_hears_every_event",
+     "full": "Uncode.L2.emitter_wildcard_hears_every_event",
+     "says": "A listener of every event is told about each event, whatever its name.",
+     "uses": [
+      "Uncode.L2.WListener",
+      "Uncode.L2.wCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_nobody_is_called_twice",
+     "full": "Uncode.L2.emitter_nobody_is_called_twice",
+     "says": "Nobody is called twice for one event: a listener of every event is told once, not once as a listener of that event and once more as a listener of all.",
+     "uses": [
+      "Uncode.L2.WListener",
+      "Uncode.L2.wCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_wildcard_comes_after",
+     "full": "Uncode.L2.emitter_wildcard_comes_after",
+     "says": "The listeners of the event are called first, in order, then the listeners of every event.",
+     "uses": [
+      "Uncode.L2.WListener",
+      "Uncode.L2.wCalled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "emitter_without_wildcards",
+     "full": "Uncode.L2.emitter_without_wildcards",
+     "says": "With no listener of every event, emit calls exactly the listeners of that event.",
+     "uses": [
+      "Uncode.L2.WListener",
+      "Uncode.L2.wCalled"
      ]
     }
    ],

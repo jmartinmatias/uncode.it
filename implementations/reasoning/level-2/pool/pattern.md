@@ -58,6 +58,7 @@ Proved in `proofs/lean/Uncode/Level2.lean` (`pool_*`) about a model; implementat
 - **What comes back goes to whoever has waited longest.** It does not lie idle while someone waits.
 - **A thing can be given back only once per time it was taken.**
 - **Whoever stops waiting leaves the line without disturbing the others.**
+- **When you shut the store, account for every item.** Each thing ever made is on the shelf, lent out, or disposed of; what comes back after closing is disposed of, not shelved and not forgotten.
 
 ## Antidote
 Pool-thinking assumes the resource is truly limited and reusable. If the "resource" can actually be created cheaply on demand (it just feels expensive), you're adding unnecessary queuing overhead. Verify the constraint is real before pooling. Also, if resources degrade with reuse (unlike database connections), pooling masks the need for renewal.
