@@ -15,20 +15,22 @@ What the test shows:
 - **A restart repeats nothing.** Killed in the middle of sending money, the harness restarts, does not send again, and reports the call as needing a person; after a person resolves it the run finishes.
 - **Two agents on one log** at the same time lose nothing, and the log audits clean. An edited log is found.
 
-Bricks used: toolbox (level 5), and through it the keeper and the gate; state-machine (level 3).
+Bricks used: toolbox and kept-machine (level 5), and through them the keeper, the gate and the state-machine.
 
 ## Where this came from
 
-On 25 Nov 2026 the installed package was handed to a developer who had never seen the library (an AI agent with no knowledge of how it was built), with the repository for documentation only. What came back worked end to end, in about 400 lines, a third more than asked for, most of the extra being glue between bricks. The harness here is that program rewritten on the toolbox brick, which was written because of it; the test is the outside user's, changed in three lines (where it keeps its work folder, and two places that reached into the old glue).
+On 25 Nov 2026 the installed package was handed to a developer who had never seen the library (an AI agent with no knowledge of how it was built), with the repository for documentation only. What came back worked end to end, in about 400 lines, a third more than asked for, most of the extra being glue between bricks. The harness here is that program rewritten on the toolbox and kept-machine bricks, which were written because of it; the test is the outside user's, changed in nine lines (where it keeps its work folder, and places that reached into the old glue or counted log entries, now that the workflow's steps are in the log too).
 
-## What the toolbox took away, measured
+## What the two bricks took away, measured
 
-| | before | on the toolbox |
-|---|---|---|
-| harness.py, lines of code | 187 | 153 |
-| the part that talks to the bricks | 121 | 88 |
+| | before | on the toolbox | on both |
+|---|---|---|---|
+| harness.py, lines of code | 187 | 153 | 142 |
+| the part that talks to the bricks | 121 | 88 | 77 |
 
-The three pieces the toolbox was written for are gone entirely: finding its own requests again after a restart, reading the raw log for who denied a call and what came back, and the worker-and-thread loop that runs what is allowed two at a time. That is 27% of the glue and 18% of the file: a little short of the third that was hoped for. What is left is nearly all one thing, which the toolbox does not do: keeping the workflow's state machine across a restart (points 1 and 4 of the list below).
+The toolbox removed finding its own requests again after a restart, reading the raw log for who denied a call and what came back, and the worker-and-thread loop that runs what is allowed two at a time: 27% of the glue, a little short of the third that was hoped for. The kept-machine then removed the harness's own state file and the care about which of two files is the truth: 36% in all. The workflow's steps are now in the same log as the tool calls, in order, under the same audit.
+
+What is still the harness's own: the workflow table itself, the tie between a call's outcome and a workflow event (point 4 below), and the loop that asks the policy for the next step.
 
 ## What it found
 

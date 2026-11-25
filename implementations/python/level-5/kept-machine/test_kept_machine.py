@@ -1,0 +1,147 @@
+"""Tests for the `kept-machine` level 5 brick."""
+import importlib.util
+import os
+import subprocess
+import sys
+import threading
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("kept_machine_module", os.path.join(HERE, "__init__.py"))
+km = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(km)
+k = km.keeper
+
+RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"]}}
+STATES = {
+    "planning": {"on": {"PROPOSE": "acting", "FINISH": "done"}},
+    "acting": {"on": {
+        "OK": {"target": "acting", "action": lambda c, p: c.update(fails=0)},
+        "FAIL": {"target": "acting", "guard": lambda c, p: c["fails"] < 2, "action": lambda c, p: c.update(fails=c["fails"] + 1)},
+        "NEXT": {"target": "planning", "action": lambda c, p: c.update(step=c["step"] + 1, last=p)},
+    }},
+    "done": {},
+}
+
+
+@pytest.fixture
+def path(tmp_path):
+    p = str(tmp_path / "log.json")
+    k.init(p)
+    return p
+
+
+def machine(path, who="agent:a", name="run"):
+    return km.kept_machine(path, RULES, who, name, "planning", STATES, context={"step": 0, "fails": 0}, rule="free")
+
+
+# ---- kept_last_record_is_where_the_machine_is, kept_stopped_and_resumed_is_the_same_log ----
+def test_rule_a_new_process_finds_the_machine_where_it_was(path):
+    m = machine(path)
+    assert m.state() == "planning" and m.context() == {"step": 0, "fails": 0}
+    assert m.send("PROPOSE") and m.send("FAIL") and m.send("NEXT", {"note": "x"})
+    again = machine(path)  # nothing is carried over but the log
+    assert again.state() == "planning" and again.context() == {"step": 1, "fails": 1, "last": {"note": "x"}}
+    assert again.send("PROPOSE") and machine(path).state() == "acting"
+
+
+def test_rule_stopping_anywhere_gives_the_same_log_as_not_stopping(tmp_path):
+    events = [("PROPOSE", None), ("FAIL", None), ("nope", None), ("FAIL", None), ("FAIL", None), ("OK", None), ("NEXT", 7), ("FINISH", None)]
+    logs = []
+    for stops in ([], [3], [1, 2, 5], list(range(len(events)))):
+        p = str(tmp_path / ("log-%d.json" % len(logs)))
+        k.init(p)
+        m = machine(p)
+        for i, (event, payload) in enumerate(events):
+            if i in stops:
+                m = machine(p)  # a restart
+            m.send(event, payload, at="2026-11-25T10:00:%02dZ" % i)
+        logs.append(k.load(p))
+    assert all(log == logs[0] for log in logs) and machine(str(tmp_path / "log-0.json")).state() == "done"
+
+
+# ---- kept_refused_event_records_nothing, kept_at_most_one_record_per_event ----
+def test_rule_a_refused_event_writes_nothing(path):
+    m = machine(path)
+    before = k.load(path)
+    for event in ("NEXT", "nope", "OK"):
+        r = m.send(event)
+        assert not r and k.load(path) == before
+    m.send("PROPOSE")
+    m.send("FAIL")
+    m.send("FAIL")
+    size = len(k.load(path))
+    assert not m.send("FAIL") and len(k.load(path)) == size  # the guard says no the third time
+    assert [e["event"] for e in m.events()] == ["PROPOSE", "FAIL", "FAIL"] and [e["n"] for e in m.events()] == [0, 1, 2]
+    assert m.events()[-1]["state"] == "acting" and m.events()[-1]["context"]["fails"] == 2
+
+
+# ---- kept_key_twice_is_once ----
+def test_rule_an_event_sent_again_with_its_key_is_not_sent_twice(path):
+    m = machine(path)
+    m.send("PROPOSE")
+    assert m.send("FAIL", key="call-7")
+    size = len(k.load(path))
+    again = machine(path).send("FAIL", key="call-7")  # after a restart, the same outcome is reported again
+    assert again and len(k.load(path)) == size and m.context()["fails"] == 1
+    with pytest.raises(km.KeptMachineError, match="different event"):
+        m.send("OK", key="call-7")
+
+
+def test_can_agrees_with_send_and_two_machines_do_not_mix(path):
+    a, b = machine(path, name="run-a"), machine(path, name="run-b")
+    assert a.can("PROPOSE") and not a.can("NEXT")
+    a.send("PROPOSE")
+    assert a.state() == "acting" and b.state() == "planning"
+    other = machine(path, who="agent:b", name="run-a")
+    assert other.state() == "planning"
+    assert k.audit(path, RULES)["ok"] and k.pending(path, RULES) == []
+
+
+def test_a_restart_in_another_process(tmp_path):
+    work = str(tmp_path)
+    program = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("kmod", sys.argv[1]); kmod = importlib.util.module_from_spec(spec); spec.loader.exec_module(kmod)
+log = os.path.join(sys.argv[2], "log.json")
+if not os.path.exists(log):
+    kmod.keeper.init(log)
+m = kmod.kept_machine(log, {"free": {"approval": False}}, "agent:a", "run", "a", {"a": {"on": {"GO": "b"}}, "b": {"on": {"GO": "c"}}, "c": {}}, rule="free")
+m.send("GO")
+print(m.state())
+"""
+    run = lambda: subprocess.run([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), work],
+                                 capture_output=True, text=True).stdout.strip()
+    assert [run(), run(), run()] == ["b", "c", "c"]
+
+
+def test_two_processes_sending_at_once_lose_no_event(path):
+    counter = {"count": {"on": {"TICK": {"target": "count", "action": lambda c, p: c.update(n=c["n"] + 1)}}}}
+    make = lambda: km.kept_machine(path, RULES, "agent:a", "counter", "count", counter, context={"n": 0}, rule="free")
+    threads = [threading.Thread(target=lambda: [make().send("TICK") for _ in range(5)]) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert make().context() == {"n": 20} and len(make().events()) == 20
+
+
+def test_what_a_kept_machine_refuses(path, tmp_path):
+    with pytest.raises(km.KeptMachineError, match="rules do not have"):
+        km.kept_machine(path, RULES, "agent:a", "m", "planning", STATES, rule="nope")
+    with pytest.raises(km.KeptMachineError, match="waits for a person"):
+        km.kept_machine(path, RULES, "agent:a", "m", "planning", STATES, rule="money")
+    with pytest.raises(km.KeptMachineError):
+        km.kept_machine(path, RULES, "agent:a", "m", "no-such-state", STATES, rule="free")
+    with pytest.raises(km.KeptMachineError, match="name"):
+        km.kept_machine(path, RULES, "agent:a", "", "planning", STATES, rule="free")
+    m = machine(path)
+    with pytest.raises(km.KeptMachineError, match="plain data"):
+        m.send("PROPOSE", {1, 2})
+    with pytest.raises(km.KeptMachineError, match="key"):
+        m.send("PROPOSE", key="")
+    with pytest.raises(km.KeptMachineError, match="cannot read a log"):
+        machine(str(tmp_path / "missing.json")).state()
+    m.send("PROPOSE")
+    smaller = km.kept_machine(path, RULES, "agent:a", "run", "planning", {"planning": {}}, rule="free")
+    with pytest.raises(km.KeptMachineError, match="does not have"):
+        smaller.state()

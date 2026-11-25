@@ -52,8 +52,8 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
   toolbox's, and whatever the keeper and the gate refuse.
 
 ## What it does not do
-- **It does not keep a workflow.** Which step comes next is the caller's; a state machine kept
-  across restarts is still the caller's to save (see `examples/agent-harness/`).
+- **It does not keep a workflow.** Which step comes next is the caller's. The kept-machine brick
+  keeps a workflow's state machine in the same log (see `examples/agent-harness/`).
 - **It cannot stop code that holds a tool's function from calling it directly.** It never does
   so itself. Give the functions to the toolbox and to nothing else.
 - **The whole result goes into the log.** A tool that returns a large value makes every later
@@ -82,7 +82,7 @@ not proved.
 - **`run_allowed` never has more than the limit running at once.**
 
 ## Measured (25 Nov 2026)
-The agent harness that prompted this brick was rewritten on it (`examples/agent-harness/`). The part of the harness that talks to the bricks went from 121 lines of code to 88, 27% less; the whole file from 187 to 153. The three pieces this brick was written for disappeared. What remained is keeping the workflow's state machine across a restart, which this brick does not do.
+The agent harness that prompted this brick was rewritten on it (`examples/agent-harness/`). The part of the harness that talks to the bricks went from 121 lines of code to 88, 27% less; the whole file from 187 to 153. The three pieces this brick was written for disappeared. What remained was keeping the workflow's state machine across a restart, which this brick does not do; the kept-machine brick does, and with both the same part is 77 lines, 36% less.
 
 ## Why It Exists
 On 24 and 25 Nov 2026 two developers who had never seen the library each built a program on the

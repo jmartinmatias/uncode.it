@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 292 definitions and 744 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 293 definitions and 749 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1534,7 +1534,7 @@ Theorems:
 
 ## Level 5: started
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 1 definitions, 7 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 2 definitions, 12 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -1553,3 +1553,18 @@ Theorems:
 - `toolbox_not_allowed_never_runs`: A call that is not allowed runs nothing: on a request that is waiting, started, done or failed, `act` changes neither the state nor the count, however often it is called.
 - `toolbox_only_a_death_leaves_it_started`: Only a death leaves a call started: a call that comes back leaves its request done or failed.
 - `toolbox_never_more_than_the_limit_at_once`: Running what is allowed a few at a time never has more than the limit running at once.
+
+### kept-machine: a state machine that is where it was after a restart
+
+
+Definitions:
+
+- `kmLog`: The records a run of events leaves: one per accepted event, the state and context reached.
+
+Theorems:
+
+- `kept_last_record_is_where_the_machine_is`: The last record is where the machine is: reading the log gives exactly the state and context that running the events gives, and the start when nothing was recorded.
+- `kept_refused_event_records_nothing`: A refused event records nothing.
+- `kept_at_most_one_record_per_event`: At most one record per event sent.
+- `kept_stopped_and_resumed_is_the_same_log`: Stopping anywhere and resuming gives the same log as not stopping: the records of two runs of events, the second begun where the first ended, are the records of the two runs joined.
+- `kept_key_twice_is_once`: An event sent again with its key is recorded once: the keys recorded are the toolbox's.

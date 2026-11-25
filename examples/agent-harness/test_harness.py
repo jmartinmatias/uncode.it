@@ -90,7 +90,7 @@ shutil.copy(log + ".bak", log)
 work, log, rules, key = setup("three-fails")
 h = Harness(work, "agent:a", scripted([[("read_file", {"path": "missing-%d" % i})] for i in range(5)]))
 assert h.run() == "failed"
-assert [r["status"] for r in keeper.requests(log, rules)] == ["failed"] * 3      # steps 4 and 5 were never asked
+assert [c["status"] for c in harness.history(log, rules)] == ["failed"] * 3      # steps 4 and 5 were never asked
 print("\ntool call after failed         ->", refused(h.propose, [("read_file", {"path": "x"})]))
 show("three failures in a row", work)
 
@@ -122,7 +122,7 @@ h = Harness(work, "agent:a", scripted(plan), dict(real, write_file=slow_flaky_wr
 assert h.run() == "done"
 assert live["peak"] == 2, live
 assert tries["flaky.txt"] == 3 and open(os.path.join(work, "box", "flaky.txt")).read() == "third time lucky"
-starts = [e for e in json.load(open(log))["log"] if e["entry"]["detail"]["kind"] == "start"]
+starts = [c for c in harness.history(log, rules) if c["started_at"]]   # tool calls only: the machine's own steps are in the log too
 assert len(starts) == 6                                         # one start per call, the flaky one included
 print("\n5 independent calls: at most %d ran at once; flaky tool: %d attempts, 1 start, status %s"
       % (live["peak"], tries["flaky.txt"], keeper.requests(log, rules)[-1]["status"]))
@@ -168,12 +168,13 @@ for name in ("a", "b"):
 procs = [subprocess.Popen([sys.executable, "-B", os.path.join(HERE, "harness.py"), work, name],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in ("a", "b")]
 outs = [p.communicate()[0] for p in procs]
-rs = keeper.requests(log, rules)
+rs = harness.history(log, rules)                                # the tool calls; the machines' own steps are in the log too
+steps = [r for r in keeper.requests(log, rules) if r["what"] == "event"]
 by = {w: sum(1 for r in rs if r["who"] == w and r["status"] == "done") for w in ("agent:a", "agent:b")}
 files = len([f for f in os.listdir(os.path.join(work, "box"))])
 print("\ntwo agents at once on one log: exit codes %s, done %s, files written %d, entries in the log %d, audit %s"
       % ([p.returncode for p in procs], by, files, len(json.load(open(log))["log"]), keeper.audit(log, rules)))
 assert all("stopped in state: done" in o for o in outs), outs
 assert by == {"agent:a": 18, "agent:b": 18} and files == 36 and keeper.audit(log, rules)["ok"]
-assert len(json.load(open(log))["log"]) == 36 * 3               # request, start, done for each: nothing lost
+assert len(json.load(open(log))["log"]) == (36 + len(steps)) * 3   # request, start, done for each call and each step: nothing lost
 print("\nALL PASSED   (work folders kept in %s)" % ROOT)

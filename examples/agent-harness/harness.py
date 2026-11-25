@@ -1,9 +1,9 @@
-"""Supervised agent harness built from uncode bricks (toolbox, keeper, state-machine).
+"""Supervised agent harness built from uncode bricks (toolbox, kept-machine, keeper).
 
   python -B harness.py <work folder> <agent name>      runs plan-<agent>.json (a list of steps, each a list of calls)
 
-Work folder: rules.json, log.json (the keeper's log, shared by all agents), state-<agent>.json (the
-workflow machine), box/ (the sandbox the tools act on; box/ledger.txt is where money goes).
+Work folder: rules.json, log.json (the keeper's log, shared by all agents: the tool calls and each
+agent's workflow machine are both in it), box/ (the sandbox the tools act on; box/ledger.txt is where money goes).
 Every tool call is a request of the toolbox; it runs only inside the keeper's act. Nothing else calls a tool.
 """
 import json
@@ -11,7 +11,7 @@ import os
 import sys
 
 from uncode import keeper
-from uncode.state_machine import state_machine
+from uncode.kept_machine import kept_machine
 from uncode.toolbox import history, toolbox
 
 RULE = {"read_file": "free", "write_file": "free", "send_money": "money"}
@@ -50,9 +50,9 @@ def make_tools(box):
     return {"read_file": read_file, "write_file": write_file, "send_money": send_money}
 
 
-def workflow(saved=None):
+def workflow(log, rules, agent):
     few = lambda c, p: c["fails"] < 2
-    return state_machine("planning", {
+    return kept_machine(log, rules, agent, "run", "planning", {
         "planning": {"on": {"PROPOSE": "acting", "FINISH": "done"}},
         "acting": {"on": {
             "WAIT": "waiting_for_approval",
@@ -66,7 +66,7 @@ def workflow(saved=None):
         "waiting_for_approval": {"on": {"DECIDED": "acting"}},
         "needs_person": {"on": {"RESOLVED": "acting"}},
         "done": {}, "failed": {},
-    }, context={"fails": 0, "step": 0}, saved=saved)
+    }, context={"fails": 0, "step": 0}, rule="free")
 
 
 class Harness:
@@ -80,23 +80,11 @@ class Harness:
         self.box = toolbox(self.log, self.rules, agent, {
             name: {"fn": (lambda args, fn=fn: fn(**args)), "rule": RULE[name], "attempts": 3, "wait_ms": 10}
             for name, fn in tools.items()})
-        self.state_file = os.path.join(work, "state-%s.json" % agent.replace(":", "_"))
-        saved = None
-        if os.path.exists(self.state_file):
-            with open(self.state_file) as f:
-                saved = json.load(f)
-        self.m = workflow(saved)
+        self.m = workflow(self.log, self.rules, agent)     # kept in the log: a restart finds it where it was
 
-    # --- glue: the machine's state lives in a file of its own, written whole or not at all
-    def send(self, event):
-        if not self.m.send(event):
+    def send(self, event, key=None):
+        if not self.m.send(event, key=key):
             raise Refused("%s refused in state %s" % (event, self.m.state()))
-        tmp = self.state_file + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(self.m.to_json(), f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.state_file)
 
     def step_calls(self, step):
         """The calls of one step, in order. A call's key is "<step>.<i>": that is what ties it to the plan."""
@@ -123,10 +111,10 @@ class Harness:
         batch = self.step_calls(step)
         if any(c["status"] == "started" for c in batch):
             return self.send("STUCK")
-        for c in batch:                                       # replayed from the log, so a restart counts the same
+        for c in batch:                                       # keyed by the call: a restart does not count it twice
             if c["status"] == "failed" and not self.m.can("FAIL"):
                 return self.send("FAIL_FINAL")
-            self.m.send(EVENT[c["status"]])
+            self.send(EVENT[c["status"]], key=c["id"])
         self.send("NEXT")
 
     def run(self, approver=None):

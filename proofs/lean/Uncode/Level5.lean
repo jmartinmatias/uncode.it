@@ -76,4 +76,80 @@ theorem toolbox_never_more_than_the_limit_at_once (limit : Nat) (evs : List Unco
 
 end toolbox
 
+/-! ## kept-machine: a state machine that is where it was after a restart
+
+Every accepted event is recorded in the log, with the state and context it led to; a refused
+event records nothing; where the machine is, is the last record. The model is the level 3
+machine's own, with the log as the list of states reached. That a record, once written, is still
+there is the keeper's and the file system's promise, not proved here.
+-/
+
+section keptMachine
+
+open Uncode.L3
+
+variable {σ ε κ : Type}
+
+/-- The records a run of events leaves: one per accepted event, the state and context reached. -/
+def kmLog (t : Table σ ε κ) : σ × κ → List ε → List (σ × κ)
+  | _, [] => []
+  | m, e :: es =>
+      match mSend t m e with
+      | none => kmLog t m es
+      | some m' => m' :: kmLog t m' es
+
+/-- The last record is where the machine is: reading the log gives exactly the state and context
+that running the events gives, and the start when nothing was recorded. -/
+theorem kept_last_record_is_where_the_machine_is (t : Table σ ε κ) (m : σ × κ) (es : List ε) :
+    (kmLog t m es).getLastD m = mRun t m es := by
+  induction es generalizing m with
+  | nil => rfl
+  | cons e rest ih =>
+      show _ = mRun t (mAfter t m e) rest
+      simp only [kmLog, mAfter]
+      cases h : mSend t m e with
+      | none => simpa using ih m
+      | some m' =>
+          simp only [Option.getD_some]
+          rw [← ih m']
+          cases kmLog t m' rest with
+          | nil => rfl
+          | cons x xs => simp [List.getLastD]
+
+/-- A refused event records nothing. -/
+theorem kept_refused_event_records_nothing (t : Table σ ε κ) (m : σ × κ) (e : ε) (es : List ε)
+    (h : mSend t m e = none) : kmLog t m (e :: es) = kmLog t m es := by
+  simp [kmLog, h]
+
+/-- At most one record per event sent. -/
+theorem kept_at_most_one_record_per_event (t : Table σ ε κ) (m : σ × κ) (es : List ε) :
+    (kmLog t m es).length ≤ es.length := by
+  induction es generalizing m with
+  | nil => exact Nat.le_refl _
+  | cons e rest ih =>
+      simp only [kmLog]
+      cases mSend t m e with
+      | none => exact Nat.le_trans (ih m) (Nat.le_succ _)
+      | some m' => simpa using ih m'
+
+/-- Stopping anywhere and resuming gives the same log as not stopping: the records of two runs
+of events, the second begun where the first ended, are the records of the two runs joined. -/
+theorem kept_stopped_and_resumed_is_the_same_log (t : Table σ ε κ) (m : σ × κ) (first second : List ε) :
+    kmLog t m (first ++ second) = kmLog t m first ++ kmLog t (mRun t m first) second := by
+  induction first generalizing m with
+  | nil => rfl
+  | cons e rest ih =>
+      show _ = _ ++ kmLog t (mRun t (mAfter t m e) rest) second
+      simp only [List.cons_append, kmLog, mAfter]
+      cases h : mSend t m e with
+      | none => simpa using ih m
+      | some m' => simpa using ih m'
+
+/-- An event sent again with its key is recorded once: the keys recorded are the toolbox's. -/
+theorem kept_key_twice_is_once (log : List Nat) (key : Nat) :
+    tAsk (tAsk log key) key = tAsk log key :=
+  toolbox_ask_twice_is_once log key
+
+end keptMachine
+
 end Uncode.L5
