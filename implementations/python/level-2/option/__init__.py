@@ -34,6 +34,19 @@ class Nothing:
         return "Nothing"
 
 
+# One pair of classes, however often this file is loaded (see the result brick: bricks load each
+# other by file, each under a name of its own, and an option from one must be an option to all).
+import sys as _sys
+import types as _types
+
+_shared = _sys.modules.get("uncode_option_classes")
+if _shared is None:
+    _shared = _types.ModuleType("uncode_option_classes")
+    _shared.Some, _shared.Nothing = Some, Nothing
+    _sys.modules["uncode_option_classes"] = _shared
+else:
+    Some, Nothing = _shared.Some, _shared.Nothing
+
 # The Option type alias
 Option = Union[Some[T], Nothing]
 

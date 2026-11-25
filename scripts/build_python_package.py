@@ -232,6 +232,13 @@ def verify(found, wheel):
         if "smoke ok" not in out:
             sys.exit("the small program did not finish:\n" + out)
 
+        # 2b. a whole program written by an outside user against this package: the agent harness
+        harness = os.path.join(tmp, "agent-harness")
+        shutil.copytree(os.path.join(ROOT, "examples", "agent-harness"), harness, ignore=shutil.ignore_patterns("__pycache__", "run-*"))
+        out = run([py, "-B", "test_harness.py"], harness, env)
+        if "ALL PASSED" not in out:
+            sys.exit("examples/agent-harness did not pass against the installed package:\n" + out[-2000:])
+
         # 3. the bricks' own tests, against the installed copy: the test files are copied next to it
         tree = os.path.join(where, *TREE)
         shutil.copy(os.path.join(SRC, "conftest.py"), tree)
@@ -262,7 +269,7 @@ def main(argv):
     print(f"built {os.path.relpath(wheel, ROOT)}: {len(found)} bricks of levels {LEVELS[0]} to {LEVELS[-1]}, {os.path.getsize(wheel) // 1024} KB")
     if "--verify" in argv:
         n, ran, skipped, total = verify(found, wheel)
-        print(f"verified from an empty folder: {n} bricks import; a small program with keeper, worker, queue and retry runs; "
+        print(f"verified from an empty folder: {n} bricks import; a small program with keeper, worker, queue and retry runs; examples/agent-harness passes; "
               f"the own tests of {ran} bricks pass against the installed copy, {total} tests ({skipped} not run: they read fixture files from the checkout)")
     return 0
 

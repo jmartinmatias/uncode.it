@@ -8,8 +8,8 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 - **What you can use today:** 95 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 4 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
 - **What is proved:** the rules of 62 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker) and 1 of 8 at level 4 (keeper). 737 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
-- **What the review found:** 197 faults fixed, listed in `BUGS.md`: 68 failed the spec as it stood, 107 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
-- **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it. Levels 5 to 10 have code and tests, no proofs, and no user.
+- **What the review found:** 198 faults fixed, listed in `BUGS.md`: 69 failed the spec as it stood, 107 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
+- **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
 
 ## What Is This?
 
@@ -117,7 +117,7 @@ Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, 
 - **Most levels' proofs stand alone.** The exceptions so far: fetcher and scheduler (level 2) are proved from level 1 theorems (retry and timeout; defer), one batch theorem ties its result to the result brick's `all`, matcher is proved from the level 1 select theorems, two transformer theorems are taken from the batch and iterator bricks, and ten level 1 bricks are proved to be level 0 bricks combined. Queue and worker (level 3) take their bounds on attempts from the level 1 retry theorems. The trust column is joined: nine level 3 theorems derive properties of the gate from the bricks below it. From the chain (level 1): whoever holds the head of a gate log holds its whole history, so a log that verifies against that head and shows an action as done proves the action was approved. With signatures: every approver of a done action signed their own approval. From the record (level 2): the same holds of a dated log kept in time order. Two things are assumed and cannot be proved here: a seal that never collides (SHA-256) and a signature nobody can forge (Ed25519). Signature itself is still checked against test vectors, not proved.
 - **The proofs are a Lean library of their own**, `proofs/lean` (`Uncode`, no dependencies). `proofs/lean/LIBRARY.md` says how to import it and lists every definition and theorem.
 - **The proofs are built on every push** (`scripts/test_all.sh lean`): a skipped proof, an added axiom, a theorem that rests on anything but Lean's three standard axioms, or a count or index in the documents that differs from the files fails the run.
-- **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices. 140 of the 197 were found by reading the code, not by a rule or a test; `BUGS.md` sorts those by what could have caught them: 44 could have been a rule of the model, 70 are traps of one language, 16 are a spec contradicting itself, 8 are missing parts, 2 are the outside world.
+- **What found the bugs** was a careful second review of each brick, done while writing its rules. Whether the same review without Lean would have found them has not been tested. `BUGS.md` lists every one, and says which failed the spec as it stood and which were our own choices. 140 of the 198 were found by reading the code, not by a rule or a test; `BUGS.md` sorts those by what could have caught them: 44 could have been a rule of the model, 70 are traps of one language, 16 are a spec contradicting itself, 8 are missing parts, 2 are the outside world.
 
 ### Language-Native Patterns
 
@@ -235,7 +235,9 @@ from uncode.worker import worker
 from uncode import keeper
 ```
 
-The build installs the file in a new environment and, from an empty folder, imports all 76 bricks, runs a small program with keeper, worker, queue and retry, and runs the bricks' own tests against the installed copy (2,555 tests of 75 bricks; keeper's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. Three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+The build installs the file in a new environment and, from an empty folder, imports all 76 bricks, runs a small program with keeper, worker, queue and retry, and runs the bricks' own tests against the installed copy (2,555 tests of 75 bricks; keeper's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+
+Bricks that can refuse or fail hand back a result, `Ok(value)` or `Err(error)`. Test it with `is_ok` and `is_err` from `uncode.result`, and read `.value` or `.error`. An `Err` is truthy like any object, so `if machine.send(event):` does not tell you whether the event was accepted.
 
 Without installing, or for a level above 4, use the loader from a checkout:
 
@@ -310,9 +312,11 @@ python3 <checkout>/implementations/lunna/lunna.py test mine.lunna
 
 nolo is a small language for agents whose every tool call goes through the gate: `python3 implementations/nolo/nolo.py test implementations/nolo/examples/median.nolo`; `specs/nolo/` describes it. The "Reasoning" column of the table above is not code: each brick has `implementations/reasoning/level-N/<name>/pattern.md`, the same idea written for a person or a model to think with.
 
-### A whole program
+### Two whole programs
 
 `examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
+
+`examples/agent-harness/` is the second, written against the installed Python package: a supervised agent whose every tool call goes through the gate, with a state machine for its workflow, two calls at a time, and a restart that repeats nothing. Its README lists what an agent harness still has to write itself.
 
 
 ## L6: The Self-Building Factory
@@ -368,7 +372,7 @@ implementations/                Idiomatic projections
   python/bricks.py              loads a Python brick from a checkout
 
 proofs/lean/                    the Lean library: Uncode/Level{Neg3,0,1,2,3,4}.lean, LIBRARY.md
-examples/                       errand-runner (a whole program), from-each-language (one brick per language)
+examples/                       errand-runner and agent-harness (whole programs), from-each-language (one brick per language)
 packages/                       generated: the TypeScript and Python package files (not committed)
 verify/                         three independent checkers of a gate log
 BUGS.md                         every fault found, with its class and how it was found

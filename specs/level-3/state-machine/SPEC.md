@@ -69,6 +69,15 @@ The rules above are about effects that always work. Reading the code found that 
 
 What an effect did to the outside world before failing is outside the model, and is not undone.
 
+### What the pseudocode leaves open (added after the second outside use, 25 Nov 2026)
+In Python (`uncode.state_machine`, or `brick(3, "state-machine")`):
+- `state_machine(initial, states, context=None, saved=None)`. `states` is `{state: {"on": {event: arrow}, "entry": f, "exit": f}}`.
+- An arrow is a target state's name, or `{"target": name, "guard": g, "action": a}`. A guard and an action are called with `(context, payload)`; `entry` and `exit` with `(context)`.
+- **One arrow per event per state.** A list of guarded arrows for one event is refused as "not well formed". For "go here, unless..." use two events and ask `can(event)` first.
+- `send(event, payload=None)` gives `Ok(new state)` or `Err(reason)`; it does not raise. An `Err` is truthy, so test it with `is_ok` / `is_err` from `uncode.result`.
+- `to_json()` gives `{"state", "context"}`; pass it back as `saved=` to resume. Nothing saves it for you.
+- **Keeping a machine next to a keeper log.** Two files cannot be written together. Let the log be the truth: save the machine after a whole step, and on restart read what happened inside the step from the log's statuses, so that a crash cannot count a failure twice. `examples/agent-harness/` does this.
+
 ### Where the scenarios and this file pull apart
 Scenario S5 writes `m.context().ready = true` and expects the next `send` to see it. This file says the context is mutable and does not say whether `context()` hands out the machine's own data or a copy. TypeScript and Go hand out a copy, so S5 cannot work there as written; Python hands out the machine's own dict.
 

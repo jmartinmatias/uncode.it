@@ -37,6 +37,20 @@ class Err(Generic[E]):
         return f"Err({self.error!r})"
 
 
+# One pair of classes, however often this file is loaded. Bricks load the bricks they build on
+# by file, each under a name of its own, so without this a worker's Ok and a state machine's Ok
+# were different classes, and is_ok refused a result that came from another brick.
+import sys as _sys
+import types as _types
+
+_shared = _sys.modules.get("uncode_result_classes")
+if _shared is None:
+    _shared = _types.ModuleType("uncode_result_classes")
+    _shared.Ok, _shared.Err = Ok, Err
+    _sys.modules["uncode_result_classes"] = _shared
+else:
+    Ok, Err = _shared.Ok, _shared.Err
+
 # The Result type alias
 from typing import Union
 Result = Union[Ok[T], Err[E]]

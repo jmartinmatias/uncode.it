@@ -55,6 +55,14 @@ Proved in Lean about a model (`worker_*` in `proofs/lean/Uncode/Level3.lean`): a
 - **Kill is for good.** Nothing is left running or waiting, and afterwards nothing starts the worker again, runs a task or changes what it completed.
 - **One task is tried at least once and at most `retries + 1` times** (from the level 1 retry).
 
+### What the pseudocode leaves open (added after the second outside use, 25 Nov 2026)
+In Python (`uncode.worker`):
+- `worker(task_fn, concurrency=1, retries=0, timeout_ms=None, on_progress=None)`; `start()`, `await stop()`, `kill()`, `await submit(task)`, `status()`, `metrics()`, `on(event, fn)`.
+- `submit` gives `Ok(value)` or `Err(error)`; it does not raise. Test it with `is_ok` / `is_err` from `uncode.result`.
+- **A task that blocks holds the whole worker.** The worker runs on one event loop: a task function that waits without `await` (a file lock, a long computation, the keeper's `act`) lets nothing else run, whatever `concurrency` says. Put such work in a thread: `await asyncio.to_thread(...)`.
+- **Around the keeper's `act`, leave `retries` at 0.** A failure recorded by `act` is final, so a second try from the worker is always refused. Ask the keeper for several tries instead.
+- **A timeout around `act` does not stop the effect.** The submitter is answered, the thread carries on, and the effect still happens (see "Not stopped, only abandoned").
+
 ### Rules added for what reading had found (25 Nov 2026)
 Three of the faults found by reading the code were things the model could say and had not. They are now rules, on the same model.
 - **A stop always ends.** From a worker that is idle or running, after `stop` and the end of each running task, however each ends, the worker is stopped. Nobody waits on `stop` for ever.
