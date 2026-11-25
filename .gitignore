@@ -4,6 +4,7 @@ packages/
 .env
 *.log
 __pycache__/
+examples/release-bot/work/
 *.pyc
 target/
 .claude/

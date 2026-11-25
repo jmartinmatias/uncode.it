@@ -239,6 +239,13 @@ def verify(found, wheel):
         if "ALL PASSED" not in out:
             sys.exit("examples/agent-harness did not pass against the installed package:\n" + out[-2000:])
 
+        # 2c. the third outside user's program: the release bot, with a few of its random-kill trials
+        bot = os.path.join(tmp, "release-bot")
+        shutil.copytree(os.path.join(ROOT, "examples", "release-bot"), bot, ignore=shutil.ignore_patterns("__pycache__", "work"))
+        out = run([py, "-B", "test_releasebot.py", "6"], bot, env)
+        if " 0 failed" not in out:
+            sys.exit("examples/release-bot did not pass against the installed package:\n" + out[-2000:])
+
         # 3. the bricks' own tests, against the installed copy: the test files are copied next to it
         tree = os.path.join(where, *TREE)
         shutil.copy(os.path.join(SRC, "conftest.py"), tree)
@@ -269,7 +276,7 @@ def main(argv):
     print(f"built {os.path.relpath(wheel, ROOT)}: {len(found)} bricks of levels {LEVELS[0]} to {LEVELS[-1]}, {os.path.getsize(wheel) // 1024} KB")
     if "--verify" in argv:
         n, ran, skipped, total = verify(found, wheel)
-        print(f"verified from an empty folder: {n} bricks import; a small program with keeper, worker, queue and retry runs; examples/agent-harness passes; "
+        print(f"verified from an empty folder: {n} bricks import; a small program with keeper, worker, queue and retry runs; examples/agent-harness and examples/release-bot pass; "
               f"the own tests of {ran} bricks pass against the installed copy, {total} tests ({skipped} not run: they read fixture files from the checkout)")
     return 0
 

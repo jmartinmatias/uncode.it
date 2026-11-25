@@ -52,7 +52,9 @@ Where:
   way: a writer that died before its save changed nothing.
 - `init` and `open_log` make the log appear whole or not at all, and never replace a log that is
   there, however many programs start at the same moment. A program that may be the first to run
-  calls `open_log(path)` once before anything else; the other calls refuse a path with no log. When `change` fails nothing is saved and the lock is released.
+  calls `open_log(path)` once before anything else; the other calls refuse a path with no log.
+  A program killed in the instant it creates the log can leave a `<path>.new.<numbers>` file beside
+  it (seen in 2 of 56 kills of the release bot example). It is never read and can be deleted. When `change` fails nothing is saved and the lock is released.
 - `now` is the clock, but never earlier than the last record, so a machine whose clock jumps back
   cannot make the log refuse its own next record.
 - `act` is the at-most-once pattern:

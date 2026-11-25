@@ -235,7 +235,7 @@ from uncode.worker import worker
 from uncode import keeper
 ```
 
-The build installs the file in a new environment and, from an empty folder, imports all 81 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/`, and runs the bricks' own tests against the installed copy (2,627 tests of 78 bricks; keeper's, toolbox's and kept-machine's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+The build installs the file in a new environment and, from an empty folder, imports all 81 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/` and `examples/release-bot/`, and runs the bricks' own tests against the installed copy (2,627 tests of 78 bricks; keeper's, toolbox's and kept-machine's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
 
 Bricks that can refuse or fail hand back a result, `Ok(value)` or `Err(error)`. Test it with `is_ok` and `is_err` from `uncode.result`, or simply `if result:` (an `Ok` is a yes whatever it holds, an `Err` is a no), and read `.value` or `.error`.
 
@@ -312,11 +312,13 @@ python3 <checkout>/implementations/lunna/lunna.py test mine.lunna
 
 nolo is a small language for agents whose every tool call goes through the gate: `python3 implementations/nolo/nolo.py test implementations/nolo/examples/median.nolo`; `specs/nolo/` describes it. The "Reasoning" column of the table above is not code: each brick has `implementations/reasoning/level-N/<name>/pattern.md`, the same idea written for a person or a model to think with.
 
-### Two whole programs
+### Three whole programs
 
 `examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
 
 `examples/agent-harness/` is the second, written against the installed Python package: a supervised agent whose every tool call goes through the gate, with a state machine for its workflow, two calls at a time, and a restart that repeats nothing. Its README lists what an agent harness still has to write itself. That list is what two level 5 bricks were then written to do: the toolbox (`uncode.toolbox`: one request per key, the whole story of each call, "run everything allowed, two at a time") and the kept-machine (`uncode.kept_machine`: the workflow's state machine recorded in the same log, so a restart finds it where it was). The harness is now written on both, with 36% less code talking to the bricks.
+
+`examples/release-bot/` is the third: a bot that ships a version (checks, version, a publish that needs a signed approval, an announcement), whose test kills it at random moments and runs two bots on one log. Its outside user's report led to tools that are safe to repeat after a kill (`repeatable`), tools bound to a stage of the workflow (`only_if`, with the kept-machine's `only_in`), a tool's outcome moving the workflow once (`send_outcome`), a safe start (`keeper.open_log`) and locks that say who left them (`keeper.clear_dead_lock`). On the rewritten bot, releases that ended failed under random kills went from 15 of 40 to 2, and both were kills inside the publish itself, where a person must look.
 
 
 ## L6: The Self-Building Factory
