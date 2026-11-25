@@ -15,6 +15,34 @@ pub fn calls(start: (State, u32), calls: &[Try]) -> (State, u32) {
     calls.iter().fold(start, step_try)
 }
 
+/// A request has ended: it is done or failed, and nothing will run under it again.
+pub fn ended(s: State) -> bool {
+    matches!(s, State::Done | State::Failed)
+}
+
+/// Calling a repeatable tool again with its key: the requests filed under the key, oldest first.
+/// If the newest was left started it is closed as failed and one new request is filed, allowed.
+pub fn again(mut requests: Vec<State>) -> Vec<State> {
+    if requests.last() == Some(&State::Started) {
+        *requests.last_mut().unwrap() = State::Failed;
+        requests.push(State::Allowed);
+    }
+    requests
+}
+
+/// The process dies while the newest request runs: it is left started.
+pub fn death(mut requests: Vec<State>) -> Vec<State> {
+    if requests.last() == Some(&State::Allowed) {
+        *requests.last_mut().unwrap() = State::Started;
+    }
+    requests
+}
+
+/// Every request of the key but the newest has ended.
+pub fn one_open(requests: &[State]) -> bool {
+    requests.iter().rev().skip(1).all(|&s| ended(s))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +81,41 @@ mod tests {
                     }
                     // toolbox_only_a_death_leaves_it_started
                     assert_eq!(calls((State::Allowed, 0), &[call]).0 == State::Started, dies);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeatable_call_is_asked_again_only_after_a_death() {
+        let states = [State::Waiting, State::Allowed, State::Started, State::Done, State::Failed];
+        // every list of up to four requests whose older ones have ended
+        for len in 0..=4usize {
+            for code in 0..5usize.pow(len as u32) {
+                let rs: Vec<State> = (0..len).map(|i| states[code / 5usize.pow(i as u32) % 5]).collect();
+                if !one_open(&rs) {
+                    continue;
+                }
+                let after = again(rs.clone());
+                if rs.last() == Some(&State::Started) {
+                    // toolbox_again_closes_the_old_and_files_one
+                    assert_eq!(after.len(), rs.len() + 1);
+                    assert_eq!(after[rs.len() - 1..], [State::Failed, State::Allowed]);
+                    assert_eq!(after[..rs.len() - 1], rs[..rs.len() - 1]);
+                } else {
+                    assert_eq!(after, rs); // toolbox_again_only_after_a_death
+                }
+                assert!(one_open(&after)); // toolbox_again_keeps_one_open
+                assert!(one_open(&death(rs.clone()))); // toolbox_death_keeps_one_open
+                for (i, s) in rs.iter().enumerate() {
+                    if *s == State::Done {
+                        assert_eq!(after[i], State::Done); // toolbox_again_keeps_what_was_done
+                    }
+                }
+                // toolbox_again_after_any_number_of_deaths: deaths and calls in every order of six steps
+                for steps in 0..2u32.pow(6) {
+                    let end = (0..6).fold(rs.clone(), |r, i| if steps >> i & 1 == 1 { death(r) } else { again(r) });
+                    assert!(one_open(&end));
                 }
             }
         }

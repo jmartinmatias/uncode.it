@@ -14,3 +14,22 @@ law keys_are_never_asked_twice(keys: List, more: List) = nodup(fold(more + keys,
 law call_repeated_stays_within_the_tries(k: Int, seed: Int, size: Int, n: Int, xs: List) = k_run_tries({runs: 0, state: k_state(k)}, k_try_events(seed, size, small(n) + 1, xs)).runs <= small(n) + 1 proved "toolbox_call_repeated_stays_within_the_tries"
 law not_allowed_never_runs(k: Int, n: Int, seed: Int, size: Int, limit: Int, xs: List) = let st = k_state(k) in st == "allowed" || k_run_tries({runs: n, state: st}, t_calls(seed, size, small(limit) + 1, xs)) == {runs: n, state: st} proved "toolbox_not_allowed_never_runs"
 law only_a_death_leaves_it_started(n: Int, limit: Int, dies: Bool, xs: List) = k_step_try({runs: n, state: "allowed"}, {dies: dies, kind: "act", limit: small(limit), outs: xs}).state == "started" == dies proved "toolbox_only_a_death_leaves_it_started"
+# A repeatable tool: the requests filed under one key, oldest first, each with where it stands.
+fn t_last(rs) = fold(rs, nothing, (a, x) => x)
+fn t_but_last(rs) = take(rs, len(rs) - 1)
+fn t_ended(s) = s == "done" || s == "failed"
+fn t_again(rs) = if len(rs) > 0 && t_last(rs) == "started" then t_but_last(rs) + ["failed", "allowed"] else rs
+fn t_death(rs) = if len(rs) > 0 && t_last(rs) == "allowed" then t_but_last(rs) + ["started"] else rs
+fn t_one_open(rs) = fold(t_but_last(rs), true, (a, s) => a && t_ended(s))
+# Requests of one key made from numbers: older ones ended, the newest anything.
+fn t_key(seed, size, k) = if nat(size) % 4 == 0 then [] else map(range(nat(size) % 4 - 1), i => if (nat(seed) + i) % 2 == 0 then "failed" else "done") + [k_state(k)]
+fn t_life(rs, steps) = fold(steps, rs, (r, d) => if d then t_death(r) else t_again(r))
+fn t_nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+test "a call left started is closed and asked again; a second look changes nothing" = t_again(["failed", "started"]) == ["failed", "failed", "allowed"] && t_again(t_again(["started"])) == ["failed", "allowed"]
+test "done, failed, waiting and allowed calls are left as they are" = t_again(["done"]) == ["done"] && t_again(["failed"]) == ["failed"] && t_again(["waiting"]) == ["waiting"] && t_again(["allowed"]) == ["allowed"] && t_again([]) == []
+law again_only_after_a_death(seed: Int, size: Int, k: Int) = let rs = t_key(seed, size, k) in len(rs) > 0 && t_last(rs) == "started" || t_again(rs) == rs proved "toolbox_again_only_after_a_death"
+law again_closes_the_old_and_files_one(seed: Int, size: Int) = let rs = t_key(seed, nat(size) % 3 + 1, 2) in t_again(rs) == t_but_last(rs) + ["failed", "allowed"] && len(t_again(rs)) == len(rs) + 1 proved "toolbox_again_closes_the_old_and_files_one"
+law again_keeps_one_open(seed: Int, size: Int, k: Int) = t_one_open(t_again(t_key(seed, size, k))) proved "toolbox_again_keeps_one_open"
+law death_keeps_one_open(seed: Int, size: Int, k: Int) = t_one_open(t_death(t_key(seed, size, k))) proved "toolbox_death_keeps_one_open"
+law again_after_any_number_of_deaths(seed: Int, size: Int, k: Int, a: Bool, b: Bool, c: Bool, d: Bool, e: Bool) = t_one_open(t_life(t_key(seed, size, k), [a, b, c, d, e, a, c])) proved "toolbox_again_after_any_number_of_deaths"
+law again_keeps_what_was_done(seed: Int, size: Int, k: Int, i: Int) = let rs = t_key(seed, size, k) in let j = nat(i) % 4 in t_nth(rs, j) != "done" || t_nth(t_again(rs), j) == "done" proved "toolbox_again_keeps_what_was_done"

@@ -22,7 +22,11 @@ import * as keeper from '../../level-4/keeper/index';
 
 export class ToolboxError extends Error {}
 export type Rules = gate.Rules;
-export interface Tool { fn: (args: unknown) => unknown; rule: string; attempts?: number; waitMs?: number }
+/** repeatable: the tool may safely run more than once for one call, even at the same moment. */
+export interface Tool { fn: (args: unknown) => unknown; rule: string; attempts?: number; waitMs?: number; repeatable?: boolean }
+export const LEFT_STARTED = 'left started with no outcome; the tool is repeatable, so the call was asked again';
+// Requests this process is running right now: alive, not left behind, so never asked again from here.
+const running = new Set<string>();
 export interface Story {
   id: string; who: string; key: string | null; tool: string; args: unknown; status: gate.Status; asked_at: string;
   approved_by: string[]; denied_by: string | null; started_at: string | null; ended_at: string | null;
@@ -99,9 +103,9 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   for (const [name, tool] of Object.entries(tools ?? {})) {
     if (typeof tool !== 'object' || tool === null || typeof tool.fn !== 'function') throw new ToolboxError(`toolbox: tool '${name}' needs a function: { fn, rule }`);
     if (!Object.prototype.hasOwnProperty.call(rules, tool.rule)) throw new ToolboxError(`toolbox: tool '${name}' names the rule '${tool.rule}', which the rules do not have`);
-    const unknown = Object.keys(tool).filter((o) => !['fn', 'rule', 'attempts', 'waitMs'].includes(o)).sort();
-    if (unknown.length) throw new ToolboxError(`toolbox: tool '${name}' has the unknown option '${unknown[0]}'; the options are fn, rule, attempts, waitMs`);
-    kept.set(name, { fn: tool.fn, rule: tool.rule, attempts: whole(tool.attempts), waitMs: typeof tool.waitMs === 'number' && tool.waitMs > 0 ? tool.waitMs : 0 });
+    const unknown = Object.keys(tool).filter((o) => !['fn', 'rule', 'attempts', 'waitMs', 'repeatable'].includes(o)).sort();
+    if (unknown.length) throw new ToolboxError(`toolbox: tool '${name}' has the unknown option '${unknown[0]}'; the options are fn, rule, attempts, waitMs, repeatable`);
+    kept.set(name, { fn: tool.fn, rule: tool.rule, attempts: whole(tool.attempts), waitMs: typeof tool.waitMs === 'number' && tool.waitMs > 0 ? tool.waitMs : 0, repeatable: tool.repeatable === true });
   }
   const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
   const own = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));
@@ -124,10 +128,10 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
           const d = callData(q);
           if (q.who === who && d && d.key === key) {
             if (d.tool !== tool || hash(d.args ?? null) !== fingerprint) throw new ToolboxError(`toolbox: the key '${key}' was already used for a different call`);
-            id = q.id;
-            return log;
+            id = q.id; // the newest request with this key: a repeatable call may have been asked again
           }
         }
+        if (id) return log;
       }
       const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), data);
       id = head(next);
@@ -140,11 +144,27 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     const q = guard(() => keeper.find(path, rules, id));
     if (!mine(q)) throw new ToolboxError("toolbox: that request is not one of this toolbox's");
     const tool = kept.get(callData(q)!.tool)!;
+    const mark = path + '\n' + q.id;
+    running.add(mark);
     try {
       return await keeper.act(path, rules, q.id, (r) => tool.fn((r.data as CallData).args), at, { attempts: tool.attempts, waitMs: tool.waitMs });
     } catch (e) {
       throw new ToolboxError((e as Error).message);
+    } finally {
+      running.delete(mark);
     }
+  };
+
+  // A call of a repeatable tool was left started: close it as failed and ask once more under the
+  // same key, in one write. If someone else got there first, nothing is written.
+  const askAgain = (id: string, tool: string, args: unknown, key: string, at?: string): string => {
+    guard(() => keeper.update(path, (log: Chain) => {
+      const q = gate.requests(rules, log).find((r) => r.id === id)!;
+      if (q.status !== 'started' || running.has(path + '\n' + id)) return log;
+      const when = keeper.now(log, at);
+      return gate.request(rules, gate.fail(rules, log, id, when, LEFT_STARTED), who, tool, kept.get(tool)!.rule, when, q.data);
+    }));
+    return ask(tool, args, key, at);
   };
 
   // Run it, unless another process took it between the look and the run: then the keeper refuses,
@@ -162,7 +182,8 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     ask,
     run,
     async call(tool, args = null, key = null, at) {
-      const id = ask(tool, args, key, at);
+      let id = ask(tool, args, key, at);
+      if (key !== null && kept.get(tool)!.repeatable && storyOf(id).status === 'started') id = askAgain(id, tool, args, key, at);
       if (storyOf(id).status === 'allowed') await runIfStillAllowed(id, at);
       return storyOf(id);
     },

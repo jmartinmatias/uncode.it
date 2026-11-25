@@ -22,6 +22,7 @@ A tool is a function of one argument, the `args` given to `ask`, which must be p
 """
 import importlib.util
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
@@ -49,6 +50,13 @@ def _whole(n: Any) -> int:
         return 1
 
 
+LEFT_STARTED = "left started with no outcome; the tool is repeatable, so the call was asked again"
+# Requests this process is running right now. A started request in here is alive, not left behind,
+# so it is never asked again from this process, whichever toolbox or thread looks at it.
+_RUNNING: set = set()
+_RUNNING_LOCK = threading.Lock()
+
+
 class Toolbox:
     def __init__(self, path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]):
         if not isinstance(who, str) or not who:
@@ -57,14 +65,14 @@ class Toolbox:
         for name, tool in (tools or {}).items():
             if not isinstance(tool, dict) or not callable(tool.get("fn")):
                 raise ToolboxError(f"toolbox: tool {name!r} needs a function: {{'fn': ..., 'rule': ...}}")
-            unknown = sorted(set(tool) - {"fn", "rule", "attempts", "wait_ms"})
+            unknown = sorted(set(tool) - {"fn", "rule", "attempts", "wait_ms", "repeatable"})
             if unknown:
                 # Until 25 Nov 2026 an option it did not know was dropped without a word: "wait" for "wait_ms" gave no wait.
-                raise ToolboxError(f"toolbox: tool {name!r} has the unknown option {unknown[0]!r}; the options are fn, rule, attempts, wait_ms")
+                raise ToolboxError(f"toolbox: tool {name!r} has the unknown option {unknown[0]!r}; the options are fn, rule, attempts, wait_ms, repeatable")
             if tool.get("rule") not in rules:
                 raise ToolboxError(f"toolbox: tool {name!r} names the rule {tool.get('rule')!r}, which the rules do not have")
             kept[name] = {"fn": tool["fn"], "rule": tool["rule"], "attempts": _whole(tool.get("attempts", 1)),
-                          "wait_ms": tool.get("wait_ms", 0)}
+                          "wait_ms": tool.get("wait_ms", 0), "repeatable": tool.get("repeatable") is True}
         self._path, self._rules, self._who, self._tools = path, rules, who, kept
 
     # ---- asking ----
@@ -88,8 +96,9 @@ class Toolbox:
                     if q["who"] == self._who and isinstance(q.get("data"), dict) and q["data"].get("key") == key:
                         if q["data"].get("tool") != tool or q["data"].get("args") != args:
                             raise ToolboxError(f"toolbox: the key {key!r} was already used for a different call")
-                        found.append(q["id"])
-                        return log
+                        found[:] = [q["id"]]  # the newest request with this key: a repeatable call may have been asked again
+                if found:
+                    return log
             try:
                 new = _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], keeper.now(log, at), data)
             except TypeError:
@@ -108,13 +117,24 @@ class Toolbox:
         if not self._mine(q):
             raise ToolboxError("toolbox: that request is not one of this toolbox's")
         tool = self._tools[q["data"]["tool"]]
-        return self._guard(lambda: keeper.act(self._path, self._rules, q["id"], lambda r: tool["fn"](r["data"]["args"]),
-                                              at, tool["attempts"], tool["wait_ms"]))
+        mark = (os.path.abspath(self._path), q["id"])
+        with _RUNNING_LOCK:
+            _RUNNING.add(mark)
+        try:
+            return self._guard(lambda: keeper.act(self._path, self._rules, q["id"], lambda r: tool["fn"](r["data"]["args"]),
+                                                  at, tool["attempts"], tool["wait_ms"]))
+        finally:
+            with _RUNNING_LOCK:
+                _RUNNING.discard(mark)
 
     def call(self, tool: str, args: Any = None, key: Optional[str] = None, at: Optional[str] = None) -> dict:
         """Ask, then run if the gate allows it now. Gives the call's story (see history). Safe to
-        repeat with the same key: a call that is done, failed, denied or left started is not run again."""
+        repeat with the same key: a call that is done, failed, denied or left started is not run again.
+        The one exception is a tool declared repeatable: a call of it that was left started (the
+        process died while it ran) is closed as failed and asked once more under the same key."""
         rid = self.ask(tool, args, key, at)
+        if key is not None and self._tools[tool]["repeatable"] and self._status(rid) == "started":
+            rid = self._ask_again(rid, tool, args, key, at)
         if self._status(rid) == "allowed":
             self._run_if_still_allowed(rid, at)
         return self._story(rid)
@@ -141,10 +161,27 @@ class Toolbox:
 
     def stuck(self) -> List[dict]:
         """Calls left started with no outcome: the process died while the tool ran. They are not
-        run again; a person finds out what happened and calls the keeper's resolve."""
+        run again; a person finds out what happened and calls the keeper's resolve. (A call of a
+        repeatable tool with a key is asked again by the next call with that key instead.)"""
         return [s for s in self.history() if s["status"] == "started"]
 
     # ---- inside ----
+    def _ask_again(self, rid: str, tool: str, args: Any, key: str, at: Optional[str]) -> str:
+        """A call of a repeatable tool was left started: close it as failed and ask once more under
+        the same key, in one write. If someone else got there first, nothing is written."""
+        def change(log):
+            q = next(r for r in _gate.requests(self._rules, log) if r["id"] == rid)
+            with _RUNNING_LOCK:
+                alive = (os.path.abspath(self._path), rid) in _RUNNING
+            if q["status"] != "started" or alive:
+                return log
+            when = keeper.now(log, at)
+            log = _gate.fail(self._rules, log, rid, when, LEFT_STARTED)
+            return _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], when, q["data"])
+
+        self._guard(lambda: keeper.update(self._path, change))
+        return self.ask(tool, args, key, at)
+
     def _run_if_still_allowed(self, rid: str, at: Optional[str]) -> None:
         """Run it, unless another process took it between the look and the run: then the keeper
         refuses, which is right, and the story says what happened. Any other refusal is passed on."""
@@ -208,5 +245,6 @@ def history(path: str, rules: Dict[str, Any], who: Optional[str] = None) -> List
 
 def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]) -> Toolbox:
     """A toolbox for `who` on the keeper log at `path` (made with the keeper's init).
-    tools: {name: {"fn": function of args, "rule": rule name, "attempts": 1, "wait_ms": 0}}."""
+    tools: {name: {"fn": function of args, "rule": rule name, "attempts": 1, "wait_ms": 0, "repeatable": False}}.
+    repeatable: True says the tool may safely run more than once for one call, even at the same moment."""
     return Toolbox(path, rules, who, tools)

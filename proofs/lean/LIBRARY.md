@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 301 definitions and 762 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 307 definitions and 768 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1555,7 +1555,7 @@ Theorems:
 
 ## Level 5: toolbox, kept-machine
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 2 definitions, 12 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 8 definitions, 18 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -1564,6 +1564,12 @@ Theorems:
 Definitions:
 
 - `tAsk`: Ask with a key: the keys in the log afterwards.
+- `TKey`: The requests filed under one key, oldest first, each with where it stands.
+- `tEnded`: A request has ended: it is done or failed, and nothing will run under it again.
+- `tAgain`: Calling a repeatable tool again with its key: if the newest request was left started, it is closed as failed and one new request is filed.
+- `tOneOpen`: Every request of the key but the newest has ended: at most one can still run, and it is the newest.
+- `tDeath`: The process dies while the newest request runs: it is left started.
+- `tLife`: Deaths and calls in any order, `true` a death and `false` a call that asks again.
 
 Theorems:
 
@@ -1574,6 +1580,12 @@ Theorems:
 - `toolbox_not_allowed_never_runs`: A call that is not allowed runs nothing: on a request that is waiting, started, done or failed, `act` changes neither the state nor the count, however often it is called.
 - `toolbox_only_a_death_leaves_it_started`: Only a death leaves a call started: a call that comes back leaves its request done or failed.
 - `toolbox_never_more_than_the_limit_at_once`: Running what is allowed a few at a time never has more than the limit running at once.
+- `toolbox_again_only_after_a_death`: Only a call left started is asked again: a newest request that is waiting, allowed, done or failed is left exactly as it is, and so is a key never asked.
+- `toolbox_again_closes_the_old_and_files_one`: Asking again closes the one left started and files exactly one new request, allowed to run.
+- `toolbox_again_keeps_one_open`: At most one request of a key can still run, and it is the newest: asking again keeps that so.
+- `toolbox_death_keeps_one_open`: A death changes only the newest request, so the older ones stay ended.
+- `toolbox_again_after_any_number_of_deaths`: However many deaths, and however the calls fall between them: at most one request of the key can still run, and it is the newest.
+- `toolbox_again_keeps_what_was_done`: A request that is done is never asked again and never changed: what was done stays done.
 
 ### kept-machine: a state machine that is where it was after a restart
 

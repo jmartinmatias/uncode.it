@@ -34,6 +34,34 @@ type Tool struct {
 	Rule     string
 	Attempts int
 	Wait     time.Duration
+	// Repeatable says the tool may safely run more than once for one call, even at the same
+	// moment. A call of it left started by a dead process is asked again by the next Call with its key.
+	Repeatable bool
+}
+
+// LeftStarted is the reason recorded when a call of a repeatable tool is closed and asked again.
+const LeftStarted = "left started with no outcome; the tool is repeatable, so the call was asked again"
+
+// Requests this process is running right now: alive, not left behind, so never asked again from here.
+var (
+	running   = map[string]bool{}
+	runningMu sync.Mutex
+)
+
+func isRunning(mark string) bool {
+	runningMu.Lock()
+	defer runningMu.Unlock()
+	return running[mark]
+}
+
+func setRunning(mark string, on bool) {
+	runningMu.Lock()
+	defer runningMu.Unlock()
+	if on {
+		running[mark] = true
+	} else {
+		delete(running, mark)
+	}
 }
 
 // Story is everything the log says about one call. A Key of "" means the call was asked without one.
@@ -117,9 +145,11 @@ func (b *Toolbox) Ask(tool string, args any, key string, at ...string) (string, 
 					if seen, _ := hash.Hash(qArgs); qTool != tool || seen != fingerprint {
 						return nil, fmt.Errorf("toolbox: the key %q was already used for a different call", key)
 					}
-					id = q.ID
-					return log, nil
+					id = q.ID // the newest request with this key: a repeatable call may have been asked again
 				}
+			}
+			if id != "" {
+				return log, nil
 			}
 		}
 		next, err := gate.Request(b.rules, log, b.who, tool, t.Rule, keeper.Now(log, at...), map[string]any{"tool": tool, "args": args, "key": keyValue})
@@ -144,6 +174,9 @@ func (b *Toolbox) Run(id string, at ...string) (keeper.Outcome, error) {
 	if q.Who != b.who || !isCall || !mine {
 		return keeper.Outcome{}, errors.New("toolbox: that request is not one of this toolbox's")
 	}
+	mark := b.path + "\n" + q.ID
+	setRunning(mark, true)
+	defer setRunning(mark, false)
 	return keeper.ActWith(b.path, b.rules, q.ID, func(r gate.RequestInfo) (any, error) {
 		_, args, _, _ := callData(r)
 		return tool.Fn(args)
@@ -158,6 +191,36 @@ func (b *Toolbox) runIfStillAllowed(id string, at ...string) error {
 		return nil
 	}
 	return err
+}
+
+// askAgain closes a call of a repeatable tool that was left started, as failed, and asks once
+// more under the same key, in one write. If someone else got there first, nothing is written.
+func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) (string, error) {
+	_, err := keeper.Update(b.path, func(log []chain.Link) ([]chain.Link, error) {
+		requests, err := gate.Requests(b.rules, log)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range requests {
+			if q.ID != id {
+				continue
+			}
+			if q.Status != gate.Started || isRunning(b.path+"\n"+id) {
+				return log, nil
+			}
+			when := keeper.Now(log, at...)
+			closed, err := gate.Fail(b.rules, log, id, when, LeftStarted)
+			if err != nil {
+				return nil, err
+			}
+			return gate.Request(b.rules, closed, b.who, tool, b.tools[tool].Rule, when, q.Data)
+		}
+		return log, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return b.Ask(tool, args, key, at...)
 }
 
 func (b *Toolbox) story(id string) (Story, error) {
@@ -180,6 +243,14 @@ func (b *Toolbox) Call(tool string, args any, key string, at ...string) (Story, 
 	s, err := b.story(id)
 	if err != nil {
 		return Story{}, err
+	}
+	if key != "" && b.tools[tool].Repeatable && s.Status == gate.Started {
+		if id, err = b.askAgain(id, tool, args, key, at...); err != nil {
+			return Story{}, err
+		}
+		if s, err = b.story(id); err != nil {
+			return Story{}, err
+		}
 	}
 	if s.Status == gate.Allowed {
 		if err := b.runIfStillAllowed(id, at...); err != nil {

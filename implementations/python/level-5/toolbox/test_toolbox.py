@@ -270,3 +270,136 @@ def test_an_unknown_tool_option_is_refused(path):
     with pytest.raises(t.ToolboxError, match="unknown option 'wait'.*wait_ms"):
         t.toolbox(path, RULES, "agent:a", {"note": {"fn": lambda a: a, "rule": "free", "attempts": 3, "wait": 200}})
     assert t.toolbox(path, RULES, "agent:a", {"note": {"fn": lambda a: a, "rule": "free", "attempts": 3, "wait_ms": 1}})
+
+
+# ---- a tool declared repeatable (toolbox_again_*) ----
+def _leave_started(path, box, tool, args, key):
+    rid = box.ask(tool, args, key=key)
+    k.update(path, lambda log: k.gate.start(RULES, log, rid, k.now(log)))  # what a death during the tool leaves
+    return rid
+
+
+def test_rule_a_repeatable_call_left_started_is_asked_again_and_runs(path):
+    ran = []
+    box = box_with(path, ran, repeatable=True)
+    old = _leave_started(path, box, "note", {"n": 7}, "k")
+    story = box.call("note", {"n": 7}, key="k")
+    assert story["status"] == "done" and story["id"] != old and ran == [{"n": 7}]
+    stories = box.history()
+    assert [(s["key"], s["status"]) for s in stories] == [("k", "failed"), ("k", "done")]
+    assert stories[0]["reason"] == t.LEFT_STARTED and box.stuck() == []
+    size = len(k.load(path))
+    assert box.call("note", {"n": 7}, key="k")["id"] == story["id"] and ran == [{"n": 7}] and len(k.load(path)) == size
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_rule_only_a_call_left_started_is_asked_again(path):
+    """Done, failed, denied and waiting calls of a repeatable tool stay as they are."""
+    ran = []
+    box = t.toolbox(path, RULES, "agent:a", {
+        "note": {"fn": lambda a: ran.append(a) or {"did": a}, "rule": "free", "repeatable": True},
+        "bad": {"fn": lambda a: 1 / 0, "rule": "free", "repeatable": True},
+        "pay": {"fn": lambda a: ran.append(a), "rule": "money", "repeatable": True}})
+    done = box.call("note", 1, key="d")
+    failed = box.call("bad", 1, key="f")
+    waiting = box.call("pay", 1, key="w")
+    denied_id = box.ask("pay", 2, key="x")
+    k.answer(path, RULES, "deny", denied_id, "person:ana", SK)
+    size = len(k.load(path))
+    again = [box.call("note", 1, key="d"), box.call("bad", 1, key="f"), box.call("pay", 1, key="w"), box.call("pay", 2, key="x")]
+    assert [s["id"] for s in again] == [done["id"], failed["id"], waiting["id"], denied_id]
+    assert [s["status"] for s in again] == ["done", "failed", "waiting", "denied"]
+    assert len(k.load(path)) == size and ran == [1]
+
+
+def test_rule_at_most_one_request_of_a_key_is_open_and_it_is_the_newest(path):
+    ran = []
+    box = box_with(path, ran, repeatable=True)
+    for deaths in range(1, 5):  # four deaths in a row, each found by the next start
+        rid = box.ask("note", 1, key="k")
+        k.update(path, lambda log: k.gate.start(RULES, log, rid, k.now(log)))
+        box._ask_again(rid, "note", 1, "k", None)
+        assert [s["status"] for s in box.history()] == ["failed"] * deaths + ["allowed"]
+    assert box.call("note", 1, key="k")["status"] == "done" and ran == [1]
+    assert [s["status"] for s in box.history()] == ["failed"] * 4 + ["done"]
+
+
+def test_a_tool_not_declared_repeatable_still_needs_a_person(path):
+    ran = []
+    box = box_with(path, ran)
+    old = _leave_started(path, box, "note", 1, "k")
+    story = box.call("note", 1, key="k")
+    assert story["id"] == old and story["status"] == "started" and ran == [] and box.stuck() == [story]
+
+
+def test_a_repeatable_tool_under_an_approval_rule_needs_a_new_approval(path):
+    ran = []
+    box = t.toolbox(path, RULES, "agent:a", {"pay": {"fn": lambda a: ran.append(a), "rule": "money", "repeatable": True}})
+    rid = box.ask("pay", 9, key="p")
+    k.answer(path, RULES, "approve", rid, "person:ana", SK)
+    k.update(path, lambda log: k.gate.start(RULES, log, rid, k.now(log)))
+    story = box.call("pay", 9, key="p")
+    assert story["status"] == "waiting" and story["id"] != rid and ran == [] and story["approved_by"] == []
+
+
+def test_two_callers_finding_one_call_left_started_ask_again_once(path):
+    ran, lock = [], threading.Lock()
+
+    def note(args):
+        with lock:
+            ran.append(args)
+        time.sleep(0.05)
+        return {"did": args}
+
+    boxes = [t.toolbox(path, RULES, "agent:a", {"note": {"fn": note, "rule": "free", "repeatable": True}}) for _ in range(4)]
+    _leave_started(path, boxes[0], "note", 1, "k")
+    threads = [threading.Thread(target=lambda b=b: b.call("note", 1, key="k")) for b in boxes]
+    [th.start() for th in threads]
+    [th.join() for th in threads]
+    assert [s["status"] for s in boxes[0].history()] == ["failed", "done"] and ran == [1]
+
+
+def test_a_restart_in_another_process_finishes_a_repeatable_step_by_itself(tmp_path):
+    """The case the third outside user met: a kill inside a harmless step ended the whole job until a person looked."""
+    work = str(tmp_path)
+    program = """
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("tb", sys.argv[1]); tb = importlib.util.module_from_spec(spec); spec.loader.exec_module(tb)
+work = sys.argv[2]
+log = os.path.join(work, "log.json")
+tb.keeper.open_log(log)
+def append(args):
+    if args == 2 and not os.path.exists(os.path.join(work, "died")):
+        open(os.path.join(work, "died"), "w").close()
+        os._exit(3)
+    with open(os.path.join(work, "out.txt"), "a") as fh:
+        fh.write(str(args) + "\\n")
+    return args
+box = tb.toolbox(log, {"free": {"approval": False}}, "agent:a", {"append": {"fn": append, "rule": "free", "repeatable": True}})
+for n in (1, 2, 3):
+    if box.call("append", n, key="step-%d" % n)["status"] != "done":
+        sys.exit(4)
+"""
+    run = lambda: subprocess.run([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), work]).returncode
+    assert run() == 3      # killed in the middle of step 2
+    assert run() == 0      # the restart: step 1 is not repeated, step 2 is asked again and runs, step 3 follows
+    assert open(os.path.join(work, "out.txt")).read().split() == ["1", "2", "3"]
+    log = os.path.join(work, "log.json")
+    assert [(s["key"], s["status"]) for s in t.history(log, {"free": {"approval": False}})] == [
+        ("step-1", "done"), ("step-2", "failed"), ("step-2", "done"), ("step-3", "done")]
+    assert run() == 0 and open(os.path.join(work, "out.txt")).read().split() == ["1", "2", "3"]  # a third run changes nothing
+
+
+def test_shared_head_asking_again_gives_the_same_log_in_every_language(path):
+    import json
+    with open(os.path.join(FIXTURE, "fixture-rules.json")) as fh:
+        rules = json.load(fh)
+    box = t.toolbox(path, rules, "agent:a", {"note": {"fn": lambda a: {"did": a}, "rule": "free", "repeatable": True}})
+    rid = box.ask("note", {"n": 1}, "a", T[0])
+    k.update(path, lambda log: k.gate.start(rules, log, rid, T[1]))  # the death
+    assert box.call("note", {"n": 1}, "a", T[2])["status"] == "done"
+    head = k._chain.head(k.load(path))
+    fixture = os.path.join(FIXTURE, "fixture-head-again.txt")
+    if not os.path.exists(fixture) and os.environ.get("UNCODE_WRITE_FIXTURE"):
+        open(fixture, "w").write(head + "\n")
+    assert head == open(fixture).read().strip()

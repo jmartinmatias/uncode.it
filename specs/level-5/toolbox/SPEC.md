@@ -12,7 +12,7 @@ adds the things two outside users each had to write by hand.
 ## Interface (pseudocode)
 ```
 toolbox(path, rules, who, tools)            → Toolbox
-  tools: { name: { fn, rule, attempts?, wait? } }      fn takes the args of a call and gives a result, or fails
+  tools: { name: { fn, rule, attempts?, wait?, repeatable? } }      fn takes the args of a call and gives a result, or fails
 
 box.ask(tool, args?, key?, at?)             → request id     one request per key
 box.run(id, at?)                            → { ok, result } or { ok, reason }     refused unless allowed
@@ -38,6 +38,17 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 - **`call` is safe to repeat.** It asks, and runs the tool only if the request is allowed now.
   A call that is done, failed, denied, waiting or left started is not run; `call` gives its story.
   After an approval, the next `call` with the same key runs it.
+- **A repeatable tool gets past a death by itself** (25 Nov 2026). `repeatable` is the tool
+  author's promise that the tool may safely run more than once for one call, even at the same
+  moment: reading, checking, sending something the receiver takes only once. When `call` with a
+  key finds its request left started, and the tool is repeatable, it closes that request as
+  failed ("left started with no outcome; the tool is repeatable, so the call was asked again")
+  and files one new request under the same key, in one write; that one then goes through the
+  gate like any other. So a tool under an approval rule needs a new approval. Without a key,
+  or without `repeatable`, nothing changes: a call left started waits for a person.
+  A process never asks again a call it is itself running. Two processes of the same asker using
+  the same key at the same moment can: the one still running then finds its request closed
+  when it reports. That is what `repeatable` allows; do not declare it for a tool that must run once.
 - **Tries belong to the tool.** `attempts` and `wait` are handed to the keeper's `act`; they are
   the tool author's promise that a failed attempt leaves the outside world as it was.
 - **`run_allowed`** runs every allowed request of this toolbox, in the order they were asked,
@@ -70,14 +81,14 @@ box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> s
 box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
 box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
 ```
-The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
+The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above) and `repeatable` (True or left out); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
 
 ## Where it exists
 | Language | |
 |---|---|
 | Python | the brick (`uncode.toolbox`) |
-| TypeScript | the brick (`level-5/toolbox/index`). `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
-| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `Stuck`. An empty key means no key. The same steps give the same head as in Python and TypeScript |
+| TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
+| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `Stuck`; `Tool{Repeatable: true}`. An empty key means no key. The same steps give the same head as in Python and TypeScript |
 | lunna | the model the rules are proved on |
 | Rust | the model the rules are proved on (`level-5/src/toolbox.rs`), as lunna; not the brick, which reads and writes a file |
 
@@ -92,6 +103,14 @@ not proved.
 - **A call that is not allowed runs nothing:** waiting and denied calls never run, however often
   they are called.
 - **Only a death leaves a call started.**
+- **Only a call left started is asked again** (a repeatable tool, added 25 Nov 2026): a newest
+  request that is waiting, allowed, done or failed is left exactly as it is.
+- **Asking again closes the one left started and files exactly one new request.**
+- **At most one request of a key can still run, and it is the newest,** through any number of
+  deaths and calls in any order.
+- **What was done stays done:** asking again never changes a request that is done.
+- Not in the model: that a process does not ask again what it is running itself, and what two
+  processes do at the same moment. Tests cover the first in the three languages.
 - **`run_allowed` never has more than the limit running at once.**
 
 ## Measured (25 Nov 2026)

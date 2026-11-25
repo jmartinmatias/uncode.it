@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 64,
-  "theorems": 762,
-  "definitions": 301,
+  "theorems": 768,
+  "definitions": 307,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11537,6 +11537,139 @@
       "Uncode.L3.wNew",
       "Uncode.L3.wRun",
       "Uncode.L3.worker_never_over_the_limit"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "TKey",
+     "full": "Uncode.L5.TKey",
+     "says": "The requests filed under one key, oldest first, each with where it stands.",
+     "uses": [
+      "Uncode.L4.KState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tEnded",
+     "full": "Uncode.L5.tEnded",
+     "says": "A request has ended: it is done or failed, and nothing will run under it again.",
+     "uses": [
+      "Uncode.L4.KState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tAgain",
+     "full": "Uncode.L5.tAgain",
+     "says": "Calling a repeatable tool again with its key: if the newest request was left started, it is closed as failed and one new request is filed.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tOneOpen",
+     "full": "Uncode.L5.tOneOpen",
+     "says": "Every request of the key but the newest has ended: at most one can still run, and it is the newest.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey",
+      "Uncode.L5.tEnded"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_again_only_after_a_death",
+     "full": "Uncode.L5.toolbox_again_only_after_a_death",
+     "says": "Only a call left started is asked again: a newest request that is waiting, allowed, done or failed is left exactly as it is, and so is a key never asked.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey",
+      "Uncode.L5.tAgain"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_again_closes_the_old_and_files_one",
+     "full": "Uncode.L5.toolbox_again_closes_the_old_and_files_one",
+     "says": "Asking again closes the one left started and files exactly one new request, allowed to run.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey",
+      "Uncode.L5.tAgain"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_again_keeps_one_open",
+     "full": "Uncode.L5.toolbox_again_keeps_one_open",
+     "says": "At most one request of a key can still run, and it is the newest: asking again keeps that so.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey",
+      "Uncode.L5.tAgain",
+      "Uncode.L5.tEnded",
+      "Uncode.L5.tOneOpen"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tDeath",
+     "full": "Uncode.L5.tDeath",
+     "says": "The process dies while the newest request runs: it is left started.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_death_keeps_one_open",
+     "full": "Uncode.L5.toolbox_death_keeps_one_open",
+     "says": "A death changes only the newest request, so the older ones stay ended.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey",
+      "Uncode.L5.tDeath",
+      "Uncode.L5.tOneOpen"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tLife",
+     "full": "Uncode.L5.tLife",
+     "says": "Deaths and calls in any order, `true` a death and `false` a call that asks again.",
+     "uses": [
+      "Uncode.L5.TKey",
+      "Uncode.L5.tAgain",
+      "Uncode.L5.tDeath"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_again_after_any_number_of_deaths",
+     "full": "Uncode.L5.toolbox_again_after_any_number_of_deaths",
+     "says": "However many deaths, and however the calls fall between them: at most one request of the key can still run, and it is the newest.",
+     "uses": [
+      "Uncode.L5.TKey",
+      "Uncode.L5.tAgain",
+      "Uncode.L5.tDeath",
+      "Uncode.L5.tLife",
+      "Uncode.L5.tOneOpen",
+      "Uncode.L5.toolbox_again_keeps_one_open",
+      "Uncode.L5.toolbox_death_keeps_one_open"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_again_keeps_what_was_done",
+     "full": "Uncode.L5.toolbox_again_keeps_what_was_done",
+     "says": "A request that is done is never asked again and never changed: what was done stays done.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L5.TKey",
+      "Uncode.L5.tAgain"
      ]
     }
    ],

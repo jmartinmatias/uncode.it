@@ -29,6 +29,7 @@ Proved in `proofs/lean/Uncode/Level5.lean` (`toolbox_*`) on small models; the im
 - **The same number twice is one slip.**
 - **A tool that is not cleared is never used,** however often it is asked for.
 - **A use repeated is not a second use.**
+- **A job nobody finished is done again only if doing it twice is harmless,** and only by whoever has the tool's word for that. Close the old slip before writing the new one, so only one is ever open.
 - **Never more hands at work than you allowed.**
 
 ## Antidotes

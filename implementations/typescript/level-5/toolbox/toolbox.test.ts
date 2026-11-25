@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { head } from '../../level-1/chain/index';
 import { start as gateStart } from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
-import { toolbox, history, ToolboxError, Rules, Tool } from './index';
+import { toolbox, history, ToolboxError, Rules, Tool, LEFT_STARTED } from './index';
 
 let passed = 0;
 let failed = 0;
@@ -172,6 +172,50 @@ async function run() {
     keeper.answer(p, RULES, 'approve', id, 'person:ana', SK, T[2]);
     const second = await box.call('pay', { to: 'bob' }, 'p1', T[3]);
     return first.status === 'done' && second.status === 'done' && head(keeper.load(p)) === readFileSync(join(FIXTURE, 'fixture-head.txt'), 'utf8').trim();
+  });
+
+  // toolbox_again_*: a tool declared repeatable
+  const leaveStarted = (p: string, id: string, at?: string): void => { keeper.update(p, (log) => gateStart(RULES, log, id, at ?? keeper.now(log))); };
+  await test('rule: a repeatable call left started is asked again and runs; nothing else is', async () => {
+    const p = fresh(); const ran: unknown[] = [];
+    const box = boxWith(p, ran, 'agent:a', 0, { repeatable: true });
+    const old = box.ask('note', { n: 7 }, 'k');
+    leaveStarted(p, old);
+    const story = await box.call('note', { n: 7 }, 'k');
+    const stories = box.history();
+    const size = keeper.load(p).length;
+    const again = await box.call('note', { n: 7 }, 'k');
+    return story.status === 'done' && story.id !== old && ran.length === 1 && stories.map((s) => s.status).join() === 'failed,done' &&
+      stories[0].reason === LEFT_STARTED && box.stuck().length === 0 && again.id === story.id && keeper.load(p).length === size && keeper.audit(p, RULES).ok;
+  });
+  await test('rule: a tool not declared repeatable still needs a person; under an approval rule a new approval', async () => {
+    const p = fresh(); const ran: unknown[] = [];
+    const plain = boxWith(p, ran);
+    const old = plain.ask('note', 1, 'k');
+    leaveStarted(p, old);
+    const stuck = await plain.call('note', 1, 'k');
+    const box = toolbox(p, RULES, 'agent:b', { pay: { fn: (a) => { ran.push(a); return a; }, rule: 'money', repeatable: true } });
+    const id = box.ask('pay', 9, 'p');
+    keeper.answer(p, RULES, 'approve', id, 'person:ana', SK);
+    leaveStarted(p, id);
+    const pay = await box.call('pay', 9, 'p');
+    return stuck.id === old && stuck.status === 'started' && pay.status === 'waiting' && pay.id !== id && pay.approved_by.length === 0 && ran.length === 0;
+  });
+  await test('rule: callers at once ask a call left started again once, and it runs once', async () => {
+    const p = fresh(); const ran: unknown[] = [];
+    const slow = async (a: unknown): Promise<unknown> => { ran.push(a); await new Promise((r) => setTimeout(r, 30)); return { did: a }; };
+    const boxes = [0, 1, 2, 3].map(() => toolbox(p, RULES, 'agent:a', { note: { fn: slow, rule: 'free', repeatable: true } }));
+    leaveStarted(p, boxes[0].ask('note', 1, 'k'));
+    await Promise.all(boxes.map((b) => b.call('note', 1, 'k')));
+    return boxes[0].history().map((s) => s.status).join() === 'failed,done' && ran.length === 1;
+  });
+  await test('shared head: asking again gives the same log as in Python', async () => {
+    const p = fresh();
+    const box = toolbox(p, RULES, 'agent:a', { note: { fn: (a) => ({ did: a }), rule: 'free', repeatable: true } });
+    const id = box.ask('note', { n: 1 }, 'a', T[0]);
+    leaveStarted(p, id, T[1]);
+    const story = await box.call('note', { n: 1 }, 'a', T[2]);
+    return story.status === 'done' && head(keeper.load(p)) === readFileSync(join(FIXTURE, 'fixture-head-again.txt'), 'utf8').trim();
   });
 
   await test('an unknown tool option is refused, not dropped', async () => {

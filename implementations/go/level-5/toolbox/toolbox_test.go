@@ -282,3 +282,103 @@ func TestSharedHeadTheSameStepsGiveTheSameLogAsInPythonAndTypeScript(t *testing.
 		t.Errorf("head %s, want %s", got, strings.TrimSpace(string(want)))
 	}
 }
+
+// toolbox_again_*: a tool declared repeatable.
+func leaveStarted(t *testing.T, p string, rules gate.Rules, id string, at ...string) {
+	t.Helper()
+	if _, err := keeper.Update(p, func(log []chain.Link) ([]chain.Link, error) {
+		return gate.Start(rules, log, id, keeper.Now(log, at...))
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func statuses(t *testing.T, b *Toolbox) string {
+	t.Helper()
+	stories, err := b.History()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, s := range stories {
+		out = append(out, s.Status)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestRuleARepeatableCallLeftStartedIsAskedAgainAndRuns(t *testing.T) {
+	p, rules := setup(t)
+	var mu sync.Mutex
+	ran := 0
+	slow := func(args any) (any, error) {
+		mu.Lock()
+		ran++
+		mu.Unlock()
+		time.Sleep(30 * time.Millisecond)
+		return map[string]any{"did": args}, nil
+	}
+	tools := map[string]Tool{"note": {Fn: slow, Rule: "free", Repeatable: true}}
+	box, _ := New(p, rules, "agent:a", tools)
+	old, _ := box.Ask("note", 7.0, "k")
+	leaveStarted(t, p, rules, old)
+	var wg sync.WaitGroup // four callers find it at once: asked again once, run once
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b, _ := New(p, rules, "agent:a", tools)
+			if _, err := b.Call("note", 7.0, "k"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	stories, _ := box.History()
+	if statuses(t, box) != "failed,done" || ran != 1 || stories[0].Reason != LeftStarted || stories[1].ID == old {
+		t.Fatalf("stories %s, ran %d", statuses(t, box), ran)
+	}
+	before, _ := keeper.Load(p)
+	again, _ := box.Call("note", 7.0, "k")
+	after, _ := keeper.Load(p)
+	if again.ID != stories[1].ID || ran != 1 || len(after) != len(before) {
+		t.Fatal("a call that is done was touched again")
+	}
+	if stuck, _ := box.Stuck(); len(stuck) != 0 {
+		t.Fatal("still reported as stuck")
+	}
+}
+
+func TestRuleOnlyARepeatableCallLeftStartedIsAskedAgain(t *testing.T) {
+	p, rules := setup(t)
+	ran := 0
+	plain := boxWith(t, p, rules, "agent:a", &ran, 0, 1)
+	old, _ := plain.Ask("note", 1.0, "k")
+	leaveStarted(t, p, rules, old)
+	if s, err := plain.Call("note", 1.0, "k"); err != nil || s.ID != old || s.Status != gate.Started || ran != 0 {
+		t.Fatalf("a tool not declared repeatable: %v %v", s.Status, err)
+	}
+	box, _ := New(p, rules, "agent:b", map[string]Tool{"pay": {Fn: func(a any) (any, error) { ran++; return a, nil }, Rule: "money", Repeatable: true}})
+	id, _ := box.Ask("pay", 9.0, "p")
+	if _, err := keeper.Answer(p, rules, "approve", id, "person:ana", sk); err != nil {
+		t.Fatal(err)
+	}
+	leaveStarted(t, p, rules, id)
+	if s, err := box.Call("pay", 9.0, "p"); err != nil || s.Status != gate.Waiting || s.ID == id || len(s.ApprovedBy) != 0 || ran != 0 {
+		t.Fatalf("under an approval rule a new approval is needed: %v %v", s.Status, err)
+	}
+}
+
+func TestSharedHeadAskingAgainGivesTheSameLogAsInPythonAndTypeScript(t *testing.T) {
+	p, rules := setup(t)
+	box, _ := New(p, rules, "agent:a", map[string]Tool{"note": {Fn: func(a any) (any, error) { return map[string]any{"did": a}, nil }, Rule: "free", Repeatable: true}})
+	id, _ := box.Ask("note", map[string]any{"n": 1.0}, "a", ts(0))
+	leaveStarted(t, p, rules, id, ts(1))
+	if s, err := box.Call("note", map[string]any{"n": 1.0}, "a", ts(2)); err != nil || s.Status != gate.Done {
+		t.Fatal(s.Status, err)
+	}
+	log, _ := keeper.Load(p)
+	want, _ := os.ReadFile(filepath.Join(fixture, "fixture-head-again.txt"))
+	if chain.Head(log) != strings.TrimSpace(string(want)) {
+		t.Fatalf("head %s", chain.Head(log))
+	}
+}

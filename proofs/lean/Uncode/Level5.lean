@@ -74,6 +74,109 @@ theorem toolbox_never_more_than_the_limit_at_once (limit : Nat) (evs : List Unco
     (Uncode.L3.wRun limit Uncode.L3.wNew evs).active ≤ limit :=
   Uncode.L3.worker_never_over_the_limit limit evs
 
+/-- The requests filed under one key, oldest first, each with where it stands. A tool that is not
+repeatable has one for ever; a repeatable tool may be asked again after a death. -/
+abbrev TKey := List KState
+
+/-- A request has ended: it is done or failed, and nothing will run under it again. -/
+def tEnded : KState → Bool
+  | .done => true
+  | .failed => true
+  | _ => false
+
+/-- Calling a repeatable tool again with its key: if the newest request was left started, it is
+closed as failed and one new request is filed. Otherwise nothing is written. -/
+def tAgain (rs : TKey) : TKey :=
+  match rs.getLast? with
+  | some .started => rs.dropLast ++ [.failed, .allowed]
+  | _ => rs
+
+/-- Every request of the key but the newest has ended: at most one can still run, and it is the newest. -/
+def tOneOpen (rs : TKey) : Prop := ∀ s ∈ rs.dropLast, tEnded s = true
+
+/-- Only a call left started is asked again: a newest request that is waiting, allowed, done or
+failed is left exactly as it is, and so is a key never asked. -/
+theorem toolbox_again_only_after_a_death (rs : TKey) (h : rs.getLast? ≠ some .started) :
+    tAgain rs = rs := by
+  unfold tAgain
+  split
+  · next heq => exact absurd heq h
+  · rfl
+
+/-- Asking again closes the one left started and files exactly one new request, allowed to run. -/
+theorem toolbox_again_closes_the_old_and_files_one (rs : TKey) (h : rs.getLast? = some .started) :
+    tAgain rs = rs.dropLast ++ [.failed, .allowed] ∧ (tAgain rs).length = rs.length + 1 := by
+  have hne : rs ≠ [] := by intro e; simp [e] at h
+  have hlen : rs.length ≥ 1 := List.length_pos_iff.mpr hne
+  refine ⟨by simp [tAgain, h], ?_⟩
+  simp [tAgain, h]; omega
+
+/-- At most one request of a key can still run, and it is the newest: asking again keeps that so. -/
+theorem toolbox_again_keeps_one_open (rs : TKey) (h : tOneOpen rs) : tOneOpen (tAgain rs) := by
+  unfold tAgain
+  split
+  · intro s hs
+    have : (rs.dropLast ++ [KState.failed, KState.allowed]).dropLast = rs.dropLast ++ [KState.failed] := by
+      rw [show rs.dropLast ++ [KState.failed, KState.allowed] = (rs.dropLast ++ [KState.failed]) ++ [KState.allowed] by simp]
+      exact List.dropLast_concat
+    rw [this] at hs
+    rcases List.mem_append.mp hs with hs | hs
+    · exact h s hs
+    · simp at hs; subst hs; rfl
+  · exact h
+
+/-- The process dies while the newest request runs: it is left started. -/
+def tDeath (rs : TKey) : TKey :=
+  match rs.getLast? with
+  | some .allowed => rs.dropLast ++ [.started]
+  | _ => rs
+
+/-- A death changes only the newest request, so the older ones stay ended. -/
+theorem toolbox_death_keeps_one_open (rs : TKey) (h : tOneOpen rs) : tOneOpen (tDeath rs) := by
+  unfold tDeath
+  split
+  · intro s hs
+    rw [List.dropLast_concat] at hs
+    exact h s hs
+  · exact h
+
+/-- Deaths and calls in any order, `true` a death and `false` a call that asks again. -/
+def tLife (rs : TKey) (steps : List Bool) : TKey :=
+  steps.foldl (fun r death => if death then tDeath r else tAgain r) rs
+
+/-- However many deaths, and however the calls fall between them: at most one request of the key
+can still run, and it is the newest. -/
+theorem toolbox_again_after_any_number_of_deaths (steps : List Bool) (rs : TKey) (h : tOneOpen rs) :
+    tOneOpen (tLife rs steps) := by
+  induction steps generalizing rs with
+  | nil => exact h
+  | cons s rest ih =>
+    cases s
+    · exact ih _ (toolbox_again_keeps_one_open rs h)
+    · exact ih _ (toolbox_death_keeps_one_open rs h)
+
+/-- A request that is done is never asked again and never changed: what was done stays done. -/
+theorem toolbox_again_keeps_what_was_done (rs : TKey) (i : Nat) (h : rs[i]? = some .done) :
+    (tAgain rs)[i]? = some .done := by
+  unfold tAgain
+  split
+  · next heq =>
+    have hne : rs ≠ [] := by intro e; simp [e] at heq
+    have hi : i < rs.length := by
+      rcases Nat.lt_or_ge i rs.length with hlt | hge
+      · exact hlt
+      · rw [List.getElem?_eq_none hge] at h; cases h
+    have hi' : i < rs.length - 1 := by
+      rcases Nat.lt_or_ge i (rs.length - 1) with hlt | hge
+      · exact hlt
+      · have hieq : i = rs.length - 1 := by omega
+        have : rs[i]? = some .started := by
+          rw [hieq, ← List.getLast?_eq_getElem?, heq]
+        rw [this] at h; cases h
+    rw [List.getElem?_append_left (by simpa using hi')]
+    rw [List.getElem?_dropLast]; simp [hi', h]
+  · exact h
+
 end toolbox
 
 /-! ## kept-machine: a state machine that is where it was after a restart
