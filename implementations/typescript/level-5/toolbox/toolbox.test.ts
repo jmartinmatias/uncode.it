@@ -174,6 +174,12 @@ async function run() {
     return first.status === 'done' && second.status === 'done' && head(keeper.load(p)) === readFileSync(join(FIXTURE, 'fixture-head.txt'), 'utf8').trim();
   });
 
+  await test('an unknown tool option is refused, not dropped', async () => {
+    const p = fresh();
+    const said = await why(() => toolbox(p, RULES, 'agent:a', { note: { fn: (a) => a, rule: 'free', attempts: 3, wait: 200 } as unknown as Tool }));
+    return said.includes("unknown option 'wait'") && said.includes('waitMs');
+  });
+
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);
 }

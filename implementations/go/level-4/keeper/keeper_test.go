@@ -3,6 +3,7 @@ package keeper
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -460,5 +461,67 @@ func TestALockSaysWhoHoldsIt(t *testing.T) {
 	host, _ := os.Hostname()
 	if !strings.Contains(seen, `"pid":`+strconv.Itoa(os.Getpid())) || !strings.Contains(seen, `"host":"`+host+`"`) {
 		t.Fatalf("the lock held %q", seen)
+	}
+}
+
+func deadPid(t *testing.T) int {
+	t.Helper()
+	c := exec.Command(os.Args[0], "-test.run=^$")
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return c.Process.Pid
+}
+
+func TestALockLeftByADeadWriterIsReportedAtOnceAndCanBeCleared(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	host, _ := os.Hostname()
+	os.WriteFile(p+".lock", []byte(`{"pid":`+strconv.Itoa(deadPid(t))+`,"host":"`+host+`","at":"`+ts(0)+`"}`), 0o600)
+	began := time.Now()
+	_, err := Request(p, r, "agent:a", "note", "notes", nil)
+	if err == nil || !strings.Contains(err.Error(), "locked by another writer") || !strings.Contains(err.Error(), "no longer running") {
+		t.Fatalf("a dead writer's lock: %v", err)
+	}
+	if time.Since(began) > 2*time.Second {
+		t.Fatal("it waited for a writer that is gone")
+	}
+	if _, err := os.Stat(p + ".lock"); err != nil {
+		t.Fatal("the lock was broken by itself")
+	}
+	if !ClearDeadLock(p) || ClearDeadLock(p) {
+		t.Fatal("clearing a dead lock: once yes, then nothing to clear")
+	}
+	if _, err := Request(p, r, "agent:a", "note", "notes", nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestALockThatMayBeAliveIsNeverCleared(t *testing.T) {
+	p := fresh(t)
+	old := Wait
+	Wait = 200 * time.Millisecond
+	defer func() { Wait = old }()
+	for _, holder := range []string{"", `{"pid":` + strconv.Itoa(os.Getpid()) + `,"host":"` + func() string { h, _ := os.Hostname(); return h }() + `"}`,
+		`{"pid":` + strconv.Itoa(deadPid(t)) + `,"host":"another-machine"}`, `{"pid":"7","host":3}`} {
+		os.WriteFile(p+".lock", []byte(holder), 0o600)
+		if ClearDeadLock(p) {
+			t.Fatalf("cleared a lock that may be alive: %q", holder)
+		}
+		_, err := Update(p, func(log []chain.Link) ([]chain.Link, error) { return log, nil })
+		if err == nil || !strings.Contains(err.Error(), "locked by another writer; if none is running") {
+			t.Fatalf("%q: %v", holder, err)
+		}
+	}
+}
+
+func TestWhoeverAskedCannotResolveItsOwnRequest(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	id, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	Update(p, func(log []chain.Link) ([]chain.Link, error) { return gate.Start(r, log, id, ts(1)) })
+	if _, err := Resolve(p, r, id, "agent:a", nil, "it did not land"); err == nil || !strings.Contains(err.Error(), "self resolve") {
+		t.Fatalf("resolved by the asker: %v", err)
+	}
+	if q, err := Resolve(p, r, id, "person:ops", nil, "it did not land"); err != nil || q.Status != gate.Failed {
+		t.Fatalf("resolved by someone else: %v %v", q.Status, err)
 	}
 }

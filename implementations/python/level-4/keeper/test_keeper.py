@@ -707,3 +707,13 @@ def test_a_lock_that_may_be_alive_is_never_cleared(path):
         with pytest.raises(k.KeeperError, match="locked by another writer; if none is running"):
             k.update(path, lambda log: log, wait=0.2)
     os.remove(path + ".lock")
+
+
+def test_whoever_asked_cannot_resolve_its_own_request(path):
+    """Until 25 Nov 2026 a program could call its own stuck request failed, or done, and move on."""
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    k.update(path, lambda log: k.gate.start(RULES, log, rid, T[1]))
+    with pytest.raises(k.KeeperError, match="self resolve"):
+        k.resolve(path, RULES, rid, "agent:a", failed="it did not land")
+    assert k.find(path, RULES, rid)["status"] == "started"
+    assert k.resolve(path, RULES, rid, "person:ops", failed="it did not land")["status"] == "failed"

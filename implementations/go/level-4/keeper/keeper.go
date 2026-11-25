@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
@@ -130,6 +131,60 @@ func Save(path string, log []chain.Link) error { return write(path, log) }
 // Wait is how long Update waits for another writer before giving up.
 var Wait = 5 * time.Second
 
+// Owner is who holds a lock. Alive is true or false for a process on this machine, and nil for a
+// lock taken on another machine or where this system cannot tell.
+type Owner struct {
+	Pid   int
+	Host  string
+	At    string
+	Alive *bool
+}
+
+// LockOwner says who holds the lock of the log at path, or nil when there is no lock or it does not say.
+func LockOwner(path string) *Owner {
+	data, err := os.ReadFile(path + ".lock")
+	var o struct {
+		Pid  *int    `json:"pid"`
+		Host *string `json:"host"`
+		At   string  `json:"at"`
+	}
+	if err != nil || json.Unmarshal(data, &o) != nil || o.Pid == nil || *o.Pid <= 0 || o.Host == nil {
+		return nil
+	}
+	owner := &Owner{Pid: *o.Pid, Host: *o.Host, At: o.At}
+	if host, _ := os.Hostname(); host == owner.Host {
+		yes, no := true, false
+		p, err := os.FindProcess(owner.Pid)
+		if err == nil {
+			err = p.Signal(syscall.Signal(0))
+		}
+		switch {
+		case err == nil, errors.Is(err, syscall.EPERM):
+			owner.Alive = &yes
+		case errors.Is(err, os.ErrProcessDone), errors.Is(err, syscall.ESRCH):
+			owner.Alive = &no
+		}
+	}
+	return owner
+}
+
+// ClearDeadLock removes the lock of the log at path, only when it says it was taken by a process
+// on this machine that is no longer running. True when a lock was removed. Any other lock is left alone.
+func ClearDeadLock(path string) bool {
+	lock, clearing := path+".lock", path+".lock.clearing"
+	f, err := os.OpenFile(clearing, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // one clearer at a time
+	if err != nil {
+		return false
+	}
+	f.Close()
+	defer os.Remove(clearing)
+	owner := LockOwner(path)
+	if owner == nil || owner.Alive == nil || *owner.Alive {
+		return false
+	}
+	return os.Remove(lock) == nil
+}
+
 // Update loads, changes and saves, with one writer at a time. Nothing is saved when change fails.
 func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]chain.Link, error) {
 	lock, deadline := path+".lock", time.Now().Add(Wait)
@@ -147,6 +202,9 @@ func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]cha
 		// be written, will not get better by waiting.
 		if !errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("keeper: cannot take the lock for %s: %v", path, err)
+		}
+		if owner := LockOwner(path); owner != nil && owner.Alive != nil && !*owner.Alive {
+			return nil, fmt.Errorf("keeper: %s is locked by another writer, process %d on this machine, which is no longer running; call ClearDeadLock or delete %s", path, owner.Pid, lock)
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)
@@ -427,6 +485,9 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 		}
 		if q.Status != gate.Started {
 			return nil, fmt.Errorf("keeper: that request is %s; only a started one with no outcome is resolved", q.Status)
+		}
+		if q.Who == who {
+			return nil, errors.New("keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world")
 		}
 		if failed != "" {
 			return gate.Fail(rules, log, q.ID, Now(log, at...), "resolved by "+who+": "+failed)

@@ -362,10 +362,11 @@ From here on each brick's findings are written down in three classes at the time
 | 200 | keeper | 4 | Python, TypeScript, Go | `init` looked whether the log was there and then wrote it, through the same temporary file the writers use. Two programs that each did "create the log if it is missing" at the same moment: one crashed in every one of 300 rounds, and in 1 of 30 rounds here a request that had been acknowledged was missing from the log. `init` now makes the log appear whole or not at all and never replaces one; `open_log` (new) is "create if missing" done safely. | same | A | SPEC: "a log is never started over". A late `init` replaced a log that held a record. | RC149 | the third outside user (two bots started together), then a repro. Reproduced in Python; TypeScript and Go had the same lines and were changed by reading. |
 | 201 | keeper | 4 | Python | `resolve(path, rules, id, who, "failed")` recorded the request as **done**: the fifth place was `done`, and the word "failed" became what was found. A person saying "it never landed" was written down as "it landed". The outcome must now be given by name (`done=` or `failed=`). | same | B | SPEC: "`resolve(path, rules, id, who, done or failed, at?)`", which reads as one argument. No existing test or example called it without the name. | RC150 | the third outside user (releases ended done after the operator said the publish never landed), then a repro. |
 | 202 | toolbox | 5 | Python | A tool option the toolbox did not know was dropped without a word: `"wait": 200` for `"wait_ms"` gave three tries with no wait. Unknown options are now refused, naming the ones there are. | same | B | SPEC writes the option as `wait?`; the Python name is `wait_ms`. Silent on unknown options. | RC151 | the third outside user (a timing probe), then a repro. |
+| 203 | keeper | 4 | Python, TypeScript, Go | The program that asked could `resolve` its own stuck request: call it failed, or done, and move on, with no one having looked. Refused now as "self resolve". | same | B | SPEC: "a person calls `resolve`". Silent on who may not. No existing test or example resolved as the asker. | RC152 | the third outside user (a probe), then a repro. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
-140 of the 202 items were found by reading the code, not by a Lean rule or a test. Each is sorted here by what could have caught it. The sorting is a judgement, made row by row by the reviewer who found them; it changes no code. Its use: the "rule" rows are the ones worth turning into Lean rules, because there the model was too small.
+140 of the 203 items were found by reading the code, not by a Lean rule or a test. Each is sorted here by what could have caught it. The sorting is a judgement, made row by row by the reviewer who found them; it changes no code. Its use: the "rule" rows are the ones worth turning into Lean rules, because there the model was too small.
 
 | Kind | Count | What it means | Rows |
 |---|---|---|---|
@@ -406,4 +407,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these one hundred and twenty-nine: 202 items; A 70, B 110, C 3, L 19; 151 distinct root causes.
+Running figures with these one hundred and thirty: 203 items; A 70, B 111, C 3, L 19; 152 distinct root causes.

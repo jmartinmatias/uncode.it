@@ -372,6 +372,30 @@ test('a lock says who holds it, in the words the Python keeper reads', () => {
   return out.stdout.trim() === 'False True' && !existsSync(p + '.lock');
 });
 
+import { lockOwner, clearDeadLock } from './index';
+test('a lock left by a dead writer is reported at once and can be cleared; one that may be alive never is', () => {
+  const p = fresh();
+  const dead = spawnSync(process.execPath, ['-e', '']).pid as number;
+  writeFileSync(p + '.lock', JSON.stringify({ pid: dead, host: hostName(), at: T[0] }));
+  const began = Date.now();
+  const said = why(() => request(p, RULES, 'agent:a', 'note', 'notes', null));
+  const atOnce = said.includes('locked by another writer') && said.includes('no longer running') && Date.now() - began < 2000 && existsSync(p + '.lock');
+  const cleared = lockOwner(p)?.alive === false && clearDeadLock(p) && !clearDeadLock(p) && !!request(p, RULES, 'agent:a', 'note', 'notes', null);
+  let kept = true;
+  for (const holder of ['', JSON.stringify({ pid: process.pid, host: hostName() }), JSON.stringify({ pid: dead, host: 'another-machine' }), '{"pid":"7","host":3}']) {
+    writeFileSync(p + '.lock', holder);
+    kept = kept && !clearDeadLock(p) && existsSync(p + '.lock') && why(() => update(p, (log) => log, 200)).includes('locked by another writer; if none is running');
+  }
+  return atOnce && cleared && kept;
+});
+test('whoever asked cannot resolve its own request', () => {
+  const p = fresh();
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  update(p, (log) => gateStart(RULES, log, rid, T[1]));
+  const self = why(() => resolve(p, RULES, rid, 'agent:a', { failed: 'it did not land' }));
+  return self.includes('self resolve') && find(p, RULES, rid).status === 'started' && resolve(p, RULES, rid, 'person:ops', { failed: 'it did not land' }).status === 'failed';
+});
+
 asyncEffects().then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

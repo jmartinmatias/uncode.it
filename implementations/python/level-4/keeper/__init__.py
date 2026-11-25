@@ -384,6 +384,9 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
         q = _find_in(rules, log, prefix)
         if q["status"] != "started":
             raise KeeperError(f"keeper: that request is {q['status']}; only a started one with no outcome is resolved")
+        if q["who"] == who:
+            # Until 25 Nov 2026 the program that asked could say how its own stuck request ended and move on.
+            raise KeeperError("keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world")
         if done is not None:
             return _gate(lambda: gate.done(rules, log, q["id"], now(log, at), {"resolved_by": who, "found": done}))
         return _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), f"resolved by {who}: {failed}"))

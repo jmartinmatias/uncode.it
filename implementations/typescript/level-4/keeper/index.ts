@@ -96,6 +96,51 @@ export function load(path: string): Chain {
 
 export const save = (path: string, log: Chain): void => write(path, log);
 
+export interface LockOwner { pid: number; host: string; at: string | null; alive: boolean | null }
+
+/** Who holds the lock of the log at path, or null when there is no lock or it does not say.
+ *  alive is true or false for a process on this machine, null for a lock taken on another machine. */
+export function lockOwner(path: string): LockOwner | null {
+  let o: { pid?: unknown; host?: unknown; at?: unknown };
+  try {
+    o = JSON.parse(readFileSync(path + '.lock', 'utf8'));
+  } catch {
+    return null;
+  }
+  if (!o || typeof o.pid !== 'number' || !Number.isInteger(o.pid) || o.pid <= 0 || typeof o.host !== 'string') return null;
+  let alive: boolean | null = null;
+  if (o.host === hostname()) {
+    try {
+      process.kill(o.pid, 0);
+      alive = true;
+    } catch (e) {
+      alive = (e as NodeJS.ErrnoException).code !== 'ESRCH'; // it exists; we may not signal it
+    }
+  }
+  return { pid: o.pid, host: o.host, at: typeof o.at === 'string' ? o.at : null, alive };
+}
+
+/** Remove the lock of the log at path, only when it says it was taken by a process on this machine
+ *  that is no longer running. True when a lock was removed. Any other lock is left alone. */
+export function clearDeadLock(path: string): boolean {
+  const lock = path + '.lock', clearing = path + '.lock.clearing';
+  try {
+    closeSync(openSync(clearing, 'wx', 0o600)); // one clearer at a time
+  } catch {
+    return false;
+  }
+  try {
+    const owner = lockOwner(path);
+    if (!owner || owner.alive !== false) return false;
+    unlinkSync(lock);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    unlinkSync(clearing);
+  }
+}
+
 const pause = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
 /** Load, change, save, with one writer at a time. Nothing is saved when change throws. */
@@ -114,6 +159,8 @@ export function update(path: string, change: (log: Chain) => Chain, waitMs = 500
       // Only a lock that exists is worth waiting for. A missing folder, or one that may not be
       // written, will not get better by waiting.
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw new KeeperError(`keeper: cannot take the lock for ${path}: ${(e as Error).message}`);
+      const owner = lockOwner(path);
+      if (owner && owner.alive === false) throw new KeeperError(`keeper: ${path} is locked by another writer, process ${owner.pid} on this machine, which is no longer running; call clearDeadLock or delete ${lock}`);
       if (Date.now() >= deadline) throw new KeeperError(`keeper: ${path} is locked by another writer; if none is running, delete ${lock}`);
       pause(50);
     }
@@ -280,6 +327,7 @@ export function resolve(path: string, rules: Rules, prefix: string, who: string,
   const log = update(path, (log) => {
     const q = findIn(rules, log, prefix);
     if (q.status !== 'started') throw new KeeperError(`keeper: that request is ${q.status}; only a started one with no outcome is resolved`);
+    if (q.who === who) throw new KeeperError('keeper: self resolve: whoever asked cannot say how it ended; someone else checks the outside world');
     return 'done' in how ? gate.done(rules, log, q.id, now(log, at), [{ resolved_by: who, found: how.done }])
       : gate.fail(rules, log, q.id, now(log, at), `resolved by ${who}: ${how.failed}`);
   });

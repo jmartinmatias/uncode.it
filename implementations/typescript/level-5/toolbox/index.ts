@@ -99,6 +99,8 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   for (const [name, tool] of Object.entries(tools ?? {})) {
     if (typeof tool !== 'object' || tool === null || typeof tool.fn !== 'function') throw new ToolboxError(`toolbox: tool '${name}' needs a function: { fn, rule }`);
     if (!Object.prototype.hasOwnProperty.call(rules, tool.rule)) throw new ToolboxError(`toolbox: tool '${name}' names the rule '${tool.rule}', which the rules do not have`);
+    const unknown = Object.keys(tool).filter((o) => !['fn', 'rule', 'attempts', 'waitMs'].includes(o)).sort();
+    if (unknown.length) throw new ToolboxError(`toolbox: tool '${name}' has the unknown option '${unknown[0]}'; the options are fn, rule, attempts, waitMs`);
     kept.set(name, { fn: tool.fn, rule: tool.rule, attempts: whole(tool.attempts), waitMs: typeof tool.waitMs === 'number' && tool.waitMs > 0 ? tool.waitMs : 0 });
   }
   const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
