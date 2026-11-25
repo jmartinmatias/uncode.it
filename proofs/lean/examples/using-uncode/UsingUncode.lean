@@ -3,8 +3,8 @@ import Uncode
 /-!
 # Using the Uncode library from another project
 
-Four small results about one made-up service, each proved with the library's theorems and
-nothing else. This project is built on every push, so the library is known to be importable.
+Small results about one made-up service and one made-up agent, each proved with the library's
+theorems and nothing else. This project is built on every push, so the library is known to be importable.
 -/
 
 namespace UsingUncode
@@ -47,5 +47,26 @@ example : collect (amountRules 100) 0 = ["must be positive"] := by decide
 theorem three_failures_open_the_breaker (succMax wait : Nat) (time : Nat → Nat) :
     (bFailures 3 succMax wait time 3 bStart).mode = .opened :=
   breaker_enough_failures_in_a_row_open_it 3 succMax wait time 3 bStart rfl rfl (by decide)
+
+/-! ## Our agent: two tools at a time, and a payment tried at most three times -/
+
+/-- Whatever the agent's worker is told, in whatever order, it never has more than two calls
+running at once. -/
+theorem never_more_than_two_at_once (evs : List Uncode.L3.WEvent) :
+    (Uncode.L3.wRun 2 Uncode.L3.wNew evs).active ≤ 2 :=
+  Uncode.L5.toolbox_never_more_than_the_limit_at_once 2 evs
+
+/-- Our payment tool is given three tries. However often the agent calls it, and however often
+the process dies on the way, the payment is attempted at most three times in all. -/
+theorem a_payment_is_attempted_at_most_three_times (calls : List Uncode.L4.KTry)
+    (h : ∀ e ∈ calls, Uncode.L4.kLimit e ≤ 3) :
+    (Uncode.L4.kRunTries (Uncode.L4.KState.allowed, 0) calls).2 ≤ 3 :=
+  Uncode.L5.toolbox_call_repeated_stays_within_the_tries 3 (by decide) _ calls h
+
+/-- A payment that is still waiting for its approval is never made, however often it is called. -/
+theorem a_waiting_payment_is_never_made (acts : List (Nat × (Nat → Except Unit Unit) × Bool)) :
+    Uncode.L4.kRunTries (Uncode.L4.KState.waiting, 0)
+        (acts.map (fun a => Uncode.L4.KTry.act a.1 a.2.1 a.2.2)) = (Uncode.L4.KState.waiting, 0) :=
+  Uncode.L5.toolbox_not_allowed_never_runs _ 0 (by decide) acts
 
 end UsingUncode

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds {DEFINITIONS} definitions and {THEOREMS} theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds {DEFINITIONS} definitions and {THEOREMS} theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -60,9 +60,9 @@ On every push, `scripts/test_all.sh lean` runs these checks and fails if any doe
 ## Layout
 
 - `Uncode.lean`: imports everything.
-- `Uncode/LevelNeg3.lean`, `Level0.lean` … `Level3.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
-- Namespaces: `Uncode.LNeg3`, `Uncode.L0`, `Uncode.L1`, `Uncode.L2`, `Uncode.L3`.
-- Theorem names start with the brick's name: `retry_…`, `timeout_…`, `chain_…`, `result_…`, `option_…`, `validator_…`, `breaker_…`, `fetcher_…`. Older level 0 names are shorter.
+- `Uncode/LevelNeg3.lean`, `Level0.lean` … `Level5.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
+- Namespaces: `Uncode.LNeg3`, `Uncode.L0`, `Uncode.L1`, `Uncode.L2`, `Uncode.L3`, `Uncode.L4`, `Uncode.L5`. A level imports the ones below it, and from level 3 up the rules are often taken from theorems of lower levels.
+- Theorem names start with the brick's name: `retry_…`, `timeout_…`, `chain_…`, `result_…`, `option_…`, `validator_…`, `breaker_…`, `fetcher_…`, `gate_…`, `machine_…`, `queue_…`, `worker_…`, `keeper_…`, `toolbox_…`, `kept_…`. Older level 0 names are shorter.
 - A theorem with no sentence above it is a helper step towards a named rule, or an early one stated without a sentence.
 
 ## Naming and stability

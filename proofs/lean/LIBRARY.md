@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 293 definitions and 749 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 293 definitions and 749 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -60,9 +60,9 @@ On every push, `scripts/test_all.sh lean` runs these checks and fails if any doe
 ## Layout
 
 - `Uncode.lean`: imports everything.
-- `Uncode/LevelNeg3.lean`, `Level0.lean` … `Level3.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
-- Namespaces: `Uncode.LNeg3`, `Uncode.L0`, `Uncode.L1`, `Uncode.L2`, `Uncode.L3`.
-- Theorem names start with the brick's name: `retry_…`, `timeout_…`, `chain_…`, `result_…`, `option_…`, `validator_…`, `breaker_…`, `fetcher_…`. Older level 0 names are shorter.
+- `Uncode/LevelNeg3.lean`, `Level0.lean` … `Level5.lean`: one file per level. Inside a file, one section per brick, each opening with a note on what the model covers.
+- Namespaces: `Uncode.LNeg3`, `Uncode.L0`, `Uncode.L1`, `Uncode.L2`, `Uncode.L3`, `Uncode.L4`, `Uncode.L5`. A level imports the ones below it, and from level 3 up the rules are often taken from theorems of lower levels.
+- Theorem names start with the brick's name: `retry_…`, `timeout_…`, `chain_…`, `result_…`, `option_…`, `validator_…`, `breaker_…`, `fetcher_…`, `gate_…`, `machine_…`, `queue_…`, `worker_…`, `keeper_…`, `toolbox_…`, `kept_…`. Older level 0 names are shorter.
 - A theorem with no sentence above it is a helper step towards a named rule, or an early one stated without a sentence.
 
 ## Naming and stability
@@ -812,7 +812,7 @@ Theorems:
 - `defer_cancelled_means_it_did_not_run`: The outcome says "cancelled" only when the work did not run: a cancel never hides a result.
 - `defer_cancel_again_changes_nothing`: Cancelling again changes nothing: once a cancel has taken effect, later ones are ignored.
 
-## Level 2: started
+## Level 2: all 16 bricks
 
 `import Uncode.Level2`, namespace `Iter`. 96 definitions, 240 theorems.
 
@@ -1297,7 +1297,7 @@ Theorems:
 - `transformer_parallel_order_of_finishing_does_not_matter`: Whatever the order of finishing, the result filed at a position is the work done on the item at that position.
 - `transformer_parallel_gives_the_plain_map`: When every position has finished, the results read off in input order are the plain map: doing the work at once and doing it in turn give the same list.
 
-## Level 3: the gate
+## Level 3: gate, state-machine, queue, worker
 
 `import Uncode.Level3`, namespace `Uncode.L3`. 46 definitions, 83 theorems.
 
@@ -1473,7 +1473,7 @@ Theorems:
 - `worker_task_attempts`: One task is tried at least once and at most `retries + 1` times.
 - Without a sentence (the name says it, or it is a helper step): `wSettle_active`, `wSettle_total`, `wStep_total`, `wSubmitted_cons`
 
-## Level 4: started
+## Level 4: keeper
 
 `import Uncode.Level4`, namespace `Uncode.L4`. 22 definitions, 29 theorems.
 
@@ -1532,7 +1532,7 @@ Theorems:
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
 - Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`
 
-## Level 5: started
+## Level 5: toolbox, kept-machine
 
 `import Uncode.Level5`, namespace `Uncode.L5`. 2 definitions, 12 theorems.
 
