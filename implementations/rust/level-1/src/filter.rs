@@ -11,10 +11,42 @@ pub fn filter_indexed<A: Clone>(mut keep: impl FnMut(&A, usize) -> bool) -> impl
     move |items| items.iter().enumerate().filter(|(i, x)| keep(x, *i)).map(|(_, x)| x.clone()).collect()
 }
 
+/// Filter with a test that carries notes from call to call. Gives what was kept, the notes at the
+/// end, and every element the test was called on, in the order of the calls.
+pub fn filter_noting<A: Clone, N>(test: impl Fn(N, &A) -> (bool, N), notes: N, items: &[A]) -> (Vec<A>, N, Vec<A>) {
+    let (mut kept, mut calls, mut notes) = (Vec::new(), Vec::new(), notes);
+    for a in items {
+        let (keep, next) = test(notes, a);
+        notes = next;
+        calls.push(a.clone());
+        if keep {
+            kept.push(a.clone());
+        }
+    }
+    (kept, notes, calls)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_test_that_remembers_is_called_once_per_element() {
+        let first_time = |mut seen: Vec<i32>, a: &i32| {
+            let fresh = !seen.contains(a);
+            seen.push(*a);
+            (fresh, seen)
+        };
+        for code in 0..3u32.pow(5) {
+            let xs: Vec<i32> = (0..5).map(|i| (code / 3u32.pow(i) % 3) as i32).collect();
+            let (kept, _, calls) = filter_noting(first_time, vec![], &xs);
+            assert_eq!(calls, xs); // filter_calls_the_test_once_per_element
+            assert!(kept.iter().enumerate().all(|(i, x)| !kept[..i].contains(x))); // filter_first_time_keeps_no_repeats
+            let (plain, _, _) = filter_noting(|n: (), a: &i32| (*a > 0, n), (), &xs);
+            assert_eq!(plain, filter(|x: &i32| *x > 0)(&xs)); // filter_noting_nothing_is_filter
+        }
+    }
 
     #[test]
     fn everything_kept_passes_everything_that_passes_is_kept_in_order() {
