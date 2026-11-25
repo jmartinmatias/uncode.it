@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -160,6 +161,25 @@ func (m *Machine) now() (*statemachine.Machine[string, string, Context], error) 
 }
 
 // State gives the state, read from the log.
+// OnlyIn gives a check for a toolbox tool's OnlyIf: "" (yes) while the machine is in one of these
+// states, otherwise the reason. Read from the log each time it is asked.
+func (m *Machine) OnlyIn(states ...string) func() string {
+	return func() string {
+		now, err := m.State()
+		if err != nil {
+			return err.Error()
+		}
+		quoted := make([]string, len(states))
+		for i, s := range states {
+			if s == now {
+				return ""
+			}
+			quoted[i] = "'" + s + "'"
+		}
+		return fmt.Sprintf("'%s' is in '%s', not in %s", m.name, now, strings.Join(quoted, " or "))
+	}
+}
+
 func (m *Machine) State() (string, error) {
 	machine, err := m.now()
 	if err != nil {

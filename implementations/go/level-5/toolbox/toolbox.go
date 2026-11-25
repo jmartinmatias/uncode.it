@@ -37,6 +37,9 @@ type Tool struct {
 	// Repeatable says the tool may safely run more than once for one call, even at the same
 	// moment. A call of it left started by a dead process is asked again by the next Call with its key.
 	Repeatable bool
+	// OnlyIf, when given, is asked before the tool is run (not before it is asked for): "" is yes,
+	// any other text is the reason for no. A kept machine's OnlyIn(...) is one.
+	OnlyIf func() string
 }
 
 // LeftStarted is the reason recorded when a call of a repeatable tool is closed and asked again.
@@ -67,6 +70,8 @@ func setRunning(mark string, on bool) {
 // Story is everything the log says about one call. A Key of "" means the call was asked without one.
 type Story struct {
 	ID, Who, Key, Tool string
+	// Rule is the rule the call falls under: it says whether an approval is needed.
+	Rule               string
 	Args               any
 	Status, AskedAt    string
 	ApprovedBy         []string
@@ -174,6 +179,11 @@ func (b *Toolbox) Run(id string, at ...string) (keeper.Outcome, error) {
 	if q.Who != b.who || !isCall || !mine {
 		return keeper.Outcome{}, errors.New("toolbox: that request is not one of this toolbox's")
 	}
+	if q.Status == gate.Allowed { // before it starts: the request stays allowed, an approval is not used up
+		if err := b.refuseUnlessNow(name); err != nil {
+			return keeper.Outcome{}, err
+		}
+	}
 	mark := b.path + "\n" + q.ID
 	setRunning(mark, true)
 	defer setRunning(mark, false)
@@ -193,6 +203,16 @@ func (b *Toolbox) runIfStillAllowed(id string, at ...string) error {
 	return err
 }
 
+// refuseUnlessNow asks the tool's OnlyIf, before the tool is run. Asking is the gate's business.
+func (b *Toolbox) refuseUnlessNow(tool string) error {
+	if check := b.tools[tool].OnlyIf; check != nil {
+		if reason := check(); reason != "" {
+			return fmt.Errorf("toolbox: tool %q is refused now: %s", tool, reason)
+		}
+	}
+	return nil
+}
+
 // askAgain closes a call of a repeatable tool that was left started, as failed, and asks once
 // more under the same key, in one write. If someone else got there first, nothing is written.
 func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) (string, error) {
@@ -207,6 +227,9 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 			}
 			if q.Status != gate.Started || isRunning(b.path+"\n"+id) {
 				return log, nil
+			}
+			if err := b.refuseUnlessNow(tool); err != nil {
+				return nil, err
 			}
 			when := keeper.Now(log, at...)
 			closed, err := gate.Fail(b.rules, log, id, when, LeftStarted)
@@ -286,7 +309,8 @@ func (b *Toolbox) RunAllowed(limit int, at ...string) ([]Story, error) {
 		go func(id string) {
 			defer wg.Done()
 			defer func() { <-slots }()
-			if err := b.runIfStillAllowed(id, at...); err != nil {
+			// a tool whose OnlyIf says no is left allowed, for later
+			if err := b.runIfStillAllowed(id, at...); err != nil && !strings.Contains(err.Error(), "is refused now") {
 				mu.Lock()
 				if first == nil {
 					first = err
@@ -386,7 +410,7 @@ func History(path string, rules gate.Rules, who string) ([]Story, error) {
 		tool, args, key, isCall := callData(q)
 		if isCall && (who == "" || q.Who == who) {
 			index[q.ID] = len(out)
-			out = append(out, Story{ID: q.ID, Who: q.Who, Key: key, Tool: tool, Args: args, Status: q.Status, AskedAt: q.When,
+			out = append(out, Story{ID: q.ID, Who: q.Who, Key: key, Tool: tool, Rule: q.Rule, Args: args, Status: q.Status, AskedAt: q.When,
 				ApprovedBy: append([]string{}, q.Approvals...)})
 		}
 	}

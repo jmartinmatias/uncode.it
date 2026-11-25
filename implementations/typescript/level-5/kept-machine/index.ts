@@ -34,6 +34,8 @@ export interface KeptMachine<C extends Context = Context> {
   /** The context, read from the log. */
   context(): C;
   can(event: string, payload?: unknown): boolean;
+  /** A check for a toolbox tool's onlyIf: yes (null) while the machine is in one of these states, otherwise the reason. */
+  onlyIn(...states: string[]): () => string | null;
   /** Ok(new state) when accepted, and then it is recorded before this returns; Err(reason) when
    *  refused, and then nothing is written. With a key, an event already recorded is not sent again. */
   send(event: string, payload?: unknown, key?: string | null, at?: string): Result<string, Error>;
@@ -93,6 +95,10 @@ export function keptMachine<C extends Context = Context>(
     state: () => now().state(),
     context: () => now().context(),
     can: (event, payload) => now().can(event, payload),
+    onlyIn: (...states) => () => {
+      const at = now().state() as string;
+      return states.includes(at) ? null : `'${name}' is in '${at}', not in ${states.map((s) => `'${s}'`).join(' or ')}`;
+    },
     events: () => records(guard(() => keeper.load(path))),
     send(event, payload = null, key = null, at) {
       if (key !== null && (typeof key !== 'string' || !key)) throw new KeptMachineError('kept-machine: a key is a text that is not empty');

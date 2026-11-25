@@ -18,7 +18,7 @@ The context must be plain data: it is written to the log after every accepted ev
 import copy
 import importlib.util
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 __all__ = ["KeptMachineError", "KeptMachine", "kept_machine", "keeper"]
 
@@ -94,6 +94,14 @@ class KeptMachine:
 
     def can(self, event: str, payload: Any = None) -> bool:
         return self._now().can(event, payload)
+
+    def only_in(self, *states: str) -> Callable[[], Optional[str]]:
+        """A check for a toolbox tool's only_if: yes while the machine is in one of these states,
+        otherwise the reason. Read from the log each time it is asked."""
+        def check() -> Optional[str]:
+            now = self.state()
+            return None if now in states else f"{self._name!r} is in {now!r}, not in {' or '.join(repr(s) for s in states)}"
+        return check
 
     def events(self) -> List[dict]:
         """Every accepted event, oldest first: {id, n, event, payload, key, when, state, context}."""

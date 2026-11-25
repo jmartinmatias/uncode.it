@@ -12,7 +12,7 @@ adds the things two outside users each had to write by hand.
 ## Interface (pseudocode)
 ```
 toolbox(path, rules, who, tools)            → Toolbox
-  tools: { name: { fn, rule, attempts?, wait?, repeatable? } }      fn takes the args of a call and gives a result, or fails
+  tools: { name: { fn, rule, attempts?, wait?, repeatable?, only_if? } }      fn takes the args of a call and gives a result, or fails
 
 box.ask(tool, args?, key?, at?)             → request id     one request per key
 box.run(id, at?)                            → { ok, result } or { ok, reason }     refused unless allowed
@@ -23,7 +23,7 @@ box.story(key or id)                        → story          one call, by its 
 box.stuck()                                 → the stories left started
 history(path, rules, who?)                  → list of stories    for a reader who does not hold the tools
 
-story: { id, who, key, tool, args, status, asked_at, approved_by, denied_by, started_at, ended_at,
+story: { id, who, key, tool, rule, args, status, asked_at, approved_by, denied_by, started_at, ended_at,
          result, reason, resolved_by }
 status: as the gate's: waiting, allowed, denied, started, done, failed
 ```
@@ -50,6 +50,19 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
   A process never asks again a call it is itself running. Two processes of the same asker using
   the same key at the same moment can: the one still running then finds its request closed
   when it reports. That is what `repeatable` allows; do not declare it for a tool that must run once.
+- **A tool can be bound to a moment** (25 Nov 2026). `only_if` is a function of nothing that the
+  toolbox asks before it runs the tool: yes, or no with a reason. On a no, `call` and `run` are
+  refused with that reason and nothing is started: the request stays allowed, and an approval it
+  holds is not used up. `run_allowed` skips it. Asking is not bound: a request may be filed, and
+  approved, before the tool's moment, which is how an approval is collected one stage early; and
+  `call` with the key of a call that is waiting, denied or ended gives its story whatever
+  `only_if` says, which is what a restart needs.
+  The kept-machine brick gives the common case: `machine.only_in("publishing")` is such a
+  function, so a tool is bound to a stage of a workflow in one line.
+  `only_if` must only read. The answer and the start are two steps: if the workflow moves between
+  them, the tool still runs once. A tool that must never run without someone's word needs a rule.
+  The first version also refused the asking; trying it on the third outside user's bot showed
+  that wrong the same day: their bot asks for `publish` one stage before it may run.
 - **Tries belong to the tool.** `attempts` and `wait` are handed to the keeper's `act`; they are
   the tool author's promise that a failed attempt leaves the outside world as it was.
 - **`run_allowed`** runs every allowed request of this toolbox, in the order they were asked,
@@ -82,14 +95,14 @@ box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> s
 box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
 box.story(key_or_id) -> story   box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
 ```
-The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above) and `repeatable` (True or left out); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
+The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above), `repeatable` (True or left out) and `only_if` (a function of nothing: None or True for yes, a text or False for no); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
 
 ## Where it exists
 | Language | |
 |---|---|
 | Python | the brick (`uncode.toolbox`) |
-| TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
-| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `StoryOf`, `Stuck`; `Tool{Repeatable: true}`. An empty key means no key. The same steps give the same head as in Python and TypeScript |
+| TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` and `onlyIf` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
+| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `StoryOf`, `Stuck`; `Tool{Repeatable: true, OnlyIf: func() string}` ("" is yes). An empty key means no key. The same steps give the same head as in Python and TypeScript |
 | lunna | the model the rules are proved on |
 | Rust | the model the rules are proved on (`level-5/src/toolbox.rs`), as lunna; not the brick, which reads and writes a file |
 
@@ -110,6 +123,9 @@ not proved.
 - **At most one request of a key can still run, and it is the newest,** through any number of
   deaths and calls in any order.
 - **What was done stays done:** asking again never changes a request that is done.
+- **A tool refused now changes no request and runs nothing** (`only_if`, added 25 Nov 2026):
+  an allowed request stays allowed with its tries unused, however often it is called.
+- **When the answer is yes, nothing is different** from a tool with no `only_if`.
 - Not in the model: that a process does not ask again what it is running itself, and what two
   processes do at the same moment. Tests cover the first in the three languages.
 - **`run_allowed` never has more than the limit running at once.**
@@ -118,6 +134,8 @@ not proved.
 The agent harness that prompted this brick was rewritten on it (`examples/agent-harness/`). The part of the harness that talks to the bricks went from 121 lines of code to 88, 27% less; the whole file from 187 to 153. The three pieces this brick was written for disappeared. What remained was keeping the workflow's state machine across a restart, which this brick does not do; the kept-machine brick does, and with both the same part is 77 lines, 36% less.
 
 **Repeatable, measured on the third outside user's release bot** (25 Nov 2026). Their kill test (40 releases, up to three random kills each) was run again on a copy of their bot with the three harmless tools marked repeatable and the announcement made safe to send twice. Releases that ended failed: 15 of 40 before, 2 of 40 after; both remaining ones were kills inside `publish`, which is not repeatable and rightly waits for a person. Calls that needed a person: 24 before, 4 after, all `publish`. Nothing was published or announced twice. One thing went wrong, and it is the warning this option carries: I also marked the tool that sets the version, which appends a line to a counter file each time it runs, and after one kill that line was there twice. A tool that is not really safe to run twice must not be marked.
+
+**The stage binding, tried on the same bot** (25 Nov 2026). The bot's own check inside each tool ("this tool is not for this stage") was replaced by `only_if: machine.only_in(...)`. Before, an approved `publish` called in the wrong stage was recorded as failed, for good: the approval was spent on nothing. Now it is refused with the reason and the request is still allowed, approved by the same person. The kill test (40 releases, 62 kills) ended with 39 done and 1 failed, the one a kill inside `publish` that a person found had not landed; nothing was published or announced twice. The bot is the same length: the binding replaced the hand-written check line for line. What it bought is the approval that is no longer lost.
 
 ## Why It Exists
 On 24 and 25 Nov 2026 two developers who had never seen the library each built a program on the

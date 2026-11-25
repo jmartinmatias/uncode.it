@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 307 definitions and 768 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 308 definitions and 771 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1555,7 +1555,7 @@ Theorems:
 
 ## Level 5: toolbox, kept-machine
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 8 definitions, 18 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 9 definitions, 21 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -1570,6 +1570,7 @@ Definitions:
 - `tOneOpen`: Every request of the key but the newest has ended: at most one can still run, and it is the newest.
 - `tDeath`: The process dies while the newest request runs: it is left started.
 - `tLife`: Deaths and calls in any order, `true` a death and `false` a call that asks again.
+- `tRunIf`: Run a request of a tool that may be used only now and then (its `only_if`): when the answer is no, the keeper's `act` is never called.
 
 Theorems:
 
@@ -1586,6 +1587,9 @@ Theorems:
 - `toolbox_death_keeps_one_open`: A death changes only the newest request, so the older ones stay ended.
 - `toolbox_again_after_any_number_of_deaths`: However many deaths, and however the calls fall between them: at most one request of the key can still run, and it is the newest.
 - `toolbox_again_keeps_what_was_done`: A request that is done is never asked again and never changed: what was done stays done.
+- `toolbox_refused_now_changes_nothing`: A tool refused now changes no request: whatever state it is in, it is in that state after.
+- `toolbox_refused_now_runs_nothing`: A tool refused now runs nothing, and its request stays allowed with its tries unused, however often it is called: the approval is still good when the tool's time comes.
+- `toolbox_allowed_now_changes_nothing`: When the tool's answer is yes, nothing is different from a tool with no `only_if`.
 
 ### kept-machine: a state machine that is where it was after a restart
 

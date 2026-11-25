@@ -65,17 +65,31 @@ class Toolbox:
         for name, tool in (tools or {}).items():
             if not isinstance(tool, dict) or not callable(tool.get("fn")):
                 raise ToolboxError(f"toolbox: tool {name!r} needs a function: {{'fn': ..., 'rule': ...}}")
-            unknown = sorted(set(tool) - {"fn", "rule", "attempts", "wait_ms", "repeatable"})
+            unknown = sorted(set(tool) - {"fn", "rule", "attempts", "wait_ms", "repeatable", "only_if"})
             if unknown:
                 # Until 25 Nov 2026 an option it did not know was dropped without a word: "wait" for "wait_ms" gave no wait.
-                raise ToolboxError(f"toolbox: tool {name!r} has the unknown option {unknown[0]!r}; the options are fn, rule, attempts, wait_ms, repeatable")
+                raise ToolboxError(f"toolbox: tool {name!r} has the unknown option {unknown[0]!r}; the options are fn, rule, attempts, wait_ms, repeatable, only_if")
             if tool.get("rule") not in rules:
                 raise ToolboxError(f"toolbox: tool {name!r} names the rule {tool.get('rule')!r}, which the rules do not have")
             kept[name] = {"fn": tool["fn"], "rule": tool["rule"], "attempts": _whole(tool.get("attempts", 1)),
-                          "wait_ms": tool.get("wait_ms", 0), "repeatable": tool.get("repeatable") is True}
+                          "wait_ms": tool.get("wait_ms", 0), "repeatable": tool.get("repeatable") is True, "only_if": tool.get("only_if")}
+            if kept[name]["only_if"] is not None and not callable(kept[name]["only_if"]):
+                raise ToolboxError(f"toolbox: tool {name!r}: only_if is a function that says whether the tool may be used now")
         self._path, self._rules, self._who, self._tools = path, rules, who, kept
 
     # ---- asking ----
+    def _refuse_unless_now(self, tool: str) -> None:
+        """The tool's only_if is asked before the tool is run. It gives nothing or True for yes; a
+        text (the reason) or False for no. Asking is not its business: the gate's rules govern that."""
+        check = self._tools[tool]["only_if"]
+        if check is None:
+            return
+        answer = check()
+        if answer is None or answer is True:
+            return
+        reason = answer if isinstance(answer, str) and answer else "its only_if says no"
+        raise ToolboxError(f"toolbox: tool {tool!r} is refused now: {reason}")
+
     def _mine(self, q: dict) -> bool:
         return q["who"] == self._who and isinstance(q.get("data"), dict) and q["data"].get("tool") in self._tools
 
@@ -117,6 +131,8 @@ class Toolbox:
         if not self._mine(q):
             raise ToolboxError("toolbox: that request is not one of this toolbox's")
         tool = self._tools[q["data"]["tool"]]
+        if q["status"] == "allowed":
+            self._refuse_unless_now(q["data"]["tool"])  # before it starts: the request stays allowed, an approval is not used up
         mark = (os.path.abspath(self._path), q["id"])
         with _RUNNING_LOCK:
             _RUNNING.add(mark)
@@ -145,7 +161,7 @@ class Toolbox:
         ids = [q["id"] for q in self._requests() if q["status"] == "allowed"]
 
         def one(rid):
-            self._run_if_still_allowed(rid, at)
+            self._run_if_still_allowed(rid, at, skip_refused=True)  # a tool whose only_if says no is left allowed, for later
             return rid
 
         with ThreadPoolExecutor(max_workers=_whole(limit)) as pool:
@@ -155,7 +171,7 @@ class Toolbox:
 
     # ---- reading ----
     def history(self) -> List[dict]:
-        """Every call of this toolbox, oldest first: {id, who, key, tool, args, status, asked_at,
+        """Every call of this toolbox, oldest first: {id, who, key, tool, rule, args, status, asked_at,
         approved_by, denied_by, started_at, ended_at, result, reason, resolved_by}."""
         return [c for c in history(self._path, self._rules, self._who) if c["tool"] in self._tools]
 
@@ -184,6 +200,7 @@ class Toolbox:
                 alive = (os.path.abspath(self._path), rid) in _RUNNING
             if q["status"] != "started" or alive:
                 return log
+            self._refuse_unless_now(tool)
             when = keeper.now(log, at)
             log = _gate.fail(self._rules, log, rid, when, LEFT_STARTED)
             return _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], when, q["data"])
@@ -191,13 +208,13 @@ class Toolbox:
         self._guard(lambda: keeper.update(self._path, change))
         return self.ask(tool, args, key, at)
 
-    def _run_if_still_allowed(self, rid: str, at: Optional[str]) -> None:
+    def _run_if_still_allowed(self, rid: str, at: Optional[str], skip_refused: bool = False) -> None:
         """Run it, unless another process took it between the look and the run: then the keeper
         refuses, which is right, and the story says what happened. Any other refusal is passed on."""
         try:
             self.run(rid, at)
         except ToolboxError as err:
-            if "not allowed" not in str(err) and "will not be run again" not in str(err):
+            if "not allowed" not in str(err) and "will not be run again" not in str(err) and not (skip_refused and "is refused now" in str(err)):
                 raise
 
     def _requests(self) -> List[dict]:
@@ -225,7 +242,7 @@ def history(path: str, rules: Dict[str, Any], who: Optional[str] = None) -> List
     out: Dict[str, dict] = {}
     for q in guard(lambda: _gate.requests(rules, log)):
         if isinstance(q.get("data"), dict) and isinstance(q["data"].get("tool"), str) and who in (None, q["who"]):
-            out[q["id"]] = {"id": q["id"], "who": q["who"], "key": q["data"].get("key"), "tool": q["data"]["tool"],
+            out[q["id"]] = {"id": q["id"], "who": q["who"], "key": q["data"].get("key"), "tool": q["data"]["tool"], "rule": q["rule"],
                             "args": q["data"].get("args"), "status": q["status"], "asked_at": q["when"],
                             "approved_by": list(q["approvals"]), "denied_by": None, "started_at": None, "ended_at": None,
                             "result": None, "reason": None, "resolved_by": None}
@@ -255,5 +272,7 @@ def history(path: str, rules: Dict[str, Any], who: Optional[str] = None) -> List
 def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]) -> Toolbox:
     """A toolbox for `who` on the keeper log at `path` (made with the keeper's init).
     tools: {name: {"fn": function of args, "rule": rule name, "attempts": 1, "wait_ms": 0, "repeatable": False}}.
-    repeatable: True says the tool may safely run more than once for one call, even at the same moment."""
+    repeatable: True says the tool may safely run more than once for one call, even at the same moment.
+    only_if: a function of nothing, asked before the tool is run (not before it is asked for); it gives
+    nothing or True for yes, a text (the reason) or False for no. A kept machine's only_in(...) is one."""
     return Toolbox(path, rules, who, tools)

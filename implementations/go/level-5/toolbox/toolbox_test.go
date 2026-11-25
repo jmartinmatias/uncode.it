@@ -405,3 +405,41 @@ func TestStoryOfGivesOneCallByKeyOrIDAndAsksNothing(t *testing.T) {
 		t.Fatal("reading a story wrote or ran something")
 	}
 }
+
+// toolbox_refused_now_*: a tool that may be used only now and then.
+func TestRuleAToolRefusedNowRunsNothingAndKeepsItsApproval(t *testing.T) {
+	p, rules := setup(t)
+	ran, stage := 0, "preparing"
+	onlyPublishing := func() string {
+		if stage == "publishing" {
+			return ""
+		}
+		return "the release is in " + stage + ", not publishing"
+	}
+	box, _ := New(p, rules, "agent:a", map[string]Tool{"publish": {Fn: func(a any) (any, error) { ran++; return "out", nil }, Rule: "money", OnlyIf: onlyPublishing}})
+	id, err := box.Ask("publish", 1.0, "p") // asking early is allowed: that is how an approval is collected
+	if s, callErr := box.Call("publish", 1.0, "p"); err != nil || callErr != nil || s.Status != gate.Waiting {
+		t.Fatalf("asking in an earlier stage: %v %v", err, callErr)
+	}
+	if _, err := keeper.Answer(p, rules, "approve", id, "person:ana", sk); err != nil {
+		t.Fatal(err)
+	}
+	stage = "preparing" // the workflow moved away before the run
+	before, _ := keeper.Load(p)
+	if _, err := box.Call("publish", 1.0, "p"); err == nil || !strings.Contains(err.Error(), `"publish" is refused now: the release is in preparing, not publishing`) {
+		t.Fatalf("refused at the run: %v", err)
+	}
+	skipped, err := box.RunAllowed(2)
+	after, _ := keeper.Load(p)
+	if err != nil || len(skipped) != 1 || skipped[0].Status != gate.Allowed || len(skipped[0].ApprovedBy) != 1 || len(after) != len(before) || ran != 0 {
+		t.Fatalf("the request must stay allowed with its approval: %v %v", skipped, err)
+	}
+	stage = "publishing"
+	if s, err := box.Call("publish", 1.0, "p"); err != nil || s.Status != gate.Done || ran != 1 {
+		t.Fatalf("in its stage: %v %v", s.Status, err)
+	}
+	stage = "announcing" // a finished call is only read
+	if s, err := box.Call("publish", 1.0, "p"); err != nil || s.Status != gate.Done || ran != 1 {
+		t.Fatalf("a finished call in a later stage: %v %v", s.Status, err)
+	}
+}

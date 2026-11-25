@@ -33,3 +33,9 @@ law again_keeps_one_open(seed: Int, size: Int, k: Int) = t_one_open(t_again(t_ke
 law death_keeps_one_open(seed: Int, size: Int, k: Int) = t_one_open(t_death(t_key(seed, size, k))) proved "toolbox_death_keeps_one_open"
 law again_after_any_number_of_deaths(seed: Int, size: Int, k: Int, a: Bool, b: Bool, c: Bool, d: Bool, e: Bool) = t_one_open(t_life(t_key(seed, size, k), [a, b, c, d, e, a, c])) proved "toolbox_again_after_any_number_of_deaths"
 law again_keeps_what_was_done(seed: Int, size: Int, k: Int, i: Int) = let rs = t_key(seed, size, k) in let j = nat(i) % 4 in t_nth(rs, j) != "done" || t_nth(t_again(rs), j) == "done" proved "toolbox_again_keeps_what_was_done"
+# A tool that may be used only now and then: its only_if answers yes or no before the tool is run.
+fn t_run_if(ok, s, e) = if ok then k_step_try(s, e) else s
+test "refused now: nothing run, still allowed" = t_run_if(false, {runs: 0, state: "allowed"}, {dies: false, kind: "act", limit: 3, outs: ["yes"]}) == {runs: 0, state: "allowed"}
+law refused_now_changes_nothing(k: Int, n: Int, limit: Int, dies: Bool, xs: List) = let s = {runs: n, state: k_state(k)} in t_run_if(false, s, {dies: dies, kind: "act", limit: small(limit), outs: xs}) == s proved "toolbox_refused_now_changes_nothing"
+law refused_now_runs_nothing(n: Int, seed: Int, size: Int, limit: Int, xs: List) = fold(t_calls(seed, size, small(limit) + 1, xs), {runs: n, state: "allowed"}, (s, e) => t_run_if(false, s, e)) == {runs: n, state: "allowed"} proved "toolbox_refused_now_runs_nothing"
+law allowed_now_changes_nothing(k: Int, n: Int, limit: Int, dies: Bool, xs: List) = let s = {runs: n, state: k_state(k)} in let e = {dies: dies, kind: "act", limit: small(limit), outs: xs} in t_run_if(true, s, e) == k_step_try(s, e) proved "toolbox_allowed_now_changes_nothing"

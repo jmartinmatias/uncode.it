@@ -52,6 +52,21 @@ test('rule: a new process finds the machine where it was', () => {
     isOk(again.send('PROPOSE')) && machine(p).state() === 'acting';
 });
 
+// a tool bound to a stage of the workflow
+import { toolbox } from '../toolbox/index';
+test('a tool bound to a stage with onlyIn runs only there, and a restart keeps the binding', () => {
+  const p = fresh(); const ran: unknown[] = [];
+  const both = () => { const m = machine(p); return { m, box: toolbox(p, RULES, 'agent:a', { act: { fn: (a) => { ran.push(a); return 'ok'; }, rule: 'free', onlyIf: m.onlyIn('acting') } }) }; };
+  let { m, box } = both();
+  const reason = m.onlyIn('acting')();
+  const id = box.ask('act', 1, 'a1'); // asking is not bound to the stage; running is
+  const nothing = ran.length === 0 && box.story('a1').status === 'allowed'; // the toolbox tests show the run refused
+  m.send('PROPOSE');
+  ({ m, box } = both());
+  return reason === "'run' is in 'planning', not in 'acting'" && nothing &&
+    m.onlyIn('acting')() === null && m.onlyIn('planning', 'done')() === "'run' is in 'acting', not in 'planning' or 'done'" && !!id;
+});
+
 // kept_stopped_and_resumed_is_the_same_log
 test('rule: stopping anywhere gives the same log as not stopping', () => {
   const events: [string, unknown][] = [['PROPOSE', null], ['FAIL', null], ['nope', null], ['FAIL', null], ['FAIL', null], ['OK', null], ['NEXT', 7], ['FINISH', null]];

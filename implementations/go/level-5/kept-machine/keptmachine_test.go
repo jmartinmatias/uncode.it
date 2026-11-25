@@ -240,3 +240,18 @@ func TestSharedHeadTheSameEventsGiveTheSameLogAsInPython(t *testing.T) {
 		t.Errorf("head %s, want %s", got, strings.TrimSpace(string(want)))
 	}
 }
+
+// A check for a toolbox tool's OnlyIf: the tool is bound to a stage of the workflow.
+func TestOnlyInSaysYesInItsStatesAndTheReasonElsewhere(t *testing.T) {
+	p := fresh(t)
+	m := machine(t, p, "agent:a", "run")
+	acting, restOnly := m.OnlyIn("acting"), m.OnlyIn("planning", "done")
+	if acting() != "'run' is in 'planning', not in 'acting'" || restOnly() != "" {
+		t.Fatalf("in planning: %q %q", acting(), restOnly())
+	}
+	send(t, m, "PROPOSE", "")
+	again := machine(t, p, "agent:a", "run") // after a restart the binding reads the same log
+	if acting() != "" || again.OnlyIn("acting")() != "" || restOnly() != "'run' is in 'acting', not in 'planning' or 'done'" {
+		t.Fatalf("in acting: %q %q", acting(), restOnly())
+	}
+}

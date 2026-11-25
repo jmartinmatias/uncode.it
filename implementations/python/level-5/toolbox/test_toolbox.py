@@ -191,7 +191,8 @@ def test_history_tells_the_whole_story(path):
     assert by_key["fails"]["started_at"] and by_key["fails"]["ended_at"]
     money = by_key["money"]
     assert money["status"] == "done" and money["approved_by"] == ["person:ana"] and money["result"] == {"did": 5}
-    assert set(money) == {"id", "who", "key", "tool", "args", "status", "asked_at", "approved_by", "denied_by", "started_at",
+    assert money["rule"] == "money"  # added 25 Nov 2026, at the owner's word: a story says which rule its call falls under
+    assert set(money) == {"id", "who", "key", "tool", "rule", "args", "status", "asked_at", "approved_by", "denied_by", "started_at",
                           "ended_at", "result", "reason", "resolved_by"}
     assert k.audit(path, RULES)["ok"]
 
@@ -422,3 +423,57 @@ def test_story_gives_one_call_by_key_or_id_and_asks_nothing(path):
     k.update(path, lambda log: k.gate.start(RULES, log, first, k.now(log)))
     done = again.call("note", 2, key="k")
     assert again.story("k")["id"] == done["id"] != first and again.story(first)["status"] == "failed"
+
+
+# ---- a tool that may be used only now and then (toolbox_refused_now_*) ----
+def test_rule_a_tool_refused_now_runs_nothing_and_asking_is_not_its_business(path):
+    ran, stage = [], {"now": "preparing"}
+    only_publishing = lambda: None if stage["now"] == "publishing" else "the release is in %s, not publishing" % stage["now"]
+    box = t.toolbox(path, RULES, "agent:a", {
+        "publish": {"fn": lambda a: ran.append(a) or "out", "rule": "money", "only_if": only_publishing},
+        "note": {"fn": lambda a: ran.append(a) or "ok", "rule": "free", "only_if": lambda: False}})
+    # asking early is allowed: that is how an approval is collected before the tool's stage
+    rid = box.ask("publish", 1, key="p")
+    assert box.call("publish", 1, key="p")["status"] == "waiting" and ran == []
+    k.answer(path, RULES, "approve", rid, "person:ana", SK)
+    size = len(k.load(path))
+    with pytest.raises(t.ToolboxError, match="'publish' is refused now: the release is in preparing, not publishing"):
+        box.call("publish", 1, key="p")
+    with pytest.raises(t.ToolboxError, match="'note' is refused now: its only_if says no"):
+        box.call("note", 1, key="n")
+    assert ran == [] and len(k.load(path)) == size + 1  # only the note's request was written; nothing was started
+    assert [(s["tool"], s["status"]) for s in box.history()] == [("publish", "allowed"), ("note", "allowed")]
+
+
+def test_rule_refused_at_the_run_leaves_the_request_allowed_and_its_approval_unused(path):
+    """What the third outside user met: an approved publish called in the wrong stage was recorded as failed, for good."""
+    ran, stage = [], {"now": "publishing"}
+    box = t.toolbox(path, RULES, "agent:a", {"publish": {
+        "fn": lambda a: ran.append(a) or "out", "rule": "money", "only_if": lambda: stage["now"] == "publishing"}})
+    rid = box.ask("publish", 1, key="p")
+    k.answer(path, RULES, "approve", rid, "person:ana", SK)
+    stage["now"] = "preparing"  # the workflow moved away before the run
+    size = len(k.load(path))
+    for use in (lambda: box.call("publish", 1, key="p"), lambda: box.run(rid)):
+        with pytest.raises(t.ToolboxError, match="is refused now"):
+            use()
+    assert box.run_allowed() == [box.story("p")]  # skipped, not failed
+    story = box.story("p")
+    assert story["status"] == "allowed" and story["approved_by"] == ["person:ana"] and ran == [] and len(k.load(path)) == size
+    stage["now"] = "publishing"
+    assert box.call("publish", 1, key="p")["status"] == "done" and ran == [1]
+    stage["now"] = "announcing"  # a finished call is only read: its story is given in any stage
+    assert box.call("publish", 1, key="p")["status"] == "done" and ran == [1]
+
+
+def test_only_if_must_be_a_function_and_a_repeatable_call_is_not_asked_again_when_refused(path):
+    with pytest.raises(t.ToolboxError, match="only_if is a function"):
+        t.toolbox(path, RULES, "agent:a", {"note": {"fn": lambda a: a, "rule": "free", "only_if": "publishing"}})
+    ran, ok = [], {"now": True}
+    box = t.toolbox(path, RULES, "agent:a", {"note": {"fn": lambda a: ran.append(a), "rule": "free", "repeatable": True, "only_if": lambda: ok["now"]}})
+    rid = box.ask("note", 1, key="k")
+    k.update(path, lambda log: k.gate.start(RULES, log, rid, k.now(log)))
+    ok["now"], size = False, len(k.load(path))
+    with pytest.raises(t.ToolboxError, match="is refused now"):
+        box.call("note", 1, key="k")
+    assert len(k.load(path)) == size and box.story("k")["status"] == "started" and ran == []

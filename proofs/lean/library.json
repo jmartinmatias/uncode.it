@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 64,
-  "theorems": 768,
-  "definitions": 307,
+  "theorems": 771,
+  "definitions": 308,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11670,6 +11670,51 @@
       "Uncode.L4.KState",
       "Uncode.L5.TKey",
       "Uncode.L5.tAgain"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tRunIf",
+     "full": "Uncode.L5.tRunIf",
+     "says": "Run a request of a tool that may be used only now and then (its `only_if`): when the answer is no, the keeper's `act` is never called.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_refused_now_changes_nothing",
+     "full": "Uncode.L5.toolbox_refused_now_changes_nothing",
+     "says": "A tool refused now changes no request: whatever state it is in, it is in that state after.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L5.tRunIf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_refused_now_runs_nothing",
+     "full": "Uncode.L5.toolbox_refused_now_runs_nothing",
+     "says": "A tool refused now runs nothing, and its request stays allowed with its tries unused, however often it is called: the approval is still good when the tool's time comes.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L5.tRunIf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_allowed_now_changes_nothing",
+     "full": "Uncode.L5.toolbox_allowed_now_changes_nothing",
+     "says": "When the tool's answer is yes, nothing is different from a tool with no `only_if`.",
+     "uses": [
+      "Uncode.L4.KState",
+      "Uncode.L4.KTry",
+      "Uncode.L4.kStepTry",
+      "Uncode.L5.tRunIf"
      ]
     }
    ],

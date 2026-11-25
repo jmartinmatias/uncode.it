@@ -52,6 +52,9 @@ m.events()                         → list of { id, n, event, payload, key, whe
 - **Three log entries per event.** A long-running machine makes a long log; see the keeper's
   note on long logs.
 
+## Binding a tool to a stage (25 Nov 2026)
+`only_in(states...)` gives a function that says yes while the machine is in one of those states and otherwise gives the reason ("'release' is in 'preparing', not in 'publishing'"). It is what the toolbox's `only_if` asks, so a tool is bound to a stage of the workflow with `"only_if": machine.only_in("publishing")`. The state is read from the log each time, so the binding holds across restarts and for every process on the log. In TypeScript `onlyIn`, in Go `OnlyIn`. No rule of this brick is proved for it; the toolbox's rules say what a refused tool does.
+
 ## The Python names
 ```python
 from uncode import keeper
@@ -59,6 +62,7 @@ from uncode.kept_machine import kept_machine, KeptMachineError
 keeper.open_log(path)                           # the log must be there first; the machine does not create it
 m = kept_machine(path, rules, who, name, initial, states, context=None, rule="free")
 m.state()   m.context()   m.can(event, payload=None) -> bool   m.events() -> list
+m.only_in(*states) -> function   # for a toolbox tool's only_if: binds the tool to these stages
 m.send(event, payload=None, key=None, at=None)  # Ok(state) when accepted, Err(why) when the machine refuses the event
 ```
 A refused event is an `Err` (falsy) and writes nothing. What is wrong with the call itself raises `KeptMachineError`: a rule that waits for a person, a key already used for a different event, a log that cannot be read.

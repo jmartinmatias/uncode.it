@@ -43,6 +43,12 @@ pub fn one_open(requests: &[State]) -> bool {
     requests.iter().rev().skip(1).all(|&s| ended(s))
 }
 
+/// Run a request of a tool that may be used only now and then: when its answer is no, the
+/// keeper's act is never called. Asking is not changed.
+pub fn run_if(now: bool, at: (State, u32), call: &Try) -> (State, u32) {
+    if now { step_try(at, call) } else { at }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +124,20 @@ mod tests {
                     assert!(one_open(&end));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_tool_refused_now_runs_nothing_and_changes_no_request() {
+        let states = [State::Waiting, State::Allowed, State::Started, State::Done, State::Failed];
+        for dies in [false, true] {
+            let call = Try::Act { limit: 3, outs: vec![false, true, true], dies };
+            for start in states {
+                assert_eq!(run_if(false, (start, 1), &call), (start, 1)); // toolbox_refused_now_changes_nothing
+                assert_eq!(run_if(true, (start, 0), &call), step_try((start, 0), &call)); // toolbox_allowed_now_changes_nothing
+            }
+            // toolbox_refused_now_runs_nothing: still allowed, tries unused, however often it is called
+            assert_eq!((0..5).fold((State::Allowed, 2), |s, _| run_if(false, s, &call)), (State::Allowed, 2));
         }
     }
 

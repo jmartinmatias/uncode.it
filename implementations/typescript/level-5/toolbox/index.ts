@@ -23,12 +23,13 @@ import * as keeper from '../../level-4/keeper/index';
 export class ToolboxError extends Error {}
 export type Rules = gate.Rules;
 /** repeatable: the tool may safely run more than once for one call, even at the same moment. */
-export interface Tool { fn: (args: unknown) => unknown; rule: string; attempts?: number; waitMs?: number; repeatable?: boolean }
+/** onlyIf: asked before the tool is run (not before it is asked for); nothing or true is yes, a text (the reason) or false is no. A kept machine's onlyIn(...) is one. */
+export interface Tool { fn: (args: unknown) => unknown; rule: string; attempts?: number; waitMs?: number; repeatable?: boolean; onlyIf?: () => string | boolean | null | undefined | void }
 export const LEFT_STARTED = 'left started with no outcome; the tool is repeatable, so the call was asked again';
 // Requests this process is running right now: alive, not left behind, so never asked again from here.
 const running = new Set<string>();
 export interface Story {
-  id: string; who: string; key: string | null; tool: string; args: unknown; status: gate.Status; asked_at: string;
+  id: string; who: string; key: string | null; tool: string; rule: string; args: unknown; status: gate.Status; asked_at: string;
   approved_by: string[]; denied_by: string | null; started_at: string | null; ended_at: string | null;
   result: unknown; reason: string | null; resolved_by: string | null;
 }
@@ -72,7 +73,7 @@ export function history(path: string, rules: Rules, who?: string): Story[] {
   for (const q of guard(() => gate.requests(rules, log))) {
     const d = callData(q);
     if (d && (who === undefined || q.who === who)) {
-      out.set(q.id, { id: q.id, who: q.who, key: d.key ?? null, tool: d.tool, args: d.args ?? null, status: q.status, asked_at: q.when,
+      out.set(q.id, { id: q.id, who: q.who, key: d.key ?? null, tool: d.tool, rule: q.rule, args: d.args ?? null, status: q.status, asked_at: q.when,
         approved_by: [...q.approvals], denied_by: null, started_at: null, ended_at: null, result: null, reason: null, resolved_by: null });
     }
   }
@@ -105,10 +106,17 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   for (const [name, tool] of Object.entries(tools ?? {})) {
     if (typeof tool !== 'object' || tool === null || typeof tool.fn !== 'function') throw new ToolboxError(`toolbox: tool '${name}' needs a function: { fn, rule }`);
     if (!Object.prototype.hasOwnProperty.call(rules, tool.rule)) throw new ToolboxError(`toolbox: tool '${name}' names the rule '${tool.rule}', which the rules do not have`);
-    const unknown = Object.keys(tool).filter((o) => !['fn', 'rule', 'attempts', 'waitMs', 'repeatable'].includes(o)).sort();
-    if (unknown.length) throw new ToolboxError(`toolbox: tool '${name}' has the unknown option '${unknown[0]}'; the options are fn, rule, attempts, waitMs, repeatable`);
-    kept.set(name, { fn: tool.fn, rule: tool.rule, attempts: whole(tool.attempts), waitMs: typeof tool.waitMs === 'number' && tool.waitMs > 0 ? tool.waitMs : 0, repeatable: tool.repeatable === true });
+    const unknown = Object.keys(tool).filter((o) => !['fn', 'rule', 'attempts', 'waitMs', 'repeatable', 'onlyIf'].includes(o)).sort();
+    if (unknown.length) throw new ToolboxError(`toolbox: tool '${name}' has the unknown option '${unknown[0]}'; the options are fn, rule, attempts, waitMs, repeatable, onlyIf`);
+    kept.set(name, { fn: tool.fn, rule: tool.rule, attempts: whole(tool.attempts), waitMs: typeof tool.waitMs === 'number' && tool.waitMs > 0 ? tool.waitMs : 0, repeatable: tool.repeatable === true, onlyIf: tool.onlyIf ?? (() => null) });
+    if (typeof kept.get(name)!.onlyIf !== 'function') throw new ToolboxError(`toolbox: tool '${name}': onlyIf is a function that says whether the tool may be used now`);
   }
+  // The tool's onlyIf is asked before the tool is run. Asking is the gate's business.
+  const refuseUnlessNow = (tool: string): void => {
+    const answer = kept.get(tool)!.onlyIf();
+    if (answer === null || answer === undefined || answer === true) return;
+    throw new ToolboxError(`toolbox: tool '${tool}' is refused now: ${typeof answer === 'string' && answer ? answer : 'its onlyIf says no'}`);
+  };
   const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
   const own = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));
   const storyOf = (id: string): Story => own().find((s) => s.id === id)!;
@@ -146,6 +154,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     const q = guard(() => keeper.find(path, rules, id));
     if (!mine(q)) throw new ToolboxError("toolbox: that request is not one of this toolbox's");
     const tool = kept.get(callData(q)!.tool)!;
+    if (q.status === 'allowed') refuseUnlessNow(callData(q)!.tool); // before it starts: the request stays allowed, an approval is not used up
     const mark = path + '\n' + q.id;
     running.add(mark);
     try {
@@ -163,6 +172,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     guard(() => keeper.update(path, (log: Chain) => {
       const q = gate.requests(rules, log).find((r) => r.id === id)!;
       if (q.status !== 'started' || running.has(path + '\n' + id)) return log;
+      refuseUnlessNow(tool);
       const when = keeper.now(log, at);
       return gate.request(rules, gate.fail(rules, log, id, when, LEFT_STARTED), who, tool, kept.get(tool)!.rule, when, q.data);
     }));
@@ -171,12 +181,12 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
 
   // Run it, unless another process took it between the look and the run: then the keeper refuses,
   // which is right, and the story says what happened. Any other refusal is passed on.
-  const runIfStillAllowed = async (id: string, at?: string): Promise<void> => {
+  const runIfStillAllowed = async (id: string, at?: string, skipRefused = false): Promise<void> => {
     try {
       await run(id, at);
     } catch (e) {
       const message = (e as Error).message;
-      if (!message.includes('not allowed') && !message.includes('will not be run again')) throw e;
+      if (!message.includes('not allowed') && !message.includes('will not be run again') && !(skipRefused && message.includes('is refused now'))) throw e;
     }
   };
 
@@ -193,7 +203,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       const ids = own().filter((s) => s.status === 'allowed').map((s) => s.id);
       let next = 0;
       const lane = async (): Promise<void> => {
-        while (next < ids.length) await runIfStillAllowed(ids[next++], at);
+        while (next < ids.length) await runIfStillAllowed(ids[next++], at, true); // a tool whose onlyIf says no is left allowed, for later
       };
       await Promise.all(Array.from({ length: Math.min(whole(limit), ids.length) }, lane));
       const stories = new Map(own().map((s) => [s.id, s]));

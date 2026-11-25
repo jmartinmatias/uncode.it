@@ -177,6 +177,25 @@ theorem toolbox_again_keeps_what_was_done (rs : TKey) (i : Nat) (h : rs[i]? = so
     rw [List.getElem?_dropLast]; simp [hi', h]
   · exact h
 
+/-- Run a request of a tool that may be used only now and then (its `only_if`): when the answer
+is no, the keeper's `act` is never called. Asking is not changed: the gate governs that. -/
+def tRunIf (now : Bool) (s : KState × Nat) (e : KTry) : KState × Nat := if now then kStepTry s e else s
+
+/-- A tool refused now changes no request: whatever state it is in, it is in that state after. -/
+theorem toolbox_refused_now_changes_nothing (s : KState × Nat) (e : KTry) : tRunIf false s e = s := rfl
+
+/-- A tool refused now runs nothing, and its request stays allowed with its tries unused, however
+often it is called: the approval is still good when the tool's time comes. -/
+theorem toolbox_refused_now_runs_nothing (n : Nat) (calls : List KTry) :
+    calls.foldl (tRunIf false) (.allowed, n) = (.allowed, n) := by
+  induction calls with
+  | nil => rfl
+  | cons c rest ih => exact ih
+
+/-- When the tool's answer is yes, nothing is different from a tool with no `only_if`. -/
+theorem toolbox_allowed_now_changes_nothing (s : KState × Nat) (e : KTry) :
+    tRunIf true s e = kStepTry s e := rfl
+
 end toolbox
 
 /-! ## kept-machine: a state machine that is where it was after a restart

@@ -139,7 +139,7 @@ async function run() {
     await b.call('pay', 2, 'y');
     keeper.request(p, RULES, 'agent:a', 'something else', 'free', { not: 'a tool call' });
     const everyone = history(p, RULES);
-    const fields = 'approved_by,args,asked_at,denied_by,ended_at,id,key,reason,resolved_by,result,started_at,status,tool,who';
+    const fields = 'approved_by,args,asked_at,denied_by,ended_at,id,key,reason,resolved_by,result,rule,started_at,status,tool,who'; // rule added 25 Nov 2026, at the owner's word
     return everyone.map((c) => `${c.who} ${c.tool} ${c.status}`).join('; ') === 'agent:a note failed; agent:b pay waiting' &&
       everyone[0].reason === 'not yet' && Object.keys(everyone[0]).sort().join() === fields &&
       JSON.stringify(history(p, RULES, 'agent:b')) === JSON.stringify([everyone[1]]) && JSON.stringify(b.history()) === JSON.stringify([everyone[1]]) &&
@@ -227,6 +227,28 @@ async function run() {
     const none = await why(() => box.story('nothing'));
     return box.story('p').id === id && box.story('p').status === 'waiting' && box.story(other.slice(0, 12)).id === other &&
       none.includes('no call') && (await why(() => box.story(''))).includes('no call') && keeper.load(p).length === size && ran.length === 0;
+  });
+
+  // toolbox_refused_now_*: a tool that may be used only now and then
+  await test('rule: a tool refused now runs nothing and keeps its approval; asking is not its business', async () => {
+    const p = fresh(); const ran: unknown[] = []; let stage = 'preparing';
+    const onlyPublishing = (): string | null => (stage === 'publishing' ? null : `the release is in ${stage}, not publishing`);
+    const box = toolbox(p, RULES, 'agent:a', { publish: { fn: (a) => { ran.push(a); return 'out'; }, rule: 'money', onlyIf: onlyPublishing },
+      note: { fn: (a) => a, rule: 'free', onlyIf: () => false } });
+    const id = box.ask('publish', 1, 'p'); // asking early is allowed: that is how an approval is collected
+    const early = (await box.call('publish', 1, 'p')).status === 'waiting';
+    keeper.answer(p, RULES, 'approve', id, 'person:ana', SK);
+    const size = keeper.load(p).length;
+    const said = [await why(() => box.call('publish', 1, 'p')), await why(() => box.run(id)), await why(() => box.call('note', 1, 'n'))];
+    const skipped = await box.runAllowed();
+    const kept = skipped.length === 2 && skipped.every((s) => s.status === 'allowed') && skipped[0].approved_by.join() === 'person:ana' &&
+      keeper.load(p).length === size + 1 && ran.length === 0;
+    stage = 'publishing';
+    const done = (await box.call('publish', 1, 'p')).status === 'done' && ran.length === 1;
+    stage = 'announcing'; // a finished call is only read
+    const read = (await box.call('publish', 1, 'p')).status === 'done' && ran.length === 1;
+    return early && said[0].includes("'publish' is refused now: the release is in preparing, not publishing") && said[1] === said[0] &&
+      said[2].includes("'note' is refused now: its onlyIf says no") && kept && done && read;
   });
 
   await test('an unknown tool option is refused, not dropped', async () => {

@@ -167,3 +167,37 @@ def test_shared_head_without_a_payload_as_in_go(path):
     assert m.context() == {"step": 1, "fails": 1, "last": None}
     fixture = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "kept-machine", "fixture-head-plain.txt")
     assert k._chain.head(k.load(path)) == open(fixture).read().strip()
+
+
+# ---- a tool bound to a stage of the workflow ----
+def test_only_in_says_yes_in_its_states_and_the_reason_elsewhere(path):
+    m = machine(path)
+    acting = m.only_in("acting")
+    assert acting() == "'run' is in 'planning', not in 'acting'" and m.only_in("planning", "done")() is None
+    m.send("PROPOSE")
+    assert acting() is None and m.only_in("planning", "done")() == "'run' is in 'acting', not in 'planning' or 'done'"
+
+
+def test_a_tool_bound_to_a_stage_runs_only_there_and_a_restart_keeps_the_binding(path):
+    spec = importlib.util.spec_from_file_location("toolbox_for_kept_machine", os.path.join(HERE, "..", "toolbox", "__init__.py"))
+    tb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tb)
+    ran = []
+
+    def box():  # as after a restart: a new machine and a new toolbox, both read from the log
+        m = machine(path)
+        return m, tb.toolbox(path, RULES, "agent:a", {"act": {"fn": lambda a: ran.append(a) or "ok", "rule": "free", "only_if": m.only_in("acting")}})
+
+    m, tools = box()
+    size = len(k.load(path))
+    with pytest.raises(tb.ToolboxError, match="'act' is refused now: 'run' is in 'planning', not in 'acting'"):
+        tools.call("act", 1, key="a1")
+    assert len(k.load(path)) == size + 1 and ran == [] and tools.story("a1")["status"] == "allowed"  # asked, not started
+    m.send("PROPOSE")
+    m, tools = box()
+    assert tools.call("act", 1, key="a1")["status"] == "done" and ran == [1]
+    m.send("NEXT")
+    m, tools = box()
+    assert tools.call("act", 1, key="a1")["status"] == "done" and ran == [1]  # a finished call is still read in a later stage
+    with pytest.raises(tb.ToolboxError, match="is refused now"):
+        tools.call("act", 2, key="a2")
