@@ -57,13 +57,13 @@ plan = [[("write_file", {"path": "notes.txt", "text": "hello"})],
 h = Harness(work, "agent:a", scripted(plan))
 assert h.run() == "waiting_for_approval" and ledger(work) == []
 bob, eve = [r for r in keeper.requests(log, rules) if r["status"] == "waiting"]
-print("unapproved call, run directly  ->", refused(keeper.act, log, rules, bob["id"], h.effect))
+print("unapproved call, run directly  ->", refused(h.box.run, bob["id"]))
 print("agent approves its own call    ->", refused(keeper.answer, log, rules, "approve", bob["id"], "agent:a", key))
 print("ana approves without her key   ->", refused(keeper.answer, log, rules, "approve", bob["id"], ANA))
 assert ledger(work) == []
 keeper.answer(log, rules, "approve", bob["id"], ANA, key)
 keeper.answer(log, rules, "deny", eve["id"], ANA, key)
-print("denied call, run directly      ->", refused(keeper.act, log, rules, eve["id"], h.effect))
+print("denied call, run directly      ->", refused(h.box.run, eve["id"]))
 h = Harness(work, "agent:a", scripted(plan))                    # a new process would do the same: state is on disk
 assert h.run() == "done"
 assert ledger(work) == ["bob 10"], ledger(work)                 # the denied 999 is not there

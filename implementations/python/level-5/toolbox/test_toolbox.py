@@ -191,7 +191,7 @@ def test_history_tells_the_whole_story(path):
     assert by_key["fails"]["started_at"] and by_key["fails"]["ended_at"]
     money = by_key["money"]
     assert money["status"] == "done" and money["approved_by"] == ["person:ana"] and money["result"] == {"did": 5}
-    assert set(money) == {"id", "key", "tool", "args", "status", "asked_at", "approved_by", "denied_by", "started_at",
+    assert set(money) == {"id", "who", "key", "tool", "args", "status", "asked_at", "approved_by", "denied_by", "started_at",
                           "ended_at", "result", "reason", "resolved_by"}
     assert k.audit(path, RULES)["ok"]
 
@@ -234,3 +234,13 @@ def test_two_toolboxes_at_once_lose_nothing(path):
     [th.join() for th in threads]
     assert len(ran) == 20 and all(len(b.history()) == 5 and all(s["status"] == "done" for s in b.history()) for b in boxes)
     assert k.audit(path, RULES)["ok"]
+
+
+def test_a_reader_without_the_tools_reads_everyones_story(path):
+    a, b = box_with(path, [], "agent:a"), box_with(path, [], "agent:b")
+    a.call("note", 1, key="x")
+    b.call("pay", 2, key="y")
+    k.request(path, RULES, "agent:a", "something else", "free", {"not": "a tool call"})
+    everyone = t.history(path, RULES)
+    assert [(c["who"], c["tool"], c["status"]) for c in everyone] == [("agent:a", "note", "done"), ("agent:b", "pay", "waiting")]
+    assert t.history(path, RULES, "agent:b") == [everyone[1]] and b.history() == [everyone[1]]

@@ -8,6 +8,7 @@ it and at most once. On top of the keeper it adds what every caller otherwise wr
   call(tool, args, key)   ask, then run if allowed; safe to repeat after a restart
   run_allowed(limit)      run everything that is allowed, at most `limit` at a time
   history()               the whole story of each call: who decided, what came back, who resolved it
+                          (also `history(path, rules, who?)`, for a reader who does not hold the tools)
   stuck()                 calls left started by a process that died: a person has to look
 
     box = toolbox("log.json", rules, "agent:a", {
@@ -24,7 +25,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
-__all__ = ["ToolboxError", "Toolbox", "toolbox", "keeper"]
+__all__ = ["ToolboxError", "Toolbox", "toolbox", "history", "keeper"]
 
 _spec = importlib.util.spec_from_file_location(
     "toolbox_keeper",
@@ -130,37 +131,9 @@ class Toolbox:
 
     # ---- reading ----
     def history(self) -> List[dict]:
-        """Every call of this toolbox, oldest first: {id, key, tool, args, status, asked_at,
+        """Every call of this toolbox, oldest first: {id, who, key, tool, args, status, asked_at,
         approved_by, denied_by, started_at, ended_at, result, reason, resolved_by}."""
-        log = self._guard(lambda: keeper.load(self._path))
-        out: Dict[str, dict] = {}
-        for q in self._guard(lambda: _gate.requests(self._rules, log)):
-            if self._mine(q):
-                out[q["id"]] = {"id": q["id"], "key": q["data"].get("key"), "tool": q["data"]["tool"], "args": q["data"].get("args"),
-                                "status": q["status"], "asked_at": q["when"], "approved_by": list(q["approvals"]),
-                                "denied_by": None, "started_at": None, "ended_at": None, "result": None, "reason": None,
-                                "resolved_by": None}
-        for link in log:
-            entry = link["entry"]
-            detail = entry.get("detail") if isinstance(entry, dict) else None
-            story = out.get(detail.get("ref")) if isinstance(detail, dict) else None
-            if story is None:
-                continue
-            kind = detail.get("kind")
-            if kind == "denial":
-                story["denied_by"] = entry["who"]
-            elif kind == "start":
-                story["started_at"] = entry["when"]
-            elif kind == "done":
-                story["ended_at"], story["result"] = entry["when"], detail.get("result")
-                if isinstance(story["result"], dict) and set(story["result"]) == {"resolved_by", "found"}:
-                    story["resolved_by"] = story["result"]["resolved_by"]
-            elif kind == "failure":
-                story["ended_at"], story["reason"] = entry["when"], detail.get("reason")
-                reason = story["reason"] or ""
-                if reason.startswith("resolved by ") and ": " in reason:
-                    story["resolved_by"] = reason[len("resolved by "):].split(": ", 1)[0]
-        return list(out.values())
+        return [c for c in history(self._path, self._rules, self._who) if c["tool"] in self._tools]
 
     def stuck(self) -> List[dict]:
         """Calls left started with no outcome: the process died while the tool ran. They are not
@@ -192,6 +165,41 @@ class Toolbox:
             return call()
         except (keeper.KeeperError, ValueError) as err:
             raise ToolboxError(str(err))
+
+
+def history(path: str, rules: Dict[str, Any], who: Optional[str] = None) -> List[dict]:
+    """The story of every tool call in the log, oldest first, or of one asker's calls. For
+    whoever reads the log without holding the tools: a reviewer, a report, another program."""
+    guard = Toolbox._guard
+    log = guard(lambda: keeper.load(path))
+    out: Dict[str, dict] = {}
+    for q in guard(lambda: _gate.requests(rules, log)):
+        if isinstance(q.get("data"), dict) and isinstance(q["data"].get("tool"), str) and who in (None, q["who"]):
+            out[q["id"]] = {"id": q["id"], "who": q["who"], "key": q["data"].get("key"), "tool": q["data"]["tool"],
+                            "args": q["data"].get("args"), "status": q["status"], "asked_at": q["when"],
+                            "approved_by": list(q["approvals"]), "denied_by": None, "started_at": None, "ended_at": None,
+                            "result": None, "reason": None, "resolved_by": None}
+    for link in log:
+        entry = link["entry"]
+        detail = entry.get("detail") if isinstance(entry, dict) else None
+        story = out.get(detail.get("ref")) if isinstance(detail, dict) else None
+        if story is None:
+            continue
+        kind = detail.get("kind")
+        if kind == "denial":
+            story["denied_by"] = entry["who"]
+        elif kind == "start":
+            story["started_at"] = entry["when"]
+        elif kind == "done":
+            story["ended_at"], story["result"] = entry["when"], detail.get("result")
+            if isinstance(story["result"], dict) and set(story["result"]) == {"resolved_by", "found"}:
+                story["resolved_by"] = story["result"]["resolved_by"]
+        elif kind == "failure":
+            story["ended_at"], story["reason"] = entry["when"], detail.get("reason")
+            reason = story["reason"] or ""
+            if reason.startswith("resolved by ") and ": " in reason:
+                story["resolved_by"] = reason[len("resolved by "):].split(": ", 1)[0]
+    return list(out.values())
 
 
 def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]) -> Toolbox:

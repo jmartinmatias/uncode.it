@@ -36,4 +36,4 @@ Tools: `note` (rule free) and `pay` (rule money); both give back `{did: args}`.
 - five free calls asked and one waiting money call; box.run_allowed(2) → five stories "done" in the order asked, never more than two at once; the money call still waits
 
 ## S11: history
-- each story has: id, key, tool, args, status, asked_at, approved_by, denied_by, started_at, ended_at, result, reason, resolved_by
+- each story has: id, who, key, tool, args, status, asked_at, approved_by, denied_by, started_at, ended_at, result, reason, resolved_by

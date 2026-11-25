@@ -20,8 +20,9 @@ box.call(tool, args?, key?, at?)            → story          ask, then run if 
 box.run_allowed(limit = 2, at?)             → list of stories
 box.history()                               → list of stories, oldest first
 box.stuck()                                 → the stories left started
+history(path, rules, who?)                  → list of stories    for a reader who does not hold the tools
 
-story: { id, key, tool, args, status, asked_at, approved_by, denied_by, started_at, ended_at,
+story: { id, who, key, tool, args, status, asked_at, approved_by, denied_by, started_at, ended_at,
          result, reason, resolved_by }
 status: as the gate's: waiting, allowed, denied, started, done, failed
 ```
@@ -45,7 +46,7 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
   it started and ended, the result or the reason, and who resolved it if a person had to.
 - **`stuck`** lists the calls left started by a process that died while the tool ran. They are
   not run again. A person finds out what happened and calls the keeper's `resolve`.
-- A toolbox sees only its own calls: requests by its asker that name one of its tools.
+- A toolbox sees only its own calls: requests by its asker that name one of its tools. The plain function `history` reads every tool call in the log, or one asker's, without needing the tools: for a report or a reviewer.
 - Refused with a reason: a tool without a function, a tool whose rule the rules do not have, an
   unknown tool, an empty key, args that are not plain data, a request that is not this
   toolbox's, and whatever the keeper and the gate refuse.
@@ -79,6 +80,9 @@ not proved.
   they are called.
 - **Only a death leaves a call started.**
 - **`run_allowed` never has more than the limit running at once.**
+
+## Measured (25 Nov 2026)
+The agent harness that prompted this brick was rewritten on it (`examples/agent-harness/`). The part of the harness that talks to the bricks went from 121 lines of code to 88, 27% less; the whole file from 187 to 153. The three pieces this brick was written for disappeared. What remained is keeping the workflow's state machine across a restart, which this brick does not do.
 
 ## Why It Exists
 On 24 and 25 Nov 2026 two developers who had never seen the library each built a program on the

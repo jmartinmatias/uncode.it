@@ -15,11 +15,20 @@ What the test shows:
 - **A restart repeats nothing.** Killed in the middle of sending money, the harness restarts, does not send again, and reports the call as needing a person; after a person resolves it the run finishes.
 - **Two agents on one log** at the same time lose nothing, and the log audits clean. An edited log is found.
 
-Bricks used: keeper (level 4, and through it the gate), state-machine and worker (level 3).
+Bricks used: toolbox (level 5), and through it the keeper and the gate; state-machine (level 3).
 
 ## Where this came from
 
-On 25 Nov 2026 the installed package was handed to a developer who had never seen the library (an AI agent with no knowledge of how it was built), with the repository for documentation only. These two files are what came back; only the place of the test's work folder was changed. It worked end to end. It is about 400 lines, a third more than asked for, and most of the extra is glue between bricks.
+On 25 Nov 2026 the installed package was handed to a developer who had never seen the library (an AI agent with no knowledge of how it was built), with the repository for documentation only. What came back worked end to end, in about 400 lines, a third more than asked for, most of the extra being glue between bricks. The harness here is that program rewritten on the toolbox brick, which was written because of it; the test is the outside user's, changed in three lines (where it keeps its work folder, and two places that reached into the old glue).
+
+## What the toolbox took away, measured
+
+| | before | on the toolbox |
+|---|---|---|
+| harness.py, lines of code | 187 | 153 |
+| the part that talks to the bricks | 121 | 88 |
+
+The three pieces the toolbox was written for are gone entirely: finding its own requests again after a restart, reading the raw log for who denied a call and what came back, and the worker-and-thread loop that runs what is allowed two at a time. That is 27% of the glue and 18% of the file: a little short of the third that was hoped for. What is left is nearly all one thing, which the toolbox does not do: keeping the workflow's state machine across a restart (points 1 and 4 of the list below).
 
 ## What it found
 
