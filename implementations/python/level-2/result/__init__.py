@@ -27,6 +27,10 @@ class Ok(Generic[T]):
     def __repr__(self) -> str:
         return f"Ok({self.value!r})"
 
+    def __bool__(self) -> bool:
+        """A success is a yes, whatever it holds: Ok(0) and Ok(None) too."""
+        return True
+
 
 @dataclass(frozen=True)
 class Err(Generic[E]):
@@ -35,6 +39,11 @@ class Err(Generic[E]):
 
     def __repr__(self) -> str:
         return f"Err({self.error!r})"
+
+    def __bool__(self) -> bool:
+        """A failure is a no, so that `if machine.send(event):` asks what it seems to ask.
+        Until 25 Nov 2026 an Err was truthy like any object, and a refusal read as a success."""
+        return False
 
 
 # One pair of classes, however often this file is loaded. Bricks load the bricks they build on

@@ -25,9 +25,9 @@ On 25 Nov 2026 the installed package was handed to a developer who had never see
 
 **One fault, fixed.** Each brick had its own `Ok` and `Err` classes, so `uncode.result.is_err(machine.send(...))` raised "expected a result, got Err". There is now one pair of classes however the bricks are loaded (the same for the option brick).
 
-**One trap, not changed.** An `Err` is truthy, like any object: `if machine.send(event):` treats a refusal as success. Test a result with `is_ok` / `is_err` from `uncode.result`, or `isinstance(r, Err)`.
+**One trap, removed.** An `Err` was truthy, like any object, so `if machine.send(event):` treated a refusal as success. An `Err` is now a no and an `Ok` a yes, whatever it holds.
 
-**One cost, not changed.** Each write reads, checks and rewrites the whole log, so a call gets slower as the log grows: 0.002 s on an empty log, 0.13 s at 400 calls. A long-running agent pays for that; the log is one file by design.
+**One cost, left as it is, on purpose.** Each write reads, checks and rewrites the whole log, so a call gets slower as the log grows: 0.002 s on an empty log, 0.13 s at 400 calls. The keeper's spec says why this was kept and what to do about it: start a new log when one grows long.
 
 **What an agent harness has to write itself today**, in the order it cost the most:
 1. **Keeping the machine across a restart.** `to_json()` and `saved=` exist, but when to save, and which of the two files (log, machine) is the truth, is left to the caller. Here the log is the truth: the machine is saved at the end of each step, and what happened inside a step is read again from the log.

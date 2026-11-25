@@ -47,3 +47,27 @@ print("ok")
     p = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, cwd="/",
                        env={**os.environ, "UNCODE_PY": HERE})
     assert p.stdout.strip() == "ok", p.stderr
+
+
+def test_an_err_is_a_no_and_an_ok_is_a_yes():
+    # Until 25 Nov 2026 an Err was truthy like any object, so `if machine.send(event):` read a
+    # refusal as a success. Found by the second outside user; changed at the owner's word.
+    code = """
+import os, sys
+sys.path.insert(0, os.environ["UNCODE_PY"])
+from bricks import brick
+result, sm = brick(2, "result"), brick(3, "state-machine")
+assert not result.err("no") and not result.err(None) and not result.err(0)
+assert result.ok(1) and result.ok(0) and result.ok(None) and result.ok(False) and result.ok("")
+m = sm.state_machine("a", {"a": {"on": {"GO": "b"}}, "b": {}})
+taken = []
+if m.send("no-such-event"):
+    taken.append("refused event read as accepted")
+if m.send("GO"):
+    taken.append("GO")
+assert taken == ["GO"] and m.state() == "b"
+print("ok")
+"""
+    p = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, cwd="/",
+                       env={**os.environ, "UNCODE_PY": HERE})
+    assert p.stdout.strip() == "ok", p.stderr

@@ -109,6 +109,7 @@ Where:
   supported: one of them must become an asker.
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
   approval) is signed at the keeper's end.
+- **It is not built for a long log.** Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
   together. Keep a copy of the head elsewhere (a git history that is pushed does this).
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the

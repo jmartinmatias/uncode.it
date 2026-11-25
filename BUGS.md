@@ -358,10 +358,11 @@ From here on each brick's findings are written down in three classes at the time
 | 196 | keeper | 4 | TypeScript, Python | An effect that handed back async work left the request "started": TypeScript did not wait for the promise, so a later failure was lost; in Python the coroutine was never run. | same | B | SPEC: "`effect` runs ... its result is saved as done, or its error as fail". Silent on async effects. | RC146 | reading, then a repro. |
 | 197 | keeper | 4 | Go | An effect that panicked took the program down and left the request "started"; in Python and TypeScript an effect that throws is recorded as failed. | same | B | SPEC: "its error as fail". Silent on a panic. | RC141 | reading, then a repro. |
 | 198 | result, option | 2 | Python | Each brick that builds on the result brick loaded its own copy of it, so each had its own `Ok` and `Err`: `is_err` from the result brick refused a state machine's or a worker's result with "expected a result, got Err". The same for the option brick's `Some` and `Nothing`. | same | A | SPEC of result: "A result is either Ok(value) or Err(error)". A result from one brick was not a result to another. | RC147 | the second outside user, then a repro. |
+| 199 | result | 2 | Python | An `Err` was truthy, like any object, so `if machine.send(event):` read a refusal as a success. An `Err` is now a no and an `Ok` a yes, whatever it holds. | same | B | The spec says nothing of truth values. Changed at the owner's word; no existing test asserted the old behaviour. | RC148 | the second outside user. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
-140 of the 198 items were found by reading the code, not by a Lean rule or a test. Each is sorted here by what could have caught it. The sorting is a judgement, made row by row by the reviewer who found them; it changes no code. Its use: the "rule" rows are the ones worth turning into Lean rules, because there the model was too small.
+140 of the 199 items were found by reading the code, not by a Lean rule or a test. Each is sorted here by what could have caught it. The sorting is a judgement, made row by row by the reviewer who found them; it changes no code. Its use: the "rule" rows are the ones worth turning into Lean rules, because there the model was too small.
 
 | Kind | Count | What it means | Rows |
 |---|---|---|---|
@@ -400,4 +401,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these one hundred and twenty-five: 198 items; A 69, B 107, C 3, L 19; 147 distinct root causes.
+Running figures with these one hundred and twenty-six: 199 items; A 69, B 108, C 3, L 19; 148 distinct root causes.

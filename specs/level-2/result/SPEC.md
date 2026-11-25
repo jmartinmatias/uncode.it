@@ -210,3 +210,6 @@ Outside the model, and fixed by each implementation:
 SCENARIOS.md was written for a method style that no implementation has. Read it as: isError = isErr, mapError = mapErr, getOrElse = unwrapOr, getOrThrow = unwrap, match = fold, fromTryCatch = tryCatch. S12 (toOption) belongs with the option brick and is not built yet.
 
 Rust: the standard library's Result is this brick. The Rust module gives the spec's names as thin functions over it and tests the proved laws against what the standard library does.
+
+### Yes and no (Python, 25 Nov 2026)
+In Python an `Ok` is truthy whatever it holds (`Ok(0)`, `Ok(None)`) and an `Err` is falsy, so `if result:` asks "did it work?". Before, both were truthy like any object, and `if machine.send(event):` read a refusal as a success. TypeScript and Go cannot do this: there a result is tested with `isOk` or its `IsOk` field.
