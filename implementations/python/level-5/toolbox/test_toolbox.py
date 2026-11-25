@@ -403,3 +403,22 @@ def test_shared_head_asking_again_gives_the_same_log_in_every_language(path):
     if not os.path.exists(fixture) and os.environ.get("UNCODE_WRITE_FIXTURE"):
         open(fixture, "w").write(head + "\n")
     assert head == open(fixture).read().strip()
+
+
+def test_story_gives_one_call_by_key_or_id_and_asks_nothing(path):
+    ran = []
+    box = box_with(path, ran)
+    rid = box.ask("pay", 5, key="p")
+    other = box.ask("note", 1)
+    size = len(k.load(path))
+    assert box.story("p")["id"] == rid and box.story("p")["status"] == "waiting"
+    assert box.story(other[:12])["id"] == other
+    for missing in ("nothing", ""):
+        with pytest.raises(t.ToolboxError, match="no call"):
+            box.story(missing)
+    assert len(k.load(path)) == size and ran == []
+    again = box_with(path, ran, repeatable=True)  # after asking again, the key names the newest request
+    first = again.ask("note", 2, key="k")
+    k.update(path, lambda log: k.gate.start(RULES, log, first, k.now(log)))
+    done = again.call("note", 2, key="k")
+    assert again.story("k")["id"] == done["id"] != first and again.story(first)["status"] == "failed"

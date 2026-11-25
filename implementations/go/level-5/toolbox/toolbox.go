@@ -328,6 +328,36 @@ func (b *Toolbox) History() ([]Story, error) {
 
 // Stuck gives the calls left started with no outcome: the process died while the tool ran. They
 // are not run again; a person finds out what happened and calls the keeper's Resolve.
+// StoryOf gives one call's story, without asking or running anything: by its key (the newest
+// request with that key), else by its request id or the start of one. Refused when there is none.
+func (b *Toolbox) StoryOf(keyOrID string) (Story, error) {
+	all, err := b.History()
+	if err != nil {
+		return Story{}, err
+	}
+	var found []Story
+	for _, s := range all {
+		if keyOrID != "" && s.Key == keyOrID {
+			found = []Story{s}
+		}
+	}
+	if len(found) == 0 {
+		for _, s := range all {
+			if keyOrID != "" && strings.HasPrefix(s.ID, keyOrID) {
+				found = append(found, s)
+			}
+		}
+	}
+	if len(found) != 1 {
+		how := "no"
+		if len(found) > 1 {
+			how = "more than one"
+		}
+		return Story{}, fmt.Errorf("toolbox: %s call of this toolbox has the key or id %q", how, keyOrID)
+	}
+	return found[0], nil
+}
+
 func (b *Toolbox) Stuck() ([]Story, error) {
 	all, err := b.History()
 	var out []Story

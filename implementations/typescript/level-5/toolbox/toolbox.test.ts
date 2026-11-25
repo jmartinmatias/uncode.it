@@ -218,6 +218,17 @@ async function run() {
     return story.status === 'done' && head(keeper.load(p)) === readFileSync(join(FIXTURE, 'fixture-head-again.txt'), 'utf8').trim();
   });
 
+  await test('story: one call by key or id, nothing asked or run', async () => {
+    const p = fresh(); const ran: unknown[] = [];
+    const box = boxWith(p, ran);
+    const id = box.ask('pay', 5, 'p');
+    const other = box.ask('note', 1);
+    const size = keeper.load(p).length;
+    const none = await why(() => box.story('nothing'));
+    return box.story('p').id === id && box.story('p').status === 'waiting' && box.story(other.slice(0, 12)).id === other &&
+      none.includes('no call') && (await why(() => box.story(''))).includes('no call') && keeper.load(p).length === size && ran.length === 0;
+  });
+
   await test('an unknown tool option is refused, not dropped', async () => {
     const p = fresh();
     const said = await why(() => toolbox(p, RULES, 'agent:a', { note: { fn: (a) => a, rule: 'free', attempts: 3, wait: 200 } as unknown as Tool }));

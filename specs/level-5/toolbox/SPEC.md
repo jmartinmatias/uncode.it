@@ -19,6 +19,7 @@ box.run(id, at?)                            → { ok, result } or { ok, reason }
 box.call(tool, args?, key?, at?)            → story          ask, then run if allowed now
 box.run_allowed(limit = 2, at?)             → list of stories
 box.history()                               → list of stories, oldest first
+box.story(key or id)                        → story          one call, by its key (the newest request with it) or its id; asks and runs nothing
 box.stuck()                                 → the stories left started
 history(path, rules, who?)                  → list of stories    for a reader who does not hold the tools
 
@@ -79,7 +80,7 @@ keeper.open_log(path)                           # the log must be there first; t
 box = toolbox(path, rules, who, {name: {"fn": f, "rule": "free", "attempts": 3, "wait_ms": 100}})
 box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> story
 box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
-box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
+box.story(key_or_id) -> story   box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
 ```
 The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above) and `repeatable` (True or left out); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
 
@@ -88,7 +89,7 @@ The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; 
 |---|---|
 | Python | the brick (`uncode.toolbox`) |
 | TypeScript | the brick (`level-5/toolbox/index`); `repeatable: true` on a tool. `run`, `call` and `runAllowed` give promises, since a tool may; the log is the same file, and the same steps at the same times give the same head as in Python (`fixture-head.txt`) |
-| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `Stuck`; `Tool{Repeatable: true}`. An empty key means no key. The same steps give the same head as in Python and TypeScript |
+| Go | the brick (`level-5/toolbox`): `New`, `Ask`, `Run`, `Call`, `RunAllowed`, `History`, `StoryOf`, `Stuck`; `Tool{Repeatable: true}`. An empty key means no key. The same steps give the same head as in Python and TypeScript |
 | lunna | the model the rules are proved on |
 | Rust | the model the rules are proved on (`level-5/src/toolbox.rs`), as lunna; not the brick, which reads and writes a file |
 
@@ -115,6 +116,8 @@ not proved.
 
 ## Measured (25 Nov 2026)
 The agent harness that prompted this brick was rewritten on it (`examples/agent-harness/`). The part of the harness that talks to the bricks went from 121 lines of code to 88, 27% less; the whole file from 187 to 153. The three pieces this brick was written for disappeared. What remained was keeping the workflow's state machine across a restart, which this brick does not do; the kept-machine brick does, and with both the same part is 77 lines, 36% less.
+
+**Repeatable, measured on the third outside user's release bot** (25 Nov 2026). Their kill test (40 releases, up to three random kills each) was run again on a copy of their bot with the three harmless tools marked repeatable and the announcement made safe to send twice. Releases that ended failed: 15 of 40 before, 2 of 40 after; both remaining ones were kills inside `publish`, which is not repeatable and rightly waits for a person. Calls that needed a person: 24 before, 4 after, all `publish`. Nothing was published or announced twice. One thing went wrong, and it is the warning this option carries: I also marked the tool that sets the version, which appends a line to a counter file each time it runs, and after one kill that line was there twice. A tool that is not really safe to run twice must not be marked.
 
 ## Why It Exists
 On 24 and 25 Nov 2026 two developers who had never seen the library each built a program on the

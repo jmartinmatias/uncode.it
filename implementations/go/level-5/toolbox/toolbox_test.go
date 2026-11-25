@@ -382,3 +382,26 @@ func TestSharedHeadAskingAgainGivesTheSameLogAsInPythonAndTypeScript(t *testing.
 		t.Fatalf("head %s", chain.Head(log))
 	}
 }
+
+func TestStoryOfGivesOneCallByKeyOrIDAndAsksNothing(t *testing.T) {
+	p, rules := setup(t)
+	ran := 0
+	box := boxWith(t, p, rules, "agent:a", &ran, 0, 1)
+	id, _ := box.Ask("pay", 5.0, "p")
+	other, _ := box.Ask("note", 1.0, "")
+	before, _ := keeper.Load(p)
+	if s, err := box.StoryOf("p"); err != nil || s.ID != id || s.Status != gate.Waiting {
+		t.Fatalf("by key: %v %v", s.Status, err)
+	}
+	if s, err := box.StoryOf(other[:12]); err != nil || s.ID != other {
+		t.Fatalf("by id: %v", err)
+	}
+	for _, missing := range []string{"nothing", ""} {
+		if _, err := box.StoryOf(missing); err == nil || !strings.Contains(err.Error(), "no call") {
+			t.Fatalf("%q: %v", missing, err)
+		}
+	}
+	if after, _ := keeper.Load(p); len(after) != len(before) || ran != 0 {
+		t.Fatal("reading a story wrote or ran something")
+	}
+}

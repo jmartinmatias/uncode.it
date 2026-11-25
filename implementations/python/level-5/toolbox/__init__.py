@@ -159,6 +159,15 @@ class Toolbox:
         approved_by, denied_by, started_at, ended_at, result, reason, resolved_by}."""
         return [c for c in history(self._path, self._rules, self._who) if c["tool"] in self._tools]
 
+    def story(self, key_or_id: str) -> dict:
+        """One call's story, without asking or running anything: by its key (the newest request
+        with that key), else by its request id or the start of one. Refused when there is none."""
+        mine = self.history()
+        found = [s for s in mine if s["key"] == key_or_id][-1:] or [s for s in mine if key_or_id and s["id"].startswith(key_or_id)]
+        if len(found) != 1:
+            raise ToolboxError(f"toolbox: {'no' if not found else 'more than one'} call of this toolbox has the key or id {key_or_id!r}")
+        return found[0]
+
     def stuck(self) -> List[dict]:
         """Calls left started with no outcome: the process died while the tool ran. They are not
         run again; a person finds out what happened and calls the keeper's resolve. (A call of a

@@ -43,6 +43,8 @@ export interface Toolbox {
   runAllowed(limit?: number, at?: string): Promise<Story[]>;
   /** Every call of this toolbox, oldest first. */
   history(): Story[];
+  /** One call's story, without asking or running anything: by its key (the newest request with that key), else by its id or the start of one. */
+  story(keyOrId: string): Story;
   /** Calls left started by a process that died: a person has to look. */
   stuck(): Story[];
 }
@@ -198,6 +200,13 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       return ids.map((id) => stories.get(id)!);
     },
     history: own,
+    story(keyOrId) {
+      const all = own();
+      const byKey = all.filter((s) => s.key === keyOrId).slice(-1);
+      const found = byKey.length ? byKey : all.filter((s) => keyOrId !== '' && s.id.startsWith(keyOrId));
+      if (found.length !== 1) throw new ToolboxError(`toolbox: ${found.length ? 'more than one' : 'no'} call of this toolbox has the key or id '${keyOrId}'`);
+      return found[0];
+    },
     stuck: () => own().filter((s) => s.status === 'started'),
   };
 }
