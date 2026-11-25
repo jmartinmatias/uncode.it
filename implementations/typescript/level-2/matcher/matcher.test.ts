@@ -251,6 +251,16 @@ async function run() {
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
+  // matcher_a_failed_test_ends_the_match, matcher_a_failure_after_the_fit_is_not_seen
+  await test('rule: a test that fails ends the match with its error; one after the fit is never called', () => {
+    const boom = (): boolean => { throw new Error('test failed') }
+    const failsFirst = matcher<number, string>().when((n) => n < 0, () => 'negative').when(boom, () => 'never').otherwise(() => 'other').build()
+    let message = ''
+    try { failsFirst(5) } catch (e) { message = (e as Error).message }
+    const fitsFirst = matcher<number, string>().when((n) => n > 0, () => 'positive').when(boom, () => 'never').build()
+    return message === 'test failed' && failsFirst(-1) === 'negative' && fitsFirst(5) === 'positive'
+  })
+
   console.log(`matcher: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL HOLDOUT SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

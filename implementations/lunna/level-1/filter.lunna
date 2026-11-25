@@ -19,3 +19,11 @@ law twice_is_once(xs: List, p: Pred) = keeper(p)(keeper(p)(xs)) == keeper(p)(xs)
 law two_filters_are_one(xs: List, p: Pred) = keeper(is_string)(keeper(p)(xs)) == keeper(x => p(x) && is_string(x))(xs) proved "filter_then_filter"
 law all_or_none(xs: List) = keeper(x => true)(xs) == xs && keeper(x => false)(xs) == [] proved "filter_all_or_none"
 law filter_after_map(a: Int, b: Int, c: Int, f: Fn, p: Pred) = keeper(p)(map([a, b, c], f)) == map(keeper(x => p(f(x)))([a, b, c]), f) proved "filter_after_map"
+# A test that remembers: it carries notes from call to call. {kept, notes, calls}: what was kept,
+# the notes at the end, and every element the test was called on, in order.
+fn filter_noting(ask, notes, xs) = fold(xs, {calls: [], kept: [], notes: notes}, (s, a) => let r = ask(s.notes, a) in {calls: s.calls + [a], kept: if r.keep then s.kept + [a] else s.kept, notes: r.notes})
+fn first_time(notes, a) = {keep: !any(notes, y => y == a), notes: notes + [a]}
+test "first time only: repeats are dropped" = filter_noting(first_time, [], [1, 2, 1, 3, 2]).kept == [1, 2, 3]
+law calls_the_test_once_per_element(xs: List) = filter_noting(first_time, [], xs).calls == xs proved "filter_calls_the_test_once_per_element"
+law noting_nothing_is_filter(xs: List, p: Pred) = filter_noting((n, a) => {keep: p(a), notes: n}, 0, xs).kept == keeper(p)(xs) proved "filter_noting_nothing_is_filter"
+law first_time_keeps_no_repeats(seen: List, xs: List) = all(filter_noting(first_time, seen, xs).kept, x => !any(seen, y => y == x)) proved "filter_first_time_keeps_no_repeats"

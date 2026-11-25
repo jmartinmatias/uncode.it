@@ -61,6 +61,14 @@ Proved in Lean about a model (`matcher_*` in `proofs/lean/Uncode/Level2.lean`): 
 - **A case that fits nothing an earlier case does not already catch never decides.** It can be taken out and no answer changes: the dead case behind a catch-all, or a value named twice.
 - **Tests are looked at one by one and stop at the first fit.**
 
+### Tests that can fail (rules added 25 Nov 2026)
+The rules above treat a test as saying yes or no. A test is the caller's function and can fail with an error. Three more rules:
+- **A test that fails is not a "no":** if the cases before it did not fit, the match ends with that test's error, whatever comes after.
+- **A test after the case that fits is never called,** so its failure is never seen.
+- **When no test ever fails this is the matcher of the rules above.**
+
+The fault this covers was found by reading: in Python a failing test counted as "does not fit" and the matcher moved on without a word.
+
 ### The scenarios describe a different shape
 This file gives `match(value)`, then `case(pattern)(handler)`, then `default(handler)`: a match on one value. SCENARIOS.md gives `matcher().when(pattern, handler).otherwise(handler).build()`: a reusable function, with a builder that is never changed. TypeScript built the scenarios' shape, Python this file's, Go both.
 

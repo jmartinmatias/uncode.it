@@ -160,6 +160,7 @@ func TestFilterSimple(t *testing.T) {
 }
 
 // Spec S13: the predicate is called exactly once per element (23 Nov 2026).
+// Lean: filter_calls_the_test_once_per_element, filter_first_time_keeps_no_repeats.
 func TestProvedRules(t *testing.T) {
 	t.Run("spec S13: a predicate that remembers what it has seen", func(t *testing.T) {
 		seen := map[int]bool{}

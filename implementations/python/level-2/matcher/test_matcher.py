@@ -452,6 +452,7 @@ class TestErrorHandling:
         with pytest.raises(ValueError, match="Handler failed"):
             match(5).case_value(5, failing_handler).execute()
     
+    # matcher_a_failed_test_ends_the_match
     def test_should_handle_exception_in_predicate(self):
         def failing_predicate(x):
             raise ValueError("Predicate failed")

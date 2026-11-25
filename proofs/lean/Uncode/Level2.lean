@@ -2265,6 +2265,66 @@ theorem matcher_shape_is_a_test (ps : List (Pat α)) (h : List α → β)
     matchRun ((Pat.test (shapeFits ps), h) :: rest) d xs = some (h xs) := by
   simp [matchRun, select, Pat.fits, hf]
 
+/-! Tests that can fail. Above, a test says yes or no. In code a test is the caller's function and
+can fail with an error. Then the match stops with that error: a failed test is not a "no". -/
+
+/-- Run a matcher whose tests can fail: the cases in order, then the default. A test that fails
+ends the match with its error. -/
+def matchRunE {ε : Type} : List ((α → Except ε Bool) × (α → β)) → Option (α → β) → α → Except ε (Option β)
+  | [], d, x => .ok (d.map (fun f => f x))
+  | (t, h) :: rest, d, x =>
+      match t x with
+      | .error e => .error e
+      | .ok true => .ok (some (h x))
+      | .ok false => matchRunE rest d x
+
+omit [DecidableEq α] in
+/-- A test that fails is not a "no": if the cases before it did not fit, the match ends with
+that test's error, whatever comes after it. -/
+theorem matcher_a_failed_test_ends_the_match {ε : Type} (before after : List ((α → Except ε Bool) × (α → β)))
+    (c : (α → Except ε Bool) × (α → β)) (d : Option (α → β)) (x : α) (e : ε)
+    (hb : ∀ b ∈ before, b.1 x = .ok false) (hc : c.1 x = .error e) :
+    matchRunE (before ++ c :: after) d x = .error e := by
+  induction before with
+  | nil => simp [matchRunE, hc]
+  | cons b rest ih =>
+      have hb0 := hb b (by simp)
+      obtain ⟨t, h⟩ := b
+      simp only [List.cons_append, matchRunE]
+      simp only at hb0
+      rw [hb0]
+      exact ih (fun y hy => hb y (List.mem_cons_of_mem _ hy))
+
+omit [DecidableEq α] in
+/-- A test after the case that fits is never called, so its failure is never seen. -/
+theorem matcher_a_failure_after_the_fit_is_not_seen {ε : Type} (before after : List ((α → Except ε Bool) × (α → β)))
+    (c : (α → Except ε Bool) × (α → β)) (d : Option (α → β)) (x : α)
+    (hb : ∀ b ∈ before, b.1 x = .ok false) (hc : c.1 x = .ok true) :
+    matchRunE (before ++ c :: after) d x = .ok (some (c.2 x)) := by
+  induction before with
+  | nil => simp [matchRunE, hc]
+  | cons b rest ih =>
+      have hb0 := hb b (by simp)
+      obtain ⟨t, h⟩ := b
+      simp only [List.cons_append, matchRunE]
+      simp only at hb0
+      rw [hb0]
+      exact ih (fun y hy => hb y (List.mem_cons_of_mem _ hy))
+
+/-- When no test ever fails this is the matcher of the rules above. -/
+theorem matcher_tests_that_never_fail_are_matchRun {ε : Type} (cases : List (Pat α × (α → β)))
+    (d : Option (α → β)) (x : α) :
+    matchRunE (cases.map (fun c => ((fun y => (Except.ok (c.1.fits y) : Except ε Bool)), c.2))) d x
+      = .ok (matchRun cases d x) := by
+  induction cases with
+  | nil => cases d <;> simp [matchRunE, matchRun, select]
+  | cons c rest ih =>
+      simp only [List.map_cons, matchRunE]
+      cases hf : c.1.fits x
+      · simp only [ih]
+        simp [matchRun, select, hf]
+      · simp [matchRun, select, hf]
+
 end matcher
 
 /-! ## transformer: a row of steps that data passes through

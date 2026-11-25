@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 62,
-  "theorems": 731,
-  "definitions": 289,
+  "theorems": 737,
+  "definitions": 291,
   "links_between_bricks": 55
  },
  "bricks": [
@@ -3621,6 +3621,40 @@
      "says": "Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice.",
      "uses": [
       "Uncode.L0.notFn"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "filterNoting",
+     "full": "Uncode.L1.filterNoting",
+     "says": "Filter with a test that carries notes from call to call.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "filter_calls_the_test_once_per_element",
+     "full": "Uncode.L1.filter_calls_the_test_once_per_element",
+     "says": "The test is called once for each element, in order: the calls made are the list itself.",
+     "uses": [
+      "Uncode.L1.filterNoting"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "filter_noting_nothing_is_filter",
+     "full": "Uncode.L1.filter_noting_nothing_is_filter",
+     "says": "With a test that keeps no notes this is the plain filter.",
+     "uses": [
+      "Uncode.L1.filterNoting"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "filter_first_time_keeps_no_repeats",
+     "full": "Uncode.L1.filter_first_time_keeps_no_repeats",
+     "says": "A test that remembers what it saw, \"is this the first time?\", keeps exactly the first of each: nothing is kept twice.",
+     "uses": [
+      "Uncode.L1.filterNoting"
      ]
     }
    ],
@@ -8781,6 +8815,44 @@
       "Uncode.L2.Pat.fits",
       "Uncode.L2.matchRun",
       "Uncode.L2.shapeFits"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "matchRunE",
+     "full": "Uncode.L2.matchRunE",
+     "says": "Run a matcher whose tests can fail: the cases in order, then the default.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_a_failed_test_ends_the_match",
+     "full": "Uncode.L2.matcher_a_failed_test_ends_the_match",
+     "says": "A test that fails is not a \"no\": if the cases before it did not fit, the match ends with that test's error, whatever comes after it.",
+     "uses": [
+      "Uncode.L2.matchRunE"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_a_failure_after_the_fit_is_not_seen",
+     "full": "Uncode.L2.matcher_a_failure_after_the_fit_is_not_seen",
+     "says": "A test after the case that fits is never called, so its failure is never seen.",
+     "uses": [
+      "Uncode.L2.matchRunE"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "matcher_tests_that_never_fail_are_matchRun",
+     "full": "Uncode.L2.matcher_tests_that_never_fail_are_matchRun",
+     "says": "When no test ever fails this is the matcher of the rules above.",
+     "uses": [
+      "Uncode.L1.select",
+      "Uncode.L2.Pat",
+      "Uncode.L2.Pat.fits",
+      "Uncode.L2.matchRun",
+      "Uncode.L2.matchRunE"
      ]
     }
    ],

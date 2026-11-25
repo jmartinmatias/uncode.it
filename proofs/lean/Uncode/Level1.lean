@@ -1195,6 +1195,52 @@ theorem filter_and_its_opposite_split_the_list (xs : List α) (p : α → Bool) 
   | cons a rest ih =>
     by_cases hp : p a = true <;> simp [Uncode.L0.notFn, hp] <;> omega
 
+/-! A test that remembers. The rules above are about a test that is a plain function. In code a
+test may keep notes between calls ("have I seen this before?"). Then it matters how often it is
+called: a filter that calls it twice per element keeps the wrong things. -/
+
+/-- Filter with a test that carries notes from call to call. Gives what was kept, the notes at
+the end, and every element the test was called on, in the order of the calls. -/
+def filterNoting {σ : Type u} (test : σ → α → Bool × σ) : σ → List α → List α × σ × List α
+  | s, [] => ([], s, [])
+  | s, a :: rest =>
+      let r := filterNoting test (test s a).2 rest
+      (if (test s a).1 then a :: r.1 else r.1, r.2.1, a :: r.2.2)
+
+/-- The test is called once for each element, in order: the calls made are the list itself. -/
+theorem filter_calls_the_test_once_per_element {σ : Type u} (test : σ → α → Bool × σ) (s : σ)
+    (xs : List α) : (filterNoting test s xs).2.2 = xs := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons a rest ih => simp [filterNoting, ih]
+
+/-- With a test that keeps no notes this is the plain filter. -/
+theorem filter_noting_nothing_is_filter {σ : Type u} (p : α → Bool) (s : σ) (xs : List α) :
+    (filterNoting (fun n a => (p a, n)) s xs).1 = xs.filter p := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih => by_cases h : p a = true <;> simp [filterNoting, ih, h]
+
+/-- A test that remembers what it saw, "is this the first time?", keeps exactly the first of
+each: nothing is kept twice. Called twice per element it would keep nothing at all. -/
+theorem filter_first_time_keeps_no_repeats [DecidableEq α] (seen : List α) (xs : List α) :
+    ∀ x ∈ (filterNoting (fun (n : List α) a => (decide (a ∉ n), a :: n)) seen xs).1,
+      x ∉ seen := by
+  induction xs generalizing seen with
+  | nil => intro x hx; cases hx
+  | cons a rest ih =>
+      intro x hx
+      simp only [filterNoting] at hx
+      by_cases ha : a ∈ seen
+      · simp only [ha, not_true_eq_false, decide_false, Bool.false_eq_true, if_false] at hx
+        have := ih (a :: seen) x hx
+        exact fun h => this (List.mem_cons_of_mem _ h)
+      · simp only [ha, not_false_eq_true, decide_true, if_true] at hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact ha
+        · have := ih (a :: seen) x hx
+          exact fun h => this (List.mem_cons_of_mem _ h)
+
 end collections
 
 /-! ## select: the first case that matches decides

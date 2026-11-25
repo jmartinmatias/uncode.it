@@ -400,6 +400,7 @@ class TestEdgeCases:
 class TestProvedRules:
     """Spec S13 to S15: the rules proved in Lean (23 Nov 2026)."""
 
+    # filter_calls_the_test_once_per_element, filter_first_time_keeps_no_repeats
     def test_s13_the_predicate_is_called_exactly_once_per_element(self):
         seen = set()
 

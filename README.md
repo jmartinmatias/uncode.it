@@ -7,7 +7,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 ## Where it stands (24 Nov 2026)
 
 - **What you can use today:** 95 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 4 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
-- **What is proved:** the rules of 62 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker) and 1 of 8 at level 4 (keeper). 731 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
+- **What is proved:** the rules of 62 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker) and 1 of 8 at level 4 (keeper). 737 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
 - **What the review found:** 197 faults fixed, listed in `BUGS.md`: 68 failed the spec as it stood, 107 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it. Levels 5 to 10 have code and tests, no proofs, and no user.
 
@@ -110,7 +110,7 @@ Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in 
 
 Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
 
-- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 731 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 737 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases.
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.

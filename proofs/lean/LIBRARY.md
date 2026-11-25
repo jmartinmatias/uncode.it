@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 289 definitions and 731 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 291 definitions and 737 theorems: small models of common building blocks (compose, retry, timeout, a tamper-evident log, an approval gate, result, option, a circuit breaker and so on) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -361,7 +361,7 @@ Theorems:
 
 ## Level 1: 22 of 23 bricks
 
-`import Uncode.Level1`, namespace `Uncode.L1`. 75 definitions, 225 theorems.
+`import Uncode.Level1`, namespace `Uncode.L1`. 76 definitions, 228 theorems.
 
 
 ### tap: the side effect is recorded beside the value, the value passes through
@@ -531,6 +531,7 @@ Definitions:
 - `reduceNoInit`: reduce without a start value: nothing for an empty collection, otherwise the first element is the start.
 - `pipe`: pipe: hand a value through the steps, left to right.
 - `pipeE`: A pipe of steps that can fail.
+- `filterNoting`: Filter with a test that carries notes from call to call.
 
 Theorems:
 
@@ -567,6 +568,9 @@ Theorems:
 - `map_identity_and_compose`: Built from level 0: mapping with `identity` changes nothing, and two maps are one map of `compose`.
 - `two_filters_are_one_filter_of_and`: Built from level 0: two filters are one filter of the level 0 `and` of their tests.
 - `filter_and_its_opposite_split_the_list`: Built from level 0: a test and its level 0 `not` split a list in two, with nothing lost or counted twice.
+- `filter_calls_the_test_once_per_element`: The test is called once for each element, in order: the calls made are the list itself.
+- `filter_noting_nothing_is_filter`: With a test that keeps no notes this is the plain filter.
+- `filter_first_time_keeps_no_repeats`: A test that remembers what it saw, "is this the first time?", keeps exactly the first of each: nothing is kept twice.
 
 ### select: the first case that matches decides
 
@@ -810,7 +814,7 @@ Theorems:
 
 ## Level 2: started
 
-`import Uncode.Level2`, namespace `Iter`. 95 definitions, 237 theorems.
+`import Uncode.Level2`, namespace `Iter`. 96 definitions, 240 theorems.
 
 
 ### record
@@ -1242,6 +1246,7 @@ Definitions:
 - `matchRun`: Run a matcher: the cases in order, then the default if there is one.
 - `shapeFits`: A list shape: one pattern per position.
 - `recordFits`: A record shape: a pattern for each named field of a record seen as a function from names to values.
+- `matchRunE`: Run a matcher whose tests can fail: the cases in order, then the default.
 
 Theorems:
 
@@ -1261,6 +1266,9 @@ Theorems:
 - `matcher_record_shape_fits_iff_every_named_part_fits`: A record shape fits exactly when every named field fits its pattern.
 - `matcher_record_shape_ignores_other_fields`: A record shape does not look at fields it does not name: two records that agree on the named fields get the same answer.
 - `matcher_shape_is_a_test`: A shape is a test like any other, so every matcher rule holds for it: here, the first case whose shape fits decides.
+- `matcher_a_failed_test_ends_the_match`: A test that fails is not a "no": if the cases before it did not fit, the match ends with that test's error, whatever comes after it.
+- `matcher_a_failure_after_the_fit_is_not_seen`: A test after the case that fits is never called, so its failure is never seen.
+- `matcher_tests_that_never_fail_are_matchRun`: When no test ever fails this is the matcher of the rules above.
 
 ### transformer: a row of steps that data passes through
 

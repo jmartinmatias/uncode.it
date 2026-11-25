@@ -42,3 +42,14 @@ law a_shape_needs_the_same_length(seed: Int, n: Int) = !shape_fits(parts_of(seed
 law a_shape_fits_iff_every_part_fits(seed: Int, n: Int) = let ps = parts_of(seed) in let xs = list_of(n) in shape_fits(ps, xs) == (len(ps) == len(xs) && fold(range(len(ps)), true, (ok, i) => ok && (i >= len(xs) || fits(nth(ps, i), nth(xs, i))))) proved "matcher_shape_fits_iff_every_part_fits"
 law a_shape_of_values_is_that_list(a: Int, b: Int) = shape_fits(map(list_of(a), v => value(v)), list_of(b)) == (list_of(a) == list_of(b)) proved "matcher_shape_of_values_is_that_list"
 law a_shape_is_a_test(seed: Int, n: Int) = let ps = parts_of(seed) in let xs = list_of(n) in !shape_fits(ps, xs) || run([on(shape(ps), ys => "shape")], ys => "default", xs).out == "shape" proved "matcher_shape_is_a_test"
+# Tests that can fail: a test gives {ok: true, fits} or {ok: false, error}. A failed test ends the
+# match with its error: it is not a "no". The answer is {ok: true, value} or {ok: false, error}.
+fn run_e(cases, otherwise, x) = let r = fold(cases, {done: false, out: nothing}, (s, c) => if s.done then s else let t = c.ask(x) in if !t.ok then {done: true, out: {error: t.error, ok: false}} else if t.fits then {done: true, out: {ok: true, value: c.give(x)}} else s) in if r.done then r.out else {ok: true, value: if otherwise == nothing then nothing else otherwise(x)}
+fn no() = {ask: x => {fits: false, ok: true}, give: x => "no"}
+fn yes() = {ask: x => {fits: true, ok: true}, give: x => "yes"}
+fn broken(e) = {ask: x => {error: e, ok: false}, give: x => "never"}
+fn nos(n) = map(range(nat(n) % 5), i => no())
+test "a failed test is not a no" = run_e([no(), broken("bad test"), yes()], nothing, 1) == {error: "bad test", ok: false} && run_e([no(), yes(), broken("bad test")], nothing, 1) == {ok: true, value: "yes"}
+law a_failed_test_ends_the_match(n: Int, e: Int, m: Int) = run_e(nos(n) + [broken(e)] + nos(m) + [yes()], nothing, 0) == {error: e, ok: false} proved "matcher_a_failed_test_ends_the_match"
+law a_failure_after_the_fit_is_not_seen(n: Int, e: Int) = run_e(nos(n) + [yes(), broken(e)], nothing, 0) == {ok: true, value: "yes"} proved "matcher_a_failure_after_the_fit_is_not_seen"
+law tests_that_never_fail_are_run(seed: Int, size: Int, x: Int) = let cases = some(seed, size) in run_e(map(cases, c => {ask: y => {fits: fits(c.pat, y), ok: true}, give: c.give}), nothing, x) == {ok: true, value: run(cases, nothing, x).out} proved "matcher_tests_that_never_fail_are_matchRun"

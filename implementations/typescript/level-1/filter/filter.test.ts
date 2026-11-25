@@ -130,6 +130,7 @@ async function run() {
   })
 
   // Spec S13, S15: the rules proved in Lean (23 Nov 2026)
+  // filter_calls_the_test_once_per_element, filter_first_time_keeps_no_repeats
   await test('spec S13: the predicate is called exactly once per element', () => {
     const seen = new Set<number>()
     const firstOfEach = (x: number) => { if (seen.has(x)) return false; seen.add(x); return true }
