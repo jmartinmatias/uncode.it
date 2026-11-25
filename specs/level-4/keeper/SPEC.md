@@ -8,6 +8,9 @@ the clock and the key, and carries the pattern for acting on the outside world a
 ## Interface (pseudocode)
 ```
 init(path)                                             creates an empty log; refused when the file exists
+open_log(path)                     → created?          makes sure a log is there: creates an empty one if missing, never replaces one
+lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock (Python)
+clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone (Python)
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
 update(path, change)               → log               load, change, save, one writer at a time
@@ -17,7 +20,7 @@ request(path, rules, who, what, rule, data?, at?)       → request id
 answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
 check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
 act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
-resolve(path, rules, id, who, done or failed, at?)      → request
+resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name
 
 submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
 slips(inbox)                                            → the slips waiting
@@ -42,7 +45,14 @@ Where:
   one, never half of each.
 - `update` takes a lock file beside the log (`<path>.lock`). A second writer waits, by default up
   to 5 seconds, then gives up with a message that names the lock. A lock left by a dead process is
-  reported, never broken automatically. When `change` fails nothing is saved and the lock is released.
+  reported, never broken automatically. The lock file says who took it (`{"pid", "host", "at"}`, the
+  same in the three languages). In Python a lock whose owner was a process on this machine that is no
+  longer running is reported at once, without the wait, and `clear_dead_lock(path)` removes exactly
+  such a lock and no other: the program, or a person, decides to call it. The log is safe either
+  way: a writer that died before its save changed nothing.
+- `init` and `open_log` make the log appear whole or not at all, and never replace a log that is
+  there, however many programs start at the same moment. A program that may be the first to run
+  calls `open_log(path)` once before anything else; the other calls refuse a path with no log. When `change` fails nothing is saved and the lock is released.
 - `now` is the clock, but never earlier than the last record, so a machine whose clock jumps back
   cannot make the log refuse its own next record.
 - `act` is the at-most-once pattern:
@@ -95,11 +105,26 @@ Where:
 - An attempts value that is not a whole number of at least 1 means one attempt. With one attempt the log is the same, to the last stamp, as without the option.
 - The same tries at the same times give the same log in the three languages.
 
+## The Python names
+```python
+from uncode import keeper                       # raises keeper.KeeperError, always with a sentence
+keeper.open_log(path) -> bool                   # call once at start; True when this call created the log
+keeper.init(path)                               # as open_log, but refuses a path that exists
+keeper.request(path, rules, who, what, rule, data=None, at=None) -> str
+keeper.answer(path, rules, kind, prefix, who, secret=None, at=None) -> dict       # kind: "approve" | "deny"
+keeper.act(path, rules, prefix, effect, at=None, attempts=1, wait_ms=0) -> dict   # {"ok": True, "result"} | {"ok": False, "reason"}
+keeper.resolve(path, rules, prefix, who, *, done=None, failed=None, at=None) -> dict
+keeper.requests(path, rules) / pending(path, rules) / find(path, rules, prefix) / audit(path, rules)
+keeper.lock_owner(path) -> dict | None ; keeper.clear_dead_lock(path) -> bool
+keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
+```
+`rules` is a plain dict, the gate's: read a rules file with `json.load`. `prefix` is a request id or the start of one.
+
 ## Where it exists
 | Language | |
 |---|---|
 | Python | the brick, and a command: `init`, `request`, `submit`, `ingest`, `pending`, `requests`, `check`, `approve`, `deny`, `start`, `done`, `fail`, `audit`, `keygen` |
-| TypeScript, Go | the brick |
+| TypeScript, Go | the brick. `openLog` / `OpenLog` as in Python; the lock says who holds it, but `lock_owner` and `clear_dead_lock` are not written there yet |
 | Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The four models its rules are proved on are (`level-4/src/keeper.rs`) |
 | lunna | the keeper is not written: lunna cannot read or write files, by design. The four models are (`level-4/keeper.lunna`) |
 
@@ -154,6 +179,8 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **Without the lock an update is lost:** there is an order of steps after which both have finished and the file holds one record.
 
 ### Fixed (each was reproduced before the fix)
+- **All three: two programs that each created the log if it was missing could crash or lose a record** (25 Nov 2026, found by the third outside user). `init` checked and then wrote, through the temporary file the writers use. Reproduced in Python: one of two starters crashed in every one of 300 rounds, and once an acknowledged request was missing from the log. TypeScript and Go had the same lines and were changed by reading.
+- **Python: `resolve(path, rules, id, who, "failed")` recorded done.** The outcome must now be given by name.
 - **TypeScript and Python: two keepers working on one inbox tripped over each other.** The second found a slip already taken, tried to remove a file the first had removed, and crashed. A file that is already gone is now fine. In all three languages "taken" or "known" is now decided inside the lock, not by comparing lengths before and after (seen by reading; not reproduced).
 - **All three: a result that is not plain data left the request "started".** The effect had run and succeeded. The log now says done, with `{result_not_recorded: ...}` in place of the result; the caller still gets the result. "Started" is kept for a process that died.
 - **All three: a lock that cannot be taken for another reason says so, at once.** Before, a missing folder was reported as "locked by another writer" after five seconds (TypeScript, Go) or as a bare OSError (Python).

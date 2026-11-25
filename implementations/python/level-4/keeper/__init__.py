@@ -22,11 +22,13 @@ import importlib.util
 import inspect
 import json
 import os
+import socket
 import sys
 import time
+import uuid
 from typing import Any, Callable, Optional, Tuple
 
-__all__ = ["KeeperError", "init", "load", "save", "update", "now", "request", "answer", "check", "run_command", "act", "resolve",
+__all__ = ["KeeperError", "init", "open_log", "load", "save", "update", "lock_owner", "clear_dead_lock", "now", "request", "answer", "check", "run_command", "act", "resolve",
            "submit", "slips", "ingest",
            "requests", "pending", "find", "audit", "keygen", "read_key", "gate"]
 
@@ -45,21 +47,55 @@ class KeeperError(Exception):
 
 
 # ---- the file ----
-def _write(path: str, log) -> None:
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
+def _write_to(file: str, log) -> None:
+    with open(file, "w", encoding="utf-8") as fh:
         json.dump({"log": list(log), "head": _chain.head(log)}, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
         fh.flush()
         os.fsync(fh.fileno())
+
+
+def _write(path: str, log) -> None:
+    tmp = path + ".tmp"
+    _write_to(tmp, log)
     os.replace(tmp, path)  # the file is the old log or the new one, never half of each
+
+
+def _create(path: str) -> bool:
+    """Put an empty log at path only if nothing is there. True when this call made it.
+    The log appears whole or not at all, and a log that exists is never replaced, however many
+    programs start at the same moment. Until 25 Nov 2026 init checked and then wrote, through the
+    file the writers use: two programs starting together crashed, and a late init could replace a
+    log that already held records."""
+    mine = f"{path}.new.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        _write_to(mine, ())
+    except OSError as err:
+        raise KeeperError(f"keeper: cannot create a log at {path}: {err.strerror or err}")
+    try:
+        os.link(mine, path)  # fails when path exists; never replaces it
+        return True
+    except FileExistsError:
+        return False
+    except OSError as err:
+        raise KeeperError(f"keeper: cannot create a log at {path}: {err.strerror or err}")
+    finally:
+        os.remove(mine)
 
 
 def init(path: str) -> None:
     """Create an empty log. Refused when the file exists: a log is never started over."""
-    if os.path.exists(path):
+    if not _create(path):
         raise KeeperError(f"keeper: {path} exists; a log is never started over")
-    _write(path, ())
+
+
+def open_log(path: str) -> bool:
+    """Make sure there is a log at path: create an empty one if nothing is there, otherwise check
+    that what is there is a log. Safe to call from any number of programs at once. True when this
+    call created it."""
+    made = _create(path)
+    load(path)
+    return made
 
 
 def load(path: str) -> tuple:
@@ -88,9 +124,16 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tu
     while True:
         try:
             fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            os.close(fd)
+            try:  # who holds it, so that a lock left by a dead writer can be told from a live one
+                os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": _utc_now()}).encode())
+            finally:
+                os.close(fd)
             break
         except FileExistsError:
+            owner = lock_owner(path)
+            if owner is not None and owner["alive"] is False:
+                raise KeeperError(f"keeper: {path} is locked by another writer, process {owner['pid']} on this machine, "
+                                  f"which is no longer running; call clear_dead_lock or delete {lock}")
             if time.monotonic() >= deadline:
                 raise KeeperError(f"keeper: {path} is locked by another writer; if none is running, delete {lock}")
             time.sleep(0.05)
@@ -103,6 +146,56 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tu
         return log
     finally:
         os.remove(lock)
+
+
+def _utc_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def lock_owner(path: str) -> Optional[dict]:
+    """Who holds the lock of the log at path: {pid, host, at, alive}, or None when there is no
+    lock or it does not say (a lock from an older writer). alive is True or False for a process
+    on this machine, None when the lock was taken on another machine."""
+    try:
+        with open(path + ".lock", encoding="utf-8") as fh:
+            owner = json.load(fh)
+        pid, host = owner["pid"], owner["host"]
+        if type(pid) is not int or pid <= 0 or not isinstance(host, str):
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    alive: Optional[bool] = None
+    if host == socket.gethostname():
+        try:
+            os.kill(pid, 0)
+            alive = True
+        except ProcessLookupError:
+            alive = False
+        except OSError:
+            alive = True  # it exists; we may not signal it
+    return {"pid": pid, "host": host, "at": owner.get("at"), "alive": alive}
+
+
+def clear_dead_lock(path: str) -> bool:
+    """Remove the lock of the log at path, only when it says it was taken by a process on this
+    machine that is no longer running. True when a lock was removed. A lock that does not say
+    who took it, or was taken on another machine, or whose process is running, is left alone.
+    The log itself is safe either way: a writer that died before its save changed nothing."""
+    lock, clearing = path + ".lock", path + ".lock.clearing"
+    try:
+        os.close(os.open(clearing, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))  # one clearer at a time
+    except OSError:
+        return False
+    try:
+        owner = lock_owner(path)
+        if owner is None or owner["alive"] is not False:
+            return False
+        os.remove(lock)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.remove(clearing)
 
 
 def now(log, at: Optional[str] = None) -> str:
@@ -280,8 +373,10 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     return {"ok": True, "result": result} if tries == 1 else {"ok": True, "result": result, "attempts": made}
 
 
-def resolve(path: str, rules, prefix: str, who: str, done: Any = None, failed: Optional[str] = None, at: Optional[str] = None) -> dict:
-    """A person records how a started request ended, after checking the outside world."""
+def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed: Optional[str] = None, at: Optional[str] = None) -> dict:
+    """A person records how a started request ended, after checking the outside world.
+    Say which by name: done=<what you found> or failed=<why>. Until 25 Nov 2026 the outcome could
+    be given without its name, and resolve(..., "failed") then recorded the request as done."""
     if (done is None) == (failed is None):
         raise KeeperError("keeper: say how it ended: done (what you found) or failed (why)")
 

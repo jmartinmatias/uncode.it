@@ -6,7 +6,8 @@
  * acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
  * The file is the same in every language: {"log": [...], "head": "..."}.
  */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
 import { Chain, head } from '../../level-1/chain/index';
@@ -26,19 +27,52 @@ const wrap = <T>(call: () => T): T => {
   }
 };
 
-function write(path: string, log: Chain): void {
-  const tmp = path + '.tmp';
-  const fd = openSync(tmp, 'w');
+function writeTo(file: string, log: Chain): void {
+  const fd = openSync(file, 'w');
   writeSync(fd, JSON.stringify({ log, head: head(log) }, null, 1) + '\n');
   fsyncSync(fd);
   closeSync(fd);
+}
+
+function write(path: string, log: Chain): void {
+  const tmp = path + '.tmp';
+  writeTo(tmp, log);
   renameSync(tmp, path); // the file is the old log or the new one, never half of each
+}
+
+/** Put an empty log at path only if nothing is there; true when this call made it. The log
+ *  appears whole or not at all, and a log that exists is never replaced, however many programs
+ *  start at the same moment. Until 25 Nov 2026 init checked and then wrote, through the file the
+ *  writers use: programs starting together could crash, or replace a log that held records. */
+function create(path: string): boolean {
+  const mine = `${path}.new.${process.pid}.${Math.random().toString(16).slice(2, 10)}`;
+  try {
+    writeTo(mine, []);
+  } catch (e) {
+    throw new KeeperError(`keeper: cannot create a log at ${path}: ${(e as Error).message}`);
+  }
+  try {
+    linkSync(mine, path); // fails when path exists; never replaces it
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw new KeeperError(`keeper: cannot create a log at ${path}: ${(e as Error).message}`);
+  } finally {
+    unlinkSync(mine);
+  }
 }
 
 /** Create an empty log. Refused when the file exists: a log is never started over. */
 export function init(path: string): void {
-  if (existsSync(path)) throw new KeeperError(`keeper: ${path} exists; a log is never started over`);
-  write(path, []);
+  if (!create(path)) throw new KeeperError(`keeper: ${path} exists; a log is never started over`);
+}
+
+/** Make sure there is a log at path: create an empty one if nothing is there, otherwise check that
+ *  what is there is a log. Safe from any number of programs at once. True when this call created it. */
+export function openLog(path: string): boolean {
+  const made = create(path);
+  load(path);
+  return made;
 }
 
 /** Read the log and check it against its recorded head. */
@@ -69,7 +103,12 @@ export function update(path: string, change: (log: Chain) => Chain, waitMs = 500
   const lock = path + '.lock', deadline = Date.now() + waitMs;
   for (;;) {
     try {
-      closeSync(openSync(lock, 'wx', 0o600));
+      const fd = openSync(lock, 'wx', 0o600);
+      try { // who holds it: the same words the Python and Go keepers write and read
+        writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString().slice(0, 19) + 'Z' }));
+      } finally {
+        closeSync(fd);
+      }
       break;
     } catch (e) {
       // Only a lock that exists is worth waiting for. A missing folder, or one that may not be

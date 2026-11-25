@@ -31,7 +31,7 @@ type stored struct {
 	Head *string      `json:"head"`
 }
 
-func write(path string, log []chain.Link) error {
+func writeTo(file string, log []chain.Link) error {
 	out := stored{Log: make([]storedLink, len(log))}
 	for i, l := range log {
 		out.Log[i] = storedLink{l.Entry, l.Prev, l.Seal}
@@ -42,29 +42,69 @@ func write(path string, log []chain.Link) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	return writeFile(file, append(data, '\n'))
+}
+
+func writeFile(file string, data []byte) error {
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(append(data, '\n')); err == nil {
+	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
+	return err
+}
+
+func write(path string, log []chain.Link) error {
+	tmp := path + ".tmp"
+	if err := writeTo(tmp, log); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path) // the file is the old log or the new one, never half of each
 }
 
+// create puts an empty log at path only if nothing is there; true when this call made it. The
+// log appears whole or not at all, and a log that exists is never replaced, however many
+// programs start at the same moment. Until 25 Nov 2026 Init checked and then wrote, through the
+// file the writers use: programs starting together could fail, or replace a log that held records.
+func create(path string) (bool, error) {
+	mine := fmt.Sprintf("%s.new.%d.%d", path, os.Getpid(), time.Now().UnixNano())
+	if err := writeTo(mine, chain.Empty()); err != nil {
+		return false, fmt.Errorf("keeper: cannot create a log at %s: %v", path, err)
+	}
+	defer os.Remove(mine)
+	if err := os.Link(mine, path); err != nil { // fails when path exists; never replaces it
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("keeper: cannot create a log at %s: %v", path, err)
+	}
+	return true, nil
+}
+
 // Init creates an empty log. Refused when the file exists: a log is never started over.
 func Init(path string) error {
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("keeper: %s exists; a log is never started over", path)
+	made, err := create(path)
+	if err == nil && !made {
+		err = fmt.Errorf("keeper: %s exists; a log is never started over", path)
 	}
-	return write(path, chain.Empty())
+	return err
+}
+
+// OpenLog makes sure there is a log at path: it creates an empty one if nothing is there, and
+// otherwise checks that what is there is a log. Safe from any number of programs at once.
+// The first result is true when this call created it.
+func OpenLog(path string) (bool, error) {
+	made, err := create(path)
+	if err != nil {
+		return false, err
+	}
+	_, err = Load(path)
+	return made, err
 }
 
 // Load reads the log and checks it against its recorded head.
@@ -96,6 +136,10 @@ func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]cha
 	for {
 		f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
+			// who holds it: the same words the Python and TypeScript keepers write and read
+			host, _ := os.Hostname()
+			owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z")})
+			f.Write(owner)
 			f.Close()
 			break
 		}

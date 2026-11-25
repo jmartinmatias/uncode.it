@@ -82,8 +82,7 @@ def main(work):
     with open(os.path.join(work, "rules.json")) as f:
         rules = json.load(f)
     os.makedirs(inbox, exist_ok=True)
-    if not os.path.exists(log):
-        keeper.init(log)
+    keeper.open_log(log)  # creates it if missing; safe when two runners start together
 
     taken = keeper.ingest(log, rules, inbox)
     print("ingest: taken=%d refused=%d known=%d" % (len(taken["taken"]), len(taken["refused"]), taken["known"]))

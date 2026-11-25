@@ -614,3 +614,96 @@ def test_the_wait_between_tries_is_kept(path):
     began = time.monotonic()
     out = k.act(path, RULES, rid, _flaky(2, calls), attempts=3, wait_ms=40)
     assert out["ok"] and out["attempts"] == 3 and time.monotonic() - began >= 0.075
+
+
+# ---- found by the third outside use (25 Nov 2026) ----
+_STARTER = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("keeper_module", sys.argv[1])
+k = importlib.util.module_from_spec(spec); spec.loader.exec_module(k)
+path, who = sys.argv[2], sys.argv[3]
+k.open_log(path)
+for i in range(3):
+    print(k.request(path, {"notes": {"approval": False}}, who, "note %d" % i, "notes"), flush=True)
+"""
+
+
+def test_programs_starting_together_share_one_log_and_lose_nothing(tmp_path):
+    """Until 25 Nov 2026: "create the log if it is missing" from two programs at once crashed one of
+    them in every round tried, and once left an acknowledged request out of the log."""
+    for round_ in range(6):
+        p = str(tmp_path / f"log{round_}.json")
+        procs = [subprocess.Popen([sys.executable, "-B", "-c", _STARTER, os.path.join(HERE, "__init__.py"), p, f"agent:{i}"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(6)]
+        outs = [pr.communicate(timeout=60) for pr in procs]
+        assert [pr.returncode for pr in procs] == [0] * 6, [e for _, e in outs if e]
+        acknowledged = sorted(line for out, _ in outs for line in out.split())
+        assert len(acknowledged) == 18
+        assert sorted(q["id"] for q in k.requests(p, RULES)) == acknowledged
+        assert k.audit(p, RULES)["ok"]
+        assert sorted(os.listdir(tmp_path)) == sorted(f"log{i}.json" for i in range(round_ + 1))  # nothing left beside the logs
+
+
+def test_open_log_creates_once_and_never_replaces(path):
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    assert k.open_log(path) is False
+    assert [q["id"] for q in k.requests(path, RULES)] == [rid]
+    with pytest.raises(k.KeeperError, match="never started over"):
+        k.init(path)
+    fresh = path + ".fresh"
+    assert k.open_log(fresh) is True and k.load(fresh) == ()
+    with open(path + ".bad", "w") as fh:
+        fh.write("not a log")
+    with pytest.raises(k.KeeperError, match="cannot read a log"):
+        k.open_log(path + ".bad")
+    assert open(path + ".bad").read() == "not a log"
+
+
+def test_resolve_must_be_told_done_or_failed_by_name(path):
+    """Until 25 Nov 2026 resolve(path, rules, id, who, "failed") recorded the request as done."""
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    k.update(path, lambda log: k.gate.start(RULES, log, rid, T[1]))
+    with pytest.raises(TypeError):
+        k.resolve(path, RULES, rid, "person:ops", "failed")
+    assert k.find(path, RULES, rid)["status"] == "started"
+    assert k.resolve(path, RULES, rid, "person:ops", failed="it never landed")["status"] == "failed"
+
+
+def _dead_pid():
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+def test_a_lock_says_who_holds_it(path):
+    seen = []
+    k.update(path, lambda log: seen.append(k.lock_owner(path)) or log)
+    assert seen[0]["pid"] == os.getpid() and seen[0]["alive"] is True and seen[0]["at"].endswith("Z")
+    assert k.lock_owner(path) is None and not os.path.exists(path + ".lock")
+
+
+def test_a_lock_left_by_a_dead_writer_is_reported_at_once_and_can_be_cleared(path):
+    import socket
+    import time
+    with open(path + ".lock", "w") as fh:
+        json.dump({"pid": _dead_pid(), "host": socket.gethostname(), "at": T[0]}, fh)
+    start = time.monotonic()
+    with pytest.raises(k.KeeperError, match="locked by another writer.*no longer running"):
+        k.request(path, RULES, "agent:a", "note", "notes")
+    assert time.monotonic() - start < 2  # not the five seconds of waiting for a writer that is gone
+    assert os.path.exists(path + ".lock")  # reported, not broken by itself
+    assert k.clear_dead_lock(path) is True and k.clear_dead_lock(path) is False
+    assert k.request(path, RULES, "agent:a", "note", "notes")
+    assert sorted(os.listdir(os.path.dirname(path))) == ["log.json"]
+
+
+def test_a_lock_that_may_be_alive_is_never_cleared(path):
+    import socket
+    for holder in ("", json.dumps({"pid": os.getpid(), "host": socket.gethostname()}),
+                   json.dumps({"pid": _dead_pid(), "host": "another-machine"}), json.dumps({"pid": "7", "host": 3})):
+        with open(path + ".lock", "w") as fh:
+            fh.write(holder)
+        assert k.clear_dead_lock(path) is False and os.path.exists(path + ".lock")
+        with pytest.raises(k.KeeperError, match="locked by another writer; if none is running"):
+            k.update(path, lambda log: log, wait=0.2)
+    os.remove(path + ".lock")

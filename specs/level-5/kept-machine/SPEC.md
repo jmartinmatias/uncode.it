@@ -52,6 +52,17 @@ m.events()                         → list of { id, n, event, payload, key, whe
 - **Three log entries per event.** A long-running machine makes a long log; see the keeper's
   note on long logs.
 
+## The Python names
+```python
+from uncode import keeper
+from uncode.kept_machine import kept_machine, KeptMachineError
+keeper.open_log(path)                           # the log must be there first; the machine does not create it
+m = kept_machine(path, rules, who, name, initial, states, context=None, rule="free")
+m.state()   m.context()   m.can(event, payload=None) -> bool   m.events() -> list
+m.send(event, payload=None, key=None, at=None)  # Ok(state) when accepted, Err(why) when the machine refuses the event
+```
+A refused event is an `Err` (falsy) and writes nothing. What is wrong with the call itself raises `KeptMachineError`: a rule that waits for a person, a key already used for a different event, a log that cannot be read.
+
 ## Where it exists
 | Language | |
 |---|---|

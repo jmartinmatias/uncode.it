@@ -60,6 +60,18 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
   write slower; return a summary or a fingerprint.
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
 
+## The Python names
+```python
+from uncode import keeper
+from uncode.toolbox import toolbox, history, ToolboxError
+keeper.open_log(path)                           # the log must be there first; the toolbox does not create it
+box = toolbox(path, rules, who, {name: {"fn": f, "rule": "free", "attempts": 3, "wait_ms": 100}})
+box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> story
+box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
+box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
+```
+The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
+
 ## Where it exists
 | Language | |
 |---|---|

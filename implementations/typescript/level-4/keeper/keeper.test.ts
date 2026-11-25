@@ -341,6 +341,37 @@ async function asyncEffects(): Promise<void> {
   });
 }
 
+// Found by the third outside use (25 Nov 2026)
+import { openLog } from './index';
+import { hostname as hostName } from 'node:os';
+import { spawnSync } from 'node:child_process';
+test('openLog creates once, never replaces, and leaves nothing beside the log', () => {
+  const p = fresh();
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const again = openLog(p);
+  const kept = requests(p, RULES).map((q) => q.id).join() === rid;
+  const refused = why(() => init(p)).includes('never started over');
+  const made = openLog(p + '.fresh') && load(p + '.fresh').length === 0;
+  writeFileSync(p + '.bad', 'not a log');
+  const bad = why(() => openLog(p + '.bad')).includes('cannot read a log') && readFileSync(p + '.bad', 'utf8') === 'not a log';
+  const beside = readdirSync(join(p, '..')).sort().join();
+  return !again && kept && refused && made && bad && beside === 'log.json,log.json.bad,log.json.fresh';
+});
+test('a lock says who holds it, in the words the Python keeper reads', () => {
+  const p = fresh();
+  let seen = '';
+  update(p, (log) => { seen = readFileSync(p + '.lock', 'utf8'); return log; });
+  const owner = JSON.parse(seen);
+  if (owner.pid !== process.pid || owner.host !== hostName() || !/Z$/.test(owner.at) || existsSync(p + '.lock')) return false;
+  // A lock left by this language is recognised by the Python keeper as left by a dead writer.
+  const dead = spawnSync(process.execPath, ['-e', '']).pid;
+  writeFileSync(p + '.lock', JSON.stringify({ pid: dead, host: hostName(), at: T[0] }));
+  const py = join(__dirname, '..', '..', '..', 'python', 'level-4', 'keeper', '__init__.py');
+  const code = 'import importlib.util,sys\ns=importlib.util.spec_from_file_location("k",sys.argv[1]);k=importlib.util.module_from_spec(s);s.loader.exec_module(k)\nprint(k.lock_owner(sys.argv[2])["alive"], k.clear_dead_lock(sys.argv[2]))';
+  const out = spawnSync('python3', ['-B', '-c', code, py, p], { encoding: 'utf8' });
+  return out.stdout.trim() === 'False True' && !existsSync(p + '.lock');
+});
+
 asyncEffects().then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

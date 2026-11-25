@@ -8,7 +8,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 - **What you can use today:** 97 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
 - **What is proved:** the rules of 64 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker), 1 of 8 at level 4 (keeper) and 2 of 5 at level 5 (toolbox, kept-machine). 762 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
-- **What the review found:** 199 faults fixed, listed in `BUGS.md`: 69 failed the spec as it stood, 108 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
+- **What the review found:** 202 faults fixed, listed in `BUGS.md`: 70 failed the spec as it stood, 110 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
 
 ## What Is This?
@@ -190,7 +190,7 @@ Nothing is published to a package registry yet, so in every language you start f
 | Language | How you get a brick today | What is in the way |
 |---|---|---|
 | TypeScript | levels 0 and 1 as one package file; any level by path | no package above level 1 |
-| Python | levels 0 to 4 as one package file; any level with the loader `bricks.py` | not on PyPI; never put a level folder on the path |
+| Python | levels 0 to 5 as one package file; any level with the loader `bricks.py` | not on PyPI; never put a level folder on the path |
 | Go | `require` and `replace` to the brick's folder | every brick it builds on needs its own `replace` |
 | Rust | a path dependency on the level's crate | holds only the bricks whose rules are proved |
 | lunna | `use <brick>` in a file of your own, or one expression against a brick's file | it holds the rules only: no files, no clock |
@@ -235,7 +235,7 @@ from uncode.worker import worker
 from uncode import keeper
 ```
 
-The build installs the file in a new environment and, from an empty folder, imports all 81 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/`, and runs the bricks' own tests against the installed copy (2,646 tests of 80 bricks; keeper's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+The build installs the file in a new environment and, from an empty folder, imports all 81 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/`, and runs the bricks' own tests against the installed copy (2,627 tests of 78 bricks; keeper's, toolbox's and kept-machine's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
 
 Bricks that can refuse or fail hand back a result, `Ok(value)` or `Err(error)`. Test it with `is_ok` and `is_err` from `uncode.result`, or simply `if result:` (an `Ok` is a yes whatever it holds, an `Err` is a no), and read `.value` or `.error`.
 

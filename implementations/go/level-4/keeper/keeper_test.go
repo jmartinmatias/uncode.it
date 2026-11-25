@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +385,80 @@ func TestIngestLeavesABadLogAlone(t *testing.T) {
 	_, err := Ingest(bad, r, inbox, nil, ts(5))
 	if left, _ := os.ReadDir(inbox); err == nil || len(left) != 2 {
 		t.Fatalf("a bad log must stop ingest and keep the slips: %v", err)
+	}
+}
+
+// Found by the third outside use (25 Nov 2026): "create the log if it is missing" from several
+// starters at once must leave one log that holds everything acknowledged.
+func TestStartersTogetherShareOneLogAndLoseNothing(t *testing.T) {
+	r := rules(t)
+	for round := 0; round < 20; round++ {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "log.json")
+		ids, errs := make(chan string, 18), make(chan error, 18)
+		for i := 0; i < 6; i++ {
+			go func(who string) {
+				if _, err := OpenLog(p); err != nil {
+					errs <- err
+					return
+				}
+				for j := 0; j < 3; j++ {
+					id, err := Request(p, r, who, "note", "notes", nil)
+					if err != nil {
+						errs <- err
+						return
+					}
+					ids <- id
+				}
+				errs <- nil
+			}("agent:" + string(rune('a'+i)))
+		}
+		for i := 0; i < 6; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: a starter failed: %v", round, err)
+			}
+		}
+		all, err := Requests(p, r)
+		if err != nil || len(all) != 18 || len(ids) != 18 {
+			t.Fatalf("round %d: %d acknowledged, %d in the log, %v", round, len(ids), len(all), err)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 1 {
+			t.Fatalf("round %d: files left beside the log: %v", round, left)
+		}
+	}
+}
+
+func TestOpenLogCreatesOnceAndNeverReplaces(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	id, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	if made, err := OpenLog(p); made || err != nil {
+		t.Fatalf("an existing log: made %v, %v", made, err)
+	}
+	if all, _ := Requests(p, r); len(all) != 1 || all[0].ID != id {
+		t.Fatalf("the log changed: %v", all)
+	}
+	if err := Init(p); err == nil || !strings.Contains(err.Error(), "never started over") {
+		t.Fatalf("init over a log: %v", err)
+	}
+	if made, err := OpenLog(p + ".fresh"); !made || err != nil {
+		t.Fatalf("a missing log: made %v, %v", made, err)
+	}
+	os.WriteFile(p+".bad", []byte("not a log"), 0o644)
+	if _, err := OpenLog(p + ".bad"); err == nil || !strings.Contains(err.Error(), "cannot read a log") {
+		t.Fatalf("a file that is not a log: %v", err)
+	}
+}
+
+func TestALockSaysWhoHoldsIt(t *testing.T) {
+	p := fresh(t)
+	var seen string
+	Update(p, func(log []chain.Link) ([]chain.Link, error) {
+		data, _ := os.ReadFile(p + ".lock")
+		seen = string(data)
+		return log, nil
+	})
+	host, _ := os.Hostname()
+	if !strings.Contains(seen, `"pid":`+strconv.Itoa(os.Getpid())) || !strings.Contains(seen, `"host":"`+host+`"`) {
+		t.Fatalf("the lock held %q", seen)
 	}
 }

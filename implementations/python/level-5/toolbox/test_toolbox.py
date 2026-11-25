@@ -263,3 +263,10 @@ def test_shared_head_the_same_steps_give_the_same_log_in_every_language(path):
     assert box.call("pay", {"to": "bob"}, "p1", T[3])["status"] == "done"
     head = k._chain.head(k.load(path))
     assert head == open(os.path.join(FIXTURE, "fixture-head.txt")).read().strip()
+
+
+def test_an_unknown_tool_option_is_refused(path):
+    """Until 25 Nov 2026 it was dropped: "wait" for "wait_ms" gave three tries with no wait between them."""
+    with pytest.raises(t.ToolboxError, match="unknown option 'wait'.*wait_ms"):
+        t.toolbox(path, RULES, "agent:a", {"note": {"fn": lambda a: a, "rule": "free", "attempts": 3, "wait": 200}})
+    assert t.toolbox(path, RULES, "agent:a", {"note": {"fn": lambda a: a, "rule": "free", "attempts": 3, "wait_ms": 1}})

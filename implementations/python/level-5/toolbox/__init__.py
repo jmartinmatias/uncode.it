@@ -57,6 +57,10 @@ class Toolbox:
         for name, tool in (tools or {}).items():
             if not isinstance(tool, dict) or not callable(tool.get("fn")):
                 raise ToolboxError(f"toolbox: tool {name!r} needs a function: {{'fn': ..., 'rule': ...}}")
+            unknown = sorted(set(tool) - {"fn", "rule", "attempts", "wait_ms"})
+            if unknown:
+                # Until 25 Nov 2026 an option it did not know was dropped without a word: "wait" for "wait_ms" gave no wait.
+                raise ToolboxError(f"toolbox: tool {name!r} has the unknown option {unknown[0]!r}; the options are fn, rule, attempts, wait_ms")
             if tool.get("rule") not in rules:
                 raise ToolboxError(f"toolbox: tool {name!r} names the rule {tool.get('rule')!r}, which the rules do not have")
             kept[name] = {"fn": tool["fn"], "rule": tool["rule"], "attempts": _whole(tool.get("attempts", 1)),
