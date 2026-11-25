@@ -145,3 +145,14 @@ def test_what_a_kept_machine_refuses(path, tmp_path):
     smaller = km.kept_machine(path, RULES, "agent:a", "run", "planning", {"planning": {}}, rule="free")
     with pytest.raises(km.KeptMachineError, match="does not have"):
         smaller.state()
+
+
+# ---- the log is the same in every language ----
+def test_shared_head_the_same_events_give_the_same_log_in_every_language(path):
+    t = ["2026-11-25T10:00:0%dZ" % i for i in range(6)]
+    m = machine(path)
+    assert m.send("PROPOSE", at=t[0]) and m.send("FAIL", key="c1", at=t[1]) and m.send("FAIL", key="c1", at=t[2])
+    assert m.send("NEXT", {"note": "x"}, at=t[3]) and not m.send("nope", at=t[4])
+    assert m.context() == {"step": 1, "fails": 1, "last": {"note": "x"}}
+    fixture = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "kept-machine", "fixture-head.txt")
+    assert k._chain.head(k.load(path)) == open(fixture).read().strip()

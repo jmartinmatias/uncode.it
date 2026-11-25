@@ -56,7 +56,8 @@ m.events()                         → list of { id, n, event, payload, key, whe
 | Language | |
 |---|---|
 | Python | the brick (`uncode.kept_machine`) |
-| TypeScript, Go, Rust | not written yet |
+| TypeScript | the brick (`level-5/kept-machine/index`): `keptMachine(path, rules, who, name, config, rule)`. The log is the same file, and the same events at the same times give the same head as in Python (`fixture-head.txt`) |
+| Go, Rust | not written yet |
 | lunna | the model the rules are proved on |
 
 ## Rules proved (25 Nov 2026)
