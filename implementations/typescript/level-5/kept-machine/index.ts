@@ -39,6 +39,9 @@ export interface KeptMachine<C extends Context = Context> {
   /** Ok(new state) when accepted, and then it is recorded before this returns; Err(reason) when
    *  refused, and then nothing is written. With a key, an event already recorded is not sent again. */
   send(event: string, payload?: unknown, key?: string | null, at?: string): Result<string, Error>;
+  /** Send the event that matches how a tool call stands: `events` maps a status of the call to an event. A status with no
+   *  event sends nothing and gives null. Keyed by the call and its status, so the same outcome is sent once. */
+  sendOutcome(story: { id: string; status: string }, events: Record<string, string>, payload?: unknown, at?: string): Result<string, Error> | null;
   /** Every accepted event, oldest first. */
   events(): KeptEvent[];
 }
@@ -91,7 +94,7 @@ export function keptMachine<C extends Context = Context>(
   };
   const now = (): Machine<C> => machineAt(records(guard(() => keeper.load(path))));
 
-  return {
+  const self: KeptMachine<C> = {
     state: () => now().state(),
     context: () => now().context(),
     can: (event, payload) => now().can(event, payload),
@@ -142,7 +145,13 @@ export function keptMachine<C extends Context = Context>(
       }));
       return answer!;
     },
+    sendOutcome(story, events, payload = null, at) {
+      if (!story || typeof story.id !== 'string' || typeof story.status !== 'string') throw new KeptMachineError("kept-machine: an outcome is a call's story: it has an id and a status");
+      const event = Object.prototype.hasOwnProperty.call(events, story.status) ? events[story.status] : undefined;
+      return event === undefined ? null : self.send(event, payload, `outcome:${story.id}:${story.status}`, at);
+    },
   };
+  return self;
 }
 
 export default { keptMachine, KeptMachineError };

@@ -255,3 +255,33 @@ func TestOnlyInSaysYesInItsStatesAndTheReasonElsewhere(t *testing.T) {
 		t.Fatalf("in acting: %q %q", acting(), restOnly())
 	}
 }
+
+// A tool's outcome moves the workflow (kept_key_twice_is_once put to use).
+func TestSendOutcomeSendsTheMatchingEventOnce(t *testing.T) {
+	p := fresh(t)
+	m := machine(t, p, "agent:a", "run")
+	on := map[string]string{"done": "PROPOSE", "failed": "FINISH"}
+	if _, sent, _, err := m.SendOutcome("abc123", "started", on, nil); sent || err != nil || len(logOf(t, p)) != 0 {
+		t.Fatalf("nothing to say yet: %v %v", sent, err)
+	}
+	if state, sent, _, err := m.SendOutcome("abc123", "done", on, nil); state != "acting" || !sent || err != nil {
+		t.Fatalf("the outcome: %q %v %v", state, sent, err)
+	}
+	size := len(logOf(t, p))
+	again := machine(t, p, "agent:a", "run") // after a restart
+	for _, mm := range []*Machine{m, again} {
+		if state, sent, _, err := mm.SendOutcome("abc123", "done", on, nil); state != "acting" || !sent || err != nil || len(logOf(t, p)) != size {
+			t.Fatalf("sent again: %q %v %v", state, sent, err)
+		}
+	}
+	events, _ := m.Events()
+	if len(events) != 1 || events[0].Key != "outcome:abc123:done" {
+		t.Fatalf("events %v", events)
+	}
+	if _, sent, refused, err := m.SendOutcome("other", "done", on, nil); sent || refused == nil || err != nil || len(logOf(t, p)) != size {
+		t.Fatalf("PROPOSE is not accepted in acting: %v %v %v", sent, refused, err)
+	}
+	if _, _, _, err := m.SendOutcome("", "done", on, nil); err == nil {
+		t.Fatal("an outcome without an id was accepted")
+	}
+}

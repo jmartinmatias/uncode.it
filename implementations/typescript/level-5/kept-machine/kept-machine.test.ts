@@ -67,6 +67,23 @@ test('a tool bound to a stage with onlyIn runs only there, and a restart keeps t
     m.onlyIn('acting')() === null && m.onlyIn('planning', 'done')() === "'run' is in 'acting', not in 'planning' or 'done'" && !!id;
 });
 
+// a tool's outcome moves the workflow (kept_key_twice_is_once put to use)
+test('sendOutcome sends the matching event once, also after a restart', () => {
+  const p = fresh(); const m = machine(p);
+  const on = { done: 'PROPOSE', failed: 'FINISH' };
+  const story = { id: 'abc123', status: 'done' };
+  const nothingYet = m.sendOutcome({ id: 'abc123', status: 'started' }, on) === null && m.events().length === 0;
+  const first = m.sendOutcome(story, on);
+  const size = keeper.load(p).length;
+  const again = m.sendOutcome(story, on); const restarted = machine(p).sendOutcome(story, on);
+  const refused = m.sendOutcome({ id: 'other', status: 'done' }, on); // PROPOSE is not accepted in 'acting'
+  let bad = '';
+  try { m.sendOutcome({ status: 'done' } as unknown as { id: string; status: string }, on); } catch (e) { bad = (e as Error).message; }
+  return nothingYet && first !== null && isOk(first) && again !== null && isOk(again) && restarted !== null && isOk(restarted) &&
+    keeper.load(p).length === size && m.events().map((e) => e.event).join() === 'PROPOSE' && m.events()[0].key === 'outcome:abc123:done' &&
+    refused !== null && !isOk(refused) && bad.includes('an id and a status');
+});
+
 // kept_stopped_and_resumed_is_the_same_log
 test('rule: stopping anywhere gives the same log as not stopping', () => {
   const events: [string, unknown][] = [['PROPOSE', null], ['FAIL', null], ['nope', null], ['FAIL', null], ['FAIL', null], ['OK', null], ['NEXT', 7], ['FINISH', null]];

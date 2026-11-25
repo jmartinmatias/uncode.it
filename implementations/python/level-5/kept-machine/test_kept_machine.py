@@ -201,3 +201,44 @@ def test_a_tool_bound_to_a_stage_runs_only_there_and_a_restart_keeps_the_binding
     assert tools.call("act", 1, key="a1")["status"] == "done" and ran == [1]  # a finished call is still read in a later stage
     with pytest.raises(tb.ToolboxError, match="is refused now"):
         tools.call("act", 2, key="a2")
+
+
+# ---- a tool's outcome moves the workflow (kept_key_twice_is_once put to use) ----
+def test_send_outcome_sends_the_matching_event_once(path):
+    m = machine(path)
+    on = {"done": "PROPOSE", "failed": "FINISH"}
+    story = {"id": "abc123", "status": "done"}
+    assert m.send_outcome({"id": "abc123", "status": "started"}, on) is None and m.events() == []  # nothing to say yet
+    assert m.send_outcome(story, on).value == "acting"
+    size = len(k.load(path))
+    assert m.send_outcome(story, on).value == "acting" and machine(path).send_outcome(story, on)  # again, and after a restart
+    assert len(k.load(path)) == size and [e["event"] for e in m.events()] == ["PROPOSE"]
+    assert m.events()[0]["key"] == "outcome:abc123:done"
+    refused = m.send_outcome({"id": "other", "status": "done"}, on)  # PROPOSE is not accepted in 'acting'
+    assert not refused and len(k.load(path)) == size
+    with pytest.raises(km.KeptMachineError, match="an id and a status"):
+        m.send_outcome({"status": "done"}, on)
+    m.send("NEXT", {"note": "x"})
+    assert m.send_outcome({"id": "p2", "status": "failed"}, on, "the tool said: no route").value == "done"
+    assert m.events()[-1]["payload"] == "the tool said: no route"  # the payload goes with the event, as in send
+
+
+def test_a_tool_and_its_outcome_survive_a_death_between_the_two(path):
+    spec = importlib.util.spec_from_file_location("toolbox_for_outcomes", os.path.join(HERE, "..", "toolbox", "__init__.py"))
+    tb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tb)
+    ran = []
+
+    def step():  # one run of a program: call the tool, then tell the workflow how it went
+        m = machine(path)
+        box = tb.toolbox(path, RULES, "agent:a", {"plan": {"fn": lambda a: ran.append(a) or "ok", "rule": "free"}})
+        story = box.call("plan", 1, key="plan-1")
+        return m, story
+
+    m, story = step()           # the tool ran; the program dies here, before the event
+    assert story["status"] == "done" and m.state() == "planning"
+    m, story = step()           # the restart: the tool is not run again, the event is sent
+    assert m.send_outcome(story, {"done": "PROPOSE"}).value == "acting" and ran == [1]
+    m, story = step()           # and a third run changes nothing
+    size = len(k.load(path))
+    assert m.send_outcome(story, {"done": "PROPOSE"}).value == "acting" and len(k.load(path)) == size and ran == [1]

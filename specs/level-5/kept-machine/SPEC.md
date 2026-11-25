@@ -55,6 +55,13 @@ m.events()                         → list of { id, n, event, payload, key, whe
 ## Binding a tool to a stage (25 Nov 2026)
 `only_in(states...)` gives a function that says yes while the machine is in one of those states and otherwise gives the reason ("'release' is in 'preparing', not in 'publishing'"). It is what the toolbox's `only_if` asks, so a tool is bound to a stage of the workflow with `"only_if": machine.only_in("publishing")`. The state is read from the log each time, so the binding holds across restarts and for every process on the log. In TypeScript `onlyIn`, in Go `OnlyIn`. No rule of this brick is proved for it; the toolbox's rules say what a refused tool does.
 
+## A tool's outcome moves the workflow (25 Nov 2026)
+`send_outcome(story, events, payload?, at?)` sends the event that matches how a tool call stands. `story` is a call's story from the toolbox (anything with an id and a status); `events` maps a status to an event, for example `{"done": "PUBLISHED", "failed": "FAILED", "denied": "DENIED"}`. A status with no event sends nothing. The event is keyed by the call and its status, so the same outcome is sent once however often this is called: a program that died between the tool and the event calls the tool again after the restart (the toolbox gives the finished story and runs nothing), calls `send_outcome` again, and the workflow moves exactly once. Otherwise it is `send`: a refused event writes nothing and can be sent later.
+
+No new rule is proved for it. It rests on two that are: the toolbox's "a call repeated runs its tool once" and this brick's "an event sent again with its key is recorded once". Tests in the three languages cover the death between the two. In TypeScript `sendOutcome(story, events, payload?, at?)`; in Go `SendOutcome(id, status, events, payload, at...)`.
+
+**Measured on the third outside user's release bot** (a copy): the code that ties tools to workflow steps went from 44 lines to 30, 32% less, and the two hand-made keys per step ("one for the tool, one for the event, and the tool first") are gone: the pairing the newcomer said nothing enforced is now the brick's. Their kill test on the rewritten bot: 40 releases, 61 kills, nothing published or announced twice, and all four deaths placed exactly between a tool and its event recovered by themselves.
+
 ## The Python names
 ```python
 from uncode import keeper
@@ -63,6 +70,7 @@ keeper.open_log(path)                           # the log must be there first; t
 m = kept_machine(path, rules, who, name, initial, states, context=None, rule="free")
 m.state()   m.context()   m.can(event, payload=None) -> bool   m.events() -> list
 m.only_in(*states) -> function   # for a toolbox tool's only_if: binds the tool to these stages
+m.send_outcome(story, events, payload=None, at=None)   # None when the status has no event; else as send
 m.send(event, payload=None, key=None, at=None)  # Ok(state) when accepted, Err(why) when the machine refuses the event
 ```
 A refused event is an `Err` (falsy) and writes nothing. What is wrong with the call itself raises `KeptMachineError`: a rule that waits for a person, a key already used for a different event, a log that cannot be read.

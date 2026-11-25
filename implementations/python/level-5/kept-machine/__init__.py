@@ -146,6 +146,22 @@ class KeptMachine:
         self._guard(lambda: keeper.update(self._path, change))
         return out[0]
 
+    def send_outcome(self, story: dict, events: Dict[str, str], payload: Any = None, at: Optional[str] = None):
+        """Send the event that matches how a tool call stands: events maps a status of the call
+        (done, failed, denied, waiting, allowed, started) to an event of this machine. A status
+        with no event sends nothing and gives None. The payload, if any, goes with the event as in
+        send (the reason of a failure, say). The event is keyed by the call and its status,
+        so the same outcome is sent once however often this is called, also after a restart.
+        Otherwise as send: Ok(state) when accepted or already sent, Err(reason) when refused."""
+        try:
+            rid, status = story["id"], story["status"]
+        except (TypeError, KeyError):
+            raise KeptMachineError("kept-machine: an outcome is a call's story: it has an id and a status")
+        event = events.get(status)
+        if event is None:
+            return None
+        return self.send(event, payload, f"outcome:{rid}:{status}", at)
+
     @staticmethod
     def _guard(call):
         try:

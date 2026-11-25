@@ -161,6 +161,22 @@ func (m *Machine) now() (*statemachine.Machine[string, string, Context], error) 
 }
 
 // State gives the state, read from the log.
+// SendOutcome sends the event that matches how a tool call stands: events maps a status of the
+// call (done, failed, denied, ...) to an event of this machine. A status with no event sends
+// nothing: sent is false. The event is keyed by the call and its status, so the same outcome is
+// sent once however often this is called, also after a restart. The payload goes with the
+// event as in Send. Otherwise as Send.
+func (m *Machine) SendOutcome(id, status string, events map[string]string, payload any, at ...string) (state string, sent bool, refused error, err error) {
+	if id == "" || status == "" {
+		return "", false, nil, errors.New("kept-machine: an outcome is a call's story: it has an id and a status")
+	}
+	event, mapped := events[status]
+	if !mapped {
+		return "", false, nil, nil
+	}
+	return m.Send(event, payload, "outcome:"+id+":"+status, at...)
+}
+
 // OnlyIn gives a check for a toolbox tool's OnlyIf: "" (yes) while the machine is in one of these
 // states, otherwise the reason. Read from the log each time it is asked.
 func (m *Machine) OnlyIn(states ...string) func() string {
