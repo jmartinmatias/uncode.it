@@ -126,6 +126,7 @@ type Gateway struct {
 	// Rate limiter state
 	rateMu      sync.Mutex
 	rateClients map[string][]time.Time // per client host: when each request let through came
+	rateChecks  int
 	now         func() time.Time
 
 	// Event system
@@ -163,7 +164,9 @@ func New(opts ...Option) *Gateway {
 	}
 
 	// Initialize response cache using L3 cache.
-	cacheOpts := cache.Options[string, cachedResponse]{}
+	// At most 1000 answers, as in TypeScript and Python (until 29 Nov 2026 no limit: each new URL of
+	// a 2xx GET added one, and expired ones went only when that URL was asked again).
+	cacheOpts := cache.Options[string, cachedResponse]{MaxSize: 1000}
 	if g.cacheTTLMs > 0 {
 		cacheOpts.DefaultTTLMs = g.cacheTTLMs
 	}
@@ -471,6 +474,15 @@ func (g *Gateway) allowRequest(clientIP string) bool {
 	// 29 Nov 2026 a fixed window that started again, whole, at its end).
 	now := g.now()
 	window := time.Duration(g.rateLimit.WindowMs) * time.Millisecond
+	// Every 1024 checks, the clients with nothing left in the window are dropped: they count as new ones anyway. Until 29 Nov 2026 a client was kept for ever once seen, so a stream of new clients (new addresses, or new x-client-id values where that header is read) grew it without end.
+	g.rateChecks++
+	if g.rateChecks%1024 == 0 {
+		for id, stamps := range g.rateClients {
+			if len(stamps) == 0 || !now.Before(stamps[len(stamps)-1].Add(window)) {
+				delete(g.rateClients, id)
+			}
+		}
+	}
 	kept := g.rateClients[clientIP][:0]
 	for _, at := range g.rateClients[clientIP] {
 		if now.Before(at.Add(window)) {

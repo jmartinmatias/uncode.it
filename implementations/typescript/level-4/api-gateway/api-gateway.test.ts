@@ -2,7 +2,7 @@
  * api-gateway --- Level 4 test suite
  */
 
-import { apiGateway, type GatewayRequest, type GatewayResponse, type Gateway } from './api-gateway'
+import { apiGateway, RateLimiter, type GatewayRequest, type GatewayResponse, type Gateway } from './api-gateway'
 
 let passed = 0
 let failed = 0
@@ -464,6 +464,18 @@ async function run() {
     const f = await g.handleRequest({ method: 'GET', path: '/flaky', headers: { authorization: 'alice' } })
     await g.stop()
     return a.body === 'alice' && b.body === 'bob' && f.status === 200
+  })
+
+  // Added 29 Nov 2026: a client was kept for ever once seen, so a stream of new clients grew the
+  // rate limiter without end.
+  await test('rate limiter: clients with nothing left in the window are dropped', () => {
+    let now = 0
+    const rl = new RateLimiter({ windowMs: 1000, max: 5 }, () => now)
+    for (let i = 0; i < 5000; i++) rl.check(`client-${i}`)
+    now = 5000
+    for (let i = 0; i < 1100; i++) rl.check('steady')
+    const size = (rl as unknown as { clients: Map<string, unknown> }).clients.size
+    return size <= 2
   })
 
   console.log(`\n  ${passed} passed, ${failed} failed\n`)

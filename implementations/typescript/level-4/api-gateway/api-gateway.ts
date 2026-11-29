@@ -118,10 +118,12 @@ interface RateLimitEntry {
   timestamps: number[]
 }
 
-class RateLimiter {
+/** Exported for its tests (29 Nov 2026). */
+export class RateLimiter {
   private readonly windowMs: number
   private readonly max: number
   private readonly clients = new Map<string, RateLimitEntry>()
+  private checks = 0
 
   constructor(config: RateLimitConfig, private readonly clock: () => number = Date.now) {
     this.windowMs = config.windowMs
@@ -131,6 +133,10 @@ class RateLimiter {
   check(clientId: string): boolean {
     const now = this.clock()
     const cutoff = now - this.windowMs
+    // Every 1024 checks, the clients with nothing left in the window are dropped: they count as new ones anyway. Until 29 Nov 2026 a client was kept for ever once seen, so a stream of new clients (new addresses, or new x-client-id values where that header is read) grew it without end.
+    if (++this.checks % 1024 === 0) {
+      for (const [id, e] of this.clients) if (!e.timestamps.some(t => t > cutoff)) this.clients.delete(id)
+    }
     let entry = this.clients.get(clientId)
     if (!entry) {
       entry = { timestamps: [] }

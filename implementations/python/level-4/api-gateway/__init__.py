@@ -118,10 +118,16 @@ class _RateLimiter:
         self._window_ms = window_ms
         self._max = max_requests
         self._clients: Dict[str, deque] = {}
+        self._checks = 0
 
     def allow(self, client_id: str, now: float) -> bool:
         # A request counts while now < its time + the window (until 29 Nov 2026 one exactly a
         # window old still counted).
+        # Every 1024 checks, the clients with nothing left in the window are dropped: they count as new ones anyway. Until 29 Nov 2026 a client was kept for ever once seen, so a stream of new clients (new addresses, or new x-client-id values where that header is read) grew it without end.
+        self._checks += 1
+        if self._checks % 1024 == 0:
+            for cid in [c for c, w in self._clients.items() if not w or now >= w[-1] + self._window_ms]:
+                del self._clients[cid]
         window = self._clients.setdefault(client_id, deque())
         while window and now >= window[0] + self._window_ms:
             window.popleft()

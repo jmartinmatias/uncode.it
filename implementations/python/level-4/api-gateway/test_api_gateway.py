@@ -265,3 +265,14 @@ async def test_cors_names_one_origin():
     await gw.start()
     r = await gw.handle(Request(method='GET', path='/x', headers={'Origin': 'https://b.example'}))
     assert r.headers['Access-Control-Allow-Origin'] == 'https://b.example'
+
+
+def test_rate_limiter_drops_clients_with_nothing_left_in_the_window():
+    # Added 29 Nov 2026: a client was kept for ever once seen, so a stream of new clients grew the
+    # rate limiter without end.
+    rl = _mod._RateLimiter(1000, 5)
+    for i in range(5000):
+        rl.allow(f"client-{i}", 0)
+    for _ in range(1100):
+        rl.allow("steady", 5000)
+    assert len(rl._clients) <= 2
