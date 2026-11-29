@@ -60,6 +60,8 @@ export interface GatewayConfig {
   cors?: CorsConfig
   auth?: AuthConfig
   cacheTtlMs?: number
+  /** The clock, in ms (added 29 Nov 2026). */
+  now?: () => number
 }
 
 export interface GatewayRequest {
@@ -121,13 +123,13 @@ class RateLimiter {
   private readonly max: number
   private readonly clients = new Map<string, RateLimitEntry>()
 
-  constructor(config: RateLimitConfig) {
+  constructor(config: RateLimitConfig, private readonly clock: () => number = Date.now) {
     this.windowMs = config.windowMs
     this.max = config.max
   }
 
   check(clientId: string): boolean {
-    const now = Date.now()
+    const now = this.clock()
     const cutoff = now - this.windowMs
     let entry = this.clients.get(clientId)
     if (!entry) {
@@ -200,7 +202,7 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
   })
 
   // ---- Rate limiter ----
-  const rateLimiter = config.rateLimit ? new RateLimiter(config.rateLimit) : null
+  const rateLimiter = config.rateLimit ? new RateLimiter(config.rateLimit, config.now ?? Date.now) : null
 
   // ---- Metrics ----
   let startTime = 0
@@ -331,11 +333,16 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
       }
 
       // Check response cache for GET requests
+      // The cache key is the method, the full path and the credentials, so one user's answer never
+      // goes to another (until 29 Nov 2026 it was the method and path only: Bob got Alice's page).
+      const cacheKey = JSON.stringify([input.method, input.path,
+        input.headers['authorization'] ?? input.headers['Authorization'] ?? '',
+        input.headers['cookie'] ?? input.headers['Cookie'] ?? ''])
       if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
-        const cacheKey = `${input.method}:${input.path}`
         const cached = responseCache.get(cacheKey)
         if (cached.kind === 'some') {
-          return cached.value
+          // Marked, as in Python and Go, on a copy, so the stored answer is not changed.
+          return { ...cached.value, headers: { ...cached.value.headers, 'X-Cache': 'HIT' } }
         }
       }
 
@@ -369,9 +376,9 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
       try {
         const response = await matchedHandler({ ...input, params: matchedParams })
 
-        // Cache GET responses
-        if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
-          const cacheKey = `${input.method}:${input.path}`
+        // Only a 2xx answer is cached (until 29 Nov 2026 any was, so a passing 503 stayed).
+        if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0 &&
+            response.status >= 200 && response.status < 300) {
           responseCache.set(cacheKey, response)
         }
 
@@ -410,6 +417,17 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
           body: { error: 'Service unavailable', state: currentState },
         }
         return response
+      }
+
+      // /health answers before auth and the rate limit, as in Python and Go (until 29 Nov 2026 it
+      // went through the rate limit).
+      if (req.path === '/health') {
+        return {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+          body: { status: 'ok', uptime: startTime > 0 ? Date.now() - startTime : 0, requests: requestCount,
+            errors: errorCount, activeConnections },
+        }
       }
 
       // CORS preflight

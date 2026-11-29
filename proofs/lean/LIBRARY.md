@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 424 definitions and 862 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 433 definitions and 868 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper, task-engine, event-bus, auth-system
+## Level 4: keeper, task-engine, event-bus, auth-system, api-gateway
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 58 definitions, 61 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 67 definitions, 67 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1817,6 +1817,30 @@ Theorems:
 - `auth_locked_out_cannot_log_in`: A locked-out user cannot log in, even with the right password, until the lock ends; nothing is opened and nothing changes.
 - `auth_lockout_is_per_user`: `max` wrong passwords in a row lock that user out, and only that user.
 - Without a sentence (the name says it, or it is a helper step): `aKill_length`, `aKill_get`
+
+### api-gateway: refused while stopped, auth first, a sliding window per client, a cache per identity
+
+
+Definitions:
+
+- `GReq`
+- `GCfg`
+- `GKey`: The cache key: method, path and user.
+- `GSt`
+- `GOut`
+- `gInWindow`: How many of a client's requests were let through in the window ending at `t`.
+- `gFresh`
+- `gServe`: What a request let through the window gets, and whether its answer is cached.
+- `gStep`
+
+Theorems:
+
+- `gateway_stopped_refuses`: A gateway that is not running refuses every request, and nothing changes.
+- `gateway_auth_comes_first`: A request with no user is refused before anything else is looked at: no cached answer, no handler, and it costs the client nothing in the window.
+- `gateway_window_holds`: The window: a request is let through only while fewer than `max` of the same client's were let through in the window, so after it there are at most `max`; a refused one changes nothing.
+- `gateway_cache_is_per_identity`: A cached answer goes only to a GET for the same path from the same user: one stored for another user, another path, or another method is never given.
+- `gateway_failure_not_cached`: A handler that fails gives a 500 and is not cached: nothing is stored.
+- Without a sentence (the name says it, or it is a helper step): `gStep_serve`
 
 ## Level 5: toolbox, kept-machine
 

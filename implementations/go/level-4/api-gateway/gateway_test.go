@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -312,3 +313,48 @@ func TestGatewayGracefulShutdown(t *testing.T) {
 
 	<-done
 }
+
+// Found while writing the gateway's rules (29 Nov 2026, BUGS rows 276-283).
+func TestFixed29Nov2026(t *testing.T) {
+	clock := time.Unix(0, 0)
+	g := New(WithPort(0), WithCacheTTL(60000), WithRateLimit(RateLimitConfig{WindowMs: 10000, Max: 2}),
+		WithClock(func() time.Time { return clock }))
+	g.Route("GET", "/me", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		fmt.Fprint(w, r.Header.Get("Authorization"))
+	})
+	g.Route("GET", "/boom", func(w http.ResponseWriter, r *http.Request, _ map[string]string) { panic("x") })
+	get := func(path, auth, addr string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", auth)
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+	if w := get("/me", "alice", "10.0.0.1:1"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("before Start: %d", w.Code)
+	}
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Stop(context.Background())
+	if a, b := get("/me", "alice", "10.0.0.1:1"), get("/me", "bob", "10.0.0.2:1"); a.Body.String() != "alice" || b.Body.String() != "bob" {
+		t.Errorf("alice got %q, bob got %q", a.Body.String(), b.Body.String())
+	}
+	get("/boom", "carol", "10.0.0.3:1")
+	if w := get("/boom", "carol", "10.0.0.3:2"); w.Code != 500 {
+		t.Errorf("a panic was cached: %d", w.Code)
+	}
+	codes := []int{}
+	for i := 0; i < 3; i++ {
+		codes = append(codes, get("/me", "dave", fmt.Sprintf("10.0.0.4:%d", 100+i)).Code)
+	}
+	if fmt.Sprint(codes) != "[200 200 429]" {
+		t.Errorf("one client on new connections: %v", codes)
+	}
+	clock = clock.Add(10 * time.Second)
+	if w := get("/me", "dave", "10.0.0.4:200"); w.Code != 200 {
+		t.Errorf("after the window: %d", w.Code)
+	}
+}
+

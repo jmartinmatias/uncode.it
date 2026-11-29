@@ -125,7 +125,8 @@ type Gateway struct {
 
 	// Rate limiter state
 	rateMu      sync.Mutex
-	rateClients map[string]*rateBucket
+	rateClients map[string][]time.Time // per client host: when each request let through came
+	now         func() time.Time
 
 	// Event system
 	eventMu   sync.RWMutex
@@ -144,16 +145,17 @@ type cachedResponse struct {
 	Body       []byte
 }
 
-type rateBucket struct {
-	tokens    int
-	lastReset time.Time
+// WithClock sets the clock (added 29 Nov 2026).
+func WithClock(now func() time.Time) Option {
+	return func(g *Gateway) { g.now = now }
 }
 
 // New creates a new Gateway with the given options.
 func New(opts ...Option) *Gateway {
 	g := &Gateway{
 		port:        8080,
-		rateClients: make(map[string]*rateBucket),
+		rateClients: make(map[string][]time.Time),
+		now:         time.Now,
 		listeners:   make(map[string][]gwListenerEntry),
 	}
 	for _, o := range opts {
@@ -272,12 +274,7 @@ func (g *Gateway) Status() Status {
 func (g *Gateway) Start(ctx context.Context) error {
 	g.sm.Send(EventStart)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", g.handleRequest)
-
-	g.server = &http.Server{
-		Handler: g.applyMiddleware(mux),
-	}
+	g.server = &http.Server{Handler: g}
 
 	var err error
 	g.listener, err = net.Listen("tcp", fmt.Sprintf(":%d", g.port))
@@ -333,16 +330,29 @@ func (g *Gateway) applyMiddleware(handler http.Handler) http.Handler {
 	return h
 }
 
-func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
+// ServeHTTP answers one request, in this order (the Lean model of the api-gateway section of
+// proofs/lean/Uncode/Level4.lean): not running, 503; /health; CORS, and the preflight; the
+// middleware (auth goes there); the client's sliding window, 429; a fresh cached answer for the same
+// method, URL and credentials; no route, 404; the handler: a panic is a 500 with a fixed message and
+// is not cached, a 2xx GET answer is cached. Until 29 Nov 2026 /health went through the middleware,
+// and nothing answered 503 (Start had not run or Stop had: the request was just not served).
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	atomic.AddInt64(&g.activeConnections, 1)
 	defer atomic.AddInt64(&g.activeConnections, -1)
-
 	atomic.AddInt64(&g.requests, 1)
-	start := time.Now()
-
 	g.emit("request", r)
 
-	// CORS
+	if g.sm.State() != StateRunning {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == "/health" {
+		status := g.Status()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"state":%q,"uptime_ms":%d,"requests":%d,"errors":%d}`,
+			status.State, status.Uptime.Milliseconds(), status.Requests, status.Errors)
+		return
+	}
 	if len(g.cors.AllowedOrigins) > 0 {
 		origin := r.Header.Get("Origin")
 		for _, ao := range g.cors.AllowedOrigins {
@@ -362,10 +372,19 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	g.applyMiddleware(http.HandlerFunc(g.handleRequest)).ServeHTTP(w, r)
+}
 
-	// Rate limiting
+func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
+	start := g.now()
+
+	// Rate limiting, per client host: until 29 Nov 2026 it was per RemoteAddr, host and port, so
+	// each new connection was a new client and the limit never held.
 	if g.rateLimit.Max > 0 {
 		clientIP := r.RemoteAddr
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			clientIP = host
+		}
 		if !g.allowRequest(clientIP) {
 			atomic.AddInt64(&g.errors, 1)
 			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
@@ -373,18 +392,11 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Health endpoint
-	if r.URL.Path == "/health" {
-		status := g.Status()
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"state":%q,"uptime_ms":%d,"requests":%d,"errors":%d}`,
-			status.State, status.Uptime.Milliseconds(), status.Requests, status.Errors)
-		return
-	}
-
-	// Response cache for GET
+	// Response cache for GET: the key is the method, the full URL and the credentials, so one
+	// user's answer never goes to another (until 29 Nov 2026 the credentials were not in it: Bob
+	// got Alice's page).
+	cacheKey := strings.Join([]string{r.Method, r.URL.String(), r.Header.Get("Authorization"), r.Header.Get("Cookie")}, "\x00")
 	if r.Method == http.MethodGet && g.cacheTTLMs > 0 {
-		cacheKey := r.Method + ":" + r.URL.String()
 		if cached, ok := g.respCache.Get(cacheKey); ok {
 			for k, vs := range cached.Headers {
 				for _, v := range vs {
@@ -394,7 +406,7 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Cache", "HIT")
 			w.WriteHeader(cached.StatusCode)
 			w.Write(cached.Body)
-			g.emit("response", map[string]any{"status": cached.StatusCode, "duration": time.Since(start)})
+			g.emit("response", map[string]any{"status": cached.StatusCode, "duration": g.now().Sub(start)})
 			return
 		}
 	}
@@ -411,10 +423,12 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		if params, ok := matchPattern(rt.pattern, r.URL.Path); ok {
 			recorder := &responseRecorder{ResponseWriter: w, statusCode: http.StatusOK}
+			panicked := false
 
 			func() {
 				defer func() {
 					if rec := recover(); rec != nil {
+						panicked = true
 						atomic.AddInt64(&g.errors, 1)
 						http.Error(w, "internal server error", http.StatusInternalServerError)
 						g.emit("error", fmt.Errorf("handler panic: %v", rec))
@@ -423,9 +437,9 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 				rt.handler(recorder, r, params)
 			}()
 
-			// Cache GET responses
-			if r.Method == http.MethodGet && g.cacheTTLMs > 0 && recorder.statusCode < 400 {
-				cacheKey := r.Method + ":" + r.URL.String()
+			// Only a 2xx answer of a handler that did not panic is cached (until 29 Nov 2026 a
+			// panic left an empty 200 in the cache, served to everyone after).
+			if r.Method == http.MethodGet && g.cacheTTLMs > 0 && !panicked && recorder.statusCode >= 200 && recorder.statusCode < 300 {
 				g.respCache.Set(cacheKey, cachedResponse{
 					StatusCode: recorder.statusCode,
 					Headers:    recorder.Header().Clone(),
@@ -433,7 +447,7 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 
-			g.emit("response", map[string]any{"status": recorder.statusCode, "duration": time.Since(start)})
+			g.emit("response", map[string]any{"status": recorder.statusCode, "duration": g.now().Sub(start)})
 			return
 		}
 	}
@@ -447,17 +461,22 @@ func (g *Gateway) allowRequest(clientIP string) bool {
 	g.rateMu.Lock()
 	defer g.rateMu.Unlock()
 
-	now := time.Now()
+	// A sliding window: a request counts while now is before its time + the window (until
+	// 29 Nov 2026 a fixed window that started again, whole, at its end).
+	now := g.now()
 	window := time.Duration(g.rateLimit.WindowMs) * time.Millisecond
-
-	bucket, ok := g.rateClients[clientIP]
-	if !ok || now.Sub(bucket.lastReset) >= window {
-		g.rateClients[clientIP] = &rateBucket{tokens: 1, lastReset: now}
-		return true
+	kept := g.rateClients[clientIP][:0]
+	for _, at := range g.rateClients[clientIP] {
+		if now.Before(at.Add(window)) {
+			kept = append(kept, at)
+		}
 	}
-
-	bucket.tokens++
-	return bucket.tokens <= g.rateLimit.Max
+	if len(kept) >= g.rateLimit.Max {
+		g.rateClients[clientIP] = kept
+		return false
+	}
+	g.rateClients[clientIP] = append(kept, now)
+	return true
 }
 
 // matchPattern matches a URL path against a pattern with :param segments.
@@ -494,8 +513,8 @@ func splitPath(path string) []string {
 // responseRecorder captures the response for caching.
 type responseRecorder struct {
 	http.ResponseWriter
-	statusCode int
-	body       []byte
+	statusCode  int
+	body        []byte
 	wroteHeader bool
 }
 

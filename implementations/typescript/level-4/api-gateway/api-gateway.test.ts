@@ -451,6 +451,21 @@ async function run() {
   })
 
   // ---- Summary ----
+  // Found while writing the gateway's rules (29 Nov 2026, BUGS rows 276-283).
+  await test('a cached page goes only to the same user, and an error is not cached', async () => {
+    const g = apiGateway({ cacheTtlMs: 60000, auth: { validate: (r: GatewayRequest) => Boolean(r.headers.authorization) } })
+    let n = 0
+    g.route('GET', '/me', async (r) => ({ status: 200, headers: {}, body: r.headers.authorization }))
+    g.route('GET', '/flaky', async () => { n++; return n === 1 ? { status: 503, headers: {}, body: 'down' } : { status: 200, headers: {}, body: 'up' } })
+    await g.start()
+    const a = await g.handleRequest({ method: 'GET', path: '/me', headers: { authorization: 'alice' } })
+    const b = await g.handleRequest({ method: 'GET', path: '/me', headers: { authorization: 'bob' } })
+    await g.handleRequest({ method: 'GET', path: '/flaky', headers: { authorization: 'alice' } })
+    const f = await g.handleRequest({ method: 'GET', path: '/flaky', headers: { authorization: 'alice' } })
+    await g.stop()
+    return a.body === 'alice' && b.body === 'bob' && f.status === 200
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

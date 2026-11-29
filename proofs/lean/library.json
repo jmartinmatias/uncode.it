@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 74,
-  "theorems": 862,
-  "definitions": 424,
+  "bricks": 75,
+  "theorems": 868,
+  "definitions": 433,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -13612,6 +13612,201 @@
       "Uncode.L4.ASt",
       "Uncode.L4.aStep",
       "Uncode.L4.aUpd"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L4/api-gateway",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "api-gateway",
+   "plain": "Refused while stopped, auth first, a sliding window per client, a cache per identity",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "GReq",
+     "full": "Uncode.L4.GReq",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "GCfg",
+     "full": "Uncode.L4.GCfg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "GKey",
+     "full": "Uncode.L4.GKey",
+     "says": "The cache key: method, path and user.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "GSt",
+     "full": "Uncode.L4.GSt",
+     "says": "",
+     "uses": [
+      "Uncode.L4.GKey"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GOut",
+     "full": "Uncode.L4.GOut",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "gInWindow",
+     "full": "Uncode.L4.gInWindow",
+     "says": "How many of a client's requests were let through in the window ending at `t`.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gFresh",
+     "full": "Uncode.L4.gFresh",
+     "says": "",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gServe",
+     "full": "Uncode.L4.gServe",
+     "says": "What a request let through the window gets, and whether its answer is cached.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gFresh"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gStep",
+     "full": "Uncode.L4.gStep",
+     "says": "",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gInWindow",
+      "Uncode.L4.gServe"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gateway_stopped_refuses",
+     "full": "Uncode.L4.gateway_stopped_refuses",
+     "says": "A gateway that is not running refuses every request, and nothing changes.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gInWindow",
+      "Uncode.L4.gServe",
+      "Uncode.L4.gStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gateway_auth_comes_first",
+     "full": "Uncode.L4.gateway_auth_comes_first",
+     "says": "A request with no user is refused before anything else is looked at: no cached answer, no handler, and it costs the client nothing in the window.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gInWindow",
+      "Uncode.L4.gServe",
+      "Uncode.L4.gStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gateway_window_holds",
+     "full": "Uncode.L4.gateway_window_holds",
+     "says": "The window: a request is let through only while fewer than `max` of the same client's were let through in the window, so after it there are at most `max`; a refused one changes nothing.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gInWindow",
+      "Uncode.L4.gServe",
+      "Uncode.L4.gStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gStep_serve",
+     "full": "Uncode.L4.gStep_serve",
+     "says": "",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gInWindow",
+      "Uncode.L4.gServe",
+      "Uncode.L4.gStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gateway_cache_is_per_identity",
+     "full": "Uncode.L4.gateway_cache_is_per_identity",
+     "says": "A cached answer goes only to a GET for the same path from the same user: one stored for another user, another path, or another method is never given.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gFresh",
+      "Uncode.L4.gServe",
+      "Uncode.L4.gStep",
+      "Uncode.L4.gStep_serve"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gateway_failure_not_cached",
+     "full": "Uncode.L4.gateway_failure_not_cached",
+     "says": "A handler that fails gives a 500 and is not cached: nothing is stored.",
+     "uses": [
+      "Uncode.L4.GCfg",
+      "Uncode.L4.GKey",
+      "Uncode.L4.GOut",
+      "Uncode.L4.GReq",
+      "Uncode.L4.GSt",
+      "Uncode.L4.gFresh",
+      "Uncode.L4.gServe",
+      "Uncode.L4.gStep",
+      "Uncode.L4.gStep_serve"
      ]
     }
    ],

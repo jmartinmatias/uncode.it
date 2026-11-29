@@ -43,3 +43,43 @@ Events: 'request', 'response', 'error', 'start', 'stop'
 - Error handling: uncaught handler errors return 500 with safe error message
 - Request/response logging with timing for every request
 - CORS: configurable allowed origins, methods, headers
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`gateway_*` in `proofs/lean/Uncode/Level4.lean`) on a model: a request comes at a
+time from a client, with a user or none, for a GET or not, on a path; the gateway answers in this
+order: not running, 503; `/health`; no user, 401; the client's sliding window full, 429; a fresh
+cached answer for the same method, path and user; no route, 404; the handler: a failure is a 500
+with a fixed message, a GET success is cached. Logging, CORS and draining are outside the model.
+The code is tested against these rules.
+- **A gateway that is not running refuses every request,** and nothing changes.
+- **Auth comes first:** a request with no user is refused before anything else is looked at, gets no cached answer, and costs the client nothing in the window.
+- **The window holds:** a request is let through only while fewer than `max` of the same client's were let through in the window.
+- **A cached answer goes only to a GET for the same path from the same user.**
+- **A failing handler's answer is not cached.**
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/gateway_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/GatewayDiff.lean`), beside the gateway in Python, TypeScript and Go, on one clock,
+with an auth middleware that refuses requests with no user: up to sixteen requests from three
+clients and two users, on `/health`, two routes, a route whose handler fails and a missing one,
+with a stop now and then. Every answer must agree, down to whose page a cached answer is. In the
+test suite: 800 cases (366 cached answers), all three agree. The old code could not be run this way
+(no clock); its faults were reproduced one by one. Five faults planted in the Python gateway were
+caught: a cache key without the credentials (166 of 800 disagreed), the rate limit before auth
+(580), a window one too long (20), any answer cached (44), a stopped gateway serving (242).
+
+### Fixed (29 Nov 2026, reproduced before the fix)
+- **All three: the cache key had no credentials,** so one user's cached page went to another.
+- **Python: a request with no credentials got a cached page,** past the auth middleware.
+- **Python: a stopped gateway still answered.**
+- **Python: the CORS header listed every allowed origin.**
+- **Go: a panicking handler left an empty 200 in the cache; the rate limit counted each connection as a new client.**
+
+### Choices made where this spec was silent (29 Nov 2026)
+- **The order:** not running → `/health` → CORS preflight → middleware (auth) → rate limit → cache → route → handler.
+- **The cache key:** method, full URL, `Authorization` and cookie. **Only 2xx GET answers are cached.**
+- **A request counts in the window while now is before its time plus the window.**
+- **The client:** Go uses the remote host (no port); Python and TypeScript use `client_id` / `clientId`, or the `x-client-id` header, which is meant to be set by a trusted proxy (a client talking directly can choose it).
+- **Clocks:** `now` in Python and TypeScript, `WithClock` in Go; Go's `ServeHTTP` is public; TypeScript marks cached answers `X-Cache: HIT` (added).
+- Existing tests changed: one in Python (row 279).
+

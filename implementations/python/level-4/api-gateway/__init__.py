@@ -87,6 +87,8 @@ class GatewayConfig:
     cors_origins: List[str] = field(default_factory=lambda: ['*'])
     cors_methods: List[str] = field(default_factory=lambda: ['GET', 'POST', 'PUT', 'DELETE'])
     cors_headers: List[str] = field(default_factory=lambda: ['Content-Type', 'Authorization'])
+    # The clock, in seconds (added 29 Nov 2026).
+    now: Optional[Callable[[], float]] = None
 
 
 @dataclass
@@ -118,11 +120,11 @@ class _RateLimiter:
         self._max = max_requests
         self._clients: Dict[str, deque] = {}
 
-    def allow(self, client_id: str) -> bool:
-        now = time.monotonic() * 1000
+    def allow(self, client_id: str, now: float) -> bool:
+        # A request counts while now < its time + the window (until 29 Nov 2026 one exactly a
+        # window old still counted).
         window = self._clients.setdefault(client_id, deque())
-        cutoff = now - self._window_ms
-        while window and window[0] < cutoff:
+        while window and now >= window[0] + self._window_ms:
             window.popleft()
         if len(window) >= self._max:
             return False
@@ -147,6 +149,7 @@ class Gateway:
 
     def __init__(self, config: GatewayConfig):
         self._config = config
+        self._clock: Callable[[], float] = config.now or time.monotonic
         self._emitter = Emitter()
         self._start_time: Optional[float] = None
         self._request_count = 0
@@ -221,112 +224,112 @@ class Gateway:
     # ── Request handling ──────────────────────────────────────────────────────
 
     async def handle(self, request: Request) -> Response:
-        start = time.monotonic()
+        """Answer one request, in this order (the Lean model of the api-gateway section of
+        proofs/lean/Uncode/Level4.lean): not running, 503; /health; the CORS preflight; the
+        middleware (auth goes there); the client's sliding window, 429; a fresh cached answer for
+        the same method, URL and credentials; no route, 404; the handler: a failure is a 500 with a
+        fixed message and is not cached, a 2xx GET answer is cached.
+
+        Until 29 Nov 2026 the rate limit and the cache came before the middleware, and the cache key
+        was the method and path only: Bob got Alice's cached page, and a request with no
+        credentials got it too, past the auth middleware. A stopped gateway still answered."""
+        start = self._clock()
         self._request_count += 1
         self._active_connections += 1
-
         try:
             self._emitter.emit('request', request)
 
-            # Health endpoint
+            if self._sm.state() != 'running':
+                return Response(status=503, body={'error': 'Service unavailable'})
+
             if request.path == '/health':
                 return Response(status=200, body=self.status())
 
-            # CORS preflight
             if request.method == 'OPTIONS':
-                return Response(
-                    status=204,
-                    headers={
-                        'Access-Control-Allow-Origin': ', '.join(self._config.cors_origins),
-                        'Access-Control-Allow-Methods': ', '.join(self._config.cors_methods),
-                        'Access-Control-Allow-Headers': ', '.join(self._config.cors_headers),
-                    },
-                )
+                return Response(status=204, headers=self._cors_headers(request, preflight=True))
 
-            # Rate limiting
-            if not self._rate_limiter.allow(request.client_id):
-                return Response(status=429, body={'error': 'Rate limit exceeded'})
+            async def terminal(req: Request, next_fn: Callable) -> Response:
+                return await self._serve(req)
 
-            # Check cache for GET requests
-            if request.method == 'GET':
-                cache_key = f'{request.method}:{request.path}'
-                cached = self._cache.get(cache_key, None)
-                if cached is not None:
-                    resp = cached
-                    resp.headers['X-Cache'] = 'HIT'
-                    return resp
-
-            # Route matching
-            method_routes = self._route_table.get(request.method, {})
-
-            # Try exact match first, then path-param patterns
-            handler = None
-            params: Dict[str, str] = {}
-
-            # Build a router for this method's routes
-            builder = _router_mod.router()
-            for pattern, h in method_routes.items():
-                builder = builder.route(pattern, h)
-            router = builder.build()
-            match_result = router.match(request.path)
-
-            if _is_ok(match_result):
-                handler = match_result.value['handler']
-                params = match_result.value['params']
-
-            if handler is None:
-                return Response(status=404, body={'error': 'Not found'})
-
-            # Build middleware chain
-            async def final_handler(req, next_fn):
-                result = handler(req, params)
-                if asyncio.iscoroutine(result):
-                    result = await result
-                return result
-
-            chain = Middleware.of(final_handler)
+            chain = Middleware.of(terminal)
             for mw_fn in reversed(self._middleware_fns):
                 chain = Middleware.of(mw_fn).compose(chain)
-
             result = await chain.run(request)
-
             if _is_ok(result):
                 body = result.value
-                if isinstance(body, Response):
-                    response = body
-                else:
-                    response = Response(status=200, body=body)
+                response = body if isinstance(body, Response) else Response(status=200, body=body)
             else:
                 self._error_count += 1
                 response = Response(status=500, body={'error': 'Internal server error'})
 
-            # Cache GET responses
-            if request.method == 'GET' and response.status == 200:
-                cache_key = f'{request.method}:{request.path}'
-                resp_copy = Response(
-                    status=response.status,
-                    body=response.body,
-                    headers=dict(response.headers),
-                )
-                self._cache.set(cache_key, resp_copy)
-                response.headers['X-Cache'] = 'MISS'
-
-            # Add CORS headers
-            response.headers['Access-Control-Allow-Origin'] = ', '.join(self._config.cors_origins)
-
-            elapsed = (time.monotonic() - start) * 1000
+            response.headers.update(self._cors_headers(request, preflight=False))
+            elapsed = (self._clock() - start) * 1000
             response.headers['X-Response-Time'] = f'{elapsed:.1f}ms'
             self._emitter.emit('response', {'request': request, 'response': response, 'elapsed_ms': elapsed})
-
             return response
 
         except Exception as e:
             self._error_count += 1
             self._emitter.emit('error', e)
             return Response(status=500, body={'error': 'Internal server error'})
-
         finally:
             self._active_connections -= 1
+
+    async def _serve(self, request: Request) -> Response:
+        if not self._rate_limiter.allow(request.client_id, self._clock() * 1000):
+            return Response(status=429, body={'error': 'Rate limit exceeded'})
+
+        cache_key = None
+        if request.method == 'GET':
+            # The full URL and the credentials, so one user's answer never goes to another.
+            query = '&'.join(f'{k}={v}' for k, v in sorted(request.query.items()))
+            creds = request.headers.get('Authorization', request.headers.get('authorization', ''))
+            cookie = request.headers.get('Cookie', request.headers.get('cookie', ''))
+            cache_key = (request.method, request.path, query, creds, cookie)
+            cached = self._cache.get(cache_key, None)
+            if cached is not None:
+                return Response(status=cached.status, body=cached.body, headers={**cached.headers, 'X-Cache': 'HIT'})
+
+        method_routes = self._route_table.get(request.method, {})
+        builder = _router_mod.router()
+        for pattern, h in method_routes.items():
+            builder = builder.route(pattern, h)
+        match_result = builder.build().match(request.path)
+        if not _is_ok(match_result):
+            return Response(status=404, body={'error': 'Not found'})
+        handler = match_result.value['handler']
+        params = match_result.value['params']
+
+        try:
+            result = handler(request, params)
+            if asyncio.iscoroutine(result):
+                result = await result
+        except Exception as e:
+            self._error_count += 1
+            self._emitter.emit('error', e)
+            return Response(status=500, body={'error': 'Internal server error'})
+        response = result if isinstance(result, Response) else Response(status=200, body=result)
+
+        if cache_key is not None and 200 <= response.status < 300:
+            self._cache.set(cache_key, Response(status=response.status, body=response.body, headers=dict(response.headers)))
+            response.headers['X-Cache'] = 'MISS'
+        return response
+
+    def _cors_headers(self, request: Request, preflight: bool) -> Dict[str, str]:
+        """One origin, the request's, when it is allowed, or '*' (until 29 Nov 2026 every allowed
+        origin was joined into one header, which no browser accepts)."""
+        origins = self._config.cors_origins
+        origin = request.headers.get('Origin', request.headers.get('origin', ''))
+        if '*' in origins:
+            out = {'Access-Control-Allow-Origin': '*'}
+        elif origin in origins:
+            out = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'}
+        else:
+            return {}
+        if preflight:
+            out['Access-Control-Allow-Methods'] = ', '.join(self._config.cors_methods)
+            out['Access-Control-Allow-Headers'] = ', '.join(self._config.cors_headers)
+        return out
 
     def on(self, event: str, fn: Callable) -> Callable:
         return self._emitter.on(event, fn)

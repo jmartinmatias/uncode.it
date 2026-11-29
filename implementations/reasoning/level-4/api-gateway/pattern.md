@@ -43,3 +43,11 @@ A manager receives three messages: "Our server is down" (technical), "Should we 
 
 ## Antidote
 **identity** — When over-routing fragments a simple problem, stop classifying and just look at the thing directly.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`gateway_*`) on a model; implementations are tested against them.
+- **Closed is closed:** a front door that is not open turns everyone away.
+- **Check who is asking before anything else;** a stranger costs nothing and learns nothing.
+- **A copy kept for one person is given only to that person.**
+- **Count each caller over a moving window, not per visit.**
+

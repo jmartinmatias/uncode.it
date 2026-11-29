@@ -162,9 +162,11 @@ async def test_cors_preflight():
     gw = api_gateway(config)
 
     async with gw:
-        resp = await gw.handle(Request(method='OPTIONS', path='/any'))
+        # Changed 29 Nov 2026: a preflight carries the Origin it asks for, and the answer names that
+        # one origin (it used to join every allowed origin into one header).
+        resp = await gw.handle(Request(method='OPTIONS', path='/any', headers={'Origin': 'https://example.com'}))
         assert resp.status == 204
-        assert 'Access-Control-Allow-Origin' in resp.headers
+        assert resp.headers['Access-Control-Allow-Origin'] == 'https://example.com'
 
 
 @pytest.mark.asyncio
@@ -219,3 +221,49 @@ async def test_request_counting():
         for _ in range(5):
             await gw.handle(Request(method='GET', path='/count'))
         assert gw.status()['requests'] == 5
+
+
+# ─── Found while writing the gateway's rules (29 Nov 2026, BUGS rows 276-283) ───
+
+async def _two_users():
+    gw = api_gateway(GatewayConfig(cache_ttl_ms=60_000))
+    async def auth(req, nxt):
+        if not req.headers.get('Authorization'):
+            return Response(status=401, body='no')
+        return await nxt(req)
+    gw.use(auth)
+    gw.route('GET', '/me', lambda req, p: req.headers['Authorization'])
+    await gw.start()
+    return gw
+
+
+@pytest.mark.asyncio
+async def test_a_cached_page_goes_only_to_the_same_user():
+    gw = await _two_users()
+    a = await gw.handle(Request(method='GET', path='/me', headers={'Authorization': 'Bearer alice'}))
+    b = await gw.handle(Request(method='GET', path='/me', headers={'Authorization': 'Bearer bob'}))
+    assert a.body == 'Bearer alice' and b.body == 'Bearer bob'
+
+
+@pytest.mark.asyncio
+async def test_no_credentials_never_reach_the_cache():
+    gw = await _two_users()
+    await gw.handle(Request(method='GET', path='/me', headers={'Authorization': 'Bearer alice'}))
+    n = await gw.handle(Request(method='GET', path='/me'))
+    assert n.status == 401
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_gateway_answers_503():
+    gw = api_gateway()
+    gw.route('GET', '/x', lambda req, p: 'x')
+    assert (await gw.handle(Request(method='GET', path='/x'))).status == 503
+
+
+@pytest.mark.asyncio
+async def test_cors_names_one_origin():
+    gw = api_gateway(GatewayConfig(cors_origins=['https://a.example', 'https://b.example']))
+    gw.route('GET', '/x', lambda req, p: 'x')
+    await gw.start()
+    r = await gw.handle(Request(method='GET', path='/x', headers={'Origin': 'https://b.example'}))
+    assert r.headers['Access-Control-Allow-Origin'] == 'https://b.example'

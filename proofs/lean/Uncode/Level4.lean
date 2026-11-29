@@ -1045,4 +1045,143 @@ theorem auth_lockout_is_per_user (c : ACfg) (st : ASt) (u t : Nat)
 
 end auth
 
+/-! ## api-gateway: refused while stopped, auth first, a sliding window per client, a cache per identity
+
+A request comes at a time from a client, with a user or none, for a GET or not, on a path. The
+gateway answers in this order: not running, 503; `/health` (path 0), its status; no user, 401; the
+client's sliding window full (`max` requests already let through in the last `window`), 429; a GET
+with a fresh cached answer for the same method, path and user, that answer; no route, 404; else the
+handler runs: a failure is a 500 with a fixed message, a success is the answer, and a GET success is
+cached for `ttl`. Which paths have routes and which handlers fail is given.
+-/
+
+section gateway
+
+structure GReq where
+  t : Nat
+  client : Nat
+  user : Option Nat
+  get : Bool
+  path : Nat
+
+structure GCfg where
+  max : Nat
+  window : Nat
+  ttl : Nat
+  routed : Nat → Bool
+  fails : Nat → Bool
+
+/-- The cache key: method, path and user. -/
+abbrev GKey := Bool × Nat × Nat
+
+structure GSt where
+  running : Bool
+  admitted : List (Nat × Nat)       -- (client, time) of each request let through the window
+  cache : List (GKey × Nat)          -- (key, time stored)
+
+inductive GOut where
+  | unavailable | health | unauthorized | limited | cached | notFound | failed | fresh
+  deriving DecidableEq, Repr
+
+/-- How many of a client's requests were let through in the window ending at `t`. -/
+def gInWindow (c : GCfg) (st : GSt) (client t : Nat) : Nat :=
+  (st.admitted.filter fun p => p.1 = client && t < p.2 + c.window).length
+
+def gFresh (c : GCfg) (st : GSt) (k : GKey) (t : Nat) : Bool :=
+  st.cache.any fun e => e.1 = k && t < e.2 + c.ttl
+
+/-- What a request let through the window gets, and whether its answer is cached. -/
+def gServe (c : GCfg) (st : GSt) (r : GReq) (u : Nat) : GOut × Bool :=
+  if r.get && gFresh c st (true, r.path, u) r.t then (.cached, false)
+  else if !c.routed r.path then (.notFound, false)
+  else if c.fails r.path then (.failed, false)
+  else (.fresh, r.get)
+
+def gStep (c : GCfg) (st : GSt) (r : GReq) : GOut × GSt :=
+  if !st.running then (.unavailable, st)
+  else if r.path = 0 then (.health, st)
+  else match r.user with
+    | none => (.unauthorized, st)
+    | some u =>
+      if c.max ≤ gInWindow c st r.client r.t then (.limited, st)
+      else
+        let s := gServe c st r u
+        (s.1, { st with admitted := st.admitted ++ [(r.client, r.t)],
+                        cache := if s.2 then st.cache ++ [((true, r.path, u), r.t)] else st.cache })
+
+/-- A gateway that is not running refuses every request, and nothing changes. -/
+theorem gateway_stopped_refuses (c : GCfg) (st : GSt) (r : GReq) (h : st.running = false) :
+    gStep c st r = (.unavailable, st) := by
+  simp [gStep, h]
+
+/-- A request with no user is refused before anything else is looked at: no cached answer, no
+handler, and it costs the client nothing in the window. -/
+theorem gateway_auth_comes_first (c : GCfg) (st : GSt) (r : GReq) (hr : st.running = true)
+    (hp : r.path ≠ 0) (hu : r.user = none) : gStep c st r = (.unauthorized, st) := by
+  simp [gStep, hr, hp, hu]
+
+/-- The window: a request is let through only while fewer than `max` of the same client's were let
+through in the window, so after it there are at most `max`; a refused one changes nothing. -/
+theorem gateway_window_holds (c : GCfg) (st : GSt) (r : GReq) (u : Nat) (hr : st.running = true)
+    (hp : r.path ≠ 0) (hu : r.user = some u) :
+    ((gStep c st r).1 = .limited ∧ (gStep c st r).2 = st) ∨
+      (gInWindow c st r.client r.t < c.max ∧ gInWindow c (gStep c st r).2 r.client r.t ≤ c.max) := by
+  by_cases hl : c.max ≤ gInWindow c st r.client r.t
+  · left; simp [gStep, hr, hp, hu, hl]
+  · right
+    refine ⟨by omega, ?_⟩
+    simp only [gStep, hr, hp, hu, hl, Bool.not_true, Bool.false_eq_true, if_false]
+    simp only [gInWindow, List.filter_append, List.length_append] at hl ⊢
+    have : ([(r.client, r.t)].filter fun p => p.1 = r.client && r.t < p.2 + c.window).length ≤ 1 := by
+      simp only [List.filter_cons, List.filter_nil]; split <;> simp
+    omega
+
+theorem gStep_serve (c : GCfg) (st : GSt) (r : GReq) (out : GOut) (h : (gStep c st r).1 = out)
+    (hn : out ≠ .unavailable) (hh : out ≠ .health) (ha : out ≠ .unauthorized) (hl : out ≠ .limited) :
+    ∃ u, r.user = some u ∧ (gServe c st r u).1 = out ∧
+      (gStep c st r).2.cache = if (gServe c st r u).2 then st.cache ++ [((true, r.path, u), r.t)] else st.cache := by
+  cases h1 : st.running
+  · simp [gStep, h1] at h; exact absurd h.symm hn
+  by_cases h2 : r.path = 0
+  · simp [gStep, h1, h2] at h; exact absurd h.symm hh
+  cases hu : r.user with
+  | none => simp [gStep, h1, h2, hu] at h; exact absurd h.symm ha
+  | some u =>
+    by_cases h3 : c.max ≤ gInWindow c st r.client r.t
+    · simp [gStep, h1, h2, hu, h3] at h; exact absurd h.symm hl
+    · simp only [gStep, h1, h2, hu, h3, Bool.not_true, Bool.false_eq_true, if_false] at h ⊢
+      exact ⟨u, rfl, h, rfl⟩
+
+/-- A cached answer goes only to a GET for the same path from the same user: one stored for
+another user, another path, or another method is never given. -/
+theorem gateway_cache_is_per_identity (c : GCfg) (st : GSt) (r : GReq)
+    (h : (gStep c st r).1 = .cached) :
+    ∃ u, r.user = some u ∧ r.get = true ∧ ∃ e ∈ st.cache, e.1 = (true, r.path, u) ∧ r.t < e.2 + c.ttl := by
+  obtain ⟨u, hu, hs, _⟩ := gStep_serve c st r .cached h (by decide) (by decide) (by decide) (by decide)
+  refine ⟨u, hu, ?_⟩
+  simp only [gServe] at hs
+  split at hs
+  · rename_i hg
+    simp only [Bool.and_eq_true] at hg
+    obtain ⟨hget, hf⟩ := hg
+    simp only [gFresh, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hf
+    exact ⟨hget, hf⟩
+  · split at hs <;> (try split at hs) <;> cases hs
+
+/-- A handler that fails gives a 500 and is not cached: nothing is stored. -/
+theorem gateway_failure_not_cached (c : GCfg) (st : GSt) (r : GReq) (h : (gStep c st r).1 = .failed) :
+    (gStep c st r).2.cache = st.cache := by
+  obtain ⟨u, _, hs, hc⟩ := gStep_serve c st r .failed h (by decide) (by decide) (by decide) (by decide)
+  rw [hc]
+  have : (gServe c st r u).2 = false := by
+    simp only [gServe] at hs ⊢
+    split at hs; · cases hs
+    split at hs; · cases hs
+    split at hs
+    · split <;> rfl
+    · cases hs
+  simp [this]
+
+end gateway
+
 end Uncode.L4
