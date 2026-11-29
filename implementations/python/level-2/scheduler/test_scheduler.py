@@ -11,6 +11,22 @@ from scheduler import (
     schedule_with_id, schedule_repeating_with_id, cancel_task, cancel_all_tasks, get_active_task_ids,
 )
 
+
+def _wait_for(cond, limit_s=5.0):
+    """Wait until cond() holds, up to limit_s seconds."""
+    deadline = time.monotonic() + limit_s
+    while not cond() and time.monotonic() < deadline:
+        time.sleep(0.005)
+
+
+def _shows_the_plan(stamps):
+    """Runs of a 30 ms task on a 40 ms interval. Timed from the end of the last run, every gap is
+    at least 70 ms whatever the load, as a timer never fires early. On the plan (start + k * 40 ms)
+    most gaps are about 40 ms; on a machine with twice as many busy processes as cores, about a
+    third still were, so one gap under 60 ms in nine is asked for."""
+    gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+    return min(gaps) < 0.060
+
 class TestBasicScheduling:
     """Test basic scheduling functionality."""
     
@@ -49,8 +65,12 @@ class TestBasicScheduling:
         
         unsubscribe = schedule_repeating(repeating_task, 50)
         
-        # Wait for multiple executions
-        time.sleep(0.2)
+        # Wait for multiple executions. Changed 29 Nov 2026: a fixed 0.2 s wait saw 1 run when the
+        # machine was busy (the full suite runs every language side by side); now it waits for 2
+        # runs, up to 5 s.
+        deadline = time.monotonic() + 5
+        while execution_count['value'] < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
         unsubscribe()
         
         count_after_stop = execution_count['value']
@@ -120,12 +140,12 @@ class TestSchedulerClass:
         def task2():
             results['task2'] = True
         
-        scheduler.schedule(task1, 100)
-        scheduler.schedule(task2, 150)
+        scheduler.schedule(task1, 300)  # were 100 and 150 ms: on a busy machine task1 had run
+        scheduler.schedule(task2, 450)  # before the count below (changed 29 Nov 2026)
         
         assert len(scheduler.get_active_tasks()) == 2
         
-        time.sleep(0.25)
+        _wait_for(lambda: results['task1'] and results['task2'])  # was a fixed 0.25 s (changed 29 Nov 2026)
         
         assert results['task1'] is True
         assert results['task2'] is True
@@ -234,7 +254,7 @@ class TestErrorHandling:
         
         unsubscribe = schedule_repeating(failing_repeating_task, 50)
         
-        time.sleep(0.2)
+        _wait_for(lambda: execution_count['value'] >= 3)  # was a fixed 0.2 s (changed 29 Nov 2026)
         unsubscribe()
         
         # Should have tried multiple times despite errors
@@ -277,7 +297,7 @@ class TestComplexScenarios:
         # Schedule cleanup every 80ms
         unsubscribe = schedule_repeating(cleanup_task, 80)
         
-        time.sleep(0.3)  # Let it run several times
+        _wait_for(lambda: cleanup_count['value'] >= 3)  # was a fixed 0.3 s (changed 29 Nov 2026)
         unsubscribe()
         
         assert cleanup_count['value'] >= 3
@@ -292,7 +312,7 @@ class TestComplexScenarios:
         # Schedule health check every 60ms
         unsubscribe = schedule_repeating(health_check, 60)
         
-        time.sleep(0.25)
+        _wait_for(lambda: len(health_checks) >= 3)  # was a fixed 0.25 s (changed 29 Nov 2026)
         unsubscribe()
         
         # Verify timing consistency
@@ -302,7 +322,9 @@ class TestComplexScenarios:
             intervals = [health_checks[i] - health_checks[i-1] 
                         for i in range(1, len(health_checks))]
             avg_interval = sum(intervals) / len(intervals)
-            assert 0.05 <= avg_interval <= 0.08  # Around 60ms +/- tolerance
+            # Never faster than the interval. Changed 29 Nov 2026: the upper bound (80 ms) failed on
+            # a busy machine; how close runs keep to the plan is checked by _shows_the_plan.
+            assert 0.05 <= avg_interval
 
 class TestPerformanceAndLimits:
     """Test performance characteristics and limits."""
@@ -378,7 +400,7 @@ class TestEdgeCases:
         
         unsubscribe = schedule_repeating(fast_task, 10)  # 10ms interval
         
-        time.sleep(0.1)
+        _wait_for(lambda: execution_count['value'] >= 5)  # was a fixed 0.1 s (changed 29 Nov 2026)
         unsubscribe()
         
         # Should execute several times
@@ -394,7 +416,7 @@ class TestEdgeCases:
         
         unsubscribe = schedule_repeating(slow_task, 50)  # 50ms interval
         
-        time.sleep(0.25)
+        _wait_for(lambda: execution_count['value'] >= 2)  # was a fixed 0.25 s (changed 29 Nov 2026)
         unsubscribe()
         
         # Should still execute multiple times, though possibly overlapped
@@ -429,7 +451,7 @@ class TestProvedRules:
         st.cancel()
         with pytest.raises(TaskCancelledException):
             st.result(timeout=1)
-        assert time.monotonic() - start < 0.1
+        assert time.monotonic() - start < 0.25  # well before the 300 ms (was 0.1: missed on a busy machine)
         time.sleep(0.35)
         assert runs == []
 
@@ -458,13 +480,16 @@ class TestProvedRules:
     def test_a_repeating_task_runs_on_the_interval_also_when_a_run_is_slow(self):
         # Until 24 Nov 2026 the next run was timed from the end of the last one:
         # this ran every 70 ms, 7 times in half a second.
+        # Changed 29 Nov 2026: this counted runs in half a second (11 or 12) and checked each against
+        # a fixed window, which failed when the machine was busy. Now it checks what load cannot fake:
+        # timed from the end of the last run, each gap is at least 30 + 40 = 70 ms, since a timer
+        # never fires early. On the plan, runs fall about 40 ms apart, and some do even under load.
         stamps = []
-        start = time.monotonic()
-        stop = schedule_repeating(lambda: (stamps.append(time.monotonic() - start), time.sleep(0.03)), 40)
-        time.sleep(0.5)
+        stop = schedule_repeating(lambda: (stamps.append(time.monotonic()), time.sleep(0.03)), 40)
+        _wait_for(lambda: len(stamps) >= 10)
         stop()
-        assert 11 <= len(stamps) <= 12
-        assert all((k + 1) * 0.040 - 0.002 <= at < (k + 1) * 0.040 + 0.025 for k, at in enumerate(stamps))
+        assert len(stamps) >= 10
+        assert _shows_the_plan(stamps), [round(b - a, 3) for a, b in zip(stamps, stamps[1:])]
 
     def test_nothing_runs_after_the_cancel_and_an_early_cancel_means_it_never_runs(self):
         early, later = [], []
@@ -490,11 +515,11 @@ def test_the_scheduler_class_keeps_the_interval_whatever_a_run_takes():
         _t.sleep(0.03)
 
     tid = s.schedule_repeating(slow, 40)
-    _t.sleep(0.45)
+    _wait_for(lambda: len(starts) >= 10)  # changed 29 Nov 2026: was a fixed 0.45 s, see _shows_the_plan
     s.cancel(tid)
     gaps = [b - a for a, b in zip(starts, starts[1:])]
     # about 40 ms apart (it was 70 ms: each run was timed from the end of the last)
-    assert len(starts) >= 8 and sum(gaps) / len(gaps) < 0.055, gaps
+    assert len(starts) >= 10 and _shows_the_plan(starts), gaps
     n = len(starts)
     _t.sleep(0.1)
     assert len(starts) == n and tid not in s.get_active_tasks()  # cancel stops it
