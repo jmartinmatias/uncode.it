@@ -196,6 +196,171 @@ theorem toolbox_refused_now_runs_nothing (n : Nat) (calls : List KTry) :
 theorem toolbox_allowed_now_changes_nothing (s : KState × Nat) (e : KTry) :
     tRunIf true s e = kStepTry s e := rfl
 
+/-! ### A whole call, as the code does it
+
+The definitions above take the toolbox apart: keys, tries, asking again, the stage. This one puts
+one `call` together the way the code runs it, so that the code can be compared with it event by
+event: the requests filed under one key (oldest first), and how many times the tool was attempted.
+A tool may be repeatable, and may be under a rule that needs an approval (`gated`). -/
+
+inductive TSt where
+  | waiting | allowed | denied | started | done | failed
+  deriving DecidableEq, Repr
+
+structure TTool where
+  rep : Bool
+  gated : Bool
+
+/-- What can happen to one key: a `call` (whether the tool's `only_if` says yes now, the tool's tries
+and their outcomes, and whether the process dies while it runs), or a person approving, denying,
+or resolving a request left started. -/
+inductive TEv where
+  | call (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool)
+  | approve
+  | deny
+  | resolve (ok : Bool)
+
+/-- A new request: waiting for an approval, or allowed at once. -/
+def tFresh (t : TTool) : TSt := if t.gated then .waiting else .allowed
+
+/-- The newest request takes a new status. -/
+def tSetLast (rs : List TSt) (s : TSt) : List TSt := rs.dropLast ++ [s]
+
+/-- Run the newest request if it is allowed and the tool may be used now: the keeper's act with tries. -/
+def tRun (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool) (rs : List TSt) (n : Nat) :
+    List TSt × Nat :=
+  if rs.getLast? = some .allowed ∧ now = true then
+    (tSetLast rs (if dies then .started else match (kTries limit outs).1 with | .ok _ => .done | .error _ => .failed),
+     n + (kTries limit outs).2)
+  else (rs, n)
+
+/-- One `call` with the key: ask (a request is filed only if the key has none), ask again if the tool
+is repeatable and the newest was left started (refused, writing nothing, when the tool may not be
+used now), then run the newest if it is allowed. -/
+def tAskKey (t : TTool) (rs : List TSt) : List TSt := if rs = [] then [tFresh t] else rs
+
+/-- What a call does once the key has its request. -/
+def tAfterAsk (t : TTool) (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool) (rs1 : List TSt) (n : Nat) :
+    List TSt × Nat :=
+  if t.rep = true ∧ rs1.getLast? = some .started then
+    if now = true then tRun now limit outs dies (rs1.dropLast ++ [.failed, tFresh t]) n else (rs1, n)
+  else tRun now limit outs dies rs1 n
+
+def tCall (t : TTool) (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool) (rs : List TSt) (n : Nat) :
+    List TSt × Nat :=
+  tAfterAsk t now limit outs dies (tAskKey t rs) n
+
+def tStep (t : TTool) : List TSt × Nat → TEv → List TSt × Nat
+  | (rs, n), .call now limit outs dies => tCall t now limit outs dies rs n
+  | (rs, n), .approve => if rs.getLast? = some .waiting then (tSetLast rs .allowed, n) else (rs, n)
+  | (rs, n), .deny => if rs.getLast? = some .waiting then (tSetLast rs .denied, n) else (rs, n)
+  | (rs, n), .resolve ok => if rs.getLast? = some .started then (tSetLast rs (if ok then .done else .failed), n) else (rs, n)
+
+def tLifeOf (t : TTool) (s : List TSt × Nat) (evs : List TEv) : List TSt × Nat := evs.foldl (tStep t) s
+
+theorem tSetLast_dropLast (rs : List TSt) (s : TSt) : (tSetLast rs s).dropLast = rs.dropLast := by
+  simp [tSetLast]
+
+theorem tSetLast_length (rs : List TSt) (s : TSt) (h : rs ≠ []) : (tSetLast rs s).length = rs.length := by
+  have : rs.length ≥ 1 := List.length_pos_iff.mpr h
+  simp [tSetLast]; omega
+
+/-- Every request of a key but the newest is closed as failed. -/
+def tOlderFailed (rs : List TSt) : Prop := ∀ s ∈ rs.dropLast, s = .failed
+
+theorem tRun_keeps_older (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool) (rs : List TSt) (n : Nat) :
+    (tRun now limit outs dies rs n).1.dropLast = rs.dropLast := by
+  unfold tRun; split <;> simp [tSetLast_dropLast]
+
+theorem tRun_length (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool) (rs : List TSt) (n : Nat)
+    (h : rs ≠ []) : (tRun now limit outs dies rs n).1.length = rs.length := by
+  unfold tRun; split
+  · exact tSetLast_length _ _ h
+  · rfl
+
+/-- However the calls, approvals, denials, deaths and resolves fall, every request of a key but the
+newest is closed as failed: at most one request of a key is ever open, and it is the newest. -/
+theorem toolbox_call_keeps_one_open (t : TTool) (evs : List TEv) (s : List TSt × Nat) (h : tOlderFailed s.1) :
+    tOlderFailed (tLifeOf t s evs).1 := by
+  induction evs generalizing s with
+  | nil => exact h
+  | cons e rest ih =>
+    apply ih
+    obtain ⟨rs, n⟩ := s
+    cases e with
+    | call now limit outs dies =>
+      show tOlderFailed (tAfterAsk t now limit outs dies (tAskKey t rs) n).1
+      have h1 : tOlderFailed (tAskKey t rs) := by
+        unfold tAskKey; split
+        · intro x hx; simp at hx
+        · exact h
+      generalize tAskKey t rs = rs1 at h1
+      unfold tAfterAsk
+      split
+      · split
+        · intro x hx
+          rw [tRun_keeps_older] at hx
+          rw [show rs1.dropLast ++ [TSt.failed, tFresh t] = (rs1.dropLast ++ [TSt.failed]) ++ [tFresh t] by simp,
+              List.dropLast_concat] at hx
+          rcases List.mem_append.mp hx with hx | hx
+          · exact h1 x hx
+          · simpa using hx
+        · exact h1
+      · intro x hx; rw [tRun_keeps_older] at hx; exact h1 x hx
+    | approve => show tOlderFailed (tStep t (rs, n) .approve).1; simp only [tStep]; split
+                 · intro x hx; rw [tSetLast_dropLast] at hx; exact h x hx
+                 · exact h
+    | deny => show tOlderFailed (tStep t (rs, n) .deny).1; simp only [tStep]; split
+              · intro x hx; rw [tSetLast_dropLast] at hx; exact h x hx
+              · exact h
+    | resolve ok => show tOlderFailed (tStep t (rs, n) (.resolve ok)).1; simp only [tStep]; split
+                    · intro x hx; rw [tSetLast_dropLast] at hx; exact h x hx
+                    · exact h
+
+/-- A tool that is not repeatable has at most one request per key, whatever happens. -/
+theorem toolbox_call_one_request_per_key (t : TTool) (hr : t.rep = false) (evs : List TEv) (s : List TSt × Nat)
+    (h : s.1.length ≤ 1) : (tLifeOf t s evs).1.length ≤ 1 := by
+  induction evs generalizing s with
+  | nil => exact h
+  | cons e rest ih =>
+    apply ih
+    obtain ⟨rs, n⟩ := s
+    have keep : ∀ x, rs ≠ [] → (tSetLast rs x).length ≤ 1 := fun x hne => by rw [tSetLast_length _ _ hne]; exact h
+    cases e with
+    | call now limit outs dies =>
+      show (tAfterAsk t now limit outs dies (tAskKey t rs) n).1.length ≤ 1
+      have hne : tAskKey t rs ≠ [] := by unfold tAskKey; split <;> simp_all
+      have hl : (tAskKey t rs).length ≤ 1 := by unfold tAskKey; split <;> simp_all
+      unfold tAfterAsk
+      simp only [hr, Bool.false_eq_true, false_and, ↓reduceIte]
+      rw [tRun_length _ _ _ _ _ _ hne]; exact hl
+    | approve => show (tStep t (rs, n) .approve).1.length ≤ 1; simp only [tStep]; split
+                 · next hw => exact keep _ (by intro e; simp [e] at hw)
+                 · exact h
+    | deny => show (tStep t (rs, n) .deny).1.length ≤ 1; simp only [tStep]; split
+              · next hw => exact keep _ (by intro e; simp [e] at hw)
+              · exact h
+    | resolve ok => show (tStep t (rs, n) (.resolve ok)).1.length ≤ 1; simp only [tStep]; split
+                    · next hw => exact keep _ (by intro e; simp [e] at hw)
+                    · exact h
+
+/-- A call when the tool may not be used now attempts nothing. -/
+theorem toolbox_call_refused_now_tries_nothing (t : TTool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool)
+    (rs : List TSt) (n : Nat) : (tCall t false limit outs dies rs n).2 = n := by
+  unfold tCall tAfterAsk tRun
+  split
+  · simp
+  · simp
+
+/-- A tool under an approval rule is never attempted while its newest request waits. -/
+theorem toolbox_call_waiting_tries_nothing (t : TTool) (now : Bool) (limit : Nat) (outs : Nat → Except Unit Unit)
+    (dies : Bool) (rs : List TSt) (n : Nat) (hw : rs.getLast? = some .waiting) :
+    (tCall t now limit outs dies rs n).2 = n := by
+  have hne : rs ≠ [] := by intro e; simp [e] at hw
+  unfold tCall tAskKey tAfterAsk
+  simp only [hne, ↓reduceIte, hw]
+  unfold tRun; simp [hw]
+
 end toolbox
 
 /-! ## kept-machine: a state machine that is where it was after a restart

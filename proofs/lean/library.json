@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 64,
-  "theorems": 771,
-  "definitions": 308,
+  "theorems": 779,
+  "definitions": 320,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11715,6 +11715,247 @@
       "Uncode.L4.KTry",
       "Uncode.L4.kStepTry",
       "Uncode.L5.tRunIf"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "TSt",
+     "full": "Uncode.L5.TSt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TTool",
+     "full": "Uncode.L5.TTool",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TEv",
+     "full": "Uncode.L5.TEv",
+     "says": "What can happen to one key: a `call` (whether the tool's `only_if` says yes now, the tool's tries and their outcomes, and whether the process dies while it runs), or a person approving, denying, or resolving a request left started.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "tFresh",
+     "full": "Uncode.L5.tFresh",
+     "says": "A new request: waiting for an approval, or allowed at once.",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tSetLast",
+     "full": "Uncode.L5.tSetLast",
+     "says": "The newest request takes a new status.",
+     "uses": [
+      "Uncode.L5.TSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tRun",
+     "full": "Uncode.L5.tRun",
+     "says": "Run the newest request if it is allowed and the tool may be used now: the keeper's act with tries.",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L5.TSt",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tAskKey",
+     "full": "Uncode.L5.tAskKey",
+     "says": "One `call` with the key: ask (a request is filed only if the key has none), ask again if the tool is repeatable and the newest was left started (refused, writing nothing, when the tool may not be used now), then run the newest if it is allowed.",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tFresh"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tAfterAsk",
+     "full": "Uncode.L5.tAfterAsk",
+     "says": "What a call does once the key has its request.",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tRun"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tCall",
+     "full": "Uncode.L5.tCall",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tAskKey"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tStep",
+     "full": "Uncode.L5.tStep",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tCall",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tLifeOf",
+     "full": "Uncode.L5.tLifeOf",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tSetLast_dropLast",
+     "full": "Uncode.L5.tSetLast_dropLast",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tSetLast_length",
+     "full": "Uncode.L5.tSetLast_length",
+     "says": "",
+     "uses": [
+      "Uncode.L5.TSt",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tOlderFailed",
+     "full": "Uncode.L5.tOlderFailed",
+     "says": "Every request of a key but the newest is closed as failed.",
+     "uses": [
+      "Uncode.L5.TSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tRun_keeps_older",
+     "full": "Uncode.L5.tRun_keeps_older",
+     "says": "",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L5.TSt",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tSetLast_dropLast"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tRun_length",
+     "full": "Uncode.L5.tRun_length",
+     "says": "",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L5.TSt",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tSetLast_length"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_keeps_one_open",
+     "full": "Uncode.L5.toolbox_call_keeps_one_open",
+     "says": "However the calls, approvals, denials, deaths and resolves fall, every request of a key but the newest is closed as failed: at most one request of a key is ever open, and it is the newest.",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tLifeOf",
+      "Uncode.L5.tOlderFailed",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tRun_keeps_older",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tSetLast_dropLast",
+      "Uncode.L5.tStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_one_request_per_key",
+     "full": "Uncode.L5.toolbox_call_one_request_per_key",
+     "says": "A tool that is not repeatable has at most one request per key, whatever happens.",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tLifeOf",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tRun_length",
+      "Uncode.L5.tSetLast",
+      "Uncode.L5.tSetLast_length",
+      "Uncode.L5.tStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_refused_now_tries_nothing",
+     "full": "Uncode.L5.toolbox_call_refused_now_tries_nothing",
+     "says": "A call when the tool may not be used now attempts nothing.",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tCall",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_waiting_tries_nothing",
+     "full": "Uncode.L5.toolbox_call_waiting_tries_nothing",
+     "says": "A tool under an approval rule is never attempted while its newest request waits.",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAfterAsk",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tCall",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast"
      ]
     }
    ],

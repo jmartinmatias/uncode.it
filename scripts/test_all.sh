@@ -28,7 +28,7 @@ t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_py
 t_verify() { "$PY" verify/selftest.py; }
 t_lean() { "$PY" scripts/check_proofs.py &&
     # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
-    "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400; }
+    "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300; }
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&

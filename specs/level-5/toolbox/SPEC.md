@@ -130,6 +130,30 @@ not proved.
   processes do at the same moment. Tests cover the first in the three languages.
 - **`run_allowed` never has more than the limit running at once.**
 
+## A whole call, proved and checked against the code (29 Nov 2026)
+The rules above take the toolbox apart. `tStep` in `proofs/lean/Uncode/Level5.lean` puts one whole
+`call` together the way the code runs it: ask (a request is filed only if the key has none), ask
+again if the tool is repeatable and the newest was left started (refused when `only_if` says no),
+then run the newest if it is allowed and `only_if` says yes; and a person approving, denying or
+resolving the newest request. Proved about it:
+- **At most one request of a key is ever open, and it is the newest:** every older one is closed
+  as failed, however calls, approvals, denials, deaths and resolves fall.
+- **A tool that is not repeatable has at most one request per key.**
+- **A call refused for its moment tries nothing,** and **a tool whose newest request waits for an
+  approval tries nothing.**
+
+`scripts/toolbox_diff.py` runs that very definition, through Lean's interpreter
+(`proofs/lean/diff/ToolboxDiff.lean`), beside the toolbox in Python, TypeScript and Go, each on a
+real log file with a new toolbox for every event, as after a restart. Every event must leave the
+key's requests with the same statuses, oldest first, and make the same number of attempts. In the
+test suite: 300 cases, about 1,300 events, all three languages agree on every one. A death is a
+real one in each language: Python, the tool raises KeyboardInterrupt; TypeScript, the call runs in
+a worker thread that the tool ends with `process.exit`; Go, in a goroutine that the tool ends with
+`runtime.Goexit`. Four faults planted in the Python toolbox were caught: asking again a tool that
+is not repeatable (13 of 300 cases disagreed), `only_if` ignored at the run (42), the old request
+left open when asking again (10), asking again when `only_if` says no (3, the weakest). Not part
+of it: several keys or tools at once, `run_allowed`, two processes at the same moment, signatures.
+
 ## Measured (25 Nov 2026)
 The agent harness that prompted this brick was rewritten on it (`examples/agent-harness/`). The part of the harness that talks to the bricks went from 121 lines of code to 88, 27% less; the whole file from 187 to 153. The three pieces this brick was written for disappeared. What remained was keeping the workflow's state machine across a restart, which this brick does not do; the kept-machine brick does, and with both the same part is 77 lines, 36% less.
 

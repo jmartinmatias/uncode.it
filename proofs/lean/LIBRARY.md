@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 308 definitions and 771 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 320 definitions and 779 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1555,7 +1555,7 @@ Theorems:
 
 ## Level 5: toolbox, kept-machine
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 9 definitions, 21 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 21 definitions, 29 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -1571,6 +1571,18 @@ Definitions:
 - `tDeath`: The process dies while the newest request runs: it is left started.
 - `tLife`: Deaths and calls in any order, `true` a death and `false` a call that asks again.
 - `tRunIf`: Run a request of a tool that may be used only now and then (its `only_if`): when the answer is no, the keeper's `act` is never called.
+- `TSt`
+- `TTool`
+- `TEv`: What can happen to one key: a `call` (whether the tool's `only_if` says yes now, the tool's tries and their outcomes, and whether the process dies while it runs), or a person approving, denying, or resolving a request left started.
+- `tFresh`: A new request: waiting for an approval, or allowed at once.
+- `tSetLast`: The newest request takes a new status.
+- `tRun`: Run the newest request if it is allowed and the tool may be used now: the keeper's act with tries.
+- `tAskKey`: One `call` with the key: ask (a request is filed only if the key has none), ask again if the tool is repeatable and the newest was left started (refused, writing nothing, when the tool may not be used now), then run the newest if it is allowed.
+- `tAfterAsk`: What a call does once the key has its request.
+- `tCall`
+- `tStep`
+- `tLifeOf`
+- `tOlderFailed`: Every request of a key but the newest is closed as failed.
 
 Theorems:
 
@@ -1590,6 +1602,11 @@ Theorems:
 - `toolbox_refused_now_changes_nothing`: A tool refused now changes no request: whatever state it is in, it is in that state after.
 - `toolbox_refused_now_runs_nothing`: A tool refused now runs nothing, and its request stays allowed with its tries unused, however often it is called: the approval is still good when the tool's time comes.
 - `toolbox_allowed_now_changes_nothing`: When the tool's answer is yes, nothing is different from a tool with no `only_if`.
+- `toolbox_call_keeps_one_open`: However the calls, approvals, denials, deaths and resolves fall, every request of a key but the newest is closed as failed: at most one request of a key is ever open, and it is the newest.
+- `toolbox_call_one_request_per_key`: A tool that is not repeatable has at most one request per key, whatever happens.
+- `toolbox_call_refused_now_tries_nothing`: A call when the tool may not be used now attempts nothing.
+- `toolbox_call_waiting_tries_nothing`: A tool under an approval rule is never attempted while its newest request waits.
+- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`
 
 ### kept-machine: a state machine that is where it was after a restart
 
