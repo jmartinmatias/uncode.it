@@ -224,7 +224,10 @@ async function run() {
       // the cancel cadence above, found 29 Nov 2026).
       if (stamps.length < 2) { console.log(`   only ${stamps.length} firing(s) with ${JSON.stringify(options)}`); return false }
       for (let i = 1; i < stamps.length; i++) {
-        if (stamps[i] - stamps[i - 1] < 30) {
+        // Half a millisecond allowed (29 Nov 2026): the throttle reads the clock and then calls fn, which
+        // reads it again for its stamp, so two stamps can be a few microseconds closer than the
+        // interval the throttle kept (29.98 ms was seen). A firing a whole step early would still fail.
+        if (stamps[i] - stamps[i - 1] < 29.5) {
           console.log(`   firings ${(stamps[i] - stamps[i - 1]).toFixed(2)} ms apart with ${JSON.stringify(options)}: ${stamps.map((s) => (s - stamps[0]).toFixed(1)).join(' ')}`)
           return false
         }
