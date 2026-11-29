@@ -281,3 +281,11 @@ leaves. Not part of it: the clock, slips, the lock, several requests in one log.
 - **Go: an effect that panics is recorded as failed,** as an effect that throws is in the other two. Before, the panic took the program down and left the request started.
 
 No existing test was changed.
+
+### Links in the inbox (29 Nov 2026)
+The inbox is written by whoever asks (agents), the log by its keeper alone. Until this day the keeper
+wrote a refused slip's note, and `submit` wrote a slip, through whatever stood at that name: an
+inbox writer who put a link there, to a file of the keeper's owner, had that file overwritten with
+JSON (shown in Python; TypeScript and Go wrote the same way). Now both are written to a new file of
+their own and renamed into place, which replaces a link instead of following it, and a link in the
+inbox is not read as a slip. Python, TypeScript and Go alike; each has a test that fails on the old code.

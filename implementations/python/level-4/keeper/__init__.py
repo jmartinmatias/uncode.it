@@ -570,11 +570,7 @@ def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Opt
         raise KeeperError("keeper: the data of a slip must be plain data")
     os.makedirs(inbox, exist_ok=True)
     target = os.path.join(inbox, sid[:16] + ".json")
-    tmp = target + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(slip, fh, ensure_ascii=False, indent=1, sort_keys=True)
-        fh.write("\n")
-    os.replace(tmp, target)
+    _write_new(target, json.dumps(slip, ensure_ascii=False, indent=1, sort_keys=True) + "\n")  # not through a link (29 Nov 2026)
     return sid
 
 
@@ -585,8 +581,8 @@ def slips(inbox: str) -> list:
         return out
     for name in sorted(os.listdir(inbox)):
         path = os.path.join(inbox, name)
-        if not name.endswith(".json") or name.endswith(".refused.json") or not os.path.isfile(path):
-            continue
+        if not name.endswith(".json") or name.endswith(".refused.json") or os.path.islink(path) or not os.path.isfile(path):
+            continue  # a link is not read (see _write_new)
         try:
             with open(path, encoding="utf-8") as fh:
                 slip = json.load(fh)
@@ -601,6 +597,15 @@ def slips(inbox: str) -> list:
         else:
             out.append({"id": sid, "file": path, "slip": slip})
     return out
+
+
+def _write_new(target: str, text: str) -> None:
+    """Write text to target without following what stands at its name. Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip."""
+    tmp = f"{target}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, target)
 
 
 def _remove(file: str) -> None:
@@ -658,9 +663,7 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
                     raise
                 reason = str(err)
         refused = item["file"][:-len(".json")] + ".refused.json"
-        with open(refused, "w", encoding="utf-8") as fh:
-            json.dump({"reason": reason, "slip": item.get("slip")}, fh, ensure_ascii=False, indent=1, sort_keys=True)
-            fh.write("\n")
+        _write_new(refused, json.dumps({"reason": reason, "slip": item.get("slip")}, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
         _remove(item["file"])
         report["refused"].append({"file": refused, "reason": reason})
     return report

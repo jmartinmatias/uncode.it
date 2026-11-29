@@ -675,10 +675,7 @@ func Submit(inbox, who, what, rule string, data any, at ...string) (string, erro
 		return "", errors.New("keeper: the data of a slip must be plain data")
 	}
 	target := filepath.Join(inbox, id[:16]+".json")
-	if err := os.WriteFile(target+".tmp", append(body, '\n'), 0o644); err != nil {
-		return "", err
-	}
-	return id, os.Rename(target+".tmp", target)
+	return id, writeNew(target, append(body, '\n')) // not through a link (29 Nov 2026)
 }
 
 // Slips lists the slips waiting in the inbox, in name order.
@@ -689,7 +686,7 @@ func Slips(inbox string) []SlipFile {
 	}
 	names := []string{}
 	for _, e := range entries {
-		if n := e.Name(); !e.IsDir() && strings.HasSuffix(n, ".json") && !strings.HasSuffix(n, ".refused.json") {
+		if n := e.Name(); e.Type().IsRegular() && strings.HasSuffix(n, ".json") && !strings.HasSuffix(n, ".refused.json") { // a link is not read
 			names = append(names, n)
 		}
 	}
@@ -810,7 +807,8 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 			slip = item.Slip.value()
 		}
 		body, _ := json.MarshalIndent(map[string]any{"reason": reason, "slip": slip}, "", " ")
-		os.WriteFile(refused, append(body, '\n'), 0o644)
+		// Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip.
+		_ = writeNew(refused, append(body, '\n'))
 		os.Remove(item.File)
 		report.Refused = append(report.Refused, Refusal{refused, reason})
 	}
@@ -836,4 +834,23 @@ func ReadRules(path string) (gate.Rules, error) {
 		rules[name] = gate.Rule{Approval: r.Approval, Approvers: r.Approvers, Needs: r.Needs, Keys: r.Keys, Check: r.Check, Checkers: r.Checkers}
 	}
 	return rules, nil
+}
+
+// writeNew writes data to target without following what stands at its name: to a new file of its
+// own, then renamed into place (see Ingest).
+func writeNew(target string, data []byte) error {
+	tmp := fmt.Sprintf("%s.%d.%08x.tmp", target, os.Getpid(), uint32(time.Now().UnixNano()))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil && cerr == nil {
+		return os.Rename(tmp, target)
+	}
+	os.Remove(tmp)
+	if werr != nil {
+		return werr
+	}
+	return errors.New("keeper: could not write " + target)
 }

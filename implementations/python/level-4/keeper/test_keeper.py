@@ -845,3 +845,28 @@ def test_the_running_marker_is_there_before_start_is_saved(path, monkeypatch):
     k.act(path, RULES, rid, lambda q: "ok", at=T[1])
     assert seen[-1] == "allowed", seen
     assert k.find(path, RULES, rid)["status"] == "done" and k.running(path, rid) is False
+
+
+def test_links_in_the_inbox_are_not_written_through_or_read(tmp_path):
+    """Added 29 Nov 2026: an inbox writer (an agent) who put a link at the name of a refused note,
+    or of a slip about to be written, had the keeper's owner's file it pointed to overwritten."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("the owner's file\n")
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    log = str(tmp_path / "log.json")
+    k.init(log)
+    (inbox / "aaaa.json").write_text("not a slip")
+    os.symlink(victim, inbox / "aaaa.refused.json")
+    (inbox / "bbbb.json").symlink_to(victim)  # a link where a slip would be: not read
+    report = k.ingest(log, RULES, str(inbox))
+    assert victim.read_text() == "the owner's file\n"
+    assert [r["reason"] for r in report["refused"]] == ["not a slip"]
+    assert not os.path.islink(inbox / "aaaa.refused.json")
+    # submit: a link already at the slip's name is replaced, not written through
+    probe = tmp_path / "probe"
+    sid = k.submit(str(probe), "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0])
+    os.symlink(victim, inbox / (sid[:16] + ".json"))
+    assert k.submit(str(inbox), "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0]) == sid
+    assert victim.read_text() == "the owner's file\n"
+    assert not os.path.islink(inbox / (sid[:16] + ".json"))

@@ -413,6 +413,29 @@ test('whoever asked cannot resolve its own request', () => {
   return self.includes('self resolve') && find(p, RULES, rid).status === 'started' && resolve(p, RULES, rid, 'person:ops', { failed: 'it did not land' }).status === 'failed';
 });
 
+import { symlinkSync, lstatSync, mkdirSync } from 'node:fs';
+// Added 29 Nov 2026: an inbox writer (an agent) who put a link at the name of a refused note, or of a
+// slip about to be written, had the keeper's owner's file it pointed to overwritten.
+test('links in the inbox are not written through or read', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'links-'));
+  const victim = join(dir, 'victim.txt');
+  writeFileSync(victim, "the owner's file\n");
+  const inbox = join(dir, 'inbox'); mkdirSync(inbox);
+  const p = join(dir, 'log.json'); init(p);
+  writeFileSync(join(inbox, 'aaaa.json'), 'not a slip');
+  symlinkSync(victim, join(inbox, 'aaaa.refused.json'));
+  symlinkSync(victim, join(inbox, 'bbbb.json'));
+  const report = ingest(p, RULES, inbox);
+  const untouched1 = readFileSync(victim, 'utf8') === "the owner's file\n";
+  const noteIsFile = !lstatSync(join(inbox, 'aaaa.refused.json')).isSymbolicLink();
+  const sid = submit(join(dir, 'probe'), 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]);
+  symlinkSync(victim, join(inbox, sid.slice(0, 16) + '.json'));
+  const again = submit(inbox, 'agent:a', 'write a note', 'notes', { text: 'hi' }, T[0]);
+  return untouched1 && noteIsFile && report.refused.length === 1 && again === sid
+    && readFileSync(victim, 'utf8') === "the owner's file\n" && !lstatSync(join(inbox, sid.slice(0, 16) + '.json')).isSymbolicLink();
+});
+
+
 asyncEffects().then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

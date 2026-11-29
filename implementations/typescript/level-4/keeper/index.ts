@@ -6,7 +6,16 @@
  * acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
  * The file is the same in every language: {"log": [...], "head": "..."}.
  */
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+
+/** Write text to target without following what stands at its name: to a new file of its own, then
+ *  renamed into place, which replaces a link instead of writing through it (29 Nov 2026). */
+function writeNew(target: string, text: string): void {
+  const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(tmp, text, { flag: 'wx' });
+  renameSync(tmp, target);
+}
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
@@ -459,8 +468,7 @@ export function submit(inbox: string, who: string, what: string, rule: string, d
   }
   mkdirSync(inbox, { recursive: true });
   const target = join(inbox, id.slice(0, 16) + '.json');
-  writeFileSync(target + '.tmp', JSON.stringify(slip, null, 1) + '\n');
-  renameSync(target + '.tmp', target);
+  writeNew(target, JSON.stringify(slip, null, 1) + '\n'); // not through a link (29 Nov 2026)
   return id;
 }
 
@@ -470,7 +478,7 @@ export function slips(inbox: string): SlipFile[] {
   const out: SlipFile[] = [];
   for (const name of readdirSync(inbox).sort()) {
     const file = join(inbox, name);
-    if (!name.endsWith('.json') || name.endsWith('.refused.json') || !statSync(file).isFile()) continue;
+    if (!name.endsWith('.json') || name.endsWith('.refused.json') || !lstatSync(file).isFile()) continue; // a link is not read
     let slip: Slip | undefined, id = '';
     try {
       const v = JSON.parse(readFileSync(file, 'utf8'));
@@ -529,7 +537,8 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
       }
     }
     const refused = item.file.slice(0, -'.json'.length) + '.refused.json';
-    writeFileSync(refused, JSON.stringify({ reason, slip: 'slip' in item ? item.slip : null }, null, 1) + '\n');
+    // Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip.
+    writeNew(refused, JSON.stringify({ reason, slip: 'slip' in item ? item.slip : null }, null, 1) + '\n');
     remove(item.file);
     report.refused.push({ file: refused, reason: reason as string });
   }
