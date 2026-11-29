@@ -68,6 +68,11 @@ type Event struct {
 type eventBus struct {
 	mu   sync.RWMutex
 	subs []func(Event)
+	// Each subscription has an id, and its unsubscribe function removes the one with that id.
+	// Until 29 Nov 2026 it removed the one at the position it was added at: once an earlier one was
+	// removed, that was another subscription, or none (BUGS row 415).
+	ids  []int
+	next int
 }
 
 func newEventBus() *eventBus {
@@ -90,14 +95,20 @@ func (b *eventBus) emit(e Event) {
 
 func (b *eventBus) subscribe(fn func(Event)) func() {
 	b.mu.Lock()
+	id := b.next
+	b.next++
 	b.subs = append(b.subs, fn)
-	idx := len(b.subs) - 1
+	b.ids = append(b.ids, id)
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if idx < len(b.subs) {
-			b.subs = append(b.subs[:idx], b.subs[idx+1:]...)
+		for i, x := range b.ids {
+			if x == id {
+				b.subs = append(b.subs[:i], b.subs[i+1:]...)
+				b.ids = append(b.ids[:i], b.ids[i+1:]...)
+				return
+			}
 		}
 	}
 }

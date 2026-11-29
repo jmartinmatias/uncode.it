@@ -183,10 +183,15 @@ func SessionFromContext(ctx context.Context) (*Session, bool) {
 type eventBus struct {
 	mu          sync.RWMutex
 	subscribers map[string][]func(any)
+	// Each subscription has an id, and its unsubscribe function removes the one with that id.
+	// Until 29 Nov 2026 it removed the one at the position it was added at: once an earlier one was
+	// removed, that was another subscription, or none (BUGS row 416).
+	ids  map[string][]int
+	next int
 }
 
 func newEventBus() *eventBus {
-	return &eventBus{subscribers: make(map[string][]func(any))}
+	return &eventBus{subscribers: make(map[string][]func(any)), ids: make(map[string][]int)}
 }
 
 func (b *eventBus) publish(topic string, payload any) {
@@ -204,15 +209,21 @@ func (b *eventBus) publish(topic string, payload any) {
 
 func (b *eventBus) subscribe(topic string, fn func(any)) func() {
 	b.mu.Lock()
+	id := b.next
+	b.next++
 	b.subscribers[topic] = append(b.subscribers[topic], fn)
-	idx := len(b.subscribers[topic]) - 1
+	b.ids[topic] = append(b.ids[topic], id)
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		s := b.subscribers[topic]
-		if idx < len(s) {
-			b.subscribers[topic] = append(s[:idx], s[idx+1:]...)
+		for i, x := range b.ids[topic] {
+			if x == id {
+				s := b.subscribers[topic]
+				b.subscribers[topic] = append(s[:i], s[i+1:]...)
+				b.ids[topic] = append(b.ids[topic][:i], b.ids[topic][i+1:]...)
+				return
+			}
 		}
 	}
 }

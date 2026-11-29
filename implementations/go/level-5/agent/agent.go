@@ -180,10 +180,15 @@ type AgentStatus struct {
 type eventBus struct {
 	mu   sync.RWMutex
 	subs map[string][]func(any)
+	// Each subscription has an id, and its unsubscribe function removes the one with that id.
+	// Until 29 Nov 2026 it removed the one at the position it was added at: once an earlier one was
+	// removed, that was another subscription, or none (BUGS row 417).
+	ids  map[string][]int
+	next int
 }
 
 func newEventBus() *eventBus {
-	return &eventBus{subs: make(map[string][]func(any))}
+	return &eventBus{subs: make(map[string][]func(any)), ids: make(map[string][]int)}
 }
 
 func (b *eventBus) emit(event string, data any) {
@@ -201,15 +206,21 @@ func (b *eventBus) emit(event string, data any) {
 
 func (b *eventBus) subscribe(event string, fn func(any)) func() {
 	b.mu.Lock()
+	id := b.next
+	b.next++
 	b.subs[event] = append(b.subs[event], fn)
-	idx := len(b.subs[event]) - 1
+	b.ids[event] = append(b.ids[event], id)
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		s := b.subs[event]
-		if idx < len(s) {
-			b.subs[event] = append(s[:idx], s[idx+1:]...)
+		for i, x := range b.ids[event] {
+			if x == id {
+				s := b.subs[event]
+				b.subs[event] = append(s[:i], s[i+1:]...)
+				b.ids[event] = append(b.ids[event][:i], b.ids[event][i+1:]...)
+				return
+			}
 		}
 	}
 }
