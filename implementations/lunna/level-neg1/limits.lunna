@@ -7,3 +7,8 @@ test "a range too long is refused at once" = err(() => len(range(1000000000000))
 test "a number squared past a million bits is refused" = err(() => fold(range(40), 2, (a, _) => a * a) > 0) == "a whole number of more than 1000000 bits is too large"
 test "a list joined past a million elements is refused" = err(() => len(range(600000) + range(600000))) == "a list of more than 1000000 elements is too large"
 test "ordinary sizes are untouched" = len(range(1000) + range(1000)) == 2000 && fold(range(100), 1, (a, x) => a * (x + 1)) > 0
+# A built-in given the wrong kind of value is a lunna error that try can catch, not a crash of the
+# interpreter (29 Nov 2026: 56 of 432 such calls ended in a Python traceback, with no result).
+test "len of a number is a lunna error" = err(() => len(1.5)) == "len cannot take number"
+test "map over a boolean is a lunna error" = err(() => map(true, 1)) == "map cannot take boolean, number"
+test "keys of nothing is a lunna error" = err(() => keys(nothing)) == "keys cannot take nothing"

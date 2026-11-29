@@ -391,7 +391,13 @@ def need(cond, msg):
 def call(f, args):
     if isinstance(f, Builtin):
         need(f.arity is None or f.arity == len(args), f"{f.name} takes {f.arity} argument(s), got {len(args)}")
-        return f.fn(*args)
+        try:
+            return f.fn(*args)
+        except (TypeError, AttributeError, KeyError, IndexError, ValueError) as err:
+            # A built-in given the wrong kind of value is a lunna error, not a crash of the
+            # interpreter (29 Nov 2026: 56 of 432 calls with wrong kinds, len(1.5) or map(true, 1)
+            # say, ended in a Python traceback and no result, also under --json).
+            raise LunnaError(f"{f.name} cannot take {', '.join(type_name(a) for a in args)}") from err
     if not (isinstance(f, Closure)):
         raise LunnaError(f"{show(f)} is not a function")
     need(len(f.params) == len(args), f"{f.name} takes {len(f.params)} argument(s), got {len(args)}")
