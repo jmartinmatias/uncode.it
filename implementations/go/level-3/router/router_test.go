@@ -527,3 +527,54 @@ func TestPathEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+// Found while writing the router's rules (29 Nov 2026, BUGS rows 219-226).
+func TestFixed29Nov2026(t *testing.T) {
+	str := func(s string) HandlerFunc[string, string] {
+		return func(string, Params) (string, error) { return s, nil }
+	}
+	t.Run("a path is matched exactly, as in Python and TypeScript", func(t *testing.T) {
+		r := NewStringRouter[string]().Path("/users/:id", str("user"))
+		for _, in := range []string{"/users/42/", "users/42", "/users//42"} {
+			if _, err := r.Handle(in); !errors.Is(err, ErrNoMatch) {
+				t.Errorf("%q should not fit /users/:id", in)
+			}
+		}
+		m, _ := NewStringRouter[string]().Path("/files/:name.json", str("f")).Match("/files/a.json")
+		if m.Params["name"] != "a" {
+			t.Errorf("expected name a, got %v", m.Params)
+		}
+	})
+	t.Run("unnamed regex groups are given as _<position>", func(t *testing.T) {
+		m, ok := NewStringRouter[string]().Regex(`^/u/(?P<id>\d+)/(\w+)(/z)?$`, str("u")).Match("/u/7/x")
+		if !ok || len(m.Params) != 2 || m.Params["id"] != "7" || m.Params["_1"] != "x" {
+			t.Errorf("got %v", m.Params)
+		}
+	})
+	t.Run("Match gives the fallback when nothing fits", func(t *testing.T) {
+		m, ok := NewStringRouter[string]().Fallback(str("404")).Match("/x")
+		if !ok || m.Handler == nil {
+			t.Error("expected the fallback")
+		}
+	})
+	t.Run("a handler or predicate that panics does not take the caller down", func(t *testing.T) {
+		r := NewStringRouter[string]().
+			Predicate("bad", func(string) bool { panic("p") }, str("never")).
+			Exact("/boom", func(string, Params) (string, error) { panic("h") })
+		if _, err := r.Handle("/boom"); !errors.Is(err, ErrPanicked) {
+			t.Errorf("expected ErrPanicked, got %v", err)
+		}
+	})
+	t.Run("a parameter check that fails passes to the next route", func(t *testing.T) {
+		digits := func(v string) bool { return strings.Trim(v, "0123456789") == "" }
+		r := NewStringRouter[string]().
+			PathWith("/users/:id", str("by id"), map[string]func(string) bool{"id": digits}).
+			Path("/users/:name", str("by name"))
+		a, _ := r.Handle("/users/42")
+		b, _ := r.Handle("/users/me")
+		if a != "by id" || b != "by name" {
+			t.Errorf("got %q, %q", a, b)
+		}
+	})
+}
+

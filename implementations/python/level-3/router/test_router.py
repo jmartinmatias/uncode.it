@@ -8,7 +8,7 @@ import os
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from __init__ import router, NoMatch  # type: ignore
+from __init__ import router, NoMatch, Err  # type: ignore
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -247,3 +247,33 @@ class TestAsyncHandler:
         result = await r.handle_async('/async')
         assert is_ok(result)
         assert result.value == 'async result'
+
+
+class TestFixed29Nov2026:
+    """Found while writing the router's rules (BUGS rows 219-226)."""
+
+    def test_a_named_regex_group_is_given_once(self):
+        import re
+        r = router().route(re.compile(r'^/u/(?P<id>\d+)/(\w+)$'), lambda i, p: p).build()
+        assert r.handle('/u/7/x').value == {'id': '7', '_1': 'x'}
+
+    def test_a_parameter_check_that_fails_passes_to_the_next_route(self):
+        r = (router()
+             .route('/users/:id', lambda i, p: 'by id ' + p['id'], params={'id': str.isdigit})
+             .route('/users/:name', lambda i, p: 'by name ' + p['name'])
+             .build())
+        assert r.handle('/users/42').value == 'by id 42'
+        assert r.handle('/users/me').value == 'by name me'
+
+    def test_a_mounted_router_gets_the_rest_of_the_path(self):
+        api = router().route('/', lambda i, p: 'api root').route('/users/:id', lambda i, p: 'user ' + p['id'])
+        r = router().mount('/api', api).route('/apix', lambda i, p: 'apix').build()
+        assert r.handle('/api/users/3').value == 'user 3'
+        assert r.handle('/api').value == 'api root'
+        assert r.handle('/apix').value == 'apix'
+        assert isinstance(r.handle('/api/nothing'), Err)
+
+    def test_a_mounted_fallback_keeps_its_prefix(self):
+        api = router().fallback(lambda i, p: 'api 404')
+        r = router().mount('/api', api).route('/api/late', lambda i, p: 'late').build()
+        assert r.handle('/api/late').value == 'api 404'

@@ -2335,4 +2335,178 @@ theorem pipeline_rollback_reverse (ps : List PStage) (i : Nat) (done) :
 
 end pipeline
 
+/-! ## router: the first route that fits the input, a fallback, routers mounted in routers
+
+A path is the list of its segments after the first `/`: `/users/42` is `["users", "42"]`, `/` is
+`[""]`. A path pattern is a list of segments, each a literal or a named parameter with a check; a
+parameter fits one segment that is not empty and passes its check. A route is a path pattern with a
+handler (a number here), or a router mounted at a prefix: an input under the prefix is given to it
+with the prefix taken off (the prefix itself as `/`). The model gives the handler and the
+parameters, or none.
+-/
+
+section router
+
+inductive RSeg where
+  | lit (s : String)
+  | par (name : String) (ok : String → Bool)
+
+abbrev RParams := List (String × String)
+
+inductive RRoute where
+  | path (segs : List RSeg) (h : Nat)
+  | mount (pre : List String) (sub : List String → Option (Nat × RParams))
+
+/-- Does a pattern fit a path, and with which parameters. -/
+def rSegs : List RSeg → List String → Option RParams
+  | [], [] => some []
+  | .lit s :: ps, x :: xs => if s = x then rSegs ps xs else none
+  | .par n ok :: ps, x :: xs => if x ≠ "" ∧ ok x = true then (rSegs ps xs).map ((n, x) :: ·) else none
+  | _, _ => none
+
+/-- What a mounted router is given: the rest of the path, `/` when nothing is left. -/
+def rRest (x : List String) : List String := if x = [] then [""] else x
+
+def rMatch : List RRoute → Option Nat → List String → Option (Nat × RParams)
+  | [], fb, _ => fb.map (·, [])
+  | .path segs h :: rs, fb, x =>
+    match rSegs segs x with
+    | some ps => some (h, ps)
+    | none => rMatch rs fb x
+  | .mount pre sub :: rs, fb, x =>
+    if pre <+: x then
+      match sub (rRest (x.drop pre.length)) with
+      | some m => some m
+      | none => rMatch rs fb x
+    else rMatch rs fb x
+
+/-- The first route that fits wins, whatever comes after it. -/
+theorem router_first_match_wins (segs : List RSeg) (h : Nat) (rs : List RRoute) (fb : Option Nat)
+    (x : List String) (ps : RParams) (hm : rSegs segs x = some ps) :
+    rMatch (.path segs h :: rs) fb x = some (h, ps) := by
+  simp [rMatch, hm]
+
+/-- A route that does not fit is passed over: the answer is that of the routes after it. -/
+theorem router_skips_what_does_not_fit (segs : List RSeg) (h : Nat) (rs : List RRoute) (fb : Option Nat)
+    (x : List String) (hm : rSegs segs x = none) :
+    rMatch (.path segs h :: rs) fb x = rMatch rs fb x := by
+  simp [rMatch, hm]
+
+/-- No route fits the input: every path route misses, every mounted router whose prefix fits
+answers none. -/
+def rMisses : List RRoute → List String → Prop
+  | [], _ => True
+  | .path segs _ :: rs, x => rSegs segs x = none ∧ rMisses rs x
+  | .mount pre sub :: rs, x => (pre <+: x → sub (rRest (x.drop pre.length)) = none) ∧ rMisses rs x
+
+/-- When no route fits, the fallback answers, with no parameters; with no fallback, nothing does
+(the router gives an error). -/
+theorem router_fallback (rs : List RRoute) (fb : Option Nat) (x : List String) (hm : rMisses rs x) :
+    rMatch rs fb x = fb.map (·, []) := by
+  induction rs with
+  | nil => simp [rMatch]
+  | cons r rs ih =>
+    cases r with
+    | path segs h => obtain ⟨h1, h2⟩ := hm; simp [rMatch, h1, ih h2]
+    | mount pre sub =>
+      obtain ⟨h1, h2⟩ := hm
+      by_cases hp : pre <+: x
+      · simp [rMatch, hp, h1 hp, ih h2]
+      · simp [rMatch, hp, ih h2]
+
+/-- A pattern of literals only fits exactly its own path, with no parameters. -/
+theorem router_exact (p x : List String) : rSegs (p.map .lit) x = some [] ↔ x = p := by
+  induction p generalizing x with
+  | nil => cases x <;> simp [rSegs]
+  | cons s p ih =>
+    cases x with
+    | nil => simp [rSegs]
+    | cons y ys =>
+      simp only [List.map_cons, rSegs]
+      by_cases e : s = y
+      · subst e; simp [ih]
+      · simp [e, Ne.symm e]
+
+def rPars : List RSeg → List (String × (String → Bool))
+  | [] => []
+  | .lit _ :: ps => rPars ps
+  | .par n ok :: ps => (n, ok) :: rPars ps
+
+/-- Each parameter, in order, is named as in the pattern, and its value is a segment of `x` that is
+not empty and passed that parameter's check. -/
+def rChecked (x : List String) : List (String × (String → Bool)) → RParams → Prop
+  | [], [] => True
+  | d :: ds, q :: qs => d.1 = q.1 ∧ d.2 q.2 = true ∧ q.2 ≠ "" ∧ q.2 ∈ x ∧ rChecked x ds qs
+  | _, _ => False
+
+theorem rChecked_wider (x : List String) (y : String) : ∀ ds qs, rChecked x ds qs → rChecked (y :: x) ds qs
+  | [], [], _ => trivial
+  | _ :: ds, _ :: qs, ⟨a, b, c, d, e⟩ => ⟨a, b, c, List.mem_cons_of_mem _ d, rChecked_wider x y ds qs e⟩
+  | [], _ :: _, h => h.elim
+  | _ :: _, [], h => h.elim
+
+/-- The parameters are the pattern's, in order: each is named as in the pattern, and its value is a
+segment of the input that is not empty and passed that parameter's check. -/
+theorem router_params_checked (segs : List RSeg) (x : List String) (ps : RParams) (hm : rSegs segs x = some ps) :
+    rChecked x (rPars segs) ps := by
+  induction segs generalizing x ps with
+  | nil => cases x <;> simp [rSegs] at hm; subst hm; simp [rPars, rChecked]
+  | cons s segs ih =>
+    cases x with
+    | nil => cases s <;> simp [rSegs] at hm
+    | cons y ys =>
+      cases s with
+      | lit l =>
+        simp only [rSegs] at hm
+        split at hm
+        · simp only [rPars]; exact rChecked_wider ys y _ _ (ih ys ps hm)
+        · simp at hm
+      | par n ok =>
+        simp only [rSegs] at hm
+        split at hm
+        · rename_i hc
+          cases hr : rSegs segs ys with
+          | none => simp [hr] at hm
+          | some qs =>
+            simp [hr] at hm
+            subst hm
+            exact ⟨rfl, hc.2, hc.1, List.mem_cons_self, rChecked_wider ys y _ _ (ih ys qs hr)⟩
+        · simp at hm
+
+/-- A mounted router answers for every input under its prefix, given the rest of the path; what it
+answers is the answer. -/
+theorem router_mount (pre x : List String) (sub : List String → Option (Nat × RParams)) (rs : List RRoute)
+    (fb : Option Nat) (m : Nat × RParams) (hm : sub (rRest x) = some m) :
+    rMatch (.mount pre sub :: rs) fb (pre ++ x) = some m := by
+  simp [rMatch, hm]
+
+/-- An input outside the prefix never reaches the mounted router. -/
+theorem router_mount_outside (pre x : List String) (sub : List String → Option (Nat × RParams)) (rs : List RRoute)
+    (fb : Option Nat) (hp : ¬ pre <+: x) :
+    rMatch (.mount pre sub :: rs) fb x = rMatch rs fb x := by
+  simp [rMatch, hp]
+
+theorem rMatch_fallback_some (rs : List RRoute) (h : Nat) (x : List String) : (rMatch rs (some h) x).isSome := by
+  induction rs with
+  | nil => simp [rMatch]
+  | cons r rs ih =>
+    cases r with
+    | path segs h' => simp only [rMatch]; split <;> simp_all
+    | mount pre sub =>
+      simp only [rMatch]
+      split
+      · split <;> simp_all
+      · exact ih
+
+/-- A mounted router with a fallback keeps everything under its prefix: the routes after it never
+see those inputs. -/
+theorem router_mounted_fallback_keeps_its_prefix (pre x : List String) (sr : List RRoute) (h : Nat)
+    (rs rs' : List RRoute) (fb fb' : Option Nat) :
+    rMatch (.mount pre (rMatch sr (some h)) :: rs) fb (pre ++ x) =
+    rMatch (.mount pre (rMatch sr (some h)) :: rs') fb' (pre ++ x) := by
+  obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp (rMatch_fallback_some sr h (rRest x))
+  rw [router_mount _ _ _ _ _ _ hm, router_mount _ _ _ _ _ _ hm]
+
+end router
+
 end Uncode.L3

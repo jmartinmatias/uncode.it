@@ -1,0 +1,34 @@
+# router: the first route that fits the input, a fallback, routers mounted in routers. This is the
+# model the Lean proofs use (router section of Level3.lean): a path is the list of its segments after
+# the first "/", a pattern is a list of literals and parameters (a parameter fits one segment that
+# is not empty and passes its check), a route is a pattern with a handler or a router mounted at a
+# prefix. Matching gives the handler and the parameters, or nothing.
+fn lit(s) = {kind: "lit", s: s}
+fn par(name, digits) = {digits: digits, kind: "par", name: name}
+fn path(segs, h) = {h: h, kind: "path", segs: segs}
+fn mount(pre, routes, fb) = {fb: fb, kind: "mount", pre: pre, routes: routes}
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn drop(xs, n) = filter(map(range(len(xs)), i => if i >= n then nth(xs, i) else nothing), x => x != nothing)
+fn is_digits(v) = v != "" && all(codepoints(v), c => c >= 48 && c <= 57)
+fn fits(p, x) = if p.kind == "lit" then p.s == x else x != "" && (p.digits == false || is_digits(x))
+fn r_segs(ps, xs) = if len(ps) != len(xs) then nothing else if all(range(len(ps)), i => fits(nth(ps, i), nth(xs, i))) then filter(map(range(len(ps)), i => if nth(ps, i).kind == "par" then pair(nth(ps, i).name, nth(xs, i)) else nothing), q => q != nothing) else nothing
+fn rest(xs) = if len(xs) == 0 then [""] else xs
+fn is_prefix(pre, xs) = len(pre) <= len(xs) && all(range(len(pre)), i => nth(pre, i) == nth(xs, i))
+fn r_match(rs, fb, xs) = let found = fold(rs, nothing, (found, r) => if found != nothing then found else if r.kind == "path" then let ps = r_segs(r.segs, xs) in if ps == nothing then nothing else {h: r.h, params: ps} else if is_prefix(r.pre, xs) then r_match(r.routes, r.fb, rest(drop(xs, len(r.pre)))) else nothing) in if found != nothing then found else if fb == nothing then nothing else {h: fb, params: []}
+fn word(i) = nth(["a", "b", "users"], i % 3)
+fn some_path(seed, size) = map(range(nat(size) % 4), i => nth(["a", "7", "", "users", "42"], (nat(seed) + i * 3) % 5))
+fn nat(n) = if n < 0 then 0 - n else n
+fn some_pattern(seed, size) = map(range(nat(size) % 4), i => let k = (nat(seed) * (i + 1) + i) % 5 in if k < 3 then lit(word(k)) else par("x" + show(i), k == 4))
+fn some_routes(seed, size) = map(range(nat(size) % 4), i => path(some_pattern(seed + i, size + i), i + 1))
+fn misses(rs, xs) = all(rs, r => if r.kind == "path" then r_segs(r.segs, xs) == nothing else is_prefix(r.pre, xs) == false || r_match(r.routes, r.fb, rest(drop(xs, len(r.pre)))) == nothing)
+
+test "the first route that fits wins" = r_match([path([lit("users"), par("id", true)], 1), path([lit("users"), par("name", false)], 2)], nothing, ["users", "42"]) == {h: 1, params: [pair("id", "42")]}
+test "a check that fails passes to the next route" = r_match([path([lit("users"), par("id", true)], 1), path([lit("users"), par("name", false)], 2)], nothing, ["users", "me"]) == {h: 2, params: [pair("name", "me")]}
+test "a mounted router gets the rest of the path" = r_match([mount(["api"], [path([lit("")], 3), path([lit("u"), par("x", false)], 4)], nothing)], 9, ["api"]) == {h: 3, params: []} && r_match([mount(["api"], [path([lit("u"), par("x", false)], 4)], nothing)], 9, ["api", "u", "7"]) == {h: 4, params: [pair("x", "7")]}
+law first_match_wins(seed: Int, size: Int, h: Int) = let xs = some_path(seed, size) in let segs = some_pattern(seed, size) in r_segs(segs, xs) == nothing || r_match([path(segs, h)] + some_routes(seed, size), nothing, xs) == {h: h, params: r_segs(segs, xs)} proved "router_first_match_wins"
+law skips_what_does_not_fit(seed: Int, size: Int, h: Int, fb: Int) = let xs = some_path(seed, size) in let segs = some_pattern(seed + 1, size) in let rs = some_routes(seed, size) in r_segs(segs, xs) != nothing || r_match([path(segs, h)] + rs, fb, xs) == r_match(rs, fb, xs) proved "router_skips_what_does_not_fit"
+law fallback(seed: Int, size: Int, fb: Int) = let xs = some_path(seed, size) in let rs = some_routes(seed, size) in misses(rs, xs) == false || r_match(rs, fb, xs) == {h: fb, params: []} && r_match(rs, nothing, xs) == nothing proved "router_fallback"
+law exact(seed: Int, size: Int, other: Int) = let p = some_path(seed, size) in let x = some_path(other, size + other) in r_segs(map(p, s => lit(s)), x) == [] == (x == p) proved "router_exact"
+law params_checked(seed: Int, size: Int) = let xs = some_path(seed, size) in let segs = some_pattern(seed, size) in let ps = r_segs(segs, xs) in ps == nothing || all(ps, q => second(q) != "") proved "router_params_checked"
+law mount_outside(seed: Int, size: Int, fb: Int) = let xs = some_path(seed, size) in let rs = some_routes(seed, size) in is_prefix(["api"], xs) || r_match([mount(["api"], rs, 1)] + rs, fb, xs) == r_match(rs, fb, xs) proved "router_mount_outside"
+law mounted_fallback_keeps_its_prefix(seed: Int, size: Int, h: Int) = let x = some_path(seed, size) in let rs = some_routes(seed, size) in r_match([mount(["api"], rs, h)] + rs, nothing, ["api"] + x) == r_match([mount(["api"], rs, h)], 7, ["api"] + x) proved "router_mounted_fallback_keeps_its_prefix"

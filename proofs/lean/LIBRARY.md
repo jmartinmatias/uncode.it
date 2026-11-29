@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 358 definitions and 804 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 367 definitions and 814 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 84 definitions, 107 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 93 definitions, 117 theorems.
 
 
 ### gate
@@ -1589,6 +1589,33 @@ Theorems:
 - `pipeline_all_pass`: When every stage passes, each runs once in order on the previous output, and nothing is rolled back.
 - `pipeline_failure`: A failure after some stages passed: the result names the failing stage and the input it was given, nothing after it starts, and the completed stages are rolled back (in reverse order, by `pipeline_rollback_reverse`).
 - `pipeline_rollback_reverse`: Rollback runs in the reverse order of completion, only for completed stages that have one.
+
+### router: the first route that fits the input, a fallback, routers mounted in routers
+
+
+Definitions:
+
+- `RSeg`
+- `RParams`
+- `RRoute`
+- `rSegs`: Does a pattern fit a path, and with which parameters.
+- `rRest`: What a mounted router is given: the rest of the path, `/` when nothing is left.
+- `rMatch`
+- `rMisses`: No route fits the input: every path route misses, every mounted router whose prefix fits answers none.
+- `rPars`
+- `rChecked`: Each parameter, in order, is named as in the pattern, and its value is a segment of `x` that is not empty and passed that parameter's check.
+
+Theorems:
+
+- `router_first_match_wins`: The first route that fits wins, whatever comes after it.
+- `router_skips_what_does_not_fit`: A route that does not fit is passed over: the answer is that of the routes after it.
+- `router_fallback`: When no route fits, the fallback answers, with no parameters; with no fallback, nothing does (the router gives an error).
+- `router_exact`: A pattern of literals only fits exactly its own path, with no parameters.
+- `router_params_checked`: The parameters are the pattern's, in order: each is named as in the pattern, and its value is a segment of the input that is not empty and passed that parameter's check.
+- `router_mount`: A mounted router answers for every input under its prefix, given the rest of the path; what it answers is the answer.
+- `router_mount_outside`: An input outside the prefix never reaches the mounted router.
+- `router_mounted_fallback_keeps_its_prefix`: A mounted router with a fallback keeps everything under its prefix: the routes after it never see those inputs.
+- Without a sentence (the name says it, or it is a helper step): `rChecked_wider`, `rMatch_fallback_some`
 
 ## Level 4: keeper
 

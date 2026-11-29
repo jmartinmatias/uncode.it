@@ -226,6 +226,40 @@ async function run() {
   })
 
   // ── Summary ───────────────────────────────────────────────────────────────
+  // Found while writing the router's rules (29 Nov 2026, BUGS rows 219-226).
+  await test('a path pattern matches * as written, and a name may hold _', async () => {
+    const r = router<string, string>().route('/a*/:user_id', (_i, p) => p.user_id).build()
+    const hit = await r.handle('/a*/9')
+    const miss = await r.handle('/aaa/9')
+    return hit.kind === 'ok' && hit.value === '9' && miss.kind === 'err'
+  })
+
+  await test('a named regex group is given once', async () => {
+    const r = router<string, Record<string, string>>().route(/^\/u\/(?<id>\d+)\/(\w+)$/, (_i, p) => p).build()
+    const m = await r.handle('/u/7/x')
+    return m.kind === 'ok' && JSON.stringify(m.value) === JSON.stringify({ id: '7', _1: 'x' })
+  })
+
+  await test('a parameter check that fails passes to the next route', async () => {
+    const r = router<string, string>()
+      .route('/users/:id', (_i, p) => `by id ${p.id}`, { id: (v) => /^\d+$/.test(v) })
+      .route('/users/:name', (_i, p) => `by name ${p.name}`)
+      .build()
+    const a = await r.handle('/users/42'); const b = await r.handle('/users/me')
+    return a.kind === 'ok' && a.value === 'by id 42' && b.kind === 'ok' && b.value === 'by name me'
+  })
+
+  await test('a mounted router gets the rest of the path, and its fallback keeps its prefix', async () => {
+    const api = router<string, string>().route('/', () => 'api root').route('/users/:id', (_i, p) => `user ${p.id}`)
+    const r = router<string, string>().mount('/api', api).route('/apix', () => 'apix').build()
+    const vals = await Promise.all(['/api/users/3', '/api', '/apix', '/api/nothing'].map((x) => r.handle(x)))
+    const kept = router<string, string>().mount('/api', router<string, string>().fallback(() => 'api 404'))
+      .route('/api/late', () => 'late').build()
+    const late = await kept.handle('/api/late')
+    return vals.map((v) => (v.kind === 'ok' ? v.value : 'err')).join() === 'user 3,api root,apix,err' &&
+      late.kind === 'ok' && late.value === 'api 404'
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

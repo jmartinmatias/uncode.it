@@ -96,11 +96,12 @@ def _has_path_params(template: str) -> bool:
 class RouteEntry:
     """A compiled route: pattern matcher + handler."""
 
-    __slots__ = ('_handler', '_matcher')
+    __slots__ = ('_handler', '_matcher', '_checks')
 
-    def __init__(self, pattern: Pattern, handler: Handler) -> None:
+    def __init__(self, pattern: Pattern, handler: Handler, checks: Optional[Dict[str, Callable[[str], bool]]] = None) -> None:
         self._handler = handler
         self._matcher = self._compile(pattern)
+        self._checks = dict(checks or {})
 
     def _compile(self, pattern: Pattern) -> Callable[[Any], Optional[Params]]:
         if isinstance(pattern, str):
@@ -129,11 +130,12 @@ class RouteEntry:
                 m = rx.search(input)  # type: ignore
                 if not m:
                     return None
-                params: Params = {}
-                if m.groupdict():
-                    params.update(m.groupdict())
+                # Named groups by name, the others as _<position> (until 29 Nov 2026 a named
+                # group was given twice, also as _<position>; Go gave only the named ones).
+                params: Params = {k: v for k, v in m.groupdict().items() if v is not None}
+                named = set(rx.groupindex.values())  # type: ignore
                 for i, g in enumerate(m.groups()):
-                    if g is not None:
+                    if g is not None and (i + 1) not in named:
                         params[f'_{i}'] = g
                 return params
             return match_regex
@@ -149,11 +151,40 @@ class RouteEntry:
         raise ValueError(f'Unsupported pattern type: {type(pattern)}')
 
     def match(self, input: Any) -> Optional[Params]:
-        return self._matcher(input)
+        params = self._matcher(input)
+        if params is None:
+            return None
+        # A parameter that fails its check, or whose check raises, means the route does not fit;
+        # the next one is tried.
+        for name, check in self._checks.items():
+            try:
+                if name not in params or check(params[name]) is not True:
+                    return None
+            except Exception:
+                return None
+        return params
 
     @property
     def handler(self) -> Handler:
         return self._handler
+
+
+class _MountEntry:
+    """A router mounted at a prefix (added 29 Nov 2026; the spec lists it)."""
+
+    def __init__(self, prefix: str, sub: 'Router') -> None:
+        self._prefix = prefix.rstrip('/')
+        self._sub = sub
+
+    def find(self, input: Any) -> Optional[Tuple[Handler, Params]]:
+        if not isinstance(input, str):
+            return None
+        p = self._prefix
+        if input != p and not input.startswith(p + '/'):
+            return None
+        rest = input[len(p):] or '/'
+        r = self._sub.match(rest)
+        return None if isinstance(r, Err) else (r.value['handler'], r.value['params'])
 
 
 # ─── Router ───────────────────────────────────────────────────────────────────
@@ -176,6 +207,11 @@ class Router:
         Returns Ok({'handler': ..., 'params': {...}}) or Err(NoMatch).
         """
         for entry in self._routes:
+            if isinstance(entry, _MountEntry):
+                found = entry.find(input)
+                if found is not None:
+                    return ok({'handler': found[0], 'params': found[1]})
+                continue
             params = entry.match(input)
             if params is not None:
                 return ok({'handler': entry.handler, 'params': params})
@@ -241,9 +277,17 @@ class RouterBuilder:
         self._routes: Tuple[RouteEntry, ...] = routes
         self._fallback: Optional[Handler] = fallback
 
-    def route(self, pattern: Pattern, handler: Handler) -> 'RouterBuilder':
-        """Add a route. Returns a new immutable builder."""
-        entry = RouteEntry(pattern, handler)
+    def route(self, pattern: Pattern, handler: Handler, params: Optional[Dict[str, Callable[[str], bool]]] = None) -> 'RouterBuilder':
+        """Add a route. ``params`` maps a parameter's name to a check it must pass, e.g.
+        ``{'id': str.isdigit}``; when one fails the route does not fit. Returns a new builder."""
+        entry = RouteEntry(pattern, handler, params)
+        return RouterBuilder(self._routes + (entry,), self._fallback)
+
+    def mount(self, prefix: str, sub: Union['Router', 'RouterBuilder']) -> 'RouterBuilder':
+        """Mount a router at a prefix: an input under the prefix is given to it with the prefix
+        taken off (the prefix itself as '/'). What it answers, its fallback included, is the
+        answer; when it answers nothing the routes after it are tried. Returns a new builder."""
+        entry = _MountEntry(prefix, sub.build() if isinstance(sub, RouterBuilder) else sub)
         return RouterBuilder(self._routes + (entry,), self._fallback)
 
     def fallback(self, handler: Handler) -> 'RouterBuilder':

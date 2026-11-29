@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 68,
-  "theorems": 804,
-  "definitions": 358,
+  "bricks": 69,
+  "theorems": 814,
+  "definitions": 367,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11580,6 +11580,230 @@
       "Uncode.L3.pStack",
       "Uncode.L3.pUndo",
       "Uncode.L3.pUndoFwd"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/router",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "router",
+   "plain": "The first route that fits the input, a fallback, routers mounted in routers",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "RSeg",
+     "full": "Uncode.L3.RSeg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "RParams",
+     "full": "Uncode.L3.RParams",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "RRoute",
+     "full": "Uncode.L3.RRoute",
+     "says": "",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RSeg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rSegs",
+     "full": "Uncode.L3.rSegs",
+     "says": "Does a pattern fit a path, and with which parameters.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RSeg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rRest",
+     "full": "Uncode.L3.rRest",
+     "says": "What a mounted router is given: the rest of the path, `/` when nothing is left.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "rMatch",
+     "full": "Uncode.L3.rMatch",
+     "says": "",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rRest",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_first_match_wins",
+     "full": "Uncode.L3.router_first_match_wins",
+     "says": "The first route that fits wins, whatever comes after it.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_skips_what_does_not_fit",
+     "full": "Uncode.L3.router_skips_what_does_not_fit",
+     "says": "A route that does not fit is passed over: the answer is that of the routes after it.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rMisses",
+     "full": "Uncode.L3.rMisses",
+     "says": "No route fits the input: every path route misses, every mounted router whose prefix fits answers none.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rRest",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_fallback",
+     "full": "Uncode.L3.router_fallback",
+     "says": "When no route fits, the fallback answers, with no parameters; with no fallback, nothing does (the router gives an error).",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rMisses",
+      "Uncode.L3.rRest",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_exact",
+     "full": "Uncode.L3.router_exact",
+     "says": "A pattern of literals only fits exactly its own path, with no parameters.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rPars",
+     "full": "Uncode.L3.rPars",
+     "says": "",
+     "uses": [
+      "Uncode.L3.RSeg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rChecked",
+     "full": "Uncode.L3.rChecked",
+     "says": "Each parameter, in order, is named as in the pattern, and its value is a segment of `x` that is not empty and passed that parameter's check.",
+     "uses": [
+      "Uncode.L3.RParams"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rChecked_wider",
+     "full": "Uncode.L3.rChecked_wider",
+     "says": "",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.rChecked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_params_checked",
+     "full": "Uncode.L3.router_params_checked",
+     "says": "The parameters are the pattern's, in order: each is named as in the pattern, and its value is a segment of the input that is not empty and passed that parameter's check.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rChecked",
+      "Uncode.L3.rChecked_wider",
+      "Uncode.L3.rPars",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_mount",
+     "full": "Uncode.L3.router_mount",
+     "says": "A mounted router answers for every input under its prefix, given the rest of the path; what it answers is the answer.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rRest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_mount_outside",
+     "full": "Uncode.L3.router_mount_outside",
+     "says": "An input outside the prefix never reaches the mounted router.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rRest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rMatch_fallback_some",
+     "full": "Uncode.L3.rMatch_fallback_some",
+     "says": "",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.RSeg",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rRest",
+      "Uncode.L3.rSegs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "router_mounted_fallback_keeps_its_prefix",
+     "full": "Uncode.L3.router_mounted_fallback_keeps_its_prefix",
+     "says": "A mounted router with a fallback keeps everything under its prefix: the routes after it never see those inputs.",
+     "uses": [
+      "Uncode.L3.RParams",
+      "Uncode.L3.RRoute",
+      "Uncode.L3.rMatch",
+      "Uncode.L3.rMatch_fallback_some",
+      "Uncode.L3.rRest",
+      "Uncode.L3.router_mount"
      ]
     }
    ],

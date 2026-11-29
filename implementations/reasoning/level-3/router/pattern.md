@@ -55,3 +55,11 @@ Each handler is a specialist. The router ensures the right specialist handles ea
 
 ## Antidote
 Routing assumes problems can be cleanly categorized. Some of the most important problems are cross-cutting — they don't fit any single route. "Our users are churning" could be a performance problem, a UX problem, a pricing problem, or a product-market fit problem. Routing to a single handler loses the multi-dimensional nature. For ambiguous problems, consider broadcasting (emitter) or parallel analysis rather than single-dispatch routing.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`router_*`) on a model; implementations are tested against them.
+- **The first rule that fits decides;** the ones after it are never consulted.
+- **When none fits, the default answers; with no default, the answer is "nobody handles this".**
+- **What a rule pulls out of the input is really in the input, and passed its check.**
+- **A desk handed a whole area (a prefix) answers for all of it;** with a default of its own, nothing in that area goes past it.
+
