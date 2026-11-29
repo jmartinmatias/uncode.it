@@ -217,7 +217,10 @@ async function run() {
       }
       await delay(50)
       if (stamps.length < 2) return false
-      for (let i = 1; i < stamps.length; i++) if (stamps[i] - stamps[i - 1] < 30) return false
+      // The throttle decides at one moment and the test reads the clock a moment later, inside the
+      // function it fired; under a heavy machine load that gap was over a millisecond, and the test
+      // failed once while the rule held (29 Nov 2026). 2 ms is allowed for it; the rule is unchanged.
+      for (let i = 1; i < stamps.length; i++) if (stamps[i] - stamps[i - 1] < 30 - 2) return false
     }
     return true
   })

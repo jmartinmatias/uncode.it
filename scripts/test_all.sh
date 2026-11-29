@@ -42,17 +42,45 @@ needs() { case $1 in typescript|package) echo npx;; lean) echo lake;; verify) ec
 
 ALL="typescript python go rust lunna nolo readme package verify lean"
 named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
-fail=0; summary=""
+# Run everything: groups side by side, at most JOBS at a time (the number of processors, up to 4;
+# JOBS=1 runs them one after another). The longest group sets the time: about 3 minutes instead of
+# 9 on four processors (29 Nov 2026). Named groups, as CI runs them, run one after another as before.
+JOBS=${JOBS:-$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1) | head -1)}
+[ "$JOBS" -gt 4 ] 2>/dev/null && JOBS=4
+[ $named -eq 1 ] && JOBS=1
+fail=0; summary=""; logs=$(mktemp -d)
+run_one() {  # group -> its log file and its result file
+  if "t_$1" > "$logs/$1.log" 2>&1; then echo PASS > "$logs/$1.result"; else echo FAIL > "$logs/$1.result"; fi
+}
+todo=""
 for lang in "$@"; do
   case " $ALL " in *" $lang "*) ;; *) echo "unknown language: $lang (one of: $ALL)"; exit 2;; esac
   tool=$(needs "$lang")
   if [ -z "$tool" ] || ! command -v "$tool" >/dev/null 2>&1; then
-    if [ $named -eq 1 ]; then summary="$summary\nFAIL  $lang (no ${tool:-python} on this machine)"; fail=1
-    else summary="$summary\nSKIP  $lang (no ${tool:-python} on this machine)"; fi
+    if [ $named -eq 1 ]; then echo "FAIL  $lang (no ${tool:-python} on this machine)" > "$logs/$lang.skip"
+    else echo "SKIP  $lang (no ${tool:-python} on this machine)" > "$logs/$lang.skip"; fi
     continue
   fi
-  echo "== $lang"
-  if "t_$lang"; then summary="$summary\nPASS  $lang"; else summary="$summary\nFAIL  $lang"; fail=1; fi
+  todo="$todo $lang"
 done
+if [ "$JOBS" -le 1 ] 2>/dev/null; then
+  for lang in $todo; do echo "== $lang"; "t_$lang" && echo PASS > "$logs/$lang.result" || echo FAIL > "$logs/$lang.result"; done
+else
+  # the longest groups first, so that they do not start last
+  ordered=""; for g in package typescript lean nolo lunna python verify go rust readme; do case " $todo " in *" $g "*) ordered="$ordered $g";; esac; done
+  running=0
+  for lang in $ordered; do
+    run_one "$lang" &
+    running=$((running + 1))
+    if [ $running -ge "$JOBS" ]; then wait -n 2>/dev/null || wait; running=$((running - 1)); fi
+  done
+  wait
+  for lang in $todo; do echo "== $lang"; cat "$logs/$lang.log"; done
+fi
+for lang in "$@"; do
+  if [ -f "$logs/$lang.skip" ]; then line=$(cat "$logs/$lang.skip"); summary="$summary\n$line"; case $line in FAIL*) fail=1;; esac
+  elif [ -f "$logs/$lang.result" ]; then r=$(cat "$logs/$lang.result"); summary="$summary\n$r  $lang"; [ "$r" = PASS ] || fail=1; fi
+done
+rm -rf "$logs"
 printf "%b\n" "$summary"
 exit $fail
