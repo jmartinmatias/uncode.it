@@ -825,3 +825,23 @@ def test_save_writes_what_load_reads(path):
     other = path + ".copy.json"
     k.save(other, log)
     assert k.load(other) == log
+
+
+def test_the_running_marker_is_there_before_start_is_saved(path, monkeypatch):
+    """Added 29 Nov 2026: act saved "start" and only then made the marker that says which live process
+    runs the request, so in between another program saw a started request no live process ran, and
+    stuck() called a person (a toolbox test failed once so on a busy machine). Now the marker is made
+    first: when it is made, the saved log does not say started yet."""
+    rid = k.request(path, RULES, "agent:a", "write a note", "notes", at=T[0])
+    seen = []
+    real = k._take
+
+    def take(file):
+        if ".running." in file:
+            seen.append(k.find(path, RULES, rid)["status"])
+        return real(file)
+
+    monkeypatch.setattr(k, "_take", take)
+    k.act(path, RULES, rid, lambda q: "ok", at=T[1])
+    assert seen[-1] == "allowed", seen
+    assert k.find(path, RULES, rid)["status"] == "done" and k.running(path, rid) is False

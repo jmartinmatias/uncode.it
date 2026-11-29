@@ -343,17 +343,29 @@ export interface Tries { attempts?: number; waitMs?: number }
 export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => Promise<unknown>, at?: string, tries?: Tries): Promise<Outcome>;
 export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string, tries?: Tries): Outcome;
 export function act(path: string, rules: Rules, prefix: string, effect: (q: RequestInfo) => unknown, at?: string, tries?: Tries): Outcome | Promise<Outcome> {
-  const started = update(path, (log) => {
-    const q = findIn(rules, log, prefix);
-    if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
-    if (q.status !== 'allowed') throw new KeeperError(`keeper: that request is ${q.status}, not allowed`);
-    return gate.start(rules, log, q.id, now(log, at));
-  });
-  const q = findIn(rules, started, prefix);
-  // Says, while the effect runs, which process is carrying it out (see running).
-  const marker = runningFile(path, q.id);
+  // The marker says, while the effect runs, which process is carrying it out (see running). It is
+  // made inside the update, before "start" is saved, so nobody can see the request started with no
+  // marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
+  // that no live process was running, and stuck() called a person.
+  let marker = '';
   let marked = false;
-  try { marked = take(marker); } catch { /* the request still runs; running() then says false */ }
+  let started: Chain;
+  try {
+    started = update(path, (log) => {
+      const q = findIn(rules, log, prefix);
+      if (q.status === 'started') throw new KeeperError('keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it');
+      if (q.status !== 'allowed') throw new KeeperError(`keeper: that request is ${q.status}, not allowed`);
+      if (!marked) {
+        marker = runningFile(path, q.id);
+        try { marked = take(marker); } catch { /* the request still runs; running() then says false */ }
+      }
+      return gate.start(rules, log, q.id, now(log, at));
+    });
+  } catch (e) {
+    if (marked) { try { unlinkSync(marker); } catch { /* gone already */ } }
+    throw e;
+  }
+  const q = findIn(rules, started, prefix);
   const unmark = (): void => { if (marked) { marked = false; try { unlinkSync(marker); } catch { /* gone already */ } } };
   // How many tries: a whole number, at least 1. Anything else is one try.
   const asked = tries?.attempts;

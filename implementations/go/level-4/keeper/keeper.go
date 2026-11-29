@@ -519,6 +519,11 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 // request started, and it is not tried again.
 func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.RequestInfo) (any, error), tries Tries, at ...string) (Outcome, error) {
 	var q gate.RequestInfo
+	// The marker says, while the effect runs, which process is carrying it out (see Running). It is
+	// made inside the update, before "start" is saved, so nobody can see the request started with no
+	// marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
+	// that no live process was running, and Stuck called a person.
+	marker, marked := "", false
 	_, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		found, err := findIn(rules, log, prefix)
 		if err != nil {
@@ -531,14 +536,17 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 			return nil, fmt.Errorf("keeper: that request is %s, not allowed", found.Status)
 		}
 		q = found
+		if !marked {
+			marker = runningFile(path, found.ID)
+			marked, _ = take(marker)
+		}
 		return gate.Start(rules, log, found.ID, Now(log, at...))
 	})
+	if marked {
+		defer os.Remove(marker)
+	}
 	if err != nil {
 		return Outcome{}, err
-	}
-	// Says, while the effect runs, which process is carrying it out (see Running).
-	if marker := runningFile(path, q.ID); func() bool { took, _ := take(marker); return took }() {
-		defer os.Remove(marker)
 	}
 	// An effect that panics has failed: that is an outcome to record, not the end of the program.
 	once := func() (result any, failure error) {

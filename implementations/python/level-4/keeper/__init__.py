@@ -427,20 +427,38 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     result, or raises to report a failure. The outcome is then saved as done or failed.
     Returns {ok, result} or {ok, reason}. A request found started, with no outcome, is not run:
     a person has to find out what happened and call resolve."""
+    # The marker says, while the effect runs, which process is carrying it out (see running). It is
+    # made inside the update, before "start" is saved, so nobody can see the request started with no
+    # marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
+    # that no live process was running, and stuck() called a person (found by a toolbox test that
+    # failed once when the machine was busy).
+    taken = []
+
     def begin(log):
         q = _find_in(rules, log, prefix)
         if q["status"] == "started":
             raise KeeperError("keeper: that request was started and its outcome was never recorded; it will not be run again: resolve it")
         if q["status"] != "allowed":
             raise KeeperError(f"keeper: that request is {q['status']}, not allowed")
+        if not taken:
+            marker = _running_file(path, q["id"])
+            try:
+                if _take(marker):
+                    taken.append(marker)
+            except OSError:
+                pass
         return _gate(lambda: gate.start(rules, log, q["id"], now(log, at)))
 
-    q = _find_in(rules, update(path, begin), prefix)
-    marker = _running_file(path, q["id"])
     try:
-        _take(marker)  # says, while the effect runs, which process is carrying it out (see running)
-    except OSError:
-        marker = None
+        q = _find_in(rules, update(path, begin), prefix)
+    except BaseException:
+        for marker in taken:
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
+        raise
+    marker = taken[0] if taken else None
     try:
         return _act_started(path, rules, q, effect, at, attempts, wait_ms)
     finally:
