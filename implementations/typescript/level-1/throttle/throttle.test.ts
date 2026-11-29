@@ -216,11 +216,15 @@ async function run() {
         await delay(4)
       }
       await delay(50)
-      if (stamps.length < 2) return false
-      // The throttle decides at one moment and the test reads the clock a moment later, inside the
-      // function it fired; under a heavy machine load that gap was over a millisecond, and the test
-      // failed once while the rule held (29 Nov 2026). 2 ms is allowed for it; the rule is unchanged.
-      for (let i = 1; i < stamps.length; i++) if (stamps[i] - stamps[i - 1] < 30 - 2) return false
+      // When it fails, say what was seen: it failed twice while four test groups ran at once and
+      // could not be made to fail on its own (29 Nov 2026), and the cause is not known yet.
+      if (stamps.length < 2) { console.log(`   only ${stamps.length} firing(s) with ${JSON.stringify(options)}`); return false }
+      for (let i = 1; i < stamps.length; i++) {
+        if (stamps[i] - stamps[i - 1] < 30) {
+          console.log(`   firings ${(stamps[i] - stamps[i - 1]).toFixed(2)} ms apart with ${JSON.stringify(options)}: ${stamps.map((s) => (s - stamps[0]).toFixed(1)).join(' ')}`)
+          return false
+        }
+      }
     }
     return true
   })

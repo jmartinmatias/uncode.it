@@ -804,7 +804,10 @@ def main(argv):
     for p in argv[1:]:
         if os.path.isdir(p):
             for root, _, names in sorted(os.walk(p)):
-                files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".lunna")]
+                # A name starting with a dot is something a tool built, not a source: nolo writes
+                # .<name>.build.lunna beside the file it compiles. Until 29 Nov 2026 such a file, caught
+                # half written while the two ran at once, was tested as a source.
+                files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".lunna") and not n.startswith(".")]
         else:
             files.append(p)
     theorems = lean_theorems(files[0]) if files else None

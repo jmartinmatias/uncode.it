@@ -75,6 +75,24 @@ The rules above work through a line that is given. The faults found by reading w
 
 **The last rule was found by the model, not by reading, and is true of all three languages** (a test in each shows a size of 2 under a limit of 1). The limit is checked when a message is pushed, not when one comes back for its retry. Nothing was changed: counting the message that is out against the limit would refuse pushes into a line that has room. This is a decision for the owner.
 
+### The code against the machine itself (29 Nov 2026)
+The machine's rules are about `Uncode.L3.qmStep`. `scripts/queue_diff.py` runs that definition,
+through Lean's interpreter (`proofs/lean/diff/QueueDiff.lean`), beside the queue in Python,
+TypeScript and Go: a size limit of 1 to 4, 0 to 2 retries, no retry delay, one consumer whose every
+message the test ends by hand, and up to 14 pushes, batches, oks, fails and clears. After every
+event: how many are in line and which is first, the message out, what was consumed in order and
+the dead letters in order (TypeScript and Go show only the length and front of their line). In the
+test suite: 400 cases, about 2,900 events, all three agree. Four faults planted in the Python
+queue were caught: a retried message put at the back (65 of 400 cases disagreed), one retry too
+many (95), a batch that does not fit cut instead of refused (75), a message out when the queue was
+cleared still counted as consumed (130).
+Two things the check has to bridge, said plainly: the code takes the next message as soon as it is
+free, so the model is given a `take` after every event (one of the orders its theorems cover); and
+after `clear` the model drops the message out at once, while the code cannot stop a running
+handler and ignores what it says when it comes back, so the test lets that handler come back right
+after the clear. In Go a retry count of 0 means the default (3) and a delay of 0 means one second;
+the test passes -1 and one nanosecond.
+
 ### Fixed (each was reproduced before the fix)
 - **All three languages: `drain` came back too early.** It looked only at the line. A message that had been taken off the line and was still being handled, or was waiting to be tried again, did not count, so `drain` could return with work unfinished. Empty now means nothing waiting and nothing out.
 - **TypeScript: an endless or very long retry delay retried after one millisecond** (the timer limit of about 24.8 days). Long waits are now waited in pieces.
