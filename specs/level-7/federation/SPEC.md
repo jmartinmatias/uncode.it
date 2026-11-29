@@ -82,3 +82,42 @@ Events:
 - factories() returns list of registered factory names
 - destroy() clears the pool and all event handlers
 - Events emitted at each lifecycle point for observability
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`federation_*` in `proofs/lean/Uncode/Level7.lean`) on a model of the pool: a
+factory has a name, its languages, levels and domain, its health and its build count, in the order
+it was added. It is eligible for a request when it is not offline and builds the request's language.
+Its score is 10, plus 10 for the level, plus 20 for the request's domain (40 under the domain
+strategy), minus 5 when degraded, minus its builds under the load strategy. The builds themselves,
+the events and the timestamps are outside the model. The code is tested against these rules.
+- **A factory with no name, a name already in the pool, no language or a full pool changes nothing;** adding keeps the names different and the pool within its limit.
+- **A request goes nowhere exactly when no factory is online and speaks its language:** an eligible factory is never left out, whatever its load.
+- **The chosen factory is online, speaks the language and scores best;** ties go to the one added first.
+- **Under the load strategy, of two factories alike in all but their builds, the busier one is not chosen.**
+- **Outside the load strategy, when an eligible factory has the request's domain, the chosen one has it too.**
+- **A route adds one build to the chosen factory and nothing to any other.**
+- **After a health check, the factories that failed it are degraded and the others healthy;** any other update changes no health.
+
+Choices made (29 Nov 2026): the load strategy takes one point per build and only orders the
+eligible factories (the spec's "no factory matches" means none is eligible); ties, `factories()`
+and the broadcast results follow the order the factories were added; the pool keeps its own copy of
+the capabilities. Under these weights the domain strategy's extra boost changes no choice, since a
+domain match already wins under the capability strategy (the theorem above). Nothing in the spec's
+operations makes a factory offline: the state exists, and is never reached.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/federation_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/FederationDiff.lean`),
+beside the federation in Python, TypeScript and Go, on series of operations: adding (empty names,
+names already there, no language, full pools), removing, routing (now and then twelve times the
+same request, so that the builds pass ten, and right after a health check), health checks with
+factories that fail, other updates, status and the names. Every answer must agree. In the test
+suite: 800 cases, all three agree, and on two more seeds. The old code agreed on 364 cases of 800 in
+Python, 752 in TypeScript and 325 in Go. Of 21 planted faults, 19 were caught on 300 cases; the two
+missed take away the offline check in Python and TypeScript, which no operation can reach (a test in
+Python and in Go sets the state by hand).
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **All three: under the load strategy a busy factory was left out, even when it was the only one that could build.**
+- **Python and Go: a duplicate name replaced the first factory, a factory with no language got in, and there was no pool limit, no `factories()` (Python) and no `destroy()`.**
+- **Go: ties, `Factories` and the broadcast results came in a random order.**
+- **TypeScript: the pool kept the caller's capabilities.**

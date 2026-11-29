@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 557 definitions and 955 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 570 definitions and 969 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2174,9 +2174,9 @@ Theorems:
 - `evolver_regression_is_a_drop`: A regression is a brick whose variant score is below its control score by more than the threshold.
 - `evolver_apply_needs_the_last_win`: A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.
 
-## Level 7: registry
+## Level 7: registry and federation
 
-`import Uncode.Level7`, namespace `Uncode.L7`. 11 definitions, 13 theorems.
+`import Uncode.Level7`, namespace `Uncode.L7`. 24 definitions, 27 theorems.
 
 
 ### registry: only valid primitives get in, search skips the deprecated and ranks by matches,
@@ -2207,3 +2207,36 @@ Theorems:
 - `registry_published_is_in`: After a valid publish the primitive is in the catalog, live.
 - `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it no entry of that name is found, resolved or a dependent.
 - Without a sentence (the name says it, or it is a helper step): `rg_insert_mem`, `rg_fold_mem`, `rg_insert_sorted`, `rg_fold_sorted`, `rg_publish_valid`
+
+### federation: a request goes to an online factory that speaks its language, the best scoring
+
+
+Definitions:
+
+- `FdFac`: A factory of the pool: its name, the languages and levels it builds, its domain (0 for none), its health (0 healthy, 1 degraded, 2 offline) and how many builds were routed to it.
+- `FdReq`: A request: language, level, domain (0 for none).
+- `fdEligible`
+- `fdScore`
+- `fdBest`: The best score among the eligible factories, none when there is none.
+- `fdSelect`: The factory a request goes to: the first eligible one with the best score.
+- `fdRoute`
+- `fdValid`
+- `fdAdd`
+- `fdRemove`
+- `fdBroadcast`: A broadcast: under a health check (`hc`), a factory that answers is healthy and one that fails (`fails`) is degraded; any other update changes no health.
+- `fdTotal`
+- `fdBump`
+
+Theorems:
+
+- `federation_route_none_iff`: A request goes nowhere exactly when no factory is eligible: none is online and speaks the language.
+- `federation_route_best`: The chosen factory is in the pool, online, speaks the language, and no eligible factory scores more.
+- `federation_route_ties_to_first`: Ties go to the factory added first: every factory before the chosen one is either not eligible or scores less.
+- `federation_load_prefers_fewer`: Under the load strategy, of two factories alike in all but their builds, the busier one is never chosen over the other.
+- `federation_domain_match_wins`: Outside the load strategy, when an eligible factory has the request's domain, the chosen one has it too.
+- `federation_route_counts`: Routing adds one build to the chosen factory and nothing to any other; a request that goes nowhere changes nothing.
+- `federation_add`: An invalid factory (no name, a name already there, no language, a full pool) changes nothing; a valid one is added at the end, healthy and with no builds.
+- `federation_add_keeps`: Adding keeps the names different and the pool within its limit.
+- `federation_remove`: `removeFactory` is true exactly when the name was there; afterwards it is not, and every other factory is kept as it was.
+- `federation_broadcast`: After a health check every factory that failed is degraded and every other is healthy; any other update changes nothing.
+- Without a sentence (the name says it, or it is a helper step): `fd_best_none`, `fd_best_bound`, `fd_best_attained`, `fd_total_bump`

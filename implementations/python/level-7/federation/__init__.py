@@ -117,6 +117,7 @@ class FederationStatus:
 @dataclass
 class FederationConfig:
     routing_strategy: str = 'capability'  # 'capability', 'load', 'domain'
+    max_factories: int = 100
 
 
 # -- Federation --------------------------------------------------------------
@@ -154,12 +155,24 @@ class Federation:
 
     # -- Factory management --------------------------------------------------
 
+    # The rules proved in Lean (Level7.lean, `federation_*`). Until 29 Nov 2026: a second factory of
+    # the same name replaced the first, one with no language got in, and the pool had no limit;
+    # under 'load' a factory with ten builds or more scored 0 or less and was never chosen, even
+    # when it was the only one that could build; 'domain' boosted nothing more than 'capability';
+    # there was no factories() or destroy().
+
     def add_factory(
         self, name: str, factory_instance: Any,
         capabilities: FactoryCapabilities,
     ) -> None:
         if not name or not name.strip():
             raise ValueError('Factory name must not be empty')
+        if name in self._pool:
+            raise ValueError(f'Factory {name!r} already exists')
+        if not capabilities.languages:
+            raise ValueError('Factory must declare at least one language')
+        if len(self._pool) >= self._config.max_factories:
+            raise ValueError(f'Pool is full (max {self._config.max_factories} factories)')
         if not hasattr(factory_instance, 'build_one'):
             raise TypeError('Factory must have a build_one method')
         if not hasattr(factory_instance, 'status'):
@@ -168,7 +181,9 @@ class Federation:
         self._pool[name] = FactoryEntry(
             name=name,
             factory=factory_instance,
-            capabilities=capabilities,
+            capabilities=FactoryCapabilities(
+                languages=list(capabilities.languages), levels=list(capabilities.levels),
+                domain=capabilities.domain, max_concurrency=capabilities.max_concurrency),
             last_active=time.monotonic(),
         )
         self._emit('factory:added', {'name': name})
@@ -180,40 +195,43 @@ class Federation:
             return True
         return False
 
-    def factory_names(self) -> List[str]:
+    def factories(self) -> List[str]:
+        """The names of the factories, in the order they were added."""
         return list(self._pool.keys())
+
+    factory_names = factories
+
+    def destroy(self) -> None:
+        """Empty the pool and drop every event handler."""
+        self._pool.clear()
+        self._handlers.clear()
 
     # -- Routing -------------------------------------------------------------
 
-    def _score_factory(self, entry: FactoryEntry, request: RouteRequest) -> float:
-        if entry.health == FactoryHealth.OFFLINE:
-            return -1.0
+    def _eligible(self, entry: FactoryEntry, request: RouteRequest) -> bool:
+        return entry.health != FactoryHealth.OFFLINE and request.lang in entry.capabilities.languages
 
-        # Language match is required
-        if request.lang not in set(entry.capabilities.languages):
-            return -1.0
-
-        score = 10.0  # base score for language match
-        if request.level in set(entry.capabilities.levels):
+    def _score_factory(self, entry: FactoryEntry, request: RouteRequest) -> int:
+        """10 for the language, 10 for the level, 20 for the domain (40 under 'domain'), 5 less when
+        degraded, and under 'load' less by the builds already routed to it."""
+        score = 10
+        if request.level in entry.capabilities.levels:
             score += 10
         if request.domain and entry.capabilities.domain == request.domain:
-            score += 20
+            score += 40 if self._config.routing_strategy == 'domain' else 20
         if entry.health == FactoryHealth.DEGRADED:
             score -= 5
         if self._config.routing_strategy == 'load':
             score -= entry.build_count
-
         return score
 
     def _select_factory(self, request: RouteRequest) -> Optional[FactoryEntry]:
+        """The first eligible factory with the best score; None when none is eligible."""
         best = None
-        best_score = -float('inf')
         for entry in self._pool.values():
-            s = self._score_factory(entry, request)
-            if s > best_score:
-                best_score = s
+            if self._eligible(entry, request) and (best is None or self._score_factory(entry, request) > self._score_factory(best, request)):
                 best = entry
-        return best if best_score > 0 else None
+        return best
 
     async def route(self, request: RouteRequest) -> RouteResult:
         entry = self._select_factory(request)

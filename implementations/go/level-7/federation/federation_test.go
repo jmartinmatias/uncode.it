@@ -2,6 +2,7 @@ package federation
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -218,5 +219,84 @@ func TestOn_Unsubscribe(t *testing.T) {
 	defer mu.Unlock()
 	if count != 1 {
 		t.Errorf("count = %d, want 1", count)
+	}
+}
+
+// --- Found while writing the federation's rules (29 Nov 2026) ---
+
+func TestASecondFactoryOfTheSameNameIsRefused(t *testing.T) {
+	f := New(Config{})
+	if err := f.AddFactory("a", newMockFactory(), tsCaps()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddFactory("a", newMockFactory(), tsCaps()); err == nil {
+		t.Fatal("a second factory a got in")
+	}
+	if err := f.AddFactory("b", newMockFactory(), Capabilities{}); err == nil {
+		t.Fatal("a factory with no language got in")
+	}
+}
+
+func TestThePoolHasALimit(t *testing.T) {
+	f := New(Config{MaxFactories: 1})
+	_ = f.AddFactory("a", newMockFactory(), tsCaps())
+	if err := f.AddFactory("b", newMockFactory(), tsCaps()); err == nil {
+		t.Fatal("the pool went past its limit")
+	}
+}
+
+func TestUnderLoadABusyFactoryIsStillChosenWhenItIsTheOnlyOne(t *testing.T) {
+	f := New(Config{RoutingStrategy: "load"})
+	_ = f.AddFactory("only", newMockFactory(), tsCaps())
+	for k := 0; k < 12; k++ {
+		if r, _ := f.Route(context.Background(), RouteRequest{Lang: "typescript", Level: 5, Primitive: "p"}); r.FactoryName != "only" {
+			t.Fatalf("route %d went to %q", k, r.FactoryName)
+		}
+	}
+}
+
+func TestTiesAndListsFollowTheOrderOfAdding(t *testing.T) {
+	for k := 0; k < 20; k++ {
+		f := New(Config{})
+		for _, n := range []string{"e", "d", "c", "b", "a"} {
+			_ = f.AddFactory(n, newMockFactory(), tsCaps())
+		}
+		if got := strings.Join(f.Factories(), ""); got != "edcba" {
+			t.Fatalf("Factories %q", got)
+		}
+		if r, _ := f.Route(context.Background(), RouteRequest{Lang: "typescript", Level: 0, Primitive: "p"}); r.FactoryName != "e" {
+			t.Fatalf("a tie went to %q", r.FactoryName)
+		}
+		got := ""
+		for _, r := range f.Broadcast(context.Background(), BroadcastUpdate{Type: "config-change"}) {
+			got += r.Factory
+		}
+		if got != "edcba" {
+			t.Fatalf("broadcast results %q", got)
+		}
+	}
+}
+
+func TestDestroyEmptiesThePool(t *testing.T) {
+	f := New(Config{})
+	_ = f.AddFactory("a", newMockFactory(), tsCaps())
+	f.Destroy()
+	if len(f.Factories()) != 0 || f.Status().Factories != 0 {
+		t.Fatal("the pool is not empty")
+	}
+}
+
+// Nothing in the spec's operations makes a factory offline; the state is set by hand here.
+func TestAnOfflineFactoryIsNeverChosen(t *testing.T) {
+	f := New(Config{})
+	_ = f.AddFactory("a", newMockFactory(), Capabilities{Languages: []string{"typescript"}, Levels: []int{0}})
+	_ = f.AddFactory("b", newMockFactory(), Capabilities{Languages: []string{"typescript"}, Levels: []int{1}})
+	f.pool["a"].Health = Offline
+	if r, _ := f.Route(context.Background(), RouteRequest{Lang: "typescript", Level: 0, Primitive: "p"}); r.FactoryName != "b" {
+		t.Fatalf("went to %q", r.FactoryName)
+	}
+	f.pool["b"].Health = Offline
+	if r, _ := f.Route(context.Background(), RouteRequest{Lang: "typescript", Level: 0, Primitive: "p"}); r.FactoryName != "none" {
+		t.Fatalf("went to %q", r.FactoryName)
 	}
 }

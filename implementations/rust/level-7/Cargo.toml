@@ -2,7 +2,7 @@
 name = "uncode-level7"
 version = "0.1.0"
 edition = "2021"
-description = "uncode.it level 7 in Rust, started: the registry, as a model"
+description = "uncode.it level 7 in Rust, started: the registry and the federation, as models"
 license = "MIT"
 
 [dependencies]

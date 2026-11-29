@@ -191,3 +191,56 @@ class TestUnsubscribe:
         unsub()
         f.add_factory('b', _make_factory(), _caps())
         assert len(events) == 1
+
+
+# ─── Found while writing the federation's rules (29 Nov 2026) ───
+
+def test_a_second_factory_of_the_same_name_is_refused():
+    fed = Federation()
+    fed.add_factory('a', _make_factory(), _caps())
+    with pytest.raises(ValueError):
+        fed.add_factory('a', _make_factory(), _caps(lang='python'))
+    assert fed.factories() == ['a']
+
+
+def test_a_factory_without_a_language_is_refused():
+    fed = Federation()
+    with pytest.raises(ValueError):
+        fed.add_factory('a', _make_factory(), FactoryCapabilities(languages=[], levels=[0]))
+
+
+def test_the_pool_has_a_limit():
+    fed = Federation(FederationConfig(max_factories=1))
+    fed.add_factory('a', _make_factory(), _caps())
+    with pytest.raises(ValueError):
+        fed.add_factory('b', _make_factory(), _caps())
+
+
+@pytest.mark.asyncio
+async def test_under_load_a_busy_factory_is_still_chosen_when_it_is_the_only_one():
+    fed = Federation(FederationConfig(routing_strategy='load'))
+    fed.add_factory('only', _make_factory(), _caps())
+    for _ in range(12):
+        r = await fed.route(RouteRequest(lang='typescript', level=5, primitive='identity'))
+        assert r.factory_name == 'only'
+
+
+def test_destroy_empties_the_pool():
+    fed = Federation()
+    fed.add_factory('a', _make_factory(), _caps())
+    fed.destroy()
+    assert fed.factories() == [] and fed.status().factories == 0
+
+
+@pytest.mark.asyncio
+async def test_an_offline_factory_is_never_chosen():
+    # Nothing in the spec's operations makes a factory offline; the state is set by hand here.
+    fed = Federation()
+    fed.add_factory('a', _make_factory(), _caps(levels=[0]))
+    fed.add_factory('b', _make_factory(), _caps(levels=[1]))
+    fed._pool['a'].health = _mod.FactoryHealth.OFFLINE
+    r = await fed.route(RouteRequest(lang='typescript', level=0, primitive='identity'))
+    assert r.factory_name == 'b'
+    fed._pool['b'].health = _mod.FactoryHealth.OFFLINE
+    r = await fed.route(RouteRequest(lang='typescript', level=0, primitive='identity'))
+    assert not r.ok and r.factory_name == 'none'

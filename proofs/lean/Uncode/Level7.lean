@@ -1,9 +1,9 @@
 import Uncode.Level6
 
 /-!
-# Level 7: registry
+# Level 7: registry and federation
 
-The rules of the bricks of level 7, proved on small models. Started 29 Nov 2026 with the registry.
+The rules of the bricks of level 7, proved on small models. Started 29 Nov 2026 with the registry, then the federation.
 -/
 
 namespace Uncode.L7
@@ -200,5 +200,291 @@ theorem registry_deprecate (cat : List RgEntry) (n : Nat) :
     split <;> simp_all
 
 end registry
+
+/-! ## federation: a request goes to an online factory that speaks its language, the best scoring
+one, ties to the one added first; an eligible factory is never left out, whatever its load
+
+A pool is a list of factories in the order they were added; a factory has a name, the languages and
+levels it builds, a domain, a health (0 healthy, 1 degraded, 2 offline) and its build count. A
+factory is eligible for a request when it is not offline and builds the request's language. Its
+score is 10, plus 10 for the level, plus 20 for the request's domain (40 under the domain strategy),
+minus 5 when degraded, minus its builds under the load strategy. A request goes to the first
+eligible factory with the best score, and that factory's build count goes up by one.
+-/
+
+section federation
+
+/-- A factory of the pool: its name, the languages and levels it builds, its domain (0 for none),
+its health (0 healthy, 1 degraded, 2 offline) and how many builds were routed to it. -/
+structure FdFac where
+  name : Nat
+  langs : List Nat
+  levels : List Nat
+  domain : Nat
+  health : Nat
+  builds : Nat
+
+/-- A request: language, level, domain (0 for none). Strategies: 0 capability, 1 load, 2 domain. -/
+structure FdReq where
+  lang : Nat
+  level : Nat
+  domain : Nat
+
+def fdEligible (r : FdReq) (f : FdFac) : Bool := f.health != 2 && f.langs.contains r.lang
+
+def fdScore (s : Nat) (r : FdReq) (f : FdFac) : Int :=
+  10 + (if f.levels.contains r.level then 10 else 0)
+     + (if r.domain != 0 && f.domain == r.domain then (if s == 2 then 40 else 20) else 0)
+     - (if f.health == 1 then 5 else 0) - (if s == 1 then (f.builds : Int) else 0)
+
+/-- The best score among the eligible factories, none when there is none. -/
+def fdBest (s : Nat) (r : FdReq) : List FdFac → Option Int
+  | [] => none
+  | f :: fs => if fdEligible r f then some (match fdBest s r fs with
+      | none => fdScore s r f
+      | some m => max (fdScore s r f) m) else fdBest s r fs
+
+/-- The factory a request goes to: the first eligible one with the best score. -/
+def fdSelect (s : Nat) (r : FdReq) (pool : List FdFac) : Option FdFac :=
+  match fdBest s r pool with
+  | none => none
+  | some m => pool.find? fun f => fdEligible r f && fdScore s r f == m
+
+def fdRoute (s : Nat) (r : FdReq) (pool : List FdFac) : List FdFac :=
+  match fdSelect s r pool with
+  | none => pool
+  | some c => pool.map fun f => if f.name == c.name then { f with builds := f.builds + 1 } else f
+
+def fdValid (max : Nat) (pool : List FdFac) (f : FdFac) : Bool :=
+  f.name != 0 && !(pool.any (·.name == f.name)) && !f.langs.isEmpty && decide (pool.length < max)
+
+def fdAdd (max : Nat) (pool : List FdFac) (f : FdFac) : List FdFac :=
+  if fdValid max pool f then pool ++ [{ f with health := 0, builds := 0 }] else pool
+
+def fdRemove (pool : List FdFac) (n : Nat) : List FdFac × Bool :=
+  (pool.filter (·.name != n), pool.any (·.name == n))
+
+/-- A broadcast: under a health check (`hc`), a factory that answers is healthy and one that fails
+(`fails`) is degraded; any other update changes no health. -/
+def fdBroadcast (hc : Bool) (fails : Nat → Bool) (pool : List FdFac) : List FdFac :=
+  pool.map fun f => if hc then { f with health := if fails f.name then 1 else 0 } else f
+
+def fdTotal (pool : List FdFac) : Nat := (pool.map (·.builds)).sum
+
+theorem fd_best_none (s : Nat) (r : FdReq) : ∀ pool : List FdFac,
+    fdBest s r pool = none ↔ ∀ f ∈ pool, fdEligible r f = false
+  | [] => by simp [fdBest]
+  | f :: fs => by
+    have ih := fd_best_none s r fs
+    cases h : fdEligible r f <;> simp [fdBest, h, ih]
+
+theorem fd_best_bound (s : Nat) (r : FdReq) : ∀ (pool : List FdFac) (m : Int),
+    fdBest s r pool = some m → ∀ f ∈ pool, fdEligible r f = true → fdScore s r f ≤ m
+  | [], _, h => by simp [fdBest] at h
+  | f :: fs, m, h => by
+    intro g hg he
+    cases hf : fdEligible r f with
+    | false =>
+      simp [fdBest, hf] at h
+      rcases List.mem_cons.mp hg with rfl | hg
+      · rw [hf] at he; cases he
+      · exact fd_best_bound s r fs m h g hg he
+    | true =>
+      simp only [fdBest, hf, if_true] at h
+      cases hb : fdBest s r fs with
+      | none =>
+        rw [hb] at h; simp at h; subst h
+        rcases List.mem_cons.mp hg with rfl | hg
+        · exact Int.le_refl _
+        · have := (fd_best_none s r fs).mp hb g hg; rw [this] at he; cases he
+      | some m' =>
+        rw [hb] at h; simp at h; subst h
+        rcases List.mem_cons.mp hg with rfl | hg
+        · exact Int.le_max_left _ _
+        · exact Int.le_trans (fd_best_bound s r fs m' hb g hg he) (Int.le_max_right _ _)
+
+theorem fd_best_attained (s : Nat) (r : FdReq) : ∀ (pool : List FdFac) (m : Int),
+    fdBest s r pool = some m → ∃ f ∈ pool, fdEligible r f = true ∧ fdScore s r f = m
+  | [], _, h => by simp [fdBest] at h
+  | f :: fs, m, h => by
+    cases hf : fdEligible r f with
+    | false =>
+      simp [fdBest, hf] at h
+      obtain ⟨g, hg, he, hs⟩ := fd_best_attained s r fs m h
+      exact ⟨g, List.mem_cons_of_mem _ hg, he, hs⟩
+    | true =>
+      simp only [fdBest, hf, if_true] at h
+      cases hb : fdBest s r fs with
+      | none => rw [hb] at h; simp at h; exact ⟨f, List.mem_cons_self .., hf, h⟩
+      | some m' =>
+        rw [hb] at h; simp at h
+        by_cases hle : fdScore s r f ≥ m'
+        · exact ⟨f, List.mem_cons_self .., hf, by rw [← h]; exact (Int.max_eq_left hle).symm⟩
+        · obtain ⟨g, hg, he, hs⟩ := fd_best_attained s r fs m' hb
+          refine ⟨g, List.mem_cons_of_mem _ hg, he, ?_⟩
+          rw [← h, hs]; exact (Int.max_eq_right (Int.le_of_lt (Int.lt_of_not_ge hle))).symm
+
+/-- A request goes nowhere exactly when no factory is eligible: none is online and speaks the
+language. A factory that is eligible is never left out, whatever its load. -/
+theorem federation_route_none_iff (s : Nat) (r : FdReq) (pool : List FdFac) :
+    fdSelect s r pool = none ↔ ∀ f ∈ pool, f.health = 2 ∨ r.lang ∉ f.langs := by
+  constructor
+  · intro h f hf
+    cases hb : fdBest s r pool with
+    | none =>
+      have := (fd_best_none s r pool).mp hb f hf
+      simp [fdEligible] at this
+      by_cases h2 : f.health = 2
+      · exact Or.inl h2
+      · exact Or.inr (this h2)
+    | some m =>
+      obtain ⟨g, hg, he, hs⟩ := fd_best_attained s r pool m hb
+      simp only [fdSelect, hb] at h
+      have := List.find?_eq_none.mp h g hg
+      simp [he, hs] at this
+  · intro h
+    have : fdBest s r pool = none := (fd_best_none s r pool).mpr fun f hf => by
+      simp [fdEligible]; intro h2; exact (h f hf).resolve_left h2
+    simp [fdSelect, this]
+
+/-- The chosen factory is in the pool, online, speaks the language, and no eligible factory scores
+more. -/
+theorem federation_route_best (s : Nat) (r : FdReq) (pool : List FdFac) (c : FdFac)
+    (h : fdSelect s r pool = some c) :
+    c ∈ pool ∧ c.health ≠ 2 ∧ r.lang ∈ c.langs ∧
+    ∀ g ∈ pool, g.health ≠ 2 → r.lang ∈ g.langs → fdScore s r g ≤ fdScore s r c := by
+  cases hb : fdBest s r pool with
+  | none => simp [fdSelect, hb] at h
+  | some m =>
+    simp only [fdSelect, hb] at h
+    have hc := List.mem_of_find?_eq_some h
+    have hp := List.find?_some h
+    simp at hp
+    obtain ⟨he, hs⟩ := hp
+    simp [fdEligible] at he
+    refine ⟨hc, he.1, he.2, fun g hg h2 hl => ?_⟩
+    rw [hs]; exact fd_best_bound s r pool m hb g hg (by simp [fdEligible, h2, hl])
+
+/-- Ties go to the factory added first: every factory before the chosen one is either not
+eligible or scores less. -/
+theorem federation_route_ties_to_first (s : Nat) (r : FdReq) (pool : List FdFac) (c : FdFac)
+    (h : fdSelect s r pool = some c) :
+    ∃ pre post, pool = pre ++ c :: post ∧
+      ∀ g ∈ pre, fdEligible r g = true → fdScore s r g < fdScore s r c := by
+  cases hb : fdBest s r pool with
+  | none => simp [fdSelect, hb] at h
+  | some m =>
+    simp only [fdSelect, hb] at h
+    obtain ⟨hpc, pre, post, hpool, hpre⟩ := List.find?_eq_some_iff_append.mp h
+    simp at hpc
+    refine ⟨pre, post, hpool, fun g hg he => ?_⟩
+    have hle := fd_best_bound s r pool m hb g (by rw [hpool]; simp [hg]) he
+    have hne := hpre g hg
+    simp [he] at hne
+    rw [hpc.2]; omega
+
+/-- Under the load strategy, of two factories alike in all but their builds, the busier one is
+never chosen over the other. -/
+theorem federation_load_prefers_fewer (r : FdReq) (pool : List FdFac) (c g : FdFac)
+    (h : fdSelect 1 r pool = some c) (hg : g ∈ pool) (hl : g.langs = c.langs) (hv : g.levels = c.levels)
+    (hd : g.domain = c.domain) (hh : g.health = c.health) : c.builds ≤ g.builds := by
+  obtain ⟨_, h2, hlang, hbest⟩ := federation_route_best 1 r pool c h
+  have := hbest g hg (by rw [hh]; exact h2) (by rw [hl]; exact hlang)
+  simp [fdScore, hv, hd, hh] at this
+  omega
+
+/-- Outside the load strategy, when an eligible factory has the request's domain, the chosen one
+has it too. -/
+theorem federation_domain_match_wins (s : Nat) (hs : s ≠ 1) (r : FdReq) (pool : List FdFac) (c g : FdFac)
+    (h : fdSelect s r pool = some c) (hg : g ∈ pool) (h2 : g.health ≠ 2) (hl : r.lang ∈ g.langs)
+    (hr : r.domain ≠ 0) (hd : g.domain = r.domain) :
+    c.domain = r.domain := by
+  obtain ⟨_, _, _, hbest⟩ := federation_route_best s r pool c h
+  have := hbest g hg h2 hl
+  by_cases hcd : c.domain = r.domain
+  · exact hcd
+  · exfalso
+    have hs1 : (s == 1) = false := by simp [hs]
+    simp only [fdScore, hs1, hd] at this
+    simp [hr] at this
+    split at this <;> split at this <;> split at this <;> split at this <;> omega
+
+def fdBump (n : Nat) (f : FdFac) : FdFac := if f.name == n then { f with builds := f.builds + 1 } else f
+
+theorem fd_total_bump (n : Nat) : ∀ pool : List FdFac,
+    fdTotal (pool.map (fdBump n)) = fdTotal pool + pool.countP (·.name == n)
+  | [] => by simp [fdTotal]
+  | f :: fs => by
+    have ih := fd_total_bump n fs
+    simp only [fdTotal, List.map_map] at ih ⊢
+    simp only [List.map_cons, List.sum_cons, List.countP_cons, Function.comp, ih]
+    cases h : f.name == n <;> simp [fdBump, h] <;> omega
+
+/-- Routing adds one build to the chosen factory and nothing to any other; a request that goes
+nowhere changes nothing. -/
+theorem federation_route_counts (s : Nat) (r : FdReq) (pool : List FdFac) (hn : (pool.map (·.name)).Nodup) :
+    (fdSelect s r pool = none → fdRoute s r pool = pool) ∧
+    (∀ c, fdSelect s r pool = some c →
+      fdRoute s r pool = pool.map (fdBump c.name) ∧ fdTotal (fdRoute s r pool) = fdTotal pool + 1) := by
+  refine ⟨fun h => by simp [fdRoute, h], fun c h => ?_⟩
+  have hc := (federation_route_best s r pool c h).1
+  have hr : fdRoute s r pool = pool.map (fdBump c.name) := by simp [fdRoute, h, fdBump]
+  refine ⟨hr, ?_⟩
+  rw [hr, fd_total_bump]
+  have h1 : (pool.map (·.name)).count c.name = 1 := by
+    rw [List.Nodup.count hn, if_pos (List.mem_map_of_mem hc)]
+  rw [List.count_eq_countP, List.countP_map] at h1
+  have : pool.countP (·.name == c.name) = pool.countP ((fun x => x == c.name) ∘ (·.name)) := rfl
+  rw [this]
+  have h1' : pool.countP ((fun x => x == c.name) ∘ (·.name)) = 1 := by
+    rw [← h1]
+  omega
+
+/-- An invalid factory (no name, a name already there, no language, a full pool) changes nothing;
+a valid one is added at the end, healthy and with no builds. -/
+theorem federation_add (max : Nat) (pool : List FdFac) (f : FdFac) :
+    (fdValid max pool f = false → fdAdd max pool f = pool) ∧
+    (fdValid max pool f = true → fdAdd max pool f = pool ++ [{ f with health := 0, builds := 0 }]) := by
+  constructor <;> intro h <;> simp [fdAdd, h]
+
+/-- Adding keeps the names different and the pool within its limit. -/
+theorem federation_add_keeps (max : Nat) (pool : List FdFac) (f : FdFac)
+    (hn : (pool.map (·.name)).Nodup) (hm : pool.length ≤ max) :
+    ((fdAdd max pool f).map (·.name)).Nodup ∧ (fdAdd max pool f).length ≤ max := by
+  by_cases h : fdValid max pool f = true
+  · simp [fdAdd, h]
+    simp [fdValid] at h
+    refine ⟨?_, by omega⟩
+    rw [List.nodup_append]
+    refine ⟨hn, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, ?_⟩
+    intro a ha b hb
+    simp at ha hb
+    obtain ⟨x, hx, rfl⟩ := ha
+    subst hb
+    exact h.1.1.2 x hx
+  · simp at h; simp [fdAdd, h]; exact ⟨hn, hm⟩
+
+/-- `removeFactory` is true exactly when the name was there; afterwards it is not, and every other
+factory is kept as it was. -/
+theorem federation_remove (pool : List FdFac) (n : Nat) :
+    ((fdRemove pool n).2 = true ↔ ∃ f ∈ pool, f.name = n) ∧
+    (∀ f ∈ (fdRemove pool n).1, f.name ≠ n) ∧
+    (∀ f ∈ pool, f.name ≠ n → f ∈ (fdRemove pool n).1) := by
+  refine ⟨by simp [fdRemove], fun f hf => ?_, fun f hf hne => ?_⟩
+  · simp [fdRemove] at hf; exact hf.2
+  · simp [fdRemove]; exact ⟨hf, hne⟩
+
+/-- After a health check every factory that failed is degraded and every other is healthy; any
+other update changes nothing. -/
+theorem federation_broadcast (fails : Nat → Bool) (pool : List FdFac) :
+    (∀ f ∈ fdBroadcast true fails pool, f.health = if fails f.name then 1 else 0) ∧
+    fdBroadcast false fails pool = pool ∧
+    (fdBroadcast true fails pool).map (·.name) = pool.map (·.name) := by
+  refine ⟨fun f hf => ?_, by simp [fdBroadcast], by simp [fdBroadcast]⟩
+  simp [fdBroadcast] at hf
+  obtain ⟨g, _, rfl⟩ := hf
+  rfl
+
+end federation
 
 end Uncode.L7

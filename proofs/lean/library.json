@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 85,
-  "theorems": 955,
-  "definitions": 557,
+  "bricks": 86,
+  "theorems": 969,
+  "definitions": 570,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -16901,6 +16901,324 @@
      "uses": [
       "Uncode.L7.RgEntry",
       "Uncode.L7.rgDeprecate"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L7/federation",
+   "level": "7",
+   "file": "Uncode/Level7.lean",
+   "title": "federation",
+   "plain": "A request goes to an online factory that speaks its language, the best scoring",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "FdFac",
+     "full": "Uncode.L7.FdFac",
+     "says": "A factory of the pool: its name, the languages and levels it builds, its domain (0 for none), its health (0 healthy, 1 degraded, 2 offline) and how many builds were routed to it.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "FdReq",
+     "full": "Uncode.L7.FdReq",
+     "says": "A request: language, level, domain (0 for none).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "fdEligible",
+     "full": "Uncode.L7.fdEligible",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdScore",
+     "full": "Uncode.L7.fdScore",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdBest",
+     "full": "Uncode.L7.fdBest",
+     "says": "The best score among the eligible factories, none when there is none.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdSelect",
+     "full": "Uncode.L7.fdSelect",
+     "says": "The factory a request goes to: the first eligible one with the best score.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdRoute",
+     "full": "Uncode.L7.fdRoute",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdSelect"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdValid",
+     "full": "Uncode.L7.fdValid",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdAdd",
+     "full": "Uncode.L7.fdAdd",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.fdValid"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdRemove",
+     "full": "Uncode.L7.fdRemove",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdBroadcast",
+     "full": "Uncode.L7.fdBroadcast",
+     "says": "A broadcast: under a health check (`hc`), a factory that answers is healthy and one that fails (`fails`) is degraded; any other update changes no health.",
+     "uses": [
+      "Uncode.L7.FdFac"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdTotal",
+     "full": "Uncode.L7.fdTotal",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fd_best_none",
+     "full": "Uncode.L7.fd_best_none",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fd_best_bound",
+     "full": "Uncode.L7.fd_best_bound",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fd_best_none"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fd_best_attained",
+     "full": "Uncode.L7.fd_best_attained",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_route_none_iff",
+     "full": "Uncode.L7.federation_route_none_iff",
+     "says": "A request goes nowhere exactly when no factory is eligible: none is online and speaks the language.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fdSelect",
+      "Uncode.L7.fd_best_attained",
+      "Uncode.L7.fd_best_none"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_route_best",
+     "full": "Uncode.L7.federation_route_best",
+     "says": "The chosen factory is in the pool, online, speaks the language, and no eligible factory scores more.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fdSelect",
+      "Uncode.L7.fd_best_bound"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_route_ties_to_first",
+     "full": "Uncode.L7.federation_route_ties_to_first",
+     "says": "Ties go to the factory added first: every factory before the chosen one is either not eligible or scores less.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBest",
+      "Uncode.L7.fdEligible",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fdSelect",
+      "Uncode.L7.fd_best_bound"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_load_prefers_fewer",
+     "full": "Uncode.L7.federation_load_prefers_fewer",
+     "says": "Under the load strategy, of two factories alike in all but their builds, the busier one is never chosen over the other.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fdSelect",
+      "Uncode.L7.federation_route_best"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_domain_match_wins",
+     "full": "Uncode.L7.federation_domain_match_wins",
+     "says": "Outside the load strategy, when an eligible factory has the request's domain, the chosen one has it too.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fdSelect",
+      "Uncode.L7.federation_route_best"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "fdBump",
+     "full": "Uncode.L7.fdBump",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fd_total_bump",
+     "full": "Uncode.L7.fd_total_bump",
+     "says": "",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.fdBump",
+      "Uncode.L7.fdTotal"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_route_counts",
+     "full": "Uncode.L7.federation_route_counts",
+     "says": "Routing adds one build to the chosen factory and nothing to any other; a request that goes nowhere changes nothing.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.FdReq",
+      "Uncode.L7.fdBump",
+      "Uncode.L7.fdRoute",
+      "Uncode.L7.fdScore",
+      "Uncode.L7.fdSelect",
+      "Uncode.L7.fdTotal",
+      "Uncode.L7.fd_total_bump",
+      "Uncode.L7.federation_route_best"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_add",
+     "full": "Uncode.L7.federation_add",
+     "says": "An invalid factory (no name, a name already there, no language, a full pool) changes nothing; a valid one is added at the end, healthy and with no builds.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.fdAdd",
+      "Uncode.L7.fdValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_add_keeps",
+     "full": "Uncode.L7.federation_add_keeps",
+     "says": "Adding keeps the names different and the pool within its limit.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.fdAdd",
+      "Uncode.L7.fdValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_remove",
+     "full": "Uncode.L7.federation_remove",
+     "says": "`removeFactory` is true exactly when the name was there; afterwards it is not, and every other factory is kept as it was.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.fdRemove"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "federation_broadcast",
+     "full": "Uncode.L7.federation_broadcast",
+     "says": "After a health check every factory that failed is degraded and every other is healthy; any other update changes nothing.",
+     "uses": [
+      "Uncode.L7.FdFac",
+      "Uncode.L7.fdBroadcast"
      ]
     }
    ],

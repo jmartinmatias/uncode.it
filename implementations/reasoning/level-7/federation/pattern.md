@@ -52,3 +52,11 @@ The federation's governance layer must operate independently of its member syste
 
 ## Antidote
 **agent** — When federation's distributed coordination creates too much overhead, deploy a single autonomous agent that handles the problem end-to-end, even if imperfectly.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level7.lean` (`federation_*`) on a model; implementations are tested against them.
+- **Refuse a member you cannot tell apart, or one that can do nothing:** it changes nothing.
+- **Send work nowhere only when no one able is available;** being busy only orders the able ones.
+- **Give the work to the best fit, and break ties by who came first.**
+- **Count the work on the one who got it, and on no one else.**
+- **After a check, mark exactly those who failed it.**

@@ -171,6 +171,27 @@ async function run() {
     return events.length === 1
   })
 
+  // ---- Found while writing the federation's rules (29 Nov 2026) ----
+
+  await test('under load a busy degraded factory is still chosen when it is the only one', async () => {
+    const sick: any = { ...makeFactory(), status: () => { throw new Error('down') } }
+    const fed = federation({ routingStrategy: 'load' })
+    fed.addFactory('only', sick, { languages: ['typescript'], levels: [0] })
+    await fed.broadcast({ type: 'health-check', payload: {} })
+    const degraded = fed.status().degraded === 1
+    for (let k = 0; k < 3; k++) await fed.route({ lang: 'typescript', level: 5, primitive: 'identity' })
+    return degraded && fed.status().totalBuilds === 3
+  })
+
+  await test('the pool keeps its own capabilities', async () => {
+    const fed = federation()
+    const caps = { languages: ['typescript'], levels: [0] }
+    fed.addFactory('a', makeFactory(), caps)
+    caps.languages.length = 0
+    await fed.route({ lang: 'typescript', level: 0, primitive: 'identity' })
+    return fed.status().totalBuilds === 1
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

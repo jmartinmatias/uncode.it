@@ -117,6 +117,7 @@ type Event struct {
 // Config configures the federation.
 type Config struct {
 	RoutingStrategy string // "capability", "load", "domain"
+	MaxFactories    int    // pool size limit, default 100
 }
 
 // --- Event Bus (inline L4 pattern) ---
@@ -167,6 +168,7 @@ type Federation struct {
 	mu     sync.RWMutex
 	config Config
 	pool   map[string]*FactoryEntry
+	order  []string // the names in the order the factories were added
 	events *eventBus
 }
 
@@ -175,11 +177,29 @@ func New(cfg Config) *Federation {
 	if cfg.RoutingStrategy == "" {
 		cfg.RoutingStrategy = "capability"
 	}
+	if cfg.MaxFactories == 0 {
+		cfg.MaxFactories = 100
+	}
 	return &Federation{
 		config: cfg,
 		pool:   make(map[string]*FactoryEntry),
 		events: newEventBus(),
 	}
+}
+
+// The rules proved in Lean (Level7.lean, `federation_*`). Until 29 Nov 2026: a second factory of the
+// same name replaced the first, one with no language got in, and the pool had no limit; under
+// "load" a factory with ten builds or more scored 0 or less and was never chosen, even when it was
+// the only one that could build; "domain" boosted nothing more than "capability"; the pool was a
+// map, so ties, Factories and the broadcast results came in a random order; there was no Destroy.
+
+// entries gives the pool in order. The lock must be held.
+func (f *Federation) entries() []*FactoryEntry {
+	out := make([]*FactoryEntry, 0, len(f.order))
+	for _, n := range f.order {
+		out = append(out, f.pool[n])
+	}
+	return out
 }
 
 // AddFactory registers a factory in the pool.
@@ -190,8 +210,21 @@ func (f *Federation) AddFactory(name string, factory Factory, caps Capabilities)
 	if factory == nil {
 		return fmt.Errorf("factory must not be nil")
 	}
+	if len(caps.Languages) == 0 {
+		return fmt.Errorf("factory must declare at least one language")
+	}
+	caps.Languages = append([]string(nil), caps.Languages...)
+	caps.Levels = append([]int(nil), caps.Levels...)
 
 	f.mu.Lock()
+	if _, ok := f.pool[name]; ok {
+		f.mu.Unlock()
+		return fmt.Errorf("factory %q already exists", name)
+	}
+	if len(f.pool) >= f.config.MaxFactories {
+		f.mu.Unlock()
+		return fmt.Errorf("pool is full (max %d factories)", f.config.MaxFactories)
+	}
 	f.pool[name] = &FactoryEntry{
 		Name:         name,
 		Factory:      factory,
@@ -199,6 +232,7 @@ func (f *Federation) AddFactory(name string, factory Factory, caps Capabilities)
 		Health:       Healthy,
 		LastActive:   time.Now(),
 	}
+	f.order = append(f.order, name)
 	f.mu.Unlock()
 
 	f.events.emit(Event{Type: "factory:added", Message: name})
@@ -211,6 +245,12 @@ func (f *Federation) RemoveFactory(name string) bool {
 	_, ok := f.pool[name]
 	if ok {
 		delete(f.pool, name)
+		for i, n := range f.order {
+			if n == name {
+				f.order = append(f.order[:i:i], f.order[i+1:]...)
+				break
+			}
+		}
 	}
 	f.mu.Unlock()
 
@@ -220,70 +260,74 @@ func (f *Federation) RemoveFactory(name string) bool {
 	return ok
 }
 
-// Factories returns the names of all registered factories.
+// Factories returns the names of the factories, in the order they were added.
 func (f *Federation) Factories() []string {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	names := make([]string, 0, len(f.pool))
-	for name := range f.pool {
-		names = append(names, name)
-	}
-	return names
+	return append([]string{}, f.order...)
 }
 
-func (f *Federation) scoreFactory(entry *FactoryEntry, req RouteRequest) float64 {
-	if entry.Health == Offline {
-		return -1
-	}
+// Destroy empties the pool and drops every subscriber.
+func (f *Federation) Destroy() {
+	f.mu.Lock()
+	f.pool = make(map[string]*FactoryEntry)
+	f.order = nil
+	f.mu.Unlock()
+	f.events.mu.Lock()
+	f.events.subs = make(map[uint64]func(Event))
+	f.events.mu.Unlock()
+}
 
-	// Language match is required
-	langMatch := false
-	for _, l := range entry.Capabilities.Languages {
-		if l == req.Lang {
-			langMatch = true
-			break
+func contains[T comparable](xs []T, x T) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
 		}
 	}
-	if !langMatch {
-		return -1
-	}
+	return false
+}
 
-	score := 10.0 // base score for language match
-	for _, lv := range entry.Capabilities.Levels {
-		if lv == req.Level {
-			score += 10
-			break
-		}
+func eligible(entry *FactoryEntry, req RouteRequest) bool {
+	return entry.Health != Offline && contains(entry.Capabilities.Languages, req.Lang)
+}
+
+// scoreFactory: 10 for the language, 10 for the level, 20 for the domain (40 under "domain"), 5
+// less when degraded, and under "load" less by the builds already routed to it.
+func (f *Federation) scoreFactory(entry *FactoryEntry, req RouteRequest) int {
+	score := 10
+	if contains(entry.Capabilities.Levels, req.Level) {
+		score += 10
 	}
 	if req.Domain != "" && entry.Capabilities.Domain == req.Domain {
-		score += 20
+		if f.config.RoutingStrategy == "domain" {
+			score += 40
+		} else {
+			score += 20
+		}
 	}
 	if entry.Health == Degraded {
 		score -= 5
 	}
 	if f.config.RoutingStrategy == "load" {
-		score -= float64(entry.BuildCount)
+		score -= entry.BuildCount
 	}
 	return score
 }
 
-func (f *Federation) selectFactory(req RouteRequest) *FactoryEntry {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-
+// selectAndCount picks the first eligible factory with the best score and counts the build on it,
+// both under one lock; nil when none is eligible.
+func (f *Federation) selectAndCount(req RouteRequest) *FactoryEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var best *FactoryEntry
-	bestScore := -1.0
-
-	for _, entry := range f.pool {
-		s := f.scoreFactory(entry, req)
-		if s > bestScore {
-			bestScore = s
+	for _, entry := range f.entries() {
+		if eligible(entry, req) && (best == nil || f.scoreFactory(entry, req) > f.scoreFactory(best, req)) {
 			best = entry
 		}
 	}
-
-	if bestScore <= 0 {
-		return nil
+	if best != nil {
+		best.BuildCount++
+		best.LastActive = time.Now()
 	}
 	return best
 }
@@ -301,7 +345,7 @@ func (f *Federation) Route(ctx context.Context, req RouteRequest) (BuildResult, 
 	default:
 	}
 
-	entry := f.selectFactory(req)
+	entry := f.selectAndCount(req)
 	if entry == nil {
 		err := fmt.Errorf("no factory for %s/L%d/%s", req.Lang, req.Level, req.Primitive)
 		f.events.emit(Event{Type: "request:failed", Message: err.Error()})
@@ -313,11 +357,6 @@ func (f *Federation) Route(ctx context.Context, req RouteRequest) (BuildResult, 
 	}
 
 	f.events.emit(Event{Type: "request:routed", Message: entry.Name})
-
-	f.mu.Lock()
-	entry.BuildCount++
-	entry.LastActive = time.Now()
-	f.mu.Unlock()
 
 	result, err := entry.Factory.Build(ctx, req.Lang, req.Level, req.Primitive)
 	if err != nil {
@@ -337,13 +376,10 @@ func (f *Federation) Route(ctx context.Context, req RouteRequest) (BuildResult, 
 	}, nil
 }
 
-// Broadcast sends an update to all factories concurrently.
+// Broadcast sends an update to all factories concurrently; the results come in pool order.
 func (f *Federation) Broadcast(ctx context.Context, update BroadcastUpdate) []BroadcastResult {
 	f.mu.RLock()
-	entries := make([]*FactoryEntry, 0, len(f.pool))
-	for _, e := range f.pool {
-		entries = append(entries, e)
-	}
+	entries := f.entries()
 	f.mu.RUnlock()
 
 	f.events.emit(Event{
@@ -351,47 +387,31 @@ func (f *Federation) Broadcast(ctx context.Context, update BroadcastUpdate) []Br
 		Message: fmt.Sprintf("%s to %d factories", update.Type, len(entries)),
 	})
 
-	var mu sync.Mutex
-	results := make([]BroadcastResult, 0, len(entries))
+	results := make([]BroadcastResult, len(entries))
 	var wg sync.WaitGroup
-
-	for _, entry := range entries {
+	for i, entry := range entries {
 		wg.Add(1)
-		go func(entry *FactoryEntry) {
+		go func(i int, entry *FactoryEntry) {
 			defer wg.Done()
-			func() {
-				panicked := true
-				defer func() {
-					if panicked {
-						r := recover()
-						f.mu.Lock()
-						entry.Health = Degraded
-						f.mu.Unlock()
-						mu.Lock()
-						results = append(results, BroadcastResult{
-							Factory: entry.Name, Applied: false,
-							Error: fmt.Sprintf("%v", r),
-						})
-						mu.Unlock()
-					}
-				}()
-
-				if update.Type == "health-check" {
-					entry.Factory.Status()
+			defer func() {
+				if r := recover(); r != nil {
 					f.mu.Lock()
-					entry.Health = Healthy
+					entry.Health = Degraded
 					f.mu.Unlock()
+					results[i] = BroadcastResult{Factory: entry.Name, Applied: false, Error: fmt.Sprintf("%v", r)}
 				}
-				panicked = false
-				mu.Lock()
-				results = append(results, BroadcastResult{Factory: entry.Name, Applied: true})
-				mu.Unlock()
-				f.events.emit(Event{Type: "broadcast:applied", Message: entry.Name})
 			}()
-		}(entry)
+			if update.Type == "health-check" {
+				entry.Factory.Status()
+				f.mu.Lock()
+				entry.Health = Healthy
+				f.mu.Unlock()
+			}
+			results[i] = BroadcastResult{Factory: entry.Name, Applied: true}
+			f.events.emit(Event{Type: "broadcast:applied", Message: entry.Name})
+		}(i, entry)
 	}
 	wg.Wait()
-
 	return results
 }
 

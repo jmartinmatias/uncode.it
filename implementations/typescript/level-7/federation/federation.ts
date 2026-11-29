@@ -101,45 +101,34 @@ export function federation(config: FederationConfig = {}): Federation {
     }
   }
 
+  // The rules proved in Lean (Level7.lean, `federation_*`). Until 29 Nov 2026, under 'load' the
+  // busiest factory lost up to 10 points, so a degraded one that builds the language but not the
+  // level scored below 0 and was never chosen, even when it was the only one that could build;
+  // 'domain' boosted nothing more than 'capability'; the pool kept the caller's capabilities, so
+  // changing them afterwards changed the routing.
+
+  function eligible(entry: FactoryEntry, request: RouteRequest): boolean {
+    return entry.health !== 'offline' && entry.capabilities.languages.includes(request.lang)
+  }
+
+  /** 10 for the language, 10 for the level, 20 for the domain (40 under 'domain'), 5 less when
+   * degraded, and under 'load' less by the builds already routed to it. */
   function scoreFactory(entry: FactoryEntry, request: RouteRequest): number {
-    if (entry.health === 'offline') return -1
-
-    // Language match is required
-    if (!entry.capabilities.languages.includes(request.lang)) return -1
-
-    let score = 10 // base score for language match
-
-    // Level match
+    let score = 10
     if (entry.capabilities.levels.includes(request.level)) score += 10
-
-    // Domain match
-    if (request.domain && entry.capabilities.domain === request.domain) score += 20
-
-    // Health penalty
+    if (request.domain && entry.capabilities.domain === request.domain) score += routingStrategy === 'domain' ? 40 : 20
     if (entry.health === 'degraded') score -= 5
-
-    // Load balancing: prefer less busy factories (normalized)
-    if (routingStrategy === 'load') {
-      const maxBuildCount = Math.max(...Array.from(pool.values()).map(e => e.buildCount), 1)
-      score -= (entry.buildCount / maxBuildCount) * 10
-    }
-
+    if (routingStrategy === 'load') score -= entry.buildCount
     return score
   }
 
+  /** The first eligible factory with the best score; null when none is eligible. */
   function selectFactory(request: RouteRequest): FactoryEntry | null {
     let best: FactoryEntry | null = null
-    let bestScore = -Infinity
-
     for (const entry of pool.values()) {
-      const s = scoreFactory(entry, request)
-      if (s > bestScore) {
-        bestScore = s
-        best = entry
-      }
+      if (eligible(entry, request) && (best === null || scoreFactory(entry, request) > scoreFactory(best, request))) best = entry
     }
-
-    return bestScore > 0 ? best : null
+    return best
   }
 
   const instance: Federation = {
@@ -160,7 +149,7 @@ export function federation(config: FederationConfig = {}): Federation {
       pool.set(name, {
         name,
         factory: factoryInstance,
-        capabilities,
+        capabilities: { ...capabilities, languages: [...capabilities.languages], levels: [...(capabilities.levels ?? [])] },
         health: 'healthy',
         buildCount: 0,
         lastActive: Date.now(),

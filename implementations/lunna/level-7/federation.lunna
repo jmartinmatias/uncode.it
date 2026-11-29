@@ -1,0 +1,33 @@
+# federation: a factory with no name, a name already in the pool, no language or a full pool is
+# refused and changes nothing; a request goes to the first eligible factory (online, speaks the
+# language) with the best score, and nowhere only when none is eligible, whatever the load; the
+# route adds one build to that factory only; a health check makes the factories that fail degraded
+# and the others healthy. This is the model the Lean proofs use (federation section of
+# Level7.lean): names, languages, levels and domains are numbers, name 0 is the empty name and
+# domain 0 is none; strategy 0 is capability, 1 load, 2 domain.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn valid(max, pool, f) = f.name != 0 && any(pool, g => g.name == f.name) == false && len(f.langs) > 0 && len(pool) < max
+fn add(max, pool, f) = if valid(max, pool, f) then pool + [{builds: 0, domain: f.domain, health: 0, langs: f.langs, levels: f.levels, name: f.name}] else pool
+fn eligible(r, f) = f.health != 2 && in_list(f.langs, r.lang)
+fn score(s, r, f) = 10 + (if in_list(f.levels, r.level) then 10 else 0) + (if r.domain != 0 && f.domain == r.domain then if s == 2 then 40 else 20 else 0) - (if f.health == 1 then 5 else 0) - (if s == 1 then f.builds else 0)
+fn select(s, r, pool) = fold(pool, nothing, (b, f) => if eligible(r, f) && (b == nothing || score(s, r, f) > score(s, r, b)) then f else b)
+fn bump(f) = {builds: f.builds + 1, domain: f.domain, health: f.health, langs: f.langs, levels: f.levels, name: f.name}
+fn route(s, r, pool) = let c = select(s, r, pool) in if c == nothing then pool else map(pool, f => if f.name == c.name then bump(f) else f)
+fn sick(f, h) = {builds: f.builds, domain: f.domain, health: h, langs: f.langs, levels: f.levels, name: f.name}
+fn check(pool, fails) = map(pool, f => sick(f, if in_list(fails, f.name) then 1 else 0))
+fn total(pool) = fold(pool, 0, (a, f) => a + f.builds)
+fn nat(n) = if n < 0 then 0 - n else n
+fn fac(x) = {builds: 0, domain: x % 3, health: 0, langs: map(range(x % 3), j => (x + j) % 3), levels: map(range((x - x % 5) / 5 % 3), j => (x + j) % 3), name: (x - x % 7) / 7 % 6}
+fn req(x) = {domain: (x - x % 9) / 9 % 3, lang: x % 3, level: (x - x % 3) / 3 % 3}
+fn pool(seed) = let x = nat(seed) in fold(range(x % 9), [], (p, k) => let y = x * 37 + k * 13 in if y % 5 == 0 then route(x % 3, req(y), p) else if y % 5 == 1 then check(p, [y % 6]) else if y % 5 == 2 then map(p, f => if f.name == y % 6 then sick(f, 2) else f) else add(100, p, fac(y)))
+
+test "the case of the Lean runner" = let p = add(2, add(2, [], {builds: 0, domain: 5, health: 0, langs: [3, 4], levels: [0, 1], name: 1}), {builds: 0, domain: 0, health: 0, langs: [3], levels: [1], name: 2}) in let r = {domain: 0, lang: 3, level: 1} in len(add(2, p, {builds: 0, domain: 0, health: 0, langs: [3], levels: [], name: 4})) == 2 && select(1, r, p).name == 1 && select(1, r, route(1, r, p)).name == 2 && select(1, r, route(1, r, route(1, r, p))).name == 1
+law add(seed: Int, k: Int) = let p = pool(seed) in let f = fac(nat(k)) in (valid(3, p, f) || add(3, p, f) == p) && (valid(3, p, f) == false || len(add(3, p, f)) == len(p) + 1) proved "federation_add"
+law add_keeps(seed: Int, k: Int) = let p = add(3, pool(seed), fac(nat(k))) in all(range(len(p)), i => all(range(len(p)), j => i == j || nth(p, i).name != nth(p, j).name)) proved "federation_add_keeps"
+law route_none_iff(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in select(nat(x) % 3, r, p) == nothing == all(p, f => eligible(r, f) == false) proved "federation_route_none_iff"
+law route_best(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 in let c = select(s, r, p) in c == nothing || c.health != 2 && in_list(c.langs, r.lang) && all(p, g => eligible(r, g) == false || score(s, r, g) <= score(s, r, c)) proved "federation_route_best"
+law ties_to_first(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 in let c = select(s, r, p) in c == nothing || fold(p, {before: true, ok: true}, (a, g) => if a.before == false then a else if g.name == c.name then {before: false, ok: a.ok} else {before: true, ok: a.ok && (eligible(r, g) == false || score(s, r, g) < score(s, r, c))}).ok proved "federation_route_ties_to_first"
+law domain_match_wins(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 * 2 % 3 in let c = select(s, r, p) in s == 1 || r.domain == 0 || any(p, g => eligible(r, g) && g.domain == r.domain) == false || c.domain == r.domain proved "federation_domain_match_wins"
+law route_counts(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 in total(route(s, r, p)) == total(p) + (if select(s, r, p) == nothing then 0 else 1) proved "federation_route_counts"
+law broadcast(seed: Int, k: Int) = let p = check(pool(seed), [nat(k) % 6]) in all(p, f => f.health == (if f.name == nat(k) % 6 then 1 else 0)) proved "federation_broadcast"
