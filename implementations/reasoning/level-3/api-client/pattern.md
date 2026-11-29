@@ -63,3 +63,10 @@ The client handles all the messy details. Your research logic only deals with Ok
 
 ## Antidote
 An API client abstracts away the external system, which can create false confidence. The abstraction may hide important nuances: rate limits, eventual consistency, partial failures in batch operations, or semantics that differ subtly from what the clean interface suggests. Occasionally look behind the abstraction — read the external system's documentation directly, understand its failure modes, and don't assume the client handles everything.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`api_*`) on a model; implementations are tested against them.
+- **"No" is an answer:** a refusal (a client error) is not asked again.
+- **Ask again only after a breakdown,** and never more often than allowed.
+- **After enough breakdowns in a row, stop asking for a while,** even in the middle of a request; every breakdown counts toward that.
+

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 382 definitions and 823 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 388 definitions and 830 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 108 definitions, 126 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 114 definitions, 133 theorems.
 
 
 ### gate
@@ -1647,6 +1647,28 @@ Theorems:
 - `monitor_history_window`: The history is the last `w` readings, failures included, in order.
 - `monitor_history_bounded`: The history is never longer than the window.
 - Without a sentence (the name says it, or it is a helper step): `mTh1_last`, `take_append_take`, `keepLast_append`
+
+### api-client: retries, the circuit breaker, joining a URL
+
+
+Definitions:
+
+- `AOut`
+- `AOut.transient`
+- `AResult`
+- `aCall`: One call: tries left after this one `left`, failures in a row `f`.
+- `aTransients`
+- `aJoin`: Joining a base URL and a path: the base's trailing `/` and the path's leading `/` are dropped and one `/` put between them.
+
+Theorems:
+
+- `api_no_retry_on_client_error`: A client error is not tried again: one try, and the breaker's count goes back to 0.
+- `api_tries_bounded`: A call never reaches the service more than `retries + 1` times.
+- `api_open_refuses`: With the breaker open, a call is refused at once: no try reaches the service, nothing changes.
+- `api_retry_until_success`: Transient failures are tried again: after `n` of them, with tries enough and the breaker not reaching its threshold, a success is the result, after `n + 1` tries, and the count is back to 0.
+- `api_failure_counts_every_try`: When every try fails, the call gives the last failure, and the breaker counted each try.
+- `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
+- `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
 ## Level 4: keeper
 

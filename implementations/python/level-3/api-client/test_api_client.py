@@ -342,3 +342,80 @@ class TestCloneAndUse:
             await base.get('/x')    # should NOT trigger middleware
             await with_mw.get('/x') # SHOULD trigger middleware
         assert log == ['mw']
+
+
+def _serving(answers):
+    """A transport that answers from a list: 'o' 200, 'c' 404, 's' 503, 'n' network, 't' timeout."""
+    tries = []
+
+    def transport(url, method, headers, body, timeout_s):
+        tries.append(url)
+        a = answers.pop(0) if answers else 'o'
+        if a == 'n':
+            raise ConnectionError('refused')
+        if a == 't':
+            raise TimeoutError()
+        return {'o': 200, 'c': 404, 's': 503}[a], {}, {'v': 1}
+    return transport, tries
+
+
+class TestFixed29Nov2026:
+    """Found while writing the api-client's rules (BUGS rows 236-243)."""
+
+    @pytest.mark.asyncio
+    async def test_the_breaker_is_asked_before_every_try(self):
+        transport, tries = _serving(list('sss'))
+        c = create_api_client(base_url='http://svc', max_attempts=3, delay_ms=0, transport=transport,
+                              circuit_breaker=CircuitBreakerConfig(failure_threshold=2, reset_time_ms=10 ** 9))
+        r = await c.get('/x')
+        assert isinstance(r, Err) and r.error.code == 'CIRCUIT_OPEN' and len(tries) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_client_error_sets_the_breaker_count_back(self):
+        transport, tries = _serving(list('scs'))
+        c = create_api_client(base_url='http://svc', max_attempts=1, delay_ms=0, transport=transport,
+                              circuit_breaker=CircuitBreakerConfig(failure_threshold=2, reset_time_ms=10 ** 9))
+        codes = []
+        for _ in range(4):
+            r = await c.get('/x')
+            codes.append('ok' if isinstance(r, Ok) else r.error.code)
+        assert codes == ['HTTP_ERROR', 'HTTP_ERROR', 'HTTP_ERROR', 'ok']
+
+    @pytest.mark.asyncio
+    async def test_timeouts_are_tried_again(self):
+        transport, tries = _serving(list('tto'))
+        r = await create_api_client(base_url='http://svc', max_attempts=3, delay_ms=0, transport=transport).get('/x')
+        assert isinstance(r, Ok) and len(tries) == 3
+
+    @pytest.mark.asyncio
+    async def test_error_answers_go_through_the_response_middleware(self):
+        transport, _ = _serving(list('c'))
+        seen = []
+        mw = Middleware(response=lambda ctx: (seen.append(ctx.status), ctx)[1])
+        await create_api_client(base_url='http://svc', max_attempts=1, transport=transport).use(mw).get('/x')
+        assert seen == [404]
+
+    def test_query_and_join_as_in_typescript_and_go(self):
+        build = _api_client_mod._build_url
+        join = _api_client_mod._join_url
+        assert build('http://svc', {'q': "a b!'()*", 'f': True}) == 'http://svc?q=a%20b%21%27%28%29%2A&f=true'
+        assert join('http://svc//', '') == 'http://svc/' and join('http://svc/', '//x') == 'http://svc/x'
+
+    @pytest.mark.asyncio
+    async def test_a_slow_request_does_not_hold_up_other_tasks(self):
+        import time as _time
+        def slow(*a):
+            _time.sleep(0.2)
+            return 200, {}, {}
+        ticks = [0]
+        at_end = [0]
+        async def ticker():
+            for _ in range(30):
+                ticks[0] += 1
+                await asyncio.sleep(0.01)
+        async def call():
+            with patch.object(_api_client_mod, '_sync_http', slow):
+                await create_api_client(base_url='http://svc', max_attempts=1).get('/x')
+            at_end[0] = ticks[0]
+        await asyncio.gather(call(), ticker())
+        assert at_end[0] > 5

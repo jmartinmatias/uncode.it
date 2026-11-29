@@ -126,15 +126,21 @@ export interface ApiClientOptions {
 
 function joinUrl(base: string | undefined, path: string): string {
   if (!base) return path
-  return `${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`
+  // Every trailing and leading slash, as in Python and Go (until 29 Nov 2026 only one of each).
+  return `${base.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`
 }
+
+/** Every character but letters, digits and -._~ escaped, as Python and Go do (until 29 Nov 2026
+ * `!'()*` were left as they were). */
+const encodeQuery = (s: string): string =>
+  encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
 
 function buildUrl(url: string, params?: Record<string, unknown>): string {
   if (!params) return url
   const parts: string[] = []
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) {
-      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+      parts.push(`${encodeQuery(key)}=${encodeQuery(String(value))}`)
     }
   }
   return parts.length > 0 ? `${url}?${parts.join('&')}` : url
@@ -188,6 +194,17 @@ export interface Client {
 
 // ─── Factory ──────────────────────────────────────────────────────────────────
 
+const isTransientResult = (r: Result<unknown, ApiError>): boolean =>
+  r.kind === 'err' && (r.error.code === 'NETWORK_ERROR' || r.error.code === 'TIMEOUT' ||
+    (r.error.code === 'HTTP_ERROR' && r.error.status !== undefined && isTransientError(r.error.status)))
+
+class TransientResult extends Error {
+  constructor(public readonly result: Result<unknown, ApiError>) {
+    super('transient')
+    this.name = 'TransientResult'
+  }
+}
+
 class TransientHttpError extends Error {
   constructor(public readonly response: Response) {
     super(`Transient HTTP ${response.status}`)
@@ -219,7 +236,11 @@ export function apiClient(
   const cbHandle: CircuitBreakerHandle<FetchFn> | null = opts.circuitBreaker
     ? createCircuitBreaker<FetchFn>(
         async (url: string, init?: RequestInit): Promise<Response> => {
-          const res = await fetchImpl(url, init)
+          // The time limit is inside the breaker, so a timeout counts as a failure (until
+          // 29 Nov 2026 it was outside, and the breaker never saw it).
+          const res = opts.timeoutMs
+            ? await timeout(() => fetchImpl(url, init), opts.timeoutMs)
+            : await fetchImpl(url, init)
           if (res.status >= 500) throw new TransientHttpError(res)
           return res
         },
@@ -281,7 +302,7 @@ export function apiClient(
           ? () => cbHandle.call(reqCtx.url, fetchInit)
           : () => fetchImpl(reqCtx.url, fetchInit)
 
-        fetchResponse = opts.timeoutMs
+        fetchResponse = opts.timeoutMs && !cbHandle
           ? await timeout(doFetchCall, opts.timeoutMs)
           : await doFetchCall()
       } catch (e) {
@@ -328,28 +349,21 @@ export function apiClient(
     const maxAttempts = opts.retryOptions?.maxAttempts ?? 1
     const delayMs = opts.retryOptions?.delayMs ?? 100
 
+    // A 5xx, a network error or a timeout is tried again; when the tries run out the last
+    // answer is the result. Until 29 Nov 2026 a timeout was not tried again, and the result after
+    // the last try was a NETWORK_ERROR without the status and body of the 5xx that caused it.
     if (maxAttempts > 1) {
       try {
         return await retry(
           async () => {
             const r = await doSingleFetch()
-            if (r.kind === 'err' && r.error.code === 'HTTP_ERROR' && r.error.status !== undefined && isTransientError(r.error.status)) {
-              throw new Error(`Transient HTTP error: ${r.error.status}`)
-            }
-            if (r.kind === 'err' && r.error.code === 'NETWORK_ERROR') {
-              throw new Error(r.error.message)
-            }
+            if (isTransientResult(r)) throw new TransientResult(r)
             return r
           },
-          {
-            maxAttempts,
-            delayMs,
-            shouldRetry: (e: unknown) =>
-              e instanceof Error &&
-              (e.message.startsWith('Transient HTTP error:') || !e.message.startsWith('HTTP 4')),
-          },
+          { maxAttempts, delayMs, shouldRetry: (e: unknown) => e instanceof TransientResult },
         )
       } catch (e) {
+        if (e instanceof TransientResult) return e.result as Result<T, ApiError>
         return err<ApiError>({ code: 'NETWORK_ERROR', message: e instanceof Error ? e.message : 'Request failed after retries' })
       }
     }

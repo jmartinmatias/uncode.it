@@ -328,9 +328,11 @@ func (c *Client) Request(ctx context.Context, method, path string, opts RequestO
 	var lastErr error
 	for attempt := 0; attempt <= c.retries; attempt++ {
 		if attempt > 0 {
+			// WithBackoff(0) means no wait, as a delay of 0 does in Python and TypeScript (until
+			// 29 Nov 2026 it was taken as 200 ms).
 			backoff := c.backoffMs
-			if backoff <= 0 {
-				backoff = 200
+			if backoff < 0 {
+				backoff = 0
 			}
 			sleepMs := backoff
 			for i := 1; i < attempt; i++ {
@@ -357,7 +359,10 @@ func (c *Client) Request(ctx context.Context, method, path string, opts RequestO
 					return nil, err
 				}
 				lastErr = err
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				// A try that ran out of its own time is tried again, as in Python and TypeScript;
+				// only the caller's context ending stops the tries (until 29 Nov 2026 any timeout
+				// did).
+				if ctx.Err() != nil {
 					break
 				}
 				continue
@@ -375,7 +380,7 @@ func (c *Client) Request(ctx context.Context, method, path string, opts RequestO
 		resp, err := c.doSingleAttempt(ctx, method, fullURL, bodyReader, opts.Headers)
 		if err != nil {
 			lastErr = err
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if ctx.Err() != nil {
 				break
 			}
 			continue
@@ -511,7 +516,8 @@ func (c *Client) buildURL(path string, params map[string]string) string {
 		for k, val := range params {
 			v.Set(k, val)
 		}
-		u += "?" + v.Encode()
+		// Spaces as %20, as in Python and TypeScript (until 29 Nov 2026 '+'); keys sorted.
+		u += "?" + strings.ReplaceAll(v.Encode(), "+", "%20")
 	}
 	return u
 }

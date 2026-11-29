@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 70,
-  "theorems": 823,
-  "definitions": 382,
+  "bricks": 71,
+  "theorems": 830,
+  "definitions": 388,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -12061,6 +12061,144 @@
      "uses": [
       "Uncode.L3.MObs",
       "Uncode.L3.keepLast"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/api-client",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "api-client",
+   "plain": "Retries, the circuit breaker, joining a URL",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "AOut",
+     "full": "Uncode.L3.AOut",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "AOut.transient",
+     "full": "Uncode.L3.AOut.transient",
+     "says": "",
+     "uses": [
+      "Uncode.L3.AOut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "AResult",
+     "full": "Uncode.L3.AResult",
+     "says": "",
+     "uses": [
+      "Uncode.L3.AOut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aCall",
+     "full": "Uncode.L3.aCall",
+     "says": "One call: tries left after this one `left`, failures in a row `f`.",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AResult"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "api_no_retry_on_client_error",
+     "full": "Uncode.L3.api_no_retry_on_client_error",
+     "says": "A client error is not tried again: one try, and the breaker's count goes back to 0.",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AResult",
+      "Uncode.L3.aCall"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "api_tries_bounded",
+     "full": "Uncode.L3.api_tries_bounded",
+     "says": "A call never reaches the service more than `retries + 1` times.",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AResult",
+      "Uncode.L3.aCall"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "api_open_refuses",
+     "full": "Uncode.L3.api_open_refuses",
+     "says": "With the breaker open, a call is refused at once: no try reaches the service, nothing changes.",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AResult",
+      "Uncode.L3.aCall"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aTransients",
+     "full": "Uncode.L3.aTransients",
+     "says": "",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AOut.transient"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "api_retry_until_success",
+     "full": "Uncode.L3.api_retry_until_success",
+     "says": "Transient failures are tried again: after `n` of them, with tries enough and the breaker not reaching its threshold, a success is the result, after `n + 1` tries, and the count is back to 0.",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AOut.transient",
+      "Uncode.L3.AResult",
+      "Uncode.L3.aCall",
+      "Uncode.L3.aTransients"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "api_failure_counts_every_try",
+     "full": "Uncode.L3.api_failure_counts_every_try",
+     "says": "When every try fails, the call gives the last failure, and the breaker counted each try.",
+     "uses": [
+      "Uncode.L3.AOut",
+      "Uncode.L3.AResult",
+      "Uncode.L3.aCall"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aJoin",
+     "full": "Uncode.L3.aJoin",
+     "says": "Joining a base URL and a path: the base's trailing `/` and the path's leading `/` are dropped and one `/` put between them.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "api_join_one_slash",
+     "full": "Uncode.L3.api_join_one_slash",
+     "says": "However many slashes either side has, the result is the same: exactly one at the seam.",
+     "uses": [
+      "Uncode.L3.aJoin"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "api_join_keeps_the_path",
+     "full": "Uncode.L3.api_join_keeps_the_path",
+     "says": "The path is kept as it is after its leading slashes.",
+     "uses": [
+      "Uncode.L3.aJoin"
      ]
     }
    ],

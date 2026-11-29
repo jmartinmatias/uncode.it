@@ -2695,4 +2695,145 @@ theorem monitor_history_bounded (w : Nat) (xs : List MObs) : (keepLast w xs).len
 
 end monitor
 
+/-! ## api-client: retries, the circuit breaker, joining a URL
+
+A call is tried up to `retries + 1` times; each try gets an answer from the service: a success, a
+client error (4xx), or a transient failure (5xx, network, timeout). A success or a client error
+ends the call at once; a transient failure is tried again while tries are left. The circuit
+breaker (on when its threshold `k` is above 0) counts transient failures in a row across calls and
+tries, a success or a client error setting the count back to 0; with `k` of them in a row it is
+open, and a try is refused without reaching the service. The answers come from a list, in order.
+-/
+
+section apiclient
+
+inductive AOut where
+  | ok | c4 | s5 | net | tmo
+  deriving DecidableEq, Repr
+
+def AOut.transient : AOut → Bool
+  | .s5 | .net | .tmo => true
+  | _ => false
+
+inductive AResult where
+  | ok
+  | client
+  | failed (last : AOut)
+  | refused
+  deriving DecidableEq, Repr
+
+/-- One call: tries left after this one `left`, failures in a row `f`. The result, the failures in
+a row after it, the answers not used, and the tries that reached the service. -/
+def aCall (k : Nat) : Nat → Nat → List AOut → AResult × Nat × List AOut × Nat
+  | left, f, outs =>
+    if 0 < k ∧ k ≤ f then (.refused, f, outs, 0)
+    else match outs with
+      | [] => (.ok, 0, [], 1)
+      | .ok :: os => (.ok, 0, os, 1)
+      | .c4 :: os => (.client, 0, os, 1)
+      | o :: os =>
+        match left with
+        | 0 => (.failed o, f + 1, os, 1)
+        | l + 1 =>
+          let r := aCall k l (f + 1) os
+          (r.1, r.2.1, r.2.2.1, r.2.2.2 + 1)
+
+/-- A client error is not tried again: one try, and the breaker's count goes back to 0. -/
+theorem api_no_retry_on_client_error (k left f : Nat) (os : List AOut) (h : ¬ (0 < k ∧ k ≤ f)) :
+    aCall k left f (.c4 :: os) = (.client, 0, os, 1) := by
+  unfold aCall; simp [h]
+
+/-- A call never reaches the service more than `retries + 1` times. -/
+theorem api_tries_bounded (k : Nat) : ∀ (left f : Nat) (outs : List AOut), (aCall k left f outs).2.2.2 ≤ left + 1
+  | left, f, outs => by
+    unfold aCall
+    split
+    · simp
+    · split
+      · simp
+      · simp
+      · simp
+      · rename_i o os _ _
+        split
+        · simp
+        · rename_i l
+          have := api_tries_bounded k l (f + 1) os
+          simp only; omega
+
+/-- With the breaker open, a call is refused at once: no try reaches the service, nothing changes. -/
+theorem api_open_refuses (k left f : Nat) (outs : List AOut) (hk : 0 < k) (hf : k ≤ f) :
+    aCall k left f outs = (.refused, f, outs, 0) := by
+  unfold aCall; simp [hk, hf]
+
+def aTransients : List AOut → Prop
+  | [] => True
+  | o :: os => o.transient = true ∧ aTransients os
+
+/-- Transient failures are tried again: after `n` of them, with tries enough and the breaker not
+reaching its threshold, a success is the result, after `n + 1` tries, and the count is back to 0. -/
+theorem api_retry_until_success (k : Nat) : ∀ (bad : List AOut) (left f : Nat) (rest : List AOut),
+    aTransients bad → bad.length ≤ left → (k = 0 ∨ f + bad.length < k) →
+    aCall k left f (bad ++ .ok :: rest) = (.ok, 0, rest, bad.length + 1)
+  | [], left, f, rest, _, _, hk => by
+    unfold aCall
+    have : ¬ (0 < k ∧ k ≤ f) := by omega
+    simp [this]
+  | o :: bad, left, f, rest, ⟨ho, hb⟩, hl, hk => by
+    obtain ⟨l, rfl⟩ : ∃ l, left = l + 1 := ⟨left - 1, by simp at hl; omega⟩
+    have hk' : k = 0 ∨ f + 1 + bad.length < k := by simp at hk; omega
+    have ih := api_retry_until_success k bad l (f + 1) rest hb (by simp at hl; omega) hk'
+    have : ¬ (0 < k ∧ k ≤ f) := by simp at hk; omega
+    unfold aCall
+    cases o <;> simp [AOut.transient] at ho <;> simp [this, ih]
+
+/-- When every try fails, the call gives the last failure, and the breaker counted each try. -/
+theorem api_failure_counts_every_try (k : Nat) : ∀ (left f : Nat) (outs : List AOut),
+    (aCall k left f outs).1 = .failed (.s5) ∨ (aCall k left f outs).1 = .failed .net ∨
+      (aCall k left f outs).1 = .failed .tmo → (aCall k left f outs).2.1 = f + (aCall k left f outs).2.2.2
+  | left, f, outs => by
+    unfold aCall
+    split
+    · simp
+    · split
+      · simp
+      · simp
+      · simp
+      · rename_i o os _ _
+        split
+        · simp
+        · rename_i l
+          intro h
+          have := api_failure_counts_every_try k l (f + 1) os h
+          simp only at this ⊢; omega
+
+/-- Joining a base URL and a path: the base's trailing `/` and the path's leading `/` are dropped
+and one `/` put between them. -/
+def aJoin (base path : List Char) : List Char :=
+  (base.reverse.dropWhile (· = '/')).reverse ++ '/' :: path.dropWhile (· = '/')
+
+/-- However many slashes either side has, the result is the same: exactly one at the seam. -/
+theorem api_join_one_slash (base path : List Char) (i j : Nat) :
+    aJoin (base ++ List.replicate i '/') (List.replicate j '/' ++ path) = aJoin base path := by
+  unfold aJoin
+  congr 1
+  · rw [List.reverse_append, List.reverse_replicate]
+    congr 1
+    induction i with
+    | zero => rfl
+    | succ n ih => simp [List.replicate_succ, ih]
+  · congr 1
+    induction j with
+    | zero => rfl
+    | succ n ih => simp [List.replicate_succ, ih]
+
+/-- The path is kept as it is after its leading slashes. -/
+theorem api_join_keeps_the_path (base path : List Char) (h : path.head? ≠ some '/') :
+    aJoin base path = (base.reverse.dropWhile (· = '/')).reverse ++ '/' :: path := by
+  unfold aJoin
+  cases path with
+  | nil => rfl
+  | cons c cs => simp at h; simp [h]
+
+end apiclient
+
 end Uncode.L3

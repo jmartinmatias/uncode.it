@@ -684,3 +684,51 @@ func TestCircuitBreakerDoesNotCountClientErrors(t *testing.T) {
 		}
 	})
 }
+
+type answering struct {
+	answers []byte
+	urls    []string
+}
+
+func (a *answering) RoundTrip(r *http.Request) (*http.Response, error) {
+	a.urls = append(a.urls, r.URL.String())
+	c := byte('o')
+	if len(a.answers) > 0 {
+		c, a.answers = a.answers[0], a.answers[1:]
+	}
+	if c == 't' {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	status := map[byte]int{'o': 200, 'c': 404, 's': 503}[c]
+	return &http.Response{StatusCode: status, Body: http.NoBody, Header: http.Header{}, Request: r}, nil
+}
+
+// Found while writing the api-client's rules (29 Nov 2026, BUGS rows 236-243).
+func TestFixed29Nov2026(t *testing.T) {
+	t.Run("a try that runs out of its own time is tried again", func(t *testing.T) {
+		a := &answering{answers: []byte("to")}
+		c := New("http://svc", WithHTTPClient(&http.Client{Transport: a}), WithRetries(1), WithBackoff(0), WithTimeout(5))
+		if _, err := c.Get(context.Background(), "/x"); err != nil || len(a.urls) != 2 {
+			t.Errorf("expected a success on the second try, got %v after %d tries", err, len(a.urls))
+		}
+	})
+	t.Run("a backoff of 0 waits for nothing", func(t *testing.T) {
+		a := &answering{answers: []byte("sss")}
+		c := New("http://svc", WithHTTPClient(&http.Client{Transport: a}), WithRetries(2), WithBackoff(0))
+		start := time.Now()
+		c.Get(context.Background(), "/x")
+		if time.Since(start) > 100*time.Millisecond {
+			t.Errorf("three tries took %v", time.Since(start))
+		}
+	})
+	t.Run("spaces in the query are %20", func(t *testing.T) {
+		a := &answering{}
+		c := New("http://svc/", WithHTTPClient(&http.Client{Transport: a}))
+		c.Get(context.Background(), "//x", map[string]string{"q": "a b"})
+		if len(a.urls) != 1 || a.urls[0] != "http://svc/x?q=a%20b" {
+			t.Errorf("got %v", a.urls)
+		}
+	})
+}
+

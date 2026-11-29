@@ -1,0 +1,19 @@
+# api-client: retries, the circuit breaker, joining a URL. lunna has no network, so this is the
+# model the Lean proofs use (apiclient section of Level3.lean): a call is tried up to retries + 1
+# times; a success or a client error ends it, a transient failure is tried again; the breaker (on
+# when k > 0) counts transient failures in a row and refuses a try once there are k of them.
+fn transient(o) = o == "s5" || o == "net" || o == "tmo"
+fn first(xs) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == 0 then x else a.v}).v
+fn rest(xs) = filter(map(range(len(xs)), i => if i == 0 then nothing else nth(xs, i)), x => x != nothing)
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn call(k, left, f, outs) = if k > 0 && k <= f then {f: f, outs: outs, result: "refused", tries: 0} else if len(outs) == 0 then {f: 0, outs: [], result: "ok", tries: 1} else let o = first(outs) in if o == "ok" then {f: 0, outs: rest(outs), result: "ok", tries: 1} else if o == "c4" then {f: 0, outs: rest(outs), result: "client", tries: 1} else if left == 0 then {f: f + 1, outs: rest(outs), result: o, tries: 1} else let r = call(k, left - 1, f + 1, rest(outs)) in {f: r.f, outs: r.outs, result: r.result, tries: r.tries + 1}
+fn nat(n) = if n < 0 then 0 - n else n
+fn some_outs(seed, size) = map(range(nat(size) % 8), i => nth(["ok", "c4", "s5", "net", "tmo", "s5"], (nat(seed) * 5 + i * 3) % 6))
+
+test "a 503 then a 200 is a success after two tries" = call(0, 3, 0, ["s5", "ok"]) == {f: 0, outs: [], result: "ok", tries: 2}
+test "the breaker opens in the middle of a call" = call(2, 3, 0, ["s5", "s5", "s5"]).result == "refused"
+law no_retry_on_client_error(seed: Int, size: Int, left: Int) = call(0, nat(left) % 4, 0, ["c4"] + some_outs(seed, size)) == {f: 0, outs: some_outs(seed, size), result: "client", tries: 1} proved "api_no_retry_on_client_error"
+law tries_bounded(seed: Int, size: Int, k: Int, left: Int, f: Int) = call(nat(k) % 4, nat(left) % 4, nat(f) % 4, some_outs(seed, size)).tries <= nat(left) % 4 + 1 proved "api_tries_bounded"
+law open_refuses(seed: Int, size: Int, k: Int, left: Int) = let kk = nat(k) % 3 + 1 in call(kk, nat(left) % 4, kk, some_outs(seed, size)) == {f: kk, outs: some_outs(seed, size), result: "refused", tries: 0} proved "api_open_refuses"
+law retry_until_success(n: Int, left: Int) = let bad = map(range(nat(n) % 4), i => nth(["s5", "net", "tmo"], i % 3)) in call(0, len(bad) + nat(left) % 3, 0, bad + ["ok"]) == {f: 0, outs: [], result: "ok", tries: len(bad) + 1} proved "api_retry_until_success"
+law failure_counts_every_try(seed: Int, size: Int, k: Int, left: Int, f: Int) = let r = call(nat(k) % 4, nat(left) % 4, nat(f) % 3, some_outs(seed, size)) in transient(r.result) == false || r.f == nat(f) % 3 + r.tries proved "api_failure_counts_every_try"

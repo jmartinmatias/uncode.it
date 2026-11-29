@@ -3,7 +3,7 @@
  * Uses a simple mock fetch so no real network calls are made.
  */
 
-import { createApiClient, ok, err, ApiClient } from './api-client'
+import { apiClient, createApiClient, ok, err, ApiClient } from './api-client'
 
 // ─── Test harness ─────────────────────────────────────────────────────────────
 
@@ -332,6 +332,42 @@ async function run() {
     const client = createApiClient({ fetch: mockFetch, retryOptions: { maxAttempts: 1 } })
     await client.delete('/items/42')
     return capturedMethod === 'DELETE'
+  })
+
+  // Found while writing the api-client's rules (29 Nov 2026, BUGS rows 236-243).
+  const serving = (answers: string[]) => {
+    const seen: string[] = []
+    const fetch = async (u: string): Promise<Response> => {
+      seen.push(u)
+      const a = answers.shift() ?? 'o'
+      if (a === 'n') throw new TypeError('fetch failed')
+      if (a === 't') return new Promise<Response>(() => {})
+      const status = { o: 200, c: 404, s: 503 }[a as 'o' | 'c' | 's']
+      return new Response(JSON.stringify({ v: 1 }), { status, headers: { 'content-type': 'application/json' } })
+    }
+    return { fetch, seen }
+  }
+
+  await test('after the last try a 5xx is still an HTTP_ERROR with its status', async () => {
+    const { fetch } = serving(['s', 's'])
+    const r = await apiClient('http://svc', { fetch, retryOptions: { maxAttempts: 2, delayMs: 0 } }).get('/x')
+    return r.kind === 'err' && r.error.code === 'HTTP_ERROR' && r.error.status === 503
+  })
+
+  await test('a timeout is tried again, and counts for the breaker', async () => {
+    const a = serving(['t', 'o'])
+    const r = await apiClient('http://svc', { fetch: a.fetch, timeoutMs: 5, retryOptions: { maxAttempts: 2, delayMs: 0 } }).get('/x')
+    const b = serving(['t', 'o'])
+    const c = apiClient('http://svc', { fetch: b.fetch, timeoutMs: 5, circuitBreaker: { failureThreshold: 1, resetTimeMs: 1e9 } })
+    await c.get('/x')
+    const after = await c.get('/x')
+    return r.kind === 'ok' && a.seen.length === 2 && after.kind === 'err' && after.error.code === 'CIRCUIT_OPEN'
+  })
+
+  await test('slashes and query characters as in Python and Go', async () => {
+    const { fetch, seen } = serving(['o'])
+    await apiClient('http://svc//', { fetch }).get('//x', { q: "a b!'()*" })
+    return seen[0] === 'http://svc/x?q=a%20b%21%27%28%29%2A'
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

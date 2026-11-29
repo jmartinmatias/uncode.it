@@ -3,6 +3,7 @@
 
 pub mod cache;
 pub mod gate;
+pub mod api_client;
 pub mod middleware;
 pub mod monitor;
 pub mod pipeline;

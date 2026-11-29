@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, Union, runtime_checkable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 # ── Module loader ────────────────────────────────────────────────────────
@@ -170,20 +170,27 @@ class ApiClientOptions:
     max_attempts: int = 3
     delay_ms: float = 200
     circuit_breaker: Optional[CircuitBreakerConfig] = None
+    # What sends a request (added 29 Nov 2026, as TypeScript's `fetch` and Go's http.Client):
+    # (url, method, headers, body, timeout_s) -> (status, headers, body), sync or async. A
+    # TimeoutError it raises is a timeout; anything else it raises is a network error.
+    transport: Optional[Callable[..., Any]] = None
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
 def _join_url(base: Optional[str], path: str) -> str:
+    # One slash at the seam, also for an empty path, as in TypeScript and Go.
     if not base:
         return path
-    return f"{base.rstrip('/')}/{path.lstrip('/')}" if path else base.rstrip('/')
+    return f"{base.rstrip('/')}/{path.lstrip('/')}"
 
 
 def _build_url(url: str, params: Optional[Dict[str, Any]] = None) -> str:
     if not params:
         return url
-    filtered = {k: v for k, v in params.items() if v is not None}
-    return f"{url}?{urlencode(filtered)}" if filtered else url
+    # Spaces as %20 and every character but letters, digits and -._~ escaped, as TypeScript and
+    # Go now do; True and False as true and false (until 29 Nov 2026: '+', and 'True').
+    filtered = {k: (('true' if v else 'false') if isinstance(v, bool) else v) for k, v in params.items() if v is not None}
+    return f"{url}?{urlencode(filtered, quote_via=quote, safe='')}" if filtered else url
 
 
 def _auth_headers(auth: Auth) -> Dict[str, str]:
@@ -236,7 +243,7 @@ def _sync_http(
             body_err = json.loads(raw_err.decode()) if raw_err and 'json' in ct_err else raw_err.decode(errors='replace')
         except Exception:
             body_err = None
-        raise _HttpStatusError(exc.code, body_err, str(exc.reason)) from exc
+        return exc.code, dict(exc.headers), body_err
     except URLError as exc:
         raise _NetworkError(str(exc.reason)) from exc
     except socket.timeout as exc:
@@ -289,9 +296,12 @@ class ApiClient:
         o = opts or ApiClientOptions()
         cb = None
         if o.circuit_breaker is not None:
+            # Failures in a row count, however far apart, as in TypeScript and Go (until 29 Nov
+            # 2026 the breaker's 10 s window forgot older ones).
             cb = CircuitBreaker(CircuitBreakerOptions(
                 failure_threshold=o.circuit_breaker.failure_threshold,
                 timeout=o.circuit_breaker.reset_time_ms / 1000.0,
+                failure_timeout=float('inf'),
             ))
         return cls(o, [], cb)
 
@@ -335,14 +345,6 @@ class ApiClient:
     # ── Core request logic ───────────────────────────────────────────────
 
     async def _request(self, method: str, url: str, body: Any) -> Any:
-        # Circuit breaker gate
-        if self._cb is not None:
-            try:
-                if self._cb.get_state() == CircuitBreakerState.OPEN:
-                    return err(ApiError(code='CIRCUIT_OPEN', message='Circuit breaker is open'))
-            except Exception:
-                pass
-
         headers: Dict[str, str] = {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
@@ -361,46 +363,60 @@ class ApiClient:
 
         timeout_s = self._opts.timeout_ms / 1000.0
         last_error: Optional[ApiError] = None
+        transport = self._opts.transport or _sync_http
+        attempts = max(1, int(self._opts.max_attempts))
 
-        for attempt in range(1, self._opts.max_attempts + 1):
+        for attempt in range(1, attempts + 1):
+            # The breaker is asked before every try (until 29 Nov 2026 only before the first, so
+            # the tries after it reached a service the breaker had just opened on).
+            if self._cb is not None and self._cb.get_state() == CircuitBreakerState.OPEN:
+                return err(ApiError(code='CIRCUIT_OPEN', message='Circuit breaker is open'))
+            answered = False
             try:
-                status, resp_headers, resp_body = _sync_http(
-                    req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s,
-                )
-
+                # The default transport blocks, so it runs in a thread (until 29 Nov 2026 it ran on
+                # the event loop and held up every other task while it waited).
+                if transport is _sync_http:
+                    status, resp_headers, resp_body = await asyncio.to_thread(
+                        transport, req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s)
+                else:
+                    answer = transport(req_ctx.url, req_ctx.method, req_ctx.headers, req_ctx.body, timeout_s)
+                    status, resp_headers, resp_body = (await answer) if asyncio.iscoroutine(answer) else answer
+                answered = True
+            except _HttpStatusError as exc:
+                # A transport may also raise the status instead of returning it.
+                status, resp_headers, resp_body = exc.status, {}, exc.body
+                answered = True
+            except (_TimeoutError, TimeoutError, socket.timeout, asyncio.TimeoutError):
+                last_error = ApiError(code='TIMEOUT', message='Request timed out')
+                if self._cb is not None:
+                    self._cb._on_failure(Exception('timeout'))
+            except Exception as exc:
+                last_error = ApiError(code='NETWORK_ERROR', message=str(exc))
+                if self._cb is not None:
+                    self._cb._on_failure(exc)
+            if answered:
+                # Every answer goes through the response middleware, errors too, as in
+                # TypeScript and Go (until 29 Nov 2026 only successes did).
                 res_ctx = ResponseContext(status=status, headers=resp_headers, body=resp_body)
                 for mw in self._middleware:
                     if mw.response is not None:
                         r = mw.response(res_ctx)
                         res_ctx = (await r) if asyncio.iscoroutine(r) else r
-
+                if res_ctx.status < 500:
+                    # The service answered: for the breaker a client error is a success too
+                    # (until 29 Nov 2026 a 4xx was neither, so failures before it still counted).
+                    if self._cb is not None:
+                        self._cb._on_success(res_ctx.body)
+                    if res_ctx.status >= 400:
+                        return err(ApiError(code='HTTP_ERROR', message=f'HTTP {res_ctx.status}',
+                                            status=res_ctx.status, body=res_ctx.body))
+                    return ok(res_ctx.body)
+                last_error = ApiError(code='HTTP_ERROR', message=f'HTTP {res_ctx.status}',
+                                      status=res_ctx.status, body=res_ctx.body)
                 if self._cb is not None:
-                    self._cb._on_success(res_ctx.body)
-                return ok(res_ctx.body)
+                    self._cb._on_failure(Exception(f'HTTP {res_ctx.status}'))
 
-            except _HttpStatusError as exc:
-                if 400 <= exc.status < 500:
-                    return err(ApiError(code='HTTP_ERROR', message=str(exc), status=exc.status, body=exc.body))
-                last_error = ApiError(code='HTTP_ERROR', message=str(exc), status=exc.status, body=exc.body)
-                if self._cb is not None:
-                    self._cb._on_failure(exc)
-
-            except (_TimeoutError, asyncio.TimeoutError):
-                last_error = ApiError(code='TIMEOUT', message='Request timed out')
-                if self._cb is not None:
-                    self._cb._on_failure(Exception('timeout'))
-
-            except _NetworkError as exc:
-                last_error = ApiError(code='NETWORK_ERROR', message=str(exc))
-                if self._cb is not None:
-                    self._cb._on_failure(exc)
-
-            except Exception as exc:
-                last_error = ApiError(code='UNKNOWN', message=str(exc))
-                if self._cb is not None:
-                    self._cb._on_failure(exc)
-
-            if attempt < self._opts.max_attempts:
+            if attempt < attempts:
                 delay = self._opts.delay_ms * (2 ** (attempt - 1))
                 await asyncio.sleep(delay / 1000.0)
 
@@ -417,6 +433,7 @@ def create_api_client(
     max_attempts: int = 3,
     delay_ms: float = 200,
     circuit_breaker: Optional[CircuitBreakerConfig] = None,
+    transport: Optional[Callable[..., Any]] = None,
 ) -> ApiClient:
     """Create an ``ApiClient`` with the given configuration."""
     return ApiClient.create(ApiClientOptions(
@@ -427,6 +444,7 @@ def create_api_client(
         max_attempts=max_attempts,
         delay_ms=delay_ms,
         circuit_breaker=circuit_breaker,
+        transport=transport,
     ))
 
 
