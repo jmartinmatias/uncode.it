@@ -1,0 +1,22 @@
+# middleware: layers around a handler, each before and after the next. lunna has no exceptions, so
+# this is the model the Lean proofs use (middleware section of Level3.lean): a layer is a plan, and
+# running the chain gives the answer (a number, or nothing for an error) and the marks of the layers
+# entered and left. The innermost answer is the input itself.
+fn pass(a, b) = {a: a, b: b, kind: "pass"}
+fn stop(v) = {kind: "stop", v: v}
+fn fail_before() = {kind: "fail_before"}
+fn fail_after(a) = {a: a, kind: "fail_after"}
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn mw_run(ps, k, x) = if k >= len(ps) then {marks: [], out: x} else let p = nth(ps, k) in if p.kind == "pass" then let r = mw_run(ps, k + 1, x + p.a) in if r.out == nothing then {marks: [["e", k]] + r.marks, out: nothing} else {marks: [["e", k]] + r.marks + [["l", k]], out: r.out + p.b} else if p.kind == "stop" then {marks: [["e", k], ["l", k]], out: p.v} else if p.kind == "fail_before" then {marks: [["e", k]], out: nothing} else {marks: [["e", k]] + mw_run(ps, k + 1, x + p.a).marks, out: nothing}
+fn nat(n) = if n < 0 then 0 - n else n
+fn plan_of(seed, i) = let x = (i * 7 + nat(seed) * (i + 3)) % 8 in if x < 5 then pass(x, i) else if x == 5 then stop(40 + i) else if x == 6 then fail_before() else fail_after(i)
+fn some(seed, size) = map(range(nat(size) % 6), i => plan_of(seed, i))
+fn passes(size) = map(range(nat(size) % 6), i => pass(i, i + 1))
+fn sum(xs) = fold(xs, 0, (a, x) => a + x)
+
+test "the onion: in order on the way in, the other way out" = mw_run([pass(1, 10), pass(2, 20)], 0, 5) == {marks: [["e", 0], ["e", 1], ["l", 1], ["l", 0]], out: 38}
+test "a stop answers by itself" = mw_run([pass(1, 1), stop(7), pass(9, 9)], 0, 0) == {marks: [["e", 0], ["e", 1], ["l", 1], ["l", 0]], out: 8}
+law stop_runs_nothing_after(seed: Int, size: Int, v: Int, x: Int) = mw_run([stop(v)] + some(seed, size), 0, x) == mw_run([stop(v)], 0, x) proved "middleware_stop_runs_nothing_after"
+law failure_runs_nothing_after(seed: Int, size: Int, x: Int) = mw_run([fail_before()] + some(seed, size), 0, x) == mw_run([fail_before()], 0, x) proved "middleware_failure_runs_nothing_after"
+law onion(size: Int, x: Int) = let ps = passes(size) in let r = mw_run(ps, 0, nat(x)) in r.out == nat(x) + sum(map(ps, p => p.a)) + sum(map(ps, p => p.b)) && r.marks == map(range(len(ps)), i => ["e", i]) + map(range(len(ps)), i => ["l", len(ps) - 1 - i]) proved "middleware_onion"
+law error_comes_out(seed: Int, size: Int, a: Int, b: Int, x: Int) = let rest = some(seed, size) in mw_run(rest, 0, nat(x) + nat(a)).out != nothing || mw_run([pass(nat(a), nat(b))] + rest, 0, nat(x)).out == nothing proved "middleware_error_comes_out"

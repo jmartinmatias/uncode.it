@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 66,
-  "theorems": 795,
-  "definitions": 341,
+  "bricks": 67,
+  "theorems": 799,
+  "definitions": 347,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11288,6 +11288,115 @@
       "Uncode.L3.sSet",
       "Uncode.L3.sState",
       "Uncode.L3.sUndo"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/middleware",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "middleware",
+   "plain": "Layers around a handler, each before and after the next",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "MPlan",
+     "full": "Uncode.L3.MPlan",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MMark",
+     "full": "Uncode.L3.MMark",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "mwRun",
+     "full": "Uncode.L3.mwRun",
+     "says": "Run layers numbered from `k` on input `x`: the answer and what happened, in order.",
+     "uses": [
+      "Uncode.L3.MMark",
+      "Uncode.L3.MPlan"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "middleware_stop_runs_nothing_after",
+     "full": "Uncode.L3.middleware_stop_runs_nothing_after",
+     "says": "A layer that stops answers by itself: what comes after it is never run and changes nothing.",
+     "uses": [
+      "Uncode.L3.MMark",
+      "Uncode.L3.MPlan",
+      "Uncode.L3.mwRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "middleware_failure_runs_nothing_after",
+     "full": "Uncode.L3.middleware_failure_runs_nothing_after",
+     "says": "A layer that fails before calling the next: what comes after it is never run.",
+     "uses": [
+      "Uncode.L3.MMark",
+      "Uncode.L3.MPlan",
+      "Uncode.L3.mwRun"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mAllPass",
+     "full": "Uncode.L3.mAllPass",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MPlan"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mSumA",
+     "full": "Uncode.L3.mSumA",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MPlan"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mSumB",
+     "full": "Uncode.L3.mSumB",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MPlan"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "middleware_onion",
+     "full": "Uncode.L3.middleware_onion",
+     "says": "The onion: when every layer passes on, each is entered in order and left in the reverse order, and the answer is the input with every change on the way in and on the way out.",
+     "uses": [
+      "Uncode.L3.MMark",
+      "Uncode.L3.MPlan",
+      "Uncode.L3.mAllPass",
+      "Uncode.L3.mSumA",
+      "Uncode.L3.mSumB",
+      "Uncode.L3.mwRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "middleware_error_comes_out",
+     "full": "Uncode.L3.middleware_error_comes_out",
+     "says": "An error inside comes out as an error: a layer that passes on answers none when the next does, and is not left normally.",
+     "uses": [
+      "Uncode.L3.MMark",
+      "Uncode.L3.MPlan",
+      "Uncode.L3.mwRun"
      ]
     }
    ],

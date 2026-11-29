@@ -57,3 +57,9 @@ Adding a new concern (say, conflict-of-interest checking) means inserting one ne
 
 ## Antidote
 Middleware separates concerns but also hides them. When reasoning goes wrong, you have to trace through multiple invisible layers to find the issue. If the pre/post-processing is essential to understanding the core logic (not just a cross-cutting concern), it belongs in the core, not in a hidden wrapper. Middleware is for genuinely orthogonal concerns, not for decomposing tightly coupled logic.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`middleware_*`) on a model; implementations are tested against them.
+- **Layers are an onion:** in from the outside, out from the inside, each undoing or adding in reverse order.
+- **A layer that answers by itself, or fails, ends the trip inward:** nothing beyond it runs.
+- **A failure deep inside reaches the outside as a failure,** and no layer pretends it finished.

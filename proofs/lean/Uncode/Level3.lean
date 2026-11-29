@@ -2086,4 +2086,124 @@ theorem store_undo_after_set (cap : Nat) (hc : 2 ≤ cap) (h : SHist) (v : Nat) 
 
 end store
 
+/-! ## middleware: layers around a handler, each before and after the next
+
+A chain is a list of layers, outermost first; the innermost answer is the input itself. Each layer
+does one of four things: passes on (changing the input on the way in and the output on the way
+out), stops and answers by itself without calling the next, fails before calling the next, or
+calls the next and then fails. The model records which layers were entered and which were left
+normally, and the answer: a number, or none for an error.
+-/
+
+section middleware
+
+inductive MPlan where
+  | pass (a b : Nat)
+  | stop (v : Nat)
+  | failBefore
+  | failAfter (a : Nat)
+
+inductive MMark where
+  | enter (k : Nat)
+  | leave (k : Nat)
+  deriving DecidableEq, Repr
+
+/-- Run layers numbered from `k` on input `x`: the answer and what happened, in order. -/
+def mwRun : List MPlan → Nat → Nat → Option Nat × List MMark
+  | [], _, x => (some x, [])
+  | .pass a b :: rest, k, x =>
+      let r := mwRun rest (k + 1) (x + a)
+      match r.1 with
+      | some y => (some (y + b), [.enter k] ++ r.2 ++ [.leave k])
+      | none => (none, [.enter k] ++ r.2)
+  | .stop v :: _, k, _ => (some v, [.enter k, .leave k])
+  | .failBefore :: _, k, _ => (none, [.enter k])
+  | .failAfter a :: rest, k, x => (none, [.enter k] ++ (mwRun rest (k + 1) (x + a)).2)
+
+/-- A layer that stops answers by itself: what comes after it is never run and changes nothing. -/
+theorem middleware_stop_runs_nothing_after (v k x : Nat) (rest rest' : List MPlan) :
+    mwRun (.stop v :: rest) k x = mwRun (.stop v :: rest') k x := rfl
+
+/-- A layer that fails before calling the next: what comes after it is never run. -/
+theorem middleware_failure_runs_nothing_after (k x : Nat) (rest rest' : List MPlan) :
+    mwRun (.failBefore :: rest) k x = mwRun (.failBefore :: rest') k x := rfl
+
+def mAllPass : List MPlan → Prop
+  | [] => True
+  | .pass _ _ :: rest => mAllPass rest
+  | _ :: _ => False
+
+def mSumA : List MPlan → Nat
+  | .pass a _ :: rest => a + mSumA rest
+  | _ => 0
+
+def mSumB : List MPlan → Nat
+  | .pass _ b :: rest => b + mSumB rest
+  | _ => 0
+
+/-- The onion: when every layer passes on, each is entered in order and left in the reverse order,
+and the answer is the input with every change on the way in and on the way out. -/
+theorem middleware_onion (ps : List MPlan) (hp : mAllPass ps) (k x : Nat) :
+    mwRun ps k x = (some (x + mSumA ps + mSumB ps),
+                   (List.range ps.length).map (fun i => MMark.enter (k + i)) ++
+                   ((List.range ps.length).map (fun i => MMark.leave (k + i))).reverse) := by
+  induction ps generalizing k x with
+  | nil => simp [mwRun, mSumA, mSumB]
+  | cons p rest ih =>
+    cases p with
+    | pass a b =>
+      have ih' := ih hp (k + 1) (x + a)
+      simp only [mwRun, ih', mSumA, mSumB, List.length_cons]
+      refine Prod.ext ?_ ?_
+      · simp only; congr 1; omega
+      · simp only [List.range_succ_eq_map, List.map_cons, List.map_map, List.reverse_cons, List.cons_append,
+          List.append_assoc]
+        have e : ∀ i, k + 1 + i = k + (i + 1) := fun i => by omega
+        simp [Function.comp_def, e]
+    | stop v => exact absurd hp (by simp [mAllPass])
+    | failBefore => exact absurd hp (by simp [mAllPass])
+    | failAfter a => exact absurd hp (by simp [mAllPass])
+
+/-- An error inside comes out as an error: a layer that passes on answers none when the next does,
+and is not left normally. -/
+theorem middleware_error_comes_out (a b k x : Nat) (rest : List MPlan) (h : (mwRun rest (k + 1) (x + a)).1 = none) :
+    (mwRun (.pass a b :: rest) k x).1 = none ∧ MMark.leave k ∉ (mwRun (.pass a b :: rest) k x).2 := by
+  simp only [mwRun, h]
+  refine ⟨trivial, ?_⟩
+  simp only [List.mem_append, List.mem_singleton, reduceCtorEq, false_or]
+  intro hm
+  -- the marks of the layers inside are numbered from k + 1
+  have inside : ∀ (ps : List MPlan) (j y : Nat), ∀ m ∈ (mwRun ps j y).2, ∀ i, (m = .enter i ∨ m = .leave i) → j ≤ i := by
+    intro ps
+    induction ps with
+    | nil => intro j y m hm; simp [mwRun] at hm
+    | cons q qs ihq =>
+      intro j y m hm i hi
+      cases q with
+      | pass a' b' =>
+        simp only [mwRun] at hm
+        split at hm
+        · simp only [List.mem_append, List.mem_singleton] at hm
+          rcases hm with (rfl | hm) | rfl
+          · rcases hi with h | h <;> cases h; omega
+          · have := ihq (j + 1) (y + a') m hm i hi; omega
+          · rcases hi with h | h <;> cases h; omega
+        · simp only [List.mem_append, List.mem_singleton] at hm
+          rcases hm with rfl | hm
+          · rcases hi with h | h <;> cases h; omega
+          · have := ihq (j + 1) (y + a') m hm i hi; omega
+      | stop v => simp only [mwRun, List.mem_cons, List.not_mem_nil, or_false] at hm
+                  rcases hm with rfl | rfl <;> rcases hi with h | h <;> cases h <;> omega
+      | failBefore => simp only [mwRun, List.mem_cons, List.not_mem_nil, or_false] at hm
+                      subst hm; rcases hi with h | h <;> cases h; omega
+      | failAfter a' =>
+        simp only [mwRun, List.mem_append, List.mem_singleton] at hm
+        rcases hm with rfl | hm
+        · rcases hi with h | h <;> cases h; omega
+        · have := ihq (j + 1) (y + a') m hm i hi; omega
+  have := inside rest (k + 1) (x + a) _ hm k (Or.inr rfl)
+  omega
+
+end middleware
+
 end Uncode.L3

@@ -371,6 +371,7 @@ From here on each brick's findings are written down in three classes at the time
 | 209 | store | 3 | Python | Concurrent updates were lost: the store had no lock, and four threads each adding 1 twenty thousand times lost 9,600 to 17,900 of the 80,000 updates. Every change now holds a reentrant lock. | same | A | SPEC: "Thread-safe: concurrent updates are serialized". | RC158 | reading, while writing the store's rules, then a repro. |
 | 210 | store | 3 | Python | No history limit, although the spec describes one: the undo history grew without end. `store(initial, max_history=n)` added. | same | C | SPEC: "configurable max history size". | RC159 | reading, while writing the store's rules. |
 | 211 | store | 3 | Go | A transaction that calls `Set` or `Update` on the same store waits for ever: `Transaction` holds the lock while the function runs, and the lock is not reentrant. The code's comment said such calls were fine. **Not fixed:** the comment now says to change the state through the pointer only; making nested calls work changes how a Go transaction is written. | the comment | A | SPEC: "Transaction: multiple updates within fn → single subscriber notification at end". | RC160 | reading, while writing the store's rules, then a repro (it hung). |
+| 212 | middleware | 3 | Go | A layer or the handler that panicked took the panic up to the caller of `Run`, instead of stopping the chain with an error. `Run` now recovers it and gives `ErrPanicked`. | same | A | SPEC: "If middleware throws, chain stops, error captured". | RC161 | reading, while writing the middleware's rules, then a repro. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
@@ -415,4 +416,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these one hundred and thirty-eight: 211 items; A 76, B 112, C 4, L 19; 160 distinct root causes.
+Running figures with these one hundred and thirty-nine: 212 items; A 77, B 112, C 4, L 19; 161 distinct root causes.

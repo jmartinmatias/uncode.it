@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 341 definitions and 795 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 347 definitions and 799 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 67 definitions, 98 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 73 definitions, 102 theorems.
 
 
 ### gate
@@ -1545,6 +1545,25 @@ Theorems:
 - `store_redo_takes_back_undo`: An undo that moves is taken back by a redo: the store is where it was.
 - `store_undo_after_set`: A set followed by an undo is back in the state before it, when the history keeps at least two.
 - Without a sentence (the name says it, or it is a helper step): `sSet_length`
+
+### middleware: layers around a handler, each before and after the next
+
+
+Definitions:
+
+- `MPlan`
+- `MMark`
+- `mwRun`: Run layers numbered from `k` on input `x`: the answer and what happened, in order.
+- `mAllPass`
+- `mSumA`
+- `mSumB`
+
+Theorems:
+
+- `middleware_stop_runs_nothing_after`: A layer that stops answers by itself: what comes after it is never run and changes nothing.
+- `middleware_failure_runs_nothing_after`: A layer that fails before calling the next: what comes after it is never run.
+- `middleware_onion`: The onion: when every layer passes on, each is entered in order and left in the reverse order, and the answer is the input with every change on the way in and on the way out.
+- `middleware_error_comes_out`: An error inside comes out as an error: a layer that passes on answers none when the next does, and is not left normally.
 
 ## Level 4: keeper
 

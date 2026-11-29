@@ -6,7 +6,11 @@
 // context-aware.
 package middleware
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
 // Handler processes input and returns output or error.
 type Handler[I, O any] func(context.Context, I) (O, error)
@@ -42,7 +46,17 @@ func (c *Chain[I, O]) Run(input I) (O, error) {
 
 // RunWithContext executes the chain. Middleware are applied in onion order:
 // the first Use'd middleware is outermost (called first, returns last).
-func (c *Chain[I, O]) RunWithContext(ctx context.Context, input I) (O, error) {
+//
+// A layer or handler that panics stops the chain, and the panic comes back as an error, as a
+// throw does in TypeScript and Python (SPEC: "If middleware throws, chain stops, error captured").
+// Until 29 Nov 2026 the panic went on up to the caller of Run.
+func (c *Chain[I, O]) RunWithContext(ctx context.Context, input I) (out O, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero O
+			out, err = zero, fmt.Errorf("%w: %v", ErrPanicked, p)
+		}
+	}()
 	cur := c.handler
 	for i := len(c.mw) - 1; i >= 0; i-- {
 		mw := c.mw[i]
@@ -53,6 +67,9 @@ func (c *Chain[I, O]) RunWithContext(ctx context.Context, input I) (O, error) {
 	}
 	return cur(ctx, input)
 }
+
+// ErrPanicked is the error Run gives when a layer or the handler panicked.
+var ErrPanicked = errors.New("middleware: a layer panicked")
 
 // Compose merges multiple chains into one. Middleware are applied left to right
 // (first chain's middleware are outermost). The handler from the last chain

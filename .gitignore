@@ -24,3 +24,4 @@ scripts/queue_diff_go/queue_diff_go
 scripts/worker_diff_go/worker_diff_go
 scripts/cache_diff_go/cache_diff_go
 scripts/store_diff_go/store_diff_go
+scripts/middleware_diff_go/middleware_diff_go

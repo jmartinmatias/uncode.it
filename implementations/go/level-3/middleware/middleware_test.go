@@ -360,3 +360,19 @@ func TestDifferentInputOutputTypes(t *testing.T) {
 		}
 	})
 }
+
+// Until 29 Nov 2026 a layer that panicked took the panic up to the caller of Run, instead of
+// stopping the chain with an error (SPEC: "If middleware throws, chain stops, error captured").
+func TestALayerThatPanicsStopsTheChainWithAnError(t *testing.T) {
+	inner := false
+	c := New(func(ctx context.Context, n int) (int, error) { inner = true; return n, nil }).
+		Use(func(ctx context.Context, n int, next Handler[int, int]) (int, error) { panic("boom") })
+	v, err := c.Run(1)
+	if !errors.Is(err, ErrPanicked) || v != 0 || inner {
+		t.Fatalf("got %v, %v, inner ran: %v", v, err, inner)
+	}
+	h := New(func(ctx context.Context, n int) (int, error) { panic("in the handler") })
+	if _, err := h.Run(1); !errors.Is(err, ErrPanicked) {
+		t.Fatalf("a panicking handler: %v", err)
+	}
+}
