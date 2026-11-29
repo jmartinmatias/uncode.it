@@ -373,6 +373,20 @@ console.log(`\n${'='.repeat(50)}`)
   assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that throws does not stop the others or the call')
 }
 
+// Added 29 Nov 2026: the list is copied before it is gone over, so a listener that unsubscribes itself
+// does not make the next one skipped. With one first, the next listener hears what it hears alone.
+{
+  const heard = (selfFirst: boolean): number => {
+    let n = 0
+    const f = () => { n++ }
+    const o = observer({ patternThreshold: 2 }); const E = 'pattern:detected'
+    if (selfFirst) { const u = o.on(E, () => { u() }) }; o.on(E, f)
+    o.addEcosystem(makeEcosystem('eco-self', [makePrimitive({ name: 'a', composesFrom: ['x', 'y'] }), makePrimitive({ name: 'b', composesFrom: ['x', 'y'] })]))
+    o.analyze(); o.destroy(); return n
+  }
+  assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that unsubscribes itself does not make the next one skipped')
+}
+
 console.log(`observer tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

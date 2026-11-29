@@ -275,6 +275,19 @@ async function run() {
     return n === 1
   })
 
+  // Added 29 Nov 2026: the list is copied before it is gone over, so a listener that unsubscribes itself
+  // does not make the next one skipped.
+  await test('a listener that unsubscribes itself does not make the next one skipped', async () => {
+    let n = 0
+    const f = () => { n++ }
+    let u = () => {}
+    const self = () => { u() }
+    const reg = registry()
+    u = reg.on('primitive:published', self); reg.on('primitive:published', f)
+    reg.publish(makePrimitive('identity'))
+    return n === 1
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

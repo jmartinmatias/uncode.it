@@ -16,6 +16,7 @@ Composes from:
 
 from __future__ import annotations
 
+import logging
 import threading
 import sys
 import os
@@ -135,7 +136,10 @@ class DerivedStream:
         if not _shallow_equal(new_value, self._last_value) and new_value is not self._last_value:
             self._last_value = new_value
             for fn in list(self._subscribers):
-                fn(new_value)
+                try:
+                    fn(new_value)
+                except Exception as exc:  # as in _notify
+                    logging.getLogger(__name__).warning("Error in store subscriber: %s", exc)
 
     def get(self) -> Any:
         return self._last_value
@@ -184,8 +188,14 @@ class Store:
     # ── Internal helpers ────────────────────────────────────────────────────
 
     def _notify(self) -> None:
+        # A subscriber that raises does not stop the others or the change that told them, as in Go
+        # (logged, as the emitter does). Until 29 Nov 2026 the error came out of the change after it
+        # was made, and the subscribers after it were not told.
         for fn in list(self._subscribers):
-            fn(self._state)
+            try:
+                fn(self._state)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Error in store subscriber: %s", exc)
 
     def _push_history(self, new_state: Any) -> None:
         # Truncate redo history

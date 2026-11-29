@@ -257,6 +257,29 @@ async function run() {
     return a === 1 && b === 1
   })
 
+  // Added 29 Nov 2026: a subscriber that throws does not stop the others or the change, as in Go;
+  // and one that unsubscribes itself does not make the next one skipped.
+  await test('a subscriber that throws does not stop the others or the set', () => {
+    const s = store({ n: 0 })
+    let a = 0, b = 0
+    s.subscribe(() => { throw new Error('subscriber fault') })
+    s.subscribe(() => { a++ })
+    const d = s.select(st => st.n)
+    d.subscribe(() => { throw new Error('subscriber fault') })
+    d.subscribe(() => { b++ })
+    try { s.set({ n: 1 }) } catch { return false }
+    return a === 1 && b === 1 && s.get().n === 1
+  })
+
+  await test('a subscriber that unsubscribes itself does not make the next one skipped', () => {
+    const s = store({ n: 0 })
+    let a = 0
+    const u = s.subscribe(() => { u() })
+    s.subscribe(() => { a++ })
+    s.set({ n: 1 })
+    return a === 1
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

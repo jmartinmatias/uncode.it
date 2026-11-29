@@ -37,3 +37,20 @@ def test_selected_stream_subscribe():
     unsub()
     s.set({'n': 1})
     assert calls == [1]
+
+
+def test_a_subscriber_that_raises_does_not_stop_the_others_or_the_set():
+    # Added 29 Nov 2026, as in Go.
+    s = _mod.store({'n': 0})
+    calls, derived = [], []
+
+    def bad(_):
+        raise RuntimeError('subscriber fault')
+
+    s.subscribe(bad)
+    s.subscribe(lambda st: calls.append(st))
+    d = s.select(lambda st: st['n'])
+    d.subscribe(bad)
+    d.subscribe(lambda v: derived.append(v))
+    s.set({'n': 1})
+    assert len(calls) == 1 and derived == [1] and s.get() == {'n': 1}

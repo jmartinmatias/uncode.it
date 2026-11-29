@@ -330,6 +330,19 @@ async function run() {
     return n === 1
   })
 
+  // Added 29 Nov 2026: the list is copied before it is gone over, so a listener that unsubscribes itself
+  // does not make the next one skipped.
+  await test('a listener that unsubscribes itself does not make the next one skipped', async () => {
+    let n = 0
+    const f = () => { n++ }
+    let u = () => {}
+    const self = () => { u() }
+    const fa = factory(minimalConfig({ builderAgent: scoringBuilder(1.0), evaluatorAgent: scoringEvaluator(0.9) }))
+    u = fa.on('build:start', self); fa.on('build:start', f)
+    await fa.build('typescript', 0, 'identity')
+    return n === 1
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

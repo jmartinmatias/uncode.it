@@ -102,8 +102,13 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
   const computedCache = new Map<string, { value: unknown; lastState: S }>()
   let inTransaction = false
 
+  // A subscriber that throws does not stop the others or the change that told them, as in Go; and
+  // the list is copied, so a subscriber that unsubscribes does not make the next one skipped. Until
+  // 29 Nov 2026 the error came out of set, update, undo or redo, after the change was made.
   const notify = (): void => {
-    for (const fn of subscribers) fn(state)
+    for (const fn of [...subscribers]) {
+      try { fn(state) } catch { /* dropped, as in Go */ }
+    }
   }
 
   const pushHistory = (newState: S): void => {
@@ -156,7 +161,9 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
         const newValue = selectorFn(newState)
         if (newValue !== lastValue && !shallowEqual(newValue as unknown, lastValue as unknown)) {
           lastValue = newValue
-          for (const fn of derivedSubs) fn(newValue)
+          for (const fn of [...derivedSubs]) {
+            try { fn(newValue) } catch { /* dropped, as in notify */ }
+          }
         }
       })
 
