@@ -217,10 +217,12 @@ export function queue<T>(options: QueueOptions = {}): Queue<T> {
     },
 
     consume(handler: MessageHandler<T>): Unsubscribe {
-      consumers.push(handler)
+      // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+      const entry: MessageHandler<T> = (x) => handler(x)
+      consumers.push(entry)
       scheduleProcess()
       return () => {
-        const idx = consumers.indexOf(handler)
+        const idx = consumers.indexOf(entry)
         if (idx !== -1) consumers.splice(idx, 1)
       }
     },

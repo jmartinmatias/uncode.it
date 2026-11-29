@@ -193,6 +193,18 @@ async function run() {
   })
 
   // ---- Summary ----
+  // Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
+  // twice changes nothing more. Until this day one function subscribed twice lost both subscriptions
+  // when one unsubscribe was called twice.
+  await test('one unsubscribe called twice leaves the other subscription', async () => {
+    let n = 0
+    const f = () => { n++ }
+    const fed = federation()
+    const u = fed.on('factory:added', f); fed.on('factory:added', f); u(); u()
+    fed.addFactory('ts', makeFactory(), { languages: ['typescript'], levels: [0] })
+    return n === 1
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

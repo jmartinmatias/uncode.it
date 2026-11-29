@@ -242,6 +242,21 @@ async function run() {
     return emissions === 1
   })
 
+  // Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
+  // twice changes nothing more. Until this day one function subscribed twice lost both subscriptions
+  // when one unsubscribe was called twice.
+  await test('one unsubscribe called twice leaves the other subscription (store and select)', () => {
+    const s = store({ n: 0 })
+    let a = 0, b = 0
+    const f = () => { a++ }
+    const g = () => { b++ }
+    const u = s.subscribe(f); s.subscribe(f); u(); u()
+    const d = s.select(st => st.n)
+    const v = d.subscribe(g); d.subscribe(g); v(); v()
+    s.set({ n: 1 })
+    return a === 1 && b === 1
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

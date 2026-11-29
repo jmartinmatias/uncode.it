@@ -601,11 +601,13 @@ class Empathy:
         """
         if event not in self._handlers:
             self._handlers[event] = []
-        self._handlers[event].append(fn)
+        # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
+        self._handlers[event].append(entry)
 
         def unsubscribe() -> None:
             try:
-                self._handlers[event].remove(fn)
+                self._handlers[event].remove(entry)
             except (ValueError, KeyError):
                 pass
         return unsubscribe

@@ -175,6 +175,18 @@ async function run() {
   })
 
   // ---- Summary ----
+  // Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
+  // twice changes nothing more. Until this day one function subscribed twice lost both subscriptions
+  // when one unsubscribe was called twice.
+  await test('one unsubscribe called twice leaves the other subscription', async () => {
+    let n = 0
+    const f = () => { n++ }
+    const gen = genesis(defaultConfig())
+    const u = gen.on('domain:analyzed', f); gen.on('domain:analyzed', f); u(); u()
+    gen.analyze('Build something')
+    return n === 1
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

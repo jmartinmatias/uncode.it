@@ -172,12 +172,14 @@ class Queue:
         Register a consumer. Returns an unsubscribe function.
         Multiple consumers are served round-robin.
         """
-        self._consumers.append(handler)
+        # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+        entry = lambda *a, _f=handler, **kw: _f(*a, **kw)
+        self._consumers.append(entry)
         self._schedule_process()
 
         def unsubscribe():
-            if handler in self._consumers:
-                self._consumers.remove(handler)
+            if entry in self._consumers:
+                self._consumers.remove(entry)
 
         return unsubscribe
 

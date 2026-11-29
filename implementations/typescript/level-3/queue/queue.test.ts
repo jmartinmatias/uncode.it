@@ -336,6 +336,18 @@ async function run() {
     return gap >= 90 && gap < 300
   })
 
+  // Added 29 Nov 2026: the emitter's rule (level 2), for consumers: unsubscribing touches no one
+  // else, and doing it twice changes nothing more.
+  await test('one consumer unsubscribe called twice leaves the other consumer', async () => {
+    const q = queue<string>({ retryDelayMs: 0 })
+    const got: string[] = []
+    const f = (m: string) => { got.push(m) }
+    const u = q.consume(f); q.consume(f); u(); u()
+    q.push('m')
+    await tick(50)
+    return got.length === 1 && got[0] === 'm'
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

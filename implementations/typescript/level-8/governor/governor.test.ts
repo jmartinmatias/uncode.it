@@ -337,6 +337,21 @@ assert(g20.status().rules === 0, 'destroy clears rules')
 // ---- Summary --------------------------------------------------------------
 
 console.log(`\n${'='.repeat(50)}`)
+// Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
+// twice changes nothing more. Until this day one function subscribed twice lost both subscriptions
+// when one unsubscribe was called twice. Two subscriptions with one removed (twice) hear what one hears.
+{
+  const heard = (twice: boolean): number => {
+    let n = 0
+    const f = () => { n++ }
+    const o = governor(); const E = 'rule:evolved'
+    const u = o.on(E, f); if (twice) { o.on(E, f); u(); u() }
+    o.addRule(makeRule({ id: 'unsub-rule', weight: 0.5 })); o.evolveRules([{ ruleId: 'unsub-rule', success: true }])
+    o.destroy(); return n
+  }
+  assert(heard(false) > 0 && heard(true) === heard(false), 'one unsubscribe called twice leaves the other subscription')
+}
+
 console.log(`governor tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

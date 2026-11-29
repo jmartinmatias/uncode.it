@@ -141,11 +141,13 @@ class DerivedStream:
         return self._last_value
 
     def subscribe(self, fn: Callable) -> Unsubscribe:
-        self._subscribers.append(fn)
+        # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
+        self._subscribers.append(entry)
 
         def unsub():
-            if fn in self._subscribers:
-                self._subscribers.remove(fn)
+            if entry in self._subscribers:
+                self._subscribers.remove(entry)
 
         return unsub
 
@@ -264,11 +266,13 @@ class Store:
 
     def subscribe(self, fn: Callable) -> Unsubscribe:
         """Register a subscriber. Returns an unsubscribe function."""
-        self._subscribers.append(fn)
+        # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
+        self._subscribers.append(entry)
 
         def unsub():
-            if fn in self._subscribers:
-                self._subscribers.remove(fn)
+            if entry in self._subscribers:
+                self._subscribers.remove(entry)
 
         return unsub
 

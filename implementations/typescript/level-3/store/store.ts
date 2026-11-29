@@ -139,9 +139,11 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
     },
 
     subscribe(fn: (state: S) => void): () => void {
-      subscribers.push(fn)
+      // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+      const entry: (state: S) => void = (x) => fn(x)
+      subscribers.push(entry)
       return () => {
-        const idx = subscribers.indexOf(fn)
+        const idx = subscribers.indexOf(entry)
         if (idx !== -1) subscribers.splice(idx, 1)
       }
     },
@@ -161,9 +163,11 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
       return {
         get: () => selectorFn(state),
         subscribe(fn: (value: A) => void): () => void {
-          derivedSubs.push(fn)
+          // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+          const entry: (value: A) => void = (x) => fn(x)
+          derivedSubs.push(entry)
           return () => {
-            const idx = derivedSubs.indexOf(fn)
+            const idx = derivedSubs.indexOf(entry)
             if (idx !== -1) derivedSubs.splice(idx, 1)
           }
         },

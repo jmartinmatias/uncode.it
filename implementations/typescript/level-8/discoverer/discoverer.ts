@@ -373,9 +373,11 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
         eventHandlers.set(event, [])
       }
       const handlers = eventHandlers.get(event)!
-      handlers.push(fn as (data: unknown) => void)
+      // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+      const entry = (data: unknown) => (fn as (data: unknown) => void)(data)
+      handlers.push(entry)
       return () => {
-        const idx = handlers.indexOf(fn as (data: unknown) => void)
+        const idx = handlers.indexOf(entry)
         if (idx !== -1) handlers.splice(idx, 1)
       }
     },

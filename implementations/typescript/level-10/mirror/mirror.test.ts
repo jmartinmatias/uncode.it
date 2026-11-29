@@ -279,6 +279,20 @@ assert(s20.biasesDetected === 0, 'destroy clears biases')
 // ---- Summary --------------------------------------------------------------
 
 console.log(`\n${'='.repeat(50)}`)
+// Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
+// twice changes nothing more. Until this day one function subscribed twice lost both subscriptions
+// when one unsubscribe was called twice. Two subscriptions with one removed (twice) hear what one hears.
+{
+  const heard = (twice: boolean): number => {
+    let n = 0
+    const f = () => { n++ }
+    const o = createMirror(); const E = 'decision:traced'
+    const u = o.on(E, f); if (twice) { o.on(E, f); u(); u() }
+    o.attach(sampleSystem); o.traceDecision('test', 'result', [makeStep('s')]); o.destroy(); return n
+  }
+  assert(heard(false) > 0 && heard(true) === heard(false), 'one unsubscribe called twice leaves the other subscription')
+}
+
 console.log(`mirror tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 
