@@ -92,7 +92,7 @@ def run_python(cases):
                          ("add", lambda: add(record, chain.build(c["entries"]), c["add"]))):
             try:
                 res[name] = fn()
-            except Exception as err:
+            except Exception:
                 res[name] = "error"
         out.append(res)
     return out

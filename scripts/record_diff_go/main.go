@@ -10,9 +10,9 @@ import (
 )
 
 type tcase struct {
-	Entries []any   `json:"entries"`
-	Tamper  []any   `json:"tamper"`
-	Queries [][]any `json:"queries"`
+	Entries []any         `json:"entries"`
+	Tamper  []any         `json:"tamper"`
+	Queries [][]any       `json:"queries"`
 	Add     record.Record `json:"add"`
 }
 
