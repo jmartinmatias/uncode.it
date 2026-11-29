@@ -522,3 +522,30 @@ def test_timeline_is_tool_calls_and_machine_moves_in_order_the_same_in_every_lan
     assert [i["kind"] for i in got] == ["asked", "started", "done", "moved", "asked", "approved", "started", "done",
                                        "asked", "started", "failed", "asked", "denied", "asked", "started", "resolved",
                                        "request", "moved"]
+
+
+def test_retry_asks_once_more_after_a_real_failure_of_a_repeatable_tool(path):
+    """Until 29 Nov 2026 a failed call was final for its key even for a repeatable tool: the fourth
+    outside user's ticket stayed in 'notifying' for ever after its email failed."""
+    sent, tries = [], {"n": 0}
+
+    def email(args):
+        tries["n"] += 1
+        if tries["n"] <= 2:
+            raise RuntimeError("mail server down")
+        sent.append(args)
+        return "sent"
+
+    box = t.toolbox(path, RULES, "agent:a", {"email": {"fn": email, "rule": "free", "repeatable": True},
+                                             "pay": {"fn": lambda a: a, "rule": "free"}})
+    assert box.call("email", "hi", key="e")["status"] == "failed"
+    again = box.retry("e")
+    assert again["status"] == "allowed" and again["key"] == "e" and again["args"] == "hi"
+    assert box.call("email", "hi", key="e")["status"] == "failed"   # the second try fails too
+    box.retry("e")
+    assert box.call("email", "hi", key="e")["status"] == "done" and sent == ["hi"]
+    assert [s["status"] for s in box.history() if s["key"] == "e"] == ["failed", "failed", "done"]
+    for refused, match in ((lambda: box.retry("e"), "is done, not failed"), (lambda: box.retry("nothing"), "no call"),
+                           (lambda: (box.call("pay", 1, key="p"), box.retry("p")), "not repeatable")):
+        with pytest.raises(t.ToolboxError, match=match):
+            refused()

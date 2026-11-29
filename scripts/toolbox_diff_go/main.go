@@ -98,6 +98,16 @@ func main() {
 				finished := make(chan struct{})
 				go func() { defer close(finished); box.Call("t", nil, "k") }()
 				<-finished
+			case e == "R":
+				rule := "free"
+				if c.Gated {
+					rule = "money"
+				}
+				box, err := toolbox.New(path, rules, "agent:a", map[string]toolbox.Tool{"t": {Fn: func(any) (any, error) { return nil, nil }, Rule: rule, Repeatable: c.Rep}})
+				if err != nil {
+					panic(err)
+				}
+				box.Retry("k")
 			case newest != "" && (e == "a" || e == "d"):
 				kind := "approve"
 				if e == "d" {

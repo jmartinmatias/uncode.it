@@ -219,6 +219,8 @@ inductive TEv where
   | approve
   | deny
   | resolve (ok : Bool)
+  /-- Ask once more after a real failure (a repeatable tool only): a new request under the same key. -/
+  | retry
 
 /-- A new request: waiting for an approval, or allowed at once. -/
 def tFresh (t : TTool) : TSt := if t.gated then .waiting else .allowed
@@ -255,6 +257,7 @@ def tStep (t : TTool) : List TSt × Nat → TEv → List TSt × Nat
   | (rs, n), .approve => if rs.getLast? = some .waiting then (tSetLast rs .allowed, n) else (rs, n)
   | (rs, n), .deny => if rs.getLast? = some .waiting then (tSetLast rs .denied, n) else (rs, n)
   | (rs, n), .resolve ok => if rs.getLast? = some .started then (tSetLast rs (if ok then .done else .failed), n) else (rs, n)
+  | (rs, n), .retry => if t.rep = true ∧ rs.getLast? = some .failed then (rs ++ [tFresh t], n) else (rs, n)
 
 def tLifeOf (t : TTool) (s : List TSt × Nat) (evs : List TEv) : List TSt × Nat := evs.foldl (tStep t) s
 
@@ -316,6 +319,18 @@ theorem toolbox_call_keeps_one_open (t : TTool) (evs : List TEv) (s : List TSt �
     | resolve ok => show tOlderFailed (tStep t (rs, n) (.resolve ok)).1; simp only [tStep]; split
                     · intro x hx; rw [tSetLast_dropLast] at hx; exact h x hx
                     · exact h
+    | retry => show tOlderFailed (tStep t (rs, n) .retry).1; simp only [tStep]; split
+               · next hc =>
+                 intro x hx
+                 rw [List.dropLast_concat] at hx
+                 have hne : rs ≠ [] := by intro e; simp [e] at hc
+                 rw [← List.dropLast_concat_getLast hne] at hx
+                 rcases List.mem_append.mp hx with hx | hx
+                 · exact h x hx
+                 · have hl : rs.getLast hne = .failed := by
+                     have := hc.2; rw [List.getLast?_eq_some_getLast hne] at this; exact Option.some.inj this
+                   simp at hx; rw [hx, hl]
+               · exact h
 
 /-- A tool that is not repeatable has at most one request per key, whatever happens. -/
 theorem toolbox_call_one_request_per_key (t : TTool) (hr : t.rep = false) (evs : List TEv) (s : List TSt × Nat)
@@ -343,6 +358,12 @@ theorem toolbox_call_one_request_per_key (t : TTool) (hr : t.rep = false) (evs :
     | resolve ok => show (tStep t (rs, n) (.resolve ok)).1.length ≤ 1; simp only [tStep]; split
                     · next hw => exact keep _ (by intro e; simp [e] at hw)
                     · exact h
+    | retry => show (tStep t (rs, n) .retry).1.length ≤ 1; simp only [tStep, hr]; simp [h]
+
+/-- Asking once more happens only after a real failure of a repeatable tool, adds exactly one
+request, allowed or waiting for an approval like any new one, and tries nothing. -/
+theorem toolbox_retry_only_after_a_failure (t : TTool) (rs : List TSt) (n : Nat) :
+    tStep t (rs, n) .retry = if t.rep = true ∧ rs.getLast? = some .failed then (rs ++ [tFresh t], n) else (rs, n) := rfl
 
 /-- A call when the tool may not be used now attempts nothing. -/
 theorem toolbox_call_refused_now_tries_nothing (t : TTool) (limit : Nat) (outs : Nat → Except Unit Unit) (dies : Bool)

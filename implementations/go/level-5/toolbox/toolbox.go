@@ -353,6 +353,56 @@ func (b *Toolbox) History() ([]Story, error) {
 
 // Stuck gives the calls left started with no outcome: the process died while the tool ran. They
 // are not run again; a person finds out what happened and calls the keeper's Resolve.
+// Retry asks once more after a real failure: when the newest call with key failed and its tool is
+// repeatable, it files one new request under the same key, with the same tool and args, and gives
+// its story; the next Call with the key runs it. Refused when there is no such call, the tool is not
+// repeatable (a failure is final), or the newest call did not fail. Added 29 Nov 2026.
+func (b *Toolbox) Retry(key string, at ...string) (Story, error) {
+	all, err := b.History()
+	if err != nil {
+		return Story{}, err
+	}
+	var last *Story
+	for i := range all {
+		if key != "" && all[i].Key == key {
+			last = &all[i]
+		}
+	}
+	if last == nil {
+		return Story{}, fmt.Errorf("toolbox: no call of this toolbox has the key %q", key)
+	}
+	tool := last.Tool
+	if !b.tools[tool].Repeatable {
+		return Story{}, fmt.Errorf("toolbox: tool %q is not repeatable: its failure is final", tool)
+	}
+	id := ""
+	_, err = keeper.Update(b.path, func(log []chain.Link) ([]chain.Link, error) {
+		requests, err := gate.Requests(b.rules, log)
+		if err != nil {
+			return nil, err
+		}
+		var newest *gate.RequestInfo
+		for i, q := range requests {
+			if _, _, qKey, isCall := callData(q); isCall && q.Who == b.who && qKey == key {
+				newest = &requests[i]
+			}
+		}
+		if newest.Status != gate.Failed {
+			return nil, fmt.Errorf("toolbox: the newest call with the key %q is %s, not failed", key, newest.Status)
+		}
+		next, err := gate.Request(b.rules, log, b.who, tool, b.tools[tool].Rule, keeper.Now(log, at...), newest.Data)
+		if err != nil {
+			return nil, err
+		}
+		id = chain.Head(next)
+		return next, nil
+	})
+	if err != nil {
+		return Story{}, err
+	}
+	return b.story(id)
+}
+
 // StoryOf gives one call's story, without asking or running anything: by its key (the newest
 // request with that key), else by its request id or the start of one. Refused when there is none.
 func (b *Toolbox) StoryOf(keyOrID string) (Story, error) {

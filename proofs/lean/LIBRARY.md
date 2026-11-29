@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 320 definitions and 779 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 320 definitions and 780 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1555,7 +1555,7 @@ Theorems:
 
 ## Level 5: toolbox, kept-machine
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 21 definitions, 29 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 21 definitions, 30 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -1604,6 +1604,7 @@ Theorems:
 - `toolbox_allowed_now_changes_nothing`: When the tool's answer is yes, nothing is different from a tool with no `only_if`.
 - `toolbox_call_keeps_one_open`: However the calls, approvals, denials, deaths and resolves fall, every request of a key but the newest is closed as failed: at most one request of a key is ever open, and it is the newest.
 - `toolbox_call_one_request_per_key`: A tool that is not repeatable has at most one request per key, whatever happens.
+- `toolbox_retry_only_after_a_failure`: Asking once more happens only after a real failure of a repeatable tool, adds exactly one request, allowed or waiting for an approval like any new one, and tries nothing.
 - `toolbox_call_refused_now_tries_nothing`: A call when the tool may not be used now attempts nothing.
 - `toolbox_call_waiting_tries_nothing`: A tool under an approval rule is never attempted while its newest request waits.
 - Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`

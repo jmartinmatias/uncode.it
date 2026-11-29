@@ -40,6 +40,8 @@ async function main(): Promise<void> {
               rule: c.gated ? 'money' : 'free', attempts: Number(limit), repeatable: c.rep, onlyIf: () => now } });
             await box.call('t', null, 'k');
           }
+        } else if (e === 'R') {
+          toolbox(path, rules, 'agent:a', { t: { fn: () => null, rule: c.gated ? 'money' : 'free', repeatable: c.rep } }).retry('k');
         } else if (newest && (e === 'a' || e === 'd')) keeper.answer(path, rules, e === 'a' ? 'approve' : 'deny', newest, 'person:ana');
         else if (newest && e === 'r+') keeper.resolve(path, rules, newest, 'person:ops', { done: 'it is there' });
         else if (newest && e === 'r-') keeper.resolve(path, rules, newest, 'person:ops', { failed: 'it is not' });

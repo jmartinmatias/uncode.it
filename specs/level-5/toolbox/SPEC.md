@@ -19,6 +19,7 @@ box.run(id, at?)                            → { ok, result } or { ok, reason }
 box.call(tool, args?, key?, at?)            → story          ask, then run if allowed now
 box.run_allowed(limit = 2, at?)             → list of stories
 box.history()                               → list of stories, oldest first
+box.retry(key, at?)                         → story          after a real failure of a repeatable tool: one new request under the key
 box.story(key or id)                        → story          one call, by its key (the newest request with it) or its id; asks and runs nothing
 box.stuck()                                 → the stories left started
 history(path, rules, who?)                  → list of stories    for a reader who does not hold the tools
@@ -94,7 +95,7 @@ keeper.open_log(path)                           # the log must be there first; t
 box = toolbox(path, rules, who, {name: {"fn": f, "rule": "free", "attempts": 3, "wait_ms": 100}})
 box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> story
 box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
-box.story(key_or_id) -> story   box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
+box.retry(key, at=None) -> story   box.story(key_or_id) -> story   box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
 ```
 `timeline(path, rules)` (added 29 Nov 2026) gives everything in the log in the order it was written, tool calls and the moves of kept machines on one list: each item has `when`, `who`, `kind` and `id` (the request it is about), and by kind `asked` (tool, key, rule), `approved`, `denied`, `checked` (passed), `started`, `done` (result), `failed` (reason), `resolved` (done or failed: a person's word on a call left started), `moved` (machine, event, state) or `request` (what, rule: anything else, a slip taken in, say). Python, TypeScript (`timeline`) and Go (`Timeline`) give the same items for the same log (`fixture-timeline-log.json`, `fixture-timeline.json`). The second, third and fourth outside users each wrote this by hand.
 A story's fields: `id`, `who`, `key` (text or None), `tool`, `rule`, `args`, `status`, `asked_at`, `approved_by` (a list: a rule may need several approvers), `denied_by` (one name or None: one denial is final), `started_at`, `ended_at`, `result`, `reason` (text or None), `resolved_by` (one name or None). Times are text like `2026-11-29T10:00:00Z`.
@@ -132,6 +133,12 @@ not proved.
 - **A tool refused now changes no request and runs nothing** (`only_if`, added 25 Nov 2026):
   an allowed request stays allowed with its tries unused, however often it is called.
 - **When the answer is yes, nothing is different** from a tool with no `only_if`.
+- **Asking once more (`retry`, added 29 Nov 2026) happens only after a real failure of a repeatable
+  tool,** adds exactly one request under the key, which goes through the gate like any new one,
+  and tries nothing by itself; at most one request of a key is still open after it, the newest.
+  Until then a failed call was final for its key even for a repeatable tool, and a workflow waiting
+  on it stayed where it was for ever (the fourth outside user's ticket in "notifying").
+  `scripts/toolbox_diff.py` includes it: two faults planted in it were caught (16 of 300 cases each).
 - Not in the model: that a process does not ask again what it is running itself, and what two
   processes do at the same moment. Tests cover the first in the three languages.
 - **`run_allowed` never has more than the limit running at once.**

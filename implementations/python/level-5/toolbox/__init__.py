@@ -155,6 +155,33 @@ class Toolbox:
             self._run_if_still_allowed(rid, at)
         return self._story(rid)
 
+    def retry(self, key: str, at: Optional[str] = None) -> dict:
+        """Ask once more after a real failure: when the newest call with this key failed and its tool
+        is repeatable, file one new request under the same key, with the same tool and args, and
+        give its story; the next call with the key runs it (through the gate, like any new request).
+        Refused when there is no such call, the tool is not repeatable (a failure is final), or the
+        newest call did not fail. Added 29 Nov 2026: until then a failed call was final for its key
+        even for a repeatable tool, and a workflow waiting on it stayed where it was for ever."""
+        stories = [s for s in self.history() if s["key"] == key] if isinstance(key, str) and key else []
+        if not stories:
+            raise ToolboxError(f"toolbox: no call of this toolbox has the key {key!r}")
+        tool = stories[-1]["tool"]
+        if not self._tools[tool]["repeatable"]:
+            raise ToolboxError(f"toolbox: tool {tool!r} is not repeatable: its failure is final")
+        found: List[str] = []
+
+        def change(log):
+            mine = [q for q in _gate.requests(self._rules, log)
+                    if q["who"] == self._who and isinstance(q.get("data"), dict) and q["data"].get("key") == key]
+            if mine[-1]["status"] != "failed":
+                raise ToolboxError(f"toolbox: the newest call with the key {key!r} is {mine[-1]['status']}, not failed")
+            new = _gate.request(self._rules, log, self._who, tool, self._tools[tool]["rule"], keeper.now(log, at), mine[-1]["data"])
+            found.append(_chain.head(new))
+            return new
+
+        self._guard(lambda: keeper.update(self._path, change))
+        return self._story(found[0])
+
     def run_allowed(self, limit: int = 2, at: Optional[str] = None) -> List[dict]:
         """Run every allowed request of this toolbox, in the order they were asked, at most `limit`
         at a time. Gives their stories."""

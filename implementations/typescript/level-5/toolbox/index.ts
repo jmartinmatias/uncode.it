@@ -44,6 +44,8 @@ export interface Toolbox {
   runAllowed(limit?: number, at?: string): Promise<Story[]>;
   /** Every call of this toolbox, oldest first. */
   history(): Story[];
+  /** Ask once more after a real failure of a repeatable tool: one new request under the same key, run by the next call. */
+  retry(key: string, at?: string): Story;
   /** One call's story, without asking or running anything: by its key (the newest request with that key), else by its id or the start of one. */
   story(keyOrId: string): Story;
   /** Calls left started by a process that died: a person has to look. */
@@ -268,6 +270,22 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       return ids.map((id) => stories.get(id)!);
     },
     history: own,
+    retry(key, at) {
+      const stories = typeof key === 'string' && key ? own().filter((s) => s.key === key) : [];
+      if (!stories.length) throw new ToolboxError(`toolbox: no call of this toolbox has the key '${key}'`);
+      const tool = stories[stories.length - 1].tool;
+      if (!kept.get(tool)!.repeatable) throw new ToolboxError(`toolbox: tool '${tool}' is not repeatable: its failure is final`);
+      let id = '';
+      guard(() => keeper.update(path, (log: Chain) => {
+        const mine = gate.requests(rules, log).filter((q) => q.who === who && callData(q)?.key === key);
+        const last = mine[mine.length - 1];
+        if (last.status !== 'failed') throw new ToolboxError(`toolbox: the newest call with the key '${key}' is ${last.status}, not failed`);
+        const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), last.data);
+        id = head(next);
+        return next;
+      }));
+      return storyOf(id);
+    },
     story(keyOrId) {
       const all = own();
       const byKey = all.filter((s) => s.key === keyOrId).slice(-1);

@@ -3,7 +3,7 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 64,
-  "theorems": 779,
+  "theorems": 780,
   "definitions": 320,
   "links_between_bricks": 59
  },
@@ -11813,6 +11813,7 @@
       "Uncode.L5.TSt",
       "Uncode.L5.TTool",
       "Uncode.L5.tCall",
+      "Uncode.L5.tFresh",
       "Uncode.L5.tSetLast"
      ]
     },
@@ -11921,6 +11922,19 @@
       "Uncode.L5.tRun_length",
       "Uncode.L5.tSetLast",
       "Uncode.L5.tSetLast_length",
+      "Uncode.L5.tStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_retry_only_after_a_failure",
+     "full": "Uncode.L5.toolbox_retry_only_after_a_failure",
+     "says": "Asking once more happens only after a real failure of a repeatable tool, adds exactly one request, allowed or waiting for an approval like any new one, and tries nothing.",
+     "uses": [
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tFresh",
       "Uncode.L5.tStep"
      ]
     },

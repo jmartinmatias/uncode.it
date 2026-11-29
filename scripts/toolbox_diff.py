@@ -13,7 +13,8 @@ number of attempts. Not a proof that the code is right: a check that they agree 
 A case: a tool (repeatable or not, under a free rule or one that needs ana's approval), then up
 to eight events on one key: a call (the tool's only_if saying yes or no; a limit of tries and which
 attempts succeed), the same call during which the process dies, ana approving or denying the
-newest request, a person resolving one left started. How a death is made: Python, the tool raises
+newest request, a person resolving one left started, asking once more after a failure (retry).
+How a death is made: Python, the tool raises
 KeyboardInterrupt, which nothing catches; TypeScript, the call runs in a child process and the tool
 ends the process with process.exit; Go, the call runs in its own goroutine and the tool ends it with
 runtime.Goexit. In each case the process (or thread) is gone and what it wrote stays. What a dying
@@ -35,10 +36,10 @@ RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": [
 def some_case(rng):
     events = []
     for _ in range(rng.randint(1, 8)):
-        k = rng.choice("cccckadr")
+        k = rng.choice("cccckadrRR")
         if k in "ck":
             events.append("%s%s%d:%s" % (k, "Y" if rng.random() < 0.8 else "N", rng.randint(0, 3),
-                                         "".join(rng.choice("+-") for _ in range(rng.randint(0, 3)))))
+                                         "".join(rng.choice("+--") for _ in range(rng.randint(0, 3)))))
         elif k == "r":
             events.append("r" + rng.choice("+-"))
         else:
@@ -94,6 +95,10 @@ def run_python(cases, work):
                         "fn": fn, "rule": "money" if c["gated"] else "free", "attempts": int(limit),
                         "repeatable": c["rep"], "only_if": lambda: now}})
                     box.call("t", None, key="k")
+                elif e == "R":
+                    box = tb.toolbox(path, RULES, "agent:a", {"t": {
+                        "fn": lambda a: None, "rule": "money" if c["gated"] else "free", "repeatable": c["rep"]}})
+                    box.retry("k")
                 elif newest and e in ("a", "d"):
                     k.answer(path, RULES, "approve" if e == "a" else "deny", newest, "person:ana")
                 elif newest and e[0] == "r":
