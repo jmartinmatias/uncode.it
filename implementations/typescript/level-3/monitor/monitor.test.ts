@@ -217,6 +217,47 @@ async function run() {
     return readings.length <= 4
   })
 
+  // Found while writing the monitor's rules (29 Nov 2026, BUGS rows 227-235).
+  await test('the first alert is sent whatever the clock reads', async () => {
+    const m = monitor(() => 9, { now: () => 10, cooldownMs: 1000, thresholds: { hi: { check: (v) => (v as number) > 5, severity: 'critical' } } })
+    let alerts = 0; m.on('alert', () => { alerts++ })
+    await m.check()
+    return alerts === 1
+  })
+
+  await test('a failed probe is an unhealthy reading, until the next good one', async () => {
+    let up = false
+    const m = monitor(() => { if (!up) throw new Error('down'); return 1 })
+    const r = await m.check()
+    const kept = m.history().length === 1 && m.history()[0].error !== undefined
+    const critical = m.status() === 'critical'
+    up = true; await m.check()
+    return r.kind === 'err' && kept && critical && m.status() === 'healthy'
+  })
+
+  await test('history of 0 or less is empty', async () => {
+    const m = monitor(() => 1); await m.check(); await m.check()
+    return m.history(0).length === 0 && m.history(-1).length === 0 && m.history(1).length === 1
+  })
+
+  await test('a check that throws is not breached, is reported, and the others still run', async () => {
+    let other = 0; const errors: Error[] = []
+    const m = monitor(() => 1, { thresholds: {
+      bad: { check: () => { throw new Error('bad check') }, severity: 'critical' },
+      ok: { check: () => { other++; return false }, severity: 'warning' },
+    } })
+    m.on('error', (e) => { errors.push(e) })
+    const r = await m.check()
+    return r.kind === 'ok' && other === 1 && errors.length === 1 && m.status() === 'healthy'
+  })
+
+  await test('start takes the first reading at once', async () => {
+    let n = 0
+    const m = monitor(() => { n++; return 1 }, { intervalMs: 10_000 })
+    m.start(); await delay(10); m.stop()
+    return n === 1
+  })
+
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
   console.log(`monitor: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)

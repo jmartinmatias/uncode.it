@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 69,
-  "theorems": 814,
-  "definitions": 367,
+  "bricks": 70,
+  "theorems": 823,
+  "definitions": 382,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11804,6 +11804,263 @@
       "Uncode.L3.rMatch_fallback_some",
       "Uncode.L3.rRest",
       "Uncode.L3.router_mount"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/monitor",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "monitor",
+   "plain": "Readings, thresholds, alerts with a cooldown, recovery, status, a window",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "MTh",
+     "full": "Uncode.L3.MTh",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MObs",
+     "full": "Uncode.L3.MObs",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MEv",
+     "full": "Uncode.L3.MEv",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "MTS",
+     "full": "Uncode.L3.MTS",
+     "says": "One threshold's state: breached now or not, and when it last alerted.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "mTh1",
+     "full": "Uncode.L3.mTh1",
+     "says": "One threshold on one reading: its new state, whether it alerted, whether it recovered.",
+     "uses": [
+      "Uncode.L3.MTS"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "monitor_alert_needs_a_new_breach",
+     "full": "Uncode.L3.monitor_alert_needs_a_new_breach",
+     "says": "A threshold alerts only on a new breach: the reading breaches it and it was not breached.",
+     "uses": [
+      "Uncode.L3.MTS",
+      "Uncode.L3.mTh1"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "monitor_recovery_needs_a_breach",
+     "full": "Uncode.L3.monitor_recovery_needs_a_breach",
+     "says": "A threshold recovers only when a reading no longer breaches it after it was breached.",
+     "uses": [
+      "Uncode.L3.MTS",
+      "Uncode.L3.mTh1"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mOne",
+     "full": "Uncode.L3.mOne",
+     "says": "One threshold over readings `(time, breached)`: the times it alerted.",
+     "uses": [
+      "Uncode.L3.MTS",
+      "Uncode.L3.mTh1"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mSpaced",
+     "full": "Uncode.L3.mSpaced",
+     "says": "Alert times, each at least the cooldown after the one before (and after `prev`).",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "mTh1_last",
+     "full": "Uncode.L3.mTh1_last",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MTS",
+      "Uncode.L3.mTh1"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "monitor_cooldown",
+     "full": "Uncode.L3.monitor_cooldown",
+     "says": "The cooldown: two alerts of the same threshold are never closer than the cooldown, even when it recovers and breaches again in between.",
+     "uses": [
+      "Uncode.L3.MTS",
+      "Uncode.L3.mOne",
+      "Uncode.L3.mSpaced",
+      "Uncode.L3.mTh1",
+      "Uncode.L3.mTh1_last"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mEval",
+     "full": "Uncode.L3.mEval",
+     "says": "Every threshold on one reading, numbered from `i`: new states and events, in threshold order.",
+     "uses": [
+      "Uncode.L3.MEv",
+      "Uncode.L3.MTS",
+      "Uncode.L3.MTh",
+      "Uncode.L3.mTh1"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "MSt",
+     "full": "Uncode.L3.MSt",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MObs",
+      "Uncode.L3.MTS"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "keepLast",
+     "full": "Uncode.L3.keepLast",
+     "says": "The last `w` of a list.",
+     "uses": [
+      "Uncode.L3.MObs"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mStep",
+     "full": "Uncode.L3.mStep",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MEv",
+      "Uncode.L3.MObs",
+      "Uncode.L3.MSt",
+      "Uncode.L3.MTS",
+      "Uncode.L3.MTh",
+      "Uncode.L3.keepLast",
+      "Uncode.L3.mEval"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mnRun",
+     "full": "Uncode.L3.mnRun",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MEv",
+      "Uncode.L3.MObs",
+      "Uncode.L3.MSt",
+      "Uncode.L3.MTh",
+      "Uncode.L3.mStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "MStatus",
+     "full": "Uncode.L3.MStatus",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "mAny",
+     "full": "Uncode.L3.mAny",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MTS",
+      "Uncode.L3.MTh"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "mStatus",
+     "full": "Uncode.L3.mStatus",
+     "says": "The status: critical after a failed reading or with a critical threshold breached, degraded with any other breached, healthy otherwise.",
+     "uses": [
+      "Uncode.L3.MSt",
+      "Uncode.L3.MStatus",
+      "Uncode.L3.MTh",
+      "Uncode.L3.mAny"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "monitor_failure",
+     "full": "Uncode.L3.monitor_failure",
+     "says": "A failed reading: an error, no threshold changes, and the status is critical.",
+     "uses": [
+      "Uncode.L3.MEv",
+      "Uncode.L3.MObs",
+      "Uncode.L3.MSt",
+      "Uncode.L3.MStatus",
+      "Uncode.L3.MTS",
+      "Uncode.L3.MTh",
+      "Uncode.L3.mAny",
+      "Uncode.L3.mStatus",
+      "Uncode.L3.mStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "take_append_take",
+     "full": "Uncode.L3.take_append_take",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "keepLast_append",
+     "full": "Uncode.L3.keepLast_append",
+     "says": "",
+     "uses": [
+      "Uncode.L3.MObs",
+      "Uncode.L3.keepLast",
+      "Uncode.L3.take_append_take"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "monitor_history_window",
+     "full": "Uncode.L3.monitor_history_window",
+     "says": "The history is the last `w` readings, failures included, in order.",
+     "uses": [
+      "Uncode.L3.MEv",
+      "Uncode.L3.MObs",
+      "Uncode.L3.MSt",
+      "Uncode.L3.MTh",
+      "Uncode.L3.keepLast",
+      "Uncode.L3.keepLast_append",
+      "Uncode.L3.mStep",
+      "Uncode.L3.mnRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "monitor_history_bounded",
+     "full": "Uncode.L3.monitor_history_bounded",
+     "says": "The history is never longer than the window.",
+     "uses": [
+      "Uncode.L3.MObs",
+      "Uncode.L3.keepLast"
      ]
     }
    ],

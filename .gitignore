@@ -27,3 +27,4 @@ scripts/store_diff_go/store_diff_go
 scripts/middleware_diff_go/middleware_diff_go
 scripts/pipeline_diff_go/pipeline_diff_go
 scripts/router_diff_go/router_diff_go
+scripts/monitor_diff_go/monitor_diff_go

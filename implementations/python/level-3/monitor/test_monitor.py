@@ -374,3 +374,49 @@ class TestStartStop:
 
         assert count1 >= 1
         assert count2 > count1
+
+
+class TestFixed29Nov2026:
+    """Found while writing the monitor's rules (BUGS rows 227-235)."""
+
+    def test_the_first_alert_is_sent_whatever_the_clock_reads(self):
+        clock = [10.0]
+        m = monitor(lambda: 9, thresholds={'hi': Threshold(check=lambda v: v > 5, severity='critical')},
+                    cooldown_ms=1000, now=lambda: clock[0])
+        alerts = []
+        m.on('alert', lambda a: alerts.append(a['name']))
+        m.check()
+        assert alerts == ['hi']
+
+    def test_a_failed_probe_is_an_unhealthy_reading(self):
+        state = {'up': False}
+        def probe():
+            if not state['up']:
+                raise RuntimeError('down')
+            return 1
+        m = monitor(probe)
+        assert isinstance(m.check(), Err)
+        assert len(m.history()) == 1 and m.history()[0].error is not None
+        assert m.status() == 'critical'
+        state['up'] = True
+        m.check()
+        assert m.status() == 'healthy'
+
+    def test_history_of_zero_or_less_is_empty(self):
+        m = monitor(lambda: 1)
+        m.check(); m.check()
+        assert m.history(0) == [] and m.history(-1) == [] and len(m.history(1)) == 1
+
+    def test_a_check_that_raises_is_not_breached_and_is_reported(self):
+        errors = []
+        def bad(v):
+            raise ValueError('bad check')
+        m = monitor(lambda: 1, thresholds={'bad': Threshold(check=bad, severity='critical')})
+        m.on('error', errors.append)
+        assert isinstance(m.check(), Ok) and m.status() == 'healthy' and len(errors) == 1
+
+    def test_a_sync_check_of_an_async_probe_is_an_error_not_a_coroutine(self):
+        async def probe():
+            return 5
+        r = monitor(probe).check()
+        assert isinstance(r, Err) and isinstance(r.error, TypeError)

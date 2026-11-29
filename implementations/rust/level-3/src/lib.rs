@@ -4,6 +4,7 @@
 pub mod cache;
 pub mod gate;
 pub mod middleware;
+pub mod monitor;
 pub mod pipeline;
 pub mod router;
 pub mod queue;

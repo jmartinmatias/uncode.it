@@ -8,6 +8,8 @@ package monitor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -71,7 +73,12 @@ type Options[T any] struct {
 	Thresholds []ThresholdConfig[T]
 	WindowSize int
 	Cooldown   time.Duration
+	// Now is the clock (added 29 Nov 2026, as TypeScript and Python have one); time.Now when nil.
+	Now func() time.Time
 }
+
+// ErrPanicked is the error of a probe or a check that panicked.
+var ErrPanicked = errors.New("monitor: a probe or a check panicked")
 
 // Monitor[T] polls a probe function and evaluates readings against thresholds.
 type Monitor[T any] struct {
@@ -87,6 +94,8 @@ type Monitor[T any] struct {
 	breached  map[string]bool
 	lastAlert map[string]time.Time
 	status    Status
+	failed    bool
+	now       func() time.Time
 	running   bool
 
 	ctx    context.Context
@@ -109,12 +118,17 @@ func New[T any](probeFn func() (T, error), opts Options[T]) *Monitor[T] {
 	if iv <= 0 {
 		iv = time.Second
 	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Monitor[T]{
 		probe:      probeFn,
 		interval:   iv,
 		thresholds: opts.Thresholds,
 		windowSize: ws,
 		cooldown:   opts.Cooldown,
+		now:        now,
 		history:    make([]Reading[T], 0, ws),
 		breached:   make(map[string]bool),
 		lastAlert:  make(map[string]time.Time),
@@ -248,31 +262,10 @@ func (m *Monitor[T]) loop() {
 	}
 }
 
-func (m *Monitor[T]) tick() {
-	val, err := m.probe()
-	now := time.Now()
-	reading := Reading[T]{Value: val, Timestamp: now, Err: err}
-
-	m.mu.Lock()
-	m.appendReading(reading)
-	m.mu.Unlock()
-
-	m.emitReading(val)
-
-	if err != nil {
-		m.emitError(err)
-		m.mu.Lock()
-		m.status = CriticalStatus
-		m.mu.Unlock()
-		return
-	}
-
-	m.evaluate(val, now)
-}
+func (m *Monitor[T]) tick() { m.Check() }
 
 func (m *Monitor[T]) appendReading(r Reading[T]) {
 	if len(m.history) >= m.windowSize {
-		// Slide window: shift left by 1.
 		copy(m.history, m.history[1:])
 		m.history[len(m.history)-1] = r
 	} else {
@@ -280,85 +273,115 @@ func (m *Monitor[T]) appendReading(r Reading[T]) {
 	}
 }
 
+// probeSafely runs the probe; a panic is a failed reading (until 29 Nov 2026 it went up the
+// polling goroutine and ended the program).
+func (m *Monitor[T]) probeSafely() (val T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			var zero T
+			val, err = zero, fmt.Errorf("%w: %v", ErrPanicked, p)
+		}
+	}()
+	return m.probe()
+}
+
+// breaches runs a check; one that panics counts as not breached, and the error is emitted.
+func (m *Monitor[T]) breaches(th ThresholdConfig[T], val T) (b bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			b = false
+			m.emitError(fmt.Errorf("%w: threshold %q: %v", ErrPanicked, th.Name, p))
+		}
+	}()
+	return th.Check(val)
+}
+
+type event[T any] struct {
+	th       ThresholdConfig[T]
+	recovery bool
+}
+
+// evaluate applies the thresholds to a good reading, as the Lean model does (monitor section of
+// proofs/lean/Uncode/Level3.lean): a threshold alerts on a new breach, unless it alerted less than
+// the cooldown ago; it recovers when a reading no longer breaches it. Until 29 Nov 2026 Go alerted
+// again every cooldown while a breach lasted, on every reading with no cooldown, and forgot the
+// last alert on recovery, so a flapping threshold alerted on every flap; and it sent all alerts
+// before all recoveries. Events now come in threshold order.
 func (m *Monitor[T]) evaluate(val T, now time.Time) {
-	type pending[T any] struct {
-		th  ThresholdConfig[T]
-		val T
+	breached := make([]bool, len(m.thresholds))
+	for i, th := range m.thresholds {
+		breached[i] = m.breaches(th, val)
 	}
-
 	m.mu.Lock()
-
-	var alerts, recoveries []pending[T]
-
-	for _, th := range m.thresholds {
-		breached := th.Check(val)
+	var evs []event[T]
+	for i, th := range m.thresholds {
 		was := m.breached[th.Name]
-
-		if breached {
+		switch {
+		case breached[i] && !was:
 			m.breached[th.Name] = true
-			lastTime, hasPrev := m.lastAlert[th.Name]
-			if !was || !hasPrev || m.cooldown == 0 || now.Sub(lastTime) >= m.cooldown {
+			last, has := m.lastAlert[th.Name]
+			if !has || now.Sub(last) >= m.cooldown {
 				m.lastAlert[th.Name] = now
-				alerts = append(alerts, pending[T]{th, val})
+				evs = append(evs, event[T]{th: th})
 			}
-		} else if was {
+		case !breached[i] && was:
 			m.breached[th.Name] = false
-			delete(m.lastAlert, th.Name)
-			recoveries = append(recoveries, pending[T]{th, val})
+			evs = append(evs, event[T]{th: th, recovery: true})
 		}
 	}
+	m.failed = false
+	m.status = m.worst()
+	m.mu.Unlock()
+	for _, e := range evs {
+		if e.recovery {
+			m.emitRecovery(e.th, val)
+		} else {
+			m.emitAlert(e.th, val)
+		}
+	}
+}
 
+func (m *Monitor[T]) worst() Status {
 	worst := Severity(-1)
 	for _, th := range m.thresholds {
 		if m.breached[th.Name] && th.Severity > worst {
 			worst = th.Severity
 		}
 	}
-
 	switch {
+	case m.failed || worst >= Critical:
+		return CriticalStatus
 	case worst < 0:
-		m.status = Healthy
-	case worst >= Critical:
-		m.status = CriticalStatus
+		return Healthy
 	default:
-		m.status = Degraded
-	}
-
-	m.mu.Unlock()
-
-	for _, a := range alerts {
-		m.emitAlert(a.th, a.val)
-	}
-	for _, r := range recoveries {
-		m.emitRecovery(r.th, r.val)
+		return Degraded
 	}
 }
 
-// Check performs a single manual probe and returns the reading.
+// Check performs a single manual probe and returns the reading. A failed probe is kept in the
+// history with its error, emits an error and no reading event (until 29 Nov 2026 it also emitted a
+// reading event with an empty value), and makes the status critical until the next good reading;
+// the thresholds are not looked at.
 func (m *Monitor[T]) Check() Reading[T] {
-	val, err := m.probe()
-	now := time.Now()
+	val, err := m.probeSafely()
+	now := m.now()
 	reading := Reading[T]{Value: val, Timestamp: now, Err: err}
-
 	m.mu.Lock()
 	m.appendReading(reading)
+	if err != nil {
+		m.failed = true
+		m.status = CriticalStatus
+	}
 	m.mu.Unlock()
-
-	m.emitReading(val)
-
 	if err != nil {
 		m.emitError(err)
-		m.mu.Lock()
-		m.status = CriticalStatus
-		m.mu.Unlock()
-	} else {
-		m.evaluate(val, now)
+		return reading
 	}
-
+	m.emitReading(val)
+	m.evaluate(val, now)
 	return reading
 }
 
-// Stop halts polling.
 func (m *Monitor[T]) Stop() {
 	m.mu.Lock()
 	if !m.running {

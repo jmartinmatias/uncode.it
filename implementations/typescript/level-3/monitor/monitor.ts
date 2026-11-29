@@ -21,7 +21,7 @@ type Unsubscribe = () => void
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /** Alert severity levels. */
-export type Severity = 'warning' | 'critical'
+export type Severity = 'info' | 'warn' | 'warning' | 'critical'
 
 /** A threshold definition. */
 export interface Threshold {
@@ -43,6 +43,8 @@ export interface MonitorOptions {
 export interface Reading {
   readonly value: unknown
   readonly timestamp: number
+  /** Set when the probe failed: the reading counts as unhealthy. */
+  readonly error?: Error
 }
 
 // ─── Event payloads ──────────────────────────────────────────────────────────
@@ -126,45 +128,62 @@ export function monitor(
 
   const thresholdEntries = Object.entries(thresholds)
 
+  // Set after a failed reading, cleared by the next good one: the status is critical meanwhile.
+  let failed = false
+
+  const remember = (reading: Reading): void => {
+    readings.push(reading)
+    while (readings.length > Math.max(0, windowSize)) readings.shift()
+  }
+
   const performCheck = async (): Promise<Result<Reading, Error>> => {
+    let value: unknown
     try {
-      const value = await probeFn()
-      const reading: Reading = { value, timestamp: now() }
-
-      readings.push(reading)
-      if (readings.length > windowSize) readings.shift()
-
-      events.emit('reading', reading)
-
-      for (const [name, threshold] of thresholdEntries) {
-        const breached = threshold.check(value)
-        const wasBreached = activeAlerts.get(name) ?? false
-
-        if (breached && !wasBreached) {
-          const currentTime = now()
-          const lastTime = lastAlertTime.get(name) ?? 0
-          activeAlerts.set(name, true)
-          if (currentTime - lastTime >= cooldownMs) {
-            lastAlertTime.set(name, currentTime)
-            events.emit('alert', { name, severity: threshold.severity, reading })
-          }
-        } else if (!breached && wasBreached) {
-          activeAlerts.set(name, false)
-          events.emit('recovery', { name, severity: threshold.severity, reading })
-        }
-      }
-
-      return okResult(reading)
+      value = await probeFn()
     } catch (e) {
+      // A failed probe counts as an unhealthy reading (until 29 Nov 2026 it was not kept and the
+      // status did not change): kept in the history, the status critical until the next good one.
       const error = e instanceof Error ? e : new Error(String(e))
+      failed = true
+      remember({ value: undefined, timestamp: now(), error })
       events.emit('error', error)
       return errResult(error)
     }
+    const reading: Reading = { value, timestamp: now() }
+    failed = false
+    remember(reading)
+    events.emit('reading', reading)
+
+    for (const [name, threshold] of thresholdEntries) {
+      // A check that throws counts as not breached, and the error is emitted (until 29 Nov 2026 it
+      // ended the check, and the thresholds after it were not looked at).
+      let breached = false
+      try { breached = threshold.check(value) === true } catch (e) { events.emit('error', e instanceof Error ? e : new Error(String(e))) }
+      const wasBreached = activeAlerts.get(name) ?? false
+
+      if (breached && !wasBreached) {
+        activeAlerts.set(name, true)
+        // The first alert is never held back (until 29 Nov 2026 a clock that read less than the
+        // cooldown held it back, as if an alert had been sent at time 0).
+        const lastTime = lastAlertTime.get(name)
+        if (lastTime === undefined || reading.timestamp - lastTime >= cooldownMs) {
+          lastAlertTime.set(name, reading.timestamp)
+          events.emit('alert', { name, severity: threshold.severity, reading })
+        }
+      } else if (!breached && wasBreached) {
+        activeAlerts.set(name, false)
+        events.emit('recovery', { name, severity: threshold.severity, reading })
+      }
+    }
+    return okResult(reading)
   }
 
   return {
     start(): void {
       if (timer !== null) return
+      // The first reading is taken at once, as in Python and Go (until 29 Nov 2026 it came only
+      // after a whole interval).
+      performCheck().catch(() => {})
       timer = setInterval(() => {
         performCheck().catch(() => {})
       }, intervalMs)
@@ -180,7 +199,7 @@ export function monitor(
     check: () => performCheck(),
 
     status(): MonitorStatus {
-      let worst = 0
+      let worst = failed ? 2 : 0
       for (const [name, active] of activeAlerts) {
         if (!active) continue
         const threshold = thresholds[name]
@@ -193,7 +212,10 @@ export function monitor(
     },
 
     history(n?: number): Reading[] {
-      return n === undefined ? [...readings] : readings.slice(-n)
+      // The last n; 0 or less gives none (until 29 Nov 2026 0 gave all of them, and -1 all but
+      // the first).
+      if (n === undefined) return [...readings]
+      return n > 0 ? readings.slice(-n) : []
     },
 
     on<E extends MonitorEventName>(event: E, fn: (payload: MonitorEventMap[E]) => void): Unsubscribe {

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -345,3 +346,67 @@ func TestConcurrentSafety(t *testing.T) {
 	wg.Wait()
 	m.Stop()
 }
+
+// Found while writing the monitor's rules (29 Nov 2026, BUGS rows 227-235).
+func TestFixed29Nov2026(t *testing.T) {
+	hi := ThresholdConfig[int]{Name: "hi", Check: func(x int) bool { return x > 5 }, Severity: Critical}
+	lo := ThresholdConfig[int]{Name: "lo", Check: func(x int) bool { return x < 3 }, Severity: Warn}
+	t.Run("one alert per breach, and none within the cooldown after a flap", func(t *testing.T) {
+		v := 9
+		clock := time.Unix(0, 0)
+		m := New(func() (int, error) { return v, nil }, Options[int]{Thresholds: []ThresholdConfig[int]{hi}, Cooldown: time.Hour, Now: func() time.Time { return clock }})
+		alerts := 0
+		m.OnAlert(func(ThresholdConfig[int], int) { alerts++ })
+		m.Check()
+		clock = clock.Add(time.Minute)
+		m.Check() // still breached: no new alert
+		v = 1
+		m.Check()
+		v = 9
+		clock = clock.Add(time.Minute)
+		m.Check() // breached again within the hour: held back
+		if alerts != 1 {
+			t.Errorf("expected 1 alert, got %d", alerts)
+		}
+		clock = clock.Add(2 * time.Hour)
+		v = 1
+		m.Check()
+		v = 9
+		m.Check()
+		if alerts != 2 {
+			t.Errorf("expected a second alert after the cooldown, got %d", alerts)
+		}
+	})
+	t.Run("events come in threshold order", func(t *testing.T) {
+		v := 9
+		m := New(func() (int, error) { return v, nil }, Options[int]{Thresholds: []ThresholdConfig[int]{hi, lo}})
+		var order []string
+		m.OnAlert(func(c ThresholdConfig[int], _ int) { order = append(order, "alert "+c.Name) })
+		m.OnRecovery(func(c ThresholdConfig[int], _ int) { order = append(order, "recovery "+c.Name) })
+		m.Check()
+		v = 1
+		m.Check()
+		if strings.Join(order, ",") != "alert hi,recovery hi,alert lo" {
+			t.Errorf("got %v", order)
+		}
+	})
+	t.Run("a failed probe sends no reading event and a panic is a failure", func(t *testing.T) {
+		m := New(func() (int, error) { panic("probe") }, Options[int]{})
+		readings, errs := 0, 0
+		m.OnReading(func(int) { readings++ })
+		m.OnError(func(error) { errs++ })
+		r := m.Check()
+		if !errors.Is(r.Err, ErrPanicked) || readings != 0 || errs != 1 || m.Status() != CriticalStatus {
+			t.Errorf("got err %v, %d readings, %d errors, status %v", r.Err, readings, errs, m.Status())
+		}
+	})
+	t.Run("a check that panics is not breached", func(t *testing.T) {
+		bad := ThresholdConfig[int]{Name: "bad", Check: func(int) bool { panic("check") }, Severity: Critical}
+		m := New(func() (int, error) { return 1, nil }, Options[int]{Thresholds: []ThresholdConfig[int]{bad}})
+		m.Check()
+		if m.Status() != Healthy {
+			t.Errorf("expected healthy, got %v", m.Status())
+		}
+	})
+}
+

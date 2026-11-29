@@ -2509,4 +2509,190 @@ theorem router_mounted_fallback_keeps_its_prefix (pre x : List String) (sr : Lis
 
 end router
 
+/-! ## monitor: readings, thresholds, alerts with a cooldown, recovery, status, a window
+
+Each reading is taken at a time `t` and is a value or a failure. Each threshold has a check (true
+when breached) and is critical or not. A threshold alerts when a reading breaches it and it was not
+already breached, unless it alerted less than the cooldown ago; it recovers when a reading no
+longer breaches it after it was breached. A failed reading emits an error, changes no threshold,
+and makes the status critical until the next good reading. The history keeps the last `w` readings,
+failures included.
+-/
+
+section monitor
+
+structure MTh where
+  check : Nat → Bool
+  crit : Bool
+
+inductive MObs where
+  | ok (t v : Nat)
+  | fail (t : Nat)
+  deriving DecidableEq, Repr
+
+inductive MEv where
+  | reading (t : Nat)
+  | alert (i t : Nat)
+  | recovery (i : Nat)
+  | error (t : Nat)
+  deriving DecidableEq, Repr
+
+/-- One threshold's state: breached now or not, and when it last alerted. -/
+structure MTS where
+  active : Bool
+  last : Option Nat
+
+/-- One threshold on one reading: its new state, whether it alerted, whether it recovered. -/
+def mTh1 (cd t : Nat) (b : Bool) (s : MTS) : MTS × Bool × Bool :=
+  if b then
+    if s.active then (s, false, false)
+    else match s.last with
+      | some l => if cd ≤ t - l then (⟨true, some t⟩, true, false) else (⟨true, some l⟩, false, false)
+      | none => (⟨true, some t⟩, true, false)
+  else if s.active then (⟨false, s.last⟩, false, true) else (s, false, false)
+
+/-- A threshold alerts only on a new breach: the reading breaches it and it was not breached. -/
+theorem monitor_alert_needs_a_new_breach (cd t : Nat) (b : Bool) (s s' : MTS) (r : Bool)
+    (h : mTh1 cd t b s = (s', true, r)) : b = true ∧ s.active = false ∧ s'.active = true := by
+  rcases s with ⟨act, last⟩
+  unfold mTh1 at h
+  cases b <;> cases act <;> simp at h
+  · cases last with
+    | none => simp at h; obtain ⟨rfl, -⟩ := h; simp
+    | some l => simp at h; split at h <;> simp_all; obtain ⟨rfl, -⟩ := h; simp
+
+/-- A threshold recovers only when a reading no longer breaches it after it was breached. -/
+theorem monitor_recovery_needs_a_breach (cd t : Nat) (b : Bool) (s s' : MTS) (a : Bool)
+    (h : mTh1 cd t b s = (s', a, true)) : b = false ∧ s.active = true ∧ s'.active = false := by
+  rcases s with ⟨act, last⟩
+  unfold mTh1 at h
+  cases b <;> cases act <;> simp at h
+  · obtain ⟨rfl, -⟩ := h; simp
+  · cases last with
+    | none => simp at h
+    | some l => simp at h; split at h <;> simp_all
+
+/-- One threshold over readings `(time, breached)`: the times it alerted. -/
+def mOne (cd : Nat) : MTS → List (Nat × Bool) → List Nat
+  | _, [] => []
+  | s, (t, b) :: rest =>
+    let r := mTh1 cd t b s
+    (if r.2.1 then [t] else []) ++ mOne cd r.1 rest
+
+/-- Alert times, each at least the cooldown after the one before (and after `prev`). -/
+def mSpaced (cd : Nat) : Option Nat → List Nat → Prop
+  | _, [] => True
+  | prev, t :: ts => (∀ l, prev = some l → cd ≤ t - l) ∧ mSpaced cd (some t) ts
+
+theorem mTh1_last (cd t : Nat) (b : Bool) (s : MTS) :
+    ((mTh1 cd t b s).2.1 = true → (∀ l, s.last = some l → cd ≤ t - l) ∧ (mTh1 cd t b s).1.last = some t) ∧
+    ((mTh1 cd t b s).2.1 = false → (mTh1 cd t b s).1.last = s.last) := by
+  unfold mTh1
+  cases b <;> cases s.active <;> simp
+  cases hl : s.last with
+  | none => simp
+  | some l => by_cases hc : cd ≤ t - l <;> simp [hc]
+
+/-- The cooldown: two alerts of the same threshold are never closer than the cooldown, even when
+it recovers and breaches again in between. -/
+theorem monitor_cooldown (cd : Nat) (s : MTS) (xs : List (Nat × Bool)) : mSpaced cd s.last (mOne cd s xs) := by
+  induction xs generalizing s with
+  | nil => simp [mOne, mSpaced]
+  | cons x xs ih =>
+    obtain ⟨t, b⟩ := x
+    have hl := mTh1_last cd t b s
+    simp only [mOne]
+    cases ha : (mTh1 cd t b s).2.1
+    · simp only [Bool.false_eq_true, if_false, List.nil_append]
+      have := ih (mTh1 cd t b s).1
+      rwa [hl.2 ha] at this
+    · simp only [if_true, List.singleton_append, mSpaced]
+      refine ⟨(hl.1 ha).1, ?_⟩
+      have := ih (mTh1 cd t b s).1
+      rwa [(hl.1 ha).2] at this
+
+/-- Every threshold on one reading, numbered from `i`: new states and events, in threshold order. -/
+def mEval (cd t v : Nat) : Nat → List MTh → List MTS → List MTS × List MEv
+  | i, th :: ths, s :: ss =>
+    let r := mTh1 cd t (th.check v) s
+    let rest := mEval cd t v (i + 1) ths ss
+    (r.1 :: rest.1, (if r.2.1 then [MEv.alert i t] else []) ++ (if r.2.2 then [MEv.recovery i] else []) ++ rest.2)
+  | _, _, ss => (ss, [])
+
+structure MSt where
+  ts : List MTS
+  failed : Bool
+  hist : List MObs
+
+/-- The last `w` of a list. -/
+def keepLast (w : Nat) (xs : List MObs) : List MObs := (xs.reverse.take w).reverse
+
+def mStep (ths : List MTh) (cd w : Nat) (st : MSt) : MObs → MSt × List MEv
+  | .ok t v =>
+    let r := mEval cd t v 0 ths st.ts
+    (⟨r.1, false, keepLast w (st.hist ++ [.ok t v])⟩, .reading t :: r.2)
+  | .fail t => (⟨st.ts, true, keepLast w (st.hist ++ [.fail t])⟩, [.error t])
+
+def mnRun (ths : List MTh) (cd w : Nat) : MSt → List MObs → MSt × List MEv
+  | st, [] => (st, [])
+  | st, o :: os =>
+    let r := mStep ths cd w st o
+    let rest := mnRun ths cd w r.1 os
+    (rest.1, r.2 ++ rest.2)
+
+inductive MStatus where
+  | healthy | degraded | critical
+  deriving DecidableEq, Repr
+
+def mAny : List MTh → List MTS → (MTh → Bool) → Bool
+  | th :: ths, s :: ss, p => (s.active && p th) || mAny ths ss p
+  | _, _, _ => false
+
+/-- The status: critical after a failed reading or with a critical threshold breached, degraded
+with any other breached, healthy otherwise. -/
+def mStatus (ths : List MTh) (st : MSt) : MStatus :=
+  if st.failed || mAny ths st.ts (·.crit) then .critical
+  else if mAny ths st.ts (fun _ => true) then .degraded else .healthy
+
+/-- A failed reading: an error, no threshold changes, and the status is critical. -/
+theorem monitor_failure (ths : List MTh) (cd w t : Nat) (st : MSt) :
+    (mStep ths cd w st (.fail t)).2 = [.error t] ∧ (mStep ths cd w st (.fail t)).1.ts = st.ts ∧
+    mStatus ths (mStep ths cd w st (.fail t)).1 = .critical := by
+  simp [mStep, mStatus]
+
+theorem take_append_take {α} (b : List α) : ∀ (a : List α) (n m : Nat), n ≤ a.length + m →
+    (a ++ b.take m).take n = (a ++ b).take n
+  | [], n, m, h => by
+    simp only [List.nil_append, List.take_take]
+    rw [Nat.min_eq_left (by simpa using h)]
+  | x :: a, 0, m, _ => by simp
+  | x :: a, k + 1, m, h => by
+    simp only [List.cons_append, List.take_succ_cons]
+    rw [take_append_take b a k m (by simp at h; omega)]
+
+theorem keepLast_append (w : Nat) (xs ys : List MObs) : keepLast w (keepLast w xs ++ ys) = keepLast w (xs ++ ys) := by
+  simp only [keepLast, List.reverse_append, List.reverse_reverse]
+  rw [take_append_take _ _ w w (by omega)]
+
+/-- The history is the last `w` readings, failures included, in order. -/
+theorem monitor_history_window (ths : List MTh) (cd w : Nat) (st : MSt) (hw : st.hist = keepLast w st.hist)
+    (os : List MObs) : (mnRun ths cd w st os).1.hist = keepLast w (st.hist ++ os) := by
+  induction os generalizing st with
+  | nil => simpa [mnRun] using hw
+  | cons o os ih =>
+    have step : (mStep ths cd w st o).1.hist = keepLast w (st.hist ++ [o]) := by cases o <;> rfl
+    have hw' : (mStep ths cd w st o).1.hist = keepLast w (mStep ths cd w st o).1.hist := by
+      have e := keepLast_append w (st.hist ++ [o]) []
+      simp only [List.append_nil] at e
+      rw [step, e]
+    simp only [mnRun]
+    rw [ih _ hw', step, keepLast_append]
+    simp
+
+/-- The history is never longer than the window. -/
+theorem monitor_history_bounded (w : Nat) (xs : List MObs) : (keepLast w xs).length ≤ w := by
+  simp [keepLast]; omega
+
+end monitor
+
 end Uncode.L3

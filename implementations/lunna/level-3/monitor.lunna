@@ -1,0 +1,24 @@
+# monitor: readings, thresholds, alerts with a cooldown, recovery, status, a window. This is the model
+# the Lean proofs use (monitor section of Level3.lean): a reading is a value or a failure at a time; a
+# threshold alerts on a new breach unless it alerted less than the cooldown ago, and recovers when a
+# reading no longer breaches it; a failure changes no threshold and makes the status critical until
+# the next good reading; the history keeps the last w readings.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn th1(cd, t, b, s) = if b then if s.active then {alert: false, recovery: false, s: s} else if s.last == nothing || t - s.last >= cd then {alert: true, recovery: false, s: {active: true, last: t}} else {alert: false, recovery: false, s: {active: true, last: s.last}} else if s.active then {alert: false, recovery: true, s: {active: false, last: s.last}} else {alert: false, recovery: false, s: s}
+fn keep_last(w, xs) = filter(map(range(len(xs)), i => if i >= len(xs) - w then nth(xs, i) else nothing), x => x != nothing)
+fn breach(th, v) = if th.above then v > th.k else v < th.k
+fn step(ths, cd, w, st, o) = if o.failed then {evs: [{e: "error", t: o.t}], st: {failed: true, hist: keep_last(w, st.hist + [o]), ts: st.ts}} else let rs = map(range(len(ths)), i => th1(cd, o.t, breach(nth(ths, i), o.v), nth(st.ts, i))) in {evs: [{e: "reading", t: o.t}] + fold(range(len(ths)), [], (a, i) => a + (if nth(rs, i).alert then [{e: "alert", i: i, t: o.t}] else []) + (if nth(rs, i).recovery then [{e: "recovery", i: i}] else [])), st: {failed: false, hist: keep_last(w, st.hist + [o]), ts: map(rs, r => r.s)}}
+fn run(ths, cd, w, os) = fold(os, {evs: [], st: {failed: false, hist: [], ts: map(ths, th => {active: false, last: nothing})}}, (a, o) => let r = step(ths, cd, w, a.st, o) in {evs: a.evs + r.evs, st: r.st})
+fn status(ths, st) = if st.failed || any(range(len(ths)), i => nth(st.ts, i).active && nth(ths, i).crit) then "critical" else if any(st.ts, s => s.active) then "degraded" else "healthy"
+fn nat(n) = if n < 0 then 0 - n else n
+fn some_ths(seed) = map(range(nat(seed) % 3 + 1), i => {above: (nat(seed) + i) % 2 == 0, crit: i == 0, k: (nat(seed) * 3 + i) % 9})
+fn some_obs(seed, size) = map(range(nat(size) % 10), i => let x = (nat(seed) * 7 + i * 5) % 11 in {failed: x == 10, t: i * (nat(seed) % 4 * 20 + 5), v: x})
+fn alert_times(evs, i) = map(filter(evs, e => e.e == "alert" && e.i == i), e => e.t)
+fn spaced(ts, cd) = all(range(len(ts)), j => j == 0 || nth(ts, j) - nth(ts, j - 1) >= cd)
+
+test "an alert, a held back re-breach, then a recovery" = let ths = [{above: true, crit: true, k: 5}] in alert_times(run(ths, 100, 3, [{failed: false, t: 0, v: 9}, {failed: false, t: 10, v: 1}, {failed: false, t: 20, v: 9}, {failed: false, t: 200, v: 1}, {failed: false, t: 210, v: 9}]).evs, 0) == [0, 210]
+test "a failure makes the status critical until the next good reading" = let ths = [{above: true, crit: false, k: 5}] in status(ths, run(ths, 0, 3, [{failed: true, t: 0, v: 0}]).st) == "critical" && status(ths, run(ths, 0, 3, [{failed: true, t: 0, v: 0}, {failed: false, t: 1, v: 1}]).st) == "healthy"
+law alert_needs_a_new_breach(seed: Int, size: Int, cd: Int) = let r = run(some_ths(seed), nat(cd) % 60, 4, some_obs(seed, size)) in all(range(len(some_ths(seed))), i => let a = filter(r.evs, e => (e.e == "alert" || e.e == "recovery") && e.i == i) in all(range(len(a)), j => if nth(a, j).e == "alert" then j == 0 || nth(a, j - 1).e == "recovery" else j > 0)) proved "monitor_alert_needs_a_new_breach"
+law cooldown(seed: Int, size: Int, cd: Int) = let ths = some_ths(seed) in let r = run(ths, nat(cd) % 60, 4, some_obs(seed, size)) in all(range(len(ths)), i => spaced(alert_times(r.evs, i), nat(cd) % 60)) proved "monitor_cooldown"
+law failure(seed: Int, size: Int, t: Int) = let ths = some_ths(seed) in let st = run(ths, 10, 4, some_obs(seed, size)).st in let r = step(ths, 10, 4, st, {failed: true, t: nat(t), v: 0}) in r.evs == [{e: "error", t: nat(t)}] && r.st.ts == st.ts && status(ths, r.st) == "critical" proved "monitor_failure"
+law history_window(seed: Int, size: Int, w: Int) = let os = some_obs(seed, size) in let k = nat(w) % 5 in run(some_ths(seed), 10, k, os).st.hist == keep_last(k, os) && len(keep_last(k, os)) <= k proved "monitor_history_window"

@@ -67,6 +67,7 @@ class Reading:
     """A single probe reading with timestamp."""
     value: Any
     timestamp: float = field(default_factory=time.time)
+    error: Optional[Exception] = None  # set when the probe failed: an unhealthy reading
 
 
 @dataclass
@@ -104,8 +105,13 @@ class Monitor:
         thresholds: Optional[Dict[str, Threshold]] = None,
         window_size: int = 100,
         cooldown_ms: int = 60_000,
+        now: Optional[Callable[[], float]] = None,
     ):
         self._probe_fn = probe_fn
+        # The clock, in milliseconds (added 29 Nov 2026, as TypeScript has it); readings keep
+        # their timestamp in seconds, as before.
+        self._now: Callable[[], float] = now or (lambda: time.time() * 1000.0)
+        self._failed_last = False
         self._is_async_probe = inspect.iscoroutinefunction(probe_fn)
         self._interval_ms = interval_ms
         self._thresholds: Dict[str, Threshold] = thresholds or {}
@@ -153,58 +159,70 @@ class Monitor:
         else:
             return self._probe_fn()
 
+    def _failed(self, e: Exception):
+        """A failed probe counts as an unhealthy reading (until 29 Nov 2026 it was not kept and the
+        status did not change): kept in the history, the status critical until the next good one."""
+        with self._lock:
+            self._failed_last = True
+            self._remember(Reading(value=None, timestamp=self._now() / 1000.0, error=e))
+        self._emitter.emit('error', e)
+        return err(e)
+
+    def _remember(self, reading: 'Reading') -> None:
+        self._history.append(reading)
+        while len(self._history) > max(0, self._window_size):
+            self._history.pop(0)
+
+    def _took(self, value: Any):
+        t_ms = self._now()
+        reading = Reading(value=value, timestamp=t_ms / 1000.0)
+        with self._lock:
+            self._failed_last = False
+            self._remember(reading)
+        self._emitter.emit('reading', reading)
+        self._evaluate_thresholds(value, reading, t_ms)
+        return ok(reading)
+
     def _perform_check_sync(self):
         """Synchronous implementation of a single probe-and-evaluate cycle."""
         try:
             value = self._probe_fn()
-            reading = Reading(value=value, timestamp=time.time())
-
-            with self._lock:
-                self._history.append(reading)
-                if len(self._history) > self._window_size:
-                    self._history.pop(0)
-
-            self._emitter.emit('reading', reading)
-            self._evaluate_thresholds(value, reading)
-            return ok(reading)
-
+            if inspect.isawaitable(value):
+                # Until 29 Nov 2026 the un-awaited coroutine was kept as the reading's value.
+                if inspect.iscoroutine(value):
+                    value.close()
+                raise TypeError('the probe is async: use acheck(), or async with monitor(...)')
         except Exception as e:
-            self._emitter.emit('error', e)
-            return err(e)
+            return self._failed(e)
+        return self._took(value)
 
     async def _perform_check_async(self):
         """Async implementation of a single probe-and-evaluate cycle."""
         try:
-            value = await self._call_probe()
-            reading = Reading(value=value, timestamp=time.time())
-
-            with self._lock:
-                self._history.append(reading)
-                if len(self._history) > self._window_size:
-                    self._history.pop(0)
-
-            self._emitter.emit('reading', reading)
-            self._evaluate_thresholds(value, reading)
-            return ok(reading)
-
+            value = self._probe_fn()
+            if inspect.isawaitable(value):
+                value = await value
         except Exception as e:
-            self._emitter.emit('error', e)
-            return err(e)
+            return self._failed(e)
+        return self._took(value)
 
-    def _evaluate_thresholds(self, value: Any, reading: Reading) -> None:
+    def _evaluate_thresholds(self, value: Any, reading: Reading, now: float) -> None:
         """Check all thresholds and emit alert/recovery events as needed."""
         for name, threshold in self._thresholds.items():
+            # A check that raises counts as not breached, and the error is emitted (until
+            # 29 Nov 2026 it was dropped without a word).
             try:
-                breached = threshold.check(value)
-            except Exception:
+                breached = threshold.check(value) is True
+            except Exception as e:
                 breached = False
+                self._emitter.emit('error', e)
 
             was_breached = self._active_alerts.get(name, False)
 
             if breached and not was_breached:
-                now = time.time() * 1000  # ms
-                last_alert = self._last_alert_time.get(name, 0)
-                within_cooldown = (now - last_alert) < self._cooldown_ms
+                # The first alert is never held back, whatever the clock reads.
+                last_alert = self._last_alert_time.get(name)
+                within_cooldown = last_alert is not None and (now - last_alert) < self._cooldown_ms
 
                 if not within_cooldown:
                     self._active_alerts[name] = True
@@ -317,8 +335,8 @@ class Monitor:
         Returns:
             'healthy', 'degraded', or 'critical'
         """
-        worst_rank = 0
-        worst_status = 'healthy'
+        worst_rank = 2 if self._failed_last else 0
+        worst_status = 'critical' if self._failed_last else 'healthy'
 
         for name, active in self._active_alerts.items():
             if active:
@@ -345,7 +363,8 @@ class Monitor:
             snapshot = list(self._history)
         if n is None:
             return snapshot
-        return snapshot[-n:]
+        # 0 or less gives none (until 29 Nov 2026 0 gave all of them, and -1 all but the last).
+        return snapshot[-n:] if n > 0 else []
 
     def on(self, event: str, fn: Callable) -> Callable:
         """
@@ -375,6 +394,7 @@ def monitor(
     thresholds: Optional[Dict[str, Threshold]] = None,
     window_size: int = 100,
     cooldown_ms: int = 60_000,
+    now: Optional[Callable[[], float]] = None,
 ) -> Monitor:
     """
     Create a Monitor that polls probe_fn at interval_ms.
@@ -407,6 +427,7 @@ def monitor(
         thresholds=thresholds or {},
         window_size=window_size,
         cooldown_ms=cooldown_ms,
+        now=now,
     )
 
 

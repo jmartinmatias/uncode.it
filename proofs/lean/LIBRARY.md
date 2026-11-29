@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 367 definitions and 814 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 382 definitions and 823 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 93 definitions, 117 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 108 definitions, 126 theorems.
 
 
 ### gate
@@ -1616,6 +1616,37 @@ Theorems:
 - `router_mount_outside`: An input outside the prefix never reaches the mounted router.
 - `router_mounted_fallback_keeps_its_prefix`: A mounted router with a fallback keeps everything under its prefix: the routes after it never see those inputs.
 - Without a sentence (the name says it, or it is a helper step): `rChecked_wider`, `rMatch_fallback_some`
+
+### monitor: readings, thresholds, alerts with a cooldown, recovery, status, a window
+
+
+Definitions:
+
+- `MTh`
+- `MObs`
+- `MEv`
+- `MTS`: One threshold's state: breached now or not, and when it last alerted.
+- `mTh1`: One threshold on one reading: its new state, whether it alerted, whether it recovered.
+- `mOne`: One threshold over readings `(time, breached)`: the times it alerted.
+- `mSpaced`: Alert times, each at least the cooldown after the one before (and after `prev`).
+- `mEval`: Every threshold on one reading, numbered from `i`: new states and events, in threshold order.
+- `MSt`
+- `keepLast`: The last `w` of a list.
+- `mStep`
+- `mnRun`
+- `MStatus`
+- `mAny`
+- `mStatus`: The status: critical after a failed reading or with a critical threshold breached, degraded with any other breached, healthy otherwise.
+
+Theorems:
+
+- `monitor_alert_needs_a_new_breach`: A threshold alerts only on a new breach: the reading breaches it and it was not breached.
+- `monitor_recovery_needs_a_breach`: A threshold recovers only when a reading no longer breaches it after it was breached.
+- `monitor_cooldown`: The cooldown: two alerts of the same threshold are never closer than the cooldown, even when it recovers and breaches again in between.
+- `monitor_failure`: A failed reading: an error, no threshold changes, and the status is critical.
+- `monitor_history_window`: The history is the last `w` readings, failures included, in order.
+- `monitor_history_bounded`: The history is never longer than the window.
+- Without a sentence (the name says it, or it is a helper step): `mTh1_last`, `take_append_take`, `keepLast_append`
 
 ## Level 4: keeper
 

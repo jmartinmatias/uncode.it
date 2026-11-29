@@ -65,3 +65,10 @@ You're a team lead monitoring your team's health over a quarter.
 
 ## Antidote
 Monitoring can create an illusion of control — watching metrics is not the same as understanding a system. If you're monitoring 50 dashboards but never talking to the people involved, you're measuring shadows. The most important signals often can't be quantified or polled. Combine monitoring with direct engagement — the best probe is sometimes a conversation, not a metric.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`monitor_*`) on a model; implementations are tested against them.
+- **Raise the alarm when a line is newly crossed, not on every look;** say so again only after it was clear and the quiet period has passed.
+- **A look that fails is itself bad news:** treat the state as critical until a good look comes back.
+- **Keep the last few looks, failed ones too,** so whoever investigates sees what you saw.
+
