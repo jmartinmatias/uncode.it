@@ -270,11 +270,17 @@ func (g *Gateway) Status() Status {
 	}
 }
 
+// readHeaderTimeout is how long a client may take to send a request's headers. Until 29 Nov 2026
+// the server had no timeouts: a client that sent its headers a byte at a time held a connection
+// open for ever, and enough of them stopped the server answering anyone ("slowloris"). A variable
+// so that tests can make it short.
+var readHeaderTimeout = 10 * time.Second
+
 // Start begins listening for HTTP requests. It blocks until the server is ready.
 func (g *Gateway) Start(ctx context.Context) error {
 	g.sm.Send(EventStart)
 
-	g.server = &http.Server{Handler: g}
+	g.server = &http.Server{Handler: g, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: 2 * time.Minute}
 
 	var err error
 	g.listener, err = net.Listen("tcp", fmt.Sprintf(":%d", g.port))

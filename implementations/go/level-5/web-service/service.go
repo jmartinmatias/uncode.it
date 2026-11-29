@@ -228,6 +228,12 @@ func (b *eventBus) subscribe(topic string, fn func(any)) func() {
 	}
 }
 
+// readHeaderTimeout is how long a client may take to send a request's headers. Until 29 Nov 2026
+// the server had no timeouts: a client that sent its headers a byte at a time held a connection
+// open for ever, and enough of them stopped the server answering anyone ("slowloris"). A variable
+// so that tests can make it short.
+var readHeaderTimeout = 10 * time.Second
+
 // --- JWT helpers ---
 
 type jwtClaims struct {
@@ -367,7 +373,7 @@ func (ws *WebService) organs() []Organ {
 			return fmt.Errorf("listen: %w", err)
 		}
 		ws.listener = listener
-		ws.server = &http.Server{Handler: handler}
+		ws.server = &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: 2 * time.Minute}
 		go func(srv *http.Server, l net.Listener) {
 			if err := srv.Serve(l); err != nil && err != http.ErrServerClosed {
 				ws.events.publish("error", err)
@@ -586,6 +592,9 @@ func (ws *WebService) handleLogin(w http.ResponseWriter, r *http.Request) {
 		UserID string `json:"user_id"`
 		Secret string `json:"secret"`
 	}
+	// At most 1 MiB is read (added 29 Nov 2026: the body was read without a limit, so one large
+	// request could take all the memory).
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&creds); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
