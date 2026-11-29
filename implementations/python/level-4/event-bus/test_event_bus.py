@@ -280,3 +280,28 @@ def test_replay_tries_again_and_dead_letters():
     bus.subscribe('t', lambda e: (_ for _ in ()).throw(RuntimeError('always')))
     bus.replay('t')
     assert len(bus.get_dead_letter()) == 1
+
+
+# ─── Found by a mutation sweep (29 Nov 2026): behaviour no test looked at ───
+
+@pytest.mark.asyncio
+async def test_an_async_handler_runs_once_per_event():
+    calls = []
+    bus = event_bus(EventBusOptions(max_retries=2))
+
+    def handler(e):  # counted when called, not when its work runs
+        calls.append(e.payload)
+        return asyncio.sleep(0)
+
+    bus.subscribe('t', handler)
+    bus.publish('t', 1)
+    await asyncio.sleep(0.05)
+    assert calls == [1]
+
+
+def test_replay_from_a_time_includes_the_event_at_that_time():
+    bus = event_bus(EventBusOptions(persistent=True))
+    e = bus.publish('t', 'x')
+    seen = []
+    bus.subscribe('t', lambda ev: seen.append(ev.payload))
+    assert [r.payload for r in bus.replay('t', from_ts=e.timestamp, to_ts=e.timestamp)] == ['x'] and seen == ['x']

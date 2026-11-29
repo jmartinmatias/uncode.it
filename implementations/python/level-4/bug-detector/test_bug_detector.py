@@ -437,3 +437,18 @@ async def test_start_probes_on_the_interval_and_stop_ends_it():
     await asyncio.sleep(0.06)
     assert len(calls) == n  # stopped
     detector.stop()  # stopping again is harmless
+
+
+@pytest.mark.asyncio
+async def test_an_alert_names_the_function_it_watches():
+    # found by a mutation sweep (29 Nov 2026): no test looked at the name an alert gives
+    alerts = []
+
+    def checkout_probe():
+        return 1
+
+    detector = bug_detector(target={'type': 'function', 'fn': checkout_probe},
+                            rules=[DetectionRule(name='always', check=lambda r: True, severity='warn')],
+                            alert_fn=alerts.append)
+    await detector.check()
+    assert alerts and alerts[0].process == 'checkout_probe'

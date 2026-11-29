@@ -306,3 +306,18 @@ def test_max_history_keeps_the_newest_states():
     assert s.get() == 3
     with pytest.raises(ValueError):
         store(0, max_history=0)
+
+
+# ─── Found by a mutation sweep (29 Nov 2026): behaviour no test looked at ───
+
+def test_setting_an_item_tells_the_subscribers_once_and_not_inside_a_transaction():
+    s = store({'a': 0})
+    seen = []
+    s.subscribe(lambda state: seen.append(dict(state)))
+    s['a'] = 1
+    assert seen == [{'a': 1}]
+    with s.transaction() as draft:
+        s['b'] = 2          # an item set inside the transaction waits for its end
+        assert seen == [{'a': 1}]
+        draft['c'] = 3
+    assert len(seen) == 2
