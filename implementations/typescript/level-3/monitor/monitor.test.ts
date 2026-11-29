@@ -259,6 +259,23 @@ async function run() {
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
+  // Added 29 Nov 2026 (TypeScript mutation sweep): an alert exactly one cooldown after the last
+  // one is sent (the cooldown is "at least cooldownMs apart").
+  await test('alert exactly one cooldown later is sent', async () => {
+    let t = 0
+    let v = 100
+    const alerts: unknown[] = []
+    const mon = monitor(() => v, {
+      thresholds: { high: { check: (x) => (x as number) > 50, severity: 'warning' } },
+      cooldownMs: 10, now: () => t,
+    })
+    mon.on('alert', (a) => alerts.push(a))
+    await mon.check()           // t=0: alert
+    t = 5; v = 10; await mon.check()   // recovery
+    t = 10; v = 100; await mon.check() // 10 - 0 = cooldown: alert again
+    return alerts.length === 2
+  })
+
   console.log(`monitor: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

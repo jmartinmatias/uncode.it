@@ -231,6 +231,17 @@ async function run() {
 
   // ── summary ────────────────────────────────────────────────────────────────
 
+  // Added 29 Nov 2026 (TypeScript mutation sweep): a selected object that gains a key is a change,
+  // even when every key it had keeps its value.
+  await test('select emits when the selected object gains a key', () => {
+    const s = store<{ o: Record<string, number> }>({ o: { a: 1 } })
+    const st = s.select(x => x.o)
+    let emissions = 0
+    st.subscribe(() => emissions++)
+    s.set({ o: { a: 1, b: 2 } })
+    return emissions === 1
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

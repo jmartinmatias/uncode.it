@@ -321,6 +321,21 @@ async function run() {
     return refused && over === 2 && got.join() === '7,8' && q.deadLetter().length === 0
   })
 
+  // Added 29 Nov 2026 (TypeScript mutation sweep): with exponential backoff the first retry waits
+  // retryDelayMs, not four times it.
+  await test('exponential backoff: the first retry waits retryDelayMs', async () => {
+    const q = queue<string>({ maxRetries: 2, retryDelayMs: 100, backoff: 'exponential' })
+    const times: number[] = []
+    q.consume(() => {
+      times.push(Date.now())
+      if (times.length < 2) throw new Error('once')
+    })
+    q.push('x')
+    await tick(700)
+    const gap = times.length === 2 ? times[1] - times[0] : -1
+    return gap >= 90 && gap < 300
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

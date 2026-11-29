@@ -452,6 +452,19 @@ async function run() {
     return r.kind === 'err' && ran.length === 0
   })
 
+  // Added 29 Nov 2026 (TypeScript mutation sweep): nothing filtered the list by state.
+  await test('list: filters by state', async () => {
+    const engine = taskEngine()
+    engine.define('ok-wf', [{ name: 'x', fn: async () => 1 }])
+    engine.define('bad-wf', [{ name: 'y', fn: async () => { throw new Error('no') } }])
+    await engine.run('ok-wf', {})
+    await engine.run('bad-wf', {})
+    const all = engine.list()
+    const st = all.find(w => w.name === 'ok-wf')?.state
+    const only = engine.list({ state: st })
+    return all.length === 2 && only.length === 1 && only[0].name === 'ok-wf'
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

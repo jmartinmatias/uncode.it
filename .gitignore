@@ -50,3 +50,4 @@ scripts/governor_diff_go/governor_diff_go
 # nolo writes these while a test runs and removes them after
 *.lunna.build.lunna
 mutation_sweep.json
+mutation_sweep_ts.json

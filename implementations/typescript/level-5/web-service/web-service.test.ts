@@ -346,6 +346,27 @@ async function run() {
   })
 
   // ---- Summary ----
+  // Added 29 Nov 2026 (TypeScript mutation sweep): no test sent a signed-in user who lacks the
+  // route's role, so the role check could be turned around unseen.
+  await test('route roles: a signed-in user without the role gets 403, with it 200', async () => {
+    const mk = (roles: string[]) => webService(minimalConfig({
+      auth: { providers: { jwt: { type: 'jwt', secret: 'test-secret-key-12345', ttlMs: 60000,
+        validateCredentials: (u, p) => u === 'bob' && p === 'pass' ? { userId: 'u2', roles } : null } } },
+      routes: [{ method: 'GET', path: '/admin', roles: ['admin'], auth: true,
+        handler: () => ({ status: 200, headers: {}, body: { ok: true } }) }],
+    }))
+    const statusFor = async (roles: string[]) => {
+      const svc = mk(roles)
+      await svc.start()
+      const a = await svc.auth!.authenticate({ provider: 'jwt', username: 'bob', password: 'pass' })
+      if (a.kind !== 'ok') { await svc.stop(); return -1 }
+      const res = await svc.gateway.handleRequest(makeReq({ path: '/admin', headers: { authorization: `Bearer ${a.value.token}` } }))
+      await svc.stop()
+      return res.status
+    }
+    return await statusFor(['viewer']) === 403 && await statusFor(['admin']) === 200
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

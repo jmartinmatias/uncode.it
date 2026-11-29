@@ -480,6 +480,21 @@ async function run() {
 
   // ── summary ────────────────────────────────────────────────────────────────
 
+  // Added 29 Nov 2026 (TypeScript mutation sweep): one retry means two tries in all, with or
+  // without a time limit.
+  for (const timeoutMs of [undefined, 1000]) await test(`retries: 1 gives a second try that can succeed (timeoutMs ${timeoutMs})`, async () => {
+    let attempts = 0
+    const w = worker<void, string>(async () => {
+      attempts++
+      if (attempts === 1) throw new Error('first fails')
+      return 'ok'
+    }, { retries: 1, timeoutMs })
+    w.start()
+    const result = await w.submit(undefined)
+    await w.stop()
+    return result.kind === 'ok' && result.value === 'ok' && attempts === 2
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

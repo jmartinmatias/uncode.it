@@ -442,6 +442,17 @@ async function run() {
   })
 
   // ── Summary ───────────────────────────────────────────────────────────────
+  // Added 29 Nov 2026 (TypeScript mutation sweep): nothing checked that can() answers no when
+  // the guard throws, as send() does.
+  await test('can() is false when the guard throws', () => {
+    const m = stateMachine({
+      initial: 'a',
+      context: {},
+      states: { a: { on: { GO: { target: 'b', guard: () => { throw new Error('boom') } } } }, b: {} },
+    })
+    return m.can('GO') === false
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }
