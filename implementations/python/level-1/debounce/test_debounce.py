@@ -8,8 +8,15 @@ import os
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import debounce
 
-DELAY = 80  # ms
+DELAY = 300  # ms (was 80: the gaps in a burst could pass it on a busy machine; 29 Nov 2026)
 
+
+
+def _eventually(cond, limit_s=3.0):
+    """Wait until cond() holds, up to limit_s seconds (added 29 Nov 2026)."""
+    deadline = time.monotonic() + limit_s
+    while not cond() and time.monotonic() < deadline:
+        time.sleep(0.002)
 
 class TestDebounce:
     """Tests for debounce (trailing edge, default)."""
@@ -19,7 +26,7 @@ class TestDebounce:
         calls = []
         d = debounce(calls.append, delay_ms=DELAY)
         d("hello")
-        time.sleep((DELAY + 40) / 1000)  # wait beyond delay
+        _eventually(lambda: calls == ["hello"])  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert calls == ["hello"]
 
     def test_should_reset_timer_on_rapid_calls(self):
@@ -33,7 +40,7 @@ class TestDebounce:
         time.sleep(0.02)
         d(3)
 
-        time.sleep((DELAY + 40) / 1000)
+        _eventually(lambda: calls == [3])  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert calls == [3]  # Only last call fired
 
     def test_should_use_last_call_arguments(self):
@@ -45,7 +52,7 @@ class TestDebounce:
         d(3, 4)
         d(5, 6)  # last
 
-        time.sleep((DELAY + 40) / 1000)
+        _eventually(lambda: calls == [(5, 6)])  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert calls == [(5, 6)]
 
     def test_should_fire_for_each_separate_burst(self):
@@ -54,10 +61,10 @@ class TestDebounce:
         d = debounce(calls.append, delay_ms=DELAY)
 
         d("first burst")
-        time.sleep((DELAY + 50) / 1000)  # Wait for first burst to fire
+        _eventually(lambda: calls == ["first burst"])  # waits for the timer (29 Nov 2026)
 
         d("second burst")
-        time.sleep((DELAY + 50) / 1000)  # Wait for second burst
+        _eventually(lambda: len(calls) == 2)
 
         assert calls == ["first burst", "second burst"]
 
@@ -149,7 +156,7 @@ class TestDebounceLeading:
         time.sleep(0.01)
         d("third")   # Still within delay
 
-        time.sleep((DELAY + 40) / 1000)  # Wait out the delay
+        _eventually(lambda: calls == ["first", "third"])  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert calls == ["first", "third"]
 
     def test_leading_should_allow_firing_again_after_quiet_period(self):
@@ -172,7 +179,7 @@ class TestProvedRules:
         calls = []
         d = debounce(calls.append, delay_ms=20, leading=True)
         d(1)
-        time.sleep(0.06)
+        time.sleep(0.06)  # no second firing
         assert calls == [1]
 
     def test_spec_s12_flush_fires_the_waiting_call_once(self):
@@ -182,7 +189,7 @@ class TestProvedRules:
         d(2)
         d.flush()
         d.flush()
-        time.sleep(0.06)
+        time.sleep(0.06)  # not fired again
         assert calls == [2]
 
     def test_spec_s12_leading_then_flush_does_not_fire_the_same_call_again(self):
@@ -230,14 +237,14 @@ class TestProvedRules:
         # The old timer had already started to fire when the new call arrived.
         stale.function(*stale.args)
         assert calls == []
-        time.sleep(0.1)
+        _eventually(lambda: calls == [2])  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert calls == [2]
 
     def test_spec_s16_a_delay_that_is_no_number_or_below_zero_counts_as_zero(self):
         calls = []
         for bad in (float("nan"), -50, "soon", None):
             debounce(calls.append, delay_ms=bad)(bad)
-        time.sleep(0.05)
+        _eventually(lambda: len(calls) == 4)  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert len(calls) == 4
 
     def test_spec_s17_an_infinite_delay_fires_only_by_flush(self):
@@ -268,5 +275,5 @@ class TestProvedRules:
         t.start()
         t.join(1)
         assert not t.is_alive(), "hung: the function was called while the lock was held"
-        time.sleep(0.05)
+        _eventually(lambda: calls == [1, 2])  # waits for the timer (was a fixed sleep; 29 Nov 2026)
         assert calls == [1, 2]

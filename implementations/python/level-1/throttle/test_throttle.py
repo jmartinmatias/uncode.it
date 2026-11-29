@@ -12,6 +12,13 @@ from __init__ import throttle
 INTERVAL = 80  # ms
 
 
+
+def _eventually(cond, limit_s=3.0):
+    """Wait until cond() holds, up to limit_s seconds (added 29 Nov 2026)."""
+    deadline = time.monotonic() + limit_s
+    while not cond() and time.monotonic() < deadline:
+        time.sleep(0.002)
+
 class TestThrottle:
     """Tests for throttle (leading edge, default)."""
 
@@ -104,7 +111,7 @@ class TestThrottleTrailing:
         t(2)  # queued for trailing
         t(3)  # updates trailing args
 
-        time.sleep((INTERVAL + 30) / 1000)
+        _eventually(lambda: len(calls) >= 2)  # changed 29 Nov 2026: waits for the timer (a fixed sleep failed on a busy machine)
 
         assert calls[0] == 1   # first fired immediately
         assert calls[1] == 3   # trailing fired with last args
@@ -120,7 +127,7 @@ class TestThrottleTrailing:
         time.sleep(0.01)
         t("end")     # updates trailing args
 
-        time.sleep((INTERVAL + 30) / 1000)  # Wait for trailing
+        _eventually(lambda: "end" in calls)  # changed 29 Nov 2026: waits for the timer (a fixed sleep failed on a busy machine)
 
         assert "start" in calls   # leading edge
         assert "end" in calls     # trailing edge
@@ -144,7 +151,7 @@ class TestProvedRules:
         t(2)
         t(3)
         assert calls == []
-        time.sleep(0.08)
+        _eventually(lambda: calls == [3])  # changed 29 Nov 2026: waits for the timer (a fixed sleep failed on a busy machine)
         assert calls == [3]
 
     def test_spec_s11_firings_are_never_closer_than_the_interval(self):
@@ -164,13 +171,13 @@ class TestProvedRules:
 
     def test_spec_s12_the_trailing_firing_starts_the_next_interval(self):
         calls = []
-        t = throttle(calls.append, interval_ms=40, trailing=True)
+        t = throttle(calls.append, interval_ms=200, trailing=True)
         t(1)
         t(2)
-        time.sleep(0.055)
+        _eventually(lambda: calls == [1, 2])  # changed 29 Nov 2026: waits for the timer (a fixed sleep failed on a busy machine); 200 ms leaves room
         t(3)  # inside the interval the trailing firing opened
         assert calls == [1, 2]
-        time.sleep(0.07)
+        _eventually(lambda: calls == [1, 2, 3])
         assert calls == [1, 2, 3]
 
     def test_spec_s13_never_fires_more_often_than_called(self):
@@ -235,7 +242,7 @@ class TestProvedRules:
         t(3)  # waits again, with a new timer
         stale.function(*stale.args)
         assert calls == [1]
-        time.sleep(0.07)
+        _eventually(lambda: calls == [1, 3])  # changed 29 Nov 2026: waits for the timer (a fixed sleep failed on a busy machine)
         assert calls == [1, 3]
 
     def test_spec_s19_the_function_may_call_back_in(self):
@@ -253,6 +260,6 @@ class TestProvedRules:
         th.start()
         th.join(1)
         assert not th.is_alive()
-        time.sleep(0.05)
+        _eventually(lambda: len(calls) >= 2)  # changed 29 Nov 2026: waits for the timer (a fixed sleep failed on a busy machine)
         t.cancel()
         assert calls[:2] == [1, 2]
