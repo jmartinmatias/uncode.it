@@ -108,6 +108,10 @@ class Parser:
         return tok[0] in ("op", "kw") and tok[1] == text
 
     def next(self):
+        # The end of the code where more is needed is a lunna error (29 Nov 2026: a program cut off
+        # after "{" ran the parser past its last token, an IndexError).
+        if self.i >= len(self.t):
+            raise LunnaError(f"{self.path}:{self.t[-1][2]}: the code ends where more is needed")
         tok = self.t[self.i]
         self.i += 1
         return tok

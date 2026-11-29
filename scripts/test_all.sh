@@ -37,7 +37,7 @@ t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] 
     (cd "$d" && go test -race ./...) || exit 1; done; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
     cargo test --manifest-path implementations/rust/Cargo.toml; }
-t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py; }
+t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py; }
 t_readme() { "$PY" scripts/check_readme_counts.py; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
@@ -49,7 +49,7 @@ t_lean() { "$PY" scripts/check_proofs.py &&
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
-    "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py &&
+    "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py && "$PY" $n/parse_selftest.py &&
     "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-4/*.lunna $l/level-5/*.lunna $l/level-6/*.lunna $l/level-7/*.lunna $l/level-8/*.lunna $l/level-neg1/substrate.lunna &&
     "$PY" $n/nolo.py format --check $e $l; }
 

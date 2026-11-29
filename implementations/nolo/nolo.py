@@ -945,8 +945,13 @@ def make_item(chunk, where):
         uses = [x.strip() for x in m.group(4).split(",") if x.strip()]
         returns = m.group(5)
         if returns.startswith("["):
-            options = json.loads(returns)
-            if not options or not all(isinstance(o, str) for o in options):
+            # Allowed answers that are not well-formed JSON are a nolo error (29 Nov 2026: a cut-off or
+            # mistyped list raised a JSONDecodeError out of the parser).
+            try:
+                options = json.loads(returns)
+            except ValueError:
+                options = None
+            if not isinstance(options, list) or not options or not all(isinstance(o, str) for o in options):
                 raise LunnaError(f"{where}: the allowed answers must be a list of texts")
             returns, shown = tuple(options), "[" + ", ".join(quote(o) for o in options) + "]"
         else:
