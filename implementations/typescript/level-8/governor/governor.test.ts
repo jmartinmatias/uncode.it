@@ -312,6 +312,28 @@ assert(g20.status().factories === 0, 'destroy clears factories')
 assert(g20.status().ecosystems === 0, 'destroy clears ecosystems')
 assert(g20.status().rules === 0, 'destroy clears rules')
 
+// ---- Found while writing the governor's cascade rules (29 Nov 2026) ----
+{
+  const chain = Array.from({ length: 6 }, (_, k) => ({ name: `p${k}`, level: k, lang: 'ts', composesFrom: k ? [`p${k - 1}`] : [], ecosystemId: 'e' }))
+  const g = governor()
+  g.addEcosystem({ id: 'e', name: 'e', list: () => chain })
+  const c = g.detectCascade('p0')
+  assert(c.affected.map((a) => `${a.name}:${a.distance}`).join() === 'p1:1,p2:2,p3:3', 'a cascade goes three steps by default')
+}
+{
+  const loop = [{ name: 'a', level: 0, lang: 'ts', composesFrom: ['b'], ecosystemId: 'e' }, { name: 'b', level: 0, lang: 'ts', composesFrom: ['a'], ecosystemId: 'e' }]
+  const g = governor()
+  g.addEcosystem({ id: 'e', name: 'e', list: () => loop })
+  assert(g.detectCascade('a').affected.map((x) => x.name).join() === 'b', 'a loop back does not count the changed primitive')
+}
+{
+  const g = governor()
+  const user = { name: 'u', level: 1, lang: 'ts', composesFrom: ['base'], ecosystemId: '' }
+  g.addEcosystem({ id: 'e1', name: 'e1', list: () => [{ ...user, ecosystemId: 'e1' }, { name: 'base', level: 0, lang: 'ts', composesFrom: [], ecosystemId: 'e1' }] })
+  g.addEcosystem({ id: 'e2', name: 'e2', list: () => [{ ...user, ecosystemId: 'e2' }] })
+  assert(g.detectCascade('base').affected.length === 1, 'a primitive in two ecosystems is affected once')
+}
+
 // ---- Summary --------------------------------------------------------------
 
 console.log(`\n${'='.repeat(50)}`)

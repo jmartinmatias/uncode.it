@@ -1,0 +1,16 @@
+# governor: a change to a primitive reaches exactly what a path along "is composed from by"
+# reaches; the cascade within a depth is each primitive so reached in 1 to depth steps, other than
+# the changed one, with the fewest steps; a deeper look loses nothing. This is the model the Lean
+# proofs use (governor section of Level8.lean): names are numbers.
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dependents(g, n) = map(filter(g, p => in_list(p.deps, n)), p => p.name)
+fn cascade(g, root, depth) = fold(range(depth), {frontier: [root], out: [], seen: [root]}, (st, k) => fold(st.frontier, {frontier: [], out: st.out, seen: st.seen}, (a, x) => fold(dependents(g, x), a, (b, m) => if in_list(b.seen, m) then b else {frontier: b.frontier + [m], out: b.out + [{d: k + 1, m: m}], seen: b.seen + [m]}))).out
+fn reach(g, root, k, m) = if k == 0 then m == root else any(filter(g, p => p.name == m), p => any(p.deps, x => reach(g, root, k - 1, x)))
+fn nat(n) = if n < 0 then 0 - n else n
+fn graph(seed) = let x = nat(seed) * 2654435761 in map(range(x % 8), k => let y = x + k * 40503 in {deps: map(range((y - y % 8) / 8 % 4), j => ((y - y % 32) / 32 + j * 3) % 7), name: y % 6})
+fn dist(c, m) = fold(c, nothing, (a, e) => if e.m == m then e.d else a)
+
+test "the case of the Lean runner" = let g = [{deps: [], name: 1}, {deps: [1], name: 2}, {deps: [2, 1], name: 3}, {deps: [3], name: 4}, {deps: [4], name: 1}] in let c = cascade(g, 1, 2) in dist(c, 2) == 1 && dist(c, 3) == 1 && dist(c, 4) == 2 && len(c) == 3 && dist(cascade(g, 4, 2), 2) == 2
+law cascade_exact(seed: Int, r: Int, k: Int) = let g = graph(seed) in let root = nat(r) % 7 in let depth = nat(k) % 4 in let c = cascade(g, root, depth) in all(range(7), m => dist(c, m) == fold(range(depth), nothing, (a, j) => if a == nothing && m != root && reach(g, root, j + 1, m) then j + 1 else a)) proved "governor_cascade_exact"
+law root_not_affected(seed: Int, r: Int, k: Int) = let root = nat(r) % 7 in dist(cascade(graph(seed), root, nat(k) % 5), root) == nothing proved "governor_root_not_affected"
+law cascade_monotone(seed: Int, r: Int, k: Int) = let g = graph(seed) in let root = nat(r) % 7 in let c = cascade(g, root, nat(k) % 3) in all(c, e => dist(cascade(g, root, nat(k) % 3 + 2), e.m) == e.d) proved "governor_cascade_monotone"

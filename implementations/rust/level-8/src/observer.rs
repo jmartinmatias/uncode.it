@@ -133,7 +133,7 @@ mod tests {
                 for &v in &xs {
                     if sd > 0.0 {
                         let z = (v as f64 - mean).abs() / sd;
-                        if z > 2.001 || z < 1.999 {
+                        if !(1.999..=2.001).contains(&z) {
                             assert_eq!(outlier(&xs, v), z > 2.0);
                         }
                     }

@@ -126,6 +126,7 @@ class CascadeBreakage:
     impact: CascadeImpact
     description: str
     detected_at: float = 0.0
+    distances: Tuple[Tuple[str, int], ...] = ()  # each affected primitive with its fewest steps
 
 
 @dataclass
@@ -142,7 +143,7 @@ class GovernorStatus:
 @dataclass
 class GovernorConfig:
     """Configuration for the governor."""
-    cascade_depth_limit: int = 10
+    cascade_depth: int = 3  # how many steps deep a change is followed (the spec's cascadeDepth)
     auto_deprecate_on_cascade: bool = False
     conflict_resolution_strategy: str = 'manual'  # 'manual', 'auto-higher-score'
 
@@ -181,24 +182,22 @@ def _traverse_dependents(
     root: str,
     graph: Dict[str, List[str]],
     depth_limit: int,
-) -> List[str]:
-    """BFS traversal of dependents from a root node."""
-    visited: Set[str] = set()
-    queue: List[Tuple[str, int]] = [(root, 0)]
-    result: List[str] = []
-
-    while queue:
-        node, depth = queue.pop(0)
-        if node in visited or depth > depth_limit:
-            continue
-        visited.add(node)
-        if node != root:
-            result.append(node)
-        for dependent in graph.get(node, []):
-            if dependent not in visited:
-                queue.append((dependent, depth + 1))
-
-    return result
+) -> List[Tuple[str, int]]:
+    """Every primitive a change to `root` reaches in 1 to `depth_limit` steps, with the fewest
+    steps, by distance then name; never `root` itself. The rules are proved in Lean (Level8.lean,
+    `governor_*`). Until 29 Nov 2026 the depth was 10 by default, not the spec's 3, and the affected
+    primitives came in the order they were found, without their distance."""
+    dist: Dict[str, int] = {root: 0}
+    frontier = [root]
+    for step in range(1, depth_limit + 1):
+        nxt = []
+        for node in frontier:
+            for dependent in graph.get(node, []):
+                if dependent not in dist:
+                    dist[dependent] = step
+                    nxt.append(dependent)
+        frontier = nxt
+    return sorted(((n, d) for n, d in dist.items() if n != root), key=lambda nd: (nd[1], nd[0]))
 
 
 # -- Governor ----------------------------------------------------------------
@@ -528,11 +527,12 @@ class Governor:
             raise ValueError(f'Primitive {broken_primitive} not found')
 
         graph = _build_dependency_graph(primitives)
-        affected = _traverse_dependents(
+        reached = _traverse_dependents(
             broken_primitive,
             graph,
-            self._config.cascade_depth_limit,
+            self._config.cascade_depth,
         )
+        affected = [n for n, _ in reached]
 
         total = len(names)
         affected_ratio = len(affected) / total if total > 0 else 0.0
@@ -554,6 +554,7 @@ class Governor:
                 f'({affected_ratio:.0%})'
             ),
             detected_at=time.monotonic(),
+            distances=tuple(reached),
         )
         self._cascades.append(cascade)
 

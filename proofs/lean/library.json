@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 88,
-  "theorems": 992,
-  "definitions": 590,
+  "bricks": 89,
+  "theorems": 997,
+  "definitions": 595,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -17674,6 +17674,122 @@
       "Uncode.L8.obOutlier",
       "Uncode.L8.ob_rep_sq",
       "Uncode.L8.ob_rep_sum"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L8/governor",
+   "level": "8",
+   "file": "Uncode/Level8.lean",
+   "title": "governor",
+   "plain": "A change reaches exactly what a path of dependents reaches within the depth, at its",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "GvPrim",
+     "full": "Uncode.L8.GvPrim",
+     "says": "A primitive of the governed graph: its name and what it composes from.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "gvDependents",
+     "full": "Uncode.L8.gvDependents",
+     "says": "The primitives that compose from `n`: a change to `n` can break them.",
+     "uses": [
+      "Uncode.L8.GvPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvSeen",
+     "full": "Uncode.L8.gvSeen",
+     "says": "What a change to `root` reaches in at most `k` steps (`root` itself at 0 steps).",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.gvDependents"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GvReach",
+     "full": "Uncode.L8.GvReach",
+     "says": "`m` is reached in exactly `k` steps along \"is composed from by\".",
+     "uses": [
+      "Uncode.L8.GvPrim"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_mem_dependents",
+     "full": "Uncode.L8.gv_mem_dependents",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.gvDependents"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_seen_exact",
+     "full": "Uncode.L8.governor_seen_exact",
+     "says": "What a change reaches in at most `k` steps is exactly what some path of at most `k` steps reaches.",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.GvReach",
+      "Uncode.L8.gvDependents",
+      "Uncode.L8.gvSeen",
+      "Uncode.L8.gv_mem_dependents"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvCascade",
+     "full": "Uncode.L8.gvCascade",
+     "says": "The cascade of a change to `root` within `depth` steps: each primitive it reaches, other than `root`, with the fewest steps it takes.",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.gvSeen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_cascade_exact",
+     "full": "Uncode.L8.governor_cascade_exact",
+     "says": "A primitive is in the cascade exactly when it is not the changed one and a path of at most `depth` steps reaches it; its distance is the fewest steps of any such path.",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.GvReach",
+      "Uncode.L8.governor_seen_exact",
+      "Uncode.L8.gvCascade",
+      "Uncode.L8.gvSeen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_root_not_affected",
+     "full": "Uncode.L8.governor_root_not_affected",
+     "says": "The changed primitive is never in its own cascade, even when the graph loops back to it.",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.GvReach",
+      "Uncode.L8.governor_cascade_exact",
+      "Uncode.L8.gvCascade"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_cascade_monotone",
+     "full": "Uncode.L8.governor_cascade_monotone",
+     "says": "A deeper look never loses what a shallower one found, and finds it at the same distance.",
+     "uses": [
+      "Uncode.L8.GvPrim",
+      "Uncode.L8.GvReach",
+      "Uncode.L8.governor_cascade_exact",
+      "Uncode.L8.gvCascade"
      ]
     }
    ],

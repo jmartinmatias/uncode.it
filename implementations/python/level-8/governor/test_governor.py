@@ -284,3 +284,21 @@ class TestUnsubscribe:
         unsub()
         g.add_rule('b', 'desc', _no_deprecated_rule)
         assert len(events) == 1
+
+
+# ─── Found while writing the governor's cascade rules (29 Nov 2026) ───
+
+def _chain(n):
+    return [PrimitiveView(name=f'p{k}', level=k, lang='python', composes_from=(f'p{k - 1}',) if k else ()) for k in range(n)]
+
+
+def test_a_cascade_goes_three_steps_by_default_with_distances():
+    c = Governor().detect_cascades(_chain(6), 'p0')
+    assert c.distances == (('p1', 1), ('p2', 2), ('p3', 3))
+    assert c.affected == ('p1', 'p2', 'p3')
+
+
+def test_a_loop_back_does_not_count_the_changed_primitive():
+    prims = [PrimitiveView(name='a', level=0, lang='python', composes_from=('b',)),
+             PrimitiveView(name='b', level=0, lang='python', composes_from=('a',))]
+    assert Governor().detect_cascades(prims, 'a').distances == (('b', 1),)

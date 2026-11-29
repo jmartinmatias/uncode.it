@@ -130,3 +130,32 @@ Events:
 - stop() halts governing and cancels any scheduled audits; accumulated policies persist
 - stop() on a stopped governor is a no-op
 - on() returns an unsubscribe function
+
+## Rules proved (29 Nov 2026): the cascade
+Proved in Lean (`governor_*` in `proofs/lean/Uncode/Level8.lean`) on a model of the graph: each
+primitive with what it composes from. A change to a primitive can break those that compose from it,
+then those that compose from them, and so on. The rest of the governor (rule evolution, conflicts,
+audits, policies) is not modelled: the three implementations follow designs of their own there,
+none of them the spec's. The code is tested against these rules.
+- **What a change reaches in at most k steps is exactly what a path of at most k steps reaches.**
+- **A primitive is in the cascade exactly when it is not the changed one and a path of at most `cascadeDepth` steps reaches it;** its distance is the fewest steps.
+- **The changed primitive is never in its own cascade,** even when the graph loops back to it.
+- **A deeper look never loses what a shallower one found,** at the same distance.
+
+Choices made (29 Nov 2026): the affected primitives come by distance, then by name (as text); a
+name is one primitive however many ecosystems have it; a cascade from a primitive that is not there
+is an error. How likely a change is to break a dependent (the spec's 0.3) is not defined by the
+spec, and is not modelled.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/governor_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/GovernorDiff.lean`),
+beside the cascade in Python, TypeScript and Go, on random graphs (loops, diamonds, primitives that
+compose from themselves, dependencies on names that are not primitives, depths from 0 to 5). Every
+cascade, with its distances, must agree. In the test suite: 800 cases, all three agree, and on two
+more seeds. The old TypeScript agreed on 101 cases of 800; the old Go had no cascade. All 12 planted
+faults were caught on 300 cases.
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **Python: the depth was 10, not 3, and there were no distances.**
+- **TypeScript: no depth at all, the changed primitive counted when a loop came back to it, and a primitive in two ecosystems counted twice.**
+- **Go: no cascade check.**

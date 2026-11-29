@@ -54,3 +54,9 @@ The governor is not exempt from governance. Its own evolution — the meta-rules
 
 ## Antidote
 **evolver** — When governance becomes too cautious and incremental, sometimes you need to run a bold experiment that breaks the current rules entirely, rather than adjusting them by 0.1 at a time.
+
+## Rules Proved (29 Nov 2026): the cascade
+Proved in `proofs/lean/Uncode/Level8.lean` (`governor_*`) on a model; implementations are tested against them.
+- **Follow a change exactly as far as you said you would,** and count each thing once, at its nearest.
+- **The thing you changed is not its own casualty,** even when the chain loops back.
+- **Looking further never forgets what was already found.**

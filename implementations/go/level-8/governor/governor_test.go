@@ -392,3 +392,33 @@ func TestStatus(t *testing.T) {
 		t.Errorf("audits = %d, want 1", s.TotalAudits)
 	}
 }
+
+// --- Found while writing the governor's cascade rules (29 Nov 2026) ---
+
+type chainEco struct{ prims []Primitive }
+
+func (e *chainEco) Primitives(context.Context) ([]Primitive, error) { return e.prims, nil }
+func (e *chainEco) Name() string                                    { return "chain" }
+
+func TestACascadeGoesThreeStepsByDefault(t *testing.T) {
+	e := &chainEco{}
+	for k := 0; k < 6; k++ {
+		p := Primitive{Name: fmt.Sprintf("p%d", k)}
+		if k > 0 {
+			p.ComposesFrom = []string{fmt.Sprintf("p%d", k-1)}
+		}
+		e.prims = append(e.prims, p)
+	}
+	g := New()
+	_ = g.AddEcosystem(e)
+	got, err := g.Cascade(context.Background(), "p0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[2] != (Affected{Name: "p3", Distance: 3}) {
+		t.Fatalf("cascade %v", got)
+	}
+	if _, err := g.Cascade(context.Background(), "nope"); err == nil {
+		t.Fatal("an unknown primitive gave a cascade")
+	}
+}

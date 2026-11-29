@@ -167,6 +167,8 @@ export interface GovernorConfig {
   readonly learningRate?: number
   /** Maximum number of audit reports to retain. Default 50. */
   readonly maxAuditReports?: number
+  /** How many steps deep a change is followed for cascades. Default 3. */
+  readonly cascadeDepth?: number
 }
 
 // ---- Pure helpers ---------------------------------------------------------
@@ -249,12 +251,14 @@ const detectNamingConflicts = (
 const traceCascade = (
   sourceName: string,
   ecosystems: ReadonlyMap<string, GovernedEcosystem>,
+  depth: number,
 ): CascadeBreakage => {
-  // Build reverse dependency graph: name -> primitives that depend on it
+  // The rules proved in Lean (Level8.lean, `governor_*`). Until 29 Nov 2026 the cascade had no
+  // depth (the spec's cascadeDepth, default 3); a loop back to the changed primitive counted it as
+  // affected; a primitive in two ecosystems counted twice; the order was the order found.
   const allPrims: GovernedPrimitive[] = []
   const dependents = new Map<string, GovernedPrimitive[]>()
   let sourceLevel = 0
-
   for (const eco of ecosystems.values()) {
     for (const prim of eco.list()) {
       allPrims.push(prim)
@@ -266,29 +270,28 @@ const traceCascade = (
       }
     }
   }
+  if (!allPrims.some((p) => p.name === sourceName)) {
+    throw new Error(`Primitive '${sourceName}' not found`)
+  }
 
-  // BFS from source
+  // Breadth first, one step at a time, at most `depth` steps; each name once, at its fewest steps.
   const affected: CascadeAffectedPrimitive[] = []
-  const visited = new Set<string>()
-  const queue: Array<{ name: string; distance: number }> = [{ name: sourceName, distance: 0 }]
-
-  while (queue.length > 0) {
-    const { name, distance } = queue.shift()!
-    const deps = dependents.get(name) ?? []
-    for (const dep of deps) {
-      const key = `${dep.ecosystemId}:${dep.name}`
-      if (!visited.has(key)) {
-        visited.add(key)
-        affected.push({
-          name: dep.name,
-          level: dep.level,
-          distance: distance + 1,
-          ecosystemId: dep.ecosystemId,
-        })
-        queue.push({ name: dep.name, distance: distance + 1 })
+  const seen = new Set<string>([sourceName])
+  let frontier = [sourceName]
+  for (let distance = 1; distance <= depth && frontier.length > 0; distance++) {
+    const next: string[] = []
+    for (const name of frontier) {
+      for (const dep of dependents.get(name) ?? []) {
+        if (!seen.has(dep.name)) {
+          seen.add(dep.name)
+          next.push(dep.name)
+          affected.push({ name: dep.name, level: dep.level, distance, ecosystemId: dep.ecosystemId })
+        }
       }
     }
+    frontier = next
   }
+  affected.sort((a, b) => a.distance - b.distance || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 
   return {
     source: sourceName,
@@ -392,6 +395,7 @@ export function governor(config: GovernorConfig = {}): Governor {
   const {
     learningRate = 0.1,
     maxAuditReports = 50,
+    cascadeDepth = 3,
   } = config
 
   const factories = new Map<string, GovernedFactory>()
@@ -554,7 +558,7 @@ export function governor(config: GovernorConfig = {}): Governor {
     },
 
     detectCascade(primitiveName: string): CascadeBreakage {
-      const breakage = traceCascade(primitiveName, ecosystems)
+      const breakage = traceCascade(primitiveName, ecosystems, cascadeDepth)
       if (breakage.totalImpact > 0) {
         cascadesDetected++
         emit('cascade:detected', { breakage })

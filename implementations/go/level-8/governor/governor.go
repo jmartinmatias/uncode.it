@@ -31,6 +31,8 @@ type Primitive struct {
 	UsageCount int     `json:"usage_count"`
 	Ecosystem  string  `json:"ecosystem"`
 	Deprecated bool    `json:"deprecated"`
+	// ComposesFrom lists what the primitive is built from (added 29 Nov 2026, for cascades).
+	ComposesFrom []string `json:"composes_from,omitempty"`
 }
 
 // PolicyKind is a typed constant for policy types.
@@ -55,10 +57,10 @@ type Policy struct {
 
 // Violation represents a policy violation.
 type Violation struct {
-	Policy    string `json:"policy"`
-	Primitive string `json:"primitive"`
-	Ecosystem string `json:"ecosystem"`
-	Reason    string `json:"reason"`
+	Policy    string  `json:"policy"`
+	Primitive string  `json:"primitive"`
+	Ecosystem string  `json:"ecosystem"`
+	Reason    string  `json:"reason"`
 	Severity  float64 `json:"severity"`
 }
 
@@ -122,6 +124,15 @@ func WithAutoEnforce(enabled bool) Option {
 	}
 }
 
+// WithCascadeDepth sets how many steps deep a change is followed by Cascade (default 3).
+func WithCascadeDepth(n int) Option {
+	return func(g *Governor) {
+		if n >= 0 {
+			g.cascade = n
+		}
+	}
+}
+
 // WithMaxActions caps the actions per audit.
 func WithMaxActions(n int) Option {
 	return func(g *Governor) {
@@ -182,6 +193,7 @@ type Governor struct {
 	audits      []AuditResult
 	autoEnforce bool
 	maxActions  int
+	cascade     int // how many steps deep a change is followed (the spec's cascadeDepth)
 	events      *eventBus
 }
 
@@ -191,6 +203,7 @@ func New(opts ...Option) *Governor {
 		ecosystems: make(map[string]Ecosystem),
 		policies:   make(map[string]Policy),
 		maxActions: 50,
+		cascade:    3,
 		events:     newEventBus(),
 	}
 	for _, opt := range opts {
@@ -532,4 +545,68 @@ func (g *Governor) Status() Status {
 // On subscribes to governor events. Returns an unsubscribe function.
 func (g *Governor) On(fn func(Event)) func() {
 	return g.events.subscribe(fn)
+}
+
+// Affected is a primitive a change reaches, with the fewest steps it takes.
+type Affected struct {
+	Name     string `json:"name"`
+	Distance int    `json:"distance"`
+}
+
+// Cascade gives every primitive a change to name reaches through what composes from it, in 1 to
+// the cascade depth steps, each once with its fewest steps, by distance then name; never name
+// itself. It fails when no primitive of the governed ecosystems has that name. The rules are proved
+// in Lean (Level8.lean, `governor_*`). Added 29 Nov 2026: the Go governor had no cascade check.
+func (g *Governor) Cascade(ctx context.Context, name string) ([]Affected, error) {
+	g.mu.RLock()
+	ecos := make([]Ecosystem, 0, len(g.ecosystems))
+	for _, e := range g.ecosystems {
+		ecos = append(ecos, e)
+	}
+	depth := g.cascade
+	g.mu.RUnlock()
+
+	dependents := map[string][]string{}
+	found := false
+	for _, e := range ecos {
+		prims, err := e.Primitives(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("ecosystem %s: %w", e.Name(), err)
+		}
+		for _, p := range prims {
+			if p.Name == name {
+				found = true
+			}
+			for _, d := range p.ComposesFrom {
+				dependents[d] = append(dependents[d], p.Name)
+			}
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("primitive %q not found", name)
+	}
+
+	seen := map[string]bool{name: true}
+	frontier := []string{name}
+	var out []Affected
+	for distance := 1; distance <= depth && len(frontier) > 0; distance++ {
+		var next []string
+		for _, n := range frontier {
+			for _, d := range dependents[n] {
+				if !seen[d] {
+					seen[d] = true
+					next = append(next, d)
+					out = append(out, Affected{Name: d, Distance: distance})
+				}
+			}
+		}
+		frontier = next
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Distance != out[j].Distance {
+			return out[i].Distance < out[j].Distance
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
 }

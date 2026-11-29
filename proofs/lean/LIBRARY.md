@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 590 definitions and 992 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 595 definitions and 997 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2268,9 +2268,9 @@ Theorems:
 - `genesis_status`: The status adds up the spawned analyses: a spawn adds its subsystems and its gaps.
 - Without a sentence (the name says it, or it is a helper step): `gn_nodup_eraseDups`
 
-## Level 8: observer
+## Level 8: observer and the governor's cascade
 
-`import Uncode.Level8`, namespace `Uncode.L8`. 10 definitions, 15 theorems.
+`import Uncode.Level8`, namespace `Uncode.L8`. 15 definitions, 20 theorems.
 
 
 ### observer: a pattern is a pair that enough contexts compose from, most frequent first; merge
@@ -2299,3 +2299,22 @@ Theorems:
 - `observer_outlier_shift`: The outliers do not change when every score moves by the same amount.
 - `observer_no_outlier_when_equal`: When every score is the same there is no outlier.
 - Without a sentence (the name says it, or it is a helper step): `ob_insert_mem`, `ob_fold_mem`, `ob_insert_sorted`, `ob_fold_sorted`, `ob_sum_shift`, `ob_sq_shift`, `ob_rep_sum`, `ob_rep_sq`
+
+### governor: a change reaches exactly what a path of dependents reaches within the depth, at its
+
+
+Definitions:
+
+- `GvPrim`: A primitive of the governed graph: its name and what it composes from.
+- `gvDependents`: The primitives that compose from `n`: a change to `n` can break them.
+- `gvSeen`: What a change to `root` reaches in at most `k` steps (`root` itself at 0 steps).
+- `GvReach`: `m` is reached in exactly `k` steps along "is composed from by".
+- `gvCascade`: The cascade of a change to `root` within `depth` steps: each primitive it reaches, other than `root`, with the fewest steps it takes.
+
+Theorems:
+
+- `governor_seen_exact`: What a change reaches in at most `k` steps is exactly what some path of at most `k` steps reaches.
+- `governor_cascade_exact`: A primitive is in the cascade exactly when it is not the changed one and a path of at most `depth` steps reaches it; its distance is the fewest steps of any such path.
+- `governor_root_not_affected`: The changed primitive is never in its own cascade, even when the graph loops back to it.
+- `governor_cascade_monotone`: A deeper look never loses what a shallower one found, and finds it at the same distance.
+- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`
