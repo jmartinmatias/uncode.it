@@ -136,11 +136,18 @@ export function monitor(
     while (readings.length > Math.max(0, windowSize)) readings.shift()
   }
 
-  const performCheck = async (): Promise<Result<Reading, Error>> => {
+  // Each start and each stop begins a new run. A polled reading that comes back from an earlier
+  // run is not kept and tells no one (SCENARIOS S10: after stop, no new readings). Until 29 Nov
+  // 2026 the first reading, taken at once by start, landed after an immediate stop.
+  let run = 0
+  const stale = (polled?: number): boolean => polled !== undefined && polled !== run
+
+  const performCheck = async (polled?: number): Promise<Result<Reading, Error>> => {
     let value: unknown
     try {
       value = await probeFn()
     } catch (e) {
+      if (stale(polled)) return errResult(e instanceof Error ? e : new Error(String(e)))
       // A failed probe counts as an unhealthy reading (until 29 Nov 2026 it was not kept and the
       // status did not change): kept in the history, the status critical until the next good one.
       const error = e instanceof Error ? e : new Error(String(e))
@@ -150,6 +157,7 @@ export function monitor(
       return errResult(error)
     }
     const reading: Reading = { value, timestamp: now() }
+    if (stale(polled)) return okResult(reading)
     failed = false
     remember(reading)
     events.emit('reading', reading)
@@ -181,11 +189,12 @@ export function monitor(
   return {
     start(): void {
       if (timer !== null) return
+      const mine = ++run
       // The first reading is taken at once, as in Python and Go (until 29 Nov 2026 it came only
       // after a whole interval).
-      performCheck().catch(() => {})
+      performCheck(mine).catch(() => {})
       timer = setInterval(() => {
-        performCheck().catch(() => {})
+        performCheck(mine).catch(() => {})
       }, intervalMs)
     },
 
@@ -193,6 +202,7 @@ export function monitor(
       if (timer !== null) {
         clearInterval(timer)
         timer = null
+        run++
       }
     },
 

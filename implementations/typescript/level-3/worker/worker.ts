@@ -40,6 +40,9 @@ export interface WorkerOptions<T> {
   readonly concurrency?: number
   readonly retries?: number
   readonly timeoutMs?: number
+  /** The spec's name for timeoutMs (milliseconds). Until 29 Nov 2026 it was not read: a worker
+   *  given { timeout: 50 } as the spec writes it had no time limit at all. */
+  readonly timeout?: number
   readonly onProgress?: (task: T) => void
 }
 
@@ -90,7 +93,8 @@ export function worker<T, R>(
   taskFn: (task: T) => R | Promise<R>,
   options: WorkerOptions<T> = {},
 ): Worker<T, R> {
-  const { retries = 0, timeoutMs, onProgress } = options
+  const { retries = 0, onProgress } = options
+  const timeoutMs = options.timeoutMs ?? options.timeout
   const concurrency = wholeLimit(options.concurrency ?? 1)
 
   const emitterInstance = createEmitter()

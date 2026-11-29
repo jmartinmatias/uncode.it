@@ -276,6 +276,17 @@ async function run() {
     return alerts.length === 2
   })
 
+  // Added 29 Nov 2026 (SCENARIOS S10): after stop, no new readings. The first reading, taken at once
+  // by start, used to land after an immediate stop.
+  await test('S10: a reading that comes back after stop is not kept', async () => {
+    const mon = monitor(() => 1, { intervalMs: 50 })
+    mon.start()
+    mon.stop()
+    const count = mon.history().length
+    await new Promise((r) => setTimeout(r, 120))
+    return mon.history().length === count
+  })
+
   console.log(`monitor: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

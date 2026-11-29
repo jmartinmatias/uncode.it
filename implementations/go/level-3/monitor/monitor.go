@@ -243,26 +243,29 @@ func (m *Monitor[T]) Start() {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.mu.Unlock()
 
-	go m.loop()
+	go m.loop(m.ctx)
 }
 
-func (m *Monitor[T]) loop() {
+func (m *Monitor[T]) loop(ctx context.Context) {
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
 
-	m.tick()
+	m.tick(ctx)
 
 	for {
 		select {
-		case <-m.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			m.tick()
+			m.tick(ctx)
 		}
 	}
 }
 
-func (m *Monitor[T]) tick() { m.Check() }
+// tick takes a polled reading. One that comes back after Stop is not kept and tells no one
+// (SCENARIOS S10: after stop, no new readings). Until 29 Nov 2026 the first reading, taken by the
+// polling goroutine, could land after Stop had returned.
+func (m *Monitor[T]) tick(ctx context.Context) { m.check(ctx) }
 
 func (m *Monitor[T]) appendReading(r Reading[T]) {
 	if len(m.history) >= m.windowSize {
@@ -362,11 +365,18 @@ func (m *Monitor[T]) worst() Status {
 // history with its error, emits an error and no reading event (until 29 Nov 2026 it also emitted a
 // reading event with an empty value), and makes the status critical until the next good reading;
 // the thresholds are not looked at.
-func (m *Monitor[T]) Check() Reading[T] {
+func (m *Monitor[T]) Check() Reading[T] { return m.check(nil) }
+
+// check takes a reading; with a ctx, it is kept only while that ctx is live.
+func (m *Monitor[T]) check(ctx context.Context) Reading[T] {
 	val, err := m.probeSafely()
 	now := m.now()
 	reading := Reading[T]{Value: val, Timestamp: now, Err: err}
 	m.mu.Lock()
+	if ctx != nil && ctx.Err() != nil {
+		m.mu.Unlock()
+		return reading
+	}
 	m.appendReading(reading)
 	if err != nil {
 		m.failed = true

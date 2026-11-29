@@ -495,6 +495,17 @@ async function run() {
     return result.kind === 'ok' && result.value === 'ok' && attempts === 2
   })
 
+  // Added 29 Nov 2026 (SPEC option `timeout`, SCENARIOS S6): the spec's name was not read, so a
+  // worker given { timeout: 50 } had no limit.
+  await test('S6: the spec option timeout limits a task', async () => {
+    const w = worker<number, number>(async (x) => { await new Promise((r) => setTimeout(r, 2000)); return x }, { timeout: 50 })
+    w.start()
+    const started = Date.now()
+    const r = await w.submit(1)
+    w.kill()
+    return r.kind === 'err' && Date.now() - started < 1500
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

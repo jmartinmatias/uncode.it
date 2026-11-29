@@ -80,3 +80,5 @@ exactly the cooldown (6).
 - Added 29 Nov 2026, not counted as faults: a clock option in Python (`now`, in ms) and Go (`Now`), as TypeScript had; TypeScript's severity type now also takes the spec's `'info'` and `'warn'`.
 - Go keeps its defaults (`Cooldown` 0, `Interval` 1 s, and `History(n)` with n ≤ 0 giving all); Python and TypeScript default to a 60 s cooldown and a 5 s interval.
 
+- **A polled reading that comes back after `stop()` is not kept** (29 Nov 2026, SCENARIOS S10). TypeScript and Go kept it; Python takes the first reading inside `start`.
+- **Not settled: SCENARIOS S3** subscribes to alerts while a threshold is already breached, raises the value further, and expects an alert. Every language sends one alert per breach (the rule above), so none is sent there; the scenario and the rule disagree, and the rule is what the code follows.
