@@ -226,7 +226,8 @@ export function cliTool(config: CLIConfig): CLI {
   const bus = eventBus()
 
   // L3: Store for configuration state
-  const configStore = store<Record<string, unknown>>({})
+  // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+  const configStore = store<Record<string, unknown>>({}, { maxHistory: 1 })
 
   // Mutable commands list for register()
   const commands: CommandConfig[] = [...config.commands]

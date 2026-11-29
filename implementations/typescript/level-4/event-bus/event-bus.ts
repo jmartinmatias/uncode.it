@@ -120,7 +120,8 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
   const busEmitter: Emitter<EventBusEventMap> = emitter<EventBusEventMap>()
 
   // Persistent event log (store from L3)
-  const eventLog: Store<EventLogState> = store<EventLogState>({ events: [] })
+  // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+  const eventLog: Store<EventLogState> = store<EventLogState>({ events: [] }, { maxHistory: 1 })
 
   // All subscriptions
   const subscriptions: Subscription[] = []

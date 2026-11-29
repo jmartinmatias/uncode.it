@@ -182,7 +182,8 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
 
   // Session store: maps session ID to session
   type SessionState = Record<string, Session>
-  const sessionStore = store<SessionState>({})
+  // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+  const sessionStore = store<SessionState>({}, { maxHistory: 1 })
 
   // Session cache for fast token lookups (token -> session)
   const sessionCache = createCache<string, Session>({

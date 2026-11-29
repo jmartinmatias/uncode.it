@@ -162,13 +162,14 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
   const events: Emitter<NotificationSystemEventMap> = createEmitter<NotificationSystemEventMap>()
 
   // Preferences store (L3 store)
-  const prefsStore = createStore<Record<string, UserPreferences>>({})
+  // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+  const prefsStore = createStore<Record<string, UserPreferences>>({}, { maxHistory: 1 })
 
   // Template cache (L3 cache)
   const templateCache = createCache<string, { subject: string; body: string }>({ maxSize: 1000 })
 
   // Notification history store (L3 store)
-  const historyStore = createStore<Record<string, NotificationRecord[]>>({})
+  const historyStore = createStore<Record<string, NotificationRecord[]>>({}, { maxHistory: 1 })
 
   // Scheduled notifications
   const _scheduled = new Map<string, ScheduledNotification>()

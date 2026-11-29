@@ -107,7 +107,8 @@ func New(opts ...Option) *EventBus {
 
 	// Initialize L3 store for event log persistence.
 	if b.persistent {
-		b.eventStore = store.New([]Event(nil))
+		// One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+		b.eventStore = store.New([]Event(nil), store.WithMaxHistory[[]Event](1))
 	}
 
 	return b

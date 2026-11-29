@@ -306,6 +306,22 @@ async function run() {
     return got.join() === 'user.a,user.a.b' && bus.history('user.*').length === 1
   })
 
+  // Added 29 Nov 2026: the event log was a store that kept every past state, each a copy of the
+  // whole log, so memory grew with the square of the events (4,000 took 98 MB; now about 1 MB).
+  await test('a persistent bus keeps one copy of its log', async () => {
+    const v8 = await import('node:v8')
+    const vm = await import('node:vm')
+    v8.setFlagsFromString('--expose_gc')
+    const gc = vm.runInNewContext('gc') as () => void
+    const bus = eventBus({ persistent: true })
+    gc()
+    const before = process.memoryUsage().heapUsed
+    for (let i = 0; i < 3000; i++) bus.publish('t', i)
+    gc()
+    const grew = process.memoryUsage().heapUsed - before
+    return bus.history('t', 10000).length === 3000 && grew < 20e6
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

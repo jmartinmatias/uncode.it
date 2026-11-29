@@ -260,7 +260,8 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
   const runs = new Map<string, WorkflowRun>()
 
   // Persistent store of workflow states
-  const workflowStore: Store<Record<string, WorkflowStatus>> = store<Record<string, WorkflowStatus>>({})
+  // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+  const workflowStore: Store<Record<string, WorkflowStatus>> = store<Record<string, WorkflowStatus>>({}, { maxHistory: 1 })
 
   // Event emitter
   const engineEmitter: Emitter<TaskEngineEventMap> = emitter<TaskEngineEventMap>()

@@ -217,7 +217,8 @@ export function agent(config: AgentConfig): Agent {
   })
 
   // L3: Store for memory/context
-  const memoryStore = store<{ entries: MemoryEntry[] }>({ entries: [] })
+  // One state, no undo history (29 Nov 2026): the store kept every past state by default, and each change copied the whole value, so memory grew with the square of the changes (4,000 events took 98 MB).
+  const memoryStore = store<{ entries: MemoryEntry[] }>({ entries: [] }, { maxHistory: 1 })
 
   // L3: Cache for tool outputs
   const toolCache = createCache<string, unknown>({
