@@ -76,3 +76,8 @@ newest dropped at the limit instead of the oldest (128), an undo at the start st
 - **`history()`:** Python and TypeScript give every state kept, those that could still be redone
   included; Go gives the states up to the current one.
 
+### The holdout scenarios against the code (29 Nov 2026)
+Run against TypeScript and Python: S8 found the Python fault fixed above (row 453). TypeScript's
+`transaction(fn)` gives fn the state and keeps what fn returns, as this file's interface says; S8 calls
+`update` on fn's argument, which works only on the store itself (and then is told once). S5 and S6 use
+`lens.path`, which only Go has (see the lens spec).

@@ -79,3 +79,9 @@ everyone (67), the count kept after a lockout (52), an empty table allowing all 
 - **With no secret given, a random one is made at start** (Python, Go; TypeScript requires one), so tokens are good only for that process. Until 29 Nov 2026 it was the fixed text `default-secret-change-me` (row 274).
 - **Go keeps passwords only as salted PBKDF2-HMAC-SHA256 hashes** (row 275), as Python did.
 
+### The holdout scenarios against the code (29 Nov 2026)
+Run against TypeScript: authenticate, authorize, revoke and expiry behave as S1-S6 and S8 say.
+- S7 (refresh) works only when the JWT provider sets `refreshTtlMs`; without it a session has no
+  refresh token and `refresh` says so.
+- `session(token)` gives the session or null in TypeScript, where this file says an Option.
+Not changed.

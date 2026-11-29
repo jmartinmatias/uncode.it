@@ -87,3 +87,12 @@ many (314), the run going on after a failure (it never ends; the check stops it)
 - **A step's own `retries`, when given, wins over the engine's,** also when it is 0 (Python).
 - **Go: `concurrency` below 1 counts as 1.**
 
+### The holdout scenarios against the code (29 Nov 2026)
+Run against TypeScript: S1, S3, S10 and S11 pass. The others use an API no language has:
+- S2, S4, S9: a step is `fn(input, deps)`, the outputs of the steps it depends on in `deps`. Every
+  language gives one argument, the workflow's input with each dependency's output added under its
+  name ("Step output is available to dependent steps as input"), so `deps.fetch` is `input.fetch`.
+- S5 expects a failing step to be tried again with no `retries` set; every language defaults to 0.
+- S6-S8 read an id from what `run` returns; `run` gives a promise of the result, and the id is found
+  with `list`.
+Not changed; the scenarios or the API should move.

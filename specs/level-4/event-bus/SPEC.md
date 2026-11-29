@@ -83,3 +83,8 @@ few (483), a one-event subscription kept (91), an empty part fitting a star (96)
 - **Python: `publish` runs a plain handler before it returns** (row 264). Async handlers do not hold it up.
 - Defaults still differ: `maxRetries` 0 in TypeScript, 3 in Python and Go; the dead letter off in TypeScript and Go, on in Python.
 
+### The holdout scenarios against the code (29 Nov 2026)
+Run against TypeScript: S1-S5 and S7-S12 pass. S6 does not, in any language as written: its handler is
+called with `(payload, reply)` and answers with `reply("pong")`. The three languages answer a request
+three ways. Python: the handler's return value is the reply. TypeScript and Go: the handler gets
+`{ payload, replyTopic }` and publishes the answer to `replyTopic`. Not changed; one way should be chosen.
