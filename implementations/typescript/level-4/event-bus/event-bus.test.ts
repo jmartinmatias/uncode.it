@@ -322,6 +322,15 @@ async function run() {
     return bus.history('t', 10000).length === 3000 && grew < 20e6
   })
 
+  // Added 29 Nov 2026: each publish copied the whole log, so 20,000 took 1.3 s and 40,000 about 5 s.
+  // Now about 50 ms; the limit leaves a busy machine forty times the room.
+  await test('publishing does not slow down as the log grows', () => {
+    const bus = eventBus({ persistent: true })
+    const t0 = performance.now()
+    for (let i = 0; i < 40000; i++) bus.publish('t', i)
+    return performance.now() - t0 < 2000 && bus.history('t', 50000).length === 40000
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

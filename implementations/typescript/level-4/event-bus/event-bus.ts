@@ -229,9 +229,10 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
 
       // Persist if enabled
       if (persistent) {
-        eventLog.update(s => ({
-          events: [...s.events, evt as BusEvent],
-        }))
+        // Appended in place (29 Nov 2026): a copy of the whole log on every publish made publishing
+        // slower the longer the log (20,000 events took 1.3 s, ten times 10,000's). Readers below
+        // take copies, and the store keeps one state (see above).
+        eventLog.update(s => { s.events.push(evt as BusEvent); return s })
       }
 
       busEmitter.emit('publish', evt as BusEvent)

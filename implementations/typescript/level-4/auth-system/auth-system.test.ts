@@ -515,6 +515,15 @@ async function run() {
     return fresh && late.kind === 'err' && late.error.code === 'EXPIRED'
   })
 
+  // Added 29 Nov 2026: each login copied every session, so 10,000 logins took 15 s. Now about 40 ms;
+  // the limit leaves a busy machine seventy times the room.
+  await test('logging in does not slow down as sessions add up', async () => {
+    const auth = authSystem({ providers: { k: { type: 'api-key', keys: { 'key-1': { userId: 'u', roles: [] } } } } })
+    const t0 = performance.now()
+    for (let i = 0; i < 10000; i++) await auth.authenticate({ provider: 'k', apiKey: 'key-1' })
+    return performance.now() - t0 < 3000
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }
