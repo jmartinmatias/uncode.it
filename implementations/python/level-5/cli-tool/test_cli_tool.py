@@ -317,3 +317,45 @@ class TestCLIGlobalOptions:
         ))
         result = await cli.run(['-v', 'run'])
         assert result['data'] == {'verbose': True}
+
+
+# ─── Found while writing the command line's rules (29 Nov 2026) ───
+
+def _tree(seen):
+    def h(name):
+        def run(args, ctx):
+            seen.append((name, list(ctx.arguments), getattr(args, 'verbose', None)))
+            return name
+        return run
+    c = CommandConfig(name='c', handler=h('c'))
+    b = CommandConfig(name='b', handler=h('b'), subcommands=[c])
+    a = CommandConfig(name='a', handler=h('a'), subcommands=[b])
+    return cli_tool(CLIConfig(name='t', commands=[a], global_options=[
+        OptionConfig(name='--verbose', short='-v', action='store_true', default=False)]))
+
+
+@pytest.mark.asyncio
+async def test_arguments_reach_the_handler():
+    seen = []
+    r = await _tree(seen).run(['a', 'file.txt', '--', '-x'])
+    assert r['exit_code'] == 0 and seen == [('a', ['file.txt', '-x'], False)]
+
+
+@pytest.mark.asyncio
+async def test_three_levels_of_commands():
+    seen = []
+    r = await _tree(seen).run(['a', 'b', 'c', '-v'])
+    assert r['exit_code'] == 0 and seen == [('c', [], True)]
+
+
+@pytest.mark.asyncio
+async def test_an_abbreviated_option_is_a_usage_error():
+    seen = []
+    r = await _tree(seen).run(['--verb', 'a'])
+    assert r['exit_code'] == 2 and seen == []
+
+
+@pytest.mark.asyncio
+async def test_the_help_is_in_the_result():
+    r = await _tree([]).run(['--help'])
+    assert r['exit_code'] == 0 and 'Commands:' in r['output']

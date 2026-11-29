@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 79,
-  "theorems": 906,
-  "definitions": 488,
+  "bricks": 80,
+  "theorems": 914,
+  "definitions": 507,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -15559,6 +15559,303 @@
       "Uncode.L5.AgSt",
       "Uncode.L5.agRun",
       "Uncode.L5.agTry"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L5/cli-tool",
+   "level": "5",
+   "file": "Uncode/Level5.lean",
+   "title": "cli-tool",
+   "plain": "`--` ends the options, an unknown option is a usage error, the command is the",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "COpt",
+     "full": "Uncode.L5.COpt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "CCmd",
+     "full": "Uncode.L5.CCmd",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "CCfg",
+     "full": "Uncode.L5.CCfg",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCmd",
+      "Uncode.L5.COpt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "CTok",
+     "full": "Uncode.L5.CTok",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "cFindLong",
+     "full": "Uncode.L5.cFindLong",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COpt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cFindShort",
+     "full": "Uncode.L5.cFindShort",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COpt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cClassify",
+     "full": "Uncode.L5.cClassify",
+     "says": "What a token is, when it stands where an option may be.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.CTok",
+      "Uncode.L5.cFindLong",
+      "Uncode.L5.cFindShort"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cFlag",
+     "full": "Uncode.L5.cFlag",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COpt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "CParsed",
+     "full": "Uncode.L5.CParsed",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "cCons",
+     "full": "Uncode.L5.cCons",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CParsed"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cParse",
+     "full": "Uncode.L5.cParse",
+     "says": "The tokens, left to right; `true` once `--` was seen.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.CParsed",
+      "Uncode.L5.CTok",
+      "Uncode.L5.cClassify",
+      "Uncode.L5.cCons",
+      "Uncode.L5.cFlag"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cChild",
+     "full": "Uncode.L5.cChild",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.CCmd"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cWalk",
+     "full": "Uncode.L5.cWalk",
+     "says": "The longest command path the words give, from the command `p`, and the rest.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.cChild"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cResolve",
+     "full": "Uncode.L5.cResolve",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.cChild",
+      "Uncode.L5.cWalk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cScoped",
+     "full": "Uncode.L5.cScoped",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COpt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cMissing",
+     "full": "Uncode.L5.cMissing",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COpt",
+      "Uncode.L5.cScoped"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "COut",
+     "full": "Uncode.L5.COut",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "cRun",
+     "full": "Uncode.L5.cRun",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COut",
+      "Uncode.L5.CParsed",
+      "Uncode.L5.cMissing",
+      "Uncode.L5.cParse",
+      "Uncode.L5.cResolve",
+      "Uncode.L5.cScoped"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cExit",
+     "full": "Uncode.L5.cExit",
+     "says": "The exit code, with `fails` telling whether the handler fails on its arguments.",
+     "uses": [
+      "Uncode.L5.COut"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_after_dashdash_all_words",
+     "full": "Uncode.L5.cli_after_dashdash_all_words",
+     "says": "After `--`, every token is an argument, whatever it looks like.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.CParsed",
+      "Uncode.L5.cParse"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_unknown_is_usage",
+     "full": "Uncode.L5.cli_unknown_is_usage",
+     "says": "An unknown option is a usage error.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.CParsed",
+      "Uncode.L5.CTok",
+      "Uncode.L5.cClassify",
+      "Uncode.L5.cCons",
+      "Uncode.L5.cFlag",
+      "Uncode.L5.cParse"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_eq_is_space",
+     "full": "Uncode.L5.cli_eq_is_space",
+     "says": "`--name=value` is `--name value`, for an option that takes a value.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.CParsed",
+      "Uncode.L5.CTok",
+      "Uncode.L5.cClassify",
+      "Uncode.L5.cCons",
+      "Uncode.L5.cFlag",
+      "Uncode.L5.cParse"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_getLastD_cons",
+     "full": "Uncode.L5.cli_getLastD_cons",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_walk_longest",
+     "full": "Uncode.L5.cli_walk_longest",
+     "says": "",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.cChild",
+      "Uncode.L5.cWalk",
+      "Uncode.L5.cli_getLastD_cons"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_route_longest",
+     "full": "Uncode.L5.cli_route_longest",
+     "says": "The command is the longest path: the first argument is not a subcommand of the last command.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.cChild",
+      "Uncode.L5.cResolve",
+      "Uncode.L5.cWalk",
+      "Uncode.L5.cli_getLastD_cons",
+      "Uncode.L5.cli_walk_longest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_ran_is_valid",
+     "full": "Uncode.L5.cli_ran_is_valid",
+     "says": "The handler runs only with options that belong to the path and with every required one.",
+     "uses": [
+      "Uncode.L5.CCfg",
+      "Uncode.L5.COut",
+      "Uncode.L5.CParsed",
+      "Uncode.L5.cMissing",
+      "Uncode.L5.cParse",
+      "Uncode.L5.cResolve",
+      "Uncode.L5.cRun",
+      "Uncode.L5.cScoped"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cli_exit_codes",
+     "full": "Uncode.L5.cli_exit_codes",
+     "says": "Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a valid command line; 0 for the help.",
+     "uses": [
+      "Uncode.L5.COut",
+      "Uncode.L5.cExit"
      ]
     }
    ],

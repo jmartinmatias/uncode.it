@@ -4,5 +4,6 @@
 //! Specs: `specs/level-5/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level5.lean`.
 
 pub mod agent;
+pub mod cli_tool;
 pub mod kept_machine;
 pub mod toolbox;

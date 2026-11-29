@@ -37,3 +37,4 @@ scripts/notification_diff_go/notification_diff_go
 scripts/data_pipeline_diff_go/data_pipeline_diff_go
 scripts/bug_detector_diff_go/bug_detector_diff_go
 scripts/agent_diff_go/agent_diff_go
+scripts/cli_diff_go/cli_diff_go

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 488 definitions and 906 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 507 definitions and 914 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1943,9 +1943,9 @@ Theorems:
 - `bd_dead_only_by_the_circuit`: Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.
 - Without a sentence (the name says it, or it is a helper step): `bd_eval_not_dead`
 
-## Level 5: toolbox, kept-machine, agent
+## Level 5: toolbox, kept-machine, agent, cli-tool
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 29 definitions, 38 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 48 definitions, 46 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -2036,3 +2036,38 @@ Theorems:
 - `agent_tries_bounded`: A step is tried at most `tries` times.
 - `agent_denied_ends_the_run`: A refused tool ends the run before anything of it, or after it, runs.
 - Without a sentence (the name says it, or it is a helper step): `ag_try_calls_tool`, `ag_try_budget`, `ag_try_spent`
+
+### cli-tool: `--` ends the options, an unknown option is a usage error, the command is the
+
+
+Definitions:
+
+- `COpt`
+- `CCmd`
+- `CCfg`
+- `CTok`
+- `cFindLong`
+- `cFindShort`
+- `cClassify`: What a token is, when it stands where an option may be.
+- `cFlag`
+- `CParsed`
+- `cCons`
+- `cParse`: The tokens, left to right; `true` once `--` was seen.
+- `cChild`
+- `cWalk`: The longest command path the words give, from the command `p`, and the rest.
+- `cResolve`
+- `cScoped`
+- `cMissing`
+- `COut`
+- `cRun`
+- `cExit`: The exit code, with `fails` telling whether the handler fails on its arguments.
+
+Theorems:
+
+- `cli_after_dashdash_all_words`: After `--`, every token is an argument, whatever it looks like.
+- `cli_unknown_is_usage`: An unknown option is a usage error.
+- `cli_eq_is_space`: `--name=value` is `--name value`, for an option that takes a value.
+- `cli_route_longest`: The command is the longest path: the first argument is not a subcommand of the last command.
+- `cli_ran_is_valid`: The handler runs only with options that belong to the path and with every required one.
+- `cli_exit_codes`: Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a valid command line; 0 for the help.
+- Without a sentence (the name says it, or it is a helper step): `cli_getLastD_cons`, `cli_walk_longest`

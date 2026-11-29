@@ -61,9 +61,9 @@ type MiddlewareFunc func(ctx *Context, next func() error) error
 // Context carries parsed arguments and options through command execution.
 type Context struct {
 	Command    *Command
-	Args       []string            // positional arguments
-	Options    map[string]string   // parsed option values
-	Flags      map[string]bool     // parsed boolean flags
+	Args       []string          // positional arguments
+	Options    map[string]string // parsed option values
+	Flags      map[string]bool   // parsed boolean flags
 	Parent     *Context
 	Stdout     io.Writer
 	Stderr     io.Writer
@@ -72,7 +72,7 @@ type Context struct {
 	context    context.Context
 	cancelFunc context.CancelFunc
 	// internal
-	globalOpts map[string]string
+	globalOpts  map[string]string
 	globalFlags map[string]bool
 }
 
@@ -207,49 +207,100 @@ func (c *CLI) AfterAll(fn func(ctx *Context, err error)) {
 
 // Run parses argv and executes the matched command.
 func (c *CLI) Run(argv []string) (int, error) {
-	if len(argv) == 0 {
+	// nil reads the process's own arguments. Until 29 Nov 2026 an empty list did too, so a
+	// caller that meant "no arguments" ran the program's own command line.
+	if argv == nil {
 		argv = os.Args[1:]
 	}
 
-	// Parse global options and find the command.
-	globalOpts, globalFlags, remaining := c.parseGlobalOptions(argv)
-
-	// Check built-in flags.
-	if globalFlags["help"] || (len(remaining) > 0 && remaining[0] == "help") {
+	usage := func(err error) (int, error) {
+		fmt.Fprintf(c.Stderr, "Error: %v\n", err)
+		return ExitUsageError, err
+	}
+	known := c.knownOptions()
+	words, given, verdict, err := parseLine(argv, known)
+	switch verdict {
+	case "help":
+		// The help of the command named so far, or of the whole tool.
+		if path, _ := resolve(c.Commands, words); len(path) > 0 {
+			fmt.Fprint(c.Stdout, CommandHelp(path[len(path)-1]))
+		} else {
+			fmt.Fprint(c.Stdout, c.Help())
+		}
+		return ExitSuccess, nil
+	case "version":
+		fmt.Fprintln(c.Stdout, c.VersionString())
+		return ExitSuccess, nil
+	case "usage":
+		return usage(err)
+	}
+	if len(words) > 0 && words[0] == "help" {
 		fmt.Fprint(c.Stdout, c.Help())
 		return ExitSuccess, nil
 	}
-	if globalFlags["version"] || (len(remaining) > 0 && remaining[0] == "version") {
+	if len(words) > 0 && words[0] == "version" {
 		fmt.Fprintln(c.Stdout, c.VersionString())
 		return ExitSuccess, nil
 	}
-
-	if len(remaining) == 0 {
+	if len(words) == 0 {
 		fmt.Fprint(c.Stdout, c.Help())
 		return ExitUsageError, fmt.Errorf("no command specified")
 	}
 
-	// Route to command (supports nesting).
-	cmd, cmdArgs, err := c.findCommand(c.Commands, remaining)
-	if err != nil {
+	path, positional := resolve(c.Commands, words)
+	if len(path) == 0 {
+		err := fmt.Errorf("unknown command: %s", words[0])
 		fmt.Fprintf(c.Stderr, "Error: %v\n\n", err)
 		fmt.Fprint(c.Stderr, c.Help())
 		return ExitUsageError, err
 	}
-
-	// Parse command-specific options.
-	opts, flags, positional, err := parseCommandOptions(cmd, cmdArgs)
-	if err != nil {
-		fmt.Fprintf(c.Stderr, "Error: %v\n", err)
-		return ExitUsageError, err
+	cmd := path[len(path)-1]
+	onPath := func(scope *Command) bool {
+		if scope == nil {
+			return true
+		}
+		for _, p := range path {
+			if p == scope {
+				return true
+			}
+		}
+		return false
 	}
 
-	// Check required options.
-	for _, o := range cmd.Options {
-		if o.Required && opts[o.Name] == "" && !o.IsFlag {
-			err := fmt.Errorf("required option --%s is missing", o.Name)
-			fmt.Fprintf(c.Stderr, "Error: %v\n", err)
-			return ExitUsageError, err
+	// An option belongs to every command or to one on the path; a required one must be given.
+	// Until 29 Nov 2026 a global option after the command name was an unknown option, a command's
+	// option was not taken by its subcommand, and a required option given empty was missing.
+	opts, flags := map[string]string{}, map[string]bool{}
+	globalOpts, globalFlags := map[string]string{}, map[string]bool{}
+	for _, k := range known {
+		if onPath(k.scope) && k.opt.Default != "" {
+			opts[k.opt.Name] = k.opt.Default
+			if k.scope == nil {
+				globalOpts[k.opt.Name] = k.opt.Default
+			}
+		}
+	}
+	isGiven := map[*Option]bool{}
+	for _, g := range given {
+		if !onPath(g.scope) {
+			return usage(fmt.Errorf("option --%s is not for %s", g.opt.Name, cmd.Name))
+		}
+		isGiven[g.opt] = true
+		if g.opt.IsFlag {
+			flags[g.opt.Name] = true
+			if g.scope == nil {
+				globalFlags[g.opt.Name] = true
+			}
+		} else {
+			opts[g.opt.Name] = g.value
+			if g.scope == nil {
+				globalOpts[g.opt.Name] = g.value
+			}
+		}
+	}
+	for _, k := range known {
+		if onPath(k.scope) && k.opt.Required && !isGiven[k.opt] {
+			return usage(fmt.Errorf("required option --%s is missing", k.opt.Name))
 		}
 	}
 
@@ -382,137 +433,110 @@ func (c *CLI) VersionString() string {
 
 // --- Internal ---
 
-func (c *CLI) parseGlobalOptions(argv []string) (opts map[string]string, flags map[string]bool, remaining []string) {
-	opts = make(map[string]string)
-	flags = make(map[string]bool)
+type knownOption struct {
+	opt   *Option
+	scope *Command // nil: every command
+}
 
-	i := 0
-	for i < len(argv) {
-		arg := argv[i]
-		if !strings.HasPrefix(arg, "-") {
-			remaining = append(remaining, argv[i:]...)
-			break
+var formatOption = Option{Name: "format", Short: "f", Description: "Output format: plain, json, table"}
+
+// knownOptions lists every option with the command it belongs to.
+func (c *CLI) knownOptions() []knownOption {
+	var out []knownOption
+	for i := range c.GlobalOptions {
+		out = append(out, knownOption{&c.GlobalOptions[i], nil})
+	}
+	out = append(out, knownOption{&formatOption, nil})
+	var walk func(cmds []*Command)
+	walk = func(cmds []*Command) {
+		for _, cmd := range cmds {
+			for i := range cmd.Options {
+				out = append(out, knownOption{&cmd.Options[i], cmd})
+			}
+			walk(cmd.Subcommands)
 		}
+	}
+	walk(c.Commands)
+	return out
+}
 
-		name := strings.TrimLeft(arg, "-")
+type givenOption struct {
+	knownOption
+	value string
+}
 
-		// Check built-in flags.
-		if name == "help" || name == "h" {
-			flags["help"] = true
-			i++
-			continue
-		}
-		if name == "version" || name == "V" {
-			flags["version"] = true
-			i++
-			continue
-		}
-
-		// Match against global options.
-		matched := false
-		for _, opt := range c.GlobalOptions {
-			if name == opt.Name || name == opt.Short {
-				if opt.IsFlag {
-					flags[opt.Name] = true
-				} else if i+1 < len(argv) {
-					i++
-					opts[opt.Name] = argv[i]
+// parseLine reads a command line left to right: the rules proved in Lean (Level5.lean, `cli_*`).
+// `--` ends the options; `--name=value` and `--name value`, `-x` the short name; a flag takes no
+// value. An unknown option, a flag given a value or a missing value is a usage error. Until 29 Nov
+// 2026 `--` was read as an option with no name (an error), any number of dashes was accepted
+// (`---name`, `-name`), and a long name matched a short one (`--v` for `-v`).
+func parseLine(argv []string, known []knownOption) (words []string, given []givenOption, verdict string, err error) {
+	after := false
+	for i := 0; i < len(argv); i++ {
+		tok := argv[i]
+		switch {
+		case after:
+			words = append(words, tok)
+		case tok == "--":
+			after = true
+		case tok == "--help" || tok == "-h":
+			return words, nil, "help", nil
+		case tok == "--version" || tok == "-V":
+			return nil, nil, "version", nil
+		case strings.HasPrefix(tok, "-") && tok != "-":
+			long := strings.HasPrefix(tok, "--")
+			name, value, hasValue := strings.TrimPrefix(tok, "-"), "", false
+			if long {
+				name, value, hasValue = strings.Cut(tok[2:], "=")
+			}
+			var found *knownOption
+			for k := range known {
+				if (long && known[k].opt.Name == name) || (!long && known[k].opt.Short != "" && known[k].opt.Short == name) {
+					found = &known[k]
+					break
 				}
-				matched = true
+			}
+			if found == nil {
+				return nil, nil, "usage", fmt.Errorf("unknown option: %s", strings.SplitN(tok, "=", 2)[0])
+			}
+			switch {
+			case hasValue && found.opt.IsFlag:
+				return nil, nil, "usage", fmt.Errorf("option --%s takes no value", found.opt.Name)
+			case hasValue:
+				given = append(given, givenOption{*found, value})
+			case found.opt.IsFlag:
+				given = append(given, givenOption{*found, "true"})
+			case i+1 < len(argv):
+				i++
+				given = append(given, givenOption{*found, argv[i]})
+			default:
+				return nil, nil, "usage", fmt.Errorf("option --%s requires a value", found.opt.Name)
+			}
+		default:
+			words = append(words, tok)
+		}
+	}
+	return words, given, "ok", nil
+}
+
+// resolve finds the longest command path the words give, and the arguments after it.
+func resolve(commands []*Command, words []string) (path []*Command, rest []string) {
+	cmds := commands
+	for i, w := range words {
+		var next *Command
+		for _, cmd := range cmds {
+			if cmd.Name == w {
+				next = cmd
 				break
 			}
 		}
-		if !matched {
-			// Unknown global option: pass to command.
-			remaining = append(remaining, argv[i:]...)
-			break
+		if next == nil {
+			return path, words[i:]
 		}
-		i++
+		path = append(path, next)
+		cmds = next.Subcommands
 	}
-	return
-}
-
-func (c *CLI) findCommand(commands []*Command, args []string) (*Command, []string, error) {
-	if len(args) == 0 {
-		return nil, nil, fmt.Errorf("no command specified")
-	}
-
-	name := args[0]
-	for _, cmd := range commands {
-		if cmd.Name == name {
-			// Check for subcommand.
-			if len(cmd.Subcommands) > 0 && len(args) > 1 && !strings.HasPrefix(args[1], "-") {
-				sub, subArgs, err := c.findCommand(cmd.Subcommands, args[1:])
-				if err == nil {
-					return sub, subArgs, nil
-				}
-			}
-			return cmd, args[1:], nil
-		}
-	}
-	return nil, nil, fmt.Errorf("unknown command: %s", name)
-}
-
-func parseCommandOptions(cmd *Command, args []string) (opts map[string]string, flags map[string]bool, positional []string, err error) {
-	opts = make(map[string]string)
-	flags = make(map[string]bool)
-
-	// Apply defaults.
-	for _, opt := range cmd.Options {
-		if opt.Default != "" {
-			opts[opt.Name] = opt.Default
-		}
-	}
-
-	i := 0
-	for i < len(args) {
-		arg := args[i]
-		if !strings.HasPrefix(arg, "-") {
-			positional = append(positional, arg)
-			i++
-			continue
-		}
-
-		// Handle --key=value syntax.
-		name := strings.TrimLeft(arg, "-")
-		var value string
-		hasValue := false
-		if eqIdx := strings.IndexByte(name, '='); eqIdx >= 0 {
-			value = name[eqIdx+1:]
-			name = name[:eqIdx]
-			hasValue = true
-		}
-
-		// Find matching option.
-		found := false
-		for _, opt := range cmd.Options {
-			if name == opt.Name || name == opt.Short {
-				found = true
-				if opt.IsFlag {
-					flags[opt.Name] = true
-				} else if hasValue {
-					opts[opt.Name] = value
-				} else if i+1 < len(args) {
-					i++
-					opts[opt.Name] = args[i]
-				} else {
-					return nil, nil, nil, fmt.Errorf("option --%s requires a value", opt.Name)
-				}
-				break
-			}
-		}
-
-		if !found {
-			// Help for this command.
-			if name == "help" || name == "h" {
-				flags["help"] = true
-			} else {
-				return nil, nil, nil, fmt.Errorf("unknown option: --%s", name)
-			}
-		}
-		i++
-	}
-	return
+	return path, nil
 }
 
 func (c *CLI) executeWithMiddleware(ctx *Context, cmd *Command) error {

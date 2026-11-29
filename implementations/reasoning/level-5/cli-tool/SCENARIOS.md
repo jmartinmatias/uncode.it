@@ -36,3 +36,10 @@ Must NOT: Exit with a non-zero code for --help; produce an error message in resp
 Input/Given: Any invocation — success or failure.
 Expected: Normal output is written to stdout; error messages are written to stderr.
 Must NOT: Write error messages to stdout; write normal output to stderr.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level5.lean` (`cli_*`) on a model; implementations are tested against them.
+- **After the end-of-options mark, everything is taken as it is.**
+- **An instruction nobody understands stops the work; it is never guessed at.**
+- **Follow the request as deep as it names things, then treat the rest as material.**
+- **Say plainly which kind of failure it was:** a misunderstood request, or work that failed.

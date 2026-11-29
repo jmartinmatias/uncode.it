@@ -2,6 +2,7 @@ package clitool
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -586,5 +587,51 @@ func TestGlobalBooleanFlag(t *testing.T) {
 	}
 	if !gotVerbose {
 		t.Error("expected verbose flag to be true")
+	}
+}
+
+// ─── Found while writing the command line's rules (29 Nov 2026) ───
+
+func treeCLI(seen *[]*Context) *CLI {
+	c := newTestCLI()
+	c.AddGlobalOption(Option{Name: "out", Short: "o"})
+	run := func(ctx *Context) error { *seen = append(*seen, ctx); return nil }
+	sub := &Command{Name: "b", Run: run}
+	c.AddCommand(&Command{Name: "a", Run: run, Options: []Option{{Name: "x", IsFlag: true}}, Subcommands: []*Command{sub}})
+	return c
+}
+
+func TestDoubleDashEndsTheOptions(t *testing.T) {
+	var seen []*Context
+	code, err := treeCLI(&seen).Run([]string{"a", "--", "-x", "--out"})
+	if code != ExitSuccess || err != nil || len(seen) != 1 || strings.Join(seen[0].Args, " ") != "-x --out" {
+		t.Fatalf("code %d, err %v, seen %d", code, err, len(seen))
+	}
+}
+
+func TestAGlobalOptionAfterTheCommand(t *testing.T) {
+	var seen []*Context
+	code, err := treeCLI(&seen).Run([]string{"a", "--out", "f"})
+	if code != ExitSuccess || err != nil || len(seen) != 1 || seen[0].String("out") != "f" {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+}
+
+func TestAParentOptionAfterTheSubcommand(t *testing.T) {
+	var seen []*Context
+	code, err := treeCLI(&seen).Run([]string{"a", "b", "--x"})
+	if code != ExitSuccess || err != nil || len(seen) != 1 || !seen[0].Flag("x") {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+}
+
+func TestAnEmptyLineIsNotTheProcessLine(t *testing.T) {
+	var seen []*Context
+	saved := os.Args
+	os.Args = []string{"prog", "a"} // the process's own line names a command
+	defer func() { os.Args = saved }()
+	code, _ := treeCLI(&seen).Run([]string{})
+	if code != ExitUsageError || len(seen) != 0 {
+		t.Fatalf("code %d", code)
 	}
 }

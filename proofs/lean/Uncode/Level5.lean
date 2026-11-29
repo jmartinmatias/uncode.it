@@ -654,4 +654,222 @@ theorem agent_denied_ends_the_run (c : AgCfg) (t : Nat) (ts : List Nat) (st : Ag
 
 end agent
 
+
+/-! ## cli-tool: `--` ends the options, an unknown option is a usage error, the command is the
+longest path, an option belongs to its command, exit codes 0, 1 and 2
+
+The command line is read left to right. `--` ends the options: every token after it is an
+argument. `--help` or `-h` asks for the help. `--name=value` and `--name value` give an option its
+value; `-x` is the short name; a flag takes no value. A token that starts with `-` and is not one of
+these (`-` alone is an argument) is an unknown option. An unknown option, a flag given a value or a
+missing value is a usage error, and so is the first of these or the help that comes first. The
+words that are not options are the command path, as long as each is a subcommand of the one before
+(the first a top command), then the arguments. An option belongs to every command (global) or to one
+command, and is a usage error unless its command is on the path; an option the path requires and
+that is missing is a usage error. The handler runs only then: exit 0 when it succeeds, 1 when it
+fails; the help exits 0, a usage error 2.
+-/
+
+section clitool
+
+structure COpt where
+  long : String
+  short : String
+  flag : Bool
+  scope : Option Nat
+  required : Bool
+
+structure CCmd where
+  name : String
+  parent : Option Nat
+
+structure CCfg where
+  opts : List COpt
+  cmds : List CCmd
+
+inductive CTok where
+  | word (w : String)
+  | opt (o : Nat) (v : Option String)
+  | dashdash
+  | help
+  | unknown
+
+def cFindLong (c : CCfg) (n : String) : Option Nat := c.opts.findIdx? (·.long == n)
+def cFindShort (c : CCfg) (n : String) : Option Nat := c.opts.findIdx? (·.short == n)
+
+/-- What a token is, when it stands where an option may be. -/
+def cClassify (c : CCfg) (s : String) : CTok :=
+  if s = "--" then .dashdash
+  else if s = "--help" ∨ s = "-h" then .help
+  else if s.startsWith "--" then
+    match (s.drop 2).toString.splitOn "=" with
+    | [n] => match cFindLong c n with
+      | some o => .opt o none
+      | none => .unknown
+    | n :: v => match cFindLong c n with
+      | some o => .opt o (some ("=".intercalate v))
+      | none => .unknown
+    | [] => .unknown
+  else if s.startsWith "-" ∧ s ≠ "-" then
+    match cFindShort c (s.drop 1).toString with
+    | some o => .opt o none
+    | none => .unknown
+  else .word s
+
+def cFlag (c : CCfg) (o : Nat) : Bool := (c.opts.getD o ⟨"", "", false, none, false⟩).flag
+
+inductive CParsed where
+  | ok (words : List String) (given : List (Nat × String))
+  | help
+  | usage
+
+def cCons (w : Option String) (g : Option (Nat × String)) : CParsed → CParsed
+  | .ok ws gs => .ok (w.toList ++ ws) (g.toList ++ gs)
+  | p => p
+
+/-- The tokens, left to right; `true` once `--` was seen. -/
+def cParse (c : CCfg) : Bool → List String → CParsed
+  | _, [] => .ok [] []
+  | true, s :: ss => cCons (some s) none (cParse c true ss)
+  | false, s :: ss =>
+    match cClassify c s with
+    | .dashdash => cParse c true ss
+    | .help => .help
+    | .unknown => .usage
+    | .word w => cCons (some w) none (cParse c false ss)
+    | .opt o (some v) => if cFlag c o then .usage else cCons none (some (o, v)) (cParse c false ss)
+    | .opt o none =>
+      if cFlag c o then cCons none (some (o, "true")) (cParse c false ss)
+      else match ss with
+        | [] => .usage
+        | v :: rest => cCons none (some (o, v)) (cParse c false rest)
+
+def cChild (c : CCfg) (p : Option Nat) (w : String) : Option Nat :=
+  c.cmds.findIdx? (fun k => k.name == w && k.parent == p)
+
+/-- The longest command path the words give, from the command `p`, and the rest. -/
+def cWalk (c : CCfg) (p : Nat) : List String → List Nat × List String
+  | [] => ([], [])
+  | w :: ws => match cChild c (some p) w with
+    | some k => Prod.map (k :: ·) id (cWalk c k ws)
+    | none => ([], w :: ws)
+
+def cResolve (c : CCfg) : List String → Option (List Nat × List String)
+  | [] => none
+  | w :: ws => (cChild c none w).map fun k => Prod.map (k :: ·) id (cWalk c k ws)
+
+def cScoped (c : CCfg) (path : List Nat) (o : Nat) : Bool :=
+  match (c.opts.getD o ⟨"", "", false, none, false⟩).scope with
+  | none => true
+  | some k => path.contains k
+
+def cMissing (c : CCfg) (path : List Nat) (given : List (Nat × String)) : Bool :=
+  (List.range c.opts.length).any fun o =>
+    (c.opts.getD o ⟨"", "", false, none, false⟩).required && cScoped c path o && !given.any (·.1 == o)
+
+inductive COut where
+  | help
+  | usage
+  | ran (path : List Nat) (given : List (Nat × String)) (args : List String)
+
+def cRun (c : CCfg) (argv : List String) : COut :=
+  match cParse c false argv with
+  | .help => .help
+  | .usage => .usage
+  | .ok ws given =>
+    match cResolve c ws with
+    | none => .usage
+    | some (path, args) =>
+      if given.all (fun g => cScoped c path g.1) && !cMissing c path given then .ran path given args else .usage
+
+/-- The exit code, with `fails` telling whether the handler fails on its arguments. -/
+def cExit (fails : List String → Bool) : COut → Nat
+  | .help => 0
+  | .usage => 2
+  | .ran _ _ args => if fails args then 1 else 0
+
+/-- After `--`, every token is an argument, whatever it looks like. -/
+theorem cli_after_dashdash_all_words (c : CCfg) (ss : List String) : cParse c true ss = .ok ss [] := by
+  induction ss with
+  | nil => rfl
+  | cons s ss ih => simp [cParse, ih, cCons]
+
+/-- An unknown option is a usage error. -/
+theorem cli_unknown_is_usage (c : CCfg) (s : String) (ss : List String) (h : cClassify c s = .unknown) :
+    cParse c false (s :: ss) = .usage := by
+  simp [cParse, h]
+
+/-- `--name=value` is `--name value`, for an option that takes a value. -/
+theorem cli_eq_is_space (c : CCfg) (s n v : String) (ss : List String) (o : Nat)
+    (h1 : cClassify c s = .opt o (some v)) (h2 : cClassify c n = .opt o none) (hf : cFlag c o = false) :
+    cParse c false (s :: ss) = cParse c false (n :: v :: ss) := by
+  simp [cParse, h1, h2, hf]
+
+theorem cli_getLastD_cons (k d : Nat) : ∀ L : List Nat, (k :: L).getLastD d = L.getLastD k := by
+  intro L
+  induction L generalizing k with
+  | nil => rfl
+  | cons y ys ih => simp only [List.getLastD] at *; simp
+
+theorem cli_walk_longest (c : CCfg) : ∀ (ws : List String) (p : Nat) (w : String) (rest : List String),
+    (cWalk c p ws).2 = w :: rest → cChild c (some ((cWalk c p ws).1.getLastD p)) w = none := by
+  intro ws
+  induction ws with
+  | nil => intro p w rest h; simp [cWalk] at h
+  | cons x xs ih =>
+    intro p w rest h
+    cases hk : cChild c (some p) x with
+    | none =>
+      simp only [cWalk, hk] at h ⊢
+      simp at h; obtain ⟨rfl, rfl⟩ := h; simpa using hk
+    | some k =>
+      simp only [cWalk, hk, Prod.map] at h ⊢
+      rw [cli_getLastD_cons]; exact ih k w rest h
+
+/-- The command is the longest path: the first argument is not a subcommand of the last command. -/
+theorem cli_route_longest (c : CCfg) (ws : List String) (path : List Nat) (w : String) (rest : List String)
+    (h : cResolve c ws = some (path, w :: rest)) : cChild c (some (path.getLastD 0)) w = none := by
+  cases ws with
+  | nil => simp [cResolve] at h
+  | cons x xs =>
+    cases hk : cChild c none x with
+    | none => simp [cResolve, hk] at h
+    | some k =>
+      simp only [cResolve, hk, Option.map_some, Option.some.injEq, Prod.map, Prod.mk.injEq] at h
+      obtain ⟨rfl, hr⟩ := h
+      rw [cli_getLastD_cons]; exact cli_walk_longest c xs k w rest hr
+
+/-- The handler runs only with options that belong to the path and with every required one. -/
+theorem cli_ran_is_valid (c : CCfg) (argv : List String) (path : List Nat) (given : List (Nat × String))
+    (args : List String) (h : cRun c argv = .ran path given args) :
+    (∀ g ∈ given, cScoped c path g.1 = true) ∧ cMissing c path given = false := by
+  unfold cRun at h
+  split at h
+  · simp at h
+  · simp at h
+  · split at h
+    · simp at h
+    · split at h
+      · rename_i hv
+        simp only [COut.ran.injEq] at h
+        obtain ⟨rfl, rfl, rfl⟩ := h
+        simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hv
+        exact ⟨hv.1, hv.2⟩
+      · simp at h
+
+/-- Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a
+valid command line; 0 for the help. -/
+theorem cli_exit_codes (fails : List String → Bool) (o : COut) :
+    (cExit fails o = 2 ↔ o = .usage) ∧ (cExit fails o = 1 → ∃ p g a, o = .ran p g a ∧ fails a = true) := by
+  cases o with
+  | help => simp [cExit]
+  | usage => simp [cExit]
+  | ran p g a =>
+    constructor
+    · simp only [cExit]; split <;> simp
+    · intro h; refine ⟨p, g, a, rfl, ?_⟩
+      simp only [cExit] at h; split at h <;> simp_all
+
+end clitool
+
 end Uncode.L5

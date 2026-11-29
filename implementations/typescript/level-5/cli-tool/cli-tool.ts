@@ -83,76 +83,54 @@ export interface CLI {
 
 // ---- Argument parser ----
 
-function parseArgv(argv: string[], globalOpts: OptionConfig[], allCommandOpts: OptionConfig[]): ParsedArgs {
-  const positional: string[] = []
-  const options: Record<string, unknown> = {}
+/** What a command line is, read left to right (the rules proved in Lean, Level5.lean, `cli_*`). */
+type Parsed =
+  | { kind: 'help' }
+  | { kind: 'version' }
+  | { kind: 'usage'; error: string }
+  | { kind: 'ok'; words: string[]; given: { opt: OptionConfig; scope: string | null; value: unknown }[] }
 
-  // Apply global defaults
-  for (const opt of globalOpts) {
-    if (opt.default !== undefined) {
-      options[opt.name] = opt.default
-    }
-  }
-
-  const knownOpts = [...globalOpts, ...allCommandOpts]
-
+/**
+ * Read a command line. `--` ends the options; `--name=value` and `--name value`, `-x` the short
+ * name; a flag takes no value. An unknown option, a flag given a value or a missing value is a
+ * usage error. Until 29 Nov 2026 an unknown option was taken as a flag set to true, `--name=value`
+ * was an option called `name=value`, and a value that started with `-` was not taken.
+ */
+function parseLine(argv: string[], known: { opt: OptionConfig; scope: string | null }[]): Parsed {
+  const words: string[] = []
+  const given: { opt: OptionConfig; scope: string | null; value: unknown }[] = []
   let i = 0
+  let after = false
   while (i < argv.length) {
-    const token = argv[i]
-    if (token === '--') {
-      i++
-      while (i < argv.length) {
-        positional.push(argv[i])
-        i++
-      }
-      break
-    }
-
-    if (token.startsWith('--')) {
-      const key = token.slice(2)
-      const opt = knownOpts.find(o => o.name === key)
-      if (opt?.type === 'boolean') {
-        options[key] = true
-      } else if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
-        i++
-        const val = argv[i]
-        if (opt?.type === 'number') {
-          options[key] = Number(val)
-        } else {
-          options[key] = val
-        }
-      } else {
-        options[key] = true
-      }
-    } else if (token.startsWith('-') && token.length === 2) {
-      const alias = token.slice(1)
-      const opt = knownOpts.find(o => o.alias === alias)
-      if (opt) {
-        if (opt.type === 'boolean') {
-          options[opt.name] = true
-        } else if (i + 1 < argv.length) {
-          i++
-          const val = argv[i]
-          if (opt.type === 'number') {
-            options[opt.name] = Number(val)
-          } else {
-            options[opt.name] = val
-          }
-        } else {
-          options[opt.name] = true
-        }
-      } else {
-        options[alias] = true
-      }
-    } else {
-      positional.push(token)
-    }
+    const token = argv[i]!
     i++
+    if (after) { words.push(token); continue }
+    if (token === '--') { after = true; continue }
+    if (token === '--help' || token === '-h') return { kind: 'help' }
+    if (token === '--version' || token === '-V') return { kind: 'version' }
+    if (token.startsWith('-') && token !== '-') {
+      const long = token.startsWith('--')
+      const eq = long ? token.indexOf('=') : -1
+      const name = long ? token.slice(2, eq < 0 ? undefined : eq) : token.slice(1)
+      const entry = known.find((k) => (long ? k.opt.name === name : k.opt.alias === name))
+      if (!entry) return { kind: 'usage', error: `Unknown option: ${long ? '--' + name : token}` }
+      const flag = entry.opt.type === 'boolean'
+      if (eq >= 0) {
+        if (flag) return { kind: 'usage', error: `Option --${name} takes no value` }
+        given.push({ ...entry, value: token.slice(eq + 1) })
+      } else if (flag) {
+        given.push({ ...entry, value: true })
+      } else if (i < argv.length) {
+        given.push({ ...entry, value: argv[i] })
+        i++
+      } else {
+        return { kind: 'usage', error: `Option --${name} needs a value` }
+      }
+      continue
+    }
+    words.push(token)
   }
-
-  // positional tokens: first N that form a valid command path, rest are args
-  // This is resolved later by run() which knows the command tree
-  return { command: positional, options, args: [], raw: argv }
+  return { kind: 'ok', words, given }
 }
 
 // ---- Help generator ----
@@ -272,14 +250,20 @@ export function cliTool(config: CLIConfig): CLI {
     return chain
   }
 
-  // Collect all command options (recursively) for parser awareness
-  function collectAllCommandOpts(cmds: CommandConfig[]): OptionConfig[] {
-    const opts: OptionConfig[] = []
-    for (const cmd of cmds) {
-      if (cmd.options) opts.push(...cmd.options)
-      if (cmd.subcommands) opts.push(...collectAllCommandOpts(cmd.subcommands))
+  // Every option with the command it belongs to (null: every command), by the command's path.
+  function knownOptions(): { opt: OptionConfig; scope: string | null }[] {
+    const out: { opt: OptionConfig; scope: string | null }[] = allGlobalOpts
+      .filter((o) => o.name !== 'help' && o.name !== 'version')
+      .map((opt) => ({ opt, scope: null }))
+    const walk = (cmds: CommandConfig[], parent: string) => {
+      for (const cmd of cmds) {
+        const path = parent ? `${parent} ${cmd.name}` : cmd.name
+        for (const opt of cmd.options ?? []) out.push({ opt, scope: path })
+        walk(cmd.subcommands ?? [], path)
+      }
     }
-    return opts
+    walk(commands, '')
+    return out
   }
 
   // Resolve positional tokens into command path and args by walking the command tree.
@@ -309,78 +293,54 @@ export function cliTool(config: CLIConfig): CLI {
     return null
   }
 
-  // Merge command-specific options into parse context
-  function mergeCommandOptions(parsed: ParsedArgs, cmd: CommandConfig): void {
-    if (cmd.options) {
-      for (const opt of cmd.options) {
-        if (opt.default !== undefined && parsed.options[opt.name] === undefined) {
-          parsed.options[opt.name] = opt.default
-        }
-      }
-    }
-  }
-
-  // Validate required options
-  function validateOptions(cmd: CommandConfig, opts: Record<string, unknown>): string | null {
-    if (cmd.options) {
-      for (const opt of cmd.options) {
-        if (opt.required && (opts[opt.name] === undefined || opts[opt.name] === null)) {
-          return `Missing required option: --${opt.name}`
-        }
-      }
-    }
-    if (cmd.args) {
-      // Not strictly validated here since positional args are flexible
-    }
-    return null
-  }
-
   const cli: CLI = {
     async run(argv: string[]): Promise<CommandResult> {
-      const allCmdOpts = collectAllCommandOpts(commands)
-      const parsed = parseArgv(argv, allGlobalOpts, allCmdOpts)
+      const known = knownOptions()
+      const parsed = parseLine(argv, known)
+      if (parsed.kind === 'help') return { exitCode: 0, output: cli.help() }
+      if (parsed.kind === 'version') return { exitCode: 0, output: cli.version() }
+      if (parsed.kind === 'usage') return { exitCode: 2, error: parsed.error }
 
-      // --version at top level
-      if (parsed.options['version']) {
-        return { exitCode: 0, output: cli.version() }
-      }
+      // No command is a usage error, as in Python and Go (until 29 Nov 2026 it was exit 0 here).
+      if (parsed.words.length === 0) return { exitCode: 2, error: `No command given\n\n${cli.help()}` }
 
-      // No command given -> show help
-      if (parsed.command.length === 0 || (parsed.options['help'] && parsed.command.length === 0)) {
-        return { exitCode: 0, output: cli.help() }
-      }
-
-      // Resolve command path vs positional args
-      const resolved = resolveCommand(parsed.command)
-
-      // --help with command -> show command help
-      if (parsed.options['help']) {
-        const helpPath = resolved ? resolved.commandPath : parsed.command
-        return { exitCode: 0, output: cli.help(helpPath) }
-      }
-
+      // The longest command path the words give, then the arguments
+      const resolved = resolveCommand(parsed.words)
       if (!resolved) {
-        return {
-          exitCode: 2,
-          error: `Unknown command: ${parsed.command.join(' ')}\n\n${cli.help()}`,
+        return { exitCode: 2, error: `Unknown command: ${parsed.words[0]}\n\n${cli.help()}` }
+      }
+      const { commandPath, args, cmd } = resolved
+      const onPath = (scope: string | null) =>
+        scope === null || commandPath.some((_, k) => commandPath.slice(0, k + 1).join(' ') === scope)
+
+      // An option belongs to every command or to one on the path; a required one must be given.
+      // Until 29 Nov 2026 any command's option was taken by every command.
+      const options: Record<string, unknown> = {}
+      for (const k of known) {
+        if (onPath(k.scope) && k.opt.default !== undefined) options[k.opt.name] = k.opt.default
+      }
+      for (const g of parsed.given) {
+        if (!onPath(g.scope)) return { exitCode: 2, error: `Option --${g.opt.name} is not for ${commandPath.join(' ')}` }
+        let value = g.value
+        if (g.opt.type === 'number') {
+          value = Number(value)
+          if (Number.isNaN(value)) return { exitCode: 2, error: `Option --${g.opt.name} needs a number` }
+        }
+        options[g.opt.name] = value
+      }
+      for (const k of known) {
+        if (onPath(k.scope) && k.opt.required && !parsed.given.some((g) => g.opt === k.opt)) {
+          return { exitCode: 2, error: `Missing required option: --${k.opt.name}` }
         }
       }
-
-      const { commandPath, args, cmd } = resolved
-      mergeCommandOptions(parsed, cmd)
-
-      // Validate required options
-      const validationError = validateOptions(cmd, parsed.options)
-      if (validationError) {
-        return { exitCode: 2, error: validationError }
-      }
+      const parsedOptions = options
 
       // Build context
       const ctx: CommandContext = {
         command: commandPath,
-        options: parsed.options,
+        options: parsedOptions,
         args,
-        globalOptions: parsed.options,
+        globalOptions: parsedOptions,
         config: configStore.get(),
       }
 
@@ -413,7 +373,7 @@ export function cliTool(config: CLIConfig): CLI {
 
         // Format output
         if (cmdResult.output !== undefined) {
-          const format = (parsed.options['format'] as string) || 'plain'
+          const format = (parsedOptions['format'] as string) || 'plain'
           cmdResult.output = formatOutput(cmdResult.output, format)
         }
 

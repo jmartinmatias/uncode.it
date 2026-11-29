@@ -159,6 +159,7 @@ class CLIContext:
     cli: 'CLI'
     args: argparse.Namespace
     output: io.StringIO = field(default_factory=io.StringIO)
+    arguments: List[str] = field(default_factory=list)  # the words after the command path
     exit_code: int = EXIT_SUCCESS
     data: Dict[str, Any] = field(default_factory=dict)
 
@@ -182,7 +183,7 @@ class CLI:
 
     def __init__(self, config: Optional[CLIConfig] = None):
         self._config = config or CLIConfig()
-        self._commands: Dict[str, CommandConfig] = {}
+        self._top: List[CommandConfig] = list(self._config.commands)
         self._middleware: List[MiddlewareConfig] = list(self._config.middleware)
         self._output_format = self._config.output_format
 
@@ -191,56 +192,13 @@ class CLI:
         self._task_engine = task_engine(TaskEngineConfig())
         self._notifications = notification_system(NotificationConfig())
 
-        # Build parser
-        self._parser = argparse.ArgumentParser(
-            prog=self._config.name,
-            description=self._config.description,
-        )
-        self._parser.add_argument(
-            '--version', action='version',
-            version=f'{self._config.name} {self._config.version}',
-        )
-
-        # Add global options
-        for opt in self._config.global_options:
-            names = [opt.name]
-            if opt.short:
-                names.insert(0, opt.short)
-            kwargs: Dict[str, Any] = {'help': opt.help, 'default': opt.default}
-            if opt.action:
-                kwargs['action'] = opt.action
-            else:
-                kwargs['type'] = opt.type
-            if opt.required:
-                kwargs['required'] = True
-            self._parser.add_argument(*names, **kwargs)
-
-        # Common global options
-        self._parser.add_argument('--format', choices=['plain', 'json', 'table'],
-                                  default=self._config.output_format,
-                                  help='Output format')
-
-        # Register commands
-        if self._config.commands:
-            self._subparsers = self._parser.add_subparsers(dest='command')
-            for cmd_config in self._config.commands:
-                self._register_command(cmd_config, self._subparsers)
-
     # -- Command registration -----------------------------------------------
 
     def command(self, name: str, help: str = '',
                 options: Optional[List[OptionConfig]] = None) -> Callable:
         """Decorator for registering commands (click-like pattern)."""
         def decorator(fn: Callable) -> Callable:
-            cmd_config = CommandConfig(
-                name=name, handler=fn, help=help,
-                options=options or [],
-            )
-            self._commands[name] = cmd_config
-
-            if not hasattr(self, '_subparsers'):
-                self._subparsers = self._parser.add_subparsers(dest='command')
-            self._register_command(cmd_config, self._subparsers)
+            self._top.append(CommandConfig(name=name, handler=fn, help=help, options=options or []))
             return fn
         return decorator
 
@@ -248,31 +206,82 @@ class CLI:
         """Add middleware that runs on every command."""
         self._middleware.append(MiddlewareConfig(name=name, fn=fn))
 
-    def _register_command(self, cmd_config: CommandConfig,
-                          subparsers: argparse._SubParsersAction,
-                          parent_name: str = '') -> None:
-        full_name = f'{parent_name}.{cmd_config.name}' if parent_name else cmd_config.name
-        self._commands[full_name] = cmd_config
+    # -- Parsing -------------------------------------------------------------
+    #
+    # The rules proved in Lean (Level5.lean, `cli_*`). Until 29 Nov 2026 this was argparse, which
+    # took `--verb` for `--verbose` (any unambiguous prefix), printed `--help`, `--version` and its
+    # errors to the real stdout and stderr (the result's output was empty), had no way to give a
+    # command arguments (any word after the command was an error), and resolved one level of
+    # subcommands only.
 
-        sub = subparsers.add_parser(cmd_config.name, help=cmd_config.help)
-        for opt in cmd_config.options:
-            names = [opt.name]
-            if opt.short:
-                names.insert(0, opt.short)
-            kwargs: Dict[str, Any] = {'help': opt.help, 'default': opt.default}
-            if opt.action:
-                kwargs['action'] = opt.action
+    def _options(self) -> List[Any]:
+        """Every option with the command it belongs to (None: every command)."""
+        fmt = OptionConfig(name='--format', help='Output format: plain, json or table')
+        out = [(o, None) for o in self._config.global_options] + [(fmt, None)]
+
+        def walk(cmds: List[CommandConfig], parent: str) -> None:
+            for c in cmds:
+                full = f'{parent}.{c.name}' if parent else c.name
+                out.extend((o, full) for o in c.options)
+                walk(c.subcommands, full)
+        walk(self._top, '')
+        return out
+
+    @staticmethod
+    def _flag(o: OptionConfig) -> bool:
+        return o.action in ('store_true', 'store_false')
+
+    def _parse(self, argv: List[str]) -> Any:
+        """('help',) or ('usage', message) or ('ok', words, given)."""
+        specs = self._options()
+        long = {o.name: (o, s) for o, s in specs}
+        short = {o.short: (o, s) for o, s in specs if o.short}
+        words: List[str] = []
+        given: List[Any] = []
+        i, after = 0, False
+        while i < len(argv):
+            tok = argv[i]
+            i += 1
+            if after:
+                words.append(tok)
+            elif tok == '--':
+                after = True
+            elif tok in ('--help', '-h'):
+                return ('help',)
+            elif tok == '--version':
+                return ('version',)
+            elif tok.startswith('-') and tok != '-':
+                name, eq, val = tok.partition('=') if tok.startswith('--') else (tok, '', '')
+                ent = (long if tok.startswith('--') else short).get(name)
+                if ent is None:
+                    return ('usage', f'unknown option: {name}')
+                if eq:
+                    if self._flag(ent[0]):
+                        return ('usage', f'option {name} takes no value')
+                    given.append((ent, val))
+                elif self._flag(ent[0]):
+                    given.append((ent, ent[0].action == 'store_true'))
+                elif i < len(argv):
+                    given.append((ent, argv[i]))
+                    i += 1
+                else:
+                    return ('usage', f'option {name} needs a value')
             else:
-                kwargs['type'] = opt.type
-            if opt.required:
-                kwargs['required'] = True
-            sub.add_argument(*names, **kwargs)
+                words.append(tok)
+        return ('ok', words, given)
 
-        # Nested subcommands
-        if cmd_config.subcommands:
-            nested = sub.add_subparsers(dest=f'{full_name}_subcommand')
-            for sub_cmd in cmd_config.subcommands:
-                self._register_command(sub_cmd, nested, full_name)
+    def _resolve(self, words: List[str]) -> Any:
+        """The longest command path the words give: (path of full names, command, arguments)."""
+        cmds, path, cmd, j = self._top, [], None, 0
+        while j < len(words):
+            nxt = next((c for c in cmds if c.name == words[j]), None)
+            if nxt is None:
+                break
+            cmd = nxt
+            path.append(f'{path[-1]}.{nxt.name}' if path else nxt.name)
+            cmds = nxt.subcommands
+            j += 1
+        return (path, cmd, words[j:]) if cmd is not None else None
 
     # -- Execution -----------------------------------------------------------
 
@@ -281,49 +290,56 @@ class CLI:
         Parse argv and execute the matching command.
         Returns {'exit_code': int, 'output': str, 'data': Any}.
         """
+        argv = list(sys.argv[1:] if argv is None else argv)
         self._event_bus.publish('cli.run', {'argv': argv})
 
-        try:
-            args = self._parser.parse_args(argv)
-        except SystemExit as e:
-            code = e.code if isinstance(e.code, int) else EXIT_USAGE
-            return {'exit_code': code, 'output': '', 'data': None}
+        parsed = self._parse(argv)
+        if parsed[0] == 'help':
+            return {'exit_code': EXIT_SUCCESS, 'output': self.help(), 'data': None}
+        if parsed[0] == 'version':
+            return {'exit_code': EXIT_SUCCESS, 'output': self.version(), 'data': None}
+        if parsed[0] == 'usage':
+            return {'exit_code': EXIT_USAGE, 'output': f'Error: {parsed[1]}', 'data': None}
+        _, words, given = parsed
+        if not words:
+            return {'exit_code': EXIT_USAGE, 'output': self.help(), 'data': None}
+        resolved = self._resolve(words)
+        if resolved is None:
+            return {'exit_code': EXIT_USAGE, 'output': f'Unknown command: {words[0]}', 'data': None}
+        path, cmd_config, arguments = resolved
+        command_name = path[-1]
 
-        # Resolve output format
-        fmt = getattr(args, 'format', self._output_format) or self._output_format
+        on_path = [(o, s) for o, s in self._options() if s is None or s in path]
+        for (o, s), _ in given:
+            if s is not None and s not in path:
+                return {'exit_code': EXIT_USAGE, 'output': f'Error: option {o.name} is not for {command_name}', 'data': None}
+        names = {id(o) for (o, _), _ in given}
+        for o, _ in on_path:
+            if o.required and id(o) not in names:
+                return {'exit_code': EXIT_USAGE, 'output': f'Error: missing required option {o.name}', 'data': None}
 
-        # Find command
-        command_name = getattr(args, 'command', None)
-        if command_name is None:
-            return {
-                'exit_code': EXIT_USAGE,
-                'output': self._parser.format_help(),
-                'data': None,
-            }
-
-        # Check for nested subcommand
-        cmd_config = self._commands.get(command_name)
-
-        # Look for nested subcommand
-        if cmd_config and cmd_config.subcommands:
-            sub_attr = f'{command_name}_subcommand'
-            sub_name = getattr(args, sub_attr, None)
-            if sub_name:
-                nested_key = f'{command_name}.{sub_name}'
-                nested_cmd = self._commands.get(nested_key)
-                if nested_cmd:
-                    cmd_config = nested_cmd
-                    command_name = nested_key
-
-        if cmd_config is None:
-            return {
-                'exit_code': EXIT_USAGE,
-                'output': f'Unknown command: {command_name}',
-                'data': None,
-            }
+        ns = argparse.Namespace(command=path[0])
+        for o, _ in on_path:
+            dest = o.name.lstrip('-').replace('-', '_')
+            default = o.default
+            if default is None and o.action == 'store_true':
+                default = False
+            if default is None and o.name == '--format':
+                default = self._output_format
+            setattr(ns, dest, default)
+        for (o, _), value in given:
+            if not self._flag(o) and o.type is not str:
+                try:
+                    value = o.type(value)
+                except (TypeError, ValueError):
+                    return {'exit_code': EXIT_USAGE, 'output': f'Error: bad value for {o.name}: {value!r}', 'data': None}
+            setattr(ns, o.name.lstrip('-').replace('-', '_'), value)
+        fmt = ns.format if ns.format in _FORMATTERS else None
+        if fmt is None:
+            return {'exit_code': EXIT_USAGE, 'output': f'Error: unknown format {ns.format!r}', 'data': None}
 
         # Build context
-        ctx = CLIContext(cli=self, args=args)
+        ctx = CLIContext(cli=self, args=ns, arguments=arguments)
 
         try:
             # Build middleware chain
@@ -351,7 +367,7 @@ class CLI:
                 chain = make_chain
 
             # Execute
-            result = await chain(args, ctx)
+            result = await chain(ns, ctx)
             self._event_bus.publish('cli.complete', {
                 'command': command_name,
                 'exit_code': ctx.exit_code,
@@ -359,8 +375,7 @@ class CLI:
 
             # Format output
             if result is not None:
-                formatter = _FORMATTERS.get(fmt, _format_plain)
-                output = formatter(result)
+                output = _FORMATTERS[fmt](result)
             else:
                 output = ctx.output.getvalue()
 
@@ -383,7 +398,30 @@ class CLI:
 
     def help(self) -> str:
         """Return help text."""
-        return self._parser.format_help()
+        lines = [f'Usage: {self._config.name} [options] <command> [arguments]', '']
+        if self._config.description:
+            lines += [self._config.description, '']
+
+        def opts(options: List[OptionConfig], indent: str) -> None:
+            for o in options:
+                names = f'{o.short}, {o.name}' if o.short else o.name
+                lines.append(f'{indent}{names}  {o.help}'.rstrip())
+
+        lines.append('Options:')
+        lines.append('  -h, --help  Show this help')
+        lines.append('  --version  Show the version')
+        opts(self._config.global_options, '  ')
+        lines.append('  --format  Output format: plain, json or table')
+
+        def cmds(commands: List[CommandConfig], indent: str) -> None:
+            for c in commands:
+                lines.append(f'{indent}{c.name}  {c.help}'.rstrip())
+                opts(c.options, indent + '    ')
+                cmds(c.subcommands, indent + '  ')
+        if self._top:
+            lines += ['', 'Commands:']
+            cmds(self._top, '  ')
+        return '\n'.join(lines) + '\n'
 
     def version(self) -> str:
         """Return version string."""

@@ -204,10 +204,12 @@ async function run() {
     return h.includes('echo') && h.includes('Echo input')
   })
 
+  // Changed 29 Nov 2026: no command is a usage error (exit 2), as in Python and Go; the help
+  // comes with the error. It was exit 0 with the help as output.
   await test('no args shows help', async () => {
     const cli = cliTool(minimalConfig())
     const result = await cli.run([])
-    return result.exitCode === 0 && String(result.output).includes('testcli')
+    return result.exitCode === 2 && String(result.error).includes('testcli')
   })
 
   // ---- Error handling ----
@@ -257,6 +259,39 @@ async function run() {
     }))
     const result = await cli.run(['data', '--format', 'json'])
     return result.exitCode === 0 && String(result.output).includes('"key"')
+  })
+
+  // ---- Found while writing the command line's rules (29 Nov 2026) ----
+
+  function tree() {
+    const seen: any[] = []
+    const cli = cliTool({
+      name: 't', version: '1',
+      globalOptions: [{ name: 'out', alias: 'o', description: '', type: 'string' }],
+      commands: [
+        { name: 'a', description: '', options: [{ name: 'x', description: '', type: 'boolean' }], handler: (ctx) => { seen.push(ctx); return 'a' } },
+        { name: 'd', description: '', handler: (ctx) => { seen.push(ctx); return 'd' } },
+      ],
+    })
+    return { cli, seen }
+  }
+
+  await test('an unknown option is a usage error', async () => {
+    const { cli, seen } = tree()
+    const r = await cli.run(['a', '--nope'])
+    return r.exitCode === 2 && seen.length === 0
+  })
+
+  await test('--name=value gives the option its value', async () => {
+    const { cli, seen } = tree()
+    const r = await cli.run(['a', '--out=file.txt'])
+    return r.exitCode === 0 && seen[0].options.out === 'file.txt'
+  })
+
+  await test("a command's option is not taken by another command", async () => {
+    const { cli, seen } = tree()
+    const r = await cli.run(['d', '--x'])
+    return r.exitCode === 2 && seen.length === 0
   })
 
   // ---- Summary ----
