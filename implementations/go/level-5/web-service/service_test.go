@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -501,4 +502,39 @@ func TestAuthorization(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("expected 403 for insufficient permissions, got %d", resp.StatusCode)
 	}
+}
+
+// ─── Found while writing the service's lifecycle rules (29 Nov 2026) ───
+
+func TestAPortThatIsTakenLeavesTheServiceStopped(t *testing.T) {
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+	svc := New(Config{Name: "s", Port: port})
+	if err := svc.Start(context.Background()); err == nil {
+		t.Fatal("started on a taken port")
+	}
+	if st := svc.Status().State; st != StateStopped {
+		t.Fatalf("state %s after a failed start", st)
+	}
+}
+
+func TestStartTwiceIsOneServer(t *testing.T) {
+	svc := New(Config{Name: "s", Port: 0})
+	if err := svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	first := svc.Addr()
+	if err := svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if svc.Addr() != first {
+		t.Fatalf("a second server: %s then %s", first, svc.Addr())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = svc.Stop(ctx)
 }

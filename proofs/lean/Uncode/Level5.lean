@@ -872,4 +872,159 @@ theorem cli_exit_codes (fails : List String → Bool) (o : COut) :
 
 end clitool
 
+
+/-! ## web-service: parts start in order and a failed start undoes itself, stop reaches every part
+in reverse, health is degraded while any part is unwell
+
+A service is a row of parts. Start starts them in order; if one fails, the parts it had started are
+stopped, last first, and the service is not running. Stop stops every started part, last first,
+even when one of them fails to stop; then nothing is running. Start while running and stop while
+stopped do nothing. Health: stopped while the service is not running, healthy while it runs and
+every part is well, degraded while it runs and some part is not. Whether a start or a stop of a part
+fails is given: it depends on the part and on how many times it was started or stopped before.
+-/
+
+section webservice
+
+inductive WCall where
+  | start (i : Nat)
+  | stop (i : Nat)
+  deriving DecidableEq
+
+structure WCfg where
+  parts : Nat
+  startFails : Nat → Nat → Bool
+  stopFails : Nat → Nat → Bool
+
+structure WSt where
+  running : Bool
+  started : List Nat
+  calls : List WCall
+  unwell : List Nat
+
+def wCount (st : WSt) (c : WCall) : Nat := (st.calls.filter (· == c)).length
+
+/-- Stop the given parts, in the order given, whatever fails; true when all stopped. -/
+def wStopAll (c : WCfg) : List Nat → WSt → WSt × Bool
+  | [], st => (st, true)
+  | i :: is, st =>
+    ((wStopAll c is { st with calls := st.calls ++ [.stop i] }).1,
+     (wStopAll c is { st with calls := st.calls ++ [.stop i] }).2 && !c.stopFails i (wCount st (.stop i)))
+
+/-- Start parts `i`, `i+1`, ... (`n` of them); on a failure, stop the started ones, last first. -/
+def wStartFrom (c : WCfg) : Nat → Nat → WSt → WSt × Bool
+  | 0, _, st => ({ st with running := true }, true)
+  | n + 1, i, st =>
+    if c.startFails i (wCount st (.start i)) then
+      ({ (wStopAll c st.started.reverse { st with calls := st.calls ++ [.start i] }).1 with started := [], running := false }, false)
+    else wStartFrom c n (i + 1) { st with calls := st.calls ++ [.start i], started := st.started ++ [i] }
+
+def wStart (c : WCfg) (st : WSt) : WSt × Bool :=
+  if st.running then (st, true) else wStartFrom c c.parts 0 { st with started := [] }
+
+def wStop (c : WCfg) (st : WSt) : WSt × Bool :=
+  if st.running then
+    ({ (wStopAll c st.started.reverse st).1 with started := [], running := false }, (wStopAll c st.started.reverse st).2)
+  else (st, true)
+
+inductive WHealth where
+  | healthy
+  | degraded
+  | stopped
+  deriving DecidableEq
+
+def wHealth (st : WSt) : WHealth :=
+  if !st.running then .stopped
+  else if st.started.any (fun i => st.unwell.contains i) then .degraded
+  else .healthy
+
+theorem ws_stop_all_calls (c : WCfg) : ∀ (is : List Nat) (st : WSt),
+    (wStopAll c is st).1.calls = st.calls ++ is.map WCall.stop ∧
+    (wStopAll c is st).1.started = st.started ∧ (wStopAll c is st).1.running = st.running := by
+  intro is
+  induction is with
+  | nil => intro st; simp [wStopAll]
+  | cons i is ih =>
+    intro st
+    obtain ⟨h1, h2, h3⟩ := ih { st with calls := st.calls ++ [.stop i] }
+    simp only [wStopAll]
+    refine ⟨?_, h2, h3⟩
+    rw [h1]; simp
+
+/-- Stop reaches every started part, last first, whatever fails; then nothing is running. -/
+theorem ws_stop_reverse_all (c : WCfg) (st : WSt) (h : st.running = true) :
+    (wStop c st).1.calls = st.calls ++ st.started.reverse.map WCall.stop ∧
+    (wStop c st).1.started = [] ∧ (wStop c st).1.running = false := by
+  obtain ⟨h1, _, _⟩ := ws_stop_all_calls c st.started.reverse st
+  simp only [wStop, h, if_true]
+  exact ⟨h1, trivial, trivial⟩
+
+theorem ws_start_from (c : WCfg) : ∀ (n i : Nat) (st : WSt), st.started = (List.range i) → (∀ j, j ∈ st.started → j < i) →
+    ((wStartFrom c n i st).2 = true →
+      (wStartFrom c n i st).1.running = true ∧
+      (wStartFrom c n i st).1.started = List.range (i + n) ∧
+      (wStartFrom c n i st).1.calls = st.calls ++ (List.range' i n).map WCall.start) ∧
+    ((wStartFrom c n i st).2 = false →
+      (wStartFrom c n i st).1.running = false ∧ (wStartFrom c n i st).1.started = [] ∧
+      ∃ k, k < n ∧ (wStartFrom c n i st).1.calls =
+        st.calls ++ (List.range' i (k + 1)).map WCall.start ++ (List.range (i + k)).reverse.map WCall.stop) := by
+  intro n
+  induction n with
+  | zero => intro i st hs _; simp [wStartFrom, hs]
+  | succ n ih =>
+    intro i st hs hlt
+    unfold wStartFrom
+    split
+    · obtain ⟨h1, _, _⟩ := ws_stop_all_calls c st.started.reverse { st with calls := st.calls ++ [.start i] }
+      refine ⟨fun h => by simp at h, fun _ => ⟨rfl, rfl, 0, by omega, ?_⟩⟩
+      show (wStopAll c st.started.reverse { st with calls := st.calls ++ [.start i] }).1.calls = _
+      rw [h1, hs]; simp
+    · have hs' : (st.started ++ [i]) = List.range (i + 1) := by rw [hs, List.range_succ]
+      obtain ⟨a, b⟩ := ih (i + 1) { st with calls := st.calls ++ [.start i], started := st.started ++ [i] } hs'
+        (by intro j hj; rw [hs'] at hj; simpa using hj)
+      refine ⟨fun h => ?_, fun h => ?_⟩
+      · obtain ⟨r1, r2, r3⟩ := a h
+        refine ⟨r1, by rw [r2]; congr 1; omega, ?_⟩
+        rw [r3]; simp [List.range'_succ]
+      · obtain ⟨r1, r2, k, hk, r3⟩ := b h
+        refine ⟨r1, r2, k + 1, by omega, ?_⟩
+        rw [r3]; simp [List.range'_succ, Nat.add_assoc, Nat.add_comm 1 k]
+
+/-- A start that succeeds started every part, in order, once. A start that fails at part `k`
+started parts `0 … k`, then stopped `k-1 … 0`, last first: nothing is left running. -/
+theorem ws_start_in_order_or_undone (c : WCfg) (st : WSt) (h : st.running = false) :
+    ((wStart c st).2 = true → (wStart c st).1.running = true ∧ (wStart c st).1.started = List.range c.parts ∧
+      (wStart c st).1.calls = st.calls ++ (List.range c.parts).map WCall.start) ∧
+    ((wStart c st).2 = false → (wStart c st).1.running = false ∧ (wStart c st).1.started = [] ∧
+      ∃ k, k < c.parts ∧ (wStart c st).1.calls =
+        st.calls ++ (List.range (k + 1)).map WCall.start ++ (List.range k).reverse.map WCall.stop) := by
+  obtain ⟨a, b⟩ := ws_start_from c c.parts 0 { st with started := [] } (by simp) (by simp)
+  simp only [h] at a b
+  simp only [wStart, h, Bool.false_eq_true, if_false]
+  refine ⟨fun hh => ?_, fun hh => ?_⟩
+  · obtain ⟨r1, r2, r3⟩ := a hh
+    exact ⟨r1, by simpa using r2, by rw [r3, List.range_eq_range']⟩
+  · obtain ⟨r1, r2, k, hk, r3⟩ := b hh
+    refine ⟨r1, r2, k, hk, ?_⟩
+    rw [r3]; simp [List.range_eq_range']
+
+/-- Start while running and stop while stopped change nothing. -/
+theorem ws_start_stop_idempotent (c : WCfg) (st : WSt) :
+    (st.running = true → wStart c st = (st, true)) ∧ (st.running = false → wStop c st = (st, true)) := by
+  refine ⟨fun h => by simp [wStart, h], fun h => by simp [wStop, h]⟩
+
+/-- Health is stopped exactly while the service is not running, and never healthy while a started
+part is unwell. -/
+theorem ws_health (st : WSt) :
+    (wHealth st = .stopped ↔ st.running = false) ∧
+    (st.running = true → (∃ i ∈ st.started, i ∈ st.unwell) → wHealth st = .degraded) := by
+  refine ⟨?_, fun hr ⟨i, hi, hu⟩ => ?_⟩
+  · unfold wHealth
+    cases hr : st.running <;> simp
+    split <;> simp
+  · have : st.started.any (fun i => st.unwell.contains i) = true := List.any_eq_true.mpr ⟨i, hi, by simpa using hu⟩
+    simp only [wHealth, hr, Bool.not_true, Bool.false_eq_true, if_false, this, if_true]
+
+end webservice
+
 end Uncode.L5

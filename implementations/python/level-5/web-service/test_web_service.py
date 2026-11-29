@@ -284,3 +284,41 @@ class TestWebServiceOrganAccessors:
             s = svc.status()
             assert s['name'] == 'my-app'
             assert s['running'] is True
+
+
+# ─── Found while writing the service's lifecycle rules (29 Nov 2026) ───
+
+def _with_pipeline():
+    return web_service(WebServiceConfig(pipeline=_mod.DataPipelineConfig()))
+
+
+@pytest.mark.asyncio
+async def test_a_failed_start_leaves_nothing_running():
+    svc = _with_pipeline()
+
+    async def boom():
+        raise RuntimeError('no disk')
+    svc._pipeline.start = boom
+    with pytest.raises(Exception):
+        await svc.start()
+    assert svc.status()['running'] is False
+    assert svc.gateway.status()['state'] != 'running'
+
+
+@pytest.mark.asyncio
+async def test_a_failed_stop_still_stops_the_rest():
+    svc = _with_pipeline()
+    await svc.start()
+
+    async def boom():
+        raise RuntimeError('stuck')
+    svc._pipeline.stop = boom
+    with pytest.raises(Exception):
+        await svc.stop()
+    assert svc.gateway.status()['state'] != 'running' and svc.status()['running'] is False
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_service_says_stopped():
+    svc = web_service(WebServiceConfig())
+    assert svc.health().status == 'stopped'

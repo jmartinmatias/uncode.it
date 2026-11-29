@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 507 definitions and 914 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 517 definitions and 920 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1943,9 +1943,9 @@ Theorems:
 - `bd_dead_only_by_the_circuit`: Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.
 - Without a sentence (the name says it, or it is a helper step): `bd_eval_not_dead`
 
-## Level 5: toolbox, kept-machine, agent, cli-tool
+## Level 5: all 5 bricks
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 48 definitions, 46 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 58 definitions, 52 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -2071,3 +2071,27 @@ Theorems:
 - `cli_ran_is_valid`: The handler runs only with options that belong to the path and with every required one.
 - `cli_exit_codes`: Exit codes: 2 for a usage error and nothing else; 0 or 1 from the handler, which ran only on a valid command line; 0 for the help.
 - Without a sentence (the name says it, or it is a helper step): `cli_getLastD_cons`, `cli_walk_longest`
+
+### web-service: parts start in order and a failed start undoes itself, stop reaches every part
+
+
+Definitions:
+
+- `WCall`
+- `WCfg`
+- `WSt`
+- `wCount`
+- `wStopAll`: Stop the given parts, in the order given, whatever fails; true when all stopped.
+- `wStartFrom`: Start parts `i`, `i+1`, ...
+- `wStart`
+- `wStop`
+- `WHealth`
+- `wHealth`
+
+Theorems:
+
+- `ws_stop_reverse_all`: Stop reaches every started part, last first, whatever fails; then nothing is running.
+- `ws_start_in_order_or_undone`: A start that succeeds started every part, in order, once.
+- `ws_start_stop_idempotent`: Start while running and stop while stopped change nothing.
+- `ws_health`: Health is stopped exactly while the service is not running, and never healthy while a started part is unwell.
+- Without a sentence (the name says it, or it is a helper step): `ws_stop_all_calls`, `ws_start_from`

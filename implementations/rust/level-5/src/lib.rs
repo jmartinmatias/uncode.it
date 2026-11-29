@@ -7,3 +7,4 @@ pub mod agent;
 pub mod cli_tool;
 pub mod kept_machine;
 pub mod toolbox;
+pub mod web_service;

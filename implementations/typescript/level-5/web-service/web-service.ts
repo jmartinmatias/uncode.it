@@ -51,6 +51,30 @@ export interface WebServiceConfig {
   notifications?: NotificationSystemConfig
   eventBus?: EventBusOptions
   gateway?: Partial<GatewayConfig>
+  /** More parts to start after the built-in ones, in order (added 29 Nov 2026). */
+  organs?: Organ[]
+}
+
+/** A part of the service: started in order, stopped in reverse. */
+export interface Organ {
+  name: string
+  start(): void | Promise<void>
+  stop(): void | Promise<void>
+  healthy?(): boolean
+}
+
+/** A part failed to start; the parts started before it were stopped again. */
+export class ServiceStartError extends Error {
+  constructor(readonly organ: string, readonly cause: unknown) {
+    super(`${organ} failed to start: ${cause instanceof Error ? cause.message : String(cause)}`)
+  }
+}
+
+/** Parts that failed to stop; every other part was stopped. */
+export class ServiceStopError extends Error {
+  constructor(readonly failures: { organ: string; error: unknown }[]) {
+    super(`failed to stop: ${failures.map((f) => f.organ).join(', ')}`)
+  }
 }
 
 export type OrganHealth = 'healthy' | 'degraded' | 'unavailable'
@@ -62,7 +86,8 @@ export interface OrganHealthReport {
 }
 
 export interface HealthReport {
-  status: 'healthy' | 'degraded' | 'unhealthy'
+  /** 'stopped' while the service is not running (it was 'unhealthy' until 29 Nov 2026). */
+  status: 'healthy' | 'degraded' | 'stopped'
   uptime: number
   organs: OrganHealthReport[]
 }
@@ -233,7 +258,7 @@ export function webService(config: WebServiceConfig): WebService {
     if (limited) return limited
     const report = service.health()
     return {
-      status: report.status === 'unhealthy' ? 503 : 200,
+      status: report.status === 'stopped' ? 503 : 200,
       headers: { 'Content-Type': 'application/json' },
       body: report,
     }
@@ -250,49 +275,70 @@ export function webService(config: WebServiceConfig): WebService {
     }
   })
 
+  // The parts, in start order: the built-in ones, then the config's.
+  let started: Organ[] = []
+  function organs(): Organ[] {
+    const builtIn: Organ[] = [{ name: 'api-gateway', start: () => gw.start(), stop: () => gw.stop() }]
+    for (const [name, pipeline] of pipelines) {
+      builtIn.push({
+        name: `data-pipeline:${name}`,
+        start: () => { pipeline.start().catch((e) => bus.publish('pipeline:error', { name, error: String(e) })) },
+        stop: () => pipeline.stop(),
+      })
+    }
+    return [...builtIn, ...(config.organs ?? [])]
+  }
+
   const service: WebService = {
+    /**
+     * Start the parts in order: gateway, pipelines (not awaited: a pipeline runs until its source
+     * is done), then the config's parts. If a part fails to start, the parts started before it are
+     * stopped again, last first, and ServiceStartError is thrown: the service is not running (rules
+     * proved in Lean, Level5.lean, `ws_*`). Until 29 Nov 2026 a gateway that failed to start left the
+     * service 'starting' for good, so it could never be started again.
+     */
     async start(): Promise<void> {
       if (state !== 'stopped') return
       state = 'starting'
-
-      // Start sequence: event-bus -> auth -> gateway -> pipelines -> workers
-      // Event bus is already running (stateless start)
       bus.publish('service:starting', { name: config.name })
-
-      // Start gateway
-      await gw.start()
-      startTime = Date.now()
-
-      // Start pipelines (non-blocking)
-      for (const [name, pipeline] of pipelines) {
-        pipeline.start().catch((e) => {
-          bus.publish('pipeline:error', { name, error: String(e) })
-        })
+      started = []
+      for (const organ of organs()) {
+        try {
+          await organ.start()
+        } catch (e) {
+          for (const done of [...started].reverse()) {
+            try { await done.stop() } catch { /* stopping what had started, whatever fails */ }
+          }
+          started = []
+          state = 'stopped'
+          bus.publish('service:failed', { name: config.name, organ: organ.name })
+          throw new ServiceStartError(organ.name, e)
+        }
+        started.push(organ)
       }
-
+      startTime = Date.now()
       state = 'running'
       bus.publish('service:started', { name: config.name })
     },
 
+    /**
+     * Stop every started part in reverse order (graceful drain), even when one fails to stop; then
+     * throw ServiceStopError naming those that failed. Until 29 Nov 2026 a pipeline that failed to
+     * stop left the gateway running and the service 'stopping' for good.
+     */
     async stop(): Promise<void> {
       if (state !== 'running') return
       state = 'stopping'
       bus.publish('service:stopping', { name: config.name })
-
-      // Stop sequence: reverse of start (workers -> pipelines -> gateway -> auth -> event-bus)
-      // Stop pipelines
-      const pipelineStops: Promise<void>[] = []
-      for (const [, pipeline] of pipelines) {
-        pipelineStops.push(pipeline.stop())
+      const failures: { organ: string; error: unknown }[] = []
+      for (const organ of [...started].reverse()) {
+        try { await organ.stop() } catch (e) { failures.push({ organ: organ.name, error: e }) }
       }
-      await Promise.all(pipelineStops)
-
-      // Stop gateway (graceful drain)
-      await gw.stop()
-
+      started = []
       state = 'stopped'
       startTime = 0
       bus.publish('service:stopped', { name: config.name })
+      if (failures.length > 0) throw new ServiceStopError(failures)
     },
 
     status(): ServiceStatus {
@@ -363,11 +409,16 @@ export function webService(config: WebServiceConfig): WebService {
         })
       }
 
-      // Aggregate: any unhealthy -> service unhealthy; any degraded -> service degraded
-      const hasUnavailable = organs.some(o => o.status === 'unavailable')
-      const hasDegraded = organs.some(o => o.status === 'degraded')
-      const overallStatus: 'healthy' | 'degraded' | 'unhealthy' =
-        hasUnavailable ? 'unhealthy' : hasDegraded ? 'degraded' : 'healthy'
+      // The config's parts
+      for (const organ of config.organs ?? []) {
+        let well = true
+        try { well = organ.healthy ? organ.healthy() : true } catch { well = false }
+        organs.push({ name: organ.name, status: state !== 'running' ? 'unavailable' : well ? 'healthy' : 'degraded' })
+      }
+
+      // Stopped while not running; else degraded while any part is not healthy.
+      const overallStatus: 'healthy' | 'degraded' | 'stopped' =
+        state !== 'running' ? 'stopped' : organs.every(o => o.status === 'healthy') ? 'healthy' : 'degraded'
 
       return {
         status: overallStatus,

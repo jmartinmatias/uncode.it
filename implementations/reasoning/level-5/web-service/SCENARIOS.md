@@ -36,3 +36,10 @@ Must NOT: Expose stack traces, file paths, or internal implementation details in
 Input/Given: Two simultaneous requests — one that takes 5 seconds to process, one that takes 100ms.
 Expected: The fast request completes in approximately 100ms regardless of the slow request.
 Must NOT: Serialize all requests; block the fast request behind the slow one.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level5.lean` (`ws_*`) on a model; implementations are tested against them.
+- **Bring things up in order, and if one fails, take back down what came up, last first.**
+- **When you shut down, shut down everything, even past a part that refuses.**
+- **Doing it twice is the same as doing it once.**
+- **Say "not running" when it is not running, and never "well" while a part is unwell.**

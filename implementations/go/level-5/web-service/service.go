@@ -47,7 +47,10 @@ type OrganHealth struct {
 
 // HealthReport aggregates health across all organs.
 type HealthReport struct {
-	State  ServiceState  `json:"state"`
+	State ServiceState `json:"state"`
+	// Status is "stopped" while the service is not running, "healthy" while every part is well,
+	// else "degraded" (added 29 Nov 2026; every part counted as well while the service ran).
+	Status string        `json:"status"`
 	Organs []OrganHealth `json:"organs"`
 }
 
@@ -70,7 +73,52 @@ type Config struct {
 	Auth    AuthConfig
 	Routes  []RouteConfig
 	Workers []WorkerConfig
+	// Organs are more parts, started after the built-in ones, in order (added 29 Nov 2026).
+	Organs []Organ
 }
+
+// Organ is a part of the service: started in order, stopped in reverse.
+type Organ interface {
+	Name() string
+	Start(ctx context.Context) error
+	Stop(ctx context.Context) error
+}
+
+// HealthChecker is an organ that can say whether it is well.
+type HealthChecker interface {
+	Healthy() bool
+}
+
+// StartError is a part that failed to start; the parts started before it were stopped again.
+type StartError struct {
+	Organ string
+	Err   error
+}
+
+func (e *StartError) Error() string { return fmt.Sprintf("%s failed to start: %v", e.Organ, e.Err) }
+func (e *StartError) Unwrap() error { return e.Err }
+
+// StopError lists the parts that failed to stop; every other part was stopped.
+type StopError struct {
+	Failures map[string]error
+}
+
+func (e *StopError) Error() string {
+	names := make([]string, 0, len(e.Failures))
+	for n := range e.Failures {
+		names = append(names, n)
+	}
+	return "failed to stop: " + strings.Join(names, ", ")
+}
+
+type organFunc struct {
+	name        string
+	start, stop func(ctx context.Context) error
+}
+
+func (o organFunc) Name() string                    { return o.name }
+func (o organFunc) Start(ctx context.Context) error { return o.start(ctx) }
+func (o organFunc) Stop(ctx context.Context) error  { return o.stop(ctx) }
 
 // AuthConfig configures authentication.
 type AuthConfig struct {
@@ -245,6 +293,7 @@ type WebService struct {
 
 	// Background workers
 	workerCancel context.CancelFunc
+	started      []Organ
 	workerWg     sync.WaitGroup
 
 	// Middleware chain
@@ -287,58 +336,92 @@ func (ws *WebService) On(event string, fn func(any)) func() {
 	return ws.events.subscribe(event, fn)
 }
 
-// Start begins the service: event-bus -> auth -> gateway -> workers.
+// organs lists the parts in start order: the HTTP server, the workers, then the config's parts.
+func (ws *WebService) organs() []Organ {
+	server := organFunc{name: "gateway", start: func(ctx context.Context) error {
+		ws.mux = http.NewServeMux()
+		ws.mux.HandleFunc("/health", ws.handleHealth)
+		ws.mux.HandleFunc("/auth/login", ws.handleLogin)
+		ws.mux.HandleFunc("/", ws.handleRoutes)
+		var handler http.Handler = ws.mux
+		ws.mu.RLock()
+		mws := make([]func(http.Handler) http.Handler, len(ws.middleware))
+		copy(mws, ws.middleware)
+		ws.mu.RUnlock()
+		for i := len(mws) - 1; i >= 0; i-- {
+			handler = mws[i](handler)
+		}
+		listener, err := net.Listen("tcp", fmt.Sprintf(":%d", ws.config.Port))
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		ws.listener = listener
+		ws.server = &http.Server{Handler: handler}
+		go func(srv *http.Server, l net.Listener) {
+			if err := srv.Serve(l); err != nil && err != http.ErrServerClosed {
+				ws.events.publish("error", err)
+			}
+		}(ws.server, listener)
+		return nil
+	}, stop: func(ctx context.Context) error {
+		if ws.server == nil {
+			return nil
+		}
+		return ws.server.Shutdown(ctx)
+	}}
+	workers := organFunc{name: "workers", start: func(ctx context.Context) error {
+		workerCtx, workerCancel := context.WithCancel(context.Background())
+		ws.workerCancel = workerCancel
+		for _, w := range ws.config.Workers {
+			ws.startWorker(workerCtx, w)
+		}
+		return nil
+	}, stop: func(ctx context.Context) error {
+		if ws.workerCancel != nil {
+			ws.workerCancel()
+		}
+		ws.workerWg.Wait()
+		return nil
+	}}
+	return append([]Organ{server, workers}, ws.config.Organs...)
+}
+
+// Start starts the parts in order. If a part fails to start, the parts started before it are
+// stopped again, last first, and a *StartError is returned: the service is not running (rules
+// proved in Lean, Level5.lean, `ws_*`). Start while running does nothing. Until 29 Nov 2026 a port
+// that could not be opened left the service "starting" for good, and Start while running started
+// a second server.
 func (ws *WebService) Start(ctx context.Context) error {
 	ws.mu.Lock()
+	if ws.state != StateStopped {
+		ws.mu.Unlock()
+		return nil
+	}
 	ws.state = StateStarting
 	ws.mu.Unlock()
 
-	ws.mux = http.NewServeMux()
-
-	// Register built-in routes.
-	ws.mux.HandleFunc("/health", ws.handleHealth)
-	ws.mux.HandleFunc("/auth/login", ws.handleLogin)
-	ws.mux.HandleFunc("/", ws.handleRoutes)
-
-	// Apply middleware chain.
-	var handler http.Handler = ws.mux
-	ws.mu.RLock()
-	mws := make([]func(http.Handler) http.Handler, len(ws.middleware))
-	copy(mws, ws.middleware)
-	ws.mu.RUnlock()
-	for i := len(mws) - 1; i >= 0; i-- {
-		handler = mws[i](handler)
-	}
-
-	ws.server = &http.Server{Handler: handler}
-
-	var err error
-	ws.listener, err = net.Listen("tcp", fmt.Sprintf(":%d", ws.config.Port))
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
-	}
-
-	ws.startTime = time.Now()
-
-	// Start background workers.
-	workerCtx, workerCancel := context.WithCancel(ctx)
-	ws.workerCancel = workerCancel
-	for _, w := range ws.config.Workers {
-		ws.startWorker(workerCtx, w)
+	var started []Organ
+	for _, organ := range ws.organs() {
+		if err := organ.Start(ctx); err != nil {
+			for i := len(started) - 1; i >= 0; i-- {
+				_ = started[i].Stop(ctx)
+			}
+			ws.mu.Lock()
+			ws.state = StateStopped
+			ws.started = nil
+			ws.mu.Unlock()
+			ws.events.publish("error", err)
+			return &StartError{Organ: organ.Name(), Err: err}
+		}
+		started = append(started, organ)
 	}
 
 	ws.mu.Lock()
+	ws.started = started
+	ws.startTime = time.Now()
 	ws.state = StateRunning
 	ws.mu.Unlock()
-
 	ws.events.publish("start", nil)
-
-	go func() {
-		if err := ws.server.Serve(ws.listener); err != nil && err != http.ErrServerClosed {
-			ws.events.publish("error", err)
-		}
-	}()
-
 	return nil
 }
 
@@ -350,30 +433,36 @@ func (ws *WebService) Addr() string {
 	return ""
 }
 
-// Stop performs graceful shutdown: drain connections, stop workers, close.
+// Stop performs graceful shutdown: every started part, last first (workers before the server),
+// even when one fails to stop; a *StopError names those that failed. Stop while stopped does
+// nothing.
 func (ws *WebService) Stop(ctx context.Context) error {
 	ws.mu.Lock()
+	if ws.state != StateRunning {
+		ws.mu.Unlock()
+		return nil
+	}
 	ws.state = StateDraining
+	started := ws.started
 	ws.mu.Unlock()
 
-	// Stop background workers first.
-	if ws.workerCancel != nil {
-		ws.workerCancel()
-	}
-	ws.workerWg.Wait()
-
-	// Graceful HTTP shutdown.
-	var err error
-	if ws.server != nil {
-		err = ws.server.Shutdown(ctx)
+	failures := map[string]error{}
+	for i := len(started) - 1; i >= 0; i-- {
+		if err := started[i].Stop(ctx); err != nil {
+			failures[started[i].Name()] = err
+		}
 	}
 
 	ws.mu.Lock()
 	ws.state = StateStopped
+	ws.started = nil
 	ws.mu.Unlock()
 
 	ws.events.publish("stop", nil)
-	return err
+	if len(failures) > 0 {
+		return &StopError{Failures: failures}
+	}
+	return nil
 }
 
 // Status returns runtime statistics.
@@ -396,20 +485,35 @@ func (ws *WebService) Status() ServiceStatus {
 	}
 }
 
-// Health returns per-organ health status.
+// Health returns per-organ health status: every part, and the service's status, "stopped" while
+// it is not running, "healthy" while every part is well, else "degraded".
 func (ws *WebService) Health() HealthReport {
 	ws.mu.RLock()
 	state := ws.state
 	ws.mu.RUnlock()
+	running := state == StateRunning
 
 	organs := []OrganHealth{
-		{Name: "gateway", State: state, Healthy: state == StateRunning},
-		{Name: "auth", State: state, Healthy: state == StateRunning},
-		{Name: "event-bus", State: state, Healthy: state == StateRunning},
-		{Name: "workers", State: state, Healthy: state == StateRunning},
+		{Name: "gateway", State: state, Healthy: running},
+		{Name: "auth", State: state, Healthy: running},
+		{Name: "event-bus", State: state, Healthy: running},
+		{Name: "workers", State: state, Healthy: running},
 	}
-
-	return HealthReport{State: state, Organs: organs}
+	status := "healthy"
+	for _, o := range ws.config.Organs {
+		well := running
+		if hc, ok := o.(HealthChecker); ok && running {
+			well = hc.Healthy()
+		}
+		organs = append(organs, OrganHealth{Name: o.Name(), State: state, Healthy: well})
+		if !well {
+			status = "degraded"
+		}
+	}
+	if !running {
+		status = "stopped"
+	}
+	return HealthReport{State: state, Status: status, Organs: organs}
 }
 
 // Authenticate validates credentials and returns a session token.

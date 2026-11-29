@@ -1,0 +1,22 @@
+# web-service: parts start in order and a failed start undoes itself, stop reaches every part in
+# reverse, health is degraded while any part is unwell. This is the model the Lean proofs use
+# (webservice section of Level5.lean): a row of parts; whether a start or a stop of a part fails is
+# given, by the part and how many times it was started or stopped before.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn count(st, c) = len(filter(st.calls, x => x == c))
+fn fails(word, n) = n < len(word) && nth(word, n) == true
+fn stop_all(c, is, st) = fold(is, {ok: true, st: st}, (a, i) => {ok: a.ok && fails(nth(c.stop, i), count(a.st, {kind: "x", part: i})) == false, st: {calls: a.st.calls + [{kind: "x", part: i}], running: a.st.running, started: a.st.started, unwell: a.st.unwell}})
+fn rev(xs) = fold(xs, [], (a, x) => [x] + a)
+fn start(c, st) = if st.running then {ok: true, st: st} else let r = fold(range(len(c.start)), {failed: false, st: {calls: st.calls, running: false, started: [], unwell: st.unwell}}, (a, i) => if a.failed then a else if fails(nth(c.start, i), count(a.st, {kind: "s", part: i})) then let s = stop_all(c, rev(a.st.started), {calls: a.st.calls + [{kind: "s", part: i}], running: false, started: a.st.started, unwell: a.st.unwell}).st in {failed: true, st: {calls: s.calls, running: false, started: [], unwell: s.unwell}} else {failed: false, st: {calls: a.st.calls + [{kind: "s", part: i}], running: false, started: a.st.started + [i], unwell: a.st.unwell}}) in if r.failed then {ok: false, st: r.st} else {ok: true, st: {calls: r.st.calls, running: true, started: r.st.started, unwell: r.st.unwell}}
+fn stop(c, st) = if st.running == false then {ok: true, st: st} else let r = stop_all(c, rev(st.started), st) in {ok: r.ok, st: {calls: r.st.calls, running: false, started: [], unwell: r.st.unwell}}
+fn health(st) = if st.running == false then "stopped" else if any(st.started, i => any(st.unwell, u => u == i)) then "degraded" else "healthy"
+fn nat(n) = if n < 0 then 0 - n else n
+fn cfg(seed) = let x = nat(seed) in let n = x % 3 + 1 in {start: map(range(n), i => map(range((x + i) % 3), j => (x + i * 3 + j) % 4 == 0)), stop: map(range(n), i => map(range((x + i * 2) % 3), j => (x + i + j * 5) % 3 == 0))}
+fn empty() = {calls: [], running: false, started: [], unwell: []}
+fn starts(n) = map(range(n), i => {kind: "s", part: i})
+
+test "the second part fails: the first is stopped again" = start({start: [[], [true]], stop: [[], []]}, empty()) == {ok: false, st: {calls: [{kind: "s", part: 0}, {kind: "s", part: 1}, {kind: "x", part: 0}], running: false, started: [], unwell: []}}
+law start_in_order_or_undone(seed: Int) = let c = cfg(seed) in let r = start(c, empty()) in if r.ok then r.st.running && r.st.started == range(len(c.start)) && r.st.calls == starts(len(c.start)) else r.st.running == false && r.st.started == [] && any(range(len(c.start)), k => r.st.calls == starts(k + 1) + map(rev(range(k)), i => {kind: "x", part: i})) proved "ws_start_in_order_or_undone"
+law stop_reverse_all(seed: Int) = let c = cfg(seed) in let s = start(c, empty()).st in s.running == false || (let r = stop(c, s).st in r.calls == s.calls + map(rev(s.started), i => {kind: "x", part: i}) && r.started == [] && r.running == false) proved "ws_stop_reverse_all"
+law start_stop_idempotent(seed: Int) = let c = cfg(seed) in let s = start(c, empty()).st in (s.running == false || start(c, s) == {ok: true, st: s}) && stop(c, empty()) == {ok: true, st: empty()} proved "ws_start_stop_idempotent"
+law health_follows_parts(seed: Int) = let c = cfg(seed) in let s = start(c, empty()).st in let sick = {calls: s.calls, running: s.running, started: s.started, unwell: [0]} in health(s) == "stopped" == (s.running == false) && (s.running == false || health(sick) == "degraded") proved "ws_health"

@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 80,
-  "theorems": 914,
-  "definitions": 507,
+  "bricks": 81,
+  "theorems": 920,
+  "definitions": 517,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -15856,6 +15856,194 @@
      "uses": [
       "Uncode.L5.COut",
       "Uncode.L5.cExit"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L5/web-service",
+   "level": "5",
+   "file": "Uncode/Level5.lean",
+   "title": "web-service",
+   "plain": "Parts start in order and a failed start undoes itself, stop reaches every part",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "WCall",
+     "full": "Uncode.L5.WCall",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "WCfg",
+     "full": "Uncode.L5.WCfg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "WSt",
+     "full": "Uncode.L5.WSt",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WCall"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wCount",
+     "full": "Uncode.L5.wCount",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wStopAll",
+     "full": "Uncode.L5.wStopAll",
+     "says": "Stop the given parts, in the order given, whatever fails; true when all stopped.",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wCount"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wStartFrom",
+     "full": "Uncode.L5.wStartFrom",
+     "says": "Start parts `i`, `i+1`, ...",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wCount",
+      "Uncode.L5.wStopAll"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wStart",
+     "full": "Uncode.L5.wStart",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wStartFrom"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "wStop",
+     "full": "Uncode.L5.wStop",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wStopAll"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "WHealth",
+     "full": "Uncode.L5.WHealth",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "wHealth",
+     "full": "Uncode.L5.wHealth",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WHealth",
+      "Uncode.L5.WSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ws_stop_all_calls",
+     "full": "Uncode.L5.ws_stop_all_calls",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wStopAll"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ws_stop_reverse_all",
+     "full": "Uncode.L5.ws_stop_reverse_all",
+     "says": "Stop reaches every started part, last first, whatever fails; then nothing is running.",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wStop",
+      "Uncode.L5.wStopAll",
+      "Uncode.L5.ws_stop_all_calls"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ws_start_from",
+     "full": "Uncode.L5.ws_start_from",
+     "says": "",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wCount",
+      "Uncode.L5.wStartFrom",
+      "Uncode.L5.wStopAll",
+      "Uncode.L5.ws_stop_all_calls"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ws_start_in_order_or_undone",
+     "full": "Uncode.L5.ws_start_in_order_or_undone",
+     "says": "A start that succeeds started every part, in order, once.",
+     "uses": [
+      "Uncode.L5.WCall",
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wStart",
+      "Uncode.L5.wStartFrom",
+      "Uncode.L5.ws_start_from"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ws_start_stop_idempotent",
+     "full": "Uncode.L5.ws_start_stop_idempotent",
+     "says": "Start while running and stop while stopped change nothing.",
+     "uses": [
+      "Uncode.L5.WCfg",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wStart",
+      "Uncode.L5.wStartFrom",
+      "Uncode.L5.wStop",
+      "Uncode.L5.wStopAll"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ws_health",
+     "full": "Uncode.L5.ws_health",
+     "says": "Health is stopped exactly while the service is not running, and never healthy while a started part is unwell.",
+     "uses": [
+      "Uncode.L5.WHealth",
+      "Uncode.L5.WSt",
+      "Uncode.L5.wHealth"
      ]
     }
    ],

@@ -101,6 +101,33 @@ class WebServiceConfig:
     task_engine: Optional[TaskEngineConfig] = None
     notifications: Optional[NotificationConfig] = None
     event_bus_options: Optional[EventBusOptions] = None
+    # More parts to start after the built-in ones, in order (added 29 Nov 2026): each has a
+    # `name`, `start()` and `stop()` (plain or async) and may have `healthy()`.
+    organs: List[Any] = field(default_factory=list)
+
+
+class ServiceStartError(Exception):
+    """A part failed to start; the parts started before it were stopped again."""
+
+    def __init__(self, organ: str, cause: Exception):
+        super().__init__(f'{organ} failed to start: {cause}')
+        self.organ = organ
+        self.cause = cause
+
+
+class ServiceStopError(Exception):
+    """Parts that failed to stop; every other part was stopped."""
+
+    def __init__(self, failures: List[Any]):
+        super().__init__('failed to stop: ' + ', '.join(f'{n} ({e})' for n, e in failures))
+        self.failures = failures
+
+
+async def _call(fn: Callable) -> Any:
+    result = fn()
+    if asyncio.iscoroutine(result):
+        result = await result
+    return result
 
 
 # -- Health ------------------------------------------------------------------
@@ -114,7 +141,7 @@ class OrganHealth:
 
 @dataclass
 class HealthReport:
-    status: str  # 'healthy', 'degraded', 'unhealthy'
+    status: str  # 'healthy', 'degraded', 'stopped'
     organs: List[OrganHealth] = field(default_factory=list)
     uptime: float = 0.0
 
@@ -135,6 +162,7 @@ class WebService:
         self._config = config or WebServiceConfig()
         self._start_time: Optional[float] = None
         self._running = False
+        self._started: List[Any] = []
 
         # -- Compose organs --
         # 1. Event bus (nervous system -- started first)
@@ -179,42 +207,66 @@ class WebService:
 
     # -- Lifecycle -----------------------------------------------------------
 
+    def _organs(self) -> List[Any]:
+        """The parts, in start order: the built-in ones, then the ones given in the config."""
+        parts: List[Any] = []
+
+        class _Part:
+            def __init__(self, name, start, stop, healthy):
+                self.name, self.start, self.stop, self.healthy = name, start, stop, healthy
+        parts.append(_Part('api-gateway', lambda: self._gateway.start(), lambda: self._gateway.stop(),
+                           lambda: self._gateway.status().get('state') == 'running'))
+        if self._pipeline:
+            parts.append(_Part('data-pipeline', lambda: self._pipeline.start(), lambda: self._pipeline.stop(), lambda: True))
+        return parts + list(self._config.organs)
+
     async def start(self) -> None:
-        """Start all organs in correct order:
-        event-bus -> auth -> gateway -> pipeline -> task-engine
+        """Start the parts in order (event-bus -> auth -> gateway -> pipeline -> the config's parts).
+
+        If a part fails to start, the parts started before it are stopped again, last first, and
+        ServiceStartError is raised: the service is not running (rules proved in Lean, Level5.lean,
+        `ws_*`). Until 29 Nov 2026 the service counted as running before any part had started, and a
+        part that failed left the ones before it running.
         """
         if self._running:
             return
+        self._event_bus.publish('service.starting', {'name': self._config.name})
+        self._started: List[Any] = []
+        for organ in self._organs():
+            try:
+                await _call(organ.start)
+            except Exception as e:
+                for done in reversed(self._started):
+                    try:
+                        await _call(done.stop)
+                    except Exception:
+                        pass
+                self._started = []
+                self._event_bus.publish('service.failed', {'name': self._config.name, 'organ': organ.name})
+                raise ServiceStartError(organ.name, e) from e
+            self._started.append(organ)
         self._start_time = time.monotonic()
         self._running = True
-
-        # Event bus is synchronous -- just mark ready
-        self._event_bus.publish('service.starting', {'name': self._config.name})
-
-        # Start gateway
-        await self._gateway.start()
-
-        # Start pipeline if configured
-        if self._pipeline:
-            await self._pipeline.start()
-
         self._event_bus.publish('service.started', {'name': self._config.name})
 
     async def stop(self) -> None:
-        """Stop all organs in reverse order (graceful drain)."""
+        """Stop every started part in reverse order (graceful drain), even when one fails to stop;
+        then raise ServiceStopError naming those that failed. Until 29 Nov 2026 a part that failed to
+        stop left the parts before it running."""
         if not self._running:
             return
-
         self._event_bus.publish('service.stopping', {'name': self._config.name})
-
-        # Reverse of start: pipeline -> gateway
-        if self._pipeline:
-            await self._pipeline.stop()
-
-        await self._gateway.stop()
-
+        failures = []
+        for organ in reversed(self._started):
+            try:
+                await _call(organ.stop)
+            except Exception as e:
+                failures.append((organ.name, e))
+        self._started = []
         self._running = False
         self._event_bus.publish('service.stopped', {'name': self._config.name})
+        if failures:
+            raise ServiceStopError(failures)
 
     def status(self) -> Dict[str, Any]:
         """Current service status."""
@@ -228,51 +280,29 @@ class WebService:
         }
 
     def health(self) -> HealthReport:
-        """Per-organ health aggregation."""
-        organs: List[OrganHealth] = []
-
-        # Gateway health
-        gw_status = self._gateway.status()
-        gw_healthy = gw_status.get('state') == 'running'
-        organs.append(OrganHealth(
-            name='api-gateway',
-            healthy=gw_healthy,
-            details=gw_status,
-        ))
-
-        # Auth health (always healthy if constructed)
-        organs.append(OrganHealth(name='auth-system', healthy=True))
-
-        # Event bus health
-        organs.append(OrganHealth(name='event-bus', healthy=True))
-
-        # Pipeline health
-        if self._pipeline:
-            dp_status = self._pipeline.status()
-            organs.append(OrganHealth(
-                name='data-pipeline',
-                healthy=True,
-                details=dp_status,
-            ))
-
-        # Task engine health
+        """Per-organ health: 'stopped' while the service is not running, 'healthy' while every part
+        is well, else 'degraded'. Until 29 Nov 2026 only the gateway was asked, the parts were always
+        well, and a stopped service was 'degraded'."""
+        organs: List[OrganHealth] = [OrganHealth(name='auth-system', healthy=True),
+                                     OrganHealth(name='event-bus', healthy=True)]
+        for organ in (self._started if self._running else self._organs()):
+            check = getattr(organ, 'healthy', None)
+            try:
+                well = bool(check()) if callable(check) else True
+            except Exception:
+                well = False
+            details = self._gateway.status() if organ.name == 'api-gateway' else (
+                self._pipeline.status() if organ.name == 'data-pipeline' and self._pipeline else {})
+            organs.append(OrganHealth(name=organ.name, healthy=well and self._running, details=details))
         organs.append(OrganHealth(name='task-engine', healthy=True))
-
-        # Notification system health
         organs.append(OrganHealth(name='notification-system', healthy=True))
-
-        all_healthy = all(o.healthy for o in organs)
-        any_healthy = any(o.healthy for o in organs)
-
-        if all_healthy:
+        if not self._running:
+            overall = 'stopped'
+        elif all(o.healthy for o in organs):
             overall = 'healthy'
-        elif any_healthy:
-            overall = 'degraded'
         else:
-            overall = 'unhealthy'
-
+            overall = 'degraded'
         uptime = (time.monotonic() - self._start_time) if self._start_time else 0
-
         return HealthReport(status=overall, organs=organs, uptime=uptime)
 
     # -- Request handling ----------------------------------------------------
@@ -403,6 +433,8 @@ __all__ = [
     'web_service',
     'WebService',
     'WebServiceConfig',
+    'ServiceStartError',
+    'ServiceStopError',
     'RouteConfig',
     'HealthReport',
     'OrganHealth',

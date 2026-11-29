@@ -324,6 +324,27 @@ async function run() {
     return svc.status().state === 'stopped'
   })
 
+  // ---- Found while writing the service's lifecycle rules (29 Nov 2026) ----
+
+  await test('a gateway that failed to start can be started again', async () => {
+    const svc = webService({ name: 's' })
+    const real = svc.gateway.start.bind(svc.gateway)
+    let first = true
+    ;(svc.gateway as any).start = async () => { if (first) { first = false; throw new Error('port taken') } return real() }
+    let threw = false
+    try { await svc.start() } catch { threw = true }
+    const after = svc.status().state
+    await svc.start()
+    const ok = threw && after === 'stopped' && svc.status().state === 'running'
+    await svc.stop()
+    return ok
+  })
+
+  await test('a stopped service says stopped', async () => {
+    const svc = webService({ name: 's' })
+    return svc.health().status === 'stopped'
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
