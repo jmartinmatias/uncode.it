@@ -263,8 +263,7 @@ func (q *Queue[T]) Drain(ctx context.Context) error {
 	q.mu.Lock()
 	if q.items.Len() == 0 && q.busy == 0 {
 		q.mu.Unlock()
-		emitSafe(q.onDrain.snapshot(), func(fn func()) { fn() })
-		return nil
+		return nil // already empty: nothing became empty, so no drain event (as in Python and TypeScript)
 	}
 	ch := make(chan struct{})
 	q.drainMu.Lock()
@@ -432,9 +431,9 @@ func (q *Queue[T]) notifyDrain() {
 	for _, ch := range chs {
 		close(ch)
 	}
-	if len(chs) > 0 {
-		emitSafe(q.onDrain.snapshot(), func(fn func()) { fn() })
-	}
+	// The listeners hear every time the queue becomes empty, as in Python and TypeScript. Until
+	// 29 Nov 2026 they heard it only while someone waited in Drain.
+	emitSafe(q.onDrain.snapshot(), func(fn func()) { fn() })
 }
 
 // safeHandle calls the handler, recovering from panics.

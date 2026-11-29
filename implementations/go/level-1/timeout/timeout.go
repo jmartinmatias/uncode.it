@@ -85,6 +85,7 @@ func TimeoutWithContext[T any](ctx context.Context, operation func(context.Conte
 		}
 	}
 
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, dur)
 	defer cancel()
 
@@ -103,6 +104,12 @@ func TimeoutWithContext[T any](ctx context.Context, operation func(context.Conte
 	case r := <-ch:
 		return r.val, r.err
 	case <-ctx.Done():
+		// The caller cancelled, or its own deadline came first: that is the caller's answer, not
+		// this timeout's. Until 29 Nov 2026 a cancellation after 10 ms was reported as "timed out
+		// after 1000ms", and onTimeout ran.
+		if err := parent.Err(); err != nil {
+			return zero, err
+		}
 		if len(onTimeout) > 0 {
 			onTimeout[0]()
 		}
