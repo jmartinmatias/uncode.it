@@ -424,7 +424,12 @@ export const createSynthesizer = (config: SynthesizerConfig = {}): Synthesizer =
   const emit = <E extends SynthesizerEventName>(event: E, data: SynthesizerEventMap[E]): void => {
     const handlers = eventHandlers.get(event)
     if (handlers) {
-      for (const h of handlers) h(data)
+      // A listener that throws does not stop the others or the call that emitted, as in the emitter
+      // (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make the
+      // next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
+      for (const h of [...handlers]) {
+        try { h(data) } catch { /* dropped, as the emitter does without onError */ }
+      }
     }
   }
 

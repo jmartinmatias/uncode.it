@@ -24,3 +24,27 @@ def test_one_unsubscribe_called_twice_leaves_the_other_subscription():
     unsub()
     obj._emit('x', {})
     assert len(calls) == 1
+
+
+def test_a_listener_that_raises_does_not_stop_the_others():
+    # Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
+    obj = _mod.genesis()
+    calls = []
+
+    def bad(data):
+        raise RuntimeError('listener fault')
+
+    obj.on('x', bad)
+    obj.on('x', lambda data: calls.append(data))
+    obj._emit('x', {})
+    assert len(calls) == 1
+
+
+def test_a_listener_that_unsubscribes_itself_does_not_make_the_next_one_skipped():
+    obj = _mod.genesis()
+    calls = []
+    holder = {}
+    holder['u'] = obj.on('x', lambda data: holder['u']())
+    obj.on('x', lambda data: calls.append(data))
+    obj._emit('x', {})
+    assert len(calls) == 1

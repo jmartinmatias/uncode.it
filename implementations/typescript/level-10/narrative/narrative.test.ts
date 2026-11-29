@@ -294,6 +294,21 @@ console.log(`\n${'='.repeat(50)}`)
   assert(heard(false) > 0 && heard(true) === heard(false), 'one unsubscribe called twice leaves the other subscription')
 }
 
+// Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
+// With a throwing listener first, the call does not throw and the next listener hears what it hears alone.
+{
+  const heard = (bad: boolean): number => {
+    let n = 0
+    const f = () => { n++ }
+    const o = createNarrative(); const E = 'event:chronicled'
+    if (bad) o.on(E, () => { throw new Error("listener fault") }); o.on(E, f)
+    try {
+    o.chronicle(makeMilestone('e1', baseTime)) } catch { return -1 }
+    o.destroy(); return n
+  }
+  assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that throws does not stop the others or the call')
+}
+
 console.log(`narrative tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

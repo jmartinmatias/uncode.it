@@ -333,6 +333,21 @@ console.log(`\n${'='.repeat(50)}`)
   assert(heard(false) > 0 && heard(true) === heard(false), 'one unsubscribe called twice leaves the other subscription')
 }
 
+// Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
+// With a throwing listener first, the call does not throw and the next listener hears what it hears alone.
+{
+  const heard = (bad: boolean): number => {
+    let n = 0
+    const f = () => { n++ }
+    const o = createSynthesizer({ similarityThreshold: 0.1 }); const E = 'isomorphism:found'
+    if (bad) o.on(E, () => { throw new Error("listener fault") }); o.on(E, f)
+    try {
+    o.addDomain(musicDomain); o.addDomain(cookingDomain); o.findIsomorphisms() } catch { return -1 }
+    o.destroy(); return n
+  }
+  assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that throws does not stop the others or the call')
+}
+
 console.log(`synthesizer tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

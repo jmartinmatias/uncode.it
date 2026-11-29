@@ -14,6 +14,7 @@ Composes from L2: matcher (pattern detection)
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -145,8 +146,14 @@ class Observer:
 
     def _emit(self, event: str, data: Dict[str, Any]) -> None:
         """Dispatch an event to all registered handlers."""
-        for fn in self._handlers.get(event, []):
-            fn(data)
+        # A listener that fails does not stop the others or the call that emitted, as in the emitter
+        # (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make
+        # the next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
+        for fn in list(self._handlers.get(event, [])):
+            try:
+                fn(data)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Error in event listener for '%s': %s", event, exc)
 
     # -- Ecosystem management ------------------------------------------------
 

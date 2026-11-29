@@ -319,6 +319,17 @@ async function run() {
     return n === 1
   })
 
+  // Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
+  await test('a listener that throws does not stop the others or the call', async () => {
+    let n = 0
+    const f = () => { n++ }
+    const bad = () => { throw new Error('listener fault') }
+    const fa = factory(minimalConfig({ builderAgent: scoringBuilder(1.0), evaluatorAgent: scoringEvaluator(0.9) }))
+    fa.on('build:start', bad); fa.on('build:start', f)
+    await fa.build('typescript', 0, 'identity')
+    return n === 1
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

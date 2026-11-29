@@ -419,6 +419,17 @@ async function run() {
     return n === 1
   })
 
+  // Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
+  await test('a listener that throws does not stop the others or the call', async () => {
+    let n = 0
+    const f = () => { n++ }
+    const bad = () => { throw new Error('listener fault') }
+    const a = agent(minimalConfig({ planner: { plan: () => [{ name: 's1', tool: 'echo', input: { task: 'x' } }] } }))
+    a.on('tool:call', bad); a.on('tool:call', f)
+    await a.run('test')
+    return n === 1
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }
