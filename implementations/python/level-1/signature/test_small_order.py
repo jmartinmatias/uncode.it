@@ -3,7 +3,6 @@ S = 0) passed for many messages, so an approver listed with such a key (the all-
 could be impersonated. The shared list is in specs/level-1/signature/small-order-keys.json."""
 
 import importlib.util
-import json
 import os
 import sys
 
@@ -12,8 +11,27 @@ _spec = importlib.util.spec_from_file_location('test_small_order_signature', os.
 _mod = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = _mod
 _spec.loader.exec_module(_mod)
-with open(os.path.join(_here, '..', '..', '..', '..', 'specs', 'level-1', 'signature', 'small-order-keys.json')) as fh:
-    _SHARED = json.load(fh)
+# The list of specs/level-1/signature/small-order-keys.json, written out here: the published package
+# runs this test without the specs folder.
+_SHARED = {
+    "keys": [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"
+    ],
+    "forged": "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+}
 
 
 def test_every_small_order_key_is_refused():

@@ -1,11 +1,29 @@
 /** Added 29 Nov 2026: with a public key of small order, a fixed signature (R the neutral point,
  *  S = 0) passed for many messages, so an approver listed with such a key (the all-zero key
  *  included) could be impersonated. The shared list is in specs/level-1/signature/small-order-keys.json. */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { verify, smallOrder, publicKey, sign } from './index'
 
-const shared = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', 'specs', 'level-1', 'signature', 'small-order-keys.json'), 'utf8'))
+// The list of specs/level-1/signature/small-order-keys.json, written out here: the published package
+// runs this test without the specs folder.
+const shared = {
+  'keys': [
+    '0000000000000000000000000000000000000000000000000000000000000000',
+    '0000000000000000000000000000000000000000000000000000000000000080',
+    'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+    'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    '0100000000000000000000000000000000000000000000000000000000000000',
+    '0100000000000000000000000000000000000000000000000000000000000080',
+    'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+    'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+    'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+    '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+    '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+    'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+    'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa'
+  ],
+  'forged': '01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000'
+}
 let failed = 0
 for (const key of shared.keys as string[]) {
   if (!smallOrder(Buffer.from(key, 'hex'))) { failed++; console.log('not seen as small order:', key) }
