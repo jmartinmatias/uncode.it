@@ -58,6 +58,15 @@ second sort is_nan codepoints hash canonical verify_signature`.
 Law parameter types: `Int Num Bool Str List Any Fn Fn2 Pred`. Each has a fixed pool of edge cases
 (`Num` includes NaN, −0.0, infinities and 2^53 + 1; `Str` includes "" and "😀"; `Any` mixes all).
 
+## Limits (29 Nov 2026)
+Every evaluation has a step budget (2,000,000 by default, `--max-steps N`). Building a value also
+costs steps by its size: joining two lists, one step per element; joining two strings, one per 8
+characters; multiplying, adding or subtracting whole numbers, one per 64 bits; `range(n)`, n steps.
+And no value may pass a fixed size: a string of 10,000,000 characters, a list of 1,000,000
+elements, a whole number of 1,000,000 bits (about 300,000 digits). Until this day the budget
+counted evaluations only, so a few dozen steps could exhaust the machine: doubling a string 40
+times ran 17 s and ended in MemoryError, and `range(10^12)` tried to build its list.
+
 ## Not there yet
 
 Levels 1 to 8, except `chain`, `signature`, `tap`, `memo`, `timeout`, `retry`, `fallback`, `try_catch`, `race`, `map`, `filter`, `reduce`, `pipe`, `select`, `split`, `merge`, `join`, `if_then`, `guard`, `loop`, `debounce`, `throttle` and `defer` (level 1), `record`, `result`, `option`, `validator`, `circuit_breaker`, `fetcher`, `pool`, `scheduler`, `batch`, `stream`, `emitter`, `iterator`, `list`, `lens`, `matcher` and `transformer` (level 2) and `gate`, `state_machine`, `queue`, `worker`, `cache`, `store`, `middleware`, `pipeline`, `router`, `monitor` and `api_client` (level 3), the models under `keeper`, `task_engine`, `event_bus`, `auth_system`, `api_gateway`, `notification_system`, `data_pipeline` and `bug_detector` (level 4) and under `toolbox`, `kept_machine`, `agent`, `cli_tool` and `web_service` (level 5) and `council`, `factory` and `evolver` (level 6) and `registry`, `federation` and `genesis` (level 7) and `observer` and `governor` (level 8); concurrency and time (so no debounce, and `timeout`, `retry` and `race` are the decision rules only: which outcome comes out and how long the waits are, with nothing actually waiting); user-defined law types;

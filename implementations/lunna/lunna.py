@@ -387,7 +387,8 @@ def call(f, args):
     if isinstance(f, Builtin):
         need(f.arity is None or f.arity == len(args), f"{f.name} takes {f.arity} argument(s), got {len(args)}")
         return f.fn(*args)
-    need(isinstance(f, Closure), f"{show(f)} is not a function")
+    if not (isinstance(f, Closure)):
+        raise LunnaError(f"{show(f)} is not a function")
     need(len(f.params) == len(args), f"{f.name} takes {len(f.params)} argument(s), got {len(args)}")
     env = dict(zip(f.params, args))
     env["__parent__"] = f.env
@@ -402,12 +403,26 @@ def lookup(env, name, line):
     raise LunnaError(f"line {line}: unknown name {name!r}")
 
 
+def _int_size(a, b) -> None:
+    if isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool) and not isinstance(b, bool):
+        bits = a.bit_length() + b.bit_length()
+        need(bits <= MAX_BITS + 1, f"a whole number of more than {MAX_BITS} bits is too large")
+        charge(bits // 64)
+
+
 def arith(op, a, b):
     if op == "+" and isinstance(a, str) and isinstance(b, str):
+        need(len(a) + len(b) <= MAX_TEXT, f"a string of more than {MAX_TEXT} characters is too large")
+        charge((len(a) + len(b)) // 8)
         return a + b
     if op == "+" and isinstance(a, tuple) and isinstance(b, tuple):
+        need(len(a) + len(b) <= MAX_ITEMS, f"a list of more than {MAX_ITEMS} elements is too large")
+        charge(len(a) + len(b))
         return a + b
-    need(is_num(a) and is_num(b), f"{op} needs two numbers, got {show(a)} and {show(b)}")
+    if not (is_num(a) and is_num(b)):  # the message only when needed: show() of a huge number is costly
+        raise LunnaError(f"{op} needs two numbers, got {show(a)} and {show(b)}")
+    if op in ("+", "-", "*"):
+        _int_size(a, b)
     if op == "+":
         return a + b
     if op == "-":
@@ -425,6 +440,21 @@ def arith(op, a, b):
 
 STEPS = [0]
 LIMIT = [2_000_000]
+# Sizes and their cost (29 Nov 2026). The step budget counted evaluations, not what one evaluation
+# built, so a few dozen steps could exhaust the machine: doubling a string 40 times ran 17 s and
+# ended in MemoryError, range(10^12) tried to build it, and repeated squaring made integers of
+# billions of digits. Now building a string, list or number costs steps by its size, and none may
+# pass these sizes.
+MAX_TEXT = 10_000_000      # characters in one string
+MAX_ITEMS = 1_000_000      # elements in one list
+MAX_BITS = 1_000_000       # bits in one integer (about 300,000 digits)
+
+
+def charge(n: int) -> None:
+    """Count n more steps of work, and stop at the budget."""
+    STEPS[0] += n
+    if STEPS[0] > LIMIT[0]:
+        raise LunnaError(f"step budget exceeded ({LIMIT[0]} steps): the code runs too long or never ends")
 
 
 def ev(e, env):
@@ -442,7 +472,8 @@ def ev(e, env):
         return Closure(e[1], e[2], env, e[3])
     if k == "if":
         c = ev(e[1], env)
-        need(isinstance(c, bool), f"if needs true or false, got {show(c)}")
+        if not (isinstance(c, bool)):
+            raise LunnaError(f"if needs true or false, got {show(c)}")
         return ev(e[2] if c else e[3], env)
     if k == "letin":
         return ev(e[3], {e[1]: ev(e[2], env), "__parent__": env})
@@ -450,11 +481,13 @@ def ev(e, env):
         op = e[1]
         if op in ("&&", "||"):
             a = ev(e[2], env)
-            need(isinstance(a, bool), f"{op} needs true or false, got {show(a)}")
+            if not (isinstance(a, bool)):
+                raise LunnaError(f"{op} needs true or false, got {show(a)}")
             if a == (op == "||"):
                 return a
             b = ev(e[3], env)
-            need(isinstance(b, bool), f"{op} needs true or false, got {show(b)}")
+            if not (isinstance(b, bool)):
+                raise LunnaError(f"{op} needs true or false, got {show(b)}")
             return b
         a, b = ev(e[2], env), ev(e[3], env)
         if op == "==":
@@ -468,9 +501,11 @@ def ev(e, env):
     if k == "un":
         v = ev(e[2], env)
         if e[1] == "!":
-            need(isinstance(v, bool), f"! needs true or false, got {show(v)}")
+            if not (isinstance(v, bool)):
+                raise LunnaError(f"! needs true or false, got {show(v)}")
             return not v
-        need(is_num(v), f"- needs a number, got {show(v)}")
+        if not (is_num(v)):
+            raise LunnaError(f"- needs a number, got {show(v)}")
         return -v
     if k == "list":
         return tuple(ev(x, env) for x in e[1])
@@ -478,7 +513,8 @@ def ev(e, env):
         return {key: ev(v, env) for key, v in e[1]}
     if k == "field":
         r = ev(e[1], env)
-        need(isinstance(r, dict) and e[2] in r, f"no field {e[2]!r} in {show(r)}")
+        if not (isinstance(r, dict) and e[2] in r):
+            raise LunnaError(f"no field {e[2]!r} in {show(r)}")
         return r[e[2]]
     raise LunnaError(f"cannot evaluate {k}")
 
@@ -494,6 +530,14 @@ def b_try(f, handler):
 
 def b_fail(msg):
     raise LunnaError(msg if isinstance(msg, str) else show(msg))
+
+
+def _range(n):
+    if not (isinstance(n, int) and not isinstance(n, bool)):
+        raise LunnaError(f"range needs a whole number, got {show(n)}")
+    need(n <= MAX_ITEMS, f"a list of more than {MAX_ITEMS} elements is too large")
+    charge(max(n, 0))
+    return tuple(range(n))
 
 
 def b_sort(xs, c):
@@ -579,7 +623,7 @@ BUILTINS = {
     "fold": Builtin(b_fold, 3, "fold"),
     "all": Builtin(lambda xs, p: all(call(p, [x]) is True for x in xs), 2, "all"),
     "any": Builtin(lambda xs, p: any(call(p, [x]) is True for x in xs), 2, "any"),
-    "range": Builtin(lambda n: tuple(range(n)), 1, "range"),
+    "range": Builtin(_range, 1, "range"),
     "keys": Builtin(lambda r: tuple(sorted(r)), 1, "keys"),
     "get": Builtin(b_get, 3, "get"),
     "has": Builtin(lambda r, key: key in r, 2, "has"),

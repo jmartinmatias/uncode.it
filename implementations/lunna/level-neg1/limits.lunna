@@ -1,0 +1,9 @@
+# The interpreter's own limits (added 29 Nov 2026). The step budget counted evaluations, not what
+# one built, so a few dozen steps could exhaust the machine (doubling a string 40 times: 17 s, then
+# MemoryError; range(10^12) tried to build it; repeated squaring made numbers of billions of digits).
+# Now a string, list or number costs steps by its size, and none may pass a fixed size.
+fn err(f) = try(f, m => m)
+test "a range too long is refused at once" = err(() => len(range(1000000000000))) == "a list of more than 1000000 elements is too large"
+test "a number squared past a million bits is refused" = err(() => fold(range(40), 2, (a, _) => a * a) > 0) == "a whole number of more than 1000000 bits is too large"
+test "a list joined past a million elements is refused" = err(() => len(range(600000) + range(600000))) == "a list of more than 1000000 elements is too large"
+test "ordinary sizes are untouched" = len(range(1000) + range(1000)) == 2000 && fold(range(100), 1, (a, x) => a * (x + 1)) > 0
