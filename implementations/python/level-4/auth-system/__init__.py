@@ -86,7 +86,10 @@ class Session:
 @dataclass
 class AuthConfig:
     session_ttl_s: float = 3600.0
-    secret: str = 'default-secret-change-me'
+    # None: a random secret made when the system starts, so tokens are good only for this process.
+    # Until 29 Nov 2026 the default was the fixed text 'default-secret-change-me', the same for
+    # everyone who forgot to set one.
+    secret: Optional[str] = None
     permissions: Dict[str, List[str]] = field(default_factory=dict)
     api_keys: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     max_failed_attempts: int = 5
@@ -152,6 +155,8 @@ class AuthSystem:
 
     def __init__(self, config: AuthConfig):
         self._config = config
+        if config.secret is None:
+            config.secret = secrets.token_urlsafe(32)
         self._emitter = Emitter()
 
         # Session store

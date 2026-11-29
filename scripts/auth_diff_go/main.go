@@ -39,7 +39,7 @@ func main() {
 		}
 		a := auth.New(auth.WithUsers(map[string]auth.UserInfo{"u0": {Secret: "pw", Roles: []string{"admin"}}, "u1": {Secret: "pw", Roles: []string{"user"}}}),
 			auth.WithPermissions(perms), auth.WithSessionTTL(time.Duration(c.TTL)*time.Second),
-			auth.WithLockout(c.Max, time.Duration(c.Lock)*time.Second), auth.WithClock(func() time.Time { return clock }))
+			auth.WithLockout(c.Max, time.Duration(c.Lock)*time.Second), auth.WithPasswordIterations(1), auth.WithClock(func() time.Time { return clock }))
 		var sessions []*auth.Session
 		said := []string{}
 		at := func(s int) { clock = time.Unix(int64(s), 0) }

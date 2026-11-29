@@ -1,8 +1,10 @@
 package authsystem
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -339,3 +341,31 @@ func TestFixed29Nov2026(t *testing.T) {
 	})
 }
 
+
+// Added 29 Nov 2026 (BUGS rows 274, 275).
+func TestSecretsAndPasswords(t *testing.T) {
+	t.Run("the password hash is PBKDF2-HMAC-SHA256 (RFC 7914 vector)", func(t *testing.T) {
+		got := fmt.Sprintf("%x", hashPassword("passwd", []byte("salt"), 1))
+		if got != "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc" {
+			t.Errorf("got %s", got)
+		}
+	})
+	t.Run("without a secret, one system's token is no good to another", func(t *testing.T) {
+		users := map[string]UserInfo{"alice": {Secret: "pw", Roles: []string{"user"}}}
+		a := New(WithUsers(users), WithPasswordIterations(1))
+		b := New(WithUsers(users), WithPasswordIterations(1))
+		s, err := a.Authenticate(context.Background(), Credentials{Type: "basic", UserID: "alice", Secret: "pw"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Session(s.Token); err == nil {
+			t.Error("a token from another system without a secret was accepted")
+		}
+	})
+	t.Run("passwords are not kept as given", func(t *testing.T) {
+		a := New(WithUsers(map[string]UserInfo{"alice": {Secret: "pw"}}), WithPasswordIterations(1))
+		if a.users != nil || bytes.Contains(a.hashed["alice"].pw.hash, []byte("pw")) {
+			t.Error("the password is kept as given")
+		}
+	})
+}

@@ -73,8 +73,9 @@ everyone (67), the count kept after a lockout (52), an empty table allowing all 
 ### Choices made where this spec was silent (29 Nov 2026)
 - **A token this system issued names its session (`sid`, `session_id`)** and is good only while that session is open; a JWT without one, issued elsewhere with the same secret, is kept as a session of its own until its own end.
 - **Failed logins are counted per user;** the count starts again after a lockout; API-key failures are not counted.
-- **A login with an unknown name takes as long as a wrong password** (Python).
+- **A login with an unknown name takes as long as a wrong password** (Python, Go).
 - **Clocks:** `now` in Python (seconds) and TypeScript (ms), `WithClock` in Go (added).
 - Existing tests changed: two in TypeScript (rows 268, 269).
-- Still open: the default secret (`default-secret-change-me`) when none is given, in Python and Go; and Go keeps passwords as given, not hashed.
+- **With no secret given, a random one is made at start** (Python, Go; TypeScript requires one), so tokens are good only for that process. Until 29 Nov 2026 it was the fixed text `default-secret-change-me` (row 274).
+- **Go keeps passwords only as salted PBKDF2-HMAC-SHA256 hashes** (row 275), as Python did.
 

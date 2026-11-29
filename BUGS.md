@@ -433,6 +433,8 @@ From here on each brick's findings are written down in three classes at the time
 | 271 | auth-system | 4 | Go | Failed logins were not tracked at all: twenty wrong passwords and then the right one logged in. Added: `WithLockout(max, duration)`, per user (5 and 5 minutes by default). | same | C | SPEC: "Failed auth attempts tracked". | RC217 | reading, while writing the auth system's rules, then a repro. |
 | 272 | auth-system | 4 | Python | The count of wrong passwords stayed after a lockout ended, so one more wrong password locked the user out again at once. Now it starts again, as in TypeScript and Go. | same | B | SPEC: silent. | RC218 | the Lean check, then a test. |
 | 273 | auth-system | 4 | Python | A login with a name that does not exist skipped the password hash, so it answered faster than a wrong password and told which names exist. It now hashes against a dummy salt. | same | B | SPEC: silent; a timing side channel. | RC219 | reading, while writing the auth system's rules. |
+| 274 | auth-system | 4 | Python, Go | With no secret given, tokens were signed with the fixed text `default-secret-change-me`, the same for everyone who forgot to set one: anyone could sign tokens for such a system. Now a random secret is made when the system starts, so its tokens are good only for that process. | same | B | SPEC: silent on the secret. | RC220 | reading, while writing the auth system's rules. |
+| 275 | auth-system | 4 | Go | `WithUsers` kept passwords as given and compared them as text. Now each is kept only as a salted PBKDF2-HMAC-SHA256 hash (100 000 rounds, `WithPasswordIterations` to change), checked against the RFC 7914 test vector; a name that does not exist is hashed against a dummy, so it takes as long as a wrong password. | same | B | SPEC: silent on how passwords are kept. | RC221 | reading, while writing the auth system's rules. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
@@ -477,4 +479,4 @@ A test changed, 24 Nov 2026: the Rust timeout test `work_that_panics_ends_the_ca
 
 A test changed, 24 Nov 2026: the Rust level −1 probe `c6_concurrency` expected a thread that sleeps 30 ms to finish after one that does not sleep. On a busy machine the second thread once took longer than that to start, and the test failed (1 run; 8 reruns passed). The sleep in the test is now 400 ms. Nothing but the test changed.
 
-Running figures with these two hundred: 273 items; A 107, B 140, C 7, L 19; 219 distinct root causes.
+Running figures with these two hundred and two: 275 items; A 107, B 142, C 7, L 19; 221 distinct root causes.

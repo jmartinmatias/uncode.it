@@ -121,8 +121,19 @@ func WithAPIKeys(keys map[string]APIKeyInfo) Option {
 }
 
 // WithUsers sets the user credentials for basic auth.
+// WithUsers sets the users for basic logins. Their passwords are kept only as salted hashes.
 func WithUsers(users map[string]UserInfo) Option {
 	return func(a *AuthSystem) { a.users = users }
+}
+
+// WithPasswordIterations sets the work of each password hash (100 000 by default).
+func WithPasswordIterations(n int) Option {
+	return func(a *AuthSystem) {
+		if n < 1 {
+			n = 1
+		}
+		a.iterations = n
+	}
 }
 
 // APIKeyInfo associates an API key with a user and roles.
@@ -144,7 +155,10 @@ type AuthSystem struct {
 	sessionTTL  time.Duration
 	permissions map[string][]string // role -> allowed actions
 	apiKeys     map[string]APIKeyInfo
-	users       map[string]UserInfo
+	users       map[string]UserInfo // given by WithUsers; emptied in New once hashed
+	hashed      map[string]hashedUser
+	iterations  int
+	dummy       passwordHash // hashed against for a name that does not exist
 
 	// L3 components
 	sessionCache *cache.Cache[string, Session]
@@ -166,11 +180,16 @@ const sessionContextKey contextKey = "auth-session"
 // New creates a new AuthSystem with the given options.
 func New(opts ...Option) *AuthSystem {
 	a := &AuthSystem{
-		secret:      []byte("default-secret-change-me"),
+		// A random secret made at start, used when WithSecret is not given, so tokens are good
+		// only for this process. Until 29 Nov 2026 it was the fixed text
+		// "default-secret-change-me", the same for everyone who forgot to set one.
+		secret:      randomSecret(),
 		sessionTTL:  time.Hour,
 		permissions: make(map[string][]string),
 		apiKeys:     make(map[string]APIKeyInfo),
 		users:       make(map[string]UserInfo),
+		hashed:      make(map[string]hashedUser),
+		iterations:  passwordIterations,
 		sessions:    make(map[string]*Session),
 		revokedSet:  make(map[string]bool),
 		failed:      make(map[string]int),
@@ -182,6 +201,11 @@ func New(opts ...Option) *AuthSystem {
 	for _, o := range opts {
 		o(a)
 	}
+	for id, u := range a.users {
+		a.hashed[id] = hashedUser{roles: u.Roles, pw: newPasswordHash(u.Secret, a.iterations)}
+	}
+	a.users = nil
+	a.dummy = newPasswordHash("", a.iterations)
 
 	// Initialize session cache with TTL matching session TTL.
 	a.sessionCache = cache.New(cache.Options[string, Session]{
@@ -527,11 +551,16 @@ func (a *AuthSystem) validateBasic(userID, secret string) (string, []string, err
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	user, ok := a.users[userID]
-	if !ok || subtle.ConstantTimeCompare([]byte(user.Secret), []byte(secret)) != 1 {
+	user, ok := a.hashed[userID]
+	pw := user.pw
+	if !ok {
+		pw = a.dummy // as long as a wrong password, so the answer does not tell which names exist
+	}
+	got := hashPassword(secret, pw.salt, a.iterations)
+	if subtle.ConstantTimeCompare(got, pw.hash) != 1 || !ok {
 		return "", nil, ErrInvalidCredentials
 	}
-	return userID, user.Roles, nil
+	return userID, user.roles, nil
 }
 
 func (a *AuthSystem) createSession(userID string, roles []string) *Session {
@@ -562,6 +591,54 @@ func SessionFromContext(ctx context.Context) (*Session, bool) {
 // ContextWithSession returns a context with the session attached.
 func ContextWithSession(ctx context.Context, session *Session) context.Context {
 	return context.WithValue(ctx, sessionContextKey, session)
+}
+
+func randomSecret() []byte {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic("auth-system: no randomness for the secret: " + err.Error())
+	}
+	return b
+}
+
+// Passwords are kept as a salted PBKDF2-HMAC-SHA256 hash, never as given (until 29 Nov 2026
+// WithUsers kept them as given and compared them as text).
+const passwordIterations = 100_000
+
+type hashedUser struct {
+	roles []string
+	pw    passwordHash
+}
+
+type passwordHash struct {
+	salt []byte
+	hash []byte
+}
+
+func hashPassword(password string, salt []byte, iterations int) []byte {
+	// PBKDF2 with one block of HMAC-SHA256 (32 bytes), written out to need nothing past Go 1.22.
+	mac := hmac.New(sha256.New, []byte(password))
+	mac.Write(salt)
+	mac.Write([]byte{0, 0, 0, 1})
+	u := mac.Sum(nil)
+	out := append([]byte(nil), u...)
+	for i := 1; i < iterations; i++ {
+		mac.Reset()
+		mac.Write(u)
+		u = mac.Sum(nil)
+		for j := range out {
+			out[j] ^= u[j]
+		}
+	}
+	return out
+}
+
+func newPasswordHash(password string, iterations int) passwordHash {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		panic("auth-system: no randomness for a salt: " + err.Error())
+	}
+	return passwordHash{salt: salt, hash: hashPassword(password, salt, iterations)}
 }
 
 func generateID() string {

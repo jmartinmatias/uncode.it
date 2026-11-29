@@ -300,3 +300,13 @@ async def test_the_count_starts_again_after_a_lockout():
     await a.authenticate(bad)                      # one wrong password after the lock: not locked again
     r = await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})
     assert is_ok(r)
+
+
+@pytest.mark.asyncio
+async def test_without_a_secret_one_systems_token_is_no_good_to_another():
+    a = auth_system(AuthConfig(password_iterations=1))
+    b = auth_system(AuthConfig(password_iterations=1))
+    a.register_user('alice', 'pw', ['user'])
+    s = (await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})).value
+    assert a._config.secret != 'default-secret-change-me'
+    assert b.session(s.token) is None
