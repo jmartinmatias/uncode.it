@@ -1,0 +1,134 @@
+{
+ "version": 1,
+ "note": "Written by Orchestra (XenHub orchestra/knowledge.py). One entry per knowledge map.",
+ "updated": "2026-11-29T10:00:07Z",
+ "maps": [
+  {
+   "title": "uncode.it map",
+   "project": "uncode-it",
+   "file": "knowledge/uncode-it-map.html",
+   "artifact_url": "https://claude.ai/artifact/98vcH4jcKrfkKQi74NLjRZ",
+   "artifact_version": "1795942365-6b81",
+   "artifact_updated_at": "2026-11-29T08:52:45Z",
+   "source_session": "session_01J6MfZinFq31ZWoHctLA9ss",
+   "captured_at": "2026-11-29T10:00:07Z",
+   "sha256": "3a70d3a85493ec3bc5fb8130935c85872ca37357661f331466136ca058ea88e4",
+   "bytes": 270266,
+   "generator": null,
+   "kinds": [
+    "taxonomy",
+    "ontology",
+    "graphrag"
+   ],
+   "describes_commit": null,
+   "dates": [
+    "2026-11-29"
+   ],
+   "extract": {
+    "title": "uncode.it map",
+    "kinds": [
+     "taxonomy",
+     "ontology",
+     "graphrag"
+    ],
+    "sections": [
+     "Overview",
+     "Taxonomy",
+     "Ontology",
+     "Graph"
+    ],
+    "taxonomy": [],
+    "ontology": {
+     "classes": [
+      "proof section",
+      "theorem",
+      "brick",
+      "language",
+      "fault",
+      "fault class",
+      "root cause",
+      "Lean check"
+     ],
+     "relations": [
+      {
+       "rel": "proves",
+       "from": "proof section",
+       "to": "theorem"
+      },
+      {
+       "rel": "is implemented in",
+       "from": "brick",
+       "to": "language"
+      },
+      {
+       "rel": "affects",
+       "from": "fault",
+       "to": "language"
+      },
+      {
+       "rel": "was found in",
+       "from": "fault",
+       "to": "brick"
+      },
+      {
+       "rel": "is of",
+       "from": "fault",
+       "to": "fault class"
+      },
+      {
+       "rel": "has root cause",
+       "from": "fault",
+       "to": "root cause"
+      },
+      {
+       "rel": "is composed of",
+       "from": "brick",
+       "to": "brick"
+      },
+      {
+       "rel": "has rules in",
+       "from": "brick",
+       "to": "proof section"
+      },
+      {
+       "rel": "builds on",
+       "from": "proof section",
+       "to": "proof section"
+      },
+      {
+       "rel": "checks",
+       "from": "Lean check",
+       "to": "brick"
+      }
+     ]
+    },
+    "graphrag": {
+     "steps": []
+    },
+    "techniques": [
+     "BM25",
+     "Community summaries",
+     "GraphRAG",
+     "Knowledge graph",
+     "Lean proofs",
+     "Question routing",
+     "Signed log"
+    ],
+    "entities": [],
+    "commit": null,
+    "dates": [
+     "2026-11-29"
+    ],
+    "stands_out": [],
+    "next_action": "Taxonomy Levels, from mathematics to connection, and the bricks of each",
+    "size": {
+     "chars": 639,
+     "tables": 2,
+     "figures": 3,
+     "chips": 1
+    },
+    "rendered": true
+   }
+  }
+ ]
+}
