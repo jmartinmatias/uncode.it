@@ -189,15 +189,17 @@ async function run() {
 
   // S20: splitAsync concurrent — faster than sequential
   await test('S20: splitAsync concurrent execution', async () => {
-    const start = Date.now()
-    await splitAsync(
-      (_x: number) => new Promise<number>(res => setTimeout(() => res(1), 50)),
-      (_x: number) => new Promise<number>(res => setTimeout(() => res(2), 50)),
-      (_x: number) => new Promise<number>(res => setTimeout(() => res(3), 50))
-    )(0)
-    const elapsed = Date.now() - start
-    // Concurrent: ~50ms; sequential would be ~150ms
-    return elapsed < 120
+    // Changed 29 Nov 2026: this timed the run (under 120 ms), which a busy machine can miss. Now
+    // each function waits until all three have started: one after the other never gets there.
+    let started = 0
+    const all = (v: number) => (_x: number) => new Promise<number>((res, rej) => {
+      started++
+      const t0 = Date.now()
+      const poll = () => started === 3 ? res(v) : Date.now() - t0 > 5000 ? rej(new Error('ran alone')) : setTimeout(poll, 1)
+      poll()
+    })
+    const got = await splitAsync(all(1), all(2), all(3))(0)
+    return got.join() === '1,2,3'
   })
 
   // Spec S12 to S15: the rules proved in Lean (23 Nov 2026)

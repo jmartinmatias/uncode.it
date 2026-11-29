@@ -4,7 +4,6 @@ Tests for split (fan-out) primitive.
 
 import pytest
 import asyncio
-import time
 import sys
 import os
 sys.path.insert(0, os.path.dirname(__file__))
@@ -139,18 +138,22 @@ class TestSplitAsync:
     @pytest.mark.asyncio
     async def test_should_run_concurrently(self):
         """Async functions should run concurrently, not sequentially."""
+        # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine; now each call waits until all three
+        # have started, which one-after-the-other never reaches (it would time out).
+        arrived = []
+        all_in = asyncio.Event()
+
         async def slow_fn(x):
-            await asyncio.sleep(0.05)
+            arrived.append(x)
+            if len(arrived) == 3:
+                all_in.set()
+            await asyncio.wait_for(all_in.wait(), timeout=5)
             return x
 
-        start = time.monotonic()
         fan_out = split_async(slow_fn, slow_fn, slow_fn)
-        result = await fan_out(1)
-        elapsed = time.monotonic() - start
+        result = await asyncio.wait_for(fan_out(1), timeout=10)
 
         assert result == [1, 1, 1]
-        # 3 concurrent 50ms sleeps should finish in ~50ms, not 150ms
-        assert elapsed < 0.12
 
     @pytest.mark.asyncio
     async def test_should_preserve_order_not_completion_order(self):

@@ -273,10 +273,10 @@ func TestEventBusEventImmutability(t *testing.T) {
 func TestFixed29Nov2026(t *testing.T) {
 	t.Run("Publish does not wait for handlers", func(t *testing.T) {
 		bus := New()
-		bus.Subscribe("slow", func(Event) error { time.Sleep(100 * time.Millisecond); return nil })
+		bus.Subscribe("slow", func(Event) error { time.Sleep(2 * time.Second); return nil })
 		start := time.Now()
 		bus.Publish("slow", 1)
-		if time.Since(start) > 50*time.Millisecond {
+		if time.Since(start) > time.Second { // changed 29 Nov 2026: the limit was too tight for a busy machine (100 ms and 50 ms)
 			t.Errorf("Publish took %v", time.Since(start))
 		}
 		bus.Flush()

@@ -4,6 +4,7 @@ Test suite for transformer primitive - Data Transformation Pipelines
 
 import pytest
 import asyncio
+import threading
 import time
 import json
 from transformer import (
@@ -12,6 +13,22 @@ from transformer import (
     safe_transform, null_safe_transform,
     TransformationError
 )
+
+
+class _Gauge:
+    """Counts how many are inside at once; `most` is the highest count seen (added 29 Nov 2026)."""
+
+    def __init__(self):
+        self._lock, self.now, self.most = threading.Lock(), 0, 0
+
+    def __enter__(self):
+        with self._lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+
+    def __exit__(self, *exc):
+        with self._lock:
+            self.now -= 1
 
 class TestBasicTransform:
     """Test basic transform function."""
@@ -157,20 +174,22 @@ class TestParallelFunction:
     def test_should_respect_concurrency_limit(self):
         call_times = []
         
+        # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine; now each call waits for a second one
+        # to be running (one at a time never gets there), and at most two run at once.
+        both = threading.Barrier(2, timeout=5)
+        gauge = _Gauge()
+
         def timed_transform(x):
             call_times.append(time.time())
-            time.sleep(0.05)
+            with gauge:
+                both.wait()
+                time.sleep(0.01)
             return x * 2
-        
-        start_time = time.time()
+
         result = parallel([1, 2, 3, 4], timed_transform, concurrency=2)
-        end_time = time.time()
-        
+
         assert result == [2, 4, 6, 8]
-        # With concurrency=2, should take roughly 2 * 0.05 = 0.1 seconds
-        # (not 4 * 0.05 = 0.2 seconds sequential)
-        duration = end_time - start_time
-        assert duration < 0.20  # Some tolerance for execution overhead
+        assert gauge.most == 2
     
     def test_should_use_sequential_for_small_datasets(self):
         # When data size <= concurrency, should work efficiently
@@ -232,18 +251,19 @@ class TestAsyncParallel:
     async def test_should_respect_async_concurrency_limit(self):
         call_times = []
         
+        # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine; now at most two run at once, and two do.
+        gauge = _Gauge()
+
         async def timed_async_transform(x):
             call_times.append(time.time())
-            await asyncio.sleep(0.05)
+            with gauge:
+                await asyncio.sleep(0.05)
             return x * 2
-        
-        start_time = time.time()
+
         result = await parallel_async([1, 2, 3, 4], timed_async_transform, concurrency=2)
-        end_time = time.time()
-        
+
         assert result == [2, 4, 6, 8]
-        duration = end_time - start_time
-        assert duration < 0.15  # Should be faster than sequential
+        assert gauge.most == 2
     
     @pytest.mark.asyncio
     async def test_should_propagate_async_exceptions(self):
@@ -287,18 +307,22 @@ class TestBatchParallel:
     """Test combined batching and parallel processing."""
     
     def test_should_process_batches_in_parallel(self):
+        # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine; now the first two batches wait for each
+        # other (one at a time never gets there), and at most two run at once.
+        first_two = threading.Barrier(2, timeout=5)
+        gauge = _Gauge()
+
         def sum_batch(numbers):
-            time.sleep(0.01)  # Simulate work
+            with gauge:
+                if numbers[0] in (1, 3):
+                    first_two.wait()
+                time.sleep(0.01)  # Simulate work
             return [sum(numbers)]
-        
-        start_time = time.time()
+
         result = batch_parallel([1, 2, 3, 4, 5, 6], batch_size=2, batch_fn=sum_batch, concurrency=2)
-        end_time = time.time()
-        
+
         assert result == [3, 7, 11]  # [sum([1,2]), sum([3,4]), sum([5,6])]
-        # Should be faster than sequential processing of 3 batches
-        duration = end_time - start_time
-        assert duration < 0.10  # Some tolerance for parallel execution
+        assert gauge.most == 2
     
     def test_should_handle_empty_input_in_batch_parallel(self):
         result = batch_parallel([], batch_size=2, batch_fn=lambda x: x, concurrency=2)
@@ -442,21 +466,25 @@ class TestComplexScenarios:
         """Test simulating parallel web scraping with different response times."""
         urls = [f"http://example.com/page{i}" for i in range(1, 6)]
         
+        # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine; now the first three wait for each other
+        # (one at a time never gets there), and at most three run at once.
+        three = threading.Barrier(3, timeout=5)
+        gauge = _Gauge()
+
         def mock_fetch(url):
             # Simulate different response times
             page_num = int(url.split("page")[-1])
-            time.sleep(0.01 * page_num)  # Varying delays
+            with gauge:
+                if page_num <= 3:
+                    three.wait()
+                time.sleep(0.01 * page_num)  # Varying delays
             return f"Content from {url}"
-        
-        start_time = time.time()
+
         results = parallel(urls, mock_fetch, concurrency=3)
-        end_time = time.time()
-        
+
         assert len(results) == 5
         assert all("Content from" in result for result in results)
-        # Should be faster than sequential (which would take ~0.15 seconds)
-        duration = end_time - start_time
-        assert duration < 0.20  # Tolerance for varying system load
+        assert gauge.most == 3
     
     def test_large_data_processing_with_batching(self):
         """Test processing large dataset with batching."""

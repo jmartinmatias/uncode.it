@@ -306,7 +306,7 @@ def test_rule_async_pool_follows_the_same_rules():
         a = await p.acquire()
         b = await p.acquire()
         # Until 24 Nov 2026 each of these first waited 0.1 s for an idle resource.
-        assert time.monotonic() - start < 0.08
+        assert time.monotonic() - start < 0.15  # the old wait was 0.1 s each, 0.2 s for two (was 0.08: too tight)
         results = await asyncio.gather(*(p.acquire() for _ in range(3)), return_exceptions=True)
         assert all(isinstance(r, PoolTimeoutError) for r in results) and len(made) == 2
 

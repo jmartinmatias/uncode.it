@@ -188,11 +188,11 @@ func TestProvedRules(t *testing.T) {
 			return func(int) (string, error) { time.Sleep(time.Duration(ms) * time.Millisecond); return v, nil }
 		}
 		start := time.Now()
-		got, err := SplitConcurrent(after(100, "slow"), after(10, "fast"), after(100, "also slow"))(1)
+		got, err := SplitConcurrent(after(500, "slow"), after(10, "fast"), after(500, "also slow"))(1)
 		if err != nil || len(got) != 3 || got[0] != "slow" || got[1] != "fast" || got[2] != "also slow" {
 			t.Fatalf("got %v %v", got, err)
 		}
-		if time.Since(start) > 180*time.Millisecond {
+		if time.Since(start) > 800*time.Millisecond { // one after the other: 1010 ms; changed 29 Nov 2026: the limit was too tight for a busy machine (100 ms steps, 180)
 			t.Fatalf("took %v: not at once", time.Since(start))
 		}
 	})

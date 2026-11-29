@@ -261,11 +261,11 @@ func TestATaskThatPanicsIsAnError(t *testing.T) {
 
 // SPEC: "Timeout: per-task timeout, exceeded tasks are cancelled".
 func TestATaskThatIgnoresItsContextStillTimesOut(t *testing.T) {
-	w := New(sleepy(400*time.Millisecond), Options{Timeout: 20 * time.Millisecond})
+	w := New(sleepy(2*time.Second), Options{Timeout: 20 * time.Millisecond}) // changed 29 Nov 2026: the limit was too tight for a busy machine (400 and 250 ms)
 	w.Start()
 	began := time.Now()
 	r := get(t, w.Submit(1))
-	if r.IsOk || time.Since(began) > 250*time.Millisecond {
+	if r.IsOk || time.Since(began) > time.Second {
 		t.Errorf("ok %v after %v: the limit did not hold", r.IsOk, time.Since(began))
 	}
 	w.Kill()

@@ -473,25 +473,28 @@ class TestPerformance:
     
     @pytest.mark.asyncio
     async def test_async_batch_processing_efficiency(self):
-        """With concurrent=True batches overlap; by default they do not (changed 24 Nov 2026)."""
-        import time
-        
-        async def slow_process(batch_items):
-            await asyncio.sleep(0.1)  # 100ms per batch
-            return sum(batch_items)
-        
-        start_time = time.time()
-        result = await batch_by([1, 2, 3, 4], 2, slow_process, concurrent=True)  # 2 batches
-        end_time = time.time()
-        
-        # Should take ~100ms (concurrent) not ~200ms (sequential)
-        assert end_time - start_time < 0.15  # Allow some overhead
-        assert result == [3, 7]
+        """With concurrent=True batches overlap; by default they do not (changed 24 Nov 2026).
+        Changed 29 Nov 2026: this timed the whole run (under 0.15 s), which failed once at 0.16 s with
+        the machine busy. It now checks the overlap itself, which load cannot fake: with concurrent=True
+        the second batch starts before the first ends, and by default after."""
+        spans = []
 
-        start_time = time.time()
-        result = await batch_by([1, 2, 3, 4], 2, slow_process)  # one at a time by default
-        assert time.time() - start_time >= 0.19
+        async def slow_process(batch_items):
+            start = asyncio.get_running_loop().time()
+            await asyncio.sleep(0.1)  # 100ms per batch
+            spans.append((start, asyncio.get_running_loop().time()))
+            return sum(batch_items)
+
+        result = await batch_by([1, 2, 3, 4], 2, slow_process, concurrent=True)  # 2 batches
         assert result == [3, 7]
+        (s1, e1), (s2, e2) = sorted(spans)
+        assert s2 < e1  # overlapped
+
+        spans.clear()
+        result = await batch_by([1, 2, 3, 4], 2, slow_process)  # one at a time by default
+        assert result == [3, 7]
+        (s1, e1), (s2, e2) = sorted(spans)
+        assert s2 >= e1  # one after the other
 
 class TestProvedRules:
     """Rules proved in Lean (batch section of proofs/lean/Uncode/Level2.lean), about a model.

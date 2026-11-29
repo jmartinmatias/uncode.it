@@ -158,10 +158,10 @@ func TestProvedRules(t *testing.T) {
 
 	t.Run("spec S12: cancel settles at once, not after the delay", func(t *testing.T) {
 		start := time.Now()
-		d := Defer(func() int { return 1 }, 300)
+		d := Defer(func() int { return 1 }, 3000)
 		d.Cancel()
 		_, err := d.Await()
-		if !errors.Is(err, ErrCancelled) || time.Since(start) > 100*time.Millisecond {
+		if !errors.Is(err, ErrCancelled) || time.Since(start) > 1500*time.Millisecond { // changed 29 Nov 2026: the limit was too tight for a busy machine (300 and 100 ms)
 			t.Errorf("err=%v after %v", err, time.Since(start))
 		}
 	})

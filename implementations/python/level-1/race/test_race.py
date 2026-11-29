@@ -4,7 +4,6 @@ Tests for race primitive.
 
 import pytest
 import asyncio
-import time
 import sys
 import os
 sys.path.insert(0, os.path.dirname(__file__))
@@ -36,20 +35,20 @@ class TestRace:
         async def fn_a(x):
             started.append('a')
             await asyncio.sleep(0.05)
+            started.append('a done')
             return 'a'
 
         async def fn_b(x):
             started.append('b')
             await asyncio.sleep(0.05)
+            started.append('b done')
             return 'b'
 
-        start = time.monotonic()
         fn = race(fn_a, fn_b)
         await fn(1)
-        elapsed = time.monotonic() - start
 
-        assert 'a' in started and 'b' in started
-        assert elapsed < 0.1  # Both started, race finished ~50ms (not 100ms)
+        # Both started before the first finished. Changed 29 Nov 2026: a wall-clock limit failed on a busy machine.
+        assert started[:2] in (['a', 'b'], ['b', 'a'])
 
     @pytest.mark.asyncio
     async def test_should_reject_if_first_to_settle_is_a_failure(self):

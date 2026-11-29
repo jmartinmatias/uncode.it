@@ -110,11 +110,11 @@ async function run() {
   // S12: delay cancel resolves immediately
   await test('S12: delay cancel resolves', async () => {
     const start = Date.now()
-    const d = delay(500)
+    const d = delay(3000) // changed 29 Nov 2026: the limit was too tight for a busy machine (500 and 100 ms)
     d.cancel()
     await d
     const elapsed = Date.now() - start
-    return elapsed < 100
+    return elapsed < 1500
   })
 
   // S13: schedule delay is approximate

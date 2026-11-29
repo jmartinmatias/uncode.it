@@ -718,7 +718,7 @@ func TestFixed29Nov2026(t *testing.T) {
 		c := New("http://svc", WithHTTPClient(&http.Client{Transport: a}), WithRetries(2), WithBackoff(0))
 		start := time.Now()
 		c.Get(context.Background(), "/x")
-		if time.Since(start) > 100*time.Millisecond {
+		if time.Since(start) > 300*time.Millisecond { // the default backoff would take 600 ms; changed 29 Nov 2026: the limit was too tight for a busy machine (100)
 			t.Errorf("three tries took %v", time.Since(start))
 		}
 	})

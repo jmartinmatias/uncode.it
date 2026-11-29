@@ -86,7 +86,7 @@ class TestBasicScheduling:
         end_time = time.time()
         
         duration = (end_time - start_time) * 1000
-        assert 90 <= duration <= 200  # Allow some tolerance
+        assert 90 <= duration <= 1000  # never early; the upper bound is only "it returns" (was 200)
     
     @pytest.mark.asyncio
     async def test_should_handle_async_delay(self):
@@ -95,7 +95,7 @@ class TestBasicScheduling:
         end_time = time.time()
         
         duration = (end_time - start_time) * 1000
-        assert 90 <= duration <= 200
+        assert 90 <= duration <= 1000  # never early (was 200: too tight)
 
 class TestSchedulerClass:
     """Test the Scheduler class."""

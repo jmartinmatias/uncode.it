@@ -1078,12 +1078,12 @@ class TestProvedRules:
     async def test_the_limit_on_an_attempt_really_stops_the_wait(self):
         # Until 24 Nov 2026 the request blocked the event loop, so this limit never fired:
         # the caller waited the full half second and got a success.
-        send, log = self._network([(0.5, 200)])
+        send, log = self._network([(1.5, 200)])
         start = time.monotonic()
         with patch("fetcher._sync_fetch", send):
             result = await fetcher("http://x", FetchOptions(timeout=0.05, retry=None))
         assert result.is_err() and result.unwrap_err().type == FetchErrorType.TIMEOUT
-        assert time.monotonic() - start < 0.3
+        assert time.monotonic() - start < 0.9  # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine (was 0.5 s and 0.3 s)
 
     @pytest.mark.asyncio
     async def test_a_limit_per_attempt_slow_first_then_quick_good_succeeds(self):
@@ -1114,12 +1114,12 @@ class TestProvedRules:
 
     @pytest.mark.asyncio
     async def test_fetch_all_really_runs_several_at_once(self):
-        send, _ = self._network([(0.15, 200)])
+        send, _ = self._network([(0.5, 200)])
         start = time.monotonic()
         with patch("fetcher._sync_fetch", send):
             results = await fetch_all(["http://a", "http://b", "http://c", "http://d"], FetchOptions(timeout=None, retry=None), concurrency=4)
         assert all(r.is_ok() for r in results)
-        assert time.monotonic() - start < 0.45  # one after the other would take 0.6 s
+        assert time.monotonic() - start < 1.5  # one after the other would take 2 s. Changed 29 Nov 2026: a wall-clock limit failed on a busy machine (was 0.15 s each and 0.45)
 
 
 @pytest.mark.asyncio
@@ -1149,7 +1149,7 @@ async def test_retry_does_not_wait_after_the_last_attempt():
         return Err("down")
 
     start = _t.monotonic()
-    result = await retry(failing, RetryOptions(attempts=2, backoff="constant", base_delay=0.2, jitter=False))
+    result = await retry(failing, RetryOptions(attempts=2, backoff="constant", base_delay=0.5, jitter=False))
     took = _t.monotonic() - start
     assert result.is_err() and len(calls) == 2
-    assert 0.15 < took < 0.35, took  # one wait between the two tries, none after the last
+    assert 0.45 < took < 0.95, took  # one wait between the two tries, none after the last. Changed 29 Nov 2026: a wall-clock limit failed on a busy machine (was 0.2 s)

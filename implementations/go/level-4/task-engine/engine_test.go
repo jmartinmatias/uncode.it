@@ -78,45 +78,37 @@ func TestTaskEngineDAGDependencies(t *testing.T) {
 }
 
 func TestTaskEngineParallelSteps(t *testing.T) {
+	// Changed 29 Nov 2026: this allowed 150 ms for two 50 ms steps, which one after the other also
+	// meet (100 ms), so it could not fail. Now each step waits for the other to be running: one
+	// after the other, the first gives up after 5 s and the run fails.
 	engine := New(WithConcurrency(4))
 
-	var step1Start, step2Start int64
-
+	arrived := make(chan struct{}, 2)
+	meet := func(name string) func(ctx context.Context, input map[string]any) (any, error) {
+		return func(ctx context.Context, input map[string]any) (any, error) {
+			arrived <- struct{}{}
+			deadline := time.After(5 * time.Second)
+			for len(arrived) < 2 {
+				select {
+				case <-deadline:
+					return nil, fmt.Errorf("%s ran alone", name)
+				case <-time.After(time.Millisecond):
+				}
+			}
+			return name + "-done", nil
+		}
+	}
 	engine.Define("parallel", []Step{
-		{
-			Name:     "step-a",
-			Parallel: true,
-			Fn: func(ctx context.Context, input map[string]any) (any, error) {
-				atomic.StoreInt64(&step1Start, time.Now().UnixNano())
-				time.Sleep(50 * time.Millisecond)
-				return "a-done", nil
-			},
-		},
-		{
-			Name:     "step-b",
-			Parallel: true,
-			Fn: func(ctx context.Context, input map[string]any) (any, error) {
-				atomic.StoreInt64(&step2Start, time.Now().UnixNano())
-				time.Sleep(50 * time.Millisecond)
-				return "b-done", nil
-			},
-		},
+		{Name: "step-a", Parallel: true, Fn: meet("a")},
+		{Name: "step-b", Parallel: true, Fn: meet("b")},
 	})
 
-	start := time.Now()
 	results, err := engine.Run(context.Background(), "parallel", nil)
-	elapsed := time.Since(start)
-
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if results["step-a"].Output != "a-done" || results["step-b"].Output != "b-done" {
-		t.Error("expected both steps completed")
-	}
-
-	// Both should run in parallel, so total time < 2 * 50ms
-	if elapsed > 150*time.Millisecond {
-		t.Errorf("expected parallel execution, took %v", elapsed)
+		t.Errorf("expected both steps completed together, got %v %v", results["step-a"], results["step-b"])
 	}
 }
 

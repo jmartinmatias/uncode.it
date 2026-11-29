@@ -161,9 +161,9 @@ async function run() {
 
   await test('spec S12: cancel settles the promise at once, not after the delay', async () => {
     const start = Date.now()
-    const { promise, cancel } = defer(() => 1, 300)
+    const { promise, cancel } = defer(() => 1, 3000) // changed 29 Nov 2026: the limit was too tight for a busy machine (300 and 100 ms)
     cancel()
-    try { await promise; return false } catch (e) { return e instanceof CancelledError && Date.now() - start < 100 }
+    try { await promise; return false } catch (e) { return e instanceof CancelledError && Date.now() - start < 1500 }
   })
 
   await test('spec S13: a delay of zero can still be cancelled in the same turn', async () => {

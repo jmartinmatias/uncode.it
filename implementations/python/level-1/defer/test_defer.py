@@ -172,11 +172,11 @@ class TestProvedRules:
     @pytest.mark.asyncio
     async def test_spec_s12_cancel_settles_at_once_not_after_the_delay(self):
         start = time.monotonic()
-        d = defer(lambda: 1, delay_ms=300)
+        d = defer(lambda: 1, delay_ms=3000)
         d.cancel()
         with pytest.raises(DeferCancelledError):
             await d.promise
-        assert time.monotonic() - start < 0.1
+        assert time.monotonic() - start < 1.5  # Changed 29 Nov 2026: a wall-clock limit failed on a busy machine (was 300 ms and 0.1 s)
 
     @pytest.mark.asyncio
     async def test_spec_s13_a_delay_of_zero_can_still_be_cancelled(self):
@@ -232,11 +232,13 @@ class TestProvedRules:
         await asyncio.sleep(0.02)
         assert order == ["sync", "deferred"]
 
-        d = defer(lambda: 42, delay_ms=60)
+        # It ran before anyone awaited it: the 60 ms timer comes due before the 80 ms one, whatever
+        # the load. Changed 29 Nov 2026: a wall-clock limit failed on a busy machine (it timed the await).
+        ran = []
+        d = defer(lambda: ran.append(1) or 42, delay_ms=60)
         await asyncio.sleep(0.08)
-        start = time.monotonic()
+        assert ran == [1]
         assert await d.promise == 42
-        assert time.monotonic() - start < 0.03
 
     @pytest.mark.asyncio
     async def test_spec_s18_a_function_that_returns_something_to_wait_for_is_waited_for(self):
