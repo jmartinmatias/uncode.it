@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 347 definitions and 799 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 358 definitions and 804 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 73 definitions, 102 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 84 definitions, 107 theorems.
 
 
 ### gate
@@ -1564,6 +1564,31 @@ Theorems:
 - `middleware_failure_runs_nothing_after`: A layer that fails before calling the next: what comes after it is never run.
 - `middleware_onion`: The onion: when every layer passes on, each is entered in order and left in the reverse order, and the answer is the input with every change on the way in and on the way out.
 - `middleware_error_comes_out`: An error inside comes out as an error: a layer that passes on answers none when the next does, and is not left normally.
+
+### pipeline: stages in order, retries, validation, rollback of what was done
+
+
+Definitions:
+
+- `PStage`
+- `PMark`
+- `PResult`
+- `pUndo`: Roll back the completed stages, newest first, those that have a rollback.
+- `pRun`: Run stages numbered from `i` on input `x`; `done` holds the completed stages, newest first.
+- `pGood`
+- `pSum`
+- `pMarks`
+- `pStack`
+- `pTail`
+- `pUndoFwd`
+
+Theorems:
+
+- `pipeline_invalid_never_runs`: A stage whose validation fails is never tried: the pipeline stops there, names the stage and the input it was given, and rolls back what was done.
+- `pipeline_retry_bounded`: A stage that fails more times than it may be retried is tried exactly `retry + 1` times, and the pipeline stops there with that stage and its input.
+- `pipeline_all_pass`: When every stage passes, each runs once in order on the previous output, and nothing is rolled back.
+- `pipeline_failure`: A failure after some stages passed: the result names the failing stage and the input it was given, nothing after it starts, and the completed stages are rolled back (in reverse order, by `pipeline_rollback_reverse`).
+- `pipeline_rollback_reverse`: Rollback runs in the reverse order of completion, only for completed stages that have one.
 
 ## Level 4: keeper
 

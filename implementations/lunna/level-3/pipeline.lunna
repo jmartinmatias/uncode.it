@@ -1,0 +1,25 @@
+# pipeline: stages in order, retries, validation, rollback of what was done. lunna has no
+# exceptions, so this is the model the Lean proofs use (pipeline section of Level3.lean): a stage's
+# function fails `fails` times before it adds `add`, it may be retried `retry` times, its validation
+# passes or not, it has a rollback or not. A run gives the result and the marks: started, tried,
+# done, undone.
+fn stage(fails, add, retry, valid, rb) = {add: add, fails: fails, rb: rb, retry: retry, valid: valid}
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn undo(done) = fold(done, [], (a, d) => if d.rb then a + [{at: d.i, m: "u"}] else a)
+fn tries(k, n) = map(range(n), j => {at: k, m: "t"})
+fn p_run(ps, k, x, done) = if k >= len(ps) then {marks: [], out: {ok: x}} else let s = nth(ps, k) in if s.valid == false then {marks: [{at: k, m: "s"}] + undo(done), out: {err: k, input: x}} else if s.fails <= s.retry then let r = p_run(ps, k + 1, x + s.add, [{i: k, rb: s.rb}] + done) in {marks: [{at: k, m: "s"}] + tries(k, s.fails + 1) + [{at: k, m: "d"}] + r.marks, out: r.out} else {marks: [{at: k, m: "s"}] + tries(k, s.retry + 1) + undo(done), out: {err: k, input: x}}
+fn nat(n) = if n < 0 then 0 - n else n
+fn good(seed, i) = stage((nat(seed) + i) % 3, i + 1, 2, true, (nat(seed) + i) % 2 == 0)
+fn goods(seed, size) = map(range(nat(size) % 5), i => good(seed, i))
+fn any_stage(seed, i) = let x = (i * 5 + nat(seed) * (i + 2)) % 7 in stage(x % 4, x, x % 3, x != 6, x % 2 == 1)
+fn some(seed, size) = map(range(nat(size) % 4), i => any_stage(seed, i))
+fn sum(xs) = fold(xs, 0, (a, x) => a + x)
+fn starts_after(marks, k) = fold(marks, false, (a, m) => a || m.m == "s" && m.at > k)
+
+test "stages run in order on the previous output" = p_run([stage(0, 1, 0, true, false), stage(1, 10, 1, true, false)], 0, 5, []).out == {ok: 16}
+test "a failure rolls back what was done, newest first" = p_run([stage(0, 1, 0, true, true), stage(0, 2, 0, true, true), stage(3, 0, 1, true, true)], 0, 0, []).marks == [{at: 0, m: "s"}, {at: 0, m: "t"}, {at: 0, m: "d"}, {at: 1, m: "s"}, {at: 1, m: "t"}, {at: 1, m: "d"}, {at: 2, m: "s"}, {at: 2, m: "t"}, {at: 2, m: "t"}, {at: 1, m: "u"}, {at: 0, m: "u"}]
+law invalid_never_runs(seed: Int, size: Int, x: Int) = p_run([stage(0, 1, 0, false, true)] + some(seed, size), 0, x, []) == {marks: [{at: 0, m: "s"}], out: {err: 0, input: x}} proved "pipeline_invalid_never_runs"
+law retry_bounded(seed: Int, size: Int, r: Int, extra: Int, x: Int) = let n = nat(r) % 4 in p_run([stage(n + 1 + nat(extra) % 3, 1, n, true, true)] + some(seed, size), 0, x, []) == {marks: [{at: 0, m: "s"}] + tries(0, n + 1), out: {err: 0, input: x}} proved "pipeline_retry_bounded"
+law all_pass(seed: Int, size: Int, x: Int) = let ps = goods(seed, size) in let r = p_run(ps, 0, x, []) in r.out == {ok: x + sum(map(ps, s => s.add))} && fold(r.marks, true, (a, m) => a && m.m != "u") proved "pipeline_all_pass"
+law failure(seed: Int, size: Int, more: Int, x: Int) = let ps = goods(seed, size) in let r = p_run(ps + [stage(0, 0, 0, false, true)] + some(seed, more), 0, x, []) in r.out == {err: len(ps), input: x + sum(map(ps, s => s.add))} && starts_after(r.marks, len(ps)) == false proved "pipeline_failure"
+law rollback_reverse(seed: Int, size: Int, x: Int) = let ps = goods(seed, size) in let r = p_run(ps + [stage(0, 0, 0, false, false)], 0, x, []) in filter(r.marks, m => m.m == "u") == map(filter(map(range(len(ps)), j => len(ps) - 1 - j), i => nth(ps, i).rb), i => {at: i, m: "u"}) proved "pipeline_rollback_reverse"

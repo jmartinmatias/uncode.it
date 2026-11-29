@@ -2206,4 +2206,133 @@ theorem middleware_error_comes_out (a b k x : Nat) (rest : List MPlan) (h : (mwR
 
 end middleware
 
+/-! ## pipeline: stages in order, retries, validation, rollback of what was done
+
+A pipeline is a list of stages numbered from 0, each given the previous stage's output. A stage
+adds `add` to its input; its function fails `fails` times before it succeeds, and it may be tried
+`retry` times more after the first; its validation passes or not; it has a rollback or not. The
+model records, in order, when a stage started, each try of its function, when it completed and when
+its rollback ran, and the result: the output, or the failing stage with the input it was given.
+-/
+
+section pipeline
+
+structure PStage where
+  fails : Nat
+  add : Nat
+  retry : Nat
+  valid : Bool
+  rb : Bool
+
+inductive PMark where
+  | start (i : Nat)
+  | try_ (i : Nat)
+  | done (i : Nat)
+  | undo (i : Nat)
+  deriving DecidableEq, Repr
+
+inductive PResult where
+  | ok (v : Nat)
+  | err (stage input : Nat)
+  deriving DecidableEq, Repr
+
+/-- Roll back the completed stages, newest first, those that have a rollback. -/
+def pUndo : List (Nat × Bool) → List PMark
+  | [] => []
+  | (i, true) :: rest => .undo i :: pUndo rest
+  | (_, false) :: rest => pUndo rest
+
+/-- Run stages numbered from `i` on input `x`; `done` holds the completed stages, newest first. -/
+def pRun : List PStage → Nat → Nat → List (Nat × Bool) → PResult × List PMark
+  | [], _, x, _ => (.ok x, [])
+  | s :: rest, i, x, done =>
+    if s.valid = false then (.err i x, .start i :: pUndo done)
+    else if s.fails ≤ s.retry then
+      let r := pRun rest (i + 1) (x + s.add) ((i, s.rb) :: done)
+      (r.1, .start i :: List.replicate (s.fails + 1) (.try_ i) ++ .done i :: r.2)
+    else (.err i x, .start i :: List.replicate (s.retry + 1) (.try_ i) ++ pUndo done)
+
+/-- A stage whose validation fails is never tried: the pipeline stops there, names the stage and
+the input it was given, and rolls back what was done. -/
+theorem pipeline_invalid_never_runs (s : PStage) (h : s.valid = false) (rest : List PStage) (i x : Nat) (done) :
+    pRun (s :: rest) i x done = (.err i x, .start i :: pUndo done) := by
+  simp [pRun, h]
+
+/-- A stage that fails more times than it may be retried is tried exactly `retry + 1` times, and
+the pipeline stops there with that stage and its input. -/
+theorem pipeline_retry_bounded (s : PStage) (hv : s.valid = true) (hf : s.retry < s.fails) (rest : List PStage) (i x : Nat) (done) :
+    pRun (s :: rest) i x done = (.err i x, .start i :: List.replicate (s.retry + 1) (.try_ i) ++ pUndo done) := by
+  have : ¬ s.fails ≤ s.retry := by omega
+  simp [pRun, hv, this]
+
+def pGood : List PStage → Prop
+  | [] => True
+  | s :: ps => s.valid = true ∧ s.fails ≤ s.retry ∧ pGood ps
+
+def pSum : List PStage → Nat
+  | [] => 0
+  | s :: ps => s.add + pSum ps
+
+def pMarks : List PStage → Nat → List PMark
+  | [], _ => []
+  | s :: ps, i => .start i :: List.replicate (s.fails + 1) (.try_ i) ++ .done i :: pMarks ps (i + 1)
+
+def pStack : List PStage → Nat → List (Nat × Bool) → List (Nat × Bool)
+  | [], _, d => d
+  | s :: ps, i, d => pStack ps (i + 1) ((i, s.rb) :: d)
+
+/-- When every stage passes, each runs once in order on the previous output, and nothing is
+rolled back. -/
+theorem pipeline_all_pass (ps : List PStage) (hp : pGood ps) (i x : Nat) (done) :
+    pRun ps i x done = (.ok (x + pSum ps), pMarks ps i) := by
+  induction ps generalizing i x done with
+  | nil => simp [pRun, pSum, pMarks]
+  | cons s ps ih =>
+    obtain ⟨hv, hf, hr⟩ := hp
+    simp only [pRun, hv, hf, ih hr, pSum, pMarks]
+    simp; omega
+
+def pTail (f : PStage) (j : Nat) : List PMark :=
+  .start j :: (if f.valid then List.replicate (f.retry + 1) (.try_ j) else [])
+
+/-- A failure after some stages passed: the result names the failing stage and the input it was
+given, nothing after it starts, and the completed stages are rolled back (in reverse order, by
+`pipeline_rollback_reverse`). -/
+theorem pipeline_failure (ps : List PStage) (hp : pGood ps) (f : PStage)
+    (hf : f.valid = false ∨ f.retry < f.fails) (rest : List PStage) (i x : Nat) (done) :
+    pRun (ps ++ f :: rest) i x done =
+      (.err (i + ps.length) (x + pSum ps),
+       pMarks ps i ++ pTail f (i + ps.length) ++ pUndo (pStack ps i done)) := by
+  induction ps generalizing i x done with
+  | nil =>
+    rcases hf with hv | hr
+    · simp [pRun, hv, pMarks, pStack, pSum, pTail]
+    · by_cases hv : f.valid = false
+      · simp [pRun, hv, pMarks, pStack, pSum, pTail]
+      · have hv' : f.valid = true := by simpa using hv
+        have : ¬ f.fails ≤ f.retry := by omega
+        simp [pRun, hv', this, pMarks, pStack, pSum, pTail]
+  | cons s ps ih =>
+    obtain ⟨hv, hs, hr⟩ := hp
+    have e1 : i + 1 + ps.length = i + (s :: ps).length := by simp; omega
+    have e2 : x + s.add + pSum ps = x + pSum (s :: ps) := by simp [pSum]; omega
+    simp only [List.cons_append, pRun, hv, hs, ih hr (i + 1) (x + s.add) ((i, s.rb) :: done),
+      pMarks, pStack, e1, e2]
+    simp
+
+def pUndoFwd : List PStage → Nat → List PMark
+  | [], _ => []
+  | s :: ps, i => (if s.rb then [PMark.undo i] else []) ++ pUndoFwd ps (i + 1)
+
+/-- Rollback runs in the reverse order of completion, only for completed stages that have one. -/
+theorem pipeline_rollback_reverse (ps : List PStage) (i : Nat) (done) :
+    pUndo (pStack ps i done) = (pUndoFwd ps i).reverse ++ pUndo done := by
+  induction ps generalizing i done with
+  | nil => simp [pStack, pUndoFwd]
+  | cons s ps ih =>
+    simp only [pStack, ih, pUndoFwd, List.reverse_append, List.append_assoc]
+    cases h : s.rb <;> simp [pUndo]
+
+end pipeline
+
 end Uncode.L3

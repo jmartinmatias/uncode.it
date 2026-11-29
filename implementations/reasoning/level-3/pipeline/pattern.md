@@ -57,3 +57,11 @@ If Legal Review fails (discovers undisclosed liability): pipeline stops at stage
 
 ## Antidote
 Pipelines impose linear order. If stages are actually independent and could run in parallel, a pipeline creates unnecessary serialization. If the "stages" feed back into each other (stage 3's output changes what stage 1 should have done), you need iteration, not a pipeline. Pipelines are for genuinely sequential, feed-forward processes.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`pipeline_*`) on a model; implementations are tested against them.
+- **Stages run in order, each on what the one before produced.**
+- **A stage that fails its check is never attempted; one that keeps failing is tried only as often as allowed.**
+- **When a stage fails, you know which one and what it was given, and nothing after it starts.**
+- **What was done is undone newest first, and only what was done.**
+

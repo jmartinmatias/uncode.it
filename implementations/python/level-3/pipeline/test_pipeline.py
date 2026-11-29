@@ -317,3 +317,36 @@ class TestImmutability:
 
         assert base_built.run_dry(0) == ['s1']
         assert ext_built.run_dry(0) == ['s1', 's2']
+
+
+class TestFixed29Nov2026:
+    """Faults found while writing the pipeline's rules (BUGS rows 213-216)."""
+
+    @pytest.mark.asyncio
+    async def test_pipelines_from_one_builder_do_not_share_listeners(self):
+        base = pipeline().stage('a', lambda x: x + 1)
+        p1 = base.build()
+        p2 = base.stage('b', lambda x: x).build()
+        heard = []
+        p1.on('pipeline:complete', lambda d: heard.append('p1'))
+        await p2.run(1)
+        assert heard == []
+        await p1.run(1)
+        assert heard == ['p1']
+
+    @pytest.mark.asyncio
+    async def test_retry_below_zero_counts_as_none(self):
+        tries = []
+        def f(x):
+            tries.append(x)
+            raise ValueError('no')
+        result = await pipeline().stage('f', f, StageOptions(retry=-1)).build().run(1)
+        assert result.is_err() and tries == [1]
+        tries.clear()
+        await pipeline().stage('f', f, StageOptions(retry=1.5)).build().run(1)
+        assert tries == [1, 1]
+
+    @pytest.mark.asyncio
+    async def test_timeout_zero_means_none(self):
+        result = await pipeline().stage('a', lambda x: x + 1, StageOptions(timeout=0)).build().run(1)
+        assert result.is_ok() and result.unwrap() == 2

@@ -194,6 +194,25 @@ async function run() {
     return baseDry.length === 1 && extDry.length === 2
   })
 
+  // Found while writing the pipeline's rules (29 Nov 2026, BUGS rows 213-216).
+  await test('pipelines built from one builder do not share listeners', async () => {
+    const base = pipeline<number>().stage('a', (x) => (x as number) + 1)
+    const p1 = base.build()
+    const p2 = base.stage('b', (x) => x).build()
+    const heard: string[] = []
+    p1.on('pipeline:complete', () => { heard.push('p1') })
+    await p2.run(1)
+    const before = heard.length
+    await p1.run(1)
+    return before === 0 && heard.join() === 'p1'
+  })
+
+  await test('a retry count is rounded down', async () => {
+    let tries = 0
+    await pipeline<number>().stage('f', () => { tries++; throw new Error('no') }, { retry: 1.5 }).build().run(1)
+    return tries === 2
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

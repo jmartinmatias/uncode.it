@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 67,
-  "theorems": 799,
-  "definitions": 347,
+  "bricks": 68,
+  "theorems": 804,
+  "definitions": 358,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11397,6 +11397,189 @@
       "Uncode.L3.MMark",
       "Uncode.L3.MPlan",
       "Uncode.L3.mwRun"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/pipeline",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "pipeline",
+   "plain": "Stages in order, retries, validation, rollback of what was done",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "PStage",
+     "full": "Uncode.L3.PStage",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "PMark",
+     "full": "Uncode.L3.PMark",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "PResult",
+     "full": "Uncode.L3.PResult",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "pUndo",
+     "full": "Uncode.L3.pUndo",
+     "says": "Roll back the completed stages, newest first, those that have a rollback.",
+     "uses": [
+      "Uncode.L3.PMark"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pRun",
+     "full": "Uncode.L3.pRun",
+     "says": "Run stages numbered from `i` on input `x`; `done` holds the completed stages, newest first.",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PResult",
+      "Uncode.L3.PStage",
+      "Uncode.L3.pUndo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipeline_invalid_never_runs",
+     "full": "Uncode.L3.pipeline_invalid_never_runs",
+     "says": "A stage whose validation fails is never tried: the pipeline stops there, names the stage and the input it was given, and rolls back what was done.",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PResult",
+      "Uncode.L3.PStage",
+      "Uncode.L3.pRun",
+      "Uncode.L3.pUndo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipeline_retry_bounded",
+     "full": "Uncode.L3.pipeline_retry_bounded",
+     "says": "A stage that fails more times than it may be retried is tried exactly `retry + 1` times, and the pipeline stops there with that stage and its input.",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PResult",
+      "Uncode.L3.PStage",
+      "Uncode.L3.pRun",
+      "Uncode.L3.pUndo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pGood",
+     "full": "Uncode.L3.pGood",
+     "says": "",
+     "uses": [
+      "Uncode.L3.PStage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pSum",
+     "full": "Uncode.L3.pSum",
+     "says": "",
+     "uses": [
+      "Uncode.L3.PStage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pMarks",
+     "full": "Uncode.L3.pMarks",
+     "says": "",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PStage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pStack",
+     "full": "Uncode.L3.pStack",
+     "says": "",
+     "uses": [
+      "Uncode.L3.PStage"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipeline_all_pass",
+     "full": "Uncode.L3.pipeline_all_pass",
+     "says": "When every stage passes, each runs once in order on the previous output, and nothing is rolled back.",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PResult",
+      "Uncode.L3.PStage",
+      "Uncode.L3.pGood",
+      "Uncode.L3.pMarks",
+      "Uncode.L3.pRun",
+      "Uncode.L3.pSum",
+      "Uncode.L3.pUndo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pTail",
+     "full": "Uncode.L3.pTail",
+     "says": "",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PStage"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipeline_failure",
+     "full": "Uncode.L3.pipeline_failure",
+     "says": "A failure after some stages passed: the result names the failing stage and the input it was given, nothing after it starts, and the completed stages are rolled back (in reverse order, by `pipeline_rollback_reverse`).",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PResult",
+      "Uncode.L3.PStage",
+      "Uncode.L3.pGood",
+      "Uncode.L3.pMarks",
+      "Uncode.L3.pRun",
+      "Uncode.L3.pStack",
+      "Uncode.L3.pSum",
+      "Uncode.L3.pTail",
+      "Uncode.L3.pUndo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "pUndoFwd",
+     "full": "Uncode.L3.pUndoFwd",
+     "says": "",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PStage"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "pipeline_rollback_reverse",
+     "full": "Uncode.L3.pipeline_rollback_reverse",
+     "says": "Rollback runs in the reverse order of completion, only for completed stages that have one.",
+     "uses": [
+      "Uncode.L3.PMark",
+      "Uncode.L3.PStage",
+      "Uncode.L3.pStack",
+      "Uncode.L3.pUndo",
+      "Uncode.L3.pUndoFwd"
      ]
     }
    ],

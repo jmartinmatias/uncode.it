@@ -5,6 +5,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -44,6 +45,9 @@ type PipelineError struct {
 	Input any
 	Err   error
 }
+
+// ErrPanicked is the error of a stage whose function panicked.
+var ErrPanicked = errors.New("pipeline: a stage panicked")
 
 func (e *PipelineError) Error() string {
 	return fmt.Sprintf("pipeline failed at stage %q: %v", e.Stage, e.Err)
@@ -275,7 +279,19 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 		}
 
 		stageInput := cur
-		out, err := retry.Retry(func() (any, error) {
+		// Below zero counts as no retry (until 29 Nov 2026 retry's own default of 3 attempts applied).
+		retries := s.opts.Retry
+		if retries < 0 {
+			retries = 0
+		}
+		out, err := retry.Retry(func() (out any, err error) {
+			// A stage that panics fails like one that returns an error (until 29 Nov 2026 the
+			// panic went up to the caller of Run and nothing was rolled back).
+			defer func() {
+				if p := recover(); p != nil {
+					out, err = nil, fmt.Errorf("%w: %v", ErrPanicked, p)
+				}
+			}()
 			var runCtx context.Context
 			var cancel context.CancelFunc
 			if s.opts.Timeout > 0 {
@@ -286,7 +302,7 @@ func (p *Pipeline) Run(ctx context.Context, input any) (any, error) {
 			defer cancel()
 			return s.fn(runCtx, stageInput)
 		}, retry.Options{
-			MaxAttempts: s.opts.Retry + 1,
+			MaxAttempts: retries + 1,
 			DelayMs:     0,
 			Backoff:     "fixed",
 		})

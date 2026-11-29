@@ -43,3 +43,40 @@ Events: 'stage:start', 'stage:complete', 'stage:error', 'pipeline:complete', 'pi
 - Each stage is independently testable — it's just a function
 - Pipeline is immutable — .stage() returns a new pipeline
 - Result type flows through: stage types compose across the chain
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`pipeline_*` in `proofs/lean/Uncode/Level3.lean`) on a model: a pipeline is a list
+of stages; a stage's function fails a given number of times before it succeeds, it may be retried a
+given number of times, its validation passes or not, it has a rollback or not. The code is tested
+against these rules.
+- **When every stage passes,** each runs in order on the previous output, and nothing is rolled back.
+- **A stage whose validation fails is never tried;** the pipeline stops there.
+- **A stage is tried at most `retry + 1` times;** one that fails more often than that stops the pipeline.
+- **A failure names the stage and the input it was given, and nothing after it starts.**
+- **Rollback runs only for the stages that completed, newest first;** the failing stage is not rolled back.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/pipeline_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/PipelineDiff.lean`), beside the pipeline in Python, TypeScript and Go, with up to
+six stages. The result and the order of starts (heard through the pipeline's own events), tries,
+completions and rollbacks must agree. In the test suite: 800 cases, all three agree. Four faults
+planted in the Python pipeline were caught: rollback oldest first (47 of 800 cases disagreed), one
+try too few (the check stopped at once), the failing stage rolled back too (279), validation
+ignored (175).
+
+### Fixed (29 Nov 2026, reproduced before the fix)
+- **Python: a retry below zero crashed `run`** (`UnboundLocalError`) instead of giving a result.
+- **Python and TypeScript: pipelines built from one builder shared their listeners,** so a listener
+  on one heard the runs of another. Each built pipeline now has its own, as in Go.
+- **Go: a stage that panicked took the panic up to the caller of `Run`,** and nothing was rolled
+  back. It now fails with `ErrPanicked`.
+
+### Choices made where this spec was silent (29 Nov 2026)
+- **A retry count is rounded down; one below zero counts as none,** in all three (Go gave three
+  tries, TypeScript retried 1.5 twice).
+- **A timeout of 0 means no timeout,** in all three (Python failed every call).
+
+### Open: what a rollback is given
+The interface says `rollback(input, error)`. Go does that; Python and TypeScript give the input and
+the stage's **output**. Not changed: rollbacks written to undo what a stage produced need the output.
+

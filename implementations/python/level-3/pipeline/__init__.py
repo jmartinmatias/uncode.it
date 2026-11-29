@@ -145,10 +145,12 @@ class PipelineBuilder:
 
     def build(self) -> 'Pipeline':
         """Build the Pipeline instance."""
+        # Each pipeline gets its own listeners (until 29 Nov 2026 every pipeline built from one
+        # builder shared them, so a listener on one heard the runs of another).
         return Pipeline(
             stages=list(self._stages),
             error_handler=self._error_handler,
-            emitter=self._emitter,
+            emitter=Emitter(),
         )
 
 
@@ -205,12 +207,18 @@ class Pipeline:
                     return Err(pipeline_err)
 
             # Execute with optional retry and timeout
-            max_attempts = 1 + stage.options.retry
+            # A retry count is rounded down, and one below zero or not a number counts as none
+            # (until 29 Nov 2026 one below zero ran no attempt and crashed with UnboundLocalError).
+            r = stage.options.retry
+            ok_number = isinstance(r, (int, float)) and not isinstance(r, bool) and r == r and r != float('inf')
+            max_attempts = 1 + (int(r) if ok_number and r > 0 else 0)
             last_exc: Optional[Exception] = None
 
             for attempt in range(max_attempts):
                 try:
-                    if stage.options.timeout is not None:
+                    # A timeout of 0 means none, as in TypeScript and Go (until 29 Nov 2026 it
+                    # failed every call at once).
+                    if stage.options.timeout is not None and stage.options.timeout > 0:
                         output = await asyncio.wait_for(
                             _run_stage_fn(stage.fn, stage_input),
                             timeout=stage.options.timeout,

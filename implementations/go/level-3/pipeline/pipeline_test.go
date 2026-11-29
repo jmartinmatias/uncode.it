@@ -354,4 +354,30 @@ func TestRollbackReceivesCorrectInput(t *testing.T) {
 			t.Errorf("expected rollback input 5, got %v", rollbackInput)
 		}
 	})
+
+	// Found while writing the pipeline's rules (29 Nov 2026, BUGS rows 213-216).
+	t.Run("a stage that panics fails the pipeline and rolls back", func(t *testing.T) {
+		var rolled []string
+		_, err := New().
+			AddStage("s1", func(ctx context.Context, in any) (any, error) { return in, nil },
+				&StageOptions{Rollback: func(any, error) { rolled = append(rolled, "s1") }}).
+			AddStage("p", func(ctx context.Context, in any) (any, error) { panic("boom") }, nil).
+			Run(context.Background(), 1)
+		var pe *PipelineError
+		if !errors.As(err, &pe) || pe.Stage != "p" || !errors.Is(err, ErrPanicked) {
+			t.Fatalf("expected a PipelineError at p wrapping ErrPanicked, got %v", err)
+		}
+		if len(rolled) != 1 {
+			t.Errorf("expected s1 rolled back, got %v", rolled)
+		}
+	})
+
+	t.Run("a retry below zero counts as none", func(t *testing.T) {
+		tries := 0
+		New().AddStage("f", func(ctx context.Context, in any) (any, error) { tries++; return nil, errors.New("no") },
+			&StageOptions{Retry: -3}).Run(context.Background(), 1)
+		if tries != 1 {
+			t.Errorf("expected 1 try, got %d", tries)
+		}
+	})
 }

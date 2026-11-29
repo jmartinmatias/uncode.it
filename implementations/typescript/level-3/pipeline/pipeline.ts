@@ -127,7 +127,9 @@ class PipelineBuilder<Input, Output> {
   build(): Pipeline<Input, Output> {
     const stages = this.stages
     const errorHandler = this.errorHandler
-    const emitter = this.emitterInstance
+    // Each pipeline gets its own listeners (until 29 Nov 2026 every pipeline built from one
+    // builder shared them, so a listener on one heard the runs of another).
+    const emitter = createL2Emitter()
 
     return {
       on<E extends PipelineEvent>(event: E, handler: (data: PipelineEventMap[E]) => void): Unsubscribe {
@@ -169,8 +171,10 @@ class PipelineBuilder<Input, Output> {
           }
 
           try {
-            const result = stage.options.retry && stage.options.retry > 0
-              ? await retry(operation, { maxAttempts: stage.options.retry + 1, delayMs: 0, backoff: 'fixed' })
+            // Rounded down, as in Python (a retry of 1.5 tried twice more until 29 Nov 2026).
+            const retries = Number.isFinite(stage.options.retry) ? Math.floor(stage.options.retry as number) : 0
+            const result = retries > 0
+              ? await retry(operation, { maxAttempts: retries + 1, delayMs: 0, backoff: 'fixed' })
               : await operation()
 
             completed.push({ stage, input: stageInput, output: result })
