@@ -415,6 +415,43 @@ async function run() {
 
   // ── Summary ────────────────────────────────────────────────────────────────
 
+  // Found while writing the task engine's rules (29 Nov 2026, BUGS rows 246-253).
+  await test('concurrency is honoured', async () => {
+    let running = 0; let most = 0
+    const e = taskEngine({ concurrency: 2 })
+    const slow = async () => { running++; most = Math.max(most, running); await new Promise(r => setTimeout(r, 10)); running--; return 1 }
+    e.define('w', [1, 2, 3, 4, 5].map(i => ({ name: `s${i}`, fn: slow })))
+    const r = await e.run('w', {})
+    return r.kind === 'ok' && most === 2
+  })
+
+  await test('a step gets the workflow input and its own dependencies only', async () => {
+    let seen: Record<string, unknown> = {}
+    const e = taskEngine()
+    e.define('w', [
+      { name: 'a', fn: () => 'A' },
+      { name: 'b', fn: () => 'B' },
+      { name: 'c', dependsOn: ['a'], fn: (input) => { seen = input; return 'C' } },
+    ])
+    await e.run('w', { x: 1 })
+    return JSON.stringify(seen) === JSON.stringify({ x: 1, a: 'A' })
+  })
+
+  await test('two steps with one name are refused', async () => {
+    try { taskEngine().define('w', [{ name: 'a', fn: () => 1 }, { name: 'a', fn: () => 2 }]); return false } catch { return true }
+  })
+
+  await test('once a step has failed no other starts, and the result waits for the running ones', async () => {
+    const ran: string[] = []
+    const e = taskEngine({ concurrency: 1 })
+    e.define('w', [
+      { name: 'a', fn: () => { throw new Error('first') } },
+      { name: 'b', fn: () => { ran.push('b'); return 1 } },
+    ])
+    const r = await e.run('w', {})
+    return r.kind === 'err' && ran.length === 0
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

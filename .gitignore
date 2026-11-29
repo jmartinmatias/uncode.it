@@ -29,3 +29,4 @@ scripts/pipeline_diff_go/pipeline_diff_go
 scripts/router_diff_go/router_diff_go
 scripts/monitor_diff_go/monitor_diff_go
 scripts/api_client_diff_go/api_client_diff_go
+scripts/task_engine_diff_go/task_engine_diff_go

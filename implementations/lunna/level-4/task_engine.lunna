@@ -1,0 +1,25 @@
+# task-engine: a workflow of steps that depend on each other, run in waves. lunna has no tasks, so
+# this is the model the Lean proofs use (taskengine section of Level4.lean): each wave runs, in order,
+# every step not yet run whose dependencies have all completed; a step is tried up to retries + 1
+# times; once a step has failed no other starts. A workflow is accepted when, with no failures, the
+# waves run every step.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn set(xs, k, v) = map(range(len(xs)), i => if i == k then v else nth(xs, i))
+fn ready(steps, st) = filter(range(len(steps)), i => nth(st, i) == "pending" && all(nth(steps, i).deps, d => d < len(steps) && nth(st, d) == "done"))
+fn run_step(r, s, i) = if s.fails <= r then {end: "done", tries: map(range(s.fails + 1), j => i)} else {end: "failed", tries: map(range(r + 1), j => i)}
+fn wave(r, steps, st) = fold(ready(steps, st), {st: st, stop: false, tries: []}, (a, i) => if a.stop then a else let x = run_step(r, nth(steps, i), i) in {st: set(a.st, i, x.end), stop: x.end == "failed", tries: a.tries + x.tries})
+fn go(r, steps, fuel, st, tries) = if fuel == 0 || len(ready(steps, st)) == 0 then {result: if all(st, x => x == "done") then "ok" else "blocked", st: st, tries: tries} else let w = wave(r, steps, st) in if w.stop then {result: "failed", st: w.st, tries: tries + w.tries} else go(r, steps, fuel - 1, w.st, tries + w.tries)
+fn run(r, steps) = go(r, steps, len(steps), map(steps, s => "pending"), [])
+fn accepted(steps) = run(0, map(steps, s => {deps: s.deps, fails: 0})).result == "ok"
+fn nat(n) = if n < 0 then 0 - n else n
+fn some_steps(seed, size) = map(range(nat(size) % 5 + 1), i => {deps: filter(range(i), d => (nat(seed) + d * 3 + i) % 3 == 0), fails: (nat(seed) * 7 + i) % 4})
+fn index_of(xs, x) = fold(range(len(xs)), 0 - 1, (a, k) => if a < 0 && nth(xs, k) == x then k else a)
+
+test "a failure stops the workflow" = run(0, [{deps: [], fails: 1}, {deps: [0], fails: 0}, {deps: [], fails: 0}]) == {result: "failed", st: ["failed", "pending", "pending"], tries: [0]}
+test "waves in the order listed" = run(0, [{deps: [], fails: 0}, {deps: [], fails: 0}, {deps: [1], fails: 0}, {deps: [0], fails: 0}]).tries == [0, 1, 2, 3]
+law ready_has_its_dependencies(seed: Int, size: Int) = let steps = some_steps(seed, size) in let r = run(2, steps) in all(range(len(steps)), i => nth(r.st, i) == "pending" || all(nth(steps, i).deps, d => nth(r.st, d) == "done") && index_of(r.tries, i) >= 0 && all(nth(steps, i).deps, d => index_of(r.tries, d) < index_of(r.tries, i))) proved "task_ready_has_its_dependencies"
+law retries(seed: Int, size: Int, r: Int) = let steps = some_steps(seed, size) in let x = run(nat(r) % 3, steps) in all(range(len(steps)), i => len(filter(x.tries, t => t == i)) <= nat(r) % 3 + 1) proved "task_retries"
+law ok_means_every_step_done(seed: Int, size: Int, r: Int) = let x = run(nat(r) % 4, some_steps(seed, size)) in x.result != "ok" || all(x.st, s => s == "done") proved "task_ok_means_every_step_done"
+law nothing_starts_after_a_failure(seed: Int, size: Int, r: Int) = let x = run(nat(r) % 2, some_steps(seed, size)) in x.result != "failed" || len(filter(x.st, s => s == "failed")) == 1 && nth(x.tries, len(x.tries) - 1) == index_of(x.st, "failed") proved "task_nothing_starts_after_a_failure"
+law unknown_dependency_refused(seed: Int, size: Int) = let steps = some_steps(seed, size) in accepted(steps + [{deps: [len(steps) + 1], fails: 0}]) == false proved "task_unknown_dependency_refused"
+law cycle_refused(seed: Int, size: Int) = let steps = some_steps(seed, size) in let n = len(steps) in accepted(steps + [{deps: [n + 1], fails: 0}, {deps: [n], fails: 0}]) == false proved "task_cycle_refused"

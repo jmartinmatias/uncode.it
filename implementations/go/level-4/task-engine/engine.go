@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -62,12 +63,12 @@ type StepResult struct {
 
 // WorkflowRun tracks the state of a running workflow.
 type WorkflowRun struct {
-	ID      string
-	Name    string
-	Status  WorkflowStatus
-	Input   map[string]any
-	Results map[string]*StepResult
-	Error   error
+	ID        string
+	Name      string
+	Status    WorkflowStatus
+	Input     map[string]any
+	Results   map[string]*StepResult
+	Error     error
 	StartedAt time.Time
 }
 
@@ -76,7 +77,13 @@ type Option func(*TaskEngine)
 
 // WithConcurrency sets the max concurrent workers.
 func WithConcurrency(n int) Option {
-	return func(e *TaskEngine) { e.concurrency = n }
+	// Below 1 counts as 1 (until 29 Nov 2026, 0 made the first step wait for ever).
+	return func(e *TaskEngine) {
+		if n < 1 {
+			n = 1
+		}
+		e.concurrency = n
+	}
 }
 
 // WithRetries sets the per-step retry count.
@@ -94,8 +101,8 @@ type TaskEngine struct {
 	retries     int
 
 	// Events
-	eventMu   sync.RWMutex
-	listeners map[string][]teListenerEntry
+	eventMu        sync.RWMutex
+	listeners      map[string][]teListenerEntry
 	nextListenerID int
 }
 
@@ -134,8 +141,12 @@ type workflowState struct {
 	pauseCh  chan struct{}
 	resumeCh chan struct{}
 	paused   bool
+	failed   bool // a step has failed: no other step starts
 	done     chan struct{}
 }
+
+// errNotStarted is what a step reports when it did not start because another had failed.
+var errNotStarted = errors.New("task-engine: not started, another step failed")
 
 // New creates a TaskEngine.
 func New(opts ...Option) *TaskEngine {
@@ -160,6 +171,10 @@ func (e *TaskEngine) Define(name string, steps []Step) error {
 	stepNames := make(map[string]bool)
 
 	for _, s := range steps {
+		// Two steps with one name are refused (until 29 Nov 2026 they were merged).
+		if stepNames[s.Name] {
+			return fmt.Errorf("workflow %q has two steps named %q", name, s.Name)
+		}
 		stepNames[s.Name] = true
 		if _, ok := inDegree[s.Name]; !ok {
 			inDegree[s.Name] = 0
@@ -507,32 +522,51 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 				}
 			}
 
+			// Once a step has failed, no other step starts (until 29 Nov 2026 a step that had
+			// become ready before the failure was seen still ran).
+			ws.mu.Lock()
+			stopped := ws.failed
+			ws.mu.Unlock()
+			if stopped {
+				doneCh <- stepDone{name: s.Name, err: errNotStarted}
+				return
+			}
+
 			result := e.executeStep(ws, s)
 
 			ws.mu.Lock()
 			ws.results[s.Name] = result
 			ws.run.Results[s.Name] = result
+			if result.Error != nil {
+				ws.failed = true
+			}
 			ws.mu.Unlock()
 
 			doneCh <- stepDone{name: s.Name, err: result.Error}
 		}(step)
 	}
 
-	// Launch all initially ready steps.
+	// Run in waves, as in Python and TypeScript: every step whose dependencies have all completed
+	// starts, in the order the workflow lists them, and the next wave starts when this one has
+	// ended. Until 29 Nov 2026 Go started a step as soon as its dependencies were done, so the
+	// order, and which steps ran before a failure, differed from the other two.
 	inFlight := 0
 	completed := 0
 	total := len(ws.steps)
-
-	for _, s := range ws.steps {
-		if inDegree[s.Name] == 0 {
-			launchStep(s.Name)
-			inFlight++
+	launched := make(map[string]bool)
+	launchWave := func() {
+		for _, s := range ws.steps {
+			if !launched[s.Name] && inDegree[s.Name] == 0 {
+				launched[s.Name] = true
+				launchStep(s.Name)
+				inFlight++
+			}
 		}
 	}
+	launchWave()
 
 	var firstErr error
 
-	// Wait for steps to complete and launch newly ready ones.
 	for completed < total && inFlight > 0 {
 		select {
 		case <-ws.ctx.Done():
@@ -542,24 +576,16 @@ func (e *TaskEngine) executeDAG(ws *workflowState) error {
 			completed++
 
 			if d.err != nil {
-				if firstErr == nil {
+				if firstErr == nil && !errors.Is(d.err, errNotStarted) {
 					firstErr = d.err
 				}
-				// On error, don't launch dependents; drain remaining in-flight.
-				continue
-			}
-
-			if firstErr != nil {
-				continue // already failing, don't launch more
-			}
-
-			// Unlock dependent steps.
-			for _, dep := range dependents[d.name] {
-				inDegree[dep]--
-				if inDegree[dep] == 0 {
-					launchStep(dep)
-					inFlight++
+			} else {
+				for _, dep := range dependents[d.name] {
+					inDegree[dep]--
 				}
+			}
+			if inFlight == 0 && firstErr == nil {
+				launchWave()
 			}
 		}
 	}

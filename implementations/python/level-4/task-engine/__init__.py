@@ -67,13 +67,19 @@ def _is_err(x):
 
 # ─── Data types ───────────────────────────────────────────────────────────────
 
+# What a step gives back when it did not start because another had failed.
+_NOT_STARTED = object()
+
+
 @dataclass
 class Step:
     name: str
     fn: Optional[Callable] = None  # None for human steps
     depends_on: List[str] = field(default_factory=list)
     step_type: str = 'auto'  # 'auto', 'human', 'parallel'
-    retries: int = 0
+    # None: the engine's retries. Until 29 Nov 2026 the default was 0, read as "not set", so a
+    # step could not ask for no retries when the engine had some.
+    retries: Optional[int] = None
 
 
 @dataclass
@@ -138,7 +144,25 @@ class TaskEngine:
         self._semaphore = asyncio.Semaphore(config.concurrency)
 
     def define(self, name: str, steps: List[Step]) -> None:
-        """Register a workflow template."""
+        """Register a workflow template. Refuses two steps with one name, a dependency on a step
+        that does not exist, and a cycle, as TypeScript and Go do (until 29 Nov 2026 such a workflow
+        was accepted, and its run gave Ok with those steps never run)."""
+        names = [s.name for s in steps]
+        if len(set(names)) != len(names):
+            raise ValueError(f'Workflow {name!r}: two steps share a name')
+        known = set(names)
+        for s in steps:
+            for d in s.depends_on:
+                if d not in known:
+                    raise ValueError(f'Workflow {name!r}: step {s.name!r} depends on unknown step {d!r}')
+        done: Set[str] = set()
+        left = list(steps)
+        while left:
+            ready = [s for s in left if all(d in done for d in s.depends_on)]
+            if not ready:
+                raise ValueError(f'Workflow {name!r}: a cycle among {sorted(s.name for s in left)}')
+            done.update(s.name for s in ready)
+            left = [s for s in left if s.name not in done]
         self._workflows[name] = WorkflowDef(name=name, steps=steps)
 
     async def run(self, name: str, input_data: Any = None) -> Union[Ok, Err]:
@@ -271,6 +295,8 @@ class TaskEngine:
         completed_steps: Set[str], step_outputs: Dict[str, Any],
     ) -> Optional[Union[Ok, Err]]:
         """Process a single step's result, updating status. Returns Err on cancellation."""
+        if result is _NOT_STARTED:
+            return None
         if isinstance(result, asyncio.CancelledError):
             wf_status.steps[step.name].status = 'failed'
             wf_status.steps[step.name].error = 'Cancelled'
@@ -362,6 +388,14 @@ class TaskEngine:
                 early_return = self._handle_step_result(step, result, wf_status, completed_steps, step_outputs)
                 if early_return is not None:
                     return early_return
+            # A wave that ends with a step failed ends the workflow: nothing more starts, as in
+            # TypeScript and Go. Until 29 Nov 2026 the run went on, and a step two levels below a
+            # failed one ran (its dependency had been skipped, and skipped counted as done).
+            if any(wf_status.steps[s.name].status == 'failed' for s in ready):
+                for s in wf_def.steps:
+                    if wf_status.steps[s.name].status == 'pending':
+                        wf_status.steps[s.name].status = 'skipped'
+                return err(Exception('One or more steps failed'))
 
         # Check final status
         if any(s.status == 'failed' for s in wf_status.steps.values()):
@@ -374,14 +408,24 @@ class TaskEngine:
                 last_output = step_outputs[step.name]
         return ok(last_output)
 
-    async def _execute_step(self, run_id: str, step: Step, input_data: Any) -> Union[Ok, Err]:
-        wf_status = self._runs[run_id]
-        step_status = wf_status.steps[step.name]
+    def _a_step_failed(self, wf_status: WorkflowStatus) -> bool:
+        return any(s.status == 'failed' for s in wf_status.steps.values())
+
+    def _begin(self, run_id: str, step: Step) -> StepStatus:
+        step_status = self._runs[run_id].steps[step.name]
         step_status.status = 'running'
         step_status.started_at = time.time()
         self._emitter.emit('step:start', {'run_id': run_id, 'step': step.name})
+        return step_status
+
+    async def _execute_step(self, run_id: str, step: Step, input_data: Any) -> Union[Ok, Err]:
+        wf_status = self._runs[run_id]
+        # Once a step has failed, no other step starts (until 29 Nov 2026 the rest of its wave did).
+        if self._a_step_failed(wf_status):
+            return _NOT_STARTED
 
         if step.step_type == 'human':
+            step_status = self._begin(run_id, step)
             step_status.status = 'waiting'
             self._emitter.emit('waiting', {'run_id': run_id, 'step': step.name})
 
@@ -402,25 +446,27 @@ class TaskEngine:
                 self._inject_futures.pop(key, None)
 
         # Auto step
-        max_attempts = (step.retries or self._config.retries) + 1
+        max_attempts = (self._config.retries if step.retries is None else step.retries) + 1
         last_error = None
-
-        for attempt in range(max_attempts):
-            try:
-                async with self._semaphore:
+        # A step holds its place among the `concurrency` running ones for all its tries, and looks
+        # for a failure once it has that place.
+        async with self._semaphore:
+            if self._a_step_failed(wf_status):
+                return _NOT_STARTED
+            self._begin(run_id, step)
+            for attempt in range(max_attempts):
+                try:
                     if asyncio.iscoroutinefunction(step.fn):
                         result = await step.fn(input_data)
                     else:
                         result = step.fn(input_data)
+                    self._emitter.emit('step:complete', {'run_id': run_id, 'step': step.name, 'output': result})
+                    return ok(result)
+                except Exception as e:
+                    last_error = e
 
-                self._emitter.emit('step:complete', {'run_id': run_id, 'step': step.name, 'output': result})
-                return ok(result)
-
-            except Exception as e:
-                last_error = e
-                if attempt < max_attempts - 1:
-                    continue
-
+        # Marked failed at once, so the steps after it see the failure before they start.
+        wf_status.steps[step.name].status = 'failed'
         self._emitter.emit('step:error', {'run_id': run_id, 'step': step.name, 'error': last_error})
         return err(last_error)
 

@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 71,
-  "theorems": 830,
-  "definitions": 388,
+  "bricks": 72,
+  "theorems": 844,
+  "definitions": 405,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -12775,6 +12775,419 @@
    "used_by": [
     "L5/toolbox"
    ]
+  },
+  {
+   "id": "L4/task-engine",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "task-engine",
+   "plain": "A workflow of steps that depend on each other, run in waves",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "TEStep",
+     "full": "Uncode.L4.TEStep",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TESt",
+     "full": "Uncode.L4.TESt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TEMark",
+     "full": "Uncode.L4.TEMark",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TEResult",
+     "full": "Uncode.L4.TEResult",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TEState",
+     "full": "Uncode.L4.TEState",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tSet",
+     "full": "Uncode.L4.tSet",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tReady",
+     "full": "Uncode.L4.tReady",
+     "says": "A step is ready when it has not run and every step it depends on has completed.",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tWaveIdx",
+     "full": "Uncode.L4.tWaveIdx",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tReady"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tRunStep",
+     "full": "Uncode.L4.tRunStep",
+     "says": "One step: tried until it succeeds or the tries run out.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tWaveGo",
+     "full": "Uncode.L4.tWaveGo",
+     "says": "Run the ready steps in order; once one has failed (`stop`), the rest do not start.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tRunStep",
+      "Uncode.L4.tSet"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tWave",
+     "full": "Uncode.L4.tWave",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tWaveGo",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tAllDone",
+     "full": "Uncode.L4.tAllDone",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tAnyFailed",
+     "full": "Uncode.L4.tAnyFailed",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tRun",
+     "full": "Uncode.L4.tRun",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tAllDone",
+      "Uncode.L4.tAnyFailed",
+      "Uncode.L4.tWave",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tStart",
+     "full": "Uncode.L4.tStart",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tRunAll",
+     "full": "Uncode.L4.tRunAll",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tStart"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "tAccepted",
+     "full": "Uncode.L4.tAccepted",
+     "says": "Accepted: with no failures, the waves run every step.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tStart"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_ready_has_its_dependencies",
+     "full": "Uncode.L4.task_ready_has_its_dependencies",
+     "says": "A step that starts has not run before, and every dependency has completed.",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_retries",
+     "full": "Uncode.L4.task_retries",
+     "says": "A step is tried until it succeeds, at most `retries + 1` times: it completes when it fails no more than `retries` times, and fails otherwise.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tRunStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tWaveGo_other",
+     "full": "Uncode.L4.tWaveGo_other",
+     "says": "A wave only changes the steps it runs.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tRunStep",
+      "Uncode.L4.tSet",
+      "Uncode.L4.tWaveGo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_nothing_starts_after_a_failure",
+     "full": "Uncode.L4.task_nothing_starts_after_a_failure",
+     "says": "Once a step has failed, the steps after it in its wave do not start: no mark is added.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tWaveGo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_failure_stops",
+     "full": "Uncode.L4.task_failure_stops",
+     "says": "When the waves fail, nothing more starts: the run ends with that wave.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tAllDone",
+      "Uncode.L4.tAnyFailed",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tWave",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tRun_inv",
+     "full": "Uncode.L4.tRun_inv",
+     "says": "What every wave keeps true stays true through a whole run.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tAllDone",
+      "Uncode.L4.tAnyFailed",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tWave",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tAllDone_of",
+     "full": "Uncode.L4.tAllDone_of",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.tAllDone"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tRun_ok_all_done",
+     "full": "Uncode.L4.tRun_ok_all_done",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tAllDone",
+      "Uncode.L4.tAnyFailed",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tWave",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_ok_means_every_step_done",
+     "full": "Uncode.L4.task_ok_means_every_step_done",
+     "says": "A workflow that succeeds ran every one of its steps to completion.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tAllDone_of",
+      "Uncode.L4.tRunAll",
+      "Uncode.L4.tRun_ok_all_done",
+      "Uncode.L4.tStart"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tWave_keeps_both",
+     "full": "Uncode.L4.tWave_keeps_both",
+     "says": "Two steps that each wait for the other never run: from a state where both are pending, no wave starts either.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tWave",
+      "Uncode.L4.tWaveGo",
+      "Uncode.L4.tWaveGo_other",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "not_ready_of_dep",
+     "full": "Uncode.L4.not_ready_of_dep",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tWaveIdx",
+      "Uncode.L4.task_ready_has_its_dependencies"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tAccepted_false",
+     "full": "Uncode.L4.tAccepted_false",
+     "says": "",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.tAccepted",
+      "Uncode.L4.tAllDone_of",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tRun_ok_all_done",
+      "Uncode.L4.tStart"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_unknown_dependency_refused",
+     "full": "Uncode.L4.task_unknown_dependency_refused",
+     "says": "A step that depends on a step that does not exist never runs, so the workflow is refused.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.not_ready_of_dep",
+      "Uncode.L4.tAccepted",
+      "Uncode.L4.tAccepted_false",
+      "Uncode.L4.tReady",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tRun_inv",
+      "Uncode.L4.tStart",
+      "Uncode.L4.tWave",
+      "Uncode.L4.tWaveGo",
+      "Uncode.L4.tWaveGo_other",
+      "Uncode.L4.tWaveIdx"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "task_cycle_refused",
+     "full": "Uncode.L4.task_cycle_refused",
+     "says": "Two steps that depend on each other never run, so the workflow is refused.",
+     "uses": [
+      "Uncode.L4.TEMark",
+      "Uncode.L4.TEResult",
+      "Uncode.L4.TESt",
+      "Uncode.L4.TEState",
+      "Uncode.L4.TEStep",
+      "Uncode.L4.not_ready_of_dep",
+      "Uncode.L4.tAccepted",
+      "Uncode.L4.tAccepted_false",
+      "Uncode.L4.tRun",
+      "Uncode.L4.tRun_inv",
+      "Uncode.L4.tStart",
+      "Uncode.L4.tWave_keeps_both"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
   },
   {
    "id": "L5/toolbox",

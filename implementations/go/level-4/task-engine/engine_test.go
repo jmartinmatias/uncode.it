@@ -435,3 +435,54 @@ func TestTaskEngineList(t *testing.T) {
 		t.Errorf("expected 2 runs, got %d", len(runs))
 	}
 }
+
+// Found while writing the task engine's rules (29 Nov 2026, BUGS rows 246-253).
+func TestFixed29Nov2026(t *testing.T) {
+	ok := func(v any) func(context.Context, map[string]any) (any, error) {
+		return func(context.Context, map[string]any) (any, error) { return v, nil }
+	}
+	t.Run("two steps with one name are refused", func(t *testing.T) {
+		if err := New().Define("w", []Step{{Name: "a", Fn: ok(1)}, {Name: "a", Fn: ok(2)}}); err == nil {
+			t.Error("expected an error")
+		}
+	})
+	t.Run("concurrency 0 does not hang", func(t *testing.T) {
+		e := New(WithConcurrency(0))
+		e.Define("w", []Step{{Name: "a", Fn: ok(1)}})
+		done := make(chan error, 1)
+		go func() { _, err := e.Run(context.Background(), "w", nil); done <- err }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the run hung")
+		}
+	})
+	t.Run("steps run in waves, in the order listed", func(t *testing.T) {
+		var order []string
+		rec := func(n string) func(context.Context, map[string]any) (any, error) {
+			return func(context.Context, map[string]any) (any, error) { order = append(order, n); return n, nil }
+		}
+		e := New(WithConcurrency(1))
+		e.Define("w", []Step{{Name: "a", Fn: rec("a")}, {Name: "b", Fn: rec("b")},
+			{Name: "c", Fn: rec("c"), DependsOn: []string{"b"}}, {Name: "d", Fn: rec("d"), DependsOn: []string{"a"}}})
+		e.Run(context.Background(), "w", nil)
+		if fmt.Sprint(order) != "[a b c d]" {
+			t.Errorf("got %v", order)
+		}
+	})
+	t.Run("once a step has failed no other starts", func(t *testing.T) {
+		var ran atomic.Int32
+		e := New(WithConcurrency(1))
+		e.Define("w", []Step{
+			{Name: "a", Fn: func(context.Context, map[string]any) (any, error) { return nil, fmt.Errorf("first") }},
+			{Name: "b", Fn: func(context.Context, map[string]any) (any, error) { ran.Add(1); return 1, nil }},
+		})
+		if _, err := e.Run(context.Background(), "w", nil); err == nil || ran.Load() != 0 {
+			t.Errorf("got err %v and %d runs of b", err, ran.Load())
+		}
+	})
+}
+

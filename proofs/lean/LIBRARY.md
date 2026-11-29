@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 388 definitions and 830 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 405 definitions and 844 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1318,7 +1318,7 @@ Theorems:
 - `transformer_parallel_order_of_finishing_does_not_matter`: Whatever the order of finishing, the result filed at a position is the work done on the item at that position.
 - `transformer_parallel_gives_the_plain_map`: When every position has finished, the results read off in input order are the plain map: doing the work at once and doing it in turn give the same list.
 
-## Level 3: gate, state-machine, queue, worker
+## Level 3: all 11 bricks
 
 `import Uncode.Level3`, namespace `Uncode.L3`. 114 definitions, 133 theorems.
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper
+## Level 4: keeper, task-engine
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 22 definitions, 29 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 39 definitions, 43 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1728,6 +1728,43 @@ Theorems:
 - `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
 - Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`
+
+### task-engine: a workflow of steps that depend on each other, run in waves
+
+
+Definitions:
+
+- `TEStep`
+- `TESt`
+- `TEMark`
+- `TEResult`
+- `TEState`
+- `tSet`
+- `tReady`: A step is ready when it has not run and every step it depends on has completed.
+- `tWaveIdx`
+- `tRunStep`: One step: tried until it succeeds or the tries run out.
+- `tWaveGo`: Run the ready steps in order; once one has failed (`stop`), the rest do not start.
+- `tWave`
+- `tAllDone`
+- `tAnyFailed`
+- `tRun`
+- `tStart`
+- `tRunAll`
+- `tAccepted`: Accepted: with no failures, the waves run every step.
+
+Theorems:
+
+- `task_ready_has_its_dependencies`: A step that starts has not run before, and every dependency has completed.
+- `task_retries`: A step is tried until it succeeds, at most `retries + 1` times: it completes when it fails no more than `retries` times, and fails otherwise.
+- `tWaveGo_other`: A wave only changes the steps it runs.
+- `task_nothing_starts_after_a_failure`: Once a step has failed, the steps after it in its wave do not start: no mark is added.
+- `task_failure_stops`: When the waves fail, nothing more starts: the run ends with that wave.
+- `tRun_inv`: What every wave keeps true stays true through a whole run.
+- `task_ok_means_every_step_done`: A workflow that succeeds ran every one of its steps to completion.
+- `tWave_keeps_both`: Two steps that each wait for the other never run: from a state where both are pending, no wave starts either.
+- `task_unknown_dependency_refused`: A step that depends on a step that does not exist never runs, so the workflow is refused.
+- `task_cycle_refused`: Two steps that depend on each other never run, so the workflow is refused.
+- Without a sentence (the name says it, or it is a helper step): `tAllDone_of`, `tRun_ok_all_done`, `not_ready_of_dep`, `tAccepted_false`
 
 ## Level 5: toolbox, kept-machine
 

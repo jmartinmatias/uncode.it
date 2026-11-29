@@ -480,4 +480,218 @@ theorem keeper_without_the_lock_an_update_is_lost :
 
 end keeper
 
+/-! ## task-engine: a workflow of steps that depend on each other, run in waves
+
+A workflow is a list of steps numbered from 0; each names the steps it depends on and fails a given
+number of times before it succeeds; each may be tried `retries + 1` times. It runs in waves: every
+step not yet run whose dependencies have all completed runs, in order; once a step has failed no
+other step starts, and the workflow fails. A workflow is accepted when, with no failures,
+the waves run every step: so a dependency on a step that does not exist, or a cycle, is refused.
+Human steps, pausing and cancelling are outside the model.
+-/
+
+section taskengine
+
+structure TEStep where
+  deps : List Nat
+  fails : Nat
+
+instance : Inhabited TEStep := ⟨⟨[], 0⟩⟩
+
+inductive TESt where
+  | pending | done | failed
+  deriving DecidableEq, Repr
+
+inductive TEMark where
+  | start (i : Nat)
+  | try_ (i : Nat)
+  | done (i : Nat)
+  | fail (i : Nat)
+  deriving DecidableEq, Repr
+
+inductive TEResult where
+  | ok | failed | blocked
+  deriving DecidableEq, Repr
+
+abbrev TEState := Nat → TESt
+
+def tSet (st : TEState) (i : Nat) (x : TESt) : TEState := fun k => if k = i then x else st k
+
+/-- A step is ready when it has not run and every step it depends on has completed. -/
+def tReady (st : TEState) (s : TEStep) (i : Nat) : Bool :=
+  st i == .pending && s.deps.all (fun d => st d == .done)
+
+def tWaveIdx (steps : List TEStep) (st : TEState) : List Nat :=
+  (List.range steps.length).filter (fun i => tReady st steps[i]! i)
+
+/-- One step: tried until it succeeds or the tries run out. -/
+def tRunStep (r : Nat) (s : TEStep) (i : Nat) : List TEMark × TESt :=
+  if s.fails ≤ r then (.start i :: List.replicate (s.fails + 1) (.try_ i) ++ [.done i], .done)
+  else (.start i :: List.replicate (r + 1) (.try_ i) ++ [.fail i], .failed)
+
+/-- Run the ready steps in order; once one has failed (`stop`), the rest do not start. -/
+def tWaveGo (r : Nat) (steps : List TEStep) : List Nat → Bool → List TEMark × TEState → List TEMark × TEState
+  | [], _, acc => acc
+  | _ :: _, true, acc => acc
+  | i :: is, false, (ms, st) =>
+    let x := tRunStep r steps[i]! i
+    tWaveGo r steps is (x.2 == .failed) (ms ++ x.1, tSet st i x.2)
+
+def tWave (r : Nat) (steps : List TEStep) (st : TEState) : List TEMark × TEState :=
+  tWaveGo r steps (tWaveIdx steps st) false ([], st)
+
+def tAllDone (n : Nat) (st : TEState) : Bool := (List.range n).all (fun i => st i == .done)
+
+def tAnyFailed (n : Nat) (st : TEState) : Bool := (List.range n).any (fun i => st i == .failed)
+
+def tRun (r : Nat) (steps : List TEStep) : Nat → TEState → List TEMark × TEResult × TEState
+  | 0, st => ([], if tAllDone steps.length st then .ok else .blocked, st)
+  | fuel + 1, st =>
+    if tWaveIdx steps st = [] then ([], if tAllDone steps.length st then .ok else .blocked, st)
+    else
+      let w := tWave r steps st
+      if tAnyFailed steps.length w.2 then (w.1, .failed, w.2)
+      else
+        let rest := tRun r steps fuel w.2
+        (w.1 ++ rest.1, rest.2.1, rest.2.2)
+
+def tStart : TEState := fun _ => .pending
+
+def tRunAll (r : Nat) (steps : List TEStep) : List TEMark × TEResult × TEState :=
+  tRun r steps steps.length tStart
+
+/-- Accepted: with no failures, the waves run every step. -/
+def tAccepted (steps : List TEStep) : Bool :=
+  (tRun 0 (steps.map fun s => { s with fails := 0 }) steps.length tStart).2.1 == .ok
+
+/-- A step that starts has not run before, and every dependency has completed. -/
+theorem task_ready_has_its_dependencies (steps : List TEStep) (st : TEState) (i : Nat)
+    (h : i ∈ tWaveIdx steps st) : st i = .pending ∧ ∀ d ∈ steps[i]!.deps, st d = .done := by
+  simp only [tWaveIdx, tReady, List.mem_filter, List.mem_range, Bool.and_eq_true, beq_iff_eq,
+    List.all_eq_true] at h
+  exact ⟨h.2.1, h.2.2⟩
+
+/-- A step is tried until it succeeds, at most `retries + 1` times: it completes when it fails no
+more than `retries` times, and fails otherwise. -/
+theorem task_retries (r : Nat) (s : TEStep) (i : Nat) :
+    (s.fails ≤ r → tRunStep r s i = (.start i :: List.replicate (s.fails + 1) (.try_ i) ++ [.done i], .done)) ∧
+    (r < s.fails → tRunStep r s i = (.start i :: List.replicate (r + 1) (.try_ i) ++ [.fail i], .failed)) := by
+  refine ⟨fun h => by simp [tRunStep, h], fun h => ?_⟩
+  have : ¬ s.fails ≤ r := by omega
+  simp [tRunStep, this]
+
+/-- A wave only changes the steps it runs. -/
+theorem tWaveGo_other (r : Nat) (steps : List TEStep) : ∀ (is : List Nat) (b : Bool) (ms : List TEMark) (st : TEState) (k : Nat),
+    k ∉ is → (tWaveGo r steps is b (ms, st)).2 k = st k
+  | [], _, _, _, _, _ => rfl
+  | _ :: _, true, _, _, _, _ => rfl
+  | i :: is, false, ms, st, k, hk => by
+    simp only [List.mem_cons, not_or] at hk
+    simp only [tWaveGo]
+    rw [tWaveGo_other r steps is _ _ _ k hk.2]
+    simp [tSet, hk.1]
+
+/-- Once a step has failed, the steps after it in its wave do not start: no mark is added. -/
+theorem task_nothing_starts_after_a_failure (r : Nat) (steps : List TEStep) (is : List Nat) (acc : List TEMark × TEState) :
+    tWaveGo r steps is true acc = acc := by
+  cases is <;> rfl
+
+/-- When the waves fail, nothing more starts: the run ends with that wave. -/
+theorem task_failure_stops (r : Nat) (steps : List TEStep) (fuel : Nat) (st : TEState)
+    (hr : tWaveIdx steps st ≠ []) (hf : tAnyFailed steps.length (tWave r steps st).2 = true) :
+    tRun r steps (fuel + 1) st = ((tWave r steps st).1, .failed, (tWave r steps st).2) := by
+  simp [tRun, hr, hf]
+
+/-- What every wave keeps true stays true through a whole run. -/
+theorem tRun_inv (r : Nat) (steps : List TEStep) (Q : TEState → Prop)
+    (hQ : ∀ st, Q st → Q (tWave r steps st).2) : ∀ (fuel : Nat) (st : TEState), Q st → Q (tRun r steps fuel st).2.2
+  | 0, st, h => by simpa [tRun] using h
+  | fuel + 1, st, h => by
+    simp only [tRun]
+    split
+    · simpa using h
+    · split
+      · simpa using hQ st h
+      · exact tRun_inv r steps Q hQ fuel _ (hQ st h)
+
+theorem tAllDone_of (n : Nat) (st : TEState) (h : tAllDone n st = true) : ∀ i < n, st i = .done := by
+  intro i hi; simp [tAllDone] at h; exact h i hi
+
+theorem tRun_ok_all_done (r : Nat) (steps : List TEStep) :
+    ∀ (fuel : Nat) (st : TEState), (tRun r steps fuel st).2.1 = .ok → tAllDone steps.length (tRun r steps fuel st).2.2 = true
+  | 0, st, h => by
+    simp only [tRun] at h ⊢; split at h <;> simp_all
+  | fuel + 1, st, h => by
+    simp only [tRun] at h ⊢
+    split
+    · rename_i e; simp only [e] at h; split at h <;> simp_all
+    · rename_i e
+      simp only [e] at h
+      split
+      · rename_i f; simp [f] at h
+      · rename_i f; simp only [f] at h; exact tRun_ok_all_done r steps fuel _ h
+
+/-- A workflow that succeeds ran every one of its steps to completion. -/
+theorem task_ok_means_every_step_done (r : Nat) (steps : List TEStep) (h : (tRunAll r steps).2.1 = .ok) :
+    ∀ i < steps.length, (tRunAll r steps).2.2 i = .done :=
+  tAllDone_of _ _ (tRun_ok_all_done r steps _ _ h)
+
+/-- Two steps that each wait for the other never run: from a state where both are pending, no wave
+starts either. -/
+theorem tWave_keeps_both (r : Nat) (steps : List TEStep) (i j : Nat)
+    (hi : ∀ st : TEState, st j = .pending → i ∉ tWaveIdx steps st)
+    (hj : ∀ st : TEState, st i = .pending → j ∉ tWaveIdx steps st) (st : TEState)
+    (h : st i = .pending ∧ st j = .pending) :
+    (tWave r steps st).2 i = .pending ∧ (tWave r steps st).2 j = .pending := by
+  unfold tWave
+  rw [tWaveGo_other _ _ _ _ _ _ _ (hi st h.2), tWaveGo_other _ _ _ _ _ _ _ (hj st h.1)]
+  exact h
+
+theorem not_ready_of_dep (steps : List TEStep) (i d : Nat) (hi : i < steps.length) (hd : d ∈ steps[i].deps)
+    (st : TEState) (h : st d = .pending) : i ∉ tWaveIdx steps st := by
+  intro hm
+  have := (task_ready_has_its_dependencies steps st i hm).2 d (by simpa [hi] using hd)
+  rw [h] at this; cases this
+
+theorem tAccepted_false (steps : List TEStep) (i : Nat) (hi : i < steps.length)
+    (h : (tRun 0 (steps.map fun s => { s with fails := 0 }) steps.length tStart).2.2 i = .pending) :
+    tAccepted steps = false := by
+  unfold tAccepted
+  cases hr : (tRun 0 (steps.map fun s => { s with fails := 0 }) steps.length tStart).2.1 with
+  | ok =>
+    have := tAllDone_of _ _ (tRun_ok_all_done 0 _ _ _ hr) i (by simpa using hi)
+    rw [h] at this; cases this
+  | failed => rfl
+  | blocked => rfl
+
+/-- A step that depends on a step that does not exist never runs, so the workflow is refused. -/
+theorem task_unknown_dependency_refused (steps : List TEStep) (i d : Nat) (hi : i < steps.length)
+    (hd : d ∈ steps[i].deps) (hn : steps.length ≤ d) : tAccepted steps = false := by
+  let zs := steps.map fun s => { s with fails := 0 }
+  have hlen : zs.length = steps.length := by simp [zs]
+  have hzi : i < zs.length := by omega
+  have hzd : d ∈ zs[i].deps := by simpa [zs] using hd
+  have hdn : ∀ st : TEState, d ∉ tWaveIdx zs st := by
+    intro st hm; simp [tWaveIdx, hlen] at hm; omega
+  have keep := tRun_inv 0 zs (fun st => st d = .pending ∧ st i = .pending) (by
+    intro st ⟨h1, h2⟩
+    unfold tWave
+    rw [tWaveGo_other _ _ _ _ _ _ _ (hdn st), tWaveGo_other _ _ _ _ _ _ _ (not_ready_of_dep zs i d hzi hzd st h1)]
+    exact ⟨h1, h2⟩) zs.length tStart ⟨rfl, rfl⟩
+  exact tAccepted_false steps i hi (by simpa [hlen] using keep.2)
+
+/-- Two steps that depend on each other never run, so the workflow is refused. -/
+theorem task_cycle_refused (steps : List TEStep) (i j : Nat) (hi : i < steps.length) (hj : j < steps.length)
+    (hij : j ∈ steps[i].deps) (hji : i ∈ steps[j].deps) : tAccepted steps = false := by
+  let zs := steps.map fun s => { s with fails := 0 }
+  have hlen : zs.length = steps.length := by simp [zs]
+  have keep := tRun_inv 0 zs (fun st => st i = .pending ∧ st j = .pending) (by
+    intro st h
+    exact tWave_keeps_both 0 zs i j
+      (not_ready_of_dep zs i j (by omega) (by simpa [zs] using hij))
+      (not_ready_of_dep zs j i (by omega) (by simpa [zs] using hji)) st h) zs.length tStart ⟨rfl, rfl⟩
+  exact tAccepted_false steps i hi (by simpa [hlen] using keep.1)
+
+end taskengine
+
 end Uncode.L4

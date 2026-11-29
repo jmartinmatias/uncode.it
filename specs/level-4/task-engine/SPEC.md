@@ -50,3 +50,40 @@ Events: 'step:start', 'step:complete', 'step:error', 'workflow:complete', 'workf
 - Cancel: stops execution, marks workflow as cancelled
 - Persistent mode: workflow state survives process restarts
 - Each workflow run gets a unique ID for tracking
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`task_*` in `proofs/lean/Uncode/Level4.lean`) on a model: steps numbered from 0,
+each with the steps it depends on and a number of failures before it succeeds. The workflow runs in
+waves: every step not yet run whose dependencies have all completed runs, in the order listed.
+Human steps, pausing, cancelling and the values passed between steps are outside the model. The code
+is tested against these rules.
+- **A step starts only when it has not run and every step it depends on has completed.**
+- **A step is tried at most `retries + 1` times:** it completes when it fails no more than `retries` times, and fails otherwise.
+- **Once a step has failed, no other step starts,** and the workflow fails.
+- **A workflow that succeeds ran every one of its steps to completion.**
+- **A dependency on a step that does not exist, or two steps that depend on each other, is refused** (`define` raises, throws or returns an error).
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/task_engine_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/TaskEngineDiff.lean`), beside the engine in Python, TypeScript and Go, one step
+at a time (`concurrency` 1), with up to six steps, some missing or circular dependencies, failures
+and retries. Refused or not, the tries in order, how each step ended and the result must agree. In
+the test suite: 600 cases (125 refused, 314 with a failure), all three agree. On the code as it was
+before this round, Python disagreed in 327 cases, TypeScript in 140 and Go in 178. Five faults
+planted in the Python engine were caught: one dependency enough (5 of 600 disagreed), one try too
+many (314), the run going on after a failure (it never ends; the check stops it), no check at
+`define` (125), the rest of the wave starting after a failure (140).
+
+### Fixed (29 Nov 2026, reproduced before the fix)
+- **Python: a step two levels below a failed one ran.**
+- **Python: a missing dependency or a cycle was accepted, and the run gave Ok** with those steps never run.
+- **TypeScript: `concurrency` was never used.**
+
+### Choices made where this spec was silent (29 Nov 2026)
+- **Two steps with one name are refused.**
+- **Once a step has failed no other starts; the running ones finish; then the workflow fails** (Python ran on, Go started steps already ready, TypeScript answered before its layer ended).
+- **Waves, in all three:** a wave starts when the one before has ended. Go used to start a step as soon as its dependencies were done; a fast branch now waits for the slower steps of its wave, as it already did in Python and TypeScript.
+- **A step gets the workflow's input and its own dependencies' outputs** (TypeScript gave it every output so far). Python keeps its own shape: one dependency's output as it is, several as a dict, none: the workflow's input.
+- **A step's own `retries`, when given, wins over the engine's,** also when it is 0 (Python).
+- **Go: `concurrency` below 1 counts as 1.**
+

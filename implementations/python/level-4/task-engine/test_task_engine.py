@@ -354,3 +354,48 @@ async def test_failed_dep_skips_downstream():
     status = runs[0]
     assert status.steps['fail'].status == 'failed'
     assert status.steps['after_fail'].status == 'skipped'
+
+
+class TestFixed29Nov2026:
+    """Found while writing the task engine's rules (BUGS rows 246-253)."""
+
+    @pytest.mark.asyncio
+    async def test_a_step_below_a_failed_one_never_runs(self):
+        ran = []
+        def boom(x):
+            raise RuntimeError('a failed')
+        def mark(n):
+            return lambda x: ran.append(n)
+        e = task_engine()
+        e.define('w', [Step('a', boom), Step('b', mark('b'), depends_on=['a']), Step('c', mark('c'), depends_on=['b'])])
+        r = await e.run('w', 1)
+        assert not is_ok(r) and ran == []
+
+    def test_missing_steps_cycles_and_twin_names_are_refused(self):
+        e = task_engine()
+        for steps in ([Step('a', lambda x: x, depends_on=['nope'])],
+                      [Step('a', lambda x: x, depends_on=['b']), Step('b', lambda x: x, depends_on=['a'])],
+                      [Step('a', lambda x: x), Step('a', lambda x: x)]):
+            with pytest.raises(ValueError):
+                e.define('w', steps)
+
+    @pytest.mark.asyncio
+    async def test_a_step_can_ask_for_no_retries(self):
+        tries = []
+        def flaky(x):
+            tries.append(x)
+            raise RuntimeError('no')
+        e = task_engine(TaskEngineConfig(retries=3))
+        e.define('w', [Step('s', flaky, retries=0)])
+        await e.run('w', 1)
+        assert len(tries) == 1
+
+    @pytest.mark.asyncio
+    async def test_once_a_step_has_failed_no_other_starts(self):
+        ran = []
+        def boom(x):
+            raise RuntimeError('first')
+        e = task_engine(TaskEngineConfig(concurrency=1))
+        e.define('w', [Step('a', boom), Step('b', lambda x: ran.append('b'))])
+        await e.run('w', 1)
+        assert ran == []

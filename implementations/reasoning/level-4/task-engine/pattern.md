@@ -43,3 +43,11 @@ Writing a research paper is a task engine. Step 1 (literature review) and Step 2
 
 ## Antidote
 **reduce** — When the task engine's complexity obscures the reasoning, collapse everything into a single accumulative pass that processes inputs one at a time.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`task_*`) on a model; implementations are tested against them.
+- **Nothing starts before what it needs is finished.**
+- **A plan that cannot finish (it waits for something that is not in it, or two parts wait for each other) is refused before it starts.**
+- **When one part has failed, start nothing new;** let what is running finish, then report the failure.
+- **"Done" means every part was done.**
+

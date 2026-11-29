@@ -4,3 +4,4 @@
 //! Specs: `specs/level-4/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level4.lean`.
 
 pub mod keeper;
+pub mod task_engine;

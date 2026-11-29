@@ -103,6 +103,8 @@ export interface TaskEngine {
  */
 function validateDAG(steps: StepDefinition[]): void {
   const names = new Set(steps.map(s => s.name))
+  // Two steps with one name are refused (until 29 Nov 2026 the second hid the first).
+  if (names.size !== steps.length) throw new Error('Two steps share a name')
 
   for (const step of steps) {
     if (step.dependsOn) {
@@ -358,7 +360,10 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
       ss.attempts = attempt
       try {
         // Build input from dependent step results
-        const stepInput: Record<string, unknown> = { ...run.input, ...stepResults }
+        // The workflow's input and the outputs of the steps this one depends on, as in Go (until
+        // 29 Nov 2026 the outputs of every step that had run so far).
+        const stepInput: Record<string, unknown> = { ...run.input }
+        for (const dep of stepDef.dependsOn ?? []) stepInput[dep] = stepResults[dep]
         const result = await Promise.resolve(stepDef.fn(stepInput))
         ss.state = 'completed'
         ss.result = result
@@ -420,8 +425,17 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
           return
         }
 
-        // Execute all steps in the layer concurrently
-        const layerPromises = layer.map(async (stepName) => {
+        // Run the layer, at most `concurrency` steps at a time (until 29 Nov 2026 the option was
+        // read and never used: every step of a layer started at once).
+        // Once a step has failed, no other step starts; the ones running finish.
+        const queue = [...layer]
+        let failure: { reason: unknown } | null = null
+        const runNext = async (): Promise<void> => {
+          for (let stepName = queue.shift(); stepName !== undefined && failure === null; stepName = queue.shift()) {
+            try { await runOne(stepName) } catch (e) { if (failure === null) failure = { reason: e } }
+          }
+        }
+        const runOne = async (stepName: string): Promise<void> => {
           const stepDef = stepMap.get(stepName)!
 
           // Check if cancelled/paused before starting each step
@@ -440,9 +454,13 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
           }
 
           await executeStep(run, stepDef, stepResults)
-        })
+        }
 
-        await Promise.all(layerPromises)
+        // The whole layer ends before the workflow fails, so nothing is still running when the
+        // result comes (until 29 Nov 2026 the first failure gave the result while the rest of
+        // the layer ran on).
+        await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, layer.length)) }, () => runNext()))
+        if (failure !== null) throw (failure as { reason: unknown }).reason
       }
 
       // All steps completed
