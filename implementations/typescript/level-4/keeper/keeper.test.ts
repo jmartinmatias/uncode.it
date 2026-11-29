@@ -436,6 +436,18 @@ test('links in the inbox are not written through or read', () => {
 });
 
 
+// Added 29 Nov 2026: the save went through a fixed <log>.tmp, so a link put there by someone who could
+// write to the log's folder had the file it pointed to overwritten.
+test('a save does not write through a link at the old temporary name', () => {
+  const p = fresh();
+  const victim = join(mkdtempSync(join(tmpdir(), 'victim-')), 'victim.txt');
+  writeFileSync(victim, "the owner's file\n");
+  symlinkSync(victim, p + '.tmp');
+  request(p, RULES, 'agent:a', 'write a note', 'notes', null, T[0]);
+  return readFileSync(victim, 'utf8') === "the owner's file\n" && requests(p, RULES).length === 1;
+});
+
+
 asyncEffects().then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);

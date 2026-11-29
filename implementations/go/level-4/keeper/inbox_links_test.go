@@ -43,3 +43,18 @@ func TestLinksInTheInboxAreNotWrittenThroughOrRead(t *testing.T) {
 		t.Fatalf("submit wrote through the link: victim untouched %v, target a link %v", untouched(), isLink(target))
 	}
 }
+
+// Added 29 Nov 2026: the save went through a fixed <log>.tmp, so a link put there by someone who
+// could write to the log's folder had the file it pointed to overwritten.
+func TestASaveDoesNotWriteThroughALink(t *testing.T) {
+	p := fresh(t)
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	os.WriteFile(victim, []byte("the owner's file\n"), 0o644)
+	os.Symlink(victim, p+".tmp")
+	if _, err := Request(p, rules(t), "agent:a", "write a note", "notes", nil, ts(0)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "the owner's file\n" {
+		t.Fatalf("the save wrote through the link: %q", b)
+	}
+}

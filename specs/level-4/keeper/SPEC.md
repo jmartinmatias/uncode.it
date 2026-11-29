@@ -289,3 +289,6 @@ inbox writer who put a link there, to a file of the keeper's owner, had that fil
 JSON (shown in Python; TypeScript and Go wrote the same way). Now both are written to a new file of
 their own and renamed into place, which replaces a link instead of following it, and a link in the
 inbox is not read as a slip. Python, TypeScript and Go alike; each has a test that fails on the old code.
+The save of the log was the same (row 461): it went through a fixed `<log>.tmp`. Each save now writes
+a new file of its own, `<log>.tmp.<pid>.<random>`, created exclusively, and renames it into place;
+one left by a writer that died is swept by `clear_dead_lock` with the other leftovers.

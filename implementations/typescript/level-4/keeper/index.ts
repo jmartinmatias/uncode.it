@@ -37,15 +37,21 @@ const wrap = <T>(call: () => T): T => {
 };
 
 function writeTo(file: string, log: Chain): void {
-  const fd = openSync(file, 'w');
+  const fd = openSync(file, 'wx'); // a new file, never through a link
   writeSync(fd, JSON.stringify({ log, head: head(log) }, null, 1) + '\n');
   fsyncSync(fd);
   closeSync(fd);
 }
 
 function write(path: string, log: Chain): void {
-  const tmp = path + '.tmp';
-  writeTo(tmp, log);
+  // Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
+  const tmp = `${path}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
+  try {
+    writeTo(tmp, log);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* not made */ }
+    throw e;
+  }
   renameSync(tmp, path); // the file is the old log or the new one, never half of each
 }
 
@@ -196,7 +202,7 @@ function sweep(path: string): void {
     return;
   }
   for (const name of names) {
-    for (const prefix of [base + '.lock.', base + '.lock.clearing.', base + '.running.']) {
+    for (const prefix of [base + '.lock.', base + '.lock.clearing.', base + '.running.', base + '.tmp.']) {
       if (!name.startsWith(prefix)) continue;
       let rest = name.slice(prefix.length).split('.');
       if (prefix.endsWith('.running.')) {

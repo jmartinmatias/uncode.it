@@ -870,3 +870,19 @@ def test_links_in_the_inbox_are_not_written_through_or_read(tmp_path):
     assert k.submit(str(inbox), "agent:a", "write a note", "notes", {"text": "hi"}, at=T[0]) == sid
     assert victim.read_text() == "the owner's file\n"
     assert not os.path.islink(inbox / (sid[:16] + ".json"))
+
+
+def test_a_save_does_not_write_through_a_link_and_a_dead_writers_file_is_swept(path, tmp_path):
+    """Added 29 Nov 2026: the save went through a fixed <log>.tmp, so a link put there by someone
+    who could write to the log's folder had the file it pointed to overwritten."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("the owner's file\n")
+    os.symlink(victim, path + ".tmp")
+    k.request(path, RULES, "agent:a", "write a note", "notes", at=T[0])
+    assert victim.read_text() == "the owner's file\n" and len(k.requests(path, RULES)) == 1
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    left = f"{path}.tmp.{dead.pid}.abcdef12"
+    open(left, "w").close()
+    k.clear_dead_lock(path)  # sweeps what dead writers left
+    assert not os.path.exists(left)

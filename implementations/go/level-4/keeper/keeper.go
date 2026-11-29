@@ -48,7 +48,7 @@ func writeTo(file string, log []chain.Link) error {
 }
 
 func writeFile(file string, data []byte) error {
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // a new file, never through a link
 	if err != nil {
 		return err
 	}
@@ -62,8 +62,10 @@ func writeFile(file string, data []byte) error {
 }
 
 func write(path string, log []chain.Link) error {
-	tmp := path + ".tmp"
+	// Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
+	tmp := fmt.Sprintf("%s.tmp.%d.%08x", path, os.Getpid(), uint32(time.Now().UnixNano()))
 	if err := writeTo(tmp, log); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path) // the file is the old log or the new one, never half of each
@@ -238,7 +240,7 @@ func sweep(path string) {
 		return
 	}
 	for _, e := range entries {
-		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing.", base + ".running."} {
+		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing.", base + ".running.", base + ".tmp."} {
 			if !strings.HasPrefix(e.Name(), prefix) {
 				continue
 			}

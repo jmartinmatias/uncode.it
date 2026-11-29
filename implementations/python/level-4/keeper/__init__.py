@@ -62,7 +62,7 @@ else:
 
 # ---- the file ----
 def _write_to(file: str, log) -> None:
-    with open(file, "w", encoding="utf-8") as fh:
+    with open(file, "x", encoding="utf-8") as fh:  # a new file, never through a link
         json.dump({"log": list(log), "head": _chain.head(log)}, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
         fh.flush()
@@ -70,8 +70,16 @@ def _write_to(file: str, log) -> None:
 
 
 def _write(path: str, log) -> None:
-    tmp = path + ".tmp"
-    _write_to(tmp, log)
+    # Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
+    tmp = f"{path}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    try:
+        _write_to(tmp, log)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     os.replace(tmp, path)  # the file is the old log or the new one, never half of each
 
 
@@ -269,7 +277,7 @@ def _sweep(path: str) -> None:
     """Remove what killed writers left of their own files (`<log>.lock.<pid>.<hex>`), when that
     process is gone. A live writer's own file is left alone."""
     folder, base = os.path.split(os.path.abspath(path))
-    for prefix in (base + ".lock.", base + ".lock.clearing.", base + ".running."):
+    for prefix in (base + ".lock.", base + ".lock.clearing.", base + ".running.", base + ".tmp."):
         try:
             names = os.listdir(folder)
         except OSError:
