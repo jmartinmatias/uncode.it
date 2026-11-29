@@ -3,5 +3,6 @@
 //! JSON). What is here are the models their rules are proved on, built from the levels below.
 //! Specs: `specs/level-5/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level5.lean`.
 
+pub mod agent;
 pub mod kept_machine;
 pub mod toolbox;

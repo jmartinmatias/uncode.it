@@ -64,6 +64,17 @@ export interface SafetyConfig {
   maxTimeMs?: number
   /** Tool allowlist. If set, only these tools can be called. */
   allowedTools?: string[]
+  /** Tool denylist (added 29 Nov 2026). These tools are never called. */
+  deniedTools?: string[]
+  /** Tries after the first failed call of a tool (added 29 Nov 2026). Default 1. */
+  maxRetries?: number
+}
+
+/** A call the guardrails refused before it ran (added 29 Nov 2026). */
+export class SafetyError extends Error {
+  constructor(readonly reason: 'denied' | 'cost' | 'steps', readonly tool: string, message: string) {
+    super(message)
+  }
 }
 
 export interface AgentConfig {
@@ -115,7 +126,7 @@ type AgentEventName = keyof AgentEventMap
 type Unsubscribe = () => void
 
 export interface Agent {
-  run(task: string): Promise<{ ok: boolean; result?: unknown; error?: string }>
+  run(task: string): Promise<{ ok: boolean; result?: unknown; error?: string; safety?: { reason: 'denied' | 'cost' | 'steps'; tool: string } }>
   status(): AgentStatus
   stop(): void
   memory(): MemorySnapshot
@@ -187,6 +198,8 @@ export function agent(config: AgentConfig): Agent {
   const maxSteps = safetyConfig?.maxSteps ?? 100
   const maxTimeMs = safetyConfig?.maxTimeMs ?? 60000
   const allowedTools = safetyConfig?.allowedTools
+  const deniedTools = safetyConfig?.deniedTools ?? []
+  const maxRetries = safetyConfig?.maxRetries ?? 1
   const maxMemory = memoryConfig?.maxEntries ?? 1000
   const memoryTtl = memoryConfig?.ttlMs
 
@@ -216,7 +229,7 @@ export function agent(config: AgentConfig): Agent {
   const bus = eventBus({ persistent: true })
 
   // L4: Task engine for step execution
-  const engine = taskEngine({ retries: 1 })
+  const engine = taskEngine({ retries: 0 }) // the agent's own tries are the only ones
 
   // L4: Notification system for result delivery
   const notifications = config.notifications
@@ -291,7 +304,34 @@ export function agent(config: AgentConfig): Agent {
     return { entries, size: entries.length }
   }
 
-  // Execute a single tool call with safety checks
+  // The step's own error: the task engine reports only that a step failed.
+  let stepError: unknown = undefined
+
+  /**
+   * Refuse a call before it runs: a tool that is not allowed, one step past the step limit, or a
+   * cost past the cost limit, for this run (rules proved in Lean, Level5.lean, `agent_*`).
+   */
+  function guard(toolName: string, tool: ToolConfig): void {
+    if (allowedTools && !allowedTools.includes(toolName)) {
+      throw new SafetyError('denied', toolName, `Tool '${toolName}' is not in the allowed tools list`)
+    }
+    if (deniedTools.includes(toolName)) {
+      throw new SafetyError('denied', toolName, `Tool '${toolName}' is denied`)
+    }
+    if (stepsCompleted + 1 > maxSteps) {
+      throw new SafetyError('steps', toolName, `Step limit reached: ${maxSteps}`)
+    }
+    if (totalCost + (tool.cost ?? 0) > maxCost) {
+      throw new SafetyError('cost', toolName, `Cost limit reached: ${totalCost} + ${tool.cost ?? 0} > ${maxCost}`)
+    }
+  }
+
+  /**
+   * Call a tool, trying again after a failure. Every try is checked by the guardrails before it
+   * runs, counts as a step and costs the tool's cost. Until 29 Nov 2026 the cost and the step
+   * limits were checked after the call, so the call that passed them had already run; a failed
+   * try cost nothing; and the tries were the task engine's, one more whatever the safety said.
+   */
   async function executeTool(toolName: string, input: Record<string, unknown>): Promise<unknown> {
     const tool = toolMap.get(toolName)
     if (!tool) {
@@ -308,54 +348,31 @@ export function agent(config: AgentConfig): Agent {
       return cached.value
     }
 
-    // Safety: run through pre-built middleware chain (no per-call rebuild)
-    const start = Date.now()
-    const safetyResult = await safetyPipeline.run({ tool: toolName, input, execute: tool.execute })
-
-    if (safetyResult.kind === 'ok') {
-      const result = safetyResult.value
-      const durationMs = Date.now() - start
+    let lastError: unknown = undefined
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      guard(toolName, tool)
       const cost = tool.cost ?? 0
-
       totalCost += cost
       stepsCompleted++
-
-      // Check cost limit
-      if (totalCost > maxCost) {
-        throw new Error(`Cost limit exceeded: ${totalCost} > ${maxCost}`)
-      }
-
-      // Check step limit
-      if (stepsCompleted > maxSteps) {
-        throw new Error(`Step limit exceeded: ${stepsCompleted} > ${maxSteps}`)
-      }
-
-      emit('tool:result', { tool: toolName, result, durationMs, cost })
       emit('cost', { total: totalCost, step: cost })
 
-      // Cache result
-      toolCache.set(cacheKey, result)
-
-      // Store observation in memory
-      addMemory({
-        key: `tool:${toolName}`,
-        value: result,
-        type: 'observation',
-      })
-
-      return result
+      const start = Date.now()
+      const safetyResult = await safetyPipeline.run({ tool: toolName, input, execute: tool.execute })
+      if (safetyResult.kind === 'ok') {
+        const result = safetyResult.value
+        emit('tool:result', { tool: toolName, result, durationMs: Date.now() - start, cost })
+        toolCache.set(cacheKey, result)
+        addMemory({ key: `tool:${toolName}`, value: result, type: 'observation' })
+        return result
+      }
+      lastError = safetyResult.error
+      addMemory({ key: `error:${toolName}`, value: safetyResult.error.message, type: 'error' })
     }
-
-    addMemory({
-      key: `error:${toolName}`,
-      value: safetyResult.error.message,
-      type: 'error',
-    })
-    throw safetyResult.error
+    throw lastError
   }
 
   const agentInstance: Agent = {
-    async run(task: string): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+    async run(task: string): Promise<{ ok: boolean; result?: unknown; error?: string; safety?: { reason: 'denied' | 'cost' | 'steps'; tool: string } }> {
       if (lifecycle.state() === 'stopped') {
         return { ok: false, error: 'Agent is stopped' }
       }
@@ -369,6 +386,7 @@ export function agent(config: AgentConfig): Agent {
       startTime = Date.now()
       totalCost = 0
       stepsCompleted = 0
+      stepError = undefined
 
       // Store task in memory
       addMemory({ key: 'task', value: task, type: 'fact' })
@@ -407,7 +425,12 @@ export function agent(config: AgentConfig): Agent {
               return step.input
             }
 
-            return executeTool(step.tool, { ...step.input, ...input })
+            try {
+              return await executeTool(step.tool, { ...step.input, ...input })
+            } catch (e) {
+              stepError = e
+              throw e
+            }
           },
         }))
 
@@ -438,10 +461,13 @@ export function agent(config: AgentConfig): Agent {
         } else {
           // Attempt self-correction: re-plan with failure context
           addMemory({ key: 'failure', value: result.error.message, type: 'error' })
-          emit('error', { task, error: result.error.message })
+          const own = stepError instanceof Error ? stepError : result.error
+          emit('error', { task, error: own.message })
           lifecycle.send('DONE')
           currentTask = undefined
-          return { ok: false, error: result.error.message }
+          return stepError instanceof SafetyError
+            ? { ok: false, error: own.message, safety: { reason: stepError.reason, tool: stepError.tool } }
+            : { ok: false, error: own.message }
         }
       } catch (e) {
         const errorMsg = e instanceof Error ? e.message : String(e)

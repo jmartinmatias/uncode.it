@@ -36,3 +36,10 @@ Must NOT: Continue executing after the step limit is reached; loop without makin
 Input/Given: An agent completing any goal.
 Expected: A trace or log is produced that includes each action taken, the reasoning behind it, and the outcome.
 Must NOT: Produce a result with no record of how it was reached; suppress intermediate steps from the trace.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level5.lean` (`agent_*`) on a model; implementations are tested against them.
+- **A tool you may not use is never used,** whoever planned it, and asking for it stops the work.
+- **Check the budget before you spend, not after:** no call that would pass the cost or the step limit is made.
+- **Every attempt costs,** the failed ones too.
+- **Try a step a bounded number of times.**

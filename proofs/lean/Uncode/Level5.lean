@@ -460,4 +460,198 @@ theorem kept_key_twice_is_once (log : List Nat) (key : Nat) :
 
 end keptMachine
 
+
+/-! ## agent: a tool that is not allowed never runs, the budget and the step limit hold before every call
+
+A plan is a list of tools, one per step, run in order. Before every call of a tool the agent asks:
+is the tool allowed (the allowlist and the denylist together), would one more call pass the step
+limit, would its cost pass the cost limit. A refused tool, a step past the limit or a cost past it
+ends the run there, before the call. A call can fail; a step is tried up to `tries` times, and every
+try is a call: it counts as a step and costs the tool's cost. Whether a call fails is given: it
+depends on the tool and on how many calls of that tool came before. Planning, memory, events and
+time are outside the model.
+-/
+
+section agent
+
+structure AgCfg where
+  allowed : Nat → Bool
+  cost : Nat → Nat
+  maxCost : Nat
+  maxSteps : Nat
+  tries : Nat
+  fails : Nat → Nat → Bool
+
+inductive AgEnd where
+  | ok
+  | denied (t : Nat)
+  | overCost
+  | overSteps
+  | failed (t : Nat)
+  deriving DecidableEq
+
+structure AgSt where
+  calls : List Nat
+  spent : Nat
+
+def agCalls (st : AgSt) (t : Nat) : Nat := (st.calls.filter (· == t)).length
+
+def agCall (c : AgCfg) (st : AgSt) (t : Nat) : AgSt := ⟨st.calls ++ [t], st.spent + c.cost t⟩
+
+/-- The tries of one step: `none` when a call succeeded, else why the run ends. -/
+def agTry (c : AgCfg) : Nat → Nat → AgSt → AgSt × Option AgEnd
+  | 0, t, st => (st, some (.failed t))
+  | k + 1, t, st =>
+    if c.maxSteps < st.calls.length + 1 then (st, some .overSteps)
+    else if c.maxCost < st.spent + c.cost t then (st, some .overCost)
+    else if c.fails t (agCalls st t) then agTry c k t (agCall c st t)
+    else (agCall c st t, none)
+
+def agRun (c : AgCfg) : List Nat → AgSt → AgSt × AgEnd
+  | [], st => (st, .ok)
+  | t :: ts, st =>
+    if c.allowed t then
+      match agTry c c.tries t st with
+      | (st', none) => agRun c ts st'
+      | (st', some e) => (st', e)
+    else (st, .denied t)
+
+def agStart : AgSt := ⟨[], 0⟩
+
+theorem ag_try_calls_tool (c : AgCfg) : ∀ (k t : Nat) (st : AgSt),
+    ∃ n, (agTry c k t st).1.calls = st.calls ++ List.replicate n t ∧ n ≤ k := by
+  intro k
+  induction k with
+  | zero => intro t st; exact ⟨0, by simp [agTry], Nat.le_refl _⟩
+  | succ k ih =>
+    intro t st
+    unfold agTry
+    split
+    · exact ⟨0, by simp, Nat.zero_le _⟩
+    · split
+      · exact ⟨0, by simp, Nat.zero_le _⟩
+      · split
+        · obtain ⟨n, h, hn⟩ := ih t (agCall c st t)
+          refine ⟨n + 1, ?_, by omega⟩
+          rw [h]; simp [agCall, List.replicate_succ]
+        · exact ⟨1, by simp [agCall], by omega⟩
+
+/-- A tool that is not allowed never runs: every call in a run is of an allowed tool. -/
+theorem agent_denied_never_runs (c : AgCfg) : ∀ (ts : List Nat) (st : AgSt),
+    (∀ t ∈ st.calls, c.allowed t = true) → ∀ t ∈ (agRun c ts st).1.calls, c.allowed t = true := by
+  intro ts
+  induction ts with
+  | nil => intro st h; exact h
+  | cons x xs ih =>
+    intro st h
+    unfold agRun
+    split
+    · rename_i hx
+      obtain ⟨n, hc, _⟩ := ag_try_calls_tool c c.tries x st
+      have h' : ∀ t ∈ (agTry c c.tries x st).1.calls, c.allowed t = true := by
+        rw [hc]; intro t ht
+        rcases List.mem_append.mp ht with ht | ht
+        · exact h t ht
+        · rw [List.eq_of_mem_replicate ht]; exact hx
+      split
+      · rename_i st' heq
+        have : st' = (agTry c c.tries x st).1 := by rw [heq]
+        subst this; exact ih _ h'
+      · rename_i st' e heq
+        have : st' = (agTry c c.tries x st).1 := by rw [heq]
+        subst this; exact h'
+    · exact h
+
+theorem ag_try_budget (c : AgCfg) : ∀ (k t : Nat) (st : AgSt), st.spent ≤ c.maxCost → st.calls.length ≤ c.maxSteps →
+    (agTry c k t st).1.spent ≤ c.maxCost ∧ (agTry c k t st).1.calls.length ≤ c.maxSteps := by
+  intro k
+  induction k with
+  | zero => intro t st h1 h2; exact ⟨h1, h2⟩
+  | succ k ih =>
+    intro t st h1 h2
+    unfold agTry
+    split
+    · exact ⟨h1, h2⟩
+    · rename_i hs
+      split
+      · exact ⟨h1, h2⟩
+      · rename_i hc
+        have b1 : (agCall c st t).spent ≤ c.maxCost := by simp [agCall]; omega
+        have b2 : (agCall c st t).calls.length ≤ c.maxSteps := by simp [agCall]; omega
+        split
+        · exact ih t _ b1 b2
+        · exact ⟨b1, b2⟩
+
+/-- The budget holds before every call: a run never spends more than the cost limit and never
+makes more calls than the step limit. -/
+theorem agent_within_budget (c : AgCfg) : ∀ (ts : List Nat) (st : AgSt), st.spent ≤ c.maxCost →
+    st.calls.length ≤ c.maxSteps →
+    (agRun c ts st).1.spent ≤ c.maxCost ∧ (agRun c ts st).1.calls.length ≤ c.maxSteps := by
+  intro ts
+  induction ts with
+  | nil => intro st h1 h2; exact ⟨h1, h2⟩
+  | cons x xs ih =>
+    intro st h1 h2
+    unfold agRun
+    split
+    · obtain ⟨b1, b2⟩ := ag_try_budget c c.tries x st h1 h2
+      split
+      · rename_i st' heq
+        have : st' = (agTry c c.tries x st).1 := by rw [heq]
+        subst this; exact ih _ b1 b2
+      · rename_i st' e heq
+        have : st' = (agTry c c.tries x st).1 := by rw [heq]
+        subst this; exact ⟨b1, b2⟩
+    · exact ⟨h1, h2⟩
+
+theorem ag_try_spent (c : AgCfg) : ∀ (k t : Nat) (st : AgSt), st.spent = (st.calls.map c.cost).sum →
+    (agTry c k t st).1.spent = ((agTry c k t st).1.calls.map c.cost).sum := by
+  intro k
+  induction k with
+  | zero => intro t st h; simpa [agTry] using h
+  | succ k ih =>
+    intro t st h
+    have hc : (agCall c st t).spent = ((agCall c st t).calls.map c.cost).sum := by simp [agCall, h]
+    unfold agTry
+    split
+    · exact h
+    · split
+      · exact h
+      · split
+        · exact ih t _ hc
+        · exact hc
+
+/-- What is spent is what the calls cost: every try costs, the failed ones too. -/
+theorem agent_spent_is_the_calls (c : AgCfg) : ∀ (ts : List Nat) (st : AgSt),
+    st.spent = (st.calls.map c.cost).sum → (agRun c ts st).1.spent = ((agRun c ts st).1.calls.map c.cost).sum := by
+  intro ts
+  induction ts with
+  | nil => intro st h; exact h
+  | cons x xs ih =>
+    intro st h
+    have step : (agTry c c.tries x st).1.spent = ((agTry c c.tries x st).1.calls.map c.cost).sum :=
+      ag_try_spent c c.tries x st h
+    unfold agRun
+    split
+    · split
+      · rename_i st' heq
+        have : st' = (agTry c c.tries x st).1 := by rw [heq]
+        subst this; exact ih _ step
+      · rename_i st' e heq
+        have : st' = (agTry c c.tries x st).1 := by rw [heq]
+        subst this; exact step
+    · exact h
+
+/-- A step is tried at most `tries` times. -/
+theorem agent_tries_bounded (c : AgCfg) (t : Nat) (st : AgSt) :
+    ∃ n, (agTry c c.tries t st).1.calls = st.calls ++ List.replicate n t ∧ n ≤ c.tries :=
+  ag_try_calls_tool c c.tries t st
+
+/-- A refused tool ends the run before anything of it, or after it, runs. -/
+theorem agent_denied_ends_the_run (c : AgCfg) (t : Nat) (ts : List Nat) (st : AgSt) (h : c.allowed t = false) :
+    agRun c (t :: ts) st = (st, .denied t) := by
+  simp [agRun, h]
+
+end agent
+
 end Uncode.L5

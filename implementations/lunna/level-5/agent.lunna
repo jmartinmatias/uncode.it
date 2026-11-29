@@ -1,0 +1,23 @@
+# agent: a tool that is not allowed never runs, the budget and the step limit hold before every call.
+# This is the model the Lean proofs use (agent section of Level5.lean): a plan is a list of tools,
+# tried in order; before every call the tool must be allowed and one more call must fit the step
+# limit and the cost limit, else the run ends there; a step is tried up to `tries` times, and every
+# try counts and costs.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn calls_of(st, t) = len(filter(st.calls, x => x == t))
+fn fails(c, t, n) = let f = nth(c.tools, t).fails in n < len(f) && nth(f, n) == true
+fn call(c, st, t) = {calls: st.calls + [t], spent: st.spent + nth(c.tools, t).cost}
+fn try_step(c, st, t) = fold(range(c.tries), {done: false, end: nothing, st: st}, (a, i) => if a.done then a else if c.max_steps < len(a.st.calls) + 1 then {done: true, end: "steps", st: a.st} else if c.max_cost < a.st.spent + nth(c.tools, t).cost then {done: true, end: "cost", st: a.st} else if fails(c, t, calls_of(a.st, t)) then {done: i + 1 == c.tries, end: if i + 1 == c.tries then "failed:" + show(t) else nothing, st: call(c, a.st, t)} else {done: true, end: nothing, st: call(c, a.st, t)})
+fn run(c, plan) = fold(plan, {end: "ok", st: {calls: [], spent: 0}}, (a, t) => if a.end != "ok" then a else if nth(c.tools, t).allowed == false then {end: "denied:" + show(t), st: a.st} else let r = try_step(c, a.st, t) in {end: if r.end == nothing then "ok" else r.end, st: r.st})
+fn nat(n) = if n < 0 then 0 - n else n
+fn tool_of(x) = {allowed: x % 7 != 0, cost: x % 5, fails: map(range(x % 4), j => (x + j) % 3 == 0)}
+fn cfg(seed) = let x = nat(seed) in {max_cost: x % 20, max_steps: x % 9 + 1, tools: map(range(x % 3 + 1), i => tool_of(x * 3 + i * 11)), tries: x % 3 + 1}
+fn plan(seed) = map(range(nat(seed) % 7 + 1), k => (nat(seed) + k * 5) % (nat(seed) % 3 + 1))
+fn sum(xs) = fold(xs, 0, (a, x) => a + x)
+
+test "the third paid call would pass the limit" = run({max_cost: 10, max_steps: 5, tools: [{allowed: true, cost: 4, fails: []}], tries: 1}, [0, 0, 0]) == {end: "cost", st: {calls: [0, 0], spent: 8}}
+law denied_never_runs(seed: Int) = let c = cfg(seed) in all(run(c, plan(seed)).st.calls, t => nth(c.tools, t).allowed) proved "agent_denied_never_runs"
+law within_budget(seed: Int) = let c = cfg(seed) in let st = run(c, plan(seed)).st in st.spent <= c.max_cost && len(st.calls) <= c.max_steps proved "agent_within_budget"
+law spent_is_the_calls(seed: Int) = let c = cfg(seed) in let st = run(c, plan(seed)).st in st.spent == sum(map(st.calls, t => nth(c.tools, t).cost)) proved "agent_spent_is_the_calls"
+law tries_bounded(seed: Int, k: Int) = let c = cfg(seed) in let t = nat(k) % len(c.tools) in len(try_step(c, {calls: [], spent: 0}, t).st.calls) <= c.tries proved "agent_tries_bounded"
+law denied_ends_the_run(seed: Int) = let c = cfg(seed) in let p = plan(seed) in nth(c.tools, nth(p, 0)).allowed || run(c, p) == {end: "denied:" + show(nth(p, 0)), st: {calls: [], spent: 0}} proved "agent_denied_ends_the_run"

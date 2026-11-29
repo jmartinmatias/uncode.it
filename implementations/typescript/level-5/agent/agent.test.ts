@@ -378,6 +378,34 @@ async function run() {
     return calls.length === 1
   })
 
+  // ---- Found while writing the agent's guardrails as rules (29 Nov 2026) ----
+
+  function planned(tools: any[], steps: string[], safety: any) {
+    return agent(minimalConfig({ tools, safety,
+      planner: { plan: () => steps.map((tool, k) => ({ name: `s${k}`, tool, input: { k }, ...(k ? { dependsOn: [`s${k - 1}`] } : {}) })) } }))
+  }
+
+  await test('a call that would pass the cost limit does not run', async () => {
+    let calls = 0
+    const a = planned([{ name: 'paid', description: '', cost: 4, execute: () => { calls++; return {} } }], ['paid', 'paid', 'paid'], { maxCost: 10 })
+    const r = await a.run('t')
+    return r.ok === false && calls === 2 && a.status().totalCost === 8
+  })
+
+  await test('a denied tool never runs', async () => {
+    let ran = false
+    const a = planned([{ name: 'rm', description: '', execute: () => { ran = true; return {} } }], ['rm'], { deniedTools: ['rm'] })
+    const r = await a.run('t')
+    return r.ok === false && !ran
+  })
+
+  await test('a failed try costs and counts', async () => {
+    let n = 0
+    const a = planned([{ name: 'flaky', description: '', cost: 3, execute: () => { if (n++ === 0) throw new Error('once'); return {} } }], ['flaky'], { maxRetries: 1 })
+    const r = await a.run('t')
+    return r.ok === true && a.status().totalCost === 6 && a.status().stepsCompleted === 2
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

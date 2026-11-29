@@ -83,6 +83,15 @@ class Tool(Protocol):
     async def execute(self, input_data: Any) -> Any: ...
 
 
+class SafetyError(Exception):
+    """A call the guardrails refused before it ran. `reason` is 'denied', 'cost' or 'steps'."""
+
+    def __init__(self, reason: str, tool: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+        self.tool = tool
+
+
 @dataclass
 class SimpleTool:
     """Concrete tool implementation wrapping a callable."""
@@ -196,6 +205,9 @@ class Agent:
         self._status = AgentStatus()
         self._memory: Dict[str, MemoryEntry] = {}
         self._cost_log: List[CostEntry] = []
+        # The limits hold per run (rules proved in Lean, Level5.lean, `agent_*`).
+        self._run_cost = 0.0
+        self._run_steps = 0
 
         # Index tools by name
         self._tools: Dict[str, Any] = {}
@@ -218,6 +230,9 @@ class Agent:
             raise RuntimeError('Agent is stopped')
 
         self._status.current_task = task
+        self._run_cost = 0.0
+        self._run_steps = 0
+        self._step_error: Optional[Exception] = None
         self._event_bus.publish('agent.task', {'task': task})
 
         try:
@@ -229,6 +244,10 @@ class Agent:
             # Phase 2: Execute (ReAct loop)
             self._status.state = 'executing'
             result = await self._execute_plan(plan, task)
+            # The task engine says only that a step failed: the run's error is the step's own, so
+            # a refusal by the guardrails can be told from a tool that failed.
+            if _is_err(result) and self._step_error is not None:
+                result = _result_mod.err(self._step_error)
 
             # Phase 3: Report
             self._status.state = 'reporting'
@@ -323,8 +342,8 @@ class Agent:
         # Only the first step gets the task as explicit input; subsequent
         # steps receive None, meaning "use previous step's output".
         steps = []
-        remaining_budget = self._config.safety.max_steps - self._status.steps_completed
-        current_cost = sum(c.cost for c in self._cost_log)
+        remaining_budget = self._config.safety.max_steps - self._run_steps
+        current_cost = self._run_cost
 
         for tool_name in self._tools:
             if not self._is_tool_allowed(tool_name):
@@ -361,17 +380,6 @@ class Agent:
             if tool is None:
                 continue
 
-            # Check safety limits
-            if self._status.steps_completed >= self._config.safety.max_steps:
-                break
-
-            if sum(c.cost for c in self._cost_log) >= self._config.safety.max_cost:
-                self._event_bus.publish('cost', {
-                    'message': 'Cost limit reached',
-                    'total': sum(c.cost for c in self._cost_log),
-                })
-                break
-
             # Capture for closure
             captured_tool = tool
             captured_ps = ps
@@ -385,18 +393,26 @@ class Agent:
 
                 actual_input = _ps.input_data if _ps.input_data is not None else input_data
 
-                # Execute with retry
+                # Execute with retry. Every try is a call: it is checked against the guardrails
+                # before it runs, counts as a step and costs the tool's cost. Until 29 Nov 2026 the
+                # allowlist and the limits were applied only while the default planner made its
+                # plan, so a plan from `planner_fn` ran any tool, and no limit was checked while
+                # the plan ran; a failed try cost nothing; and the limits counted every run the
+                # agent had made, not this one.
                 last_error = None
                 for attempt in range(agent_self._config.safety.max_retries + 1):
                     try:
+                        agent_self._guard(_tool)
+                    except SafetyError as e:
+                        agent_self._step_error = e
+                        raise
+                    cost = getattr(_tool, 'cost', 0.0)
+                    agent_self._run_cost += cost
+                    agent_self._run_steps += 1
+                    agent_self._cost_log.append(CostEntry(tool=_tool.name, cost=cost))
+                    agent_self._status.steps_completed += 1
+                    try:
                         result = await _tool.execute(actual_input)
-
-                        # Track cost
-                        cost = getattr(_tool, 'cost', 0.0)
-                        agent_self._cost_log.append(CostEntry(
-                            tool=_tool.name, cost=cost,
-                        ))
-                        agent_self._status.steps_completed += 1
 
                         # Emit tool:result event (think step in ReAct)
                         agent_self._event_bus.publish('think', {
@@ -421,12 +437,14 @@ class Agent:
                             })
                             continue
 
+                agent_self._step_error = last_error
                 raise last_error
 
             te_steps.append(Step(
                 name=ps.name,
                 fn=make_step_fn,
                 depends_on=ps.depends_on,
+                retries=0,  # the agent's own tries are the only ones
             ))
 
         # Define and run workflow
@@ -435,6 +453,17 @@ class Agent:
         return await self._task_engine.run(wf_name, original_task)
 
     # -- Safety --------------------------------------------------------------
+
+    def _guard(self, tool: Any) -> None:
+        """Refuse a call before it runs: a tool that is not allowed, one step past the step limit,
+        or a cost past the cost limit, for this run."""
+        safety = self._config.safety
+        if not self._is_tool_allowed(tool.name):
+            raise SafetyError('denied', tool.name, f'tool {tool.name!r} is not allowed')
+        if self._run_steps + 1 > safety.max_steps:
+            raise SafetyError('steps', tool.name, f'step limit {safety.max_steps} reached')
+        if self._run_cost + getattr(tool, 'cost', 0.0) > safety.max_cost:
+            raise SafetyError('cost', tool.name, f'cost limit {safety.max_cost} reached')
 
     def _is_tool_allowed(self, tool_name: str) -> bool:
         """Check if tool is allowed by safety config."""
@@ -472,6 +501,7 @@ __all__ = [
     'SafetyConfig',
     'Tool',
     'SimpleTool',
+    'SafetyError',
     'PlanStep',
     'MemorySnapshot',
     'MemoryEntry',

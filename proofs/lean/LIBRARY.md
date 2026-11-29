@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 480 definitions and 898 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 488 definitions and 906 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1943,9 +1943,9 @@ Theorems:
 - `bd_dead_only_by_the_circuit`: Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.
 - Without a sentence (the name says it, or it is a helper step): `bd_eval_not_dead`
 
-## Level 5: toolbox, kept-machine
+## Level 5: toolbox, kept-machine, agent
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 21 definitions, 30 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 29 definitions, 38 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -2013,3 +2013,26 @@ Theorems:
 - `kept_at_most_one_record_per_event`: At most one record per event sent.
 - `kept_stopped_and_resumed_is_the_same_log`: Stopping anywhere and resuming gives the same log as not stopping: the records of two runs of events, the second begun where the first ended, are the records of the two runs joined.
 - `kept_key_twice_is_once`: An event sent again with its key is recorded once: the keys recorded are the toolbox's.
+
+### agent: a tool that is not allowed never runs, the budget and the step limit hold before every call
+
+
+Definitions:
+
+- `AgCfg`
+- `AgEnd`
+- `AgSt`
+- `agCalls`
+- `agCall`
+- `agTry`: The tries of one step: `none` when a call succeeded, else why the run ends.
+- `agRun`
+- `agStart`
+
+Theorems:
+
+- `agent_denied_never_runs`: A tool that is not allowed never runs: every call in a run is of an allowed tool.
+- `agent_within_budget`: The budget holds before every call: a run never spends more than the cost limit and never makes more calls than the step limit.
+- `agent_spent_is_the_calls`: What is spent is what the calls cost: every try costs, the failed ones too.
+- `agent_tries_bounded`: A step is tried at most `tries` times.
+- `agent_denied_ends_the_run`: A refused tool ends the run before anything of it, or after it, runs.
+- Without a sentence (the name says it, or it is a helper step): `ag_try_calls_tool`, `ag_try_budget`, `ag_try_spent`

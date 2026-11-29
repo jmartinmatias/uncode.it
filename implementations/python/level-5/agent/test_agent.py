@@ -413,3 +413,40 @@ class TestAgentComposability:
         result = await outer.run('hello')
         assert _ok(result)
         assert result.value == 'HELLO'
+
+
+# ─── Found while writing the agent's guardrails as rules (29 Nov 2026) ───
+
+def _planned(tools, steps, **safety):
+    plan = [PlanStep(name='s%d' % k, tool=t, input_data='x', depends_on=['s%d' % (k - 1)] if k else [])
+            for k, t in enumerate(steps)]
+    return agent_factory(AgentConfig(name='a', tools=tools, planner=PlannerConfig(planner_fn=lambda task: plan),
+                                     safety=SafetyConfig(**safety)))
+
+
+@pytest.mark.asyncio
+async def test_a_planned_tool_off_the_allowlist_never_runs():
+    ran = []
+    tools = [SimpleTool(name='ok', _fn=lambda x: x), SimpleTool(name='rm', _fn=lambda x: ran.append(x))]
+    a = _planned(tools, ['ok', 'rm'], tool_allowlist={'ok'})
+    r = await a.run('t')
+    assert type(r).__name__ == 'Err' and ran == []
+
+
+@pytest.mark.asyncio
+async def test_the_cost_limit_holds_while_the_plan_runs():
+    calls = []
+    tools = [SimpleTool(name='paid', _fn=lambda x: calls.append(x), cost=4)]
+    a = _planned(tools, ['paid', 'paid', 'paid'], max_cost=10)
+    await a.run('t')
+    assert len(calls) == 2 and a.status().total_cost == 8
+
+
+@pytest.mark.asyncio
+async def test_the_limits_are_per_run():
+    calls = []
+    tools = [SimpleTool(name='one', _fn=lambda x: calls.append(1) or x), SimpleTool(name='two', _fn=lambda x: calls.append(2) or x)]
+    a = agent_factory(AgentConfig(name='a', tools=tools, safety=SafetyConfig(max_steps=2)))
+    await a.run('t')
+    await a.run('t')
+    assert calls == [1, 2, 1, 2]

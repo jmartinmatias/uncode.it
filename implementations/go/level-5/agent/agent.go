@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -59,6 +60,37 @@ func (t *ToolFunc) Execute(ctx context.Context, input map[string]any) (any, erro
 // --- Planner Interface ---
 
 // Step represents a planned action.
+// Coster is a tool with its own cost per call (added 29 Nov 2026). A tool that is not a Coster
+// costs 0.01 a call.
+type Coster interface {
+	Cost() float64
+}
+
+// CostedTool gives a tool a cost per call.
+type CostedTool struct {
+	Tool
+	Price float64
+}
+
+// Cost is the price of one call.
+func (t CostedTool) Cost() float64 { return t.Price }
+
+func toolCost(t Tool) float64 {
+	if c, ok := t.(Coster); ok {
+		return c.Cost()
+	}
+	return 0.01
+}
+
+// SafetyError is a call the guardrails refused before it ran: Reason is "denied", "cost" or "steps".
+type SafetyError struct {
+	Reason string
+	Tool   string
+	Msg    string
+}
+
+func (e *SafetyError) Error() string { return e.Msg }
+
 type Step struct {
 	ID        string
 	ToolName  string
@@ -101,6 +133,7 @@ type SafetyConfig struct {
 	MaxDuration    time.Duration // max time per task
 	AllowedTools   []string      // tool allowlist (empty = all)
 	ForbiddenTools []string      // tool denylist
+	MaxRetries     int           // tries after a failed call of a tool (added 29 Nov 2026)
 }
 
 // Config configures an Agent.
@@ -126,19 +159,19 @@ type StepResult struct {
 
 // TaskResult records the outcome of a full task.
 type TaskResult struct {
-	Task    string
-	Steps   []StepResult
-	Output  any
-	Error   error
-	Cost    float64
+	Task     string
+	Steps    []StepResult
+	Output   any
+	Error    error
+	Cost     float64
 	Duration time.Duration
 }
 
 // AgentStatus reports the agent's current status.
 type AgentStatus struct {
-	State      AgentState
-	TasksRun   int64
-	TotalCost  float64
+	State       AgentState
+	TasksRun    int64
+	TotalCost   float64
 	CurrentTask string
 }
 
@@ -204,6 +237,9 @@ type Agent struct {
 	tasksRun  int64
 	totalCost float64
 	costMu    sync.Mutex
+	// This run's spending and calls: the limits hold per task (rules proved in Lean, Level5.lean).
+	runCost     float64
+	runSteps    int
 	currentTask string
 
 	// Lifecycle
@@ -244,6 +280,9 @@ func (a *Agent) Run(ctx context.Context, task string) (*TaskResult, error) {
 	a.state = StatePlanning
 	a.currentTask = task
 	a.mu.Unlock()
+	a.costMu.Lock()
+	a.runCost, a.runSteps = 0, 0
+	a.costMu.Unlock()
 
 	start := time.Now()
 
@@ -273,14 +312,6 @@ func (a *Agent) Run(ctx context.Context, task string) (*TaskResult, error) {
 	a.events.emit("plan", map[string]any{"task": task, "steps": len(plan.Steps)})
 
 	// Safety: check step count.
-	if len(plan.Steps) > a.config.Safety.MaxSteps {
-		err := fmt.Errorf("plan exceeds max steps (%d > %d)", len(plan.Steps), a.config.Safety.MaxSteps)
-		a.mu.Lock()
-		a.state = StateError
-		a.mu.Unlock()
-		a.events.emit("error", err)
-		return &TaskResult{Task: task, Error: err, Duration: time.Since(start)}, err
-	}
 
 	// Execute.
 	a.mu.Lock()
@@ -397,6 +428,10 @@ func (a *Agent) executePlan(ctx context.Context, task string, plan *Plan, startT
 				if firstErr == nil {
 					firstErr = d.err
 				}
+				var refused *SafetyError
+				if errors.As(d.err, &refused) {
+					continue // a refusal by the guardrails ends the run: no re-planning around it
+				}
 				// Attempt self-correction via replanning.
 				snapshot := a.Memory()
 				newPlan, replanErr := a.config.Planner.Replan(ctx, task, d.id, d.err, snapshot)
@@ -457,53 +492,18 @@ func (a *Agent) executeStep(ctx context.Context, step Step, results map[string]*
 	start := time.Now()
 
 	a.events.emit("tool:call", map[string]any{
-		"step": step.ID,
-		"tool": step.ToolName,
+		"step":  step.ID,
+		"tool":  step.ToolName,
 		"input": step.Input,
 	})
 
 	// Safety: check tool allowlist.
-	if err := a.checkToolAllowed(step.ToolName); err != nil {
-		result := &StepResult{
-			StepID:   step.ID,
-			ToolName: step.ToolName,
-			Input:    step.Input,
-			Error:    err,
-			Duration: time.Since(start),
-		}
-		a.events.emit("tool:result", map[string]any{"step": step.ID, "error": err})
-		return result
-	}
-
-	// Safety: check cost limit.
-	a.costMu.Lock()
-	if a.config.Safety.MaxCost > 0 && a.totalCost >= a.config.Safety.MaxCost {
-		a.costMu.Unlock()
-		err := fmt.Errorf("cost limit exceeded (%.2f >= %.2f)", a.totalCost, a.config.Safety.MaxCost)
-		return &StepResult{
-			StepID:   step.ID,
-			ToolName: step.ToolName,
-			Input:    step.Input,
-			Error:    err,
-			Duration: time.Since(start),
-		}
-	}
-	a.costMu.Unlock()
-
-	// Look up tool.
 	tool, ok := a.tools[step.ToolName]
 	if !ok {
 		err := fmt.Errorf("tool %q not found", step.ToolName)
-		return &StepResult{
-			StepID:   step.ID,
-			ToolName: step.ToolName,
-			Input:    step.Input,
-			Error:    err,
-			Duration: time.Since(start),
-		}
+		return &StepResult{StepID: step.ID, ToolName: step.ToolName, Input: step.Input, Error: err, Duration: time.Since(start)}
 	}
 
-	// Enrich input with dependency outputs.
 	input := make(map[string]any)
 	for k, v := range step.Input {
 		input[k] = v
@@ -516,37 +516,55 @@ func (a *Agent) executeStep(ctx context.Context, step Step, results map[string]*
 	}
 	mu.Unlock()
 
-	// Execute tool with panic recovery.
+	// Every try is checked by the guardrails before it runs, counts as a step and costs the tool's
+	// cost. Until 29 Nov 2026 every call cost 0.01 whatever the tool, the cost limit compared only
+	// the cost of the tasks before this one, the step limit compared only the length of the plan,
+	// and a failed call was not tried again.
 	var output any
 	var execErr error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				execErr = fmt.Errorf("tool %q panic: %v", step.ToolName, r)
-			}
+	spent := 0.0
+	for attempt := 0; attempt <= a.config.Safety.MaxRetries; attempt++ {
+		cost := toolCost(tool)
+		if err := a.reserve(step.ToolName, cost); err != nil {
+			a.events.emit("tool:result", map[string]any{"step": step.ID, "error": err})
+			return &StepResult{StepID: step.ID, ToolName: step.ToolName, Input: step.Input, Error: err, Duration: time.Since(start), Cost: spent}
+		}
+		spent += cost
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					execErr = fmt.Errorf("tool %q panic: %v", step.ToolName, r)
+				}
+			}()
+			output, execErr = tool.Execute(ctx, input)
 		}()
-		output, execErr = tool.Execute(ctx, input)
-	}()
-
-	stepCost := 0.01 // base cost per tool call
-	result := &StepResult{
-		StepID:   step.ID,
-		ToolName: step.ToolName,
-		Input:    step.Input,
-		Output:   output,
-		Error:    execErr,
-		Duration: time.Since(start),
-		Cost:     stepCost,
+		a.events.emit("tool:result", map[string]any{"step": step.ID, "output": output, "error": execErr, "cost": cost})
+		if execErr == nil {
+			break
+		}
 	}
 
-	a.events.emit("tool:result", map[string]any{
-		"step":   step.ID,
-		"output": output,
-		"error":  execErr,
-		"cost":   stepCost,
-	})
+	return &StepResult{StepID: step.ID, ToolName: step.ToolName, Input: step.Input, Output: output, Error: execErr,
+		Duration: time.Since(start), Cost: spent}
+}
 
-	return result
+// reserve refuses a call before it runs (a tool that is not allowed, one step past the step limit,
+// a cost past the cost limit), else counts it against this run's limits. MaxCost 0 is no limit.
+func (a *Agent) reserve(name string, cost float64) error {
+	if err := a.checkToolAllowed(name); err != nil {
+		return &SafetyError{Reason: "denied", Tool: name, Msg: err.Error()}
+	}
+	a.costMu.Lock()
+	defer a.costMu.Unlock()
+	if a.runSteps+1 > a.config.Safety.MaxSteps {
+		return &SafetyError{Reason: "steps", Tool: name, Msg: fmt.Sprintf("max steps reached (%d)", a.config.Safety.MaxSteps)}
+	}
+	if a.config.Safety.MaxCost > 0 && a.runCost+cost > a.config.Safety.MaxCost {
+		return &SafetyError{Reason: "cost", Tool: name, Msg: fmt.Sprintf("cost limit exceeded (%.2f + %.2f > %.2f)", a.runCost, cost, a.config.Safety.MaxCost)}
+	}
+	a.runSteps++
+	a.runCost += cost
+	return nil
 }
 
 func (a *Agent) checkToolAllowed(name string) error {

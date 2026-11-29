@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 78,
-  "theorems": 898,
-  "definitions": 480,
+  "bricks": 79,
+  "theorems": 906,
+  "definitions": 488,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -15368,6 +15368,201 @@
     "L3/state-machine",
     "L5/toolbox"
    ],
+   "used_by": []
+  },
+  {
+   "id": "L5/agent",
+   "level": "5",
+   "file": "Uncode/Level5.lean",
+   "title": "agent",
+   "plain": "A tool that is not allowed never runs, the budget and the step limit hold before every call",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "AgCfg",
+     "full": "Uncode.L5.AgCfg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "AgEnd",
+     "full": "Uncode.L5.AgEnd",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "AgSt",
+     "full": "Uncode.L5.AgSt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "agCalls",
+     "full": "Uncode.L5.agCalls",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "agCall",
+     "full": "Uncode.L5.agCall",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "agTry",
+     "full": "Uncode.L5.agTry",
+     "says": "The tries of one step: `none` when a call succeeded, else why the run ends.",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agCall",
+      "Uncode.L5.agCalls"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "agRun",
+     "full": "Uncode.L5.agRun",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "agStart",
+     "full": "Uncode.L5.agStart",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ag_try_calls_tool",
+     "full": "Uncode.L5.ag_try_calls_tool",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agCall",
+      "Uncode.L5.agCalls",
+      "Uncode.L5.agTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "agent_denied_never_runs",
+     "full": "Uncode.L5.agent_denied_never_runs",
+     "says": "A tool that is not allowed never runs: every call in a run is of an allowed tool.",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agRun",
+      "Uncode.L5.agTry",
+      "Uncode.L5.ag_try_calls_tool"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ag_try_budget",
+     "full": "Uncode.L5.ag_try_budget",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agCall",
+      "Uncode.L5.agCalls",
+      "Uncode.L5.agTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "agent_within_budget",
+     "full": "Uncode.L5.agent_within_budget",
+     "says": "The budget holds before every call: a run never spends more than the cost limit and never makes more calls than the step limit.",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agRun",
+      "Uncode.L5.agTry",
+      "Uncode.L5.ag_try_budget"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ag_try_spent",
+     "full": "Uncode.L5.ag_try_spent",
+     "says": "",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agCall",
+      "Uncode.L5.agCalls",
+      "Uncode.L5.agTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "agent_spent_is_the_calls",
+     "full": "Uncode.L5.agent_spent_is_the_calls",
+     "says": "What is spent is what the calls cost: every try costs, the failed ones too.",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agRun",
+      "Uncode.L5.agTry",
+      "Uncode.L5.ag_try_spent"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "agent_tries_bounded",
+     "full": "Uncode.L5.agent_tries_bounded",
+     "says": "A step is tried at most `tries` times.",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agTry",
+      "Uncode.L5.ag_try_calls_tool"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "agent_denied_ends_the_run",
+     "full": "Uncode.L5.agent_denied_ends_the_run",
+     "says": "A refused tool ends the run before anything of it, or after it, runs.",
+     "uses": [
+      "Uncode.L5.AgCfg",
+      "Uncode.L5.AgEnd",
+      "Uncode.L5.AgSt",
+      "Uncode.L5.agRun",
+      "Uncode.L5.agTry"
+     ]
+    }
+   ],
+   "builds_on": [],
    "used_by": []
   }
  ]

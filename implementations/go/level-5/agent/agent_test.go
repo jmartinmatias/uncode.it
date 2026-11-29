@@ -83,7 +83,7 @@ func toFloat(v any) (float64, bool) {
 // --- Test Planner ---
 
 type testPlanner struct {
-	steps   []Step
+	steps       []Step
 	replanSteps []Step
 }
 
@@ -676,5 +676,61 @@ func TestMaxCostLimit(t *testing.T) {
 	result, _ := a.Run(context.Background(), "second")
 	if result.Error == nil {
 		t.Error("expected cost limit error on second run")
+	}
+}
+
+// ─── Found while writing the agent's guardrails as rules (29 Nov 2026) ───
+
+func chain(tools ...string) []Step {
+	var steps []Step
+	for k, tool := range tools {
+		s := Step{ID: fmt.Sprintf("s%d", k), ToolName: tool}
+		if k > 0 {
+			s.DependsOn = []string{fmt.Sprintf("s%d", k-1)}
+		}
+		steps = append(steps, s)
+	}
+	return steps
+}
+
+func counting(name string, n *int) Tool {
+	return &ToolFunc{ToolName: name, Fn: func(ctx context.Context, in map[string]any) (any, error) {
+		*n++
+		return "ok", nil
+	}}
+}
+
+func TestTheCostLimitHoldsWithinATask(t *testing.T) {
+	n := 0
+	a := New(Config{Name: "a", Tools: []Tool{CostedTool{Tool: counting("paid", &n), Price: 4}},
+		Planner: &testPlanner{steps: chain("paid", "paid", "paid")}, Safety: SafetyConfig{MaxCost: 10}})
+	r, err := a.Run(context.Background(), "t")
+	if err == nil || n != 2 || r.Cost != 8 {
+		t.Fatalf("calls %d, cost %v, err %v", n, r.Cost, err)
+	}
+}
+
+func TestTheStepLimitCountsCallsNotThePlan(t *testing.T) {
+	n := 0
+	a := New(Config{Name: "a", Tools: []Tool{counting("one", &n)},
+		Planner: &testPlanner{steps: chain("one", "one", "one")}, Safety: SafetyConfig{MaxSteps: 2}})
+	_, err := a.Run(context.Background(), "t")
+	if err == nil || n != 2 {
+		t.Fatalf("calls %d, err %v", n, err)
+	}
+}
+
+func TestAFailedCallIsTriedAgain(t *testing.T) {
+	n := 0
+	flaky := &ToolFunc{ToolName: "flaky", Fn: func(ctx context.Context, in map[string]any) (any, error) {
+		n++
+		if n == 1 {
+			return nil, fmt.Errorf("once")
+		}
+		return "ok", nil
+	}}
+	a := New(Config{Name: "a", Tools: []Tool{flaky}, Planner: &testPlanner{steps: chain("flaky")}, Safety: SafetyConfig{MaxRetries: 1}})
+	if _, err := a.Run(context.Background(), "t"); err != nil || n != 2 {
+		t.Fatalf("calls %d, err %v", n, err)
 	}
 }
