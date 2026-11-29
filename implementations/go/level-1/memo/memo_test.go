@@ -98,7 +98,10 @@ func TestMemoWithNilPointer(t *testing.T) {
 
 func TestMemoWithKeyFn(t *testing.T) {
 	t.Run("S4: custom key function by id", func(t *testing.T) {
-		type obj struct{ ID int; X int }
+		type obj struct {
+			ID int
+			X  int
+		}
 		fn := MemoKey(
 			func(o obj) int { return o.X * 2 },
 			func(o obj) string { return DefaultKeyFn(o.ID) },

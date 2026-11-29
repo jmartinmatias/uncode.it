@@ -85,7 +85,10 @@ func TestReduceInto(t *testing.T) {
 	})
 
 	t.Run("S7: reduceInto with objects", func(t *testing.T) {
-		type kv struct{ key string; val int }
+		type kv struct {
+			key string
+			val int
+		}
 		fn := ReduceInto(func(acc map[string]int, item kv, _ int) map[string]int {
 			result := make(map[string]int)
 			for k, v := range acc {

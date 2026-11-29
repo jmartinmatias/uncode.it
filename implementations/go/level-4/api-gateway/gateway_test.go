@@ -357,4 +357,3 @@ func TestFixed29Nov2026(t *testing.T) {
 		t.Errorf("after the window: %d", w.Code)
 	}
 }
-

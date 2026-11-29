@@ -341,7 +341,6 @@ func TestFixed29Nov2026(t *testing.T) {
 	})
 }
 
-
 // Added 29 Nov 2026 (BUGS rows 274, 275).
 func TestSecretsAndPasswords(t *testing.T) {
 	t.Run("the password hash is PBKDF2-HMAC-SHA256 (RFC 7914 vector)", func(t *testing.T) {

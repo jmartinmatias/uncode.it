@@ -67,7 +67,7 @@ test('act runs the effect once, with start on disk first', () => {
 });
 test('an effect that fails is recorded and final', () => {
   const p = fresh(); const rid = request(p, RULES, 'agent:a', 'write a note', 'notes', null, T[0]);
-  const out = act(p, RULES, rid, () => { throw new Error('disk full'); }, T[1]);
+  const out = act(p, RULES, rid, (): unknown => { throw new Error('disk full'); }, T[1]);
   return !out.ok && out.reason === 'disk full' && find(p, RULES, rid).status === 'failed' && audit(p, RULES).ok &&
     why(() => act(p, RULES, rid, () => 1, T[2])).includes('failed, not allowed');
 });

@@ -40,10 +40,10 @@ type HistorySource interface {
 
 // Theme is a recurring pattern identified across episodes.
 type Theme struct {
-	Name       string   `json:"name"`
-	Episodes   []string `json:"episodes"`
-	Frequency  int      `json:"frequency"`
-	Sentiment  string   `json:"sentiment"`
+	Name      string   `json:"name"`
+	Episodes  []string `json:"episodes"`
+	Frequency int      `json:"frequency"`
+	Sentiment string   `json:"sentiment"`
 }
 
 // Arc represents a narrative arc — a coherent sequence of episodes
@@ -70,10 +70,10 @@ type Chronicle struct {
 
 // Status reports narrative engine state.
 type Status struct {
-	Sources          int `json:"sources"`
-	TotalChronicles  int `json:"total_chronicles"`
-	TotalThemes      int `json:"total_themes"`
-	TotalArcs        int `json:"total_arcs"`
+	Sources         int `json:"sources"`
+	TotalChronicles int `json:"total_chronicles"`
+	TotalThemes     int `json:"total_themes"`
+	TotalArcs       int `json:"total_arcs"`
 }
 
 // Event represents a narrative lifecycle event.

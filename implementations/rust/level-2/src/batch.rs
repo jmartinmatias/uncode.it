@@ -48,7 +48,7 @@ mod tests {
             for size in 1..=45usize {
                 let cs = batch(&items, size);
                 assert_eq!(cs.concat(), items); // batch_loses_nothing
-                assert_eq!(cs.len(), (length + size - 1) / size); // batch_number_of_chunks
+                assert_eq!(cs.len(), length.div_ceil(size)); // batch_number_of_chunks
                 for (k, c) in cs.iter().enumerate() {
                     assert!(!c.is_empty() && c.len() <= size); // none empty, none too big
                     assert_eq!(c[0], k * size); // batch_kth_chunk

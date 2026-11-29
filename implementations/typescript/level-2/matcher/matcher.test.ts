@@ -190,7 +190,7 @@ async function run() {
   })
   await test('R3: a value pattern fits that value and no other, and is the test "is it this value?"', () => {
     const byValue = matcher<unknown, string>().when(5, () => 'five').otherwise(() => 'no').build()
-    const byTest = matcher<unknown, string>().when(x => Object.is(x, 5), () => 'five').otherwise(() => 'no').build()
+    const byTest = matcher<unknown, string>().when((x: unknown) => Object.is(x, 5), () => 'five').otherwise(() => 'no').build()
     return [5, 6, '5', NaN, null].every(v => byValue(v) === byTest(v)) && byValue(5) === 'five' && byValue('5') === 'no'
       && matcher<number, string>().when(NaN, () => 'nan').otherwise(() => 'no').build()(NaN) === 'nan'
   })

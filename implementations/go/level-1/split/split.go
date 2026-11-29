@@ -72,4 +72,3 @@ func SplitConcurrent[T, R any](fns ...func(T) (R, error)) func(T) ([]R, error) {
 		return out, nil
 	}
 }
-

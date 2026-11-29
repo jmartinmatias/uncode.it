@@ -61,9 +61,9 @@ type Cache[K comparable, V any] struct {
 	onEvict    func(K, V)
 
 	// event subscriptions
-	subMu   sync.RWMutex
-	subs    map[string][]subscription[K, V]
-	nextID  int
+	subMu  sync.RWMutex
+	subs   map[string][]subscription[K, V]
+	nextID int
 
 	// time source (for testing)
 	now func() time.Time

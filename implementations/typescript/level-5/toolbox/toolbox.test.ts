@@ -260,7 +260,7 @@ async function run() {
 
   await test('an unknown tool option is refused, not dropped', async () => {
     const p = fresh();
-    const said = await why(() => toolbox(p, RULES, 'agent:a', { note: { fn: (a) => a, rule: 'free', attempts: 3, wait: 200 } as unknown as Tool }));
+    const said = await why(() => toolbox(p, RULES, 'agent:a', { note: { fn: (a: unknown) => a, rule: 'free', attempts: 3, wait: 200 } as unknown as Tool }));
     return said.includes("unknown option 'wait'") && said.includes('waitMs');
   });
 

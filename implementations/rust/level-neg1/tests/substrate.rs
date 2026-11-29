@@ -86,6 +86,7 @@ fn c6_concurrency() {
 }
 
 #[test]
+#[allow(clippy::vec_init_then_push)] // the pushes one by one are what is shown
 fn c7_ordered_lists() {
     let mut xs = Vec::new();
     xs.push(3);

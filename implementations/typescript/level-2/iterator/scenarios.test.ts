@@ -62,7 +62,7 @@ async function run() {
     const it = map(iterator([1, 2, 3]), x => { count++; return x * 2 })
     if (count !== 0) return false
     it.next()
-    return count === 1
+    return (count as number) === 1
   })
 
   // S8: filter selects matching elements

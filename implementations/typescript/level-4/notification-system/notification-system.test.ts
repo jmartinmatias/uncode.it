@@ -616,7 +616,7 @@ async function run() {
     r.setNow(new Date(2026, 10, 30, 6, 59).getTime()); await r.ns.runDue()
     if (r.got.length !== 0) return false
     r.setNow(new Date(2026, 10, 30, 7, 0).getTime()); await r.ns.runDue(); await r.ns.runDue()
-    return r.got.length === 1 && r.got[0]!.to === 'u'
+    return (r.got.length as number) === 1 && r.got[0]!.to === 'u'
   })
 
   await test('a schedule a month ahead does not fire at once', async () => {

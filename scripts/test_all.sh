@@ -7,7 +7,11 @@
 cd "$(dirname "$0")/.." || exit 1
 PY=$(command -v python3 || command -v python)
 
-t_typescript() { for dir in implementations/typescript/level-*/*/; do
+# Each group also runs the language's own static check (29 Nov 2026): tsx runs TypeScript without
+# looking at its types, and nothing ran go vet, gofmt or clippy, so 35 type errors (a pipe that took
+# no typed function, a test whose option was dropped) and a dozen lint faults had gone unseen.
+t_typescript() { npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
+    for dir in implementations/typescript/level-*/*/; do
     if ls "$dir"*.test.ts >/dev/null 2>&1; then npx tsx "$dir"*.test.ts || return 1; fi; done; }
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio"; return 1; }
     "$PY" -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap \
@@ -19,9 +23,13 @@ t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "pyt
     done
     # The first program written with the bricks from outside: it must keep working.
     "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }; }
-t_go() { find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
+t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] || { echo "go: not gofmt-formatted:"; echo "$bad"; return 1; }
+    find implementations/go scripts -name go.mod -exec dirname {} \; | sort -u | while read -r d; do
+    (cd "$d" && go vet ./...) || { echo "go: vet failed in $d"; exit 1; }; done || return 1
+    find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go test ./...) || exit 1; done; }
-t_rust() { cargo test --manifest-path implementations/rust/Cargo.toml; }
+t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
+    cargo test --manifest-path implementations/rust/Cargo.toml; }
 t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna; }
 t_readme() { "$PY" scripts/check_readme_counts.py; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }

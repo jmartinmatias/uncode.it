@@ -162,11 +162,11 @@ func TestMapErr(t *testing.T) {
 	}
 
 	tests := []struct {
-		name     string
-		r        Result[int, string]
-		wantOk   bool
-		wantErr  string
-		wantVal  int
+		name    string
+		r       Result[int, string]
+		wantOk  bool
+		wantErr string
+		wantVal int
 	}{
 		{"mapErr on err transforms", Err[int, string]("fail"), false, "FAIL", 0},
 		{"mapErr on ok passes through", Ok[int, string](5), true, "", 5},

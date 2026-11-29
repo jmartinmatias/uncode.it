@@ -39,7 +39,7 @@ pub fn run(retries: u32, steps: &[Step]) -> (Outcome, Vec<End>, Vec<usize>) {
         for i in ready {
             let s = &steps[i];
             let ok = s.fails <= retries;
-            tries.extend(std::iter::repeat(i).take((if ok { s.fails } else { retries } + 1) as usize));
+            tries.extend(std::iter::repeat_n(i, (if ok { s.fails } else { retries } + 1) as usize));
             st[i] = if ok { End::Done } else { End::Failed };
             if !ok {
                 return (Outcome::Failed, st, tries);
@@ -63,7 +63,7 @@ mod tests {
     fn steps(seed: u64, n: usize) -> Vec<Step> {
         (0..n)
             .map(|i| Step {
-                deps: (0..n).filter(|&d| d != i && (seed / (d as u64 + 1) + i as u64 * 7) % 4 == 0).collect(),
+                deps: (0..n).filter(|&d| d != i && (seed / (d as u64 + 1) + i as u64 * 7).is_multiple_of(4)).collect(),
                 fails: ((seed + i as u64 * 3) % 4) as u32,
             })
             .collect()
@@ -77,10 +77,11 @@ mod tests {
             for r in 0..3u32 {
                 let (out, st, tries) = run(r, &ss);
                 let first = |i: usize| tries.iter().position(|&t| t == i);
+                #[allow(clippy::needless_range_loop)] // i is a step's id as well as its place
                 for i in 0..n {
                     // task_ready_has_its_dependencies
                     if let Some(p) = first(i) {
-                        assert!(ss[i].deps.iter().all(|&d| st[d] == End::Done && first(d).map_or(false, |q| q < p)));
+                        assert!(ss[i].deps.iter().all(|&d| st[d] == End::Done && first(d).is_some_and(|q| q < p)));
                     }
                     // task_retries
                     assert!(tries.iter().filter(|&&t| t == i).count() as u32 <= r + 1);

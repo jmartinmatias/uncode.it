@@ -11,7 +11,7 @@ pub struct Entry {
 }
 
 fn live(now: u32, e: &Entry) -> bool {
-    e.exp.map_or(true, |u| now <= u)
+    e.exp.is_none_or(|u| now <= u)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -77,7 +77,7 @@ mod tests {
 
     fn req(seed: u64, i: u64) -> Req {
         let x = seed * 7 + i * 11;
-        Req { t: i * (seed % 4), client: (x % 3) as u32, user: if x % 6 == 0 { None } else { Some((x % 2 + 1) as u32) }, get: x % 4 != 0, path: (x % 5) as u32 }
+        Req { t: i * (seed % 4), client: (x % 3) as u32, user: if x.is_multiple_of(6) { None } else { Some((x % 2 + 1) as u32) }, get: !x.is_multiple_of(4), path: (x % 5) as u32 }
     }
 
     #[test]

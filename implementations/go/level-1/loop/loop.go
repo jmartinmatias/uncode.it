@@ -88,4 +88,3 @@ func IterateUntilReport[T any](step func(T) T, done func(T) bool, maxIter ...int
 		return Report[T]{State: state, Done: done(state), Steps: steps}
 	}
 }
-

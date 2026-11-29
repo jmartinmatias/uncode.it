@@ -34,6 +34,7 @@ type planner struct{ steps []ag.Step }
 func (p planner) Plan(ctx context.Context, task string, m *ag.MemorySnapshot) (*ag.Plan, error) {
 	return &ag.Plan{Steps: p.steps}, nil
 }
+
 // Replan answers a refusal by the guardrails with a plan around it (the first tool again), which
 // the agent must not run; a tool that failed gets no new plan, as in the model.
 func (p planner) Replan(ctx context.Context, task, failed string, err error, m *ag.MemorySnapshot) (*ag.Plan, error) {

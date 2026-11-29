@@ -9,10 +9,10 @@ import (
 
 func TestSplit(t *testing.T) {
 	tests := []struct {
-		name     string
-		run      func() (any, any)
-		wantA    any
-		wantB    any
+		name  string
+		run   func() (any, any)
+		wantA any
+		wantB any
 	}{
 		{
 			name: "S1: two functions same int input",
@@ -114,7 +114,10 @@ func TestSplitAll(t *testing.T) {
 	})
 
 	t.Run("S11: works with objects", func(t *testing.T) {
-		type person struct{ Name string; Age int }
+		type person struct {
+			Name string
+			Age  int
+		}
 		fn := SplitAll(
 			func(x any) any { return x.(person).Name },
 			func(x any) any { return x.(person).Age },

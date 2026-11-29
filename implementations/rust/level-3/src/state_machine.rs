@@ -10,11 +10,16 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
+/// A condition on the context.
+pub type Guard<C> = Rc<dyn Fn(&C) -> bool>;
+/// What a move does to the context.
+pub type Action<C> = Rc<dyn Fn(C) -> C>;
+
 /// One arrow: where to, under which condition, and what it does to the context on the way.
 pub struct Move<S, C> {
     pub target: S,
-    pub guard: Option<Rc<dyn Fn(&C) -> bool>>,
-    pub action: Option<Rc<dyn Fn(C) -> C>>,
+    pub guard: Option<Guard<C>>,
+    pub action: Option<Action<C>>,
 }
 
 /// A machine's description.

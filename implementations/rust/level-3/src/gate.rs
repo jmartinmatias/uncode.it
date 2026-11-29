@@ -213,6 +213,7 @@ pub fn request(rules: &Rules, log: &[Link], who: &str, what: &str, rule: &str, w
     put(rules, log, record::make(who, what, rule, when, detail("request", "data", data))?)
 }
 
+#[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &str, what: &str, sig: Option<&str>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;
@@ -225,6 +226,7 @@ fn answer(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, kind: &s
 
 /// Record that who ran the request's check and whether it passed, with what they saw.
 /// sig: the checker's signature of check_message(...), when the rule lists keys.
+#[allow(clippy::too_many_arguments)] // the gate's own arguments, as the spec names them
 pub fn checked(rules: &Rules, log: &[Link], who: &str, id: &str, when: &str, passed: bool, evidence: Value, sig: Option<&str>) -> Result<Vec<Link>, String> {
     let state = state_of(rules, log)?;
     let q = state.get(id).ok_or("gate: no such request")?;

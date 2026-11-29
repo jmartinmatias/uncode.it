@@ -120,9 +120,7 @@ export function store<S>(initialState: S, options: StoreOptions = {}): Store<S> 
   }
 
   const storeInstance: Store<S> = {
-    get(l?: Lens<S, unknown>): unknown {
-      return l === undefined ? state : l.get(state)
-    },
+    get: ((l?: Lens<S, unknown>): unknown => (l === undefined ? state : l.get(state))) as Store<S>['get'],
 
     set(newState: S): void {
       pushHistory(newState)

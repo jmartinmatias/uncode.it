@@ -94,8 +94,8 @@ func TestHeadTail(t *testing.T) {
 
 func TestLength(t *testing.T) {
 	tests := []struct {
-		name   string
-		items  []int
+		name    string
+		items   []int
 		wantLen int
 	}{
 		{"empty", []int{}, 0},
@@ -125,10 +125,10 @@ func TestFromSliceRoundtrip(t *testing.T) {
 
 func TestAppend(t *testing.T) {
 	tests := []struct {
-		name  string
-		l1    []int
-		l2    []int
-		want  []int
+		name string
+		l1   []int
+		l2   []int
+		want []int
 	}{
 		{"append two lists", []int{1, 2}, []int{3, 4}, []int{1, 2, 3, 4}},
 		{"append empty to list", []int{}, []int{1, 2}, []int{1, 2}},

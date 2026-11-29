@@ -8,10 +8,14 @@
 use crate::batch::batch;
 use std::rc::Rc;
 
+type MapFn<T> = Rc<dyn Fn(T) -> T>;
+type FilterFn<T> = Rc<dyn Fn(&T) -> bool>;
+type TapFn<T> = Rc<dyn Fn(&[T])>;
+
 enum Step<T> {
-    Map(Rc<dyn Fn(T) -> T>),
-    Filter(Rc<dyn Fn(&T) -> bool>),
-    Tap(Rc<dyn Fn(&[T])>),
+    Map(MapFn<T>),
+    Filter(FilterFn<T>),
+    Tap(TapFn<T>),
 }
 
 impl<T> Clone for Step<T> {

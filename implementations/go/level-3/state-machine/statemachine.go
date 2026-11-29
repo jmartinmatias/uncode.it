@@ -29,8 +29,8 @@ type TransitionInfo[S comparable, E comparable] struct {
 // Transition defines a single event-driven state change.
 type Transition[S comparable, E comparable, C any] struct {
 	Target S
-	Guard  func(ctx C) bool   // optional; if returns false, transition is rejected
-	Action func(ctx *C)       // optional; mutates context during transition
+	Guard  func(ctx C) bool // optional; if returns false, transition is rejected
+	Action func(ctx *C)     // optional; mutates context during transition
 }
 
 // StateConfig defines the behaviour of one state.
@@ -70,9 +70,9 @@ type Machine[S comparable, E comparable, C any] struct {
 	states  map[S]StateConfig[S, E, C]
 
 	// callbacks
-	transitionCBs  []callbackEntry[S, E]
-	guardBlockCBs  []callbackEntry[S, E]
-	nextCBID       int
+	transitionCBs []callbackEntry[S, E]
+	guardBlockCBs []callbackEntry[S, E]
+	nextCBID      int
 }
 
 // New creates a Machine from the given configuration.

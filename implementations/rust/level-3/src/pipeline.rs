@@ -58,7 +58,7 @@ mod tests {
         (0..n as u32)
             .map(|i| {
                 let c = code / 6u32.pow(i) % 6;
-                Stage { fails: c % 3, add: i + 1, retry: c / 3, valid: c != 5, rb: (code + i) % 2 == 0 }
+                Stage { fails: c % 3, add: i + 1, retry: c / 3, valid: c != 5, rb: (code + i).is_multiple_of(2) }
             })
             .collect()
     }

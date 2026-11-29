@@ -36,7 +36,7 @@ pub enum Op {
 }
 
 pub fn live(st: &State, id: usize, t: u64) -> bool {
-    st.sess.get(id).map_or(false, |s| s.open && t <= s.ends)
+    st.sess.get(id).is_some_and(|s| s.open && t <= s.ends)
 }
 
 pub fn step(c: &Cfg, st: &mut State, op: &Op) {

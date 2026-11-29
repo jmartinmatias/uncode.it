@@ -15,8 +15,11 @@ pub fn and_fn<A>(p: impl Fn(&A) -> bool, q: impl Fn(&A) -> bool) -> impl Fn(&A) 
     move |a| p(a) && q(a)
 }
 
+/// A predicate on `A`, boxed so that a list can hold different ones.
+pub type Pred<A> = Box<dyn Fn(&A) -> bool>;
+
 /// True only if every predicate holds; stops at the first false; empty is true.
-pub fn and_all<A>(preds: Vec<Box<dyn Fn(&A) -> bool>>) -> impl Fn(&A) -> bool {
+pub fn and_all<A>(preds: Vec<Pred<A>>) -> impl Fn(&A) -> bool {
     move |a| preds.iter().all(|p| p(a))
 }
 
@@ -44,7 +47,7 @@ mod tests {
 
     #[test]
     fn de_morgan() {
-        let ps = || -> Vec<Box<dyn Fn(&i32) -> bool>> {
+        let ps = || -> Vec<Pred<i32>> {
             vec![Box::new(|x: &i32| *x > 0), Box::new(|x: &i32| x % 2 == 0)]
         };
         let not_all = not_fn(and_all(ps()));

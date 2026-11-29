@@ -31,7 +31,7 @@ const testValues = [0, 1, -1, 5, 42, 100, -100, 0.5];
 console.log('Identity Laws (morphisms):');
 for (const x of testValues) {
   prove(`left-identity: compose(id, f)(${x}) ≡ f(${x})`,
-    compose(identity, f)(x) === f(x));
+    compose(identity<number>, f)(x) === f(x));
   prove(`right-identity: compose(f, id)(${x}) ≡ f(${x})`,
     compose(f, identity)(x) === f(x));
 }
@@ -40,9 +40,9 @@ for (const x of testValues) {
 console.log('\nIdentity universality:');
 for (const x of testValues) {
   prove(`left-id with g: compose(id, g)(${x}) ≡ g(${x})`,
-    compose(identity, g)(x) === g(x));
+    compose(identity<number>, g)(x) === g(x));
   prove(`left-id with h: compose(id, h)(${x}) ≡ h(${x})`,
-    compose(identity, h)(x) === h(x));
+    compose(identity<number>, h)(x) === h(x));
 }
 
 // === ASSOCIATIVITY ===

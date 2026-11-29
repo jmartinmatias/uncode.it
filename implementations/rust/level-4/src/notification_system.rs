@@ -92,15 +92,15 @@ mod tests {
 
     fn cfg(seed: u64) -> Cfg {
         Cfg {
-            quiet: vec![Some((22, 7)), if seed % 2 == 0 { None } else { Some(((seed * 5) % 24, seed % 24)) }, Some((9, 17))],
-            pref: vec![if seed % 3 == 0 { None } else { Some((seed % 4) as u32) }, None, Some(2)],
+            quiet: vec![Some((22, 7)), if seed.is_multiple_of(2) { None } else { Some(((seed * 5) % 24, seed % 24)) }, Some((9, 17))],
+            pref: vec![if seed.is_multiple_of(3) { None } else { Some((seed % 4) as u32) }, None, Some(2)],
             default: 0,
         }
     }
 
     fn msg(seed: u64, i: u64) -> Msg {
         let x = seed * 7 + i * 13;
-        Msg { id: i as u32, user: (x % 3) as u32, urgent: x % 5 == 0, channel: if x % 4 == 0 { Some((x % 3) as u32) } else { None } }
+        Msg { id: i as u32, user: (x % 3) as u32, urgent: x.is_multiple_of(5), channel: if x.is_multiple_of(4) { Some((x % 3) as u32) } else { None } }
     }
 
     #[test]

@@ -212,7 +212,7 @@ async function run() {
 
   await test('rule: stopping at the first failure runs nothing after it', () => {
     let ran = false
-    const spy = validator({ check: () => { ran = true; return true }, message: 'never' })
+    const spy = validator<number>({ check: () => { ran = true; return true }, message: 'never' })
     return !validate(-3, vA, spy).isOk() && !ran && !and(vA, spy)(-3).isOk() && !ran && validate(7).getOrElse(0) === 7
   })
 
@@ -222,7 +222,7 @@ async function run() {
 
   await test('rule: or can be bracketed either way; the first pass wins; both failing keeps every message', () => {
     let ran = false
-    const spy = validator({ check: () => { ran = true; return true }, message: 'never' })
+    const spy = validator<number>({ check: () => { ran = true; return true }, message: 'never' })
     const never = validator<number>({ check: () => false, message: 'never passes' })
     return inputs.every(x => {
       const left = or(or(vA, vB), vC)(x); const right = or(vA, or(vB, vC))(x)

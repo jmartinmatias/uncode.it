@@ -8,10 +8,13 @@
 
 use std::rc::Rc;
 
+type Getter<S, A> = Rc<dyn Fn(&S) -> A>;
+type Setter<S, A> = Rc<dyn Fn(&S, A) -> S>;
+
 /// A getter and a setter for a part `A` of a whole `S`.
 pub struct Lens<S, A> {
-    get: Rc<dyn Fn(&S) -> A>,
-    set: Rc<dyn Fn(&S, A) -> S>,
+    get: Getter<S, A>,
+    set: Setter<S, A>,
 }
 
 impl<S, A> Clone for Lens<S, A> {

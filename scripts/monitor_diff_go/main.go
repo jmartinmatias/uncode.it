@@ -53,7 +53,9 @@ func main() {
 			Now: func() time.Time { return clock }})
 		evs := []string{}
 		m.OnReading(func(int) { evs = append(evs, fmt.Sprintf("r%d", ms(clock))) })
-		m.OnAlert(func(th mon.ThresholdConfig[int], _ int) { evs = append(evs, fmt.Sprintf("a%s@%d", th.Name[1:], ms(clock))) })
+		m.OnAlert(func(th mon.ThresholdConfig[int], _ int) {
+			evs = append(evs, fmt.Sprintf("a%s@%d", th.Name[1:], ms(clock)))
+		})
 		m.OnRecovery(func(th mon.ThresholdConfig[int], _ int) { evs = append(evs, "v"+th.Name[1:]) })
 		m.OnError(func(error) { evs = append(evs, fmt.Sprintf("e%d", ms(clock))) })
 		for _, o := range c.Readings {

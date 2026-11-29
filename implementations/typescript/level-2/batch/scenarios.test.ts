@@ -122,7 +122,7 @@ async function run() {
   // S16: batchProcessor auto-flushes at batch size
   await test('S16: auto-flush at batch size', async () => {
     const batches: number[][] = []
-    const bp = batchProcessor({
+    const bp = batchProcessor<number, unknown>({
       size: 3,
       process: (items) => { batches.push([...items]); return items.length },
     })
@@ -145,7 +145,7 @@ async function run() {
   // S18: manual flush processes current buffer
   await test('S18: manual flush', async () => {
     let processed: number[] = []
-    const bp = batchProcessor({
+    const bp = batchProcessor<number, unknown>({
       size: 100,
       process: (items) => { processed = [...items]; return items.length },
     })
@@ -166,7 +166,7 @@ async function run() {
   // S20: close flushes remaining items
   await test('S20: close flushes remaining', async () => {
     let flushed: number[] = []
-    const bp = batchProcessor({
+    const bp = batchProcessor<number, unknown>({
       size: 100,
       process: (items) => { flushed = [...items]; return items.length },
     })
@@ -193,7 +193,7 @@ async function run() {
   // S23: overflow 'drop-newest' silently drops
   await test('S23: overflow drop-newest', async () => {
     let flushed: number[] = []
-    const bp = batchProcessor({
+    const bp = batchProcessor<number, unknown>({
       size: 100, maxBuffer: 2, overflow: 'drop-newest',
       process: (items) => { flushed = [...items]; return items.length },
     })
@@ -205,7 +205,7 @@ async function run() {
   // S24: overflow 'drop-oldest' removes first item
   await test('S24: overflow drop-oldest', async () => {
     let flushed: number[] = []
-    const bp = batchProcessor({
+    const bp = batchProcessor<number, unknown>({
       size: 100, maxBuffer: 2, overflow: 'drop-oldest',
       process: (items) => { flushed = [...items]; return items.length },
     })
@@ -217,7 +217,7 @@ async function run() {
   // S25: flushInterval auto-flushes periodically
   await test('S25: flushInterval auto-flushes', async () => {
     const batches: number[][] = []
-    const bp = batchProcessor({
+    const bp = batchProcessor<number, unknown>({
       size: 100,
       flushInterval: 30,
       process: (items) => { batches.push([...items]); return items.length },

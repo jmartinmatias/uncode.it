@@ -14,7 +14,7 @@ func identity_lc[T any](x T) T { return x }
 func compose_lc[A, B, C any](f func(B) C, g func(A) B) func(A) C {
 	return func(x A) C { return f(g(x)) }
 }
-func constant_lc[A, B any](x A) func(B) A { return func(_ B) A { return x } }
+func constant_lc[A, B any](x A) func(B) A   { return func(_ B) A { return x } }
 func apply_lc[A, B any](f func(A) B, x A) B { return f(x) }
 
 func TestLambdaCalculus_BetaReduction(t *testing.T) {

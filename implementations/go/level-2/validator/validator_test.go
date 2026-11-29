@@ -233,7 +233,7 @@ func TestStringValidation(t *testing.T) {
 		combined := minLen.And(maxLen)
 
 		tests := []struct {
-			input string
+			input  string
 			wantOk bool
 		}{
 			{"hello", true},

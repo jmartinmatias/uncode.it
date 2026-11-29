@@ -168,10 +168,10 @@ mod tests {
                     assert!(s.line.iter().chain(s.out.iter()).all(|x| x.1 <= retries));
                     // queue_drained_means_nothing_waiting_and_nothing_out
                     assert_eq!(s.drained(), s.held() == 0);
-                    if let Some(out) = s.out.clone() {
+                    if let Some(out) = s.out {
                         for e in [Happens::Push(9), Happens::Batch(vec![8, 9]), Happens::Take] {
                             let after = s.clone().step(cap, retries, e); // queue_not_drained_while_a_message_is_out
-                            assert!(!after.drained() && after.out == Some(out.clone()));
+                            assert!(!after.drained() && after.out == Some(out));
                         }
                         if out.1 < retries {
                             let back = s.clone().step(cap, retries, Happens::Fail).step(cap, retries, Happens::Take);

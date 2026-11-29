@@ -49,22 +49,22 @@ type Isomorphism struct {
 
 // HybridAbstraction is a new abstraction fused from multiple domain concepts.
 type HybridAbstraction struct {
-	Name            string   `json:"name"`
-	Description     string   `json:"description"`
-	SourceDomains   []string `json:"source_domains"`
-	SourceConcepts  []string `json:"source_concepts"`
-	Properties      []string `json:"properties"`
-	NoveltyScore    float64  `json:"novelty_score"`
-	CoherenceScore  float64  `json:"coherence_score"`
-	SynthesizedAt   time.Time `json:"synthesized_at"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	SourceDomains  []string  `json:"source_domains"`
+	SourceConcepts []string  `json:"source_concepts"`
+	Properties     []string  `json:"properties"`
+	NoveltyScore   float64   `json:"novelty_score"`
+	CoherenceScore float64   `json:"coherence_score"`
+	SynthesizedAt  time.Time `json:"synthesized_at"`
 }
 
 // SynthesisResult captures a full synthesis run.
 type SynthesisResult struct {
-	Isomorphisms  []Isomorphism        `json:"isomorphisms"`
-	Abstractions  []HybridAbstraction  `json:"abstractions"`
-	DomainsUsed   []string             `json:"domains_used"`
-	SynthesizedAt time.Time            `json:"synthesized_at"`
+	Isomorphisms  []Isomorphism       `json:"isomorphisms"`
+	Abstractions  []HybridAbstraction `json:"abstractions"`
+	DomainsUsed   []string            `json:"domains_used"`
+	SynthesizedAt time.Time           `json:"synthesized_at"`
 }
 
 // Status reports synthesizer state.

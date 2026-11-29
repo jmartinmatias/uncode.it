@@ -23,11 +23,11 @@ import (
 
 // Perspective represents another agent's viewpoint.
 type Perspective struct {
-	Agent       string            `json:"agent"`
-	Goals       []string          `json:"goals"`
-	Constraints []string          `json:"constraints"`
+	Agent       string             `json:"agent"`
+	Goals       []string           `json:"goals"`
+	Constraints []string           `json:"constraints"`
 	Values      map[string]float64 `json:"values"`
-	Urgency     float64           `json:"urgency"`
+	Urgency     float64            `json:"urgency"`
 }
 
 // PerspectiveSource is an interface for retrieving perspectives

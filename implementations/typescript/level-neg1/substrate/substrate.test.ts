@@ -63,7 +63,7 @@ test('8 Key order: Map and object keep insertion order', () => {
 });
 test('9a Numbers: exact only up to 2^53 − 1', () =>
   Number.MAX_SAFE_INTEGER === 2 ** 53 - 1 && 2 ** 53 + 1 === 2 ** 53);
-test('9b Numbers: NaN is not equal to itself under ===', () => !(NaN === NaN));
+test('9b Numbers: NaN is not equal to itself under ===', () => { const nan: number = Number('not a number'); return !(nan === nan); });
 test('9c Numbers: −0 equals 0', () => 0 === -0);
 test('9d Numbers: 0.1 + 0.2 is not 0.3 at run time', () => {
   const a = 0.1, b = 0.2;

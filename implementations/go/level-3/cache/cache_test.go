@@ -458,8 +458,8 @@ func TestLRUOrderUpdatedOnSet(t *testing.T) {
 		c.Set("a", 1)
 		c.Set("b", 2)
 		c.Set("c", 3)
-		c.Set("a", 10)   // move "a" to front
-		c.Set("d", 4)    // should evict "b" (now LRU)
+		c.Set("a", 10) // move "a" to front
+		c.Set("d", 4)  // should evict "b" (now LRU)
 
 		if !c.Has("a") {
 			t.Error("'a' should still exist")

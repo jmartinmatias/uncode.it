@@ -48,13 +48,13 @@ type Gap struct {
 
 // Candidate is a proposed new primitive to fill a gap.
 type Candidate struct {
-	Name         string   `json:"name"`
-	Level        int      `json:"level"`
-	Description  string   `json:"description"`
-	ComposesFrom []string `json:"composes_from"`
-	Tags         []string `json:"tags"`
-	FillsGap     Gap      `json:"fills_gap"`
-	Confidence   float64  `json:"confidence"`
+	Name         string    `json:"name"`
+	Level        int       `json:"level"`
+	Description  string    `json:"description"`
+	ComposesFrom []string  `json:"composes_from"`
+	Tags         []string  `json:"tags"`
+	FillsGap     Gap       `json:"fills_gap"`
+	Confidence   float64   `json:"confidence"`
 	ProposedAt   time.Time `json:"proposed_at"`
 }
 
@@ -77,9 +77,9 @@ type DiscoveryResult struct {
 
 // Status reports discoverer state.
 type Status struct {
-	Catalogs       int `json:"catalogs"`
-	TotalRuns      int `json:"total_runs"`
-	TotalGaps      int `json:"total_gaps"`
+	Catalogs        int `json:"catalogs"`
+	TotalRuns       int `json:"total_runs"`
+	TotalGaps       int `json:"total_gaps"`
 	TotalCandidates int `json:"total_candidates"`
 }
 

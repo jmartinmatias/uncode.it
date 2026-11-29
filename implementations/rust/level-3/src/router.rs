@@ -113,7 +113,7 @@ mod tests {
                     // router_mount_outside, router_mounted_fallback_keeps_its_prefix
                     let mounted = Route::Mount(vec!["api"], rs.clone(), Some(7));
                     if xs.first() != Some(&"api") {
-                        assert_eq!(find(&[mounted.clone()], Some(5), &xs), Some((5, vec![])));
+                        assert_eq!(find(std::slice::from_ref(&mounted), Some(5), &xs), Some((5, vec![])));
                     } else {
                         let mut more = vec![mounted.clone()];
                         more.extend(rs.iter().cloned());

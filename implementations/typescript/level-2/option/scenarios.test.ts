@@ -216,7 +216,7 @@ async function run() {
       && same(filter(filter(o, x => x > -1), x => x < 3), filter(o, x => x > -1 && x < 3))))
 
   await test('law: fold picks the case and loses nothing', () =>
-    samples.every(o => same(fold(o, () => none(), x => some(x)), o) && isSome(o) !== isNone(o)))
+    samples.every(o => same(fold(o, (): ReturnType<typeof some<number>> | ReturnType<typeof none> => none(), x => some(x)), o) && isSome(o) !== isNone(o)))
 
   await test('law: left identity needs null to be a value (scenario S9 was wrong)', () => {
     const f = (v: number | null) => some(v === null ? 'was null' : 'was a number')

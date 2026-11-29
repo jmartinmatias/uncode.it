@@ -16,7 +16,7 @@ pub fn or_fn<A>(p: impl Fn(&A) -> bool, q: impl Fn(&A) -> bool) -> impl Fn(&A) -
 }
 
 /// True if any predicate holds; stops at the first true; empty is false.
-pub fn or_all<A>(preds: Vec<Box<dyn Fn(&A) -> bool>>) -> impl Fn(&A) -> bool {
+pub fn or_all<A>(preds: Vec<crate::and::Pred<A>>) -> impl Fn(&A) -> bool {
     move |a| preds.iter().any(|p| p(a))
 }
 

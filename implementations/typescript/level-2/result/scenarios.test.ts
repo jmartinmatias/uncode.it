@@ -254,7 +254,7 @@ async function run() {
       && same(map(mapErr(r, e => e + '!'), x => x + 1), mapErr(map(r, x => x + 1), e => e + '!'))))
 
   await test('law: fold picks the case and loses nothing', () =>
-    samples.every(r => same(fold(r, e => err(e), x => ok(x)), r)
+    samples.every(r => same(fold(r, (e): ReturnType<typeof ok<number>> | ReturnType<typeof err<string>> => err(e), x => ok(x)), r)
       && isOk(r) !== isErr(r)
       && fold(r, () => 'e', () => 'v') === (isOk(r) ? 'v' : 'e')))
 
@@ -276,7 +276,7 @@ async function run() {
     let thrown: unknown; let other: any
     try { unwrap(err(original)) } catch (e) { thrown = e }
     try { unwrap(err({ code: 404 })) } catch (e) { other = e }
-    return thrown === original && other instanceof Error && other.cause.code === 404 && other.message.includes('404')
+    return thrown === original && other instanceof Error && (other.cause as { code: number }).code === 404 && other.message.includes('404')
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)

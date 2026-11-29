@@ -61,7 +61,7 @@ pub fn run(ths: &[Threshold], cooldown: u64, window: usize, os: &[Obs]) -> (Stat
                     let b = if th.above { v > th.k } else { v < th.k };
                     if b && !st.active[i] {
                         st.active[i] = true;
-                        if st.last[i].map_or(true, |l| t.saturating_sub(l) >= cooldown) {
+                        if st.last[i].is_none_or(|l| t.saturating_sub(l) >= cooldown) {
                             st.last[i] = Some(t);
                             evs.push(Event::Alert(i, t));
                         }

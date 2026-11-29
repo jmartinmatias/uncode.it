@@ -41,11 +41,11 @@ type DomainAnalyzer interface {
 
 // DomainProfile captures the analyzed structure of a single domain.
 type DomainProfile struct {
-	Domain       string             `json:"domain"`
-	Elements     []Element          `json:"elements"`
-	Kinds        map[string]int     `json:"kinds"`
-	PropertyFreq map[string]int     `json:"property_freq"`
-	Depth        int                `json:"depth"`
+	Domain       string         `json:"domain"`
+	Elements     []Element      `json:"elements"`
+	Kinds        map[string]int `json:"kinds"`
+	PropertyFreq map[string]int `json:"property_freq"`
+	Depth        int            `json:"depth"`
 }
 
 // Mapping describes how an element from one domain maps onto another.
@@ -59,21 +59,21 @@ type Mapping struct {
 // Application is a cross-domain solution derived by transferring
 // structural patterns from a source domain to a target domain.
 type Application struct {
-	Name           string    `json:"name"`
-	Description    string    `json:"description"`
-	SourceDomain   string    `json:"source_domain"`
-	TargetDomain   string    `json:"target_domain"`
-	Mappings       []Mapping `json:"mappings"`
-	TransferScore  float64   `json:"transfer_score"`
-	NoveltyScore   float64   `json:"novelty_score"`
-	AppliedAt      time.Time `json:"applied_at"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description"`
+	SourceDomain  string    `json:"source_domain"`
+	TargetDomain  string    `json:"target_domain"`
+	Mappings      []Mapping `json:"mappings"`
+	TransferScore float64   `json:"transfer_score"`
+	NoveltyScore  float64   `json:"novelty_score"`
+	AppliedAt     time.Time `json:"applied_at"`
 }
 
 // TranscendResult captures a full transcendence run.
 type TranscendResult struct {
-	Profiles     []DomainProfile `json:"profiles"`
-	Applications []Application   `json:"applications"`
-	TranscendedAt time.Time      `json:"transcended_at"`
+	Profiles      []DomainProfile `json:"profiles"`
+	Applications  []Application   `json:"applications"`
+	TranscendedAt time.Time       `json:"transcended_at"`
 }
 
 // Status reports transcender state.

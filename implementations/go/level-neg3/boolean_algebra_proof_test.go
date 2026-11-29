@@ -9,9 +9,9 @@ import (
 )
 
 // Minimal boolean operations (mirrors L0 not/and/or primitives)
-func not(a bool) bool       { return !a }
-func and(a, b bool) bool    { return a && b }
-func or(a, b bool) bool     { return a || b }
+func not(a bool) bool    { return !a }
+func and(a, b bool) bool { return a && b }
+func or(a, b bool) bool  { return a || b }
 
 var bools = []bool{true, false}
 

@@ -159,7 +159,7 @@ obs9.destroy()
 
 // 10. Deprecation candidate insight
 console.log('\n--- Insight generation ---')
-const obs10 = observer({ deprecationScoreThreshold: 0.3 })
+const obs10 = observer({ deprecationThreshold: 1 })  // until 29 Nov 2026 the old option name, so the setting was dropped
 obs10.addEcosystem(makeEcosystem('eco-dep', [
   makePrimitive({ name: 'bad-prim', score: 0.1 }),
   makePrimitive({ name: 'good-prim', score: 0.95 }),

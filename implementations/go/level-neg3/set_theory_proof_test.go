@@ -24,15 +24,21 @@ func (s Set[T]) Contains(v T) bool {
 
 func (s Set[T]) Union(other Set[T]) Set[T] {
 	result := make(Set[T])
-	for k := range s { result[k] = struct{}{} }
-	for k := range other { result[k] = struct{}{} }
+	for k := range s {
+		result[k] = struct{}{}
+	}
+	for k := range other {
+		result[k] = struct{}{}
+	}
 	return result
 }
 
 func (s Set[T]) Intersect(other Set[T]) Set[T] {
 	result := make(Set[T])
 	for k := range s {
-		if other.Contains(k) { result[k] = struct{}{} }
+		if other.Contains(k) {
+			result[k] = struct{}{}
+		}
 	}
 	return result
 }
@@ -40,22 +46,30 @@ func (s Set[T]) Intersect(other Set[T]) Set[T] {
 func (s Set[T]) Difference(other Set[T]) Set[T] {
 	result := make(Set[T])
 	for k := range s {
-		if !other.Contains(k) { result[k] = struct{}{} }
+		if !other.Contains(k) {
+			result[k] = struct{}{}
+		}
 	}
 	return result
 }
 
 func (s Set[T]) Equal(other Set[T]) bool {
-	if len(s) != len(other) { return false }
+	if len(s) != len(other) {
+		return false
+	}
 	for k := range s {
-		if !other.Contains(k) { return false }
+		if !other.Contains(k) {
+			return false
+		}
 	}
 	return true
 }
 
 func (s Set[T]) Subset(other Set[T]) bool {
 	for k := range s {
-		if !other.Contains(k) { return false }
+		if !other.Contains(k) {
+			return false
+		}
 	}
 	return true
 }
@@ -73,30 +87,52 @@ var (
 )
 
 func TestSetTheory_IdentityLaws(t *testing.T) {
-	if !setA.Union(empty).Equal(setA) { t.Error("A ∪ ∅ ≠ A") }
-	if !setA.Intersect(universe).Equal(setA) { t.Error("A ∩ U ≠ A") }
+	if !setA.Union(empty).Equal(setA) {
+		t.Error("A ∪ ∅ ≠ A")
+	}
+	if !setA.Intersect(universe).Equal(setA) {
+		t.Error("A ∩ U ≠ A")
+	}
 }
 
 func TestSetTheory_AnnihilationLaws(t *testing.T) {
-	if !setA.Union(universe).Equal(universe) { t.Error("A ∪ U ≠ U") }
-	if !setA.Intersect(empty).Equal(empty) { t.Error("A ∩ ∅ ≠ ∅") }
+	if !setA.Union(universe).Equal(universe) {
+		t.Error("A ∪ U ≠ U")
+	}
+	if !setA.Intersect(empty).Equal(empty) {
+		t.Error("A ∩ ∅ ≠ ∅")
+	}
 }
 
 func TestSetTheory_Idempotence(t *testing.T) {
-	if !setA.Union(setA).Equal(setA) { t.Error("A ∪ A ≠ A") }
-	if !setA.Intersect(setA).Equal(setA) { t.Error("A ∩ A ≠ A") }
+	if !setA.Union(setA).Equal(setA) {
+		t.Error("A ∪ A ≠ A")
+	}
+	if !setA.Intersect(setA).Equal(setA) {
+		t.Error("A ∩ A ≠ A")
+	}
 }
 
 func TestSetTheory_ComplementLaws(t *testing.T) {
 	ac := Complement(setA, universe)
-	if !setA.Union(ac).Equal(universe) { t.Error("A ∪ Aᶜ ≠ U") }
-	if !setA.Intersect(ac).Equal(empty) { t.Error("A ∩ Aᶜ ≠ ∅") }
-	if !Complement(ac, universe).Equal(setA) { t.Error("(Aᶜ)ᶜ ≠ A") }
+	if !setA.Union(ac).Equal(universe) {
+		t.Error("A ∪ Aᶜ ≠ U")
+	}
+	if !setA.Intersect(ac).Equal(empty) {
+		t.Error("A ∩ Aᶜ ≠ ∅")
+	}
+	if !Complement(ac, universe).Equal(setA) {
+		t.Error("(Aᶜ)ᶜ ≠ A")
+	}
 }
 
 func TestSetTheory_Commutativity(t *testing.T) {
-	if !setA.Union(setB).Equal(setB.Union(setA)) { t.Error("A ∪ B ≠ B ∪ A") }
-	if !setA.Intersect(setB).Equal(setB.Intersect(setA)) { t.Error("A ∩ B ≠ B ∩ A") }
+	if !setA.Union(setB).Equal(setB.Union(setA)) {
+		t.Error("A ∪ B ≠ B ∪ A")
+	}
+	if !setA.Intersect(setB).Equal(setB.Intersect(setA)) {
+		t.Error("A ∩ B ≠ B ∩ A")
+	}
 }
 
 func TestSetTheory_Associativity(t *testing.T) {
@@ -127,7 +163,13 @@ func TestSetTheory_Distributivity(t *testing.T) {
 }
 
 func TestSetTheory_SubsetLaws(t *testing.T) {
-	if !empty.Subset(setA) { t.Error("∅ ⊄ A") }
-	if !setA.Subset(universe) { t.Error("A ⊄ U") }
-	if !setA.Intersect(setB).Subset(setA) { t.Error("A ∩ B ⊄ A") }
+	if !empty.Subset(setA) {
+		t.Error("∅ ⊄ A")
+	}
+	if !setA.Subset(universe) {
+		t.Error("A ⊄ U")
+	}
+	if !setA.Intersect(setB).Subset(setA) {
+		t.Error("A ∩ B ⊄ A")
+	}
 }

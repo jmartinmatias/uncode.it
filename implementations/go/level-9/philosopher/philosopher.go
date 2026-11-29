@@ -25,10 +25,10 @@ import (
 
 // Assumption represents a foundational belief held by the ecosystem.
 type Assumption struct {
-	Name        string  `json:"name"`
-	Domain      string  `json:"domain"`
-	Description string  `json:"description"`
-	Confidence  float64 `json:"confidence"`
+	Name        string   `json:"name"`
+	Domain      string   `json:"domain"`
+	Description string   `json:"description"`
+	Confidence  float64  `json:"confidence"`
 	DependsOn   []string `json:"depends_on"`
 }
 
@@ -59,30 +59,30 @@ type Scenario struct {
 
 // Proposal is a restructuring recommendation.
 type Proposal struct {
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Rationale   string   `json:"rationale"`
-	Removes     []string `json:"removes,omitempty"`
-	Adds        []string `json:"adds,omitempty"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Rationale   string            `json:"rationale"`
+	Removes     []string          `json:"removes,omitempty"`
+	Adds        []string          `json:"adds,omitempty"`
 	Replaces    map[string]string `json:"replaces,omitempty"`
-	Priority    float64  `json:"priority"`
-	ProposedAt  time.Time `json:"proposed_at"`
+	Priority    float64           `json:"priority"`
+	ProposedAt  time.Time         `json:"proposed_at"`
 }
 
 // InquiryResult captures a full philosophical inquiry.
 type InquiryResult struct {
-	Challenges  []Challenge `json:"challenges"`
-	Scenarios   []Scenario  `json:"scenarios"`
-	Proposals   []Proposal  `json:"proposals"`
-	InquiredAt  time.Time   `json:"inquired_at"`
+	Challenges []Challenge `json:"challenges"`
+	Scenarios  []Scenario  `json:"scenarios"`
+	Proposals  []Proposal  `json:"proposals"`
+	InquiredAt time.Time   `json:"inquired_at"`
 }
 
 // Status reports philosopher state.
 type Status struct {
-	Sources        int `json:"sources"`
-	TotalInquiries int `json:"total_inquiries"`
+	Sources         int `json:"sources"`
+	TotalInquiries  int `json:"total_inquiries"`
 	TotalChallenges int `json:"total_challenges"`
-	TotalProposals int `json:"total_proposals"`
+	TotalProposals  int `json:"total_proposals"`
 }
 
 // Event represents a philosopher lifecycle event.
