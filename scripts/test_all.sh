@@ -49,7 +49,7 @@ t_lean() { "$PY" scripts/check_proofs.py &&
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
-    "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py && "$PY" $n/parse_selftest.py &&
+    "$PY" $n/gate_selftest.py && "$PY" $n/effects_selftest.py && "$PY" $n/parse_selftest.py && "$PY" $n/lock_selftest.py &&
     "$PY" $n/nolo.py test $l/level-0/*.lunna $l/level-1/*.lunna $l/level-2/*.lunna $l/level-3/*.lunna $l/level-4/*.lunna $l/level-5/*.lunna $l/level-6/*.lunna $l/level-7/*.lunna $l/level-8/*.lunna $l/level-neg1/substrate.lunna &&
     "$PY" $n/nolo.py format --check $e $l; }
 

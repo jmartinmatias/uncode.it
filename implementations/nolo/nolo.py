@@ -152,6 +152,53 @@ class Model:
         return r.stdout
 
 
+def check_lock(lock, path):
+    """A lock file has the shape nolo writes, or it is refused with the place that is wrong (29 Nov
+    2026: a lock file edited by hand, by a model or by a merge into another shape crashed build,
+    test, audit and pending with a Python error, in 51 of 720 damaged copies of the examples)."""
+    def bad(where, want):
+        raise LunnaError(f"{path}: {where} must be {want}; fix it or delete the lock file to record again")
+
+    def texts(v, where):
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            bad(where, "a list of texts")
+
+    def fields(v, where, need, may=()):
+        if not isinstance(v, dict):
+            bad(where, "an object")
+        for name, kind in list(need) + [f for f in may if f[0] in v]:
+            if name not in v:
+                bad(f"{where}.{name}", "present")
+            x = v[name]
+            if kind == "texts":
+                texts(x, f"{where}.{name}")
+            elif kind is int:
+                if not isinstance(x, int) or isinstance(x, bool):
+                    bad(f"{where}.{name}", "a whole number")
+            elif not isinstance(x, kind):
+                bad(f"{where}.{name}", {str: "a text", list: "a list", dict: "an object"}[kind])
+
+    if not isinstance(lock, dict):
+        bad("the lock file", "an object")
+    for part in ("intents", "answers", "agents"):
+        if part in lock and not isinstance(lock[part], dict):
+            bad(part, "an object")
+    for name, e in lock.get("intents", {}).items():
+        fields(e, f"intents.{name}", [("hash", str), ("code", str)], [("attempts", int), ("model", str), ("rejected", list)])
+    for key, e in lock.get("answers", {}).items():
+        fields(e, f"answers.{key}", [("answer", str)], [("question", str), ("model", str)])
+    for key, e in lock.get("agents", {}).items():
+        where = f"agents.{key}"
+        fields(e, where, [("agent", str), ("inputs", "texts"), ("replies", "texts"), ("log", "texts")],
+               [("status", str), ("model", str), ("answer", str), ("head", str), ("gate", list), ("waiting", dict)])
+        if e.get("status") in ("waiting", "stopped", "started"):
+            fields(e, where, [("waiting", dict)])
+            fields(e["waiting"], f"{where}.waiting", [("id", str), ("what", str), ("rule", str)])
+        for i, rec in enumerate(e.get("gate", [])):
+            fields(rec, f"{where}.gate[{i}]", [("entry", dict)])
+            fields(rec["entry"], f"{where}.gate[{i}].entry", [("who", str), ("when", str), ("what", str)], [("detail", dict)])
+
+
 class Source:
     def __init__(self, path):
         self.path = os.path.abspath(path)
@@ -201,7 +248,9 @@ class Source:
         self.lock = {"intents": {}, "answers": {}, "agents": {}}
         if os.path.exists(self.lock_path):
             with open(self.lock_path, encoding="utf-8") as fh:
-                self.lock.update(json.load(fh))
+                found = json.load(fh)
+            check_lock(found, self.lock_path)
+            self.lock.update(found)
         for a in self.agents:
             for t in a["uses"]:
                 if t not in self.tools:
