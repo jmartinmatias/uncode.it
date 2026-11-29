@@ -66,13 +66,23 @@ type completedStage struct {
 	input any
 }
 
+// cb is a callback with the id its unsubscribe function looks for. Until 29 Nov 2026 the
+// unsubscribe function removed the callback at the position it was added at: once an earlier
+// one was gone, that position held another callback (which was removed instead) or nothing
+// (and the callback stayed). Found by the Go mutation sweep.
+type cb[F any] struct {
+	id int
+	fn F
+}
+
 // handlers holds typed callback slices.
 type handlers struct {
-	stageStart       []StageEventFunc
-	stageComplete    []StageEventFunc
-	stageError       []StageErrorFunc
-	pipelineComplete []PipelineCompleteFunc
-	pipelineError    []PipelineErrorFunc
+	stageStart       []cb[StageEventFunc]
+	stageComplete    []cb[StageEventFunc]
+	stageError       []cb[StageErrorFunc]
+	pipelineComplete []cb[PipelineCompleteFunc]
+	pipelineError    []cb[PipelineErrorFunc]
+	nextID           int
 }
 
 func (h *handlers) clone() handlers {
@@ -82,6 +92,7 @@ func (h *handlers) clone() handlers {
 		stageError:       cloneSlice(h.stageError),
 		pipelineComplete: cloneSlice(h.pipelineComplete),
 		pipelineError:    cloneSlice(h.pipelineError),
+		nextID:           h.nextID,
 	}
 }
 
@@ -149,20 +160,17 @@ func (p *Pipeline) OnPipelineError(fn PipelineErrorFunc) func() {
 
 func (p *Pipeline) addCB(target any, fn any) func() {
 	p.mu.Lock()
-	var idx int
+	id := p.h.nextID
+	p.h.nextID++
 	switch t := target.(type) {
-	case *[]StageEventFunc:
-		*t = append(*t, fn.(StageEventFunc))
-		idx = len(*t) - 1
-	case *[]StageErrorFunc:
-		*t = append(*t, fn.(StageErrorFunc))
-		idx = len(*t) - 1
-	case *[]PipelineCompleteFunc:
-		*t = append(*t, fn.(PipelineCompleteFunc))
-		idx = len(*t) - 1
-	case *[]PipelineErrorFunc:
-		*t = append(*t, fn.(PipelineErrorFunc))
-		idx = len(*t) - 1
+	case *[]cb[StageEventFunc]:
+		*t = append(*t, cb[StageEventFunc]{id, fn.(StageEventFunc)})
+	case *[]cb[StageErrorFunc]:
+		*t = append(*t, cb[StageErrorFunc]{id, fn.(StageErrorFunc)})
+	case *[]cb[PipelineCompleteFunc]:
+		*t = append(*t, cb[PipelineCompleteFunc]{id, fn.(PipelineCompleteFunc)})
+	case *[]cb[PipelineErrorFunc]:
+		*t = append(*t, cb[PipelineErrorFunc]{id, fn.(PipelineErrorFunc)})
 	}
 	p.mu.Unlock()
 
@@ -172,22 +180,25 @@ func (p *Pipeline) addCB(target any, fn any) func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			switch t := target.(type) {
-			case *[]StageEventFunc:
-				removeAt(t, idx)
-			case *[]StageErrorFunc:
-				removeAt(t, idx)
-			case *[]PipelineCompleteFunc:
-				removeAt(t, idx)
-			case *[]PipelineErrorFunc:
-				removeAt(t, idx)
+			case *[]cb[StageEventFunc]:
+				removeID(t, id)
+			case *[]cb[StageErrorFunc]:
+				removeID(t, id)
+			case *[]cb[PipelineCompleteFunc]:
+				removeID(t, id)
+			case *[]cb[PipelineErrorFunc]:
+				removeID(t, id)
 			}
 		})
 	}
 }
 
-func removeAt[T any](s *[]T, idx int) {
-	if idx < len(*s) {
-		*s = append((*s)[:idx], (*s)[idx+1:]...)
+func removeID[F any](s *[]cb[F], id int) {
+	for i, c := range *s {
+		if c.id == id {
+			*s = append((*s)[:i], (*s)[i+1:]...)
+			return
+		}
 	}
 }
 
@@ -195,7 +206,8 @@ func (p *Pipeline) emitStageStart(name string, input any) {
 	p.mu.RLock()
 	hs := cloneSlice(p.h.stageStart)
 	p.mu.RUnlock()
-	for _, fn := range hs {
+	for _, c := range hs {
+		fn := c.fn
 		safeCall(func() { fn(name, input) })
 	}
 }
@@ -204,7 +216,8 @@ func (p *Pipeline) emitStageComplete(name string, input any) {
 	p.mu.RLock()
 	hs := cloneSlice(p.h.stageComplete)
 	p.mu.RUnlock()
-	for _, fn := range hs {
+	for _, c := range hs {
+		fn := c.fn
 		safeCall(func() { fn(name, input) })
 	}
 }
@@ -213,7 +226,8 @@ func (p *Pipeline) emitStageError(name string, err error) {
 	p.mu.RLock()
 	hs := cloneSlice(p.h.stageError)
 	p.mu.RUnlock()
-	for _, fn := range hs {
+	for _, c := range hs {
+		fn := c.fn
 		safeCall(func() { fn(name, err) })
 	}
 }
@@ -222,7 +236,8 @@ func (p *Pipeline) emitPipelineComplete(result any) {
 	p.mu.RLock()
 	hs := cloneSlice(p.h.pipelineComplete)
 	p.mu.RUnlock()
-	for _, fn := range hs {
+	for _, c := range hs {
+		fn := c.fn
 		safeCall(func() { fn(result) })
 	}
 }
@@ -231,7 +246,8 @@ func (p *Pipeline) emitPipelineError(err error) {
 	p.mu.RLock()
 	hs := cloneSlice(p.h.pipelineError)
 	p.mu.RUnlock()
-	for _, fn := range hs {
+	for _, c := range hs {
+		fn := c.fn
 		safeCall(func() { fn(err) })
 	}
 }

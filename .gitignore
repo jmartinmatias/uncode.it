@@ -51,3 +51,4 @@ scripts/governor_diff_go/governor_diff_go
 *.lunna.build.lunna
 mutation_sweep.json
 mutation_sweep_ts.json
+mutation_sweep_go.json
