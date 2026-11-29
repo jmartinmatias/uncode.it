@@ -32,9 +32,29 @@ export const sign = (value: unknown, secretHex: string): string => edSign(null, 
 
 /** True only when the signature was made over this value with the secret key of this public key.
  *  Anything malformed is false, never an error. */
+// A public key of small order (eight points: y is 0, 1, p - 1 or one of the two below, read mod p,
+// with either sign) is refused. With one, a fixed signature (R the neutral point, S = 0) passes for
+// any message, or for one message in four: an approver listed with such a key, the all-zero key
+// included, could be impersonated by anyone. RFC 8032 does not forbid these keys; libsodium refuses
+// them. Added 29 Nov 2026, in Python, TypeScript and Go alike.
+const P = (1n << 255n) - 19n;
+const SMALL_ORDER_Y = new Set<bigint>([
+  0n, 1n, P - 1n,
+  0x5fc536d880238b13933c6d305acdfd5f098eff289f4c345b027b2c28f95e826n,
+  0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7n,
+]);
+
+/** True when the 32-byte public key is a point of small order (or reads as one). */
+export function smallOrder(pub: Buffer): boolean {
+  let y = 0n;
+  for (let i = 31; i >= 0; i--) y = (y << 8n) | BigInt(pub[i]);
+  y &= (1n << 255n) - 1n;
+  return SMALL_ORDER_Y.has(y % P);
+}
+
 export function verify(value: unknown, signatureHex: unknown, publicHex: unknown): boolean {
   const sig = unhex(signatureHex, 64), pub = unhex(publicHex, 32);
-  if (!sig || !pub) return false;
+  if (!sig || !pub || smallOrder(pub)) return false;
   try {
     return edVerify(null, messageOf(value), publicKeyOf(pub), sig);
   } catch {

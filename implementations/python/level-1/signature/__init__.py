@@ -120,8 +120,25 @@ def ed25519_sign(secret: bytes, msg: bytes) -> bytes:
     return rs + s.to_bytes(32, "little")
 
 
+# A public key of small order (eight points: y is 0, 1, p - 1 or one of the two below, read mod p,
+# with either sign) is refused. With one, a fixed signature (R the neutral point, S = 0) passes for
+# any message, or for one message in four: an approver listed with such a key, the all-zero key
+# included, could be impersonated by anyone. RFC 8032 does not forbid these keys; libsodium refuses
+# them. Added 29 Nov 2026, in Python, TypeScript and Go alike.
+_SMALL_ORDER_Y = frozenset((
+    0, 1, _P - 1,
+    0x5fc536d880238b13933c6d305acdfd5f098eff289f4c345b027b2c28f95e826,
+    0x7a03ac9277fdc74ec6cc392cfa53202a0f67100d760b3cba4fd84d3d706a17c7,
+))
+
+
+def small_order(public: bytes) -> bool:
+    """True when the 32-byte public key is a point of small order (or reads as one)."""
+    return (int.from_bytes(public, "little") & ((1 << 255) - 1)) % _P in _SMALL_ORDER_Y
+
+
 def ed25519_verify(public: bytes, msg: bytes, sig: bytes) -> bool:
-    if len(public) != 32 or len(sig) != 64:
+    if len(public) != 32 or len(sig) != 64 or small_order(public):
         return False
     a, r = _decompress(public), _decompress(sig[:32])
     s = int.from_bytes(sig[32:], "little")

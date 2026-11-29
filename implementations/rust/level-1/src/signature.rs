@@ -241,6 +241,12 @@ pub fn ed25519_sign(secret: &[u8; 32], msg: &[u8]) -> [u8; 64] {
 
 pub fn ed25519_verify(public: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> bool {
     let (Some(a), Some(r)) = (decompress(public), decompress(&sig[..32])) else { return false };
+    // A public key of small order is refused: with one, a fixed signature (R the neutral point,
+    // S = 0) passes for many messages, so an approver listed with such a key (the all-zero key
+    // included) could be impersonated. Added 29 Nov 2026, as in Python, TypeScript and Go.
+    if same(&pmul(&small(8), &a), &(ZERO, ONE, ONE, ZERO)) {
+        return false;
+    }
     let s = from_le(&sig[32..]);
     if cmp(&s, &L) != Ordering::Less {
         return false;
@@ -341,5 +347,35 @@ mod tests {
         assert!(!verify(&s("a"), "", PK) && !verify(&s("a"), SIG_A, "") && !verify(&s("a"), &upper, PK));
         assert!(!verify(&s("a"), SIG_A, &ff) && !verify(&Value::Function, SIG_A, PK));
         assert!(sign(&s("a"), "abc").is_err() && sign(&Value::Function, SK).is_err());
+    }
+}
+
+#[cfg(test)]
+mod small_order_tests {
+    use super::*;
+
+    // The shared list: specs/level-1/signature/small-order-keys.json (added 29 Nov 2026).
+    const SHARED: &str = include_str!("../../../../specs/level-1/signature/small-order-keys.json");
+
+    fn hex32(h: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            out[i] = u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn every_small_order_key_is_refused() {
+        let keys: Vec<&str> = SHARED.split('"').filter(|t| t.len() == 64 && t.bytes().all(|c| c.is_ascii_hexdigit())).collect();
+        assert_eq!(keys.len(), 14);
+        let mut forged = [0u8; 64];
+        forged[0] = 1;
+        for key in keys {
+            let pk = hex32(key);
+            for i in 0..40u8 {
+                assert!(!ed25519_verify(&pk, &[b'm', i], &forged), "forged accepted for {key}");
+            }
+        }
     }
 }

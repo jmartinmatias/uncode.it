@@ -54,3 +54,12 @@ independent, widely used implementations.
 ## Why It Exists
 A record says "ana approved". A signature turns that from a line anyone could have typed into a
 line only the holder of ana's key could have produced.
+
+### Keys of small order are refused (29 Nov 2026)
+A public key that is a point of small order (one of eight: y is 0, 1, p - 1, or one of the two
+y of order 8, read mod p, with either sign bit) is refused by `verify` in every language. With
+one, RFC 8032's check passes a fixed signature (R the neutral point, S = 0) for any message (the
+neutral key) or for one message in four (the all-zero key and the other order-4 point): an
+approver listed with such a key could be impersonated by anyone. RFC 8032 does not forbid these
+keys; libsodium refuses them. All 14 encodings are in `small-order-keys.json`, which the tests of
+Python, TypeScript, Go and Rust read. A signature from an ordinary key is unaffected.
