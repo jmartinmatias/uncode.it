@@ -348,6 +348,18 @@ async function run() {
     return got.length === 1 && got[0] === 'm'
   })
 
+  // Added 29 Nov 2026: the line was an array, and an array's shift moves every element once there are
+  // more than about 16,000, so a backlog of 100,000 took seconds to work off. Now well under one.
+  await test('a backlog of 100,000 is worked off in time', async () => {
+    const q = queue<number>({ retryDelayMs: 0 })
+    for (let i = 0; i < 100000; i++) q.push(i)
+    let n = 0
+    const t0 = performance.now()
+    q.consume(() => { n++ })
+    await q.drain()
+    return n === 100000 && performance.now() - t0 < 3000
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

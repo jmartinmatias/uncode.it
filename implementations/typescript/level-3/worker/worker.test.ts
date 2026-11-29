@@ -506,6 +506,17 @@ async function run() {
     return r.kind === 'err' && Date.now() - started < 1500
   })
 
+  // Added 29 Nov 2026: the waiting tasks were an array taken off with shift (see the queue).
+  await test('a backlog of 100,000 tasks is worked off in time', async () => {
+    const w = worker<number, number>(async (x) => x, { concurrency: 4 })
+    const all = Array.from({ length: 100000 }, (_, i) => w.submit(i))
+    const t0 = performance.now()
+    w.start()
+    const results = await Promise.all(all)
+    await w.stop()
+    return results.length === 100000 && results[99999].kind === 'ok' && performance.now() - t0 < 3000
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

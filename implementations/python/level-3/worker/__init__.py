@@ -14,12 +14,13 @@ Uses asyncio for concurrency.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import inspect
 import sys
 import os
 import importlib.util
 import time
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Literal, Optional, Tuple
 
 # ─── Load level-2 modules ──────────────────────────────────────────────────────
 
@@ -130,7 +131,8 @@ class Worker:
         self._emitter = Emitter()
 
         # Tasks waiting, in the order they were submitted, and the tasks running now.
-        self._waiting: List[_QueueItem] = []
+        # A deque (29 Nov 2026): list.pop(0) moved every waiting task, so a backlog made each start slower.
+        self._waiting: Deque[_QueueItem] = deque()
         self._running: Dict[int, Tuple[_QueueItem, Any]] = {}
         # Kill is for good: a killed worker does not start again.
         self._killed = False
@@ -175,7 +177,7 @@ class Worker:
 
     def _pump(self) -> None:
         while self._status == 'running' and len(self._running) < self._concurrency and self._waiting:
-            item = self._waiting.pop(0)
+            item = self._waiting.popleft()
             if item.future.done():
                 continue
             runner = asyncio.ensure_future(self._run_task(item))
