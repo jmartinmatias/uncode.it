@@ -378,4 +378,20 @@ mod small_order_tests {
             }
         }
     }
+
+    // Edge cases, the same verdict in every language (specs/level-1/signature/edge-signatures.json).
+    const EDGE: &str = include_str!("../../../../specs/level-1/signature/edge-signatures.json");
+
+    #[test]
+    fn edge_signatures_get_the_shared_verdict() {
+        let mut seen = 0;
+        for block in EDGE.split("\"name\"").skip(1) {
+            let field = |k: &str| block.split(&format!("\"{k}\": \"")).nth(1).and_then(|r| r.split('"').next()).unwrap_or("");
+            let valid = block.contains("\"valid\": true");
+            let (public, sig) = (field("public"), field("signature"));
+            assert_eq!(verify(&Value::Str("approve wire 9000".into()), sig, public), valid, "{}", block.split('"').nth(1).unwrap_or(""));
+            seen += 1;
+        }
+        assert_eq!(seen, 5);
+    }
 }

@@ -37,3 +37,28 @@ func TestEverySmallOrderKeyIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Edge cases, the same verdict in every language (specs/level-1/signature/edge-signatures.json).
+func TestEdgeSignaturesGetTheSharedVerdict(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "specs", "level-1", "signature", "edge-signatures.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Value string `json:"value"`
+		Cases []struct {
+			Name      string `json:"name"`
+			Public    string `json:"public"`
+			Signature string `json:"signature"`
+			Valid     bool   `json:"valid"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &shared); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range shared.Cases {
+		if Verify(shared.Value, c.Signature, c.Public) != c.Valid {
+			t.Errorf("%s: want %v", c.Name, c.Valid)
+		}
+	}
+}

@@ -46,3 +46,45 @@ def test_an_ordinary_key_still_verifies():
     pub = _mod.public_key(secret)
     assert not _mod.small_order(bytes.fromhex(pub))
     assert _mod.verify('hello', _mod.sign('hello', secret), pub)
+
+
+# Edge cases, the same verdict in every language (specs/level-1/signature/edge-signatures.json,
+# written out here for the published package). Added 29 Nov 2026.
+_EDGE_VALUE = "approve wire 9000"
+_EDGE = [
+    {
+        "name": "valid signature",
+        "public": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "signature": "3b36dba60aafffce9ecb4b4326a48bd1eafe74a5f5c760c6b9b072f293550e04dc12602a416f738cc5fc3c0a20110f16b72320f77bcb467d8fe847083eca5b04",
+        "valid": True
+    },
+    {
+        "name": "S + L",
+        "public": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "signature": "3b36dba60aafffce9ecb4b4326a48bd1eafe74a5f5c760c6b9b072f293550e04c9e655875bd285e49b9934adfe0aee2ab72320f77bcb467d8fe847083eca5b14",
+        "valid": False
+    },
+    {
+        "name": "R neutral, canonical",
+        "public": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "signature": "0100000000000000000000000000000000000000000000000000000000000000f277ee04ab5d39db2ac2d65ff907eb60b1adfc75d692fe72930f0d361209820d",
+        "valid": True
+    },
+    {
+        "name": "R neutral, sign bit set",
+        "public": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "signature": "01000000000000000000000000000000000000000000000000000000000000806ed16856cad97f929473d5ecf1e171fa6a1577b7efbceb6f5d1f5cfef13b7c00",
+        "valid": False
+    },
+    {
+        "name": "R neutral, y + p",
+        "public": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "signature": "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fc53ebff02626330c05d72823c0964e5f9af35ed69c2f900cdee8b0e77d77ea0d",
+        "valid": False
+    }
+]
+
+
+def test_edge_signatures_get_the_shared_verdict():
+    for c in _EDGE:
+        assert _mod.verify(_EDGE_VALUE, c['signature'], c['public']) is c['valid'], c['name']
