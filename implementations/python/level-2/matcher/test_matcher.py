@@ -665,3 +665,8 @@ class TestShapes:
         value = {'kind': 'circle', 'r': 2}
         assert match(value).case(shape({'kind': 'circle'}), lambda v: v['r'] * 2).default(lambda v: 0) == 4
         assert value == {'kind': 'circle', 'r': 2}
+
+
+def test_zero_is_neither_positive_nor_negative():
+    # found by a mutation sweep (29 Nov 2026): no test looked at 0
+    assert not is_negative(0) and not is_positive(0) and is_zero(0)

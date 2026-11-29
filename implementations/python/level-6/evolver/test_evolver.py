@@ -331,3 +331,14 @@ def test_apply_needs_the_last_experiment_to_be_a_win():
 
 def test_the_default_threshold_is_the_specs():
     assert EvolverConfig().regression_threshold == 0.1
+
+
+def test_the_win_rate_counts_the_variant_wins():
+    # found by a mutation sweep (29 Nov 2026): no test looked at win_rate
+    ev = Evolver(EvolverConfig())
+    build = lambda s: [_mod.ABBuild(primitive='p', ok=True, score=s)]
+    ev.record('h', build(0.5), build(0.9))   # variant wins
+    ev.record('h', build(0.5), build(0.5))   # tie
+    ev.record('h', build(0.9), build(0.2))   # control wins
+    [rec] = ev.analyze()
+    assert abs(rec.win_rate - 1 / 3) < 1e-9

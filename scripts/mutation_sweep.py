@@ -10,7 +10,7 @@ there.
 Bytecode is not written (-B): a change and its undoing can land in the same second with the same
 size, and Python would then load the changed code from its cache (29 Nov 2026, the first run).
 Results go to mutation_sweep.json in the current directory. Added 29 Nov 2026."""
-import ast, glob, json, os, random, shutil, subprocess, sys
+import ast, glob, io, json, os, random, shutil, subprocess, sys, tokenize
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'implementations', 'python')
 OUT = 'mutation_sweep.json'
 SWAPS = [(' < ', ' <= '), (' <= ', ' < '), (' > ', ' >= '), (' >= ', ' > '), (' == ', ' != '), (' != ', ' == '),
@@ -30,6 +30,11 @@ for init in sorted(glob.glob(ROOT + '/level-*/*/__init__.py')):
     for node in ast.walk(ast.parse(src)):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             in_string.update(range(node.lineno - 1, node.end_lineno or node.lineno))
+    # where a comment starts on a line: a change after it means nothing
+    comment_at = {}
+    for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+        if tok.type == tokenize.COMMENT:
+            comment_at[tok.start[0] - 1] = tok.start[1]
     cands = []
     for i, l in enumerate(lines):
         s = l.strip()
@@ -37,8 +42,9 @@ for init in sorted(glob.glob(ROOT + '/level-*/*/__init__.py')):
             continue
         if s.startswith(('#', '"""', "'''")) or not s or s.startswith(('def ', 'class ', 'import ', 'from ')):
             continue
+        code = l[:comment_at.get(i, len(l))]
         for a, b in SWAPS:
-            if a in l and l.count('"') % 2 == 0:
+            if a in code and code.count('"') % 2 == 0:
                 cands.append((i, a, b))
     rng.shuffle(cands)
     tried = 0

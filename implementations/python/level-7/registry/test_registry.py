@@ -244,3 +244,8 @@ def test_the_search_cache_is_emptied_past_1000_searches():
     for k in range(1500):
         r.find('q%d' % k)
     assert len(r._search_cache) <= 1000
+
+
+def test_a_name_of_spaces_is_refused():
+    with pytest.raises(ValueError):
+        Registry().publish(_prim('   '))

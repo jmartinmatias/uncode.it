@@ -199,3 +199,11 @@ async def test_spawn_takes_an_analysis_made_before_and_destroy_forgets():
 
 def test_the_domain_name_is_cleaned():
     assert Genesis().analyze('Payments & <refunds>! system. Then more').domain == 'Payments  refunds system'
+
+
+@pytest.mark.asyncio
+async def test_a_spec_of_spaces_is_refused():
+    with pytest.raises(ValueError):
+        await Genesis().spawn('   \n ')
+    with pytest.raises(ValueError):
+        Genesis().analyze('   ')

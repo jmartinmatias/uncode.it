@@ -398,3 +398,9 @@ class TestProvedRules:
             both, ra, rb = guard(a + b)(x), guard(a)(x), guard(b)(x)
             assert both.ok == (ra.ok and rb.ok)
             assert list(both.errors or ()) == list(ra.errors or ()) + list(rb.errors or ())
+
+
+def test_a_length_at_the_limits_passes():
+    # found by a mutation sweep (29 Nov 2026): no test looked at a length exactly at a limit
+    v = guard([guard_length(min_len=3, max_len=5)])
+    assert v("abc").ok and v("abcde").ok and not v("ab").ok and not v("abcdef").ok

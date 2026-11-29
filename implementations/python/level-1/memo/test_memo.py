@@ -241,3 +241,18 @@ class TestMemoAsync:
         await m(2)  # Cache hit
 
         assert call_count[0] == 2
+
+
+@pytest.mark.asyncio
+async def test_the_async_memo_keeps_max_size_entries():
+    # found by a mutation sweep (29 Nov 2026): no test looked at the async version's size limit
+    calls = []
+
+    async def double(x):
+        calls.append(x)
+        return x * 2
+
+    m = memo_async(double, max_size=2)
+    for x in (1, 2, 3, 3, 2):
+        await m(x)
+    assert len(m.cache) == 2 and calls == [1, 2, 3]  # 2 and 3 kept, 1 gone

@@ -243,3 +243,8 @@ async def test_an_offline_factory_is_never_chosen():
     fed._pool['b'].health = _mod.FactoryHealth.OFFLINE
     r = await fed.route(RouteRequest(lang='typescript', level=0, primitive='identity'))
     assert not r.ok and r.factory_name == 'none'
+
+
+def test_a_name_of_spaces_is_refused():
+    with pytest.raises(ValueError):
+        Federation().add_factory('   ', _make_factory(), _caps())

@@ -277,3 +277,10 @@ class TestPredicatesMatchIsType:
     def test_is_nothing_type_consistent(self):
         for v in self.SAMPLES:
             assert is_nothing_type(v) == (is_type(v) == "nothing"), f"Mismatch for {v!r}"
+
+
+def test_half_a_pair_is_not_a_pair():
+    # found by a mutation sweep (29 Nov 2026): no test looked at an object with only one of the two
+    class Half:
+        fst = 1
+    assert is_type(Half()) != is_type(Pair(1, 2))

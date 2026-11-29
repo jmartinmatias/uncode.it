@@ -76,3 +76,9 @@ def test_who_did_what():
 def test_a_detail_that_cannot_be_hashed_is_refused():
     with pytest.raises(Exception):
         r.add((), r.make("a", "x", "r", T0, lambda: 1))
+
+
+def test_a_record_edited_at_the_start_is_found():
+    # found by a mutation sweep (29 Nov 2026): no test broke the first link
+    forged = tuple({**l, "entry": {**l["entry"], "who": "person:eve"}} if i == 0 else l for i, l in enumerate(DEMO))
+    assert r.check(forged) == {"ok": False, "at": 0, "reason": "broken link"}

@@ -1135,3 +1135,21 @@ async def test_an_unused_fallback_is_closed_not_left_pending():
     spare = secondary()
     result = await fallback(primary(), spare)
     assert result.is_ok() and _inspect.getcoroutinestate(spare) == _inspect.CORO_CLOSED
+
+
+# ─── Found by a mutation sweep (29 Nov 2026): behaviour no test looked at ───
+
+@pytest.mark.asyncio
+async def test_retry_does_not_wait_after_the_last_attempt():
+    import time as _t
+    calls = []
+
+    async def failing():
+        calls.append(_t.monotonic())
+        return Err("down")
+
+    start = _t.monotonic()
+    result = await retry(failing, RetryOptions(attempts=2, backoff="constant", base_delay=0.2, jitter=False))
+    took = _t.monotonic() - start
+    assert result.is_err() and len(calls) == 2
+    assert 0.15 < took < 0.35, took  # one wait between the two tries, none after the last

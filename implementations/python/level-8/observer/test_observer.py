@@ -259,3 +259,8 @@ def test_a_score_far_from_the_rest_is_an_anomaly():
     obs = Observer()
     obs.add_ecosystem('e', [_snap(f'p{k}', score=3.0) for k in range(9)] + [_snap('odd', score=0.5)])
     assert [a.primitive for a in obs.detect_anomalies() if a.kind == _mod.AnomalyKind.SCORE_OUTLIER] == ['odd']
+
+
+def test_an_ecosystem_name_of_spaces_is_refused():
+    with pytest.raises(ValueError):
+        Observer().add_ecosystem('   ', [_snap('a')])
