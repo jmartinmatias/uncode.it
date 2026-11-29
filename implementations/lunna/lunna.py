@@ -86,6 +86,11 @@ def tokenize(src, path):
         line = src.count("\n", 0, m.start()) + 1
         if kind == "id" and text in KEYWORDS:
             kind = "kw"
+        if kind == "id" and text.startswith("__"):
+            # Kept for the interpreter (29 Nov 2026): a scope's link to the scope around it is the
+            # name __parent__, so lunna code could read the interpreter's scopes as a record, every
+            # name in reach, and with let __parent__ = ... in ... replace the link for what it ran.
+            raise LunnaError(f"{path}:{line}: names starting with __ are kept for the interpreter: {text}")
         out.append((kind, text, line))
     out.append(("eof", "", src.count("\n") + 1))
     return out

@@ -37,7 +37,7 @@ t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] 
     (cd "$d" && go test -race ./...) || exit 1; done; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
     cargo test --manifest-path implementations/rust/Cargo.toml; }
-t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna; }
+t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py; }
 t_readme() { "$PY" scripts/check_readme_counts.py; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&

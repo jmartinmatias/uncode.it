@@ -67,6 +67,10 @@ elements, a whole number of 1,000,000 bits (about 300,000 digits). Until this da
 counted evaluations only, so a few dozen steps could exhaust the machine: doubling a string 40
 times ran 17 s and ended in MemoryError, and `range(10^12)` tried to build its list.
 
+Names starting with `__` are kept for the interpreter (29 Nov 2026): until then `__parent__`, the
+link from a scope to the one around it, could be read as a record of every name in reach and
+rebound with `let`.
+
 ## Not there yet
 
 Levels 1 to 8, except `chain`, `signature`, `tap`, `memo`, `timeout`, `retry`, `fallback`, `try_catch`, `race`, `map`, `filter`, `reduce`, `pipe`, `select`, `split`, `merge`, `join`, `if_then`, `guard`, `loop`, `debounce`, `throttle` and `defer` (level 1), `record`, `result`, `option`, `validator`, `circuit_breaker`, `fetcher`, `pool`, `scheduler`, `batch`, `stream`, `emitter`, `iterator`, `list`, `lens`, `matcher` and `transformer` (level 2) and `gate`, `state_machine`, `queue`, `worker`, `cache`, `store`, `middleware`, `pipeline`, `router`, `monitor` and `api_client` (level 3), the models under `keeper`, `task_engine`, `event_bus`, `auth_system`, `api_gateway`, `notification_system`, `data_pipeline` and `bug_detector` (level 4) and under `toolbox`, `kept_machine`, `agent`, `cli_tool` and `web_service` (level 5) and `council`, `factory` and `evolver` (level 6) and `registry`, `federation` and `genesis` (level 7) and `observer` and `governor` (level 8); concurrency and time (so no debounce, and `timeout`, `retry` and `race` are the decision rules only: which outcome comes out and how long the waits are, with nothing actually waiting); user-defined law types;
