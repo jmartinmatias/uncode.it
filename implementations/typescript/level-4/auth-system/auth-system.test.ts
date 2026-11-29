@@ -502,6 +502,19 @@ async function run() {
     return auth.authorize(forged, 'delete').kind === 'err'
   })
 
+  // Added 29 Nov 2026: the spec's option sessionTTL was not read, so a session given 1 s lasted the
+  // one-hour default.
+  await test('spec option sessionTTL sets how long a session lasts', async () => {
+    let t = 1_000_000
+    const auth = authSystem({ providers: { k: { type: 'api-key', keys: { 'key-1': { userId: 'u', roles: ['reader'] } } } }, permissions: { reader: ['read'] }, sessionTTL: 1000, now: () => t })
+    const r = await auth.authenticate({ provider: 'k', apiKey: 'key-1' })
+    if (r.kind !== 'ok') return false
+    const fresh = auth.authorize(r.value, 'read').kind === 'ok'
+    t += 5000
+    const late = auth.authorize(r.value, 'read')
+    return fresh && late.kind === 'err' && late.error.code === 'EXPIRED'
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

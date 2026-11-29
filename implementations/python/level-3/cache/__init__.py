@@ -112,7 +112,8 @@ class Cache:
 
     __slots__ = ('_max_size', '_default_ttl_s', '_map', '_head', '_tail', '_emitter', '_lock')
 
-    def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None) -> None:
+    def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None,
+                 on_evict: Optional[Callable[[Any, Any], Any]] = None) -> None:
         self._max_size: float = max_size if max_size is not None else float('inf')
         self._default_ttl_s: Optional[float] = (ttl_ms / 1000.0) if ttl_ms and ttl_ms > 0 else None
         self._map: Dict[Any, _Node] = {}
@@ -120,6 +121,10 @@ class Cache:
         self._tail: Optional[_Node] = None   # LRU end
         self._emitter = Emitter()
         self._lock = threading.RLock()
+        if on_evict is not None:
+            # The spec's onEvict (added 29 Nov 2026, as TypeScript and Go have it): called with each
+            # entry pushed out by the size limit.
+            self._emitter.on('evict', lambda e: on_evict(e['key'], e['value']))
 
     # ─── Public API ──────────────────────────────────────────────────────────
 
@@ -336,8 +341,9 @@ class Cache:
 
 # ─── Factory ─────────────────────────────────────────────────────────────────
 
-def create_cache(max_size: Optional[int] = None, ttl_ms: Optional[float] = None) -> Cache:
-    return Cache(max_size=max_size, ttl_ms=ttl_ms)
+def create_cache(max_size: Optional[int] = None, ttl_ms: Optional[float] = None,
+                 on_evict: Optional[Callable[[Any, Any], Any]] = None) -> Cache:
+    return Cache(max_size=max_size, ttl_ms=ttl_ms, on_evict=on_evict)
 
 
 __all__ = [

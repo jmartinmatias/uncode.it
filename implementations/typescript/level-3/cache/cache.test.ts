@@ -227,6 +227,16 @@ async function run() {
   })
 
   console.log(`\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`)
+  // Added 29 Nov 2026: the spec's options defaultTTL and onEvict were not read.
+  await test('spec options: defaultTTL expires entries, onEvict hears evictions', async () => {
+    const evicted: unknown[] = []
+    const c = new Cache<string, number>({ maxSize: 1, defaultTTL: 20, onEvict: (k) => { evicted.push(k) } })
+    c.set('a', 1)
+    c.set('b', 2)
+    await new Promise((r) => setTimeout(r, 60))
+    return evicted.length === 1 && evicted[0] === 'a' && c.get('b').kind === 'none'
+  })
+
   console.log(`cache: ${passed}/${passed + failed} scenarios passed`)
   if (failed === 0) console.log(`✅ ALL SCENARIOS PASS`)
   else { console.log(`❌ ${failed} FAILED`); process.exit(1) }

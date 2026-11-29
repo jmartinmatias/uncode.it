@@ -61,3 +61,12 @@ def test_threads_keep_the_lru_list_and_the_map_in_agreement(monkeypatch):
         for t in threads:
             t.join()
         assert not errors and c.size() <= 4 and _consistent(c), f'trial {trial}'
+
+
+def test_on_evict_hears_each_entry_the_size_limit_pushes_out():
+    # Added 29 Nov 2026: the spec's onEvict option, which TypeScript and Go had.
+    evicted = []
+    c = _mod.Cache(max_size=1, on_evict=lambda k, v: evicted.append((k, v)))
+    c.set('a', 1)
+    c.set('b', 2)
+    assert evicted == [('a', 1)]

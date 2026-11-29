@@ -50,6 +50,12 @@ export interface CacheOptions {
   readonly maxSize?: number
   /** Default TTL in milliseconds. 0 / undefined = no expiry. */
   readonly ttlMs?: number
+  /** The spec's name for ttlMs (milliseconds). Until 29 Nov 2026 it was not read: a cache given
+   *  { defaultTTL } as the spec writes it never expired anything. */
+  readonly defaultTTL?: number
+  /** Called with each entry pushed out by the size limit (the spec's option; until 29 Nov 2026
+   *  not read). A callback that throws does not stop the set. */
+  readonly onEvict?: (key: unknown, value: unknown) => void
 }
 
 // ─── Cache class ──────────────────────────────────────────────────────────────
@@ -72,7 +78,12 @@ export class Cache<K = string, V = unknown> {
 
   constructor(opts: CacheOptions = {}) {
     this.maxSize = opts.maxSize ?? Infinity
-    this.defaultTtl = opts.ttlMs && opts.ttlMs > 0 ? opts.ttlMs : null
+    const ttl = opts.ttlMs ?? opts.defaultTTL
+    this.defaultTtl = ttl && ttl > 0 ? ttl : null
+    if (opts.onEvict) {
+      const onEvict = opts.onEvict
+      this.events.on('evict', (d: unknown) => { const e = d as { key: unknown; value: unknown }; try { onEvict(e.key, e.value) } catch { /* as a listener */ } })
+    }
   }
 
   // ─── Public API ────────────────────────────────────────────────────────────

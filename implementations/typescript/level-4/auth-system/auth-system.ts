@@ -123,6 +123,9 @@ export interface UserInfo {
 export interface AuthSystemConfig {
   providers: Record<string, ProviderConfig>
   sessionTtlMs?: number
+  /** The spec's name for sessionTtlMs (milliseconds). Until 29 Nov 2026 it was not read: an auth
+   *  system given { sessionTTL } as the spec writes it gave every session the one-hour default. */
+  sessionTTL?: number
   permissions?: Record<string, string[]>  // role -> allowed actions
   maxFailedAttempts?: number
   /** How long a user is locked out after maxFailedAttempts wrong passwords in a row. */
@@ -184,7 +187,7 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
   // Session cache for fast token lookups (token -> session)
   const sessionCache = createCache<string, Session>({
     maxSize: 10000,
-    ttlMs: config.sessionTtlMs ?? 3600000, // 1 hour default
+    ttlMs: (config.sessionTtlMs ?? config.sessionTTL) ?? 3600000, // 1 hour default
   })
 
   // Refresh token -> session ID mapping
@@ -318,7 +321,7 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       userId: userInfo.userId,
       roles: userInfo.roles,
       token: credentials.apiKey,
-      expiresAt: now + (config.sessionTtlMs ?? 3600000),
+      expiresAt: now + ((config.sessionTtlMs ?? config.sessionTTL) ?? 3600000),
       createdAt: now,
       provider: providerName,
       metadata: userInfo.metadata,
