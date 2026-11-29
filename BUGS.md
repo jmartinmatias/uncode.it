@@ -629,6 +629,7 @@ From here on each brick's findings are written down in three classes at the time
 | 467 | auth-system | 4 | TypeScript | Each login copied every session to add one, so logging in slowed with the number of sessions: 2,500 logins took 0.8 s, 10,000 took 15 s. Now the session map is changed in place, for logins and for removals: 37 ms for 10,000. Python and Go add to a map. | same | A | as row 466. | RC374 | the same timing; then a test that fails on the old code (10,000 logins in under 3 s). |
 | 468 | queue, worker | 3 | TypeScript | The waiting messages (queue) and tasks (worker) were arrays taken off the front with `shift`, which moves every element once an array holds more than about 16,000: taking off 40,000 cost 128 ms, 160,000 cost 21 s, so a backlog made every step slower (queue: 40,000 messages through took 52 times as long as 10,000; worker: 30 times). Now a line whose front moves without moving the rest: 3.4 and 1.8 times. Both still agree with Lean, 300 of 300 cases each. | same | A | a queue or worker with a backlog slowing with its square; a defect on any reading. | RC375 | by timing the main operation of the most used bricks at 10,000 and 40,000 (29 Nov 2026); then a test each that fails on the old code (a backlog of 100,000 in under 3 s). |
 | 469 | worker | 3 | Python | The waiting tasks were a list taken off with `pop(0)`, which moves the rest: 160,000 tasks took 5.1 s. Now a deque: 2.6 s. Milder than TypeScript (the move is done in C). | same | B | as row 468, in a milder form. | RC375 | the same timing. |
+| 470 | emitter | 2 | Go | Every unsubscribe built a new list of the event's listeners, so adding and then removing 10,000 listeners took 1 s (Python: 19 ms, TypeScript: 9 ms) and 40,000 took 16 s. Now the listener is removed in place (emit and Listeners work on copies): 51 ms and 0.9 s. | same | A | as row 468. | RC375 | by timing, after row 468, the same operations in Python and Go (29 Nov 2026); then a test that fails on the old code (30,000 in under 4 s; the old code took 9 s). |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
@@ -677,4 +678,4 @@ Also fixed and not counted as errors, 29 Nov 2026 (a fault of the checking tools
 
 A test fixed and not counted as an error, 29 Nov 2026: the Go evolver test `TestRunExperiment_WithFlakey` raced under `-race` (its strategy counted its calls in a plain variable while the trials ran in parallel). The count is now atomic. Nothing but the test changed.
 
-Running figures with these three hundred and ninety-six: 469 items; A 204, B 223, C 23, L 19; 375 distinct root causes.
+Running figures with these three hundred and ninety-seven: 470 items; A 205, B 223, C 23, L 19; 375 distinct root causes.
