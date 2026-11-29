@@ -180,6 +180,23 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **With the lock no update is lost:** in whatever order the two take their steps, the file holds one record for each writer who finished. At most one writer is ever between loading and saving.
 - **Without the lock an update is lost:** there is an order of steps after which both have finished and the file holds one record.
 
+### The code against the definition itself (29 Nov 2026)
+The rules about acting (at most once, tries within their limit, only a death leaves a request
+started, a person's resolve) are proved about `Uncode.L4.kStepTry`. `scripts/keeper_diff.py` runs
+that very definition, through Lean's interpreter (`proofs/lean/diff/KeeperDiff.lean`), and the
+keeper in Python, TypeScript and Go on the same random cases, each on a real log file: a request
+that is allowed or waiting, then up to eight acts (a limit of tries, which attempts succeed),
+acts during which the process dies, and resolves as done or failed. Every event must leave the
+request in the same state and make the same number of attempts. In the test suite: 600 cases,
+about 2,700 events, all three languages agree on every one. Five faults planted in the Python
+keeper: four were caught (one try too many: 231 cases disagreed; tries ignored: 164; a death
+recorded as a failure: 117; resolving what was never started: 77). The fifth, running a started
+request again, changed nothing: the gate underneath refuses a second start by itself, so that
+fault cannot get through. How a death is made: in Python a real one (the effect raises
+KeyboardInterrupt, which the keeper does not catch); in TypeScript and Go, which record every
+throw or panic as a failure, by writing the start and nothing after it, which is what a death
+leaves. Not part of it: the clock, slips, the lock, several requests in one log.
+
 ### Fixed (each was reproduced before the fix)
 - **All three: two programs that each created the log if it was missing could crash or lose a record** (25 Nov 2026, found by the third outside user). `init` checked and then wrote, through the temporary file the writers use. Reproduced in Python: one of two starters crashed in every one of 300 rounds, and once an acknowledged request was missing from the log. TypeScript and Go had the same lines and were changed by reading.
 - **Python: `resolve(path, rules, id, who, "failed")` recorded done.** The outcome must now be given by name.
