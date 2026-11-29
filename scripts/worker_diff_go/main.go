@@ -57,9 +57,27 @@ func one(c kase) []string {
 		// Go's Pending counts the running tasks too (SPEC: "still different"); the model's waiting does not.
 		return fmt.Sprintf("%s/%d/%d/%d/%d/%d", names[w.Status()], m.Pending-int64(len(running)), len(running), m.Completed, m.Failed, rejected)
 	}
+	// A running worker has taken up every task it can: as many as the limit, or all it holds.
+	// Until 29 Nov 2026 settle only waited for 5 ms without change, and on a busy machine (the
+	// full suite runs every language side by side) the worker had not yet taken up a task by then:
+	// 1 case in 400 disagreed with Lean, and passed alone.
+	filled := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if w.Status() != worker.Running {
+			return true
+		}
+		m := w.Metrics()
+		want := m.Pending
+		if want > int64(c.Limit) {
+			want = int64(c.Limit)
+		}
+		return int64(len(running)) == want
+	}
 	settle := func() string {
 		last, same := state(), 0
-		for same < 5 {
+		deadline := time.Now().Add(2 * time.Second)
+		for same < 5 || (!filled() && time.Now().Before(deadline)) {
 			time.Sleep(time.Millisecond)
 			if now := state(); now == last {
 				same++
