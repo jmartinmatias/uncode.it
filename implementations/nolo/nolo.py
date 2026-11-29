@@ -152,6 +152,17 @@ class Model:
         return r.stdout
 
 
+def json_text(value, **kw):
+    """JSON with characters as they are, or as \\u escapes when the value holds a lone surrogate,
+    which has no UTF-8 form (29 Nov 2026). Read back, it is the same value either way."""
+    text = json.dumps(value, ensure_ascii=False, **kw)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(value, ensure_ascii=True, **kw)
+    return text
+
+
 def check_lock(lock, path):
     """A lock file has the shape nolo writes, or it is refused with the place that is wrong (29 Nov
     2026: a lock file edited by hand, by a model or by a merge into another shape crashed build,
@@ -280,11 +291,7 @@ class Source:
         # for writing first, so a value that could not be written (a lone surrogate from a model
         # reply such as "A1\\ud800") left it cut in the middle and every later run refused it. Such a
         # value is now written as a \\u escape, which reads back as the same value.
-        text = json.dumps(self.lock, ensure_ascii=False, indent=1, sort_keys=True)
-        try:
-            text.encode("utf-8")
-        except UnicodeEncodeError:
-            text = json.dumps(self.lock, ensure_ascii=True, indent=1, sort_keys=True)
+        text = json_text(self.lock, indent=1, sort_keys=True)
         tmp = f"{self.lock_path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(text + "\n")
@@ -413,7 +420,7 @@ def make_ask(src, model, live, used):
         lunna.need(isinstance(question, str), "ask: the question must be text")
         if not src.needs_model:
             raise LunnaError("ask: this file has no 'needs model' line")
-        key = hashlib.sha256(json.dumps([question, lunna.show(kind)], ensure_ascii=False).encode()).hexdigest()[:16]
+        key = hashlib.sha256(json.dumps([question, lunna.show(kind)], ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()[:16]
         if key in src.lock["answers"]:
             return parse_answer(src.lock["answers"][key]["answer"], kind)
         if not live:
@@ -497,7 +504,7 @@ def run_effect(src, name, payload, rid):
     """Carry one effect out: the declared command gets the payload as JSON on stdin and prints its result."""
     fx = src.effects[name]
     try:
-        r = subprocess.run(fx["runs"], shell=True, input=json.dumps({"effect": name, "payload": payload, "request": rid}, ensure_ascii=False),
+        r = subprocess.run(fx["runs"], shell=True, input=json_text({"effect": name, "payload": payload, "request": rid}),
                            capture_output=True, text=True, timeout=fx["timeout"], cwd=os.path.dirname(src.path))
     except subprocess.TimeoutExpired:
         return {"ok": False, "reason": f"no answer within {fx['timeout']} s: outcome unknown"}
@@ -650,7 +657,9 @@ def agent_prompt(src, a, args, log):
 
 def make_agent(src, a, model, live, used, runs):
     def run(*args):
-        key = hashlib.sha256(json.dumps([a["name"], [lunna.show(x) for x in args]], ensure_ascii=False).encode()).hexdigest()[:16]
+        # surrogatepass: the same bytes for any valid text, so recorded runs keep their keys, and no
+        # error for a lone surrogate (29 Nov 2026: one in an input made the agent fail as "<agent> cannot take string")
+        key = hashlib.sha256(json.dumps([a["name"], [lunna.show(x) for x in args]], ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()[:16]
         record = src.lock["agents"].get(key)
         replay = list(record["replies"]) if record else None
         if replay is None and not live:

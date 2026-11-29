@@ -22,5 +22,10 @@ if call["request"] in seen:
     print(json.dumps({"sent": True, "duplicate": True}))
     sys.exit(0)
 with open(path, "a", encoding="utf-8") as fh:
-    fh.write(json.dumps(call, ensure_ascii=False, sort_keys=True) + "\n")
+    text = json.dumps(call, ensure_ascii=False, sort_keys=True)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate has no UTF-8 form: keep it as its \\u escape
+        text = json.dumps(call, ensure_ascii=True, sort_keys=True)
+    fh.write(text + "\n")
 print(json.dumps({"sent": True, "line": len(seen) + 1}))

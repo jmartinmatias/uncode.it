@@ -64,7 +64,21 @@ try:
     good = r.returncode == 0
     failed += not good
     print(("ok  " if good else "FAIL") + " the recorded run replays without the model")
+    # 29 Nov 2026: an agent given text with a lone surrogate (here the model's answer to ask) failed as
+    # "score cannot take string": its run key could not be computed
+    path = os.path.join(tmp, "named.nolo")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(PROGRAM.replace('test "twice 3 is 6" = twice(3) == 6', 'fn name(x) = ask("Your name?", "Str")\n'
+                                 'agent score(n) = "Give 1" uses double returns Num steps 3\n'
+                                 'test "an agent takes it" = score(name(1)) == 1'))
+    with open(script, "w", encoding="utf-8") as fh:
+        json.dump(["A1\ud800", '{"answer": 1}'], fh)
+    for flags, what in ((["--live", "--model-script", script], "an agent given text with a lone surrogate runs"), ([], "and replays")):
+        r = subprocess.run(NOLO + ["test", path] + flags, capture_output=True, text=True, timeout=120)
+        good = r.returncode == 0
+        failed += not good
+        print(("ok  " if good else "FAIL") + f" {what}: {ascii((r.stdout + r.stderr).strip()[-90:])}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
-print(f"model: {len(BAD) + 2 - failed} of {len(BAD) + 2} hold")
+print(f"model: {len(BAD) + 4 - failed} of {len(BAD) + 4} hold")
 sys.exit(1 if failed else 0)

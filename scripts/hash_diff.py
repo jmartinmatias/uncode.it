@@ -1,10 +1,10 @@
-"""Compare level 0 hash in Python, lunna (Python-run), TypeScript and Go on random values.
+"""Compare level 0 hash in Python, lunna (Python-run), TypeScript, Go and Rust on random values.
 
 Values travel tagged, so that each language builds its own native value: numbers as the 16 hex
 digits of an IEEE 754 double or as decimal integers that fit in 53 bits, text as code points.
 Every language prints the hash, or "error" when it refuses the value; all must give the same.
 
-    python3 scripts/hash_diff.py [cases] [seed] [--surrogates]   node and go when present
+    python3 scripts/hash_diff.py [cases] [seed] [--surrogates]   node, go and cargo when present
 """
 import importlib.util
 import json
@@ -95,6 +95,39 @@ def attempt(f, v):
         return "error"
 
 
+def tokens(t):
+    """The value in the prefix tokens the Rust driver reads (Rust text is always valid UTF-8, so a
+    lone surrogate arrives as U+FFFD, as a Rust reader of JSON text would have to make it)."""
+    tag = t[0]
+    if tag in ("n",):
+        return ["n"]
+    if tag == "b":
+        return ["t" if t[1] else "f"]
+    if tag == "f":
+        return ["d" + t[1]]
+    if tag == "i":
+        return ["d" + struct.pack(">d", float(int(t[1]))).hex()]
+    if tag == "s":
+        text = native(t).encode("utf-16-be", "surrogatepass").decode("utf-16-be", "replace")
+        return ["s" + text.encode("utf-8").hex()]
+    if tag == "l":
+        return ["l%d" % len(t[1])] + [x for item in t[1] for x in tokens(item)]
+    return ["o%d" % len(t[1])] + [x for k, v in t[1] for x in tokens(["s", k]) + tokens(v)]
+
+
+def run_rust(cases):
+    rust = os.path.join(ROOT, "implementations", "rust")
+    build = subprocess.run(["cargo", "build", "-q", "--example", "hash_diff", "-p", "uncode-level0"], cwd=rust,
+                           capture_output=True, text=True, timeout=1800)
+    if build.returncode != 0:
+        sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
+    p = subprocess.run([os.path.join(rust, "target", "debug", "examples", "hash_diff")], input="".join(" ".join(tokens(c)) + "\n" for c in cases),
+                       capture_output=True, text=True, timeout=1800)
+    if p.returncode != 0:
+        sys.exit("the Rust driver failed:\n" + p.stderr[-2000:])
+    return p.stdout.split()
+
+
 def run_other(cmd, cwd, cases):
     p = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
     if p.returncode != 0:
@@ -124,6 +157,8 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "hash_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "hash_diff_go"), cases)
+    if shutil.which("cargo"):
+        langs["rust"] = run_rust(cases)
     names = list(langs)
     diffs = [i for i in range(n) if len({langs[l][i] for l in names}) > 1]
     print("%d of %d values give the same hash in %s (%d refused by all)" %
