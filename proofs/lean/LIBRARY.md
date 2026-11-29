@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 570 definitions and 969 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 580 definitions and 977 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2174,9 +2174,9 @@ Theorems:
 - `evolver_regression_is_a_drop`: A regression is a brick whose variant score is below its control score by more than the threshold.
 - `evolver_apply_needs_the_last_win`: A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.
 
-## Level 7: registry and federation
+## Level 7: all 3 bricks
 
-`import Uncode.Level7`, namespace `Uncode.L7`. 24 definitions, 27 theorems.
+`import Uncode.Level7`, namespace `Uncode.L7`. 34 definitions, 35 theorems.
 
 
 ### registry: only valid primitives get in, search skips the deprecated and ranks by matches,
@@ -2240,3 +2240,30 @@ Theorems:
 - `federation_remove`: `removeFactory` is true exactly when the name was there; afterwards it is not, and every other factory is kept as it was.
 - `federation_broadcast`: After a health check every factory that failed is degraded and every other is healthy; any other update changes nothing.
 - Without a sentence (the name says it, or it is a helper step): `fd_best_none`, `fd_best_bound`, `fd_best_attained`, `fd_total_bump`
+
+### genesis: a subsystem names exactly the known primitives among its words, a gap names none,
+
+
+Definitions:
+
+- `GnSub`: A subsystem of an analysis: the known primitives its words name (each once, in order), and whether it is a gap (none named).
+- `gnSub`
+- `gnAnalyze`: The subsystems of a spec: its sections, those with no word left out.
+- `gnCovered`
+- `gnGaps`
+- `gnGapPrim`: The primitive a gap stands for: its first word that is not a common word.
+- `gnInitial`: A spawned factory's first primitives: those of the gaps, each once, or the default (`dflt`, "domain-core") when there is none.
+- `gnSpawn`: Spawn: refused (none) when the spec has no subsystem or the limit is reached; else the analysis is added to the spawned ones.
+- `gnTotalSubs`
+- `gnTotalGaps`
+
+Theorems:
+
+- `genesis_mapped_exact`: A subsystem names exactly the known primitives among its words, each once.
+- `genesis_gap_iff`: A subsystem is a gap exactly when none of its words is a known primitive.
+- `genesis_coverage`: The subsystems are the sections that are not empty, in order; the covered ones and the gaps together are all of them.
+- `genesis_full_coverage_iff`: Full coverage is exactly no gap.
+- `genesis_initial`: A spawned factory starts with at least one primitive, each once: the default exactly when no gap gives one, else only words of the gaps that are not common words.
+- `genesis_spawn`: A spec with no subsystem, or a spawn past the limit, is refused; any other spawn adds one, so the spawned ones never pass the limit.
+- `genesis_status`: The status adds up the spawned analyses: a spawn adds its subsystems and its gaps.
+- Without a sentence (the name says it, or it is a helper step): `gn_nodup_eraseDups`

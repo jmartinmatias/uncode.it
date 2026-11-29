@@ -103,6 +103,18 @@ function extractGapPrimitive(gap: string): string | null {
   return null
 }
 
+/** The primitives a factory spawned from this analysis starts with: those of the gaps, each once
+ * (until 29 Nov 2026 a gap primitive could come twice), or ['domain-core'] when there is none.
+ * The rules are proved in Lean (Level7.lean, `genesis_*`). */
+export function initialPrimitives(analysis: DomainAnalysis): string[] {
+  const found: string[] = []
+  for (const g of analysis.gaps) {
+    const p = extractGapPrimitive(g)
+    if (p !== null && !found.includes(p)) found.push(p)
+  }
+  return found.length > 0 ? found : ['domain-core']
+}
+
 function decomposeSpec(spec: string, knownSet: Set<string>): Subsystem[] {
   // Parse domain spec into subsystems by splitting on sections/sentences
   const sections = spec.split(/[.\n]+/).map(s => s.trim()).filter(s => s.length > 3)
@@ -112,9 +124,10 @@ function decomposeSpec(spec: string, knownSet: Set<string>): Subsystem[] {
     const mapped: string[] = []
     const gaps: string[] = []
 
-    // Match words against known primitives
+    // Match words against known primitives, each once, in order (until 29 Nov 2026 a primitive
+    // named twice was listed twice)
     for (const word of words) {
-      if (knownSet.has(word)) {
+      if (knownSet.has(word) && !mapped.includes(word)) {
         mapped.push(word)
       }
     }
@@ -194,19 +207,20 @@ export function genesis(config: GenesisConfig = {}): Genesis {
       }
 
       const analysis = existingAnalysis ?? instance.analyze(domainSpec)
+      // Until 29 Nov 2026 a spec with no subsystem (only dots, or words of three letters) spawned a factory
+      if (analysis.subsystems.length === 0) {
+        throw new Error('domainSpec has no subsystem')
+      }
       const name = `factory-${analysis.domain.replace(/\s+/g, '-').toLowerCase().slice(0, 30)}-${Date.now()}`
 
       emit('factory:spawning', { domain: analysis.domain, name })
 
       try {
         // Build the factory configuration from template + domain analysis
-        const gapPrimitives = analysis.gaps
-          .map(g => extractGapPrimitive(g))
-          .filter((p): p is string => p !== null)
         const factoryConfig: FactoryConfig = {
           languages: factoryTemplate.languages ?? ['typescript'],
           levels: factoryTemplate.levels ?? [0],
-          primitives: factoryTemplate.primitives ?? { 0: gapPrimitives.length > 0 ? gapPrimitives : ['domain-core'] },
+          primitives: factoryTemplate.primitives ?? { 0: initialPrimitives(analysis) },
           maxRetries: factoryTemplate.maxRetries ?? 3,
           ...extraConfig,
         }

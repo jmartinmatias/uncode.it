@@ -1,0 +1,27 @@
+# genesis: a subsystem names exactly the known primitives among its words, each once, in order; it
+# is a gap exactly when it names none; the covered subsystems and the gaps are all of them; a
+# spawned factory starts with the primitives of the gaps (each gap's first word that is not a
+# common word), each once, or "domain-core" when there is none; a spec with no subsystem, or a spawn
+# past the limit, is refused. This is the model the Lean proofs use (genesis section of
+# Level7.lean): words are numbers, 0 to 3 are the common words, and 999 is "domain-core".
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn sub(known, ws) = let m = dedup(filter(ws, w => in_list(known, w))) in {gap: len(m) == 0, mapped: m, words: ws}
+fn analyze(known, spec) = map(filter(spec, ws => len(ws) > 0), ws => sub(known, ws))
+fn common(w) = w <= 3
+fn first_word(ws) = fold(ws, nothing, (a, w) => if a == nothing && common(w) == false then w else a)
+fn initial(subs) = let ps = dedup(filter(map(filter(subs, s => s.gap), s => first_word(s.words)), p => p != nothing)) in if len(ps) == 0 then [999] else ps
+fn spawn(known, max, spawned, spec) = let a = analyze(known, spec) in if len(a) == 0 || len(spawned) >= max then nothing else spawned + [a]
+fn total_subs(sp) = fold(sp, 0, (n, a) => n + len(a))
+fn nat(n) = if n < 0 then 0 - n else n
+fn known(x) = map(range(x % 5), j => 4 + ((x - x % 7) / 7 + j * 3) % 12)
+fn spec(x) = map(range((x - x % 5) / 5 % 5), s => map(range(((x - x % 25) / 25 + s) % 4), j => ((x - x % 3) / 3 + s * 7 + j * 5) % 16))
+
+test "the case of the Lean runner" = let a = analyze([4, 5], [[4, 0, 4, 6], [0, 3], [7]]) in map(a, s => s.mapped) == [[4], [], []] && initial(a) == [7] && initial(analyze([4, 5], [[4, 6, 5], [1, 0, 2]])) == [999] && spawn([4], 1, [[]], [[4]]) == nothing
+law mapped_exact(seed: Int) = let x = nat(seed) * 2654435761 in all(analyze(known(x), spec(x)), s => all(range(16), p => in_list(s.mapped, p) == (in_list(s.words, p) && in_list(known(x), p))) && dedup(s.mapped) == s.mapped) proved "genesis_mapped_exact"
+law gap_iff(seed: Int) = let x = nat(seed) * 2654435761 in all(analyze(known(x), spec(x)), s => s.gap == all(s.words, w => in_list(known(x), w) == false)) proved "genesis_gap_iff"
+law coverage(seed: Int) = let x = nat(seed) * 2654435761 in let a = analyze(known(x), spec(x)) in map(a, s => s.words) == filter(spec(x), ws => len(ws) > 0) && len(filter(a, s => s.gap == false)) + len(filter(a, s => s.gap)) == len(a) proved "genesis_coverage"
+law full_coverage_iff(seed: Int) = let x = nat(seed) * 2654435761 in let a = analyze(known(x), spec(x)) in len(filter(a, s => s.gap == false)) == len(a) == (len(filter(a, s => s.gap)) == 0) proved "genesis_full_coverage_iff"
+law initial(seed: Int) = let x = nat(seed) * 2654435761 in let a = analyze(known(x), spec(x)) in let i = initial(a) in len(i) > 0 && dedup(i) == i && (i == [999] || all(i, p => common(p) == false && any(a, s => s.gap && in_list(s.words, p)))) proved "genesis_initial"
+law spawn(seed: Int, m: Int) = let x = nat(seed) * 2654435761 in let max = nat(m) % 3 + 1 in let sp = fold(range(4), [], (s, k) => let r = spawn(known(x), max, s, if k % 2 == 0 then spec(x) else []) in if r == nothing then s else r) in len(sp) <= max && (len(analyze(known(x), spec(x))) > 0 || len(sp) == 0) proved "genesis_spawn"
+law status(seed: Int) = let x = nat(seed) * 2654435761 in let a = analyze(known(x), spec(x)) in let r = spawn(known(x), 5, [], spec(x)) in r == nothing || total_subs(r) == len(a) proved "genesis_status"

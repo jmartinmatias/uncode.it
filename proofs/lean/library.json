@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 86,
-  "theorems": 969,
-  "definitions": 570,
+  "bricks": 87,
+  "theorems": 977,
+  "definitions": 580,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -17219,6 +17219,201 @@
      "uses": [
       "Uncode.L7.FdFac",
       "Uncode.L7.fdBroadcast"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L7/genesis",
+   "level": "7",
+   "file": "Uncode/Level7.lean",
+   "title": "genesis",
+   "plain": "A subsystem names exactly the known primitives among its words, a gap names none,",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "GnSub",
+     "full": "Uncode.L7.GnSub",
+     "says": "A subsystem of an analysis: the known primitives its words name (each once, in order), and whether it is a gap (none named).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "gnSub",
+     "full": "Uncode.L7.gnSub",
+     "says": "",
+     "uses": [
+      "Uncode.L7.GnSub"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnAnalyze",
+     "full": "Uncode.L7.gnAnalyze",
+     "says": "The subsystems of a spec: its sections, those with no word left out.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnSub"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnCovered",
+     "full": "Uncode.L7.gnCovered",
+     "says": "",
+     "uses": [
+      "Uncode.L7.GnSub"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnGaps",
+     "full": "Uncode.L7.gnGaps",
+     "says": "",
+     "uses": [
+      "Uncode.L7.GnSub"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnGapPrim",
+     "full": "Uncode.L7.gnGapPrim",
+     "says": "The primitive a gap stands for: its first word that is not a common word.",
+     "uses": [
+      "Uncode.L7.GnSub"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnInitial",
+     "full": "Uncode.L7.gnInitial",
+     "says": "A spawned factory's first primitives: those of the gaps, each once, or the default (`dflt`, \"domain-core\") when there is none.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnGapPrim",
+      "Uncode.L7.gnGaps"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnSpawn",
+     "full": "Uncode.L7.gnSpawn",
+     "says": "Spawn: refused (none) when the spec has no subsystem or the limit is reached; else the analysis is added to the spawned ones.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnAnalyze"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnTotalSubs",
+     "full": "Uncode.L7.gnTotalSubs",
+     "says": "",
+     "uses": [
+      "Uncode.L7.GnSub"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gnTotalGaps",
+     "full": "Uncode.L7.gnTotalGaps",
+     "says": "",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnGaps"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gn_nodup_eraseDups",
+     "full": "Uncode.L7.gn_nodup_eraseDups",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_mapped_exact",
+     "full": "Uncode.L7.genesis_mapped_exact",
+     "says": "A subsystem names exactly the known primitives among its words, each once.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnSub",
+      "Uncode.L7.gn_nodup_eraseDups"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_gap_iff",
+     "full": "Uncode.L7.genesis_gap_iff",
+     "says": "A subsystem is a gap exactly when none of its words is a known primitive.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnSub"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_coverage",
+     "full": "Uncode.L7.genesis_coverage",
+     "says": "The subsystems are the sections that are not empty, in order; the covered ones and the gaps together are all of them.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnAnalyze",
+      "Uncode.L7.gnCovered",
+      "Uncode.L7.gnGaps",
+      "Uncode.L7.gnSub"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_full_coverage_iff",
+     "full": "Uncode.L7.genesis_full_coverage_iff",
+     "says": "Full coverage is exactly no gap.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnCovered",
+      "Uncode.L7.gnGaps"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_initial",
+     "full": "Uncode.L7.genesis_initial",
+     "says": "A spawned factory starts with at least one primitive, each once: the default exactly when no gap gives one, else only words of the gaps that are not common words.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnGapPrim",
+      "Uncode.L7.gnGaps",
+      "Uncode.L7.gnInitial",
+      "Uncode.L7.gn_nodup_eraseDups"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_spawn",
+     "full": "Uncode.L7.genesis_spawn",
+     "says": "A spec with no subsystem, or a spawn past the limit, is refused; any other spawn adds one, so the spawned ones never pass the limit.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.gnAnalyze",
+      "Uncode.L7.gnSpawn"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "genesis_status",
+     "full": "Uncode.L7.genesis_status",
+     "says": "The status adds up the spawned analyses: a spawn adds its subsystems and its gaps.",
+     "uses": [
+      "Uncode.L7.GnSub",
+      "Uncode.L7.genesis_spawn",
+      "Uncode.L7.gnAnalyze",
+      "Uncode.L7.gnGaps",
+      "Uncode.L7.gnSpawn",
+      "Uncode.L7.gnTotalGaps",
+      "Uncode.L7.gnTotalSubs"
      ]
     }
    ],

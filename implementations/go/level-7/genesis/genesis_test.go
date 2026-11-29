@@ -2,6 +2,7 @@ package genesis
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -231,5 +232,73 @@ func TestOn_Unsubscribe(t *testing.T) {
 	firstCount := count
 	if firstCount == 0 {
 		t.Error("expected events from first Analyze")
+	}
+}
+
+// --- Found while writing the genesis's rules (29 Nov 2026) ---
+
+func TestASubsystemNamesItsPrimitivesOnce(t *testing.T) {
+	g := New(Config{KnownPrimitives: []string{"cache", "store"}})
+	if m := g.Analyze("Cache then store then cache again").Subsystems[0].MappedPrimitives; strings.Join(m, ",") != "cache,store" {
+		t.Fatalf("mapped %v", m)
+	}
+}
+
+func TestAGapStandsForItsFirstWordThatIsNotCommon(t *testing.T) {
+	var got []string
+	g := New(Config{FactoryBuilder: func(name string, targets []string) FactoryInstance { got = targets; return nil }})
+	if _, err := g.Spawn(context.Background(), "The ledger of accounts. With invoice tracking. The ledger again"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "ledger,invoice" {
+		t.Fatalf("targets %v", got)
+	}
+}
+
+func TestASpecWithNoSubsystemIsRefused(t *testing.T) {
+	g := New(Config{})
+	if _, err := g.Spawn(context.Background(), "... . .."); err == nil {
+		t.Fatal("spawned from no subsystem")
+	}
+}
+
+func TestAFailedBuilderIsReported(t *testing.T) {
+	g := New(Config{FactoryBuilder: func(string, []string) FactoryInstance { panic("no") }})
+	failed := false
+	g.On(func(e Event) {
+		if e.Type == "factory:failed" {
+			failed = true
+		}
+	})
+	if _, err := g.Spawn(context.Background(), "A ledger of accounts"); err == nil || !failed {
+		t.Fatalf("err %v, factory:failed %v", err, failed)
+	}
+}
+
+func TestTheSpawnLimitHoldsForSpawnsAtOnce(t *testing.T) {
+	g := New(Config{MaxSpawned: 3})
+	var wg sync.WaitGroup
+	for k := 0; k < 50; k++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = g.Spawn(context.Background(), "A ledger of accounts") }()
+	}
+	wg.Wait()
+	if n := g.Status().Spawned; n != 3 {
+		t.Fatalf("%d spawned", n)
+	}
+}
+
+func TestSpawnFromAndDestroy(t *testing.T) {
+	g := New(Config{})
+	a := g.Analyze("A ledger of accounts")
+	if _, err := g.SpawnFrom(context.Background(), "A ledger of accounts", a); err != nil {
+		t.Fatal(err)
+	}
+	g.Destroy()
+	if len(g.Spawned()) != 0 {
+		t.Fatal("not forgotten")
+	}
+	if d := g.Analyze("Payments & <refunds>! system. More").Domain; d != "Payments  refunds system" {
+		t.Fatalf("domain %q", d)
 	}
 }

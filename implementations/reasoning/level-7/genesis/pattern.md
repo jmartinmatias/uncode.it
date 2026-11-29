@@ -54,3 +54,10 @@ The result of genesis is not just a new capability — it is a responsibility: t
 
 ## Antidote
 **select** — When genesis wants to create new capabilities for every problem, sometimes you should instead select from what already exists and make it work, rather than building something new.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level7.lean` (`genesis_*`) on a model; implementations are tested against them.
+- **Name exactly what you already have for each part, once each;** a part with nothing is a gap.
+- **Every part is either covered or a gap,** and full coverage means no gap.
+- **Start the new thing with what the gaps ask for,** named by their first word that means something, or with a core when nothing is asked.
+- **Refuse to start from nothing, or past the limit.**

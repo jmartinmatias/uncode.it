@@ -152,3 +152,51 @@ class TestUnsubscribe:
         unsub()
         g.analyze('B')
         assert len(events) == 1
+
+
+# ─── Found while writing the genesis's rules (29 Nov 2026) ───
+
+def test_a_subsystem_names_its_primitives_once_in_order():
+    g = Genesis(GenesisConfig(known_primitives=['store', 'cache', 'router', 'pipe', 'map', 'filter']))
+    a = g.analyze('Filter then map then store then cache then router then pipe then filter again')
+    assert a.subsystems[0].mapped_primitives == ['filter', 'map', 'store', 'cache', 'router', 'pipe']
+
+
+@pytest.mark.asyncio
+async def test_a_gap_stands_for_its_first_word_that_is_not_common():
+    g = Genesis(GenesisConfig(known_primitives=['cache']))
+    a = g.analyze('The ledger of accounts. With invoice tracking. The ledger again')
+    assert _mod.initial_primitives(a) == ['ledger', 'invoice']
+    sf = await g.spawn('The ledger of accounts. With invoice tracking. The ledger again')
+    assert [t.name for t in sf.factory._config.targets] == ['ledger', 'invoice']
+
+
+@pytest.mark.asyncio
+async def test_the_spawn_limit_holds():
+    g = Genesis(GenesisConfig(max_spawned=1))
+    await g.spawn('A ledger of accounts')
+    with pytest.raises(ValueError):
+        await g.spawn('A ledger of invoices')
+    assert g.status().spawned == 1
+
+
+@pytest.mark.asyncio
+async def test_a_spec_with_no_subsystem_is_refused():
+    g = Genesis()
+    with pytest.raises(ValueError):
+        await g.spawn('... . ..')
+    assert g.status().spawned == 0
+
+
+@pytest.mark.asyncio
+async def test_spawn_takes_an_analysis_made_before_and_destroy_forgets():
+    g = Genesis()
+    a = g.analyze('A ledger of accounts')
+    sf = await g.spawn('A ledger of accounts', existing_analysis=a)
+    assert sf.analysis is a
+    g.destroy()
+    assert g.spawned() == []
+
+
+def test_the_domain_name_is_cleaned():
+    assert Genesis().analyze('Payments & <refunds>! system. Then more').domain == 'Payments  refunds system'

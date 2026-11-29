@@ -84,13 +84,26 @@ class GenesisStatus:
 class GenesisConfig:
     known_primitives: List[str] = field(default_factory=list)
     factory_template: Optional[Any] = None  # L6FactoryConfig
+    max_spawned: int = 100
 
 
 # -- Helpers -----------------------------------------------------------------
 
+# The rules proved in Lean (Level7.lean, `genesis_*`). Until 29 Nov 2026: a subsystem's primitives
+# came in the order of a set (a different order on each run); a gap's primitive was its first word,
+# common or not ("the"); the domain name was not cleaned; there was no spawn limit, no destroy(),
+# and spawn took no extra config and no analysis made before; the factory template was not used.
+
+_COMMON_WORDS = frozenset("""
+a an the and or but in on at to for of with by from is it as be was are been being have has had do
+does did will would could should may might shall can need use build create make add get set that
+this not no so if then than too very just
+""".split())
+
+
 def _extract_domain_name(spec: str) -> str:
     first = re.split(r'[.\n]', spec)[0].strip()
-    return first[:50]
+    return re.sub(r'[^a-zA-Z0-9\s\-_]', '', first)[:50]
 
 
 def _decompose_spec(spec: str, known: Set[str]) -> List[Subsystem]:
@@ -98,8 +111,8 @@ def _decompose_spec(spec: str, known: Set[str]) -> List[Subsystem]:
     subsystems = []
 
     for section in sections:
-        words = set(re.split(r'[\s\-_,]+', section.lower()))
-        mapped = [w for w in words if w in known]
+        words = [w for w in re.split(r'[\s\-_,]+', section.lower()) if w]
+        mapped = list(dict.fromkeys(w for w in words if w in known))  # each once, in order
         gaps = [section] if not mapped else []
 
         subsystems.append(Subsystem(
@@ -110,6 +123,21 @@ def _decompose_spec(spec: str, known: Set[str]) -> List[Subsystem]:
         ))
 
     return subsystems
+
+
+def _gap_primitive(gap: str) -> Optional[str]:
+    """The primitive a gap stands for: its first word of letters that is not a common word."""
+    for word in re.split(r'[\s\-_,]+', gap.lower()):
+        if re.fullmatch(r'[a-z]+', word) and word not in _COMMON_WORDS and len(word) > 1:
+            return word
+    return None
+
+
+def initial_primitives(analysis: 'DomainAnalysis') -> List[str]:
+    """The primitives a factory spawned from this analysis starts with: those of the gaps, each
+    once, or ["domain-core"] when there is none."""
+    found = [p for p in (_gap_primitive(g) for g in analysis.gaps) if p is not None]
+    return list(dict.fromkeys(found)) or ['domain-core']
 
 
 # -- Genesis -----------------------------------------------------------------
@@ -176,11 +204,16 @@ class Genesis:
 
         return analysis
 
-    async def spawn(self, domain_spec: str) -> SpawnedFactory:
+    async def spawn(self, domain_spec: str, extra_config: Optional[Dict[str, Any]] = None,
+                    existing_analysis: Optional[DomainAnalysis] = None) -> SpawnedFactory:
         if not domain_spec or not domain_spec.strip():
             raise ValueError('Domain spec must not be empty')
+        if len(self._spawned) >= self._config.max_spawned:
+            raise ValueError(f'Maximum spawned factories ({self._config.max_spawned}) reached')
 
-        analysis = self.analyze(domain_spec)
+        analysis = existing_analysis or self.analyze(domain_spec)
+        if not analysis.subsystems:
+            raise ValueError('Domain spec has no subsystem')
         sanitized = re.sub(r'[^a-z0-9\s-]', '', analysis.domain.lower())
         name = re.sub(r'\s+', '-', sanitized.strip())[:30]
         name = f'factory-{name}-{int(time.monotonic() * 1000)}'
@@ -190,22 +223,15 @@ class Genesis:
         })
 
         try:
-            # Build targets from gaps
-            gap_words = []
-            for g in analysis.gaps:
-                parts = g.split()
-                word = parts[0] if parts else 'core'
-                gap_words.append(word)
-
             targets = [
                 L6BuildTarget(name=w, spec=f'Implement {w}', builder_fn=lambda s: f'built:{s}')
-                for w in (gap_words or ['domain-core'])
+                for w in initial_primitives(analysis)
             ]
-
-            factory_cfg = L6FactoryConfig(
-                name=name,
-                targets=targets,
-            )
+            # The template's settings, then the extra ones, then this factory's name and targets.
+            fields = dict(vars(self._config.factory_template)) if self._config.factory_template is not None else {}
+            fields.update(extra_config or {})
+            fields.update(name=name, targets=fields.get('targets') or targets)
+            factory_cfg = L6FactoryConfig(**fields)
             spawned_factory = L6Factory(factory_cfg)
 
             entry = SpawnedFactory(
@@ -229,6 +255,11 @@ class Genesis:
                 'domain': analysis.domain, 'error': str(e),
             })
             raise
+
+    def destroy(self) -> None:
+        """Forget every spawned factory and drop every event handler."""
+        self._spawned.clear()
+        self._handlers.clear()
 
     def spawned(self) -> List[SpawnedFactory]:
         return list(self._spawned)
@@ -268,6 +299,7 @@ def genesis(config: Optional[GenesisConfig] = None) -> Genesis:
 
 __all__ = [
     'genesis',
+    'initial_primitives',
     'Genesis',
     'GenesisConfig',
     'GenesisStatus',

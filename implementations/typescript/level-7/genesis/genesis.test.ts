@@ -2,7 +2,7 @@
  * genesis --- Level 7 test suite
  */
 
-import { genesis, type Genesis, type GenesisConfig, type DomainAnalysis } from './genesis'
+import { genesis, initialPrimitives, type Genesis, type GenesisConfig, type DomainAnalysis } from './genesis'
 
 let passed = 0
 let failed = 0
@@ -154,6 +154,24 @@ async function run() {
     unsub()
     gen.analyze('B')
     return events.length === 1
+  })
+
+  // ---- Found while writing the genesis's rules (29 Nov 2026) ----
+
+  await test('a subsystem names its primitives once', () => {
+    const g = genesis({ knownPrimitives: ['cache', 'store'] })
+    return g.analyze('Cache then store then cache again').subsystems[0].mappedPrimitives.join() === 'cache,store'
+  })
+
+  await test('a gap primitive comes once', async () => {
+    const g = genesis({ knownPrimitives: ['cache'] })
+    const sf = await g.spawn('The ledger of accounts. The ledger again')
+    return initialPrimitives(sf.analysis).join() === 'ledger' && (sf.factory as any) !== undefined
+  })
+
+  await test('a spec with no subsystem is refused', async () => {
+    const g = genesis()
+    try { await g.spawn('... . ..'); return false } catch { return g.status().spawned === 0 }
   })
 
   // ---- Summary ----

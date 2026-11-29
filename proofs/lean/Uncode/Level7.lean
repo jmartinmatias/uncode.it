@@ -1,9 +1,9 @@
 import Uncode.Level6
 
 /-!
-# Level 7: registry and federation
+# Level 7: registry, federation and genesis
 
-The rules of the bricks of level 7, proved on small models. Started 29 Nov 2026 with the registry, then the federation.
+The rules of the bricks of level 7, proved on small models. Started 29 Nov 2026 with the registry, then the federation and the genesis: all of level 7.
 -/
 
 namespace Uncode.L7
@@ -486,5 +486,168 @@ theorem federation_broadcast (fails : Nat → Bool) (pool : List FdFac) :
   rfl
 
 end federation
+
+/-! ## genesis: a subsystem names exactly the known primitives among its words, a gap names none,
+a spawned factory starts with the gaps' primitives or the default, and the spawn limit holds
+
+A spec is a list of sections, each a list of words (numbers here); a section with no word is not a
+subsystem. A subsystem names the known primitives among its words, each once, in order; it is a gap
+when it names none. A gap stands for its first word that is not a common word. A factory spawned
+from an analysis starts with the primitives the gaps stand for, each once, or the default
+("domain-core") when there is none. A spawn is refused when the spec has no subsystem or the limit
+is reached.
+-/
+
+section genesis
+
+/-- A subsystem of an analysis: the known primitives its words name (each once, in order), and
+whether it is a gap (none named). -/
+structure GnSub where
+  words : List Nat
+  mapped : List Nat
+  gap : Bool
+
+def gnSub (known : List Nat) (ws : List Nat) : GnSub :=
+  let m := (ws.filter known.contains).eraseDups
+  ⟨ws, m, m.isEmpty⟩
+
+/-- The subsystems of a spec: its sections, those with no word left out. -/
+def gnAnalyze (known : List Nat) (spec : List (List Nat)) : List GnSub :=
+  (spec.filter (!·.isEmpty)).map (gnSub known)
+
+def gnCovered (subs : List GnSub) : Nat := (subs.filter (!·.gap)).length
+def gnGaps (subs : List GnSub) : List GnSub := subs.filter (·.gap)
+
+/-- The primitive a gap stands for: its first word that is not a common word. -/
+def gnGapPrim (common : List Nat) (s : GnSub) : Option Nat := s.words.find? (!common.contains ·)
+
+/-- A spawned factory's first primitives: those of the gaps, each once, or the default (`dflt`,
+"domain-core") when there is none. -/
+def gnInitial (common : List Nat) (dflt : Nat) (subs : List GnSub) : List Nat :=
+  let ps := ((gnGaps subs).filterMap (gnGapPrim common)).eraseDups
+  if ps.isEmpty then [dflt] else ps
+
+/-- Spawn: refused (none) when the spec has no subsystem or the limit is reached; else the analysis
+is added to the spawned ones. -/
+def gnSpawn (known : List Nat) (max : Nat) (spawned : List (List GnSub)) (spec : List (List Nat)) :
+    Option (List (List GnSub)) :=
+  let a := gnAnalyze known spec
+  if a.isEmpty || decide (max ≤ spawned.length) then none else some (spawned ++ [a])
+
+def gnTotalSubs (spawned : List (List GnSub)) : Nat := (spawned.map List.length).sum
+def gnTotalGaps (spawned : List (List GnSub)) : Nat := (spawned.map fun a => (gnGaps a).length).sum
+
+theorem gn_nodup_eraseDups : ∀ (n : Nat) (l : List Nat), l.length ≤ n → l.eraseDups.Nodup
+  | _, [], _ => by simp
+  | 0, _ :: _, h => by simp at h
+  | n + 1, a :: as, h => by
+    rw [List.eraseDups_cons, List.nodup_cons]
+    refine ⟨?_, gn_nodup_eraseDups n _ (Nat.le_trans (List.length_filter_le _ _) (by simp at h; omega))⟩
+    rw [List.mem_eraseDups]; simp
+
+/-- A subsystem names exactly the known primitives among its words, each once. -/
+theorem genesis_mapped_exact (known : List Nat) (ws : List Nat) (p : Nat) :
+    (p ∈ (gnSub known ws).mapped ↔ p ∈ ws ∧ p ∈ known) ∧ (gnSub known ws).mapped.Nodup := by
+  constructor
+  · simp [gnSub, List.mem_eraseDups]
+  · exact gn_nodup_eraseDups _ _ (Nat.le_refl _)
+
+/-- A subsystem is a gap exactly when none of its words is a known primitive. -/
+theorem genesis_gap_iff (known : List Nat) (ws : List Nat) :
+    (gnSub known ws).gap = true ↔ ∀ w ∈ ws, w ∉ known := by
+  simp only [gnSub, List.isEmpty_iff]
+  constructor
+  · intro h w hw hk
+    have : w ∈ (ws.filter known.contains).eraseDups := List.mem_eraseDups.mpr (by simp [hw, hk])
+    rw [h] at this; cases this
+  · intro h
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro w hw
+    rw [List.mem_eraseDups] at hw
+    simp at hw
+    exact h w hw.1 hw.2
+
+/-- The subsystems are the sections that are not empty, in order; the covered ones and the gaps
+together are all of them. -/
+theorem genesis_coverage (known : List Nat) (spec : List (List Nat)) :
+    (gnAnalyze known spec).map (·.words) = spec.filter (!·.isEmpty) ∧
+    gnCovered (gnAnalyze known spec) + (gnGaps (gnAnalyze known spec)).length = (gnAnalyze known spec).length := by
+  constructor
+  · simp [gnAnalyze, gnSub, List.map_map, Function.comp_def]
+  · simp only [gnCovered, gnGaps]
+    have := List.length_eq_countP_add_countP (·.gap) (l := gnAnalyze known spec)
+    rw [List.countP_eq_length_filter, List.countP_eq_length_filter] at this
+    have e : (gnAnalyze known spec).filter (fun a => !a.gap) = (gnAnalyze known spec).filter (fun a => ¬a.gap = true) := by
+      apply List.filter_congr; intro x _; cases x.gap <;> rfl
+    rw [e]; omega
+
+/-- Full coverage is exactly no gap. -/
+theorem genesis_full_coverage_iff (subs : List GnSub) :
+    gnCovered subs = subs.length ↔ gnGaps subs = [] := by
+  simp only [gnCovered, gnGaps]
+  rw [List.length_filter_eq_length_iff, List.filter_eq_nil_iff]
+  constructor <;> intro h x hx
+  · have := h x hx; simp at this; simp [this]
+  · have := h x hx; simp at this; simp [this]
+
+/-- A spawned factory starts with at least one primitive, each once: the default exactly when no
+gap gives one, else only words of the gaps that are not common words. -/
+theorem genesis_initial (common : List Nat) (dflt : Nat) (subs : List GnSub) :
+    gnInitial common dflt subs ≠ [] ∧ (gnInitial common dflt subs).Nodup ∧
+    (((gnGaps subs).filterMap (gnGapPrim common)) = [] → gnInitial common dflt subs = [dflt]) ∧
+    (((gnGaps subs).filterMap (gnGapPrim common)) ≠ [] →
+      ∀ p ∈ gnInitial common dflt subs, p ∉ common ∧ ∃ s ∈ subs, s.gap = true ∧ p ∈ s.words) := by
+  have hnd := gn_nodup_eraseDups _ ((gnGaps subs).filterMap (gnGapPrim common)) (Nat.le_refl _)
+  by_cases h : ((gnGaps subs).filterMap (gnGapPrim common)) = []
+  · have : ((gnGaps subs).filterMap (gnGapPrim common)).eraseDups = [] := by rw [h]; rfl
+    simp only [gnInitial, this, List.isEmpty_nil, if_true]
+    exact ⟨by simp, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, fun _ => trivial, fun h' => absurd h h'⟩
+  · have hne : ((gnGaps subs).filterMap (gnGapPrim common)).eraseDups ≠ [] := by
+      intro he
+      obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ h
+      have : x ∈ ((gnGaps subs).filterMap (gnGapPrim common)).eraseDups := List.mem_eraseDups.mpr hx
+      rw [he] at this; cases this
+    have hif : gnInitial common dflt subs = ((gnGaps subs).filterMap (gnGapPrim common)).eraseDups := by
+      simp only [gnInitial]; rw [if_neg (by simpa [List.isEmpty_iff] using hne)]
+    rw [hif]
+    refine ⟨hne, hnd, fun h' => absurd h' h, fun _ p hp => ?_⟩
+    rw [List.mem_eraseDups, List.mem_filterMap] at hp
+    obtain ⟨s, hs, hp⟩ := hp
+    simp only [gnGaps, List.mem_filter] at hs
+    simp only [gnGapPrim] at hp
+    have hpw := List.mem_of_find?_eq_some hp
+    have hpc := List.find?_some hp
+    simp at hpc
+    exact ⟨hpc, s, hs.1, hs.2, hpw⟩
+
+/-- A spec with no subsystem, or a spawn past the limit, is refused; any other spawn adds one, so
+the spawned ones never pass the limit. -/
+theorem genesis_spawn (known : List Nat) (max : Nat) (spawned : List (List GnSub)) (spec : List (List Nat)) :
+    ((gnAnalyze known spec = [] ∨ max ≤ spawned.length) → gnSpawn known max spawned spec = none) ∧
+    (∀ s', gnSpawn known max spawned spec = some s' →
+      s' = spawned ++ [gnAnalyze known spec] ∧ s'.length ≤ max) := by
+  constructor
+  · intro h
+    rcases h with h | h
+    · simp [gnSpawn, h]
+    · simp [gnSpawn, h]
+  · intro s' h
+    simp only [gnSpawn] at h
+    split at h
+    · cases h
+    · rename_i hc
+      simp at hc h
+      subst h
+      exact ⟨rfl, by simp; omega⟩
+
+/-- The status adds up the spawned analyses: a spawn adds its subsystems and its gaps. -/
+theorem genesis_status (known : List Nat) (max : Nat) (spawned s' : List (List GnSub)) (spec : List (List Nat))
+    (h : gnSpawn known max spawned spec = some s') :
+    gnTotalSubs s' = gnTotalSubs spawned + (gnAnalyze known spec).length ∧
+    gnTotalGaps s' = gnTotalGaps spawned + (gnGaps (gnAnalyze known spec)).length := by
+  obtain ⟨rfl, _⟩ := (genesis_spawn known max spawned spec).2 s' h
+  simp [gnTotalSubs, gnTotalGaps]
+
+end genesis
 
 end Uncode.L7

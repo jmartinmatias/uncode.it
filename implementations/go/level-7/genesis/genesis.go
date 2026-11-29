@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // --- Types ---
@@ -112,14 +113,74 @@ func (b *eventBus) subscribe(fn func(Event)) func() {
 
 // --- Helpers ---
 
+// The rules proved in Lean (Level7.lean, `genesis_*`). Until 29 Nov 2026: a primitive named twice
+// in a subsystem was listed twice; a gap's primitive was its first word, common or not ("the"),
+// as written ("Ledger"), and could come twice; the domain name was not cleaned; a spec with no
+// subsystem spawned a factory; two spawns at once could pass the limit; a FactoryBuilder that
+// panicked sent no factory:failed; there was no Destroy and no spawning from an analysis made before.
+
+var commonWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`a an the and or but in on at to for of with by from is it as be was are
+		been being have has had do does did will would could should may might shall can need use build
+		create make add get set that this not no so if then than too very just`) {
+		commonWords[w] = true
+	}
+}
+
 func extractDomain(spec string) string {
 	parts := strings.SplitN(spec, ".", 2)
 	first := strings.SplitN(parts[0], "\n", 2)[0]
-	first = strings.TrimSpace(first)
+	first = strings.Map(func(r rune) rune {
+		if r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) || r == '-' || r == '_') {
+			return r
+		}
+		return -1
+	}, strings.TrimSpace(first))
 	if len(first) > 50 {
 		return first[:50]
 	}
 	return first
+}
+
+func splitWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return unicode.IsSpace(r) || r == '-' || r == '_' || r == ','
+	})
+}
+
+// gapPrimitive gives the primitive a gap stands for: its first word of letters that is not a common word.
+func gapPrimitive(gap string) string {
+	for _, w := range splitWords(gap) {
+		letters := len(w) > 1
+		for _, r := range w {
+			if r < 'a' || r > 'z' {
+				letters = false
+			}
+		}
+		if letters && !commonWords[w] {
+			return w
+		}
+	}
+	return ""
+}
+
+// InitialPrimitives gives the primitives a factory spawned from this analysis starts with: those of
+// the gaps, each once, or "domain-core" when there is none.
+func InitialPrimitives(a DomainAnalysis) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, g := range a.Gaps {
+		if p := gapPrimitive(g); p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"domain-core"}
+	}
+	return out
 }
 
 func decomposeSpec(spec string, known map[string]bool) []Subsystem {
@@ -135,13 +196,11 @@ func decomposeSpec(spec string, known map[string]bool) []Subsystem {
 			continue
 		}
 
-		words := strings.FieldsFunc(strings.ToLower(section), func(r rune) bool {
-			return r == ' ' || r == '-' || r == '_' || r == ','
-		})
-
 		var mapped []string
-		for _, w := range words {
-			if known[w] {
+		seen := map[string]bool{}
+		for _, w := range splitWords(section) {
+			if known[w] && !seen[w] {
+				seen[w] = true
 				mapped = append(mapped, w)
 			}
 		}
@@ -255,19 +314,40 @@ func (g *Genesis) Analyze(domainSpec string) DomainAnalysis {
 
 // Spawn creates a new specialized factory for the given domain.
 func (g *Genesis) Spawn(ctx context.Context, domainSpec string) (*SpawnedFactory, error) {
+	return g.spawn(ctx, domainSpec, nil)
+}
+
+// SpawnFrom spawns a factory from an analysis made before, without analysing the spec again.
+func (g *Genesis) SpawnFrom(ctx context.Context, domainSpec string, analysis DomainAnalysis) (*SpawnedFactory, error) {
+	return g.spawn(ctx, domainSpec, &analysis)
+}
+
+func (g *Genesis) spawn(ctx context.Context, domainSpec string, given *DomainAnalysis) (*SpawnedFactory, error) {
 	if strings.TrimSpace(domainSpec) == "" {
 		return nil, fmt.Errorf("domainSpec must not be empty")
 	}
-
-	// Check spawned limit
+	limit := func() error {
+		if len(g.spawned) >= g.maxSpawned {
+			return fmt.Errorf("max spawned factory limit (%d) reached", g.maxSpawned)
+		}
+		return nil
+	}
 	g.mu.RLock()
-	count := len(g.spawned)
+	err := limit()
 	g.mu.RUnlock()
-	if count >= g.maxSpawned {
-		return nil, fmt.Errorf("max spawned factory limit (%d) reached", g.maxSpawned)
+	if err != nil {
+		return nil, err
 	}
 
-	analysis := g.Analyze(domainSpec)
+	var analysis DomainAnalysis
+	if given != nil {
+		analysis = *given
+	} else {
+		analysis = g.Analyze(domainSpec)
+	}
+	if len(analysis.Subsystems) == 0 {
+		return nil, fmt.Errorf("domainSpec has no subsystem")
+	}
 
 	safeDomain := strings.ToLower(strings.ReplaceAll(analysis.Domain, " ", "-"))
 	if len(safeDomain) > 30 {
@@ -277,17 +357,7 @@ func (g *Genesis) Spawn(ctx context.Context, domainSpec string) (*SpawnedFactory
 
 	g.events.emit(Event{Type: "factory:spawning", Message: name})
 
-	// Collect gap words as build targets
-	var targets []string
-	for _, gap := range analysis.Gaps {
-		words := strings.Fields(gap)
-		if len(words) > 0 {
-			targets = append(targets, words[0])
-		}
-	}
-	if len(targets) == 0 {
-		targets = []string{"domain-core"}
-	}
+	targets := InitialPrimitives(analysis)
 
 	var factory FactoryInstance
 	if g.config.FactoryBuilder != nil {
@@ -300,7 +370,9 @@ func (g *Genesis) Spawn(ctx context.Context, domainSpec string) (*SpawnedFactory
 			factory = g.config.FactoryBuilder(name, targets)
 		}()
 		if builderPanic != nil {
-			return nil, fmt.Errorf("FactoryBuilder panicked: %v", builderPanic)
+			err := fmt.Errorf("FactoryBuilder panicked: %v", builderPanic)
+			g.events.emit(Event{Type: "factory:failed", Message: err.Error()})
+			return nil, err
 		}
 	} else {
 		factory = &defaultFactory{name: name, targets: targets}
@@ -314,13 +386,28 @@ func (g *Genesis) Spawn(ctx context.Context, domainSpec string) (*SpawnedFactory
 		SpawnedAt: time.Now(),
 	}
 
+	// The limit is looked at again where the entry goes in, so that two spawns at once cannot pass it.
 	g.mu.Lock()
+	if err := limit(); err != nil {
+		g.mu.Unlock()
+		return nil, err
+	}
 	g.spawned = append(g.spawned, entry)
 	g.mu.Unlock()
 
 	g.events.emit(Event{Type: "factory:spawned", Message: name})
 
 	return entry, nil
+}
+
+// Destroy forgets every spawned factory and drops every subscriber.
+func (g *Genesis) Destroy() {
+	g.mu.Lock()
+	g.spawned = nil
+	g.mu.Unlock()
+	g.events.mu.Lock()
+	g.events.subs = make(map[uint64]func(Event))
+	g.events.mu.Unlock()
 }
 
 // Spawned returns all spawned factories.
