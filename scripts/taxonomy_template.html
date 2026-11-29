@@ -1,0 +1,503 @@
+<title>uncode.it map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+/* Layout: one plain ground per theme, glass panels on it; an overview that fits the first screen,
+   then taxonomy, ontology and the knowledge graph, each a section of the same page. */
+:root {
+  --ground: #eceef2; --glass: rgba(255,255,255,.78); --glass-strong: rgba(255,255,255,.92);
+  --line: rgba(18,22,30,.13); --ink: #15181d; --ink-2: #4a505a; --mark: #383d46; --mark-2: #c6cad1;
+  --accent: #0b5fcf; --shadow: 0 1px 2px rgba(18,22,30,.06), 0 8px 24px rgba(18,22,30,.06);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --r: 14px; --gap: 12px;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ground: #0e1013; --glass: rgba(30,33,38,.78); --glass-strong: rgba(36,39,45,.94);
+  --line: rgba(255,255,255,.12); --ink: #eceef1; --ink-2: #a9afb8; --mark: #d4d8de; --mark-2: #3b4049;
+  --accent: #74abff; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --ground: #0e1013; --glass: rgba(30,33,38,.78); --glass-strong: rgba(36,39,45,.94);
+  --line: rgba(255,255,255,.12); --ink: #eceef1; --ink-2: #a9afb8; --mark: #d4d8de; --mark-2: #3b4049;
+  --accent: #74abff; --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25); color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--ground); color: var(--ink); font: 14px/1.45 var(--font); margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 48px; -webkit-font-smoothing: antialiased }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--glass-strong) }
+h1, h2, h3 { margin: 0; text-wrap: balance; letter-spacing: -.01em }
+h1 { font-size: 17px; font-weight: 650 }
+h2 { font-size: 20px; font-weight: 650 }
+h3 { font-size: 13px; font-weight: 600 }
+p { margin: 0 }
+.wrap { max-width: 1240px; margin: 0 auto }
+.muted { color: var(--ink-2) }
+.num { font-variant-numeric: tabular-nums }
+.glass { background: var(--glass); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow);
+  -webkit-backdrop-filter: saturate(160%) blur(18px); backdrop-filter: saturate(160%) blur(18px) }
+a { color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px }
+button, input { font: inherit; color: inherit }
+.btn { background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; min-height: 32px;
+  cursor: pointer; color: var(--ink); white-space: nowrap }
+.btn:hover { border-color: var(--ink-2) }
+
+/* header */
+header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 9; margin: 0 calc(-1 * max(16px, env(safe-area-inset-left, 0px)));
+  padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+  background: var(--glass-strong); border-bottom: 1px solid var(--line);
+  -webkit-backdrop-filter: saturate(160%) blur(18px); backdrop-filter: saturate(160%) blur(18px) }
+.bar .wrap { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+.bar nav { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto }
+.bar nav a { color: var(--ink); text-decoration: none; padding: 0 10px; min-height: 32px; display: inline-flex; align-items: center; border-radius: 8px }
+.bar nav a:hover { background: var(--line) }
+
+/* overview */
+#first { display: grid; gap: var(--gap); padding-top: 14px }
+.action { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; padding: 12px 16px }
+.action strong { font-weight: 650 }
+.kpis { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding: 6px }
+.kpi { padding: 8px 10px; min-width: 0 }
+.kpi b { display: block; font-size: 24px; font-weight: 650; line-height: 1.15; letter-spacing: -.02em }
+.kpi span { color: var(--ink-2); font-size: 12px }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap) }
+.panel { padding: 12px 14px; min-width: 0; display: grid; gap: 8px; align-content: start }
+.panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px }
+.panel-head .btn { min-height: 26px; font-size: 12px; padding: 0 8px }
+.chart svg { display: block; width: 100%; height: auto }
+.chart text { fill: var(--ink); font: 11px var(--font) }
+.chart text.dim { fill: var(--ink-2) }
+.stand ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px }
+.stand li { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px }
+.stand .why { color: var(--ink-2); font-size: 12px; grid-column: 2 }
+.tag { font-size: 11px; color: var(--ink-2); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; white-space: nowrap; align-self: start }
+
+/* sections */
+section.part { margin-top: 28px; display: grid; gap: var(--gap) }
+.part-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap }
+.level { padding: 12px 14px; display: grid; gap: 10px }
+.level-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap }
+.bricks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px }
+.brick { text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px;
+  cursor: pointer; display: grid; gap: 1px; min-width: 0 }
+.brick:hover { border-color: var(--ink-2) }
+.brick b { font-weight: 600; overflow-wrap: anywhere }
+.brick span { font-size: 12px; color: var(--ink-2) }
+table { border-collapse: collapse; width: 100%; font-size: 13px }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top }
+th { font-weight: 600; color: var(--ink-2); font-size: 12px }
+td.num, th.num { text-align: right }
+.scroll { overflow-x: auto }
+.two { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--gap) }
+.query { display: flex; gap: 8px; flex-wrap: wrap }
+.query input { flex: 1 1 260px; min-width: 0; min-height: 40px; border: 1px solid var(--line); border-radius: 10px;
+  padding: 0 12px; background: var(--glass-strong) }
+.chips { display: flex; gap: 6px; flex-wrap: wrap }
+.hits { display: grid; gap: 4px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); align-content: start }
+.hit { text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; cursor: pointer }
+.hit:hover { border-color: var(--ink-2) }
+.hit small { color: var(--ink-2) }
+pre.ctx { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono);
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--glass-strong) }
+.graph svg { display: block; width: 100%; height: auto }
+.graph text { fill: var(--ink); font: 10.5px var(--font) }
+.graph text.dim { fill: var(--ink-2) }
+.communities { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px }
+.community { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 13px }
+.foot { margin-top: 24px; color: var(--ink-2); font-size: 12px }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)) } }
+@media (max-width: 860px) { .grid3, .two { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 600px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .btn, .bar nav a, .brick, .hit, .query input, .panel-head .btn { min-height: 44px; min-width: 44px }
+  .bar nav { margin-left: 0 }
+  header.bar { position: static }
+  table { table-layout: fixed; font-size: 12px }
+  th, td { padding: 5px 4px; overflow-wrap: anywhere }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important } }
+@media print {
+  :root { --ground: #fff; --glass: #fff; --glass-strong: #fff; --ink: #000; --ink-2: #333; --line: #bbb; --mark: #222; --mark-2: #ccc; --shadow: none }
+  header.bar, .btn, .query, .chips, #graph .hits { display: none !important }
+  .glass { backdrop-filter: none; -webkit-backdrop-filter: none }
+  section.part { break-before: page }
+  .level, .panel { break-inside: avoid }
+}
+</style>
+
+<header class="bar"><div class="wrap">
+  <h1>uncode.it map</h1>
+  <span class="muted num" id="fresh"></span>
+  <nav aria-label="Sections"><a href="#first">Overview</a><a href="#taxonomy">Taxonomy</a><a href="#ontology">Ontology</a><a href="#graph">Graph</a></nav>
+  <button class="btn" id="theme" type="button" aria-label="Switch light and dark">Light or dark</button>
+</div></header>
+
+<main class="wrap">
+  <section id="first" aria-labelledby="h-first">
+    <h2 id="h-first" class="sr">Overview</h2>
+    <div class="glass action"><strong>Next action</strong><span id="next"></span></div>
+    <div class="glass kpis" id="kpis"></div>
+    <div class="grid3">
+      <div class="glass panel chart" id="c-levels"></div>
+      <div class="glass panel chart" id="c-faults-level"></div>
+      <div class="glass panel stand" id="stand"></div>
+    </div>
+    <div class="grid3">
+      <div class="glass panel chart" id="c-class"></div>
+      <div class="glass panel chart" id="c-lang"></div>
+      <div class="glass panel chart" id="c-found"></div>
+    </div>
+  </section>
+
+  <section class="part" id="taxonomy" aria-labelledby="h-tax">
+    <div class="part-head"><h2 id="h-tax">Taxonomy</h2><span class="muted">Levels, from mathematics to connection, and the bricks of each. A brick opens in the graph.</span></div>
+    <div id="levels"></div>
+  </section>
+
+  <section class="part" id="ontology" aria-labelledby="h-ont">
+    <div class="part-head"><h2 id="h-ont">Ontology</h2><span class="muted">The kinds of things the project holds and how they relate, with how many of each.</span></div>
+    <div class="two">
+      <div class="glass panel chart" id="schema"></div>
+      <div class="glass panel">
+        <div class="panel-head"><h3>Relations</h3><span class="chips" role="group" aria-label="Copy"><button class="btn" id="copy-schema" type="button">Copy schema as JSON-LD</button><button class="btn" id="copy-triples" type="button">Copy all triples</button></span></div>
+        <div class="scroll" tabindex="0" role="region" aria-label="Relations table"><table id="relations"></table></div>
+        <p class="muted" id="copy-note" aria-live="polite"></p>
+      </div>
+    </div>
+    <div class="glass panel"><h3>Kinds</h3><div class="scroll" tabindex="0" role="region" aria-label="Kinds table"><table id="kinds"></table></div></div>
+  </section>
+
+  <section class="part" id="graph" aria-labelledby="h-graph">
+    <div class="part-head"><h2 id="h-graph">Graph</h2><span class="muted">GraphRAG over the knowledge graph: a question finds the entities that share its words (BM25, not meaning), the graph adds their neighbours, and the context below is ready to paste into a model.</span></div>
+    <form class="glass panel" id="ask">
+      <label class="sr" for="q">Question</label>
+      <div class="query"><input id="q" name="q" type="search" autocomplete="off" placeholder="Ask about a brick, a rule or a fault"><button class="btn" type="submit">Retrieve</button></div>
+      <div class="chips" id="examples" role="group" aria-label="Example questions"></div>
+    </form>
+    <div class="two">
+      <div class="glass panel graph" id="sub"></div>
+      <div class="glass panel">
+        <div class="panel-head"><h3>Retrieved</h3><span class="muted num" id="hit-count"></span></div>
+        <div class="hits" id="hits"></div>
+      </div>
+    </div>
+    <div class="glass panel">
+      <div class="panel-head"><h3>Context for a model</h3><button class="btn" id="copy-ctx" type="button">Copy context</button></div>
+      <pre class="ctx" id="ctx" tabindex="0"></pre>
+    </div>
+    <div class="glass panel">
+      <h3>Communities: one summary per level</h3>
+      <div class="communities" id="communities"></div>
+    </div>
+  </section>
+  <p class="foot" id="foot"></p>
+</main>
+
+<script id="data" type="application/json">/*DATA*/null</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('data').textContent)
+  const $ = (id) => document.getElementById(id)
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  const LN = D.langNames
+  const levelName = Object.fromEntries(D.levels.map((l) => [l.level, l.name]))
+  const levelLabel = (l) => 'Level ' + l.replace('-', '−')
+  const bricks = D.bricks, faults = D.faults
+  const brickById = Object.fromEntries(bricks.map((b) => [b.id, b]))
+  const proved = bricks.filter((b) => b.proved)
+  const open = faults.filter((f) => f.open)
+  const impl = bricks.reduce((n, b) => n + b.langs.length, 0)
+  const rcs = [...new Set(faults.map((f) => f.rc).filter(Boolean))]
+  const theorems = D.counts.theorems
+  const SOURCE = 'uncode.it: specs, proofs/lean/library.json, BUGS.md'
+
+  // ---------- theme ----------
+  const root = document.documentElement
+  try { const t = localStorage.getItem('theme'); if (t) root.dataset.theme = t } catch (e) {}
+  $('theme').addEventListener('click', () => {
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+    root.dataset.theme = dark ? 'light' : 'dark'
+    try { localStorage.setItem('theme', root.dataset.theme) } catch (e) {}
+    drawAll()
+  })
+
+  // ---------- overview ----------
+  $('fresh').textContent = 'Data of ' + D.date + ', branch ' + D.branch
+  $('next').innerHTML = esc('Decide the ' + open.length + ' open faults below (rows ' + open.map((f) => f.n).join(', ') +
+    '), then the remaining level 4 bricks: ' + bricks.filter((b) => b.level === '4' && !b.proved).map((b) => b.id).join(', ') + '.')
+  const kpi = [
+    [D.levels.length, 'levels'], [bricks.length, 'bricks with a spec'], [proved.length, 'with proved rules'],
+    [theorems, 'theorems in Lean'], [impl, 'implementations'], [faults.length, 'faults listed'],
+    [faults.length - open.length, 'fixed'], [rcs.length, 'root causes']]
+  $('kpis').innerHTML = kpi.map(([n, l]) => `<div class="kpi"><b class="num">${n}</b><span>${esc(l)}</span></div>`).join('')
+  $('stand').innerHTML = '<div class="panel-head"><h3>What stands out</h3><span class="muted">waits on the owner</span></div><ul>' +
+    open.map((f) => `<li><span class="tag">row ${f.n}</span><span>${esc(f.bricks.join(', '))}: ${esc(firstSentence(f.summary))}</span><span class="why">Open, class ${f.cls || f.class}, the fix needs a decision.</span></li>`).join('') + '</ul>'
+
+  function firstSentence(s) { const m = s.match(/^(.+?\.)(\s|$)/); return m ? m[1] : s }
+
+  // chart helpers: one neutral series, values printed beside the marks, thin bars rounded at the data end
+  const css = (v) => getComputedStyle(root).getPropertyValue(v).trim()
+  function bars(el, title, rows, note) {
+    // rows: [label, value, part?]  part = the share drawn darker (e.g. proved of total)
+    const w = 360, rh = 16, top = 4, lw = 118, max = Math.max(1, ...rows.map((r) => r[1]))
+    const h = top + rows.length * rh + 4
+    const sc = (v) => (w - lw - 66) * v / max
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)}">`
+    rows.forEach(([label, v, part], i) => {
+      const y = top + i * rh
+      s += `<text x="0" y="${y + 11}" class="dim">${esc(label)}</text>`
+      s += `<rect x="${lw}" y="${y + 4}" width="${Math.max(2, sc(v))}" height="7" rx="3.5" fill="${part === undefined ? 'var(--mark)' : 'var(--mark-2)'}"/>`
+      if (part !== undefined) s += `<rect x="${lw}" y="${y + 4}" width="${Math.max(part ? 2 : 0, sc(part))}" height="7" rx="3.5" fill="var(--mark)"/>`
+      s += `<text x="${lw + sc(v) + 6}" y="${y + 11}" class="num">${part !== undefined ? part + ' of ' + v : v}</text>`
+    })
+    s += '</svg>'
+    el.innerHTML = `<div class="panel-head"><h3>${esc(title)}</h3><button class="btn" type="button" data-copy="${el.id}">Copy SVG</button></div>${s}` +
+      (note ? `<p class="muted" style="font-size:12px">${esc(note)}</p>` : '') +
+      `<table class="sr"><caption>${esc(title)}</caption><tr><th>Item</th><th>Value</th></tr>${rows.map((r) => `<tr><td>${esc(r[0])}</td><td>${r[2] !== undefined ? r[2] + ' of ' + r[1] : r[1]}</td></tr>`).join('')}</table>`
+    el.dataset.title = title
+  }
+  const specLevels = D.levels.filter((l) => bricks.some((b) => b.level === l.level))
+  function drawAll() {
+    bars($('c-levels'), 'Bricks with proved rules, by level',
+      specLevels.map((l) => { const bs = bricks.filter((b) => b.level === l.level); return [levelLabel(l.level) + ' ' + l.name, bs.length, bs.filter((b) => b.proved).length] }),
+      'Dark: proved. Light: specified, rules not yet proved.')
+    bars($('c-faults-level'), 'Faults found, by level',
+      D.levels.map((l) => [levelLabel(l.level) + ' ' + l.name, faults.filter((f) => f.level === l.level).length]).filter((r) => r[1] > 0))
+    const cls = { A: 'A, broke the spec', B: 'B, spec silent', C: 'C, part missing', L: 'L, spec was wrong' }
+    bars($('c-class'), 'Faults by class', Object.keys(cls).map((k) => [cls[k], faults.filter((f) => f.class === k).length, faults.filter((f) => f.class === k && !f.open).length]),
+      'Dark: fixed. Light: listed.')
+    bars($('c-lang'), 'Faults by language', ['typescript', 'python', 'go', 'rust', 'lunna'].map((l) => [LN[l], faults.filter((f) => f.langs.includes(l)).length]),
+      'A fault in several languages counts once in each.')
+    const how = [['reading the code', /reading/i], ['a Lean proof or check', /\bproof\b|lean check|the lean|failed lean/i], ['a run that showed it', /repro|probe|\btest\b/i]]
+    bars($('c-found'), 'How the faults were found', how.map(([l, rx]) => [l, faults.filter((f) => rx.test(f.found)).length]),
+      'From the "how found" column; one fault can name several, as in "reading, then a repro".')
+    drawSchema()
+    render(lastQuery)
+  }
+
+  // ---------- take-away: copy a chart as a standalone SVG ----------
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-copy]'); if (!b) return
+    const panel = $(b.dataset.copy), svg = panel.querySelector('svg').cloneNode(true)
+    const map = { 'var(--mark)': css('--mark'), 'var(--mark-2)': css('--mark-2'), 'var(--line)': css('--line') }
+    svg.querySelectorAll('[fill],[stroke]').forEach((n) => { for (const a of ['fill', 'stroke']) { const v = n.getAttribute(a); if (map[v]) n.setAttribute(a, map[v]) } })
+    svg.querySelectorAll('text').forEach((t) => { t.setAttribute('fill', css(t.classList.contains('dim') ? '--ink-2' : '--ink')); t.setAttribute('font-family', 'Helvetica, Arial, sans-serif'); t.setAttribute('font-size', '11') })
+    const vb = svg.getAttribute('viewBox').split(' ').map(Number), extra = 34
+    svg.setAttribute('viewBox', `0 -20 ${vb[2]} ${vb[3] + 20 + extra}`)
+    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    svg.insertAdjacentHTML('afterbegin', `<rect x="0" y="-20" width="${vb[2]}" height="${vb[3] + 20 + extra}" fill="${css('--ground')}"/><text x="0" y="-6" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="${css('--ink')}">${esc(panel.dataset.title)}</text>`)
+    svg.insertAdjacentHTML('beforeend', `<text x="0" y="${vb[3] + 18}" font-family="Helvetica, Arial, sans-serif" font-size="10" fill="${css('--ink-2')}">Data of ${D.date}. Source: ${esc(SOURCE)}.</text>`)
+    copy(new XMLSerializer().serializeToString(svg), b, 'SVG copied')
+  })
+  function copy(text, btn, said) {
+    const done = () => { const t = btn.textContent; btn.textContent = said; setTimeout(() => { btn.textContent = t }, 1400) }
+    try { navigator.clipboard.writeText(text).then(done, () => fallback(text)) } catch (e) { fallback(text) }
+  }
+  function fallback(text) { $('ctx').textContent = text; const r = document.createRange(); r.selectNodeContents($('ctx')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('copy-note').textContent = 'Copying was refused here: the text is selected in the context box, copy it from there.' }
+
+  // ---------- taxonomy ----------
+  const lvHtml = D.levels.map((l) => {
+    const bs = bricks.filter((b) => b.level === l.level)
+    const secs = D.sections.filter((s) => s.level === l.level)
+    const fl = faults.filter((f) => f.level === l.level)
+    const thm = secs.reduce((n, s) => n + s.theorems.length, 0) + (l.level === '0' ? bs.reduce((n, b) => n + b.theorems, 0) : 0)
+    let items = bs.map((b) => `<button class="brick" type="button" data-brick="${esc(b.id)}"><b>${esc(b.id)}</b><span>${b.proved ? (b.theorems + ' rules proved') : 'no proved rules'}, ${b.faults.length} faults, ${b.langs.length} languages</span></button>`).join('')
+    if (!bs.length && secs.length) items = secs.map((s) => `<button class="brick" type="button" data-section="${esc(s.id)}"><b>${esc(s.title)}</b><span>${s.theorems.length} theorems${s.plain ? ', ' + esc(s.plain) : ''}</span></button>`).join('')
+    if (!items) items = '<span class="muted">No specs at this level yet.</span>'
+    const facts = [bs.length ? bs.length + ' bricks' : '', bs.length ? bs.filter((b) => b.proved).length + ' proved' : '', secs.length ? secs.length + ' proof sections' : '', thm ? thm + ' theorems' : '', fl.length ? fl.length + ' faults' : ''].filter(Boolean).join(', ')
+    return `<div class="glass level"><div class="level-head"><h3>${levelLabel(l.level)}: ${esc(l.name)}</h3><span class="muted num">${facts}</span></div><div class="bricks">${items}</div></div>`
+  }).join('')
+  $('levels').innerHTML = '<div style="display:grid;gap:var(--gap)">' + lvHtml + '</div>'
+  $('levels').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-brick],[data-section]'); if (!b) return
+    focusNode(b.dataset.brick ? 'brick:' + b.dataset.brick : 'section:' + b.dataset.section)
+  })
+
+  // ---------- the knowledge graph ----------
+  const N = new Map(), E = []
+  const node = (id, type, label, text, extra) => { if (!N.has(id)) N.set(id, Object.assign({ id, type, label, text }, extra || {})); return id }
+  const edge = (a, rel, b) => { if (N.has(a) && N.has(b)) E.push([a, rel, b]) }
+  D.levels.forEach((l) => node('level:' + l.level, 'level', levelLabel(l.level) + ' ' + l.name, l.name))
+  Object.entries(LN).forEach(([k, v]) => node('lang:' + k, 'language', v, v))
+  ;['A', 'B', 'C', 'L'].forEach((c) => node('class:' + c, 'fault class', 'class ' + c, { A: 'broke the spec as it stood', B: 'the spec was silent, a choice', C: 'a missing part', L: 'a wrong statement in a spec' }[c]))
+  bricks.forEach((b) => node('brick:' + b.id, 'brick', b.id, b.id.replace(/-/g, ' ') + ' ' + b.purpose, { level: b.level }))
+  D.sections.forEach((s) => {
+    node('section:' + s.id, 'proof section', s.id, s.title + ' ' + s.plain, { level: s.level })
+    s.theorems.forEach((t) => node('rule:' + s.id + '#' + t.name, 'theorem', t.name, t.name.replace(/_/g, ' ') + ' ' + t.says + ' ' + s.title, { level: s.level }))
+  })
+  rcs.forEach((r) => node('cause:' + r, 'root cause', r, (D.causes[r] || '') + ' ' + r))
+  faults.forEach((f) => node('fault:' + f.n, 'fault', 'fault ' + f.n, f.summary + ' ' + f.found + ' ' + f.bricks.join(' '), { level: f.level, f }))
+  bricks.forEach((b) => {
+    edge('brick:' + b.id, 'is at', 'level:' + b.level)
+    b.composed.forEach((c) => edge('brick:' + b.id, 'is composed of', 'brick:' + c))
+    b.sections.forEach((s) => edge('brick:' + b.id, 'has rules in', 'section:' + s))
+    b.langs.forEach((l) => edge('brick:' + b.id, 'is implemented in', 'lang:' + l))
+    b.diff.forEach((d) => { node('check:' + d, 'Lean check', d, 'checks the code against the Lean definition ' + d); edge('check:' + d, 'checks', 'brick:' + b.id) })
+  })
+  D.sections.forEach((s) => {
+    edge('section:' + s.id, 'is at', 'level:' + s.level)
+    s.theorems.forEach((t) => edge('section:' + s.id, 'proves', 'rule:' + s.id + '#' + t.name))
+    s.builds_on.forEach((b) => edge('section:' + s.id, 'builds on', 'section:' + b))
+  })
+  faults.forEach((f) => {
+    f.bricks.forEach((b) => edge('fault:' + f.n, 'was found in', 'brick:' + b))
+    f.langs.forEach((l) => edge('fault:' + f.n, 'affects', 'lang:' + l))
+    edge('fault:' + f.n, 'is of', 'class:' + f.class)
+    if (f.rc) edge('fault:' + f.n, 'has root cause', 'cause:' + f.rc)
+  })
+  const adj = new Map(); E.forEach(([a, r, b]) => { (adj.get(a) || adj.set(a, []).get(a)).push([r, b, 1]); (adj.get(b) || adj.set(b, []).get(b)).push([r, a, -1]) })
+
+  // retrieval: BM25 over each node's words
+  const STOP = new Set('a an the of to in on and or is it its for with by at as be was were are not no this that from what which who how why when does do did can'.split(' '))
+  const stem = (w) => w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '').replace(/e$/, '') : w
+  const words = (s) => String(s).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w)).map(stem)
+  const docs = [...N.values()].map((n) => ({ n, w: words(n.label + ' ' + n.text) }))
+  const df = new Map(); docs.forEach((d) => new Set(d.w).forEach((w) => df.set(w, (df.get(w) || 0) + 1)))
+  const avg = docs.reduce((a, d) => a + d.w.length, 0) / docs.length
+  function score(q) {
+    const qs = words(q), out = []
+    docs.forEach((d) => {
+      let s = 0
+      qs.forEach((w) => {
+        const tf = d.w.filter((x) => x === w).length; if (!tf) return
+        const idf = Math.log(1 + (docs.length - df.get(w) + .5) / (df.get(w) + .5))
+        s += idf * tf * 2.2 / (tf + 1.2 * (.25 + .75 * d.w.length / avg))
+      })
+      if (d.n.type === 'brick' && qs.includes(stem(d.n.id))) s += 6
+      if (s > 0) out.push([s, d.n])
+    })
+    return out.sort((a, b) => b[0] - a[0])
+  }
+  let lastQuery = { q: 'revoked session token', focus: null }
+  function retrieve({ q, focus }) {
+    const seeds = focus ? [[99, N.get(focus)]] : (() => {
+      // at most three per kind, so a question reaches bricks, faults and rules alike
+      const per = {}, out = []
+      for (const hit of score(q)) { const k = hit[1].type; if ((per[k] = (per[k] || 0) + 1) <= 3) out.push(hit); if (out.length === 8) break }
+      return out })()
+    const keep = new Map(seeds.map(([s, n]) => [n.id, { n, s, seed: true }]))
+    seeds.forEach(([s, n]) => {
+      const nb = (adj.get(n.id) || []).map(([r, m]) => N.get(m))
+      const byType = {}
+      nb.forEach((m) => { (byType[m.type] = byType[m.type] || []).push(m) })
+      Object.values(byType).forEach((ms) => ms.slice(0, focus ? 10 : 4).forEach((m) => { if (!keep.has(m.id) && keep.size < 42) keep.set(m.id, { n: m, s: 0, seed: false }) }))
+    })
+    const ids = new Set(keep.keys())
+    const tri = E.filter(([a, , b]) => ids.has(a) && ids.has(b))
+    return { seeds, keep: [...keep.values()], tri }
+  }
+  function describe(n) {
+    if (n.type === 'brick') { const b = brickById[n.label]; return `brick ${b.id}, ${levelLabel(b.level)} ${levelName[b.level]}: ${firstSentence(b.purpose)} ${b.proved ? b.theorems + ' rules proved in Lean.' : 'No proved rules yet.'} ${b.faults.length} faults listed. Languages: ${b.langs.map((l) => LN[l]).join(', ')}.` }
+    if (n.type === 'fault') { const f = n.f; return `fault ${f.n} (${f.bricks.join(', ')}, ${levelLabel(f.level)}, class ${f.class}, ${f.langs.map((l) => LN[l]).join(', ') || 'spec'}${f.open ? ', open' : ''}): ${f.summary}${f.found ? ' Found by ' + f.found : ''}` }
+    if (n.type === 'theorem') return `theorem ${n.label}${n.text.trim() ? ': ' + n.text.replace(/_/g, ' ').trim() : ''}`
+    if (n.type === 'proof section') return `proof section ${n.label}: ${n.text.trim()}`
+    if (n.type === 'root cause') return `root cause ${n.label}${D.causes[n.label] ? ': ' + D.causes[n.label] : ''}`
+    return `${n.type} ${n.label}`
+  }
+  function render(qy) {
+    lastQuery = qy
+    const r = retrieve(qy)
+    $('hit-count').textContent = r.keep.length + ' entities, ' + r.tri.length + ' relations'
+    $('hits').innerHTML = r.keep.map(({ n, seed }) => `<button class="hit" type="button" data-node="${esc(n.id)}"><b>${esc(n.label.toLowerCase().startsWith(n.type.split(' ').pop()) ? n.label : n.type + ' ' + n.label)}</b><br><small>${seed ? 'matches the question' : 'neighbour'}${n.level !== undefined ? ', ' + levelLabel(n.level) : ''}</small></button>`).join('') || '<p class="muted">Nothing matches. Try a brick name, a rule or a word from a fault.</p>'
+    // the subgraph: seeds on the inner ring, neighbours outside, each near the seed it hangs on
+    const w = 600, h = 440, cx = w / 2, cy = h / 2
+    const seeds = r.keep.filter((k) => k.seed), rest = r.keep.filter((k) => !k.seed)
+    const pos = new Map()
+    seeds.forEach((k, i) => { const a = (i / Math.max(1, seeds.length)) * 2 * Math.PI - Math.PI / 2; const rr = seeds.length === 1 ? 0 : 112; pos.set(k.n.id, [cx + rr * Math.cos(a), cy + rr * Math.sin(a)]) })
+    rest.forEach((k, i) => { const a = (i / Math.max(1, rest.length)) * 2 * Math.PI - Math.PI / 2 + .2; pos.set(k.n.id, [cx + 200 * Math.cos(a), cy + 190 * Math.sin(a)]) })
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="The retrieved part of the graph: ${r.keep.length} entities and ${r.tri.length} relations">`
+    r.tri.forEach(([a, , b]) => { const p = pos.get(a), q = pos.get(b); s += `<line x1="${p[0].toFixed(1)}" y1="${p[1].toFixed(1)}" x2="${q[0].toFixed(1)}" y2="${q[1].toFixed(1)}" stroke="var(--line)" stroke-width="1"/>` })
+    r.keep.forEach(({ n, seed }) => {
+      const [x, y] = pos.get(n.id)
+      s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${seed ? 5 : 3.5}" fill="${seed ? 'var(--mark)' : 'var(--mark-2)'}"/>`
+      const label = (n.type === 'brick' || n.type === 'fault' || n.type === 'language' || n.type.startsWith('level') ? n.label : n.type + ' ' + n.label)
+      const short = label.length > 24 ? label.slice(0, 23) + '…' : label
+      const right = x >= cx
+      s += `<text x="${(x + (right ? 8 : -8)).toFixed(1)}" y="${(y + 3.5).toFixed(1)}" text-anchor="${right ? 'start' : 'end'}" class="${seed ? '' : 'dim'}">${esc(short)}</text>`
+    })
+    s += '</svg>'
+    $('sub').innerHTML = `<div class="panel-head"><h3>Retrieved subgraph</h3><button class="btn" type="button" data-copy="sub">Copy SVG</button></div>${s}<p class="muted" style="font-size:12px">Dark points match the question; light points are their neighbours.</p>`
+    $('sub').dataset.title = 'uncode.it graph: ' + (qy.focus ? N.get(qy.focus).label : qy.q)
+    // the context, as a model would be given it
+    const lvls = [...new Set(r.keep.map((k) => k.n.level).filter((l) => l !== undefined))]
+    $('ctx').textContent = 'Question: ' + (qy.focus ? 'tell me about ' + N.get(qy.focus).label : qy.q) +
+      '\n\nEntities:\n' + r.keep.map(({ n }) => '- ' + describe(n)).join('\n') +
+      '\n\nRelations:\n' + r.tri.map(([a, rel, b]) => '- ' + N.get(a).label + ' ' + rel + ' ' + N.get(b).label).join('\n') +
+      '\n\nCommunity summaries:\n' + lvls.map((l) => '- ' + community(l)).join('\n') +
+      '\n\nSource: ' + SOURCE + ', data of ' + D.date + '.'
+  }
+  function community(l) {
+    const bs = bricks.filter((b) => b.level === l), fl = faults.filter((f) => f.level === l), secs = D.sections.filter((s) => s.level === l)
+    const top = Object.entries(fl.reduce((m, f) => { f.bricks.forEach((b) => { m[b] = (m[b] || 0) + 1 }); return m }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3)
+    const thm = secs.reduce((n, s) => n + s.theorems.length, 0) + (l === '0' ? bs.reduce((n, b) => n + b.theorems, 0) : 0)
+    return `${levelLabel(l)} ${levelName[l]}: ${bs.length} bricks, ${bs.filter((b) => b.proved).length} with proved rules, ${thm} theorems; ${fl.length} faults (${['A', 'B', 'C', 'L'].map((c) => c + ' ' + fl.filter((f) => f.class === c).length).join(', ')}), ${fl.filter((f) => f.open).length} open${top.length ? '; most in ' + top.map(([b, n]) => b + ' (' + n + ')').join(', ') : ''}.`
+  }
+  $('communities').innerHTML = D.levels.map((l) => `<div class="community">${esc(community(l.level))}</div>`).join('')
+  function focusNode(id) { render({ q: '', focus: id }); location.hash = 'graph'; $('h-graph').scrollIntoView() }
+  $('hits').addEventListener('click', (e) => { const b = e.target.closest('[data-node]'); if (b) focusNode(b.dataset.node) })
+  $('ask').addEventListener('submit', (e) => { e.preventDefault(); const q = $('q').value.trim(); if (q) render({ q, focus: null }) })
+  const EX = ['revoked session token', 'cached page and credentials', 'panic crashes', 'retry and dead letter', 'rate limit window', 'task engine cycle']
+  $('examples').innerHTML = EX.map((q) => `<button class="btn" type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')
+  $('examples').addEventListener('click', (e) => { const b = e.target.closest('[data-q]'); if (b) { $('q').value = b.dataset.q; render({ q: b.dataset.q, focus: null }) } })
+  $('copy-ctx').addEventListener('click', (e) => copy($('ctx').textContent, e.currentTarget, 'Copied'))
+
+  // ---------- ontology ----------
+  const KINDS = [
+    ['Level', 'level', 'A rung from mathematics (−3) to connection (10).'],
+    ['Brick', 'brick', 'One building block with a spec, at one level.'],
+    ['Proof section', 'proof section', 'A part of proofs/lean that holds one brick\'s rules (or a few bricks\' together).'],
+    ['Theorem', 'theorem', 'One rule, proved in Lean on a model.'],
+    ['Language', 'language', 'TypeScript, Python, Go, Rust, lunna, or the reasoning pattern.'],
+    ['Fault', 'fault', 'One row of BUGS.md: what went wrong, where, how it was found, fixed or open.'],
+    ['Fault class', 'fault class', 'A (broke the spec), B (spec silent), C (missing part), L (wrong spec).'],
+    ['Root cause', 'root cause', 'A shared cause behind one or more faults (RC ids).'],
+    ['Lean check', 'Lean check', 'A script that runs the code in three languages beside the Lean definition.']]
+  const count = (t) => [...N.values()].filter((n) => n.type === t).length
+  $('kinds').innerHTML = '<tr><th>Kind</th><th class="num">How many</th><th>What it is</th></tr>' + KINDS.map(([k, t, d]) => `<tr><td>${k}</td><td class="num">${count(t)}</td><td>${esc(d)}</td></tr>`).join('')
+  const rels = {}
+  E.forEach(([a, r, b]) => { const k = N.get(a).type + '|' + r + '|' + N.get(b).type; (rels[k] = rels[k] || []).push([a, b]) })
+  const relRows = Object.entries(rels).sort((a, b) => b[1].length - a[1].length)
+  $('relations').innerHTML = '<tr><th>From</th><th>Relation</th><th>To</th><th class="num">How many</th><th>Example</th></tr>' +
+    relRows.map(([k, v]) => { const [a, r, b] = k.split('|'); return `<tr><td>${esc(a)}</td><td>${esc(r)}</td><td>${esc(b)}</td><td class="num">${v.length}</td><td>${esc(N.get(v[0][0]).label + ' ' + r + ' ' + N.get(v[0][1]).label)}</td></tr>` }).join('')
+  function drawSchema() {
+    // the kinds as boxes, the relations between kinds as lines with how many; a relation of a kind
+    // with itself is written inside its box
+    const P = { 'Level': [280, 34], 'Brick': [280, 150], 'Proof section': [480, 95], 'Theorem': [480, 250], 'Lean check': [80, 95],
+      'Language': [80, 250], 'Fault': [280, 300], 'Fault class': [90, 370], 'Root cause': [470, 370] }
+    const T = Object.fromEntries(KINDS.map(([k, t]) => [t, k]))
+    const self = {}
+    const w = 560, h = 400
+    let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Ontology: ${KINDS.length} kinds and ${relRows.length} relations">`
+    let labels = ''
+    relRows.forEach(([k, v]) => {
+      const [a, r, b] = k.split('|'), pa = P[T[a]], pb = P[T[b]]; if (!pa || !pb) return
+      if (a === b) { self[T[a]] = r + ' ' + v.length; return }
+      s += `<line x1="${pa[0]}" y1="${pa[1]}" x2="${pb[0]}" y2="${pb[1]}" stroke="var(--mark-2)" stroke-width="1"/>`
+      const mx = (pa[0] + pb[0]) / 2, my = (pa[1] + pb[1]) / 2
+      labels += `<text x="${mx}" y="${my - 3}" text-anchor="middle" class="dim">${esc(r)} ${v.length}</text>`
+    })
+    Object.entries(P).forEach(([k, [x, y]]) => {
+      const t = KINDS.find((q) => q[0] === k)[1], two = Boolean(self[k])
+      s += `<rect x="${x - 66}" y="${y - (two ? 20 : 14)}" width="132" height="${two ? 40 : 28}" rx="9" fill="var(--ground)" stroke="var(--mark-2)"/>`
+      s += `<text x="${x}" y="${y + (two ? -3 : 4)}" text-anchor="middle">${esc(k)} <tspan class="dim">${count(t)}</tspan></text>`
+      if (two) s += `<text x="${x}" y="${y + 12}" text-anchor="middle" class="dim">${esc(self[k])}</text>`
+    })
+    s += labels + '</svg>'
+    $('schema').innerHTML = `<div class="panel-head"><h3>Schema</h3><button class="btn" type="button" data-copy="schema">Copy SVG</button></div>${s}`
+    $('schema').dataset.title = 'uncode.it ontology'
+    $('schema').querySelectorAll('rect').forEach((r) => r.setAttribute('fill', css('--ground')))
+  }
+  $('copy-schema').addEventListener('click', (e) => {
+    const ctx = { '@vocab': 'https://uncode.it/ontology#', rdfs: 'http://www.w3.org/2000/01/rdf-schema#' }
+    const graph = KINDS.map(([k, , d]) => ({ '@id': k.replace(/ /g, ''), '@type': 'rdfs:Class', 'rdfs:comment': d }))
+      .concat(relRows.map(([k, v]) => { const [a, r, b] = k.split('|'); return { '@id': r.replace(/ (\w)/g, (_, c) => c.toUpperCase()), '@type': 'rdf:Property', 'rdfs:domain': a, 'rdfs:range': b, count: v.length } }))
+    copy(JSON.stringify({ '@context': ctx, '@graph': graph }, null, 2), e.currentTarget, 'Schema copied')
+  })
+  $('copy-triples').addEventListener('click', (e) => copy(E.map(([a, r, b]) => a + '\t' + r + '\t' + b).join('\n'), e.currentTarget, E.length + ' triples copied'))
+
+  $('foot').textContent = 'Built by scripts/build_taxonomy.py from the repository on ' + D.date + ': ' + bricks.length + ' bricks, ' + N.size + ' entities and ' + E.length + ' relations in the graph. Nothing on this page was typed by hand.'
+  drawAll()
+})()
+</script>
