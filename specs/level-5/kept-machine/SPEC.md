@@ -95,6 +95,15 @@ tested against these rules, not proved.
 - **Stopping anywhere and resuming gives the same log** as not stopping.
 - **An event sent again with its key is recorded once.**
 
+## The code against the definition itself (29 Nov 2026)
+`scripts/machine_diff.py` (see the state machine's spec) also runs the kept machine in Python,
+TypeScript and Go on a real log file, made again from the file before every event, as after a
+restart. On 400 random event lists every event leaves the same state and context as the Lean
+definition, and the log holds exactly one record per accepted event, as `kmLog` says. A planted
+fault, a refused event still written to the log, first got through: state and context were right,
+and the count of records was not compared yet. Now it is, and the fault is caught (381 of 400
+cases disagreed).
+
 ## Measured (25 Nov 2026)
 The agent harness (`examples/agent-harness/`) was rewritten first on the toolbox and then on this
 brick as well. The part of the harness that talks to the bricks went from 121 lines of code to 88

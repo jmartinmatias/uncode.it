@@ -61,6 +61,17 @@ Proved in Lean about a model (`machine_*` in `proofs/lean/Uncode/Level3.lean`): 
 
 "Deterministic: same state + event + context = same result" is true of the model by construction, since `send` is a function; it is not a separate theorem.
 
+### The code against the definition itself (29 Nov 2026)
+The rules are proved about `Uncode.L3.mSend`. `scripts/machine_diff.py` runs that very definition on
+one fixed table (three states, five events, guards, actions, and entry and exit steps that do not
+commute, so their order shows), through Lean's interpreter (`proofs/lean/diff/MachineDiff.lean`),
+and the same table in Python, TypeScript and Go. In the test suite: 400 random event lists, about
+2,700 events; every event is accepted or refused alike and leaves the same state and context, in
+all three languages. Go is compared from the state after its starting entry step (see "still
+different" below); everything after that agrees. Two faults planted in the Python machine were
+caught: the action run before the exit step (333 of 400 cases disagreed), and no exit and entry on
+an arrow back to the same state (227). Not part of it: payloads, failing effects, notices, reset.
+
 ### Effects that can fail (rules added 25 Nov 2026)
 The rules above are about effects that always work. Reading the code found that an effect failing halfway left half a move behind. A second model gives each effect a way to fail, and three rules say what then holds:
 - **A move happens whole or not at all.** After an event the machine is exactly as it was, or it is at the arrow's target with all three effects done, in order.
