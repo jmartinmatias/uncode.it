@@ -57,3 +57,10 @@ You're leading a product team. Your "store" is the shared understanding of the p
 
 ## Antidote
 A central store creates a single point of truth, but also a single point of contention. When different parts of the system need to evolve at different speeds, or when some state is inherently local (it only matters to one consumer), centralizing everything creates unnecessary coupling. Not all state needs to be shared. Sometimes distributed, local state with occasional synchronization is healthier than a monolithic store.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`store_*`) on a model; implementations are tested against them.
+- **You are always on a page of the notebook, and it never has more pages than you allowed:** past the limit the oldest page goes.
+- **Writing a new page tears out the pages you had turned back past.**
+- **Turning back and then forward again is where you were.**
+- **One writer at a time,** or two changes made at once can lose one of them.

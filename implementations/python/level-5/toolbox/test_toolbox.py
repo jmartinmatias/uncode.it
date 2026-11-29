@@ -493,7 +493,7 @@ box.call("slow", None, key="k")
     child = subprocess.Popen([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), path])
     try:
         box = t.toolbox(path, RULES, "agent:a", {"slow": {"fn": lambda a: "ran here", "rule": "free", "repeatable": True}})
-        for _ in range(100):
+        for _ in range(600):  # up to 30 s: under a heavy load the other program is slow to start
             if [s["status"] for s in box.history()] == ["started"]:
                 break
             time.sleep(0.05)

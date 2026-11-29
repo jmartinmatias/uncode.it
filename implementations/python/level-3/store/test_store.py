@@ -274,3 +274,35 @@ class TestStoreComputed:
         tripled = s.computed('tripled', lambda st: st['count'] * 3)
         assert doubled() == 6
         assert tripled() == 9
+
+
+def test_concurrent_updates_are_serialized_none_is_lost():
+    """Until 29 Nov 2026 the Python store had no lock: four threads each adding 1 twenty thousand times
+    lost 9,600 to 17,900 of the 80,000 updates (SPEC: "concurrent updates are serialized")."""
+    import threading
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        s = store(0)
+
+        def work():
+            for _ in range(5000):
+                s.update(lambda n: n + 1)
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert s.get() == 20000
+    finally:
+        sys.setswitchinterval(old)
+
+
+def test_max_history_keeps_the_newest_states():
+    """The spec's configurable history size, missing in Python until 29 Nov 2026."""
+    s = store(0, max_history=3)
+    for i in range(1, 6):
+        s.set(i)
+    assert s.history() == [3, 4, 5]
+    s.undo(); s.undo(); s.undo()
+    assert s.get() == 3
+    with pytest.raises(ValueError):
+        store(0, max_history=0)

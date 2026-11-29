@@ -4,5 +4,6 @@
 pub mod cache;
 pub mod gate;
 pub mod queue;
+pub mod store;
 pub mod state_machine;
 pub mod worker;

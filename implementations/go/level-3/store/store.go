@@ -181,7 +181,8 @@ func Select[S any, T comparable](s *Store[S], selector func(S) T) (<-chan T, cha
 // Transaction batches multiple updates; subscribers are notified only once
 // at the end. The function receives a pointer to the state for direct mutation.
 // Since we cannot compare arbitrary S values, we conservatively treat every
-// transaction as a state change.
+// transaction as a state change. Change the state only through the pointer: calling
+// Set, Update or Transaction on the same store inside fn waits for ever.
 func (s *Store[S]) Transaction(fn func(*S)) {
 	s.mu.Lock()
 	s.inTransaction = true
@@ -191,8 +192,9 @@ func (s *Store[S]) Transaction(fn func(*S)) {
 
 	s.inTransaction = false
 
-	// Always push history: the fn may have mutated state through the pointer
-	// and/or through Set/Update calls (which set txDirty but skip notification).
+	// Always push history: fn changes the state through the pointer. fn must not call Set,
+	// Update or Transaction on this store: they wait for the lock this call holds, for ever
+	// (found 29 Nov 2026; the comment here used to say Set and Update could be called).
 	s.pushHistory(s.state)
 
 	subs := s.snapshotSubs()

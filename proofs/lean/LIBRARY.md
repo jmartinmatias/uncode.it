@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 331 definitions and 788 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 341 definitions and 795 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 57 definitions, 91 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 67 definitions, 98 theorems.
 
 
 ### gate
@@ -1519,6 +1519,32 @@ Theorems:
 - `cache_deleted_misses`: After a delete the key misses, whatever it held.
 - `cache_keys_are_unique`: Each key is in the cache at most once.
 - Without a sentence (the name says it, or it is a helper step): `cDrop_length_le`, `cFind_some_drop_lt`, `cFind_drop_self`
+
+### store: one state, with undo and redo
+
+
+Definitions:
+
+- `SHist`
+- `sNew`: A new store: its first state is the whole history.
+- `sState`: The state the store is in.
+- `sSet`
+- `sUndo`
+- `sRedo`
+- `SOp`
+- `sStep`
+- `sRun`
+- `sSound`: What must always hold: the store is somewhere in its history, which is within its limit.
+
+Theorems:
+
+- `store_stays_sound`: Whatever is done, the store is somewhere in its history and the history stays within its limit.
+- `store_starts_sound`: A new store is sound when its limit is at least one.
+- `store_set_is_the_state`: After a set the store is in the state set.
+- `store_set_forgets_the_redo`: A set forgets what could be redone: a redo right after it changes nothing.
+- `store_redo_takes_back_undo`: An undo that moves is taken back by a redo: the store is where it was.
+- `store_undo_after_set`: A set followed by an undo is back in the state before it, when the history keeps at least two.
+- Without a sentence (the name says it, or it is a helper step): `sSet_length`
 
 ## Level 4: keeper
 

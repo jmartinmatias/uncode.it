@@ -17,6 +17,7 @@ Composes from:
 from __future__ import annotations
 
 import contextlib
+import threading
 import sys
 import os
 import importlib.util
@@ -94,6 +95,8 @@ class _TransactionContext:
         self._draft: Any = None
 
     def __enter__(self) -> Any:
+        self._store._lock.acquire()  # held until __exit__: the whole block is one change
+        self._store._in_transaction = True
         current = self._store._state
         if isinstance(current, dict):
             self._draft = dict(current)
@@ -102,13 +105,16 @@ class _TransactionContext:
         return self._draft
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        if exc_type is None:
-            # Commit the transaction
-            self._store._push_history(self._draft)
-            self._store._in_transaction = False
-            self._store._notify()
-        else:
-            self._store._in_transaction = False
+        try:
+            if exc_type is None:
+                # Commit the transaction
+                self._store._push_history(self._draft)
+                self._store._in_transaction = False
+                self._store._notify()
+            else:
+                self._store._in_transaction = False
+        finally:
+            self._store._lock.release()
         return None  # don't suppress exceptions
 
 
@@ -159,7 +165,14 @@ class Store:
         store['key'] = value  # set value (creates new state)
     """
 
-    def __init__(self, initial_state: Any):
+    def __init__(self, initial_state: Any, max_history: Optional[int] = None):
+        if max_history is not None and (isinstance(max_history, bool) or not isinstance(max_history, int) or max_history < 1):
+            raise ValueError("store: max_history is a whole number of at least 1, or None for no limit")
+        # One change at a time. Until 29 Nov 2026 there was no lock: four threads each adding 1
+        # twenty thousand times lost 9,600 to 17,900 of the 80,000 updates (SPEC: "concurrent
+        # updates are serialized"). Reentrant, so that a subscriber may change the store.
+        self._lock = threading.RLock()
+        self._max_history = max_history
         self._state = initial_state
         self._past: List[Any] = [initial_state]
         self._history_index: int = 0
@@ -177,6 +190,8 @@ class Store:
         # Truncate redo history
         del self._past[self._history_index + 1:]
         self._past.append(new_state)
+        if self._max_history is not None and len(self._past) > self._max_history:
+            del self._past[:len(self._past) - self._max_history]  # the oldest go first (added 29 Nov 2026)
         self._history_index = len(self._past) - 1
         self._state = new_state
         # Invalidate computed cache
@@ -192,13 +207,14 @@ class Store:
 
     def __setitem__(self, key: Any, value: Any) -> None:
         """Dict-like mutation: store['key'] = value creates new state."""
-        if isinstance(self._state, dict):
-            new_state = {**self._state, key: value}
-            self._push_history(new_state)
-            if not self._in_transaction:
-                self._notify()
-        else:
-            raise TypeError(f'State of type {type(self._state).__name__} does not support item assignment')
+        with self._lock:
+            if isinstance(self._state, dict):
+                new_state = {**self._state, key: value}
+                self._push_history(new_state)
+                if not self._in_transaction:
+                    self._notify()
+            else:
+                raise TypeError(f'State of type {type(self._state).__name__} does not support item assignment')
 
     def __contains__(self, key: Any) -> bool:
         """Support `key in store` for dict states."""
@@ -218,9 +234,10 @@ class Store:
 
     def set(self, new_state: Any) -> None:
         """Replace the state entirely."""
-        self._push_history(new_state)
-        if not self._in_transaction:
-            self._notify()
+        with self._lock:
+            self._push_history(new_state)
+            if not self._in_transaction:
+                self._notify()
 
     # ── update ──────────────────────────────────────────────────────────────
 
@@ -229,19 +246,20 @@ class Store:
         update(fn) — transform state with fn: S -> S
         update(lens, fn) — focused update via a Lens
         """
-        if fn is None:
-            # update(fn)
-            new_state = fn_or_lens(self._state)
-            self._push_history(new_state)
-        else:
-            # update(lens, fn)
-            current = _lens_get(fn_or_lens, self._state)
-            updated = fn(current)
-            new_state = _lens_set(fn_or_lens, self._state, updated)
-            self._push_history(new_state)
+        with self._lock:
+            if fn is None:
+                # update(fn)
+                new_state = fn_or_lens(self._state)
+                self._push_history(new_state)
+            else:
+                # update(lens, fn)
+                current = _lens_get(fn_or_lens, self._state)
+                updated = fn(current)
+                new_state = _lens_set(fn_or_lens, self._state, updated)
+                self._push_history(new_state)
 
-        if not self._in_transaction:
-            self._notify()
+            if not self._in_transaction:
+                self._notify()
 
     # ── subscribe ────────────────────────────────────────────────────────────
 
@@ -296,17 +314,18 @@ class Store:
         """
         if fn is not None and callable(fn):
             # Backward compatible: transaction(fn)
-            self._in_transaction = True
-            try:
-                new_state = fn(self._state)
-                self._push_history(new_state)
-            finally:
-                self._in_transaction = False
-            self._notify()
+            with self._lock:
+                self._in_transaction = True
+                try:
+                    new_state = fn(self._state)
+                    self._push_history(new_state)
+                finally:
+                    self._in_transaction = False
+                self._notify()
             return None
         else:
             # Context manager style: with store.transaction() as state:
-            self._in_transaction = True
+            # (the lock is taken when the block is entered and given back when it ends)
             return _TransactionContext(self)
 
     # ── history / undo / redo ────────────────────────────────────────────────
@@ -317,24 +336,26 @@ class Store:
 
     def undo(self) -> None:
         """Navigate to the previous state."""
-        if self._history_index > 0:
-            self._history_index -= 1
-            self._state = self._past[self._history_index]
-            self._computed_cache.clear()
-            self._notify()
+        with self._lock:
+            if self._history_index > 0:
+                self._history_index -= 1
+                self._state = self._past[self._history_index]
+                self._computed_cache.clear()
+                self._notify()
 
     def redo(self) -> None:
         """Navigate forward (after undo)."""
-        if self._history_index < len(self._past) - 1:
-            self._history_index += 1
-            self._state = self._past[self._history_index]
-            self._computed_cache.clear()
-            self._notify()
+        with self._lock:
+            if self._history_index < len(self._past) - 1:
+                self._history_index += 1
+                self._state = self._past[self._history_index]
+                self._computed_cache.clear()
+                self._notify()
 
 
 # ─── Factory function ──────────────────────────────────────────────────────────
 
-def store(initial_state: Any) -> Store:
+def store(initial_state: Any, max_history: Optional[int] = None) -> Store:
     """
     Create an immutable state container.
 
@@ -352,7 +373,7 @@ def store(initial_state: Any) -> Store:
         >>> s.get()
         {'count': 1}
     """
-    return Store(initial_state)
+    return Store(initial_state, max_history)
 
 
 __all__ = [

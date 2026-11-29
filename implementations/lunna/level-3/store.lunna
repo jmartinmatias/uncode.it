@@ -1,0 +1,23 @@
+# store: one state, with undo and redo. lunna has no subscribers or side effects, so this is the
+# history the Lean proofs use (store section of Level3.lean): the states the store has been in,
+# oldest first, and where it is in them. A set forgets what could be redone and, past the limit,
+# the oldest state.
+fn s_new(init) = {idx: 0, past: [init]}
+fn take(xs, n) = fold(xs, [], (out, x) => if len(out) < n then out + [x] else out)
+fn skip(xs, n) = fold(xs, {i: 0, out: []}, (a, x) => {i: a.i + 1, out: if a.i >= n then a.out + [x] else a.out}).out
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn s_state(h) = nth(h.past, h.idx)
+fn s_set(cap, h, v) = let p = take(h.past, h.idx + 1) + [v] in let q = if len(p) > cap then skip(p, len(p) - cap) else p in {idx: len(q) - 1, past: q}
+fn s_undo(h) = if h.idx > 0 then {idx: h.idx - 1, past: h.past} else h
+fn s_redo(h) = if h.idx + 1 < len(h.past) then {idx: h.idx + 1, past: h.past} else h
+fn nat(n) = if n < 0 then 0 - n else n
+fn s_run(cap, init, seed, n) = fold(range(nat(n) % 14), s_new(init), (h, i) => let x = (i * 7 + nat(seed) * (i + 2)) % 5 in if x < 2 then s_set(cap, h, i) else if x < 4 then s_undo(h) else s_redo(h))
+fn sound(cap, h) = h.idx < len(h.past) && len(h.past) <= cap
+
+test "at the limit the oldest is forgotten" = s_set(2, s_set(2, s_new(0), 1), 2).past == [1, 2]
+test "undo and redo" = let h = s_set(3, s_new(0), 1) in s_state(s_undo(h)) == 0 && s_state(s_redo(s_undo(h))) == 1
+law stays_sound(cap: Int, init: Int, seed: Int, n: Int) = let c = nat(cap) % 4 + 1 in sound(c, s_run(c, init, seed, n)) proved "store_stays_sound"
+law set_is_the_state(cap: Int, init: Int, seed: Int, n: Int, v: Int) = let c = nat(cap) % 4 + 1 in s_state(s_set(c, s_run(c, init, seed, n), v)) == v proved "store_set_is_the_state"
+law set_forgets_the_redo(cap: Int, init: Int, seed: Int, n: Int, v: Int) = let c = nat(cap) % 4 + 1 in let h = s_set(c, s_run(c, init, seed, n), v) in s_redo(h) == h proved "store_set_forgets_the_redo"
+law redo_takes_back_undo(cap: Int, init: Int, seed: Int, n: Int) = let c = nat(cap) % 4 + 1 in let h = s_run(c, init, seed, n) in h.idx == 0 || s_redo(s_undo(h)) == h proved "store_redo_takes_back_undo"
+law undo_after_set(cap: Int, init: Int, seed: Int, n: Int, v: Int) = let c = nat(cap) % 3 + 2 in let h = s_run(c, init, seed, n) in s_state(s_undo(s_set(c, h, v))) == s_state(h) proved "store_undo_after_set"

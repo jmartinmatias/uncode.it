@@ -1948,4 +1948,142 @@ theorem cache_keys_are_unique (cap : Nat) (ops : List COp) (s : List CEntry) (h 
 
 end cache
 
+/-! ## store: one state, with undo and redo
+
+A store keeps the states it has been in, oldest first, and where it is in them. Setting a state
+forgets whatever could still be redone, adds the new state, and, when the history is longer than
+its limit, forgets the oldest. Undo and redo move back and forth. Only the history is modelled;
+subscribers, lenses and computed values are outside it.
+-/
+
+section store
+
+structure SHist where
+  past : List Nat
+  idx : Nat
+
+/-- A new store: its first state is the whole history. -/
+def sNew (init : Nat) : SHist := ⟨[init], 0⟩
+
+/-- The state the store is in. -/
+def sState (h : SHist) : Nat := h.past.getD h.idx 0
+
+def sSet (cap : Nat) (h : SHist) (v : Nat) : SHist :=
+  let p := h.past.take (h.idx + 1) ++ [v]
+  let p' := if p.length > cap then p.drop (p.length - cap) else p
+  ⟨p', p'.length - 1⟩
+
+def sUndo (h : SHist) : SHist := if 0 < h.idx then ⟨h.past, h.idx - 1⟩ else h
+
+def sRedo (h : SHist) : SHist := if h.idx + 1 < h.past.length then ⟨h.past, h.idx + 1⟩ else h
+
+inductive SOp where
+  | set (v : Nat)
+  | undo
+  | redo
+
+def sStep (cap : Nat) (h : SHist) : SOp → SHist
+  | .set v => sSet cap h v
+  | .undo => sUndo h
+  | .redo => sRedo h
+
+def sRun (cap : Nat) (h : SHist) (ops : List SOp) : SHist := ops.foldl (sStep cap) h
+
+/-- What must always hold: the store is somewhere in its history, which is within its limit. -/
+def sSound (cap : Nat) (h : SHist) : Prop := h.idx < h.past.length ∧ h.past.length ≤ cap
+
+theorem sSet_length (cap : Nat) (hc : 1 ≤ cap) (h : SHist) (v : Nat) :
+    0 < (sSet cap h v).past.length ∧ (sSet cap h v).past.length ≤ cap := by
+  unfold sSet
+  simp only
+  split
+  · next hl => simp only [List.length_drop]; omega
+  · next hl => constructor
+               · simp
+               · omega
+
+/-- Whatever is done, the store is somewhere in its history and the history stays within its limit. -/
+theorem store_stays_sound (cap : Nat) (hc : 1 ≤ cap) (ops : List SOp) (h : SHist) (hs : sSound cap h) :
+    sSound cap (sRun cap h ops) := by
+  induction ops generalizing h with
+  | nil => exact hs
+  | cons op rest ih =>
+    apply ih
+    cases op with
+    | set v =>
+      show sSound cap (sSet cap h v)
+      have := sSet_length cap hc h v
+      exact ⟨by unfold sSet at *; simp only at *; omega, this.2⟩
+    | undo =>
+      show sSound cap (sUndo h)
+      unfold sUndo; split
+      · exact ⟨by have := hs.1; simp; omega, hs.2⟩
+      · exact hs
+    | redo =>
+      show sSound cap (sRedo h)
+      unfold sRedo; split
+      · next hr => exact ⟨by simpa using hr, hs.2⟩
+      · exact hs
+
+/-- A new store is sound when its limit is at least one. -/
+theorem store_starts_sound (cap init : Nat) (hc : 1 ≤ cap) : sSound cap (sNew init) := ⟨by simp [sNew], by simp [sNew]; omega⟩
+
+/-- After a set the store is in the state set. -/
+theorem store_set_is_the_state (cap : Nat) (hc : 1 ≤ cap) (h : SHist) (v : Nat) : sState (sSet cap h v) = v := by
+  unfold sState sSet
+  simp only
+  generalize h.past.take (h.idx + 1) = l
+  have last : ∀ m : List Nat, (m ++ [v]).getD ((m ++ [v]).length - 1) 0 = v := by
+    intro m; simp [List.getD_eq_getElem?_getD]
+  split
+  · next hl =>
+    simp only [List.length_append, List.length_singleton] at hl ⊢
+    rw [List.drop_append_of_le_length (by omega)]
+    exact last _
+  · exact last l
+
+/-- A set forgets what could be redone: a redo right after it changes nothing. -/
+theorem store_set_forgets_the_redo (cap : Nat) (hc : 1 ≤ cap) (h : SHist) (v : Nat) :
+    sRedo (sSet cap h v) = sSet cap h v := by
+  have hl := (sSet_length cap hc h v).1
+  unfold sRedo
+  split
+  · next hr => unfold sSet at hr ⊢; simp only at hr ⊢; omega
+  · rfl
+
+/-- An undo that moves is taken back by a redo: the store is where it was. -/
+theorem store_redo_takes_back_undo (h : SHist) (hs : h.idx < h.past.length) (hm : 0 < h.idx) :
+    sRedo (sUndo h) = h := by
+  unfold sUndo sRedo
+  simp only [hm, ↓reduceIte]
+  have : h.idx - 1 + 1 < h.past.length := by omega
+  simp only [this, ↓reduceIte]
+  have : h.idx - 1 + 1 = h.idx := by omega
+  rw [this]
+
+/-- A set followed by an undo is back in the state before it, when the history keeps at least two. -/
+theorem store_undo_after_set (cap : Nat) (hc : 2 ≤ cap) (h : SHist) (v : Nat) (hs : h.idx < h.past.length) :
+    sState (sUndo (sSet cap h v)) = sState h := by
+  unfold sSet
+  simp only
+  have htake : (h.past.take (h.idx + 1)).length = h.idx + 1 := by simp; omega
+  split
+  · next hl =>
+    unfold sUndo sState
+    simp only [List.length_drop, List.length_append, htake, List.length_singleton] at hl ⊢
+    have hpos : 0 < h.idx + 1 + 1 - (h.idx + 1 + 1 - cap) - 1 := by omega
+    simp only [hpos, ↓reduceIte, List.getD_eq_getElem?_getD, List.getElem?_drop]
+    have : h.idx + 1 + 1 - cap + (h.idx + 1 + 1 - (h.idx + 1 + 1 - cap) - 1 - 1) = h.idx := by omega
+    rw [this, List.getElem?_append_left (by omega)]
+    simp
+  · unfold sUndo sState
+    simp only [List.length_append, htake, List.length_singleton]
+    have : 0 < h.idx + 1 + 1 - 1 := by omega
+    simp only [this, ↓reduceIte, List.getD_eq_getElem?_getD]
+    have : h.idx + 1 + 1 - 1 - 1 = h.idx := by omega
+    rw [this, List.getElem?_append_left (by omega)]
+    simp
+
+end store
+
 end Uncode.L3

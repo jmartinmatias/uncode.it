@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 65,
-  "theorems": 788,
-  "definitions": 331,
+  "bricks": 66,
+  "theorems": 795,
+  "definitions": 341,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -11101,6 +11101,193 @@
       "Uncode.L3.cRun",
       "Uncode.L3.cSet",
       "Uncode.L3.cStep"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L3/store",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "store",
+   "plain": "One state, with undo and redo",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "SHist",
+     "full": "Uncode.L3.SHist",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "sNew",
+     "full": "Uncode.L3.sNew",
+     "says": "A new store: its first state is the whole history.",
+     "uses": [
+      "Uncode.L3.SHist"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sState",
+     "full": "Uncode.L3.sState",
+     "says": "The state the store is in.",
+     "uses": [
+      "Uncode.L3.SHist"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sSet",
+     "full": "Uncode.L3.sSet",
+     "says": "",
+     "uses": [
+      "Uncode.L3.SHist"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sUndo",
+     "full": "Uncode.L3.sUndo",
+     "says": "",
+     "uses": [
+      "Uncode.L3.SHist"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sRedo",
+     "full": "Uncode.L3.sRedo",
+     "says": "",
+     "uses": [
+      "Uncode.L3.SHist"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "SOp",
+     "full": "Uncode.L3.SOp",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "sStep",
+     "full": "Uncode.L3.sStep",
+     "says": "",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.SOp",
+      "Uncode.L3.sRedo",
+      "Uncode.L3.sSet",
+      "Uncode.L3.sUndo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sRun",
+     "full": "Uncode.L3.sRun",
+     "says": "",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.SOp",
+      "Uncode.L3.sStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sSound",
+     "full": "Uncode.L3.sSound",
+     "says": "What must always hold: the store is somewhere in its history, which is within its limit.",
+     "uses": [
+      "Uncode.L3.SHist"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sSet_length",
+     "full": "Uncode.L3.sSet_length",
+     "says": "",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.sSet"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "store_stays_sound",
+     "full": "Uncode.L3.store_stays_sound",
+     "says": "Whatever is done, the store is somewhere in its history and the history stays within its limit.",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.SOp",
+      "Uncode.L3.sRedo",
+      "Uncode.L3.sRun",
+      "Uncode.L3.sSet",
+      "Uncode.L3.sSet_length",
+      "Uncode.L3.sSound",
+      "Uncode.L3.sStep",
+      "Uncode.L3.sUndo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "store_starts_sound",
+     "full": "Uncode.L3.store_starts_sound",
+     "says": "A new store is sound when its limit is at least one.",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.sNew",
+      "Uncode.L3.sSound"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "store_set_is_the_state",
+     "full": "Uncode.L3.store_set_is_the_state",
+     "says": "After a set the store is in the state set.",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.sSet",
+      "Uncode.L3.sState"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "store_set_forgets_the_redo",
+     "full": "Uncode.L3.store_set_forgets_the_redo",
+     "says": "A set forgets what could be redone: a redo right after it changes nothing.",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.sRedo",
+      "Uncode.L3.sSet",
+      "Uncode.L3.sSet_length"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "store_redo_takes_back_undo",
+     "full": "Uncode.L3.store_redo_takes_back_undo",
+     "says": "An undo that moves is taken back by a redo: the store is where it was.",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.sRedo",
+      "Uncode.L3.sUndo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "store_undo_after_set",
+     "full": "Uncode.L3.store_undo_after_set",
+     "says": "A set followed by an undo is back in the state before it, when the history keeps at least two.",
+     "uses": [
+      "Uncode.L3.SHist",
+      "Uncode.L3.sSet",
+      "Uncode.L3.sState",
+      "Uncode.L3.sUndo"
      ]
     }
    ],
