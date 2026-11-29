@@ -319,3 +319,25 @@ async def test_missing_template_fallback():
     await ns.send(Notification(to='user', template='nonexistent', data={'key': 'val'}))
     assert len(sent) == 1
     assert 'key' in sent[0]['body']
+
+
+# ─── Found while writing the notification rules (29 Nov 2026) ───
+
+@pytest.mark.asyncio
+async def test_a_message_held_by_quiet_hours_goes_when_they_end():
+    import datetime
+    clock = [datetime.datetime(2026, 11, 29, 23, 0).timestamp()]
+    channel, sent = make_test_channel()
+    ns = notification_system(NotificationConfig(channels={'email': channel},
+                                                templates={'t': TemplateConfig(name='t', body='hi')},
+                                                now=lambda: clock[0]))
+    ns.set_preferences('u', UserPreferences(user_id='u', quiet_hours={'start': 22, 'end': 7}))
+    await ns.send(Notification(to='u', template='t'))
+    assert sent == []
+    clock[0] = datetime.datetime(2026, 11, 30, 6, 59).timestamp()
+    await ns.run_due()
+    assert sent == []
+    clock[0] = datetime.datetime(2026, 11, 30, 7, 0).timestamp()
+    await ns.run_due()
+    await ns.run_due()
+    assert [s['to'] for s in sent] == ['u']

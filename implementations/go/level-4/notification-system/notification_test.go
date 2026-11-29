@@ -370,3 +370,70 @@ func TestNotificationUnknownTemplate(t *testing.T) {
 		t.Error("expected error for unknown template")
 	}
 }
+
+// ─── Found while writing the notification rules (29 Nov 2026) ───
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time  { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
+
+func clockedNS(c *fakeClock, got *[]string, mu *sync.Mutex) *NotificationSystem {
+	ns := New(WithClock(c.now), WithRetries(0))
+	ns.RegisterTemplate("welcome", TemplateConfig{Subject: "Hi", Body: "Hello"})
+	ns.RegisterChannel("email", func(ctx context.Context, to, s, b string) error {
+		mu.Lock()
+		*got = append(*got, to)
+		mu.Unlock()
+		return nil
+	})
+	return ns
+}
+
+func TestNotificationQuietHoursMessageGoesWhenTheyEnd(t *testing.T) {
+	c := &fakeClock{t: time.Date(2026, 11, 29, 23, 0, 0, 0, time.UTC)}
+	var got []string
+	var mu sync.Mutex
+	ns := clockedNS(c, &got, &mu)
+	ns.SetPreferences("u", UserPreferences{Enabled: true, QuietStart: 22, QuietEnd: 7})
+	r, _ := ns.Send(context.Background(), Notification{To: []string{"u"}, Template: "welcome"})
+	if r[0].Status != StatusPending || !r[0].DeliverAt.Equal(time.Date(2026, 11, 30, 7, 0, 0, 0, time.UTC)) {
+		t.Fatalf("report %+v", r[0])
+	}
+	c.set(time.Date(2026, 11, 30, 6, 59, 0, 0, time.UTC))
+	ns.RunDue(context.Background())
+	if len(got) != 0 {
+		t.Fatalf("sent during quiet hours: %v", got)
+	}
+	c.set(time.Date(2026, 11, 30, 7, 0, 0, 0, time.UTC))
+	ns.RunDue(context.Background())
+	ns.RunDue(context.Background())
+	if len(got) != 1 || got[0] != "u" {
+		t.Fatalf("want one delivery to u, got %v", got)
+	}
+}
+
+func TestNotificationScheduleFollowsTheClock(t *testing.T) {
+	c := &fakeClock{t: time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)}
+	var got []string
+	var mu sync.Mutex
+	ns := clockedNS(c, &got, &mu)
+	// One hour ahead by the configured clock; the real clock is years later, so a real-time wait fires at once.
+	id := ns.Schedule(Notification{To: []string{"u"}, Template: "welcome"}, c.now().Add(time.Hour))
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	early := len(got)
+	mu.Unlock()
+	if early != 0 {
+		t.Fatalf("sent before its time")
+	}
+	c.set(c.now().Add(time.Hour))
+	ns.RunDue(context.Background())
+	if len(got) != 1 {
+		t.Fatalf("want one delivery, got %v", got)
+	}
+	ns.Cancel(id)
+}

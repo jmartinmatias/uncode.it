@@ -11,6 +11,7 @@ Composes from L2: result, emitter
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime
 import importlib.util
 import os
@@ -95,6 +96,7 @@ class DeliveryReport:
     recipient: str
     timestamp: float = field(default_factory=time.time)
     error: Optional[str] = None
+    deliver_at: Optional[float] = None  # for a 'delayed' report: when it will go
 
 
 @dataclass
@@ -111,6 +113,8 @@ class NotificationConfig:
     templates: Dict[str, TemplateConfig] = field(default_factory=dict)
     default_channel: str = 'email'
     default_priority: str = 'normal'
+    # The clock, in seconds (added 29 Nov 2026). Quiet hours are read in the clock's local time.
+    now: Optional[Callable[[], float]] = None
 
 
 # ─── Template rendering ──────────────────────────────────────────────────────
@@ -147,6 +151,7 @@ class NotificationSystem:
         self._template_cache = Cache(max_size=100)
         self._scheduler_task: Optional[asyncio.Task] = None
         self._scheduler_running = False
+        self._now: Callable[[], float] = config.now or time.time
 
     async def send(self, notification: Notification) -> Union[Ok, Err]:
         """Send a single notification."""
@@ -162,7 +167,7 @@ class NotificationSystem:
             self._history.append({
                 'notification': notification,
                 'reports': reports,
-                'timestamp': time.time(),
+                'timestamp': self._now(),
             })
 
             failed = [r for r in reports if r.status == 'failed']
@@ -195,6 +200,10 @@ class NotificationSystem:
             return err(Exception(f'All notifications failed: {errors}'))
         return ok(reports)
 
+    def _hold(self, notification: Notification, at: float) -> None:
+        """Keep a message held by quiet hours until `at` (it cannot be cancelled by an id)."""
+        self._scheduled['held-' + str(uuid.uuid4())] = {'notification': notification, 'at': at, 'id': None}
+
     def schedule(self, notification: Notification, at: float) -> str:
         """Schedule a notification for future delivery. Returns scheduled ID."""
         sched_id = str(uuid.uuid4())
@@ -210,18 +219,17 @@ class NotificationSystem:
         return self._scheduled.pop(scheduled_id, None) is not None
 
     async def process_scheduled(self) -> List[Union[Ok, Err]]:
-        """Process due scheduled notifications."""
-        now = time.time()
+        """Send every scheduled or held notification that is due by the clock, in the order they
+        were added, by the same rules as send (one due in quiet hours is held again)."""
+        now = self._now()
+        due = [(sid, e) for sid, e in list(self._scheduled.items()) if e['at'] <= now]
         results = []
-        to_remove = []
-        for sched_id, entry in self._scheduled.items():
-            if entry['at'] <= now:
-                result = await self.send(entry['notification'])
-                results.append(result)
-                to_remove.append(sched_id)
-        for sid in to_remove:
-            self._scheduled.pop(sid, None)
+        for sid, entry in due:
+            if self._scheduled.pop(sid, None) is not None:
+                results.append(await self.send(entry['notification']))
         return results
+
+    run_due = process_scheduled
 
     def start_scheduler(self, interval_s: float = 10.0) -> None:
         """Start background timer to process scheduled notifications."""
@@ -290,26 +298,31 @@ class NotificationSystem:
             self._emitter.emit('failed', report)
             return report
 
-        # Check quiet hours (skip for urgent)
+        # Quiet hours (not for urgent): the message is held and goes when they end. Until
+        # 29 Nov 2026 it was reported 'delayed' and never sent.
         if notification.priority != 'urgent':
             prefs = self._preferences.get(recipient)
             if prefs and prefs.quiet_hours:
-                hour = datetime.datetime.now().hour
+                now = datetime.datetime.fromtimestamp(self._now())
                 start = prefs.quiet_hours.get('start', 22)
                 end = prefs.quiet_hours.get('end', 7)
                 if start > end:
-                    in_quiet = hour >= start or hour < end
+                    in_quiet = now.hour >= start or now.hour < end
                 else:
-                    in_quiet = start <= hour < end
+                    in_quiet = start <= now.hour < end
                 if in_quiet:
-                    # Delay: schedule for end of quiet hours
-                    report = DeliveryReport(
+                    until = now.replace(hour=end, minute=0, second=0, microsecond=0)
+                    if until <= now:
+                        until += datetime.timedelta(days=1)
+                    at = until.timestamp()
+                    self._hold(dataclasses.replace(notification, to=recipient), at)
+                    return DeliveryReport(
                         notification_id=notification.id,
                         channel=channel_name,
                         status='delayed',
                         recipient=recipient,
+                        deliver_at=at,
                     )
-                    return report
 
         # Render template
         template = self._config.templates.get(notification.template)

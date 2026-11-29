@@ -43,3 +43,11 @@ A data analysis reveals that customer churn increased 15% last quarter. The noti
 
 ## Antidote
 **select** — When notification overload paralyzes decision-making, stop broadcasting and instead let the recipient actively choose what to pay attention to.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`notify_*`) on a model; implementations are tested against them.
+- **The way someone asked to be reached comes after the way the message names,** and before the house default.
+- **What is urgent goes now.**
+- **Nothing else wakes anyone in their quiet hours,** and nothing waits more than a day.
+- **Holding a message is a promise:** when its time comes, it goes.
+- **What was called off never goes.**

@@ -7,4 +7,5 @@ pub mod api_gateway;
 pub mod auth_system;
 pub mod event_bus;
 pub mod keeper;
+pub mod notification_system;
 pub mod task_engine;

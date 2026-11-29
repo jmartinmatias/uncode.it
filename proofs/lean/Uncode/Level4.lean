@@ -1184,4 +1184,151 @@ theorem gateway_failure_not_cached (c : GCfg) (st : GSt) (r : GReq) (h : (gStep 
 
 end gateway
 
+/-! ## notification-system: quiet hours delay and never lose, urgent goes now, cancelled never goes
+
+Time is in minutes; the hour of a time is `(t / 60) % 24`. A user may have quiet hours `(s, e)`:
+the hours from `s` up to `e`, across midnight when `s > e`, none when `s = e`. A message to a user
+is urgent or not, and may name a channel. Sent at `t`, a message goes at once, unless it is not
+urgent and `t` is in its user's quiet hours: then it is held until the end of them, the next time
+the hour is `e`. Held and scheduled messages wait in a list, each due at a time; a tick at `T`
+sends every one that is due, by the same rule at `T`. A scheduled one can be cancelled before it
+goes. The channel is the one named, else the user's preferred one, else the default.
+-/
+
+section notification
+
+structure NCfg where
+  quiet : Nat → Option (Nat × Nat)
+  pref : Nat → Option Nat
+  dflt : Nat
+
+structure NMsg where
+  id : Nat
+  user : Nat
+  urgent : Bool
+  channel : Option Nat
+
+def nHour (t : Nat) : Nat := t / 60 % 24
+
+def nQuiet (s e h : Nat) : Bool := if s ≤ e then decide (s ≤ h ∧ h < e) else decide (s ≤ h ∨ h < e)
+
+/-- The next time, after `t`, at which the hour turns `e`. -/
+def nNextEnd (e t : Nat) : Nat :=
+  if t < t / 1440 * 1440 + e * 60 then t / 1440 * 1440 + e * 60 else t / 1440 * 1440 + e * 60 + 1440
+
+def nHeld (c : NCfg) (m : NMsg) (t : Nat) : Bool :=
+  !m.urgent && match c.quiet m.user with
+    | some (s, e) => nQuiet s e (nHour t)
+    | none => false
+
+/-- When a message sent at `t` goes. -/
+def nAt (c : NCfg) (m : NMsg) (t : Nat) : Nat :=
+  if nHeld c m t then match c.quiet m.user with
+    | some (_, e) => nNextEnd e t
+    | none => t
+  else t
+
+def nChannel (c : NCfg) (m : NMsg) : Nat := m.channel.getD ((c.pref m.user).getD c.dflt)
+
+/-- The channel is the one the message names, else the user's preferred one, else the default. -/
+theorem notify_channel_order (c : NCfg) (m : NMsg) :
+    (∀ ch, m.channel = some ch → nChannel c m = ch) ∧
+    (m.channel = none → ∀ p, c.pref m.user = some p → nChannel c m = p) ∧
+    (m.channel = none → c.pref m.user = none → nChannel c m = c.dflt) := by
+  refine ⟨fun ch h => by simp [nChannel, h], fun h p hp => by simp [nChannel, h, hp], fun h hp => by simp [nChannel, h, hp]⟩
+
+/-- An urgent message goes at once, quiet hours or not. -/
+theorem notify_urgent_goes_now (c : NCfg) (m : NMsg) (t : Nat) (h : m.urgent = true) : nAt c m t = t := by
+  simp [nAt, nHeld, h]
+
+theorem nNextEnd_hour (e t : Nat) (he : e < 24) : nHour (nNextEnd e t) = e := by
+  unfold nNextEnd nHour
+  split <;> omega
+
+theorem nNextEnd_after (e t : Nat) (he : e < 24) : t < nNextEnd e t ∧ nNextEnd e t ≤ t + 1440 := by
+  unfold nNextEnd
+  split <;> omega
+
+/-- Quiet hours never take their own end hour. -/
+theorem nQuiet_end (s e : Nat) : nQuiet s e e = false := by
+  unfold nQuiet; split <;> simp <;> omega
+
+/-- A message that is not urgent never goes inside its user's quiet hours, and is held less than a
+day: it goes at `t`, or at the end of the quiet hours, within 24 hours. -/
+theorem notify_never_in_quiet_hours (c : NCfg) (m : NMsg) (t : Nat) (s e : Nat) (hq : c.quiet m.user = some (s, e))
+    (he : e < 24) (hu : m.urgent = false) :
+    nQuiet s e (nHour (nAt c m t)) = false ∧ t ≤ nAt c m t ∧ nAt c m t ≤ t + 1440 := by
+  unfold nAt
+  by_cases hh : nHeld c m t = true
+  · simp only [hh, if_true, hq]
+    rw [nNextEnd_hour e t he, nQuiet_end]
+    have := nNextEnd_after e t he
+    exact ⟨rfl, by omega, this.2⟩
+  · simp only [Bool.not_eq_true] at hh
+    simp only [hh, Bool.false_eq_true, if_false]
+    simp [nHeld, hu, hq] at hh
+    exact ⟨hh, Nat.le_refl _, by omega⟩
+
+/-- What waits: a message, the time it is due, and the id it was scheduled under (none for one held
+by quiet hours). -/
+structure NWait where
+  m : NMsg
+  due : Nat
+  key : Option Nat
+
+structure NSt where
+  waiting : List NWait
+  sent : List (Nat × Nat × Nat)   -- (message id, channel, time)
+
+/-- Send `m` at `t`: at once, or held until the end of the quiet hours. -/
+def nSend (c : NCfg) (st : NSt) (m : NMsg) (t : Nat) : NSt :=
+  if nHeld c m t then { st with waiting := st.waiting ++ [⟨m, nAt c m t, none⟩] }
+  else { st with sent := st.sent ++ [(m.id, nChannel c m, t)] }
+
+/-- A tick at `T`: every waiting message that is due is sent by the same rule, the rest wait. -/
+def nTick (c : NCfg) (st : NSt) (T : Nat) : NSt :=
+  let due := st.waiting.filter (fun w => decide (w.due ≤ T))
+  due.foldl (fun s w => nSend c s w.m T) { st with waiting := st.waiting.filter (fun w => !decide (w.due ≤ T)) }
+
+def nCancel (st : NSt) (k : Nat) : NSt :=
+  { st with waiting := st.waiting.filter (fun w => w.key != some k) }
+
+/-- A message that is due at a tick, and is urgent or outside quiet hours then, is sent at that
+tick: a held message is not lost. -/
+theorem notify_due_is_sent (c : NCfg) (m : NMsg) (T : Nat) (h : nHeld c m T = false) :
+    ∀ (ws : List NWait) (st : NSt), ∀ w ∈ ws, w.m = m → w.due ≤ T →
+        (m.id, nChannel c m, T) ∈ (ws.foldl (fun s w => nSend c s w.m T) st).sent := by
+  intro ws
+  induction ws with
+  | nil => intro _ w hw; simp at hw
+  | cons x xs ih =>
+    intro st w hw hm hd
+    simp only [List.foldl_cons]
+    have keep : ∀ (ys : List NWait) (s : NSt), (m.id, nChannel c m, T) ∈ s.sent →
+        (m.id, nChannel c m, T) ∈ (ys.foldl (fun s w => nSend c s w.m T) s).sent := by
+      intro ys
+      induction ys with
+      | nil => intro s hs; exact hs
+      | cons y ys ihy =>
+        intro s hs
+        simp only [List.foldl_cons]
+        apply ihy
+        unfold nSend; split
+        · exact hs
+        · simp [hs]
+    rcases List.mem_cons.mp hw with rfl | hw'
+    · apply keep
+      unfold nSend
+      rw [hm, h]
+      simp
+    · exact ih _ w hw' hm hd
+
+/-- A cancelled message waits no more: after `cancel k`, nothing scheduled under `k` is left to go. -/
+theorem notify_cancelled_never_goes (st : NSt) (k : Nat) : ∀ w ∈ (nCancel st k).waiting, w.key ≠ some k := by
+  intro w hw
+  simp only [nCancel, List.mem_filter, bne_iff_ne, ne_eq] at hw
+  exact hw.2
+
+end notification
+
 end Uncode.L4

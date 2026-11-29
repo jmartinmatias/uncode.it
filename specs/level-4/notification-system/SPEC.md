@@ -49,3 +49,38 @@ Events: 'sent', 'failed', 'bounced', 'opened', 'clicked'
 - History: all sent notifications stored for audit and status tracking
 - Delivery report: confirmation per channel (sent, failed, bounced)
 - Schedule: send at a future time, cancellable
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`notify_*` in `proofs/lean/Uncode/Level4.lean`) on a model: time in minutes; a
+message has an id, a user, an urgent flag and maybe a channel; a user may have quiet hours (a start
+and an end hour, across midnight when the start is later) and a preferred channel. A message that
+is not urgent, sent inside its user's quiet hours, waits until the hour turns to the end hour;
+otherwise it goes at once. A tick sends every waiting message that is due, by the same rule; cancel
+removes what waits under its id. Templates, retries, batching and the channels themselves are
+outside the model. The code is tested against these rules.
+- **The channel is the one the message names,** else the user's preferred one, else the default.
+- **An urgent message goes at once,** quiet hours or not.
+- **Any other message never goes inside its user's quiet hours,** and is held less than a day.
+- **A held message is not lost:** a waiting message that is due at a tick, and is urgent or outside quiet hours then, is sent at that tick.
+- **A cancelled message never goes:** after `cancel`, nothing scheduled under that id waits.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/notification_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/NotificationDiff.lean`), beside the notification system in Python, TypeScript and
+Go, on one clock (minutes, in UTC): three users with random quiet hours and preferred channels, up
+to eighteen sends, schedules, cancels and ticks. Every delivery must agree (which message, on which
+channel, at what time, in what order), and so must the time each held message is reported to go
+at. In the test suite: 800 cases (530 sends held by quiet hours), all three agree. The old code could
+not be run this way (no clock); its faults were shown by tests that fail on it. Ten planted faults
+were caught on 300 cases: in Python the end hour counted as quiet (29 disagreed), due only after its
+time (12), cancel doing nothing (59), urgent held too (59), no next day for the end (15), a held
+message dropped (91); in TypeScript no next day (15) and `runDue` doing nothing (194); in Go `RunDue`
+in reverse order (75) and a held message dropped (91).
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **All three: a message held by quiet hours was never sent.** It is now held and sent when they end, and the report says when.
+- **TypeScript: a schedule more than 24.8 days ahead went at once** (`setTimeout` overflow).
+- **All three: no clock could be given,** and nothing sent what was due at a given time (`run_due`, `runDue`, `RunDue`).
+
+### Not fixed
+- **Go: `UserPreferences{Channel: "sms"}` turns the user's messages off,** because `Enabled` is false when not set (BUGS row 287).

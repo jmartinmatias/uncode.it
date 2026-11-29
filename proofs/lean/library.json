@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 75,
-  "theorems": 868,
-  "definitions": 433,
+  "bricks": 76,
+  "theorems": 876,
+  "definitions": 446,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -13807,6 +13807,240 @@
       "Uncode.L4.gServe",
       "Uncode.L4.gStep",
       "Uncode.L4.gStep_serve"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L4/notification-system",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "notification-system",
+   "plain": "Quiet hours delay and never lose, urgent goes now, cancelled never goes",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "NCfg",
+     "full": "Uncode.L4.NCfg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "NMsg",
+     "full": "Uncode.L4.NMsg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "nHour",
+     "full": "Uncode.L4.nHour",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "nQuiet",
+     "full": "Uncode.L4.nQuiet",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "nNextEnd",
+     "full": "Uncode.L4.nNextEnd",
+     "says": "The next time, after `t`, at which the hour turns `e`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "nHeld",
+     "full": "Uncode.L4.nHeld",
+     "says": "",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.nHour",
+      "Uncode.L4.nQuiet"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "nAt",
+     "full": "Uncode.L4.nAt",
+     "says": "When a message sent at `t` goes.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.nHeld",
+      "Uncode.L4.nNextEnd"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "nChannel",
+     "full": "Uncode.L4.nChannel",
+     "says": "",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "notify_channel_order",
+     "full": "Uncode.L4.notify_channel_order",
+     "says": "The channel is the one the message names, else the user's preferred one, else the default.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.nChannel"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "notify_urgent_goes_now",
+     "full": "Uncode.L4.notify_urgent_goes_now",
+     "says": "An urgent message goes at once, quiet hours or not.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.nAt",
+      "Uncode.L4.nHeld",
+      "Uncode.L4.nHour",
+      "Uncode.L4.nNextEnd",
+      "Uncode.L4.nQuiet"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "nNextEnd_hour",
+     "full": "Uncode.L4.nNextEnd_hour",
+     "says": "",
+     "uses": [
+      "Uncode.L4.nHour",
+      "Uncode.L4.nNextEnd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "nNextEnd_after",
+     "full": "Uncode.L4.nNextEnd_after",
+     "says": "",
+     "uses": [
+      "Uncode.L4.nNextEnd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "nQuiet_end",
+     "full": "Uncode.L4.nQuiet_end",
+     "says": "Quiet hours never take their own end hour.",
+     "uses": [
+      "Uncode.L4.nQuiet"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "notify_never_in_quiet_hours",
+     "full": "Uncode.L4.notify_never_in_quiet_hours",
+     "says": "A message that is not urgent never goes inside its user's quiet hours, and is held less than a day: it goes at `t`, or at the end of the quiet hours, within 24 hours.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.nAt",
+      "Uncode.L4.nHeld",
+      "Uncode.L4.nHour",
+      "Uncode.L4.nNextEnd",
+      "Uncode.L4.nNextEnd_after",
+      "Uncode.L4.nNextEnd_hour",
+      "Uncode.L4.nQuiet",
+      "Uncode.L4.nQuiet_end"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NWait",
+     "full": "Uncode.L4.NWait",
+     "says": "What waits: a message, the time it is due, and the id it was scheduled under (none for one held by quiet hours).",
+     "uses": [
+      "Uncode.L4.NMsg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "NSt",
+     "full": "Uncode.L4.NSt",
+     "says": "",
+     "uses": [
+      "Uncode.L4.NWait"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "nSend",
+     "full": "Uncode.L4.nSend",
+     "says": "Send `m` at `t`: at once, or held until the end of the quiet hours.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.NSt",
+      "Uncode.L4.NWait",
+      "Uncode.L4.nAt",
+      "Uncode.L4.nChannel",
+      "Uncode.L4.nHeld"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "nTick",
+     "full": "Uncode.L4.nTick",
+     "says": "A tick at `T`: every waiting message that is due is sent by the same rule, the rest wait.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NSt",
+      "Uncode.L4.NWait",
+      "Uncode.L4.nSend"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "nCancel",
+     "full": "Uncode.L4.nCancel",
+     "says": "",
+     "uses": [
+      "Uncode.L4.NSt",
+      "Uncode.L4.NWait"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "notify_due_is_sent",
+     "full": "Uncode.L4.notify_due_is_sent",
+     "says": "A message that is due at a tick, and is urgent or outside quiet hours then, is sent at that tick: a held message is not lost.",
+     "uses": [
+      "Uncode.L4.NCfg",
+      "Uncode.L4.NMsg",
+      "Uncode.L4.NSt",
+      "Uncode.L4.NWait",
+      "Uncode.L4.nAt",
+      "Uncode.L4.nChannel",
+      "Uncode.L4.nHeld",
+      "Uncode.L4.nSend"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "notify_cancelled_never_goes",
+     "full": "Uncode.L4.notify_cancelled_never_goes",
+     "says": "A cancelled message waits no more: after `cancel k`, nothing scheduled under `k` is left to go.",
+     "uses": [
+      "Uncode.L4.NSt",
+      "Uncode.L4.NWait",
+      "Uncode.L4.nCancel"
      ]
     }
    ],

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 433 definitions and 868 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 446 definitions and 876 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper, task-engine, event-bus, auth-system, api-gateway
+## Level 4: keeper, task-engine, event-bus, auth-system, api-gateway, notification-system
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 67 definitions, 67 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 80 definitions, 75 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1841,6 +1841,35 @@ Theorems:
 - `gateway_cache_is_per_identity`: A cached answer goes only to a GET for the same path from the same user: one stored for another user, another path, or another method is never given.
 - `gateway_failure_not_cached`: A handler that fails gives a 500 and is not cached: nothing is stored.
 - Without a sentence (the name says it, or it is a helper step): `gStep_serve`
+
+### notification-system: quiet hours delay and never lose, urgent goes now, cancelled never goes
+
+
+Definitions:
+
+- `NCfg`
+- `NMsg`
+- `nHour`
+- `nQuiet`
+- `nNextEnd`: The next time, after `t`, at which the hour turns `e`.
+- `nHeld`
+- `nAt`: When a message sent at `t` goes.
+- `nChannel`
+- `NWait`: What waits: a message, the time it is due, and the id it was scheduled under (none for one held by quiet hours).
+- `NSt`
+- `nSend`: Send `m` at `t`: at once, or held until the end of the quiet hours.
+- `nTick`: A tick at `T`: every waiting message that is due is sent by the same rule, the rest wait.
+- `nCancel`
+
+Theorems:
+
+- `notify_channel_order`: The channel is the one the message names, else the user's preferred one, else the default.
+- `notify_urgent_goes_now`: An urgent message goes at once, quiet hours or not.
+- `nQuiet_end`: Quiet hours never take their own end hour.
+- `notify_never_in_quiet_hours`: A message that is not urgent never goes inside its user's quiet hours, and is held less than a day: it goes at `t`, or at the end of the quiet hours, within 24 hours.
+- `notify_due_is_sent`: A message that is due at a tick, and is urgent or outside quiet hours then, is sent at that tick: a held message is not lost.
+- `notify_cancelled_never_goes`: A cancelled message waits no more: after `cancel k`, nothing scheduled under `k` is left to go.
+- Without a sentence (the name says it, or it is a helper step): `nNextEnd_hour`, `nNextEnd_after`
 
 ## Level 5: toolbox, kept-machine
 

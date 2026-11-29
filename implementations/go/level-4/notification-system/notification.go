@@ -13,10 +13,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"html/template"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"html/template"
 	"time"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/cache"
@@ -57,6 +58,8 @@ type DeliveryReport struct {
 	Status    DeliveryStatus
 	Error     error
 	Timestamp time.Time
+	// DeliverAt is set for a message held by quiet hours: when it will go.
+	DeliverAt time.Time
 }
 
 // ChannelFunc is a function that delivers a notification via a specific channel.
@@ -95,6 +98,12 @@ func WithRetries(n int) Option {
 	return func(ns *NotificationSystem) { ns.maxRetries = n }
 }
 
+// WithClock sets the clock (added 29 Nov 2026). Quiet hours are read in the clock's location,
+// and Schedule and RunDue measure time by it.
+func WithClock(now func() time.Time) Option {
+	return func(ns *NotificationSystem) { ns.now = now }
+}
+
 // NotificationSystem manages multi-channel notification delivery.
 type NotificationSystem struct {
 	mu sync.RWMutex
@@ -118,11 +127,11 @@ type NotificationSystem struct {
 	// Scheduling
 	scheduleMu sync.Mutex
 	scheduled  map[string]*scheduledNotification
-	cancelFns  map[string]context.CancelFunc
+	seq        int
 
 	// Events
-	eventMu   sync.RWMutex
-	listeners map[string][]nsListenerEntry
+	eventMu        sync.RWMutex
+	listeners      map[string][]nsListenerEntry
 	nextListenerID int
 
 	// Time source (for testing)
@@ -138,6 +147,8 @@ type scheduledNotification struct {
 	ID           string
 	Notification Notification
 	At           time.Time
+	seq          int
+	timer        *time.Timer
 }
 
 // New creates a NotificationSystem.
@@ -151,7 +162,6 @@ func New(opts ...Option) *NotificationSystem {
 		preferences:     make(map[string]UserPreferences),
 		templateCache:   cache.New(cache.Options[string, *template.Template]{MaxSize: 1000}),
 		scheduled:       make(map[string]*scheduledNotification),
-		cancelFns:       make(map[string]context.CancelFunc),
 		listeners:       make(map[string][]nsListenerEntry),
 		now:             time.Now,
 	}
@@ -242,53 +252,62 @@ func (ns *NotificationSystem) SendBatch(ctx context.Context, notifications []Not
 	return allReports, nil
 }
 
-// Schedule sends a notification at a future time. Returns a scheduled ID.
+// Schedule sends a notification at a future time, measured by the clock. Returns a scheduled ID.
+// Until 29 Nov 2026 the wait was measured by the real clock whatever WithClock said, and there was
+// no way to run what was due by the configured clock.
 func (ns *NotificationSystem) Schedule(n Notification, at time.Time) string {
+	return ns.scheduleAt(n, at)
+}
+
+func (ns *NotificationSystem) scheduleAt(n Notification, at time.Time) string {
 	id := generateNID()
-
 	ns.scheduleMu.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
-	ns.scheduled[id] = &scheduledNotification{ID: id, Notification: n, At: at}
-	ns.cancelFns[id] = cancel
+	ns.seq++
+	s := &scheduledNotification{ID: id, Notification: n, At: at, seq: ns.seq}
+	ns.scheduled[id] = s
+	s.timer = time.AfterFunc(at.Sub(ns.now()), func() { ns.runOne(context.Background(), id) })
 	ns.scheduleMu.Unlock()
-
-	go func() {
-		defer func() {
-			// Always clean up to avoid goroutine leak.
-			cancel()
-			ns.scheduleMu.Lock()
-			delete(ns.scheduled, id)
-			delete(ns.cancelFns, id)
-			ns.scheduleMu.Unlock()
-		}()
-
-		delay := time.Until(at)
-		if delay <= 0 {
-			ns.Send(ctx, n)
-			return
-		}
-
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-
-		select {
-		case <-timer.C:
-			ns.Send(ctx, n)
-		case <-ctx.Done():
-			// Cancelled.
-		}
-	}()
-
 	return id
+}
+
+// runOne sends a waiting message once: whichever of its timer and RunDue comes first.
+func (ns *NotificationSystem) runOne(ctx context.Context, id string) {
+	ns.scheduleMu.Lock()
+	s, ok := ns.scheduled[id]
+	if ok {
+		s.timer.Stop()
+		delete(ns.scheduled, id)
+	}
+	ns.scheduleMu.Unlock()
+	if ok {
+		ns.Send(ctx, s.Notification)
+	}
+}
+
+// RunDue sends every scheduled or held message whose time has come by the clock, in the order
+// they were scheduled (added 29 Nov 2026).
+func (ns *NotificationSystem) RunDue(ctx context.Context) {
+	now := ns.now()
+	ns.scheduleMu.Lock()
+	var due []*scheduledNotification
+	for _, s := range ns.scheduled {
+		if !s.At.After(now) {
+			due = append(due, s)
+		}
+	}
+	ns.scheduleMu.Unlock()
+	sort.Slice(due, func(i, j int) bool { return due[i].seq < due[j].seq })
+	for _, s := range due {
+		ns.runOne(ctx, s.ID)
+	}
 }
 
 // Cancel cancels a scheduled notification.
 func (ns *NotificationSystem) Cancel(scheduledID string) {
 	ns.scheduleMu.Lock()
-	if cancel, ok := ns.cancelFns[scheduledID]; ok {
-		cancel()
+	if s, ok := ns.scheduled[scheduledID]; ok {
+		s.timer.Stop()
 		delete(ns.scheduled, scheduledID)
-		delete(ns.cancelFns, scheduledID)
 	}
 	ns.scheduleMu.Unlock()
 }
@@ -383,13 +402,24 @@ func (ns *NotificationSystem) deliverToRecipient(ctx context.Context, to string,
 			}
 			if ns.isQuietHours(prefs) {
 				ns.mu.RUnlock()
+				// Held until quiet hours end, then sent. Until 29 Nov 2026 it was reported pending
+				// and never sent.
+				t := ns.now()
+				until := time.Date(t.Year(), t.Month(), t.Day(), prefs.QuietEnd, 0, 0, 0, t.Location())
+				if !until.After(t) {
+					until = until.AddDate(0, 0, 1)
+				}
+				held := n
+				held.To = []string{to}
+				ns.scheduleAt(held, until)
 				return DeliveryReport{
 					ID:        generateNID(),
 					To:        to,
 					Channel:   channel,
 					Status:    StatusPending,
-					Error:     fmt.Errorf("quiet hours"),
-					Timestamp: ns.now(),
+					Error:     fmt.Errorf("held by quiet hours"),
+					Timestamp: t,
+					DeliverAt: until,
 				}
 			}
 		}

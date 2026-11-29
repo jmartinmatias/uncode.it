@@ -68,6 +68,8 @@ export interface DeliveryReport {
   timestamp: number
   messageId?: string
   error?: string
+  /** For a message held by quiet hours: when it will go. */
+  deliverAt?: number
 }
 
 export interface ScheduledNotification {
@@ -93,6 +95,8 @@ export interface NotificationSystemConfig {
   channels: Record<string, ChannelConfig>
   templates: Record<string, TemplateConfig>
   defaults: { channel: string; priority: Priority }
+  /** The clock, in ms (added 29 Nov 2026). Quiet hours are read in its local time. */
+  now?: () => number
 }
 
 export interface NotificationSystemEventMap {
@@ -112,6 +116,8 @@ export interface NotificationSystem {
   sendBatch(notifications: Notification[]): Promise<Result<DeliveryReport[], Error>>
   schedule(notification: Notification, at: Date | number): string
   cancel(scheduledId: string): void
+  /** Send every scheduled or held message whose time has come by the clock (added 29 Nov 2026). */
+  runDue(): Promise<void>
   history(userId: string, limit?: number): NotificationRecord[]
   preferences(userId: string): UserPreferences | undefined
   setPreferences(userId: string, prefs: UserPreferences): void
@@ -129,9 +135,8 @@ function interpolate(template: string, data: Record<string, unknown>): string {
   })
 }
 
-function isInQuietHours(quietHours: QuietHours): boolean {
-  const now = new Date()
-  const hour = now.getHours()
+function isInQuietHours(quietHours: QuietHours, at: number): boolean {
+  const hour = new Date(at).getHours()
   if (quietHours.start <= quietHours.end) {
     // e.g., 22:00 - 06:00 wraps around midnight
     return hour >= quietHours.start && hour < quietHours.end
@@ -146,11 +151,12 @@ function isInQuietHours(quietHours: QuietHours): boolean {
 /** Create a multi-channel notification system with templates, preferences, and scheduling. */
 export function notificationSystem(config: NotificationSystemConfig): NotificationSystem {
   const { channels, templates, defaults } = config
+  const clock = config.now ?? Date.now
 
   // Instance-level ID counter
   let _idCounter = 0
   function generateId(): string {
-    return `notif_${Date.now()}_${++_idCounter}`
+    return `notif_${clock()}_${++_idCounter}`
   }
 
   const events: Emitter<NotificationSystemEventMap> = createEmitter<NotificationSystemEventMap>()
@@ -230,7 +236,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     const userPrefs = prefsStore.get()[recipient]
     if (!userPrefs?.quietHours) return false
 
-    return isInQuietHours(userPrefs.quietHours)
+    return isInQuietHours(userPrefs.quietHours, clock())
   }
 
   function isChannelEnabled(recipient: string, channelName: string): boolean {
@@ -255,13 +261,13 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         to: recipient,
         channel: channelName,
         status: 'failed',
-        timestamp: Date.now(),
+        timestamp: clock(),
         error: `Channel "${channelName}" not configured`,
       }
       addToHistory({
         id, to: recipient, template: notification.template,
         channel: channelName, data: notification.data,
-        status: 'failed', timestamp: Date.now(),
+        status: 'failed', timestamp: clock(),
         error: report.error,
       })
       events.emit('failed', report)
@@ -275,33 +281,39 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         to: recipient,
         channel: channelName,
         status: 'failed',
-        timestamp: Date.now(),
+        timestamp: clock(),
         error: `Channel "${channelName}" disabled by user preference`,
       }
       addToHistory({
         id, to: recipient, template: notification.template,
         channel: channelName, data: notification.data,
-        status: 'failed', timestamp: Date.now(),
+        status: 'failed', timestamp: clock(),
         error: report.error,
       })
       events.emit('failed', report)
       return report
     }
 
-    // Check quiet hours (non-urgent only) -- suppress delivery during quiet hours
+    // Quiet hours (not for urgent): the message is held and goes when they end. Until 29 Nov 2026
+    // it was reported 'pending' ("suppressed") and never sent.
     if (shouldDelay(recipient, priority)) {
+      const until = new Date(clock())
+      until.setHours(prefsStore.get()[recipient]!.quietHours!.end, 0, 0, 0)
+      if (until.getTime() <= clock()) until.setDate(until.getDate() + 1)
+      scheduleAt({ ...notification, to: recipient }, until.getTime(), false)
       const report: DeliveryReport = {
         notificationId: id,
         to: recipient,
         channel: channelName,
         status: 'pending',
-        timestamp: Date.now(),
-        error: 'Suppressed by quiet hours',
+        timestamp: clock(),
+        error: 'Held by quiet hours',
+        deliverAt: until.getTime(),
       }
       addToHistory({
         id, to: recipient, template: notification.template,
         channel: channelName, data: notification.data,
-        status: 'pending', timestamp: Date.now(),
+        status: 'pending', timestamp: clock(),
         error: report.error,
       })
       return report
@@ -313,7 +325,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     addToHistory({
       id, to: recipient, template: notification.template,
       channel: channelName, data: notification.data,
-      status: 'pending', timestamp: Date.now(),
+      status: 'pending', timestamp: clock(),
     })
 
     try {
@@ -324,7 +336,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         to: recipient,
         channel: channelName,
         status: result.status === 'bounced' ? 'bounced' : (result.status === 'failed' ? 'failed' : 'sent'),
-        timestamp: Date.now(),
+        timestamp: clock(),
         messageId: result.messageId,
         error: result.error,
       }
@@ -337,7 +349,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         userHistory[idx] = {
           ...userHistory[idx],
           status: report.status,
-          sentAt: Date.now(),
+          sentAt: clock(),
           error: result.error,
         }
         historyStore.set({ ...current, [recipient]: [...userHistory] })
@@ -359,7 +371,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
         to: recipient,
         channel: channelName,
         status: 'failed',
-        timestamp: Date.now(),
+        timestamp: clock(),
         error: errorMsg,
       }
 
@@ -377,7 +389,31 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     }
   }
 
-  return {
+  // A scheduled or held message waits here until its time; a timer, or runDue, sends it once.
+  // Timers are re-armed in steps of at most 2^31 - 1 ms: until 29 Nov 2026 a time more than 24.8
+  // days ahead overflowed setTimeout and the message went at once.
+  const MAX_TIMER = 2_147_483_647
+  function arm(id: string): void {
+    const s = _scheduled.get(id)
+    if (!s) return
+    const wait = Math.max(0, s.scheduledAt - clock())
+    s.timer = setTimeout(() => { if (wait > MAX_TIMER) arm(id); else void runOne(id) }, Math.min(wait, MAX_TIMER))
+  }
+  function scheduleAt(notification: Notification, at: number, cancellable: boolean): string {
+    const id = (cancellable ? '' : 'held_') + generateId()
+    _scheduled.set(id, { id, notification, scheduledAt: at, timer: undefined as unknown as ReturnType<typeof setTimeout> })
+    arm(id)
+    return id
+  }
+  async function runOne(id: string): Promise<void> {
+    const s = _scheduled.get(id)
+    if (!s) return
+    clearTimeout(s.timer)
+    _scheduled.delete(id)
+    await system.send(s.notification).catch(() => {})
+  }
+
+  const system: NotificationSystem = {
     async send(notification: Notification): Promise<Result<DeliveryReport, Error>> {
       const recipients = Array.isArray(notification.to) ? notification.to : [notification.to]
 
@@ -425,7 +461,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
             to: Array.isArray(notification.to) ? notification.to[0] : notification.to,
             channel: notification.channel ?? defaults.channel,
             status: 'failed',
-            timestamp: Date.now(),
+            timestamp: clock(),
             error: result.error.message,
           })
         }
@@ -435,23 +471,12 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
     },
 
     schedule(notification: Notification, at: Date | number): string {
-      const id = generateId()
-      const scheduledAt = at instanceof Date ? at.getTime() : at
-      const delayMs = Math.max(0, scheduledAt - Date.now())
+      return scheduleAt(notification, at instanceof Date ? at.getTime() : at, true)
+    },
 
-      const timer = setTimeout(() => {
-        _scheduled.delete(id)
-        this.send(notification).catch(() => {})
-      }, delayMs)
-
-      _scheduled.set(id, {
-        id,
-        notification,
-        scheduledAt,
-        timer,
-      })
-
-      return id
+    async runDue(): Promise<void> {
+      const now = clock()
+      for (const s of [..._scheduled.values()].filter((x) => x.scheduledAt <= now)) await runOne(s.id)
     },
 
     cancel(scheduledId: string): void {
@@ -483,6 +508,7 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
       return events.on(event as string & E, fn as (data: NotificationSystemEventMap[typeof event]) => void)
     },
   }
+  return system
 }
 
 export default { notificationSystem }

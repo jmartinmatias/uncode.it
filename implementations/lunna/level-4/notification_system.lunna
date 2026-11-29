@@ -1,0 +1,27 @@
+# notification-system: channel order, urgent at once, never in quiet hours, held messages not lost.
+# This is the model the Lean proofs use (notification section of Level4.lean): time in minutes; a
+# user may have quiet hours (start and end hour) and a preferred channel; the default channel is 0.
+# A message that is not urgent, sent inside its user's quiet hours, waits until the hour turns to
+# the end hour; a tick sends what is due by the same rule; cancel removes what waits under a key.
+fn div(a, b) = (a - a % b) / b
+fn hour(t) = div(t, 60) % 24
+fn quiet(s, e, h) = if s <= e then s <= h && h < e else s <= h || h < e
+fn next_end(e, t) = let d = div(t, 1440) * 1440 + e * 60 in if t < d then d else d + 1440
+fn held(c, m, t) = m.urgent == false && get(c.quiet, m.user, nothing) != nothing && quiet(get(c.quiet, m.user, nothing).s, get(c.quiet, m.user, nothing).e, hour(t))
+fn due_at(c, m, t) = if held(c, m, t) then next_end(get(c.quiet, m.user, nothing).e, t) else t
+fn channel(c, m) = if m.channel != nothing then m.channel else if get(c.pref, m.user, nothing) != nothing then get(c.pref, m.user, nothing) else 0
+fn send(c, st, m, t) = if held(c, m, t) then {sent: st.sent, waiting: st.waiting + [{due: due_at(c, m, t), key: nothing, m: m}]} else {sent: st.sent + [[m.id, channel(c, m), t]], waiting: st.waiting}
+fn tick(c, st, t) = fold(filter(st.waiting, w => w.due <= t), {sent: st.sent, waiting: filter(st.waiting, w => w.due > t)}, (s, w) => send(c, s, w.m, t))
+fn cancel(st, k) = {sent: st.sent, waiting: filter(st.waiting, w => w.key != k)}
+fn nat(n) = if n < 0 then 0 - n else n
+fn cfg(seed) = let x = nat(seed) in {pref: {"0": if x % 3 == 0 then nothing else x % 4, "1": nothing}, quiet: {"0": {e: 7, s: 22}, "1": if x % 2 == 0 then nothing else {e: x % 24, s: x * 5 % 24}}}
+fn msg(seed, i) = let x = nat(seed) * 7 + i * 13 in {channel: if x % 4 == 0 then x % 3 else nothing, id: i, urgent: x % 5 == 0, user: show(x % 2)}
+fn time(seed, i) = (nat(seed) * 37 + i * 211) % 4320
+
+test "a message sent at 23:00 goes at 07:00 the next day" = tick(cfg(1), send(cfg(1), {sent: [], waiting: []}, {channel: nothing, id: 1, urgent: false, user: "0"}, 1380), 1860).sent == [[1, 1, 1860]]
+test "an urgent message goes at once" = send(cfg(1), {sent: [], waiting: []}, {channel: nothing, id: 1, urgent: true, user: "0"}, 1380).sent == [[1, 1, 1380]]
+law channel_order(seed: Int, i: Int) = let c = cfg(seed) in let m = msg(seed, nat(i)) in m.channel != nothing && channel(c, m) == m.channel || m.channel == nothing && get(c.pref, m.user, nothing) != nothing && channel(c, m) == get(c.pref, m.user, nothing) || m.channel == nothing && get(c.pref, m.user, nothing) == nothing && channel(c, m) == 0 proved "notify_channel_order"
+law urgent_goes_now(seed: Int, i: Int) = let c = cfg(seed) in let m = msg(seed, nat(i)) in let t = time(seed, nat(i)) in m.urgent == false || due_at(c, m, t) == t proved "notify_urgent_goes_now"
+law never_in_quiet_hours(seed: Int, i: Int) = let c = cfg(seed) in let m = msg(seed, nat(i)) in let t = time(seed, nat(i)) in let q = get(c.quiet, m.user, nothing) in m.urgent || q == nothing || quiet(q.s, q.e, hour(due_at(c, m, t))) == false && t <= due_at(c, m, t) && due_at(c, m, t) <= t + 1440 proved "notify_never_in_quiet_hours"
+law due_is_sent(seed: Int, i: Int) = let c = cfg(seed) in let m = msg(seed, nat(i)) in let t = time(seed, nat(i)) in let st = {sent: [], waiting: [{due: t, key: nothing, m: m}]} in held(c, m, t) || any(tick(c, st, t).sent, s => s == [m.id, channel(c, m), t]) proved "notify_due_is_sent"
+law cancelled_never_goes(seed: Int, k: Int) = let st = {sent: [], waiting: map(range(nat(seed) % 6), j => {due: j, key: j % 3, m: msg(seed, j)})} in all(cancel(st, nat(k) % 3).waiting, w => w.key != nat(k) % 3) proved "notify_cancelled_never_goes"

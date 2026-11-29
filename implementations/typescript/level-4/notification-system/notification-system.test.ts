@@ -598,6 +598,36 @@ async function run() {
     return !isOk(result)
   })
 
+  // -- Found while writing the notification rules (29 Nov 2026) --
+
+  function recorder() {
+    const got: { to: string; at: number }[] = []
+    let now = new Date(2026, 10, 29, 23, 0, 0).getTime() // 23:00 local
+    const ch = { send: async (to: string) => { got.push({ to, at: now }); return { status: 'sent' as const, messageId: 'm' } } }
+    const ns = notificationSystem(createTestConfig({ channels: { email: ch, sms: ch, push: ch, webhook: ch }, now: () => now }))
+    return { got, ns, setNow: (t: number) => { now = t }, now: () => now }
+  }
+
+  await test('a message held by quiet hours goes when they end', async () => {
+    const r = recorder()
+    r.ns.setPreferences('u', { channels: { email: true }, quietHours: { start: 22, end: 7 } })
+    await r.ns.send({ to: ['u'], template: 'welcome', data: { name: 'A', app: 'B' } })
+    if (r.got.length !== 0) return false
+    r.setNow(new Date(2026, 10, 30, 6, 59).getTime()); await r.ns.runDue()
+    if (r.got.length !== 0) return false
+    r.setNow(new Date(2026, 10, 30, 7, 0).getTime()); await r.ns.runDue(); await r.ns.runDue()
+    return r.got.length === 1 && r.got[0]!.to === 'u'
+  })
+
+  await test('a schedule a month ahead does not fire at once', async () => {
+    const r = recorder()
+    const id = r.ns.schedule({ to: ['u'], template: 'welcome', data: { name: 'A', app: 'B' } }, r.now() + 30 * 24 * 3600 * 1000)
+    await delay(30)
+    const ok = r.got.length === 0
+    r.ns.cancel(id)
+    return ok
+  })
+
   // -- Summary --
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
