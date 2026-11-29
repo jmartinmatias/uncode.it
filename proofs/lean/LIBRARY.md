@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 527 definitions and 928 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 536 definitions and 938 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2096,9 +2096,9 @@ Theorems:
 - `ws_health`: Health is stopped exactly while the service is not running, and never healthy while a started part is unwell.
 - Without a sentence (the name says it, or it is a helper step): `ws_stop_all_calls`, `ws_start_from`
 
-## Level 6: council
+## Level 6: council, factory
 
-`import Uncode.Level6`, namespace `Uncode.L6`. 10 definitions, 8 theorems.
+`import Uncode.Level6`, namespace `Uncode.L6`. 19 definitions, 18 theorems.
 
 
 ### council: one score per member, kept between 0 and 1, a failed member scores 0, the weighted
@@ -2126,3 +2126,27 @@ Theorems:
 - `council_unanimous`: By unanimity, the council passes exactly when every member does.
 - `council_feedback_names_the_failing`: The feedback names exactly the failing members.
 - Without a sentence (the name says it, or it is a helper step): `council_num_append`, `council_den_append`
+
+### factory: a locked brick is never built again, a build tries at most `maxRetries + 1` times and
+
+
+Definitions:
+
+- `FaTry`
+- `FaState`
+- `FaCfg`
+- `FaSt`
+- `faGood`
+- `faSet`
+- `faTries`: The tries of brick `p`, `k` left, `n` made in this build.
+- `faBuild`
+- `faBuildAll`: Build every brick of each level in turn; stop after a level that is not all locked.
+
+Theorems:
+
+- `factory_locked_is_skipped`: A locked brick is not built again: nothing changes and nothing is called.
+- `factory_build_bounded`: A build tries at most `maxRetries + 1` times, touches no other brick, and ends locked or failed; it fails only when every try was used and none reached the lock threshold.
+- `factory_locks_at_first_good`: A build locks at the first try that reaches the lock threshold: if the first try is good, the brick is locked after one call.
+- `factory_locked_stays_locked`: A locked brick stays locked, whatever is built after.
+- `factory_levels_in_order`: Levels go in order: the bricks of a later level are built only when every brick of the levels before is locked.
+- Without a sentence (the name says it, or it is a helper step): `fa_set_same`, `fa_set_other`, `fa_tries_spec`, `fa_build_keeps_locked`, `fa_fold_keeps_locked`

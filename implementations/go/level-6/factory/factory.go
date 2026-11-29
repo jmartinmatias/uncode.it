@@ -11,6 +11,7 @@ package factory
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,11 +37,11 @@ func (t BuildTarget) String() string {
 type BuildState string
 
 const (
-	BuildPending  BuildState = "pending"
-	BuildRunning  BuildState = "running"
-	BuildPassed   BuildState = "passed"
-	BuildFailed   BuildState = "failed"
-	BuildLocked   BuildState = "locked"
+	BuildPending BuildState = "pending"
+	BuildRunning BuildState = "running"
+	BuildPassed  BuildState = "passed"
+	BuildFailed  BuildState = "failed"
+	BuildLocked  BuildState = "locked"
 )
 
 // BuildResult captures the outcome of building a single target.
@@ -137,8 +138,8 @@ func (f EvaluatorFunc) Evaluate(ctx context.Context, target BuildTarget, code st
 type Config struct {
 	Builder      Builder
 	Evaluator    Evaluator
-	PassScore    float64       // minimum score to pass evaluation (default 0.7)
-	MaxRetries   int           // max build attempts per target (default 3)
+	PassScore    float64       // score that locks a target (default 0.8, the spec's lockThreshold; 0.7 until 29 Nov 2026)
+	MaxRetries   int           // tries after the first: a build tries MaxRetries + 1 times (default 3; below 0: no retry)
 	MaxParallel  int           // max concurrent builds (default 4)
 	BuildTimeout time.Duration // per-build timeout (default 2m)
 }
@@ -156,12 +157,12 @@ const (
 
 // FactoryStatus reports the factory's current status.
 type FactoryStatus struct {
-	State      FactoryState  `json:"state"`
-	Pending    int           `json:"pending"`
-	Running    int           `json:"running"`
-	Passed     int           `json:"passed"`
-	Failed     int           `json:"failed"`
-	Locked     int           `json:"locked"`
+	State       FactoryState `json:"state"`
+	Pending     int          `json:"pending"`
+	Running     int          `json:"running"`
+	Passed      int          `json:"passed"`
+	Failed      int          `json:"failed"`
+	Locked      int          `json:"locked"`
 	TotalBuilds int64        `json:"total_builds"`
 }
 
@@ -189,10 +190,12 @@ type Factory struct {
 // New creates a Factory with the given configuration.
 func New(cfg Config) *Factory {
 	if cfg.PassScore == 0 {
-		cfg.PassScore = 0.7
+		cfg.PassScore = 0.8
 	}
 	if cfg.MaxRetries == 0 {
 		cfg.MaxRetries = 3
+	} else if cfg.MaxRetries < 0 {
+		cfg.MaxRetries = 0
 	}
 	if cfg.MaxParallel == 0 {
 		cfg.MaxParallel = 4
@@ -216,7 +219,18 @@ func (f *Factory) Build(ctx context.Context, lang string, level int, primitive s
 	return f.buildTarget(ctx, target)
 }
 
+// buildTarget builds one target: the rules proved in Lean (Level6.lean, `factory_*`). A locked
+// target is not built again; a build tries at most MaxRetries + 1 times and locks at the first try
+// whose score reaches PassScore; it fails only when every try was used. Until 29 Nov 2026 a locked
+// target was built again on every call and MaxRetries counted the tries.
 func (f *Factory) buildTarget(ctx context.Context, target BuildTarget) (*BuildResult, error) {
+	f.resultsMu.Lock()
+	if prev, ok := f.results[target.String()]; ok && prev.State == BuildLocked {
+		f.resultsMu.Unlock()
+		return prev, nil
+	}
+	f.resultsMu.Unlock()
+	tries := f.config.MaxRetries + 1
 	result := &BuildResult{
 		Target: target,
 		State:  BuildPending,
@@ -231,7 +245,7 @@ func (f *Factory) buildTarget(ctx context.Context, target BuildTarget) (*BuildRe
 	start := time.Now()
 	var lastErr error
 
-	for attempt := 1; attempt <= f.config.MaxRetries; attempt++ {
+	for attempt := 1; attempt <= tries; attempt++ {
 		result.Attempts = attempt
 		result.State = BuildRunning
 
@@ -244,7 +258,7 @@ func (f *Factory) buildTarget(ctx context.Context, target BuildTarget) (*BuildRe
 		f.events.emit(Event{
 			Type:    "build:attempt",
 			Target:  target.String(),
-			Message: fmt.Sprintf("attempt %d/%d", attempt, f.config.MaxRetries),
+			Message: fmt.Sprintf("attempt %d/%d", attempt, tries),
 		})
 
 		code, err := f.config.Builder.Build(buildCtx, target)
@@ -306,7 +320,7 @@ func (f *Factory) buildTarget(ctx context.Context, target BuildTarget) (*BuildRe
 	f.events.emit(Event{
 		Type:    "build:failed",
 		Target:  target.String(),
-		Message: fmt.Sprintf("failed after %d attempts", f.config.MaxRetries),
+		Message: fmt.Sprintf("failed after %d attempts", tries),
 	})
 
 	return result, lastErr
@@ -363,9 +377,16 @@ func (f *Factory) BuildLevel(ctx context.Context, lang string, level int, primit
 	close(resultsCh)
 	close(errsCh)
 
-	var results []*BuildResult
+	// In the order of the primitives (until 29 Nov 2026, the order the builds ended in).
+	byName := map[string]*BuildResult{}
 	for r := range resultsCh {
-		results = append(results, r)
+		byName[r.Target.Primitive] = r
+	}
+	var results []*BuildResult
+	for _, prim := range primitives {
+		if r, ok := byName[prim]; ok {
+			results = append(results, r)
+		}
 	}
 
 	var errs []error
@@ -398,12 +419,15 @@ func (f *Factory) BuildAll(ctx context.Context, lang string, levels map[int][]st
 
 	var allResults []*BuildResult
 
-	// Process levels in order.
-	for level := 0; level <= 6; level++ {
-		primitives, ok := levels[level]
-		if !ok {
-			continue
-		}
+	// Process levels in order; a level that is not all locked stops the levels above it. Until 29
+	// Nov 2026 only levels 0 to 6 were built, whatever was asked.
+	order := make([]int, 0, len(levels))
+	for level := range levels {
+		order = append(order, level)
+	}
+	sort.Ints(order)
+	for _, level := range order {
+		primitives := levels[level]
 
 		results, err := f.BuildLevel(ctx, lang, level, primitives)
 		allResults = append(allResults, results...)

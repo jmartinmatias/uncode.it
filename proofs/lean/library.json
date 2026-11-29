@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 82,
-  "theorems": 928,
-  "definitions": 527,
+  "bricks": 83,
+  "theorems": 938,
+  "definitions": 536,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -16255,6 +16255,237 @@
       "Uncode.L6.coDefault",
       "Uncode.L6.coFailing",
       "Uncode.L6.coPass"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L6/factory",
+   "level": "6",
+   "file": "Uncode/Level6.lean",
+   "title": "factory",
+   "plain": "A locked brick is never built again, a build tries at most `maxRetries + 1` times and",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "FaTry",
+     "full": "Uncode.L6.FaTry",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "FaState",
+     "full": "Uncode.L6.FaState",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "FaCfg",
+     "full": "Uncode.L6.FaCfg",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "FaSt",
+     "full": "Uncode.L6.FaSt",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "faGood",
+     "full": "Uncode.L6.faGood",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "faSet",
+     "full": "Uncode.L6.faSet",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "faTries",
+     "full": "Uncode.L6.faTries",
+     "says": "The tries of brick `p`, `k` left, `n` made in this build.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faGood",
+      "Uncode.L6.faSet"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "faBuild",
+     "full": "Uncode.L6.faBuild",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faTries"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "faBuildAll",
+     "full": "Uncode.L6.faBuildAll",
+     "says": "Build every brick of each level in turn; stop after a level that is not all locked.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fa_set_same",
+     "full": "Uncode.L6.fa_set_same",
+     "says": "",
+     "uses": [
+      "Uncode.L6.faSet"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fa_set_other",
+     "full": "Uncode.L6.fa_set_other",
+     "says": "",
+     "uses": [
+      "Uncode.L6.faSet"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "factory_locked_is_skipped",
+     "full": "Uncode.L6.factory_locked_is_skipped",
+     "says": "A locked brick is not built again: nothing changes and nothing is called.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.faTries"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fa_tries_spec",
+     "full": "Uncode.L6.fa_tries_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.FaTry",
+      "Uncode.L6.faGood",
+      "Uncode.L6.faSet",
+      "Uncode.L6.faTries",
+      "Uncode.L6.fa_set_other",
+      "Uncode.L6.fa_set_same"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "factory_build_bounded",
+     "full": "Uncode.L6.factory_build_bounded",
+     "says": "A build tries at most `maxRetries + 1` times, touches no other brick, and ends locked or failed; it fails only when every try was used and none reached the lock threshold.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.faGood",
+      "Uncode.L6.faTries",
+      "Uncode.L6.fa_tries_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "factory_locks_at_first_good",
+     "full": "Uncode.L6.factory_locks_at_first_good",
+     "says": "A build locks at the first try that reaches the lock threshold: if the first try is good, the brick is locked after one call.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.faGood",
+      "Uncode.L6.faSet",
+      "Uncode.L6.faTries",
+      "Uncode.L6.fa_set_same"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fa_build_keeps_locked",
+     "full": "Uncode.L6.fa_build_keeps_locked",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.faGood",
+      "Uncode.L6.faTries",
+      "Uncode.L6.factory_build_bounded"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "fa_fold_keeps_locked",
+     "full": "Uncode.L6.fa_fold_keeps_locked",
+     "says": "",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.fa_build_keeps_locked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "factory_locked_stays_locked",
+     "full": "Uncode.L6.factory_locked_stays_locked",
+     "says": "A locked brick stays locked, whatever is built after.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.faBuildAll",
+      "Uncode.L6.fa_fold_keeps_locked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "factory_levels_in_order",
+     "full": "Uncode.L6.factory_levels_in_order",
+     "says": "Levels go in order: the bricks of a later level are built only when every brick of the levels before is locked.",
+     "uses": [
+      "Uncode.L6.FaCfg",
+      "Uncode.L6.FaSt",
+      "Uncode.L6.FaState",
+      "Uncode.L6.faBuild",
+      "Uncode.L6.faBuildAll"
      ]
     }
    ],

@@ -1,0 +1,21 @@
+# factory: a locked brick is never built again, a build tries at most maxRetries + 1 times and locks
+# at the first good score, it fails only when every try was used, levels go in order. This is the
+# model the Lean proofs use (factory section of Level6.lean): a try fails (nothing) or gives a score
+# in hundredths, by the brick and by how many tries of it came before.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn set(xs, k, v) = map(range(len(xs)), i => if i == k then v else nth(xs, i))
+fn outcome(c, p, k) = let t = nth(c.tries, p) in if k < len(t) then nth(t, k) else 0
+fn good(c, o) = o != nothing && c.threshold <= o
+fn build(c, st, p) = if nth(st.state, p) == "locked" then st else fold(range(c.retries + 1), {attempts: st.attempts, calls: st.calls, done: false, state: st.state}, (a, n) => if a.done then a else let o = outcome(c, p, nth(a.calls, p)) in let calls = set(a.calls, p, nth(a.calls, p) + 1) in if good(c, o) then {attempts: set(a.attempts, p, n + 1), calls: calls, done: true, state: set(a.state, p, "locked")} else if n == c.retries then {attempts: set(a.attempts, p, n + 1), calls: calls, done: true, state: set(a.state, p, "failed")} else {attempts: a.attempts, calls: calls, done: false, state: a.state})
+fn strip(s) = {attempts: s.attempts, calls: s.calls, state: s.state}
+fn build_all(c, st) = fold(c.levels, {st: st, stopped: false}, (a, lv) => if a.stopped then a else let s = fold(lv, a.st, (x, p) => strip(build(c, x, p))) in {st: s, stopped: any(lv, p => nth(s.state, p) != "locked")}).st
+fn start(n) = {attempts: map(range(n), i => 0), calls: map(range(n), i => 0), state: map(range(n), i => "pending")}
+fn nat(n) = if n < 0 then 0 - n else n
+fn cfg(seed) = let x = nat(seed) in {levels: [[0, 1], [2]], retries: x % 3, threshold: 80, tries: map(range(3), p => map(range((x + p) % 4), k => if (x + p + k) % 4 == 0 then nothing else (x * 7 + p * 13 + k * 29) % 101))}
+
+test "a level that fails stops the next" = let c = {levels: [[0, 1], [2]], retries: 1, threshold: 50, tries: [[95], [40, nothing], [99]]} in build_all(c, start(3)).state == ["locked", "failed", "pending"]
+law locked_is_skipped(seed: Int) = let c = cfg(seed) in let s = build_all(c, start(3)) in all(range(3), p => nth(s.state, p) != "locked" || strip(build(c, s, p)) == s) proved "factory_locked_is_skipped"
+law build_bounded(seed: Int, p: Int) = let c = cfg(seed) in let q = nat(p) % 3 in let s = strip(build(c, start(3), q)) in nth(s.calls, q) <= c.retries + 1 && (nth(s.state, q) == "locked" || nth(s.state, q) == "failed") && all(range(3), r => r == q || nth(s.state, r) == "pending") && (nth(s.state, q) != "failed" || all(range(c.retries + 1), k => good(c, outcome(c, q, k)) == false)) proved "factory_build_bounded"
+law locks_at_first_good(seed: Int, p: Int) = let c = cfg(seed) in let q = nat(p) % 3 in good(c, outcome(c, q, 0)) == false || strip(build(c, start(3), q)) == {attempts: set(start(3).attempts, q, 1), calls: set(start(3).calls, q, 1), state: set(start(3).state, q, "locked")} proved "factory_locks_at_first_good"
+law locked_stays_locked(seed: Int) = let c = cfg(seed) in let s = build_all(c, start(3)) in let s2 = build_all(c, s) in all(range(3), p => nth(s.state, p) != "locked" || nth(s2.state, p) == "locked") proved "factory_locked_stays_locked"
+law levels_in_order(seed: Int) = let c = cfg(seed) in let s = build_all(c, start(3)) in any([0, 1], p => nth(s.state, p) != "locked") == false || nth(s.state, 2) == "pending" proved "factory_levels_in_order"

@@ -71,8 +71,9 @@ func TestNew_Defaults(t *testing.T) {
 		Builder:   successBuilder(),
 		Evaluator: passEvaluator(0.9),
 	})
-	if f.config.PassScore != 0.7 {
-		t.Errorf("default PassScore = %f, want 0.7", f.config.PassScore)
+	// Changed 29 Nov 2026: the default is the spec's lockThreshold, 0.8 (it was 0.7).
+	if f.config.PassScore != 0.8 {
+		t.Errorf("default PassScore = %f, want 0.8", f.config.PassScore)
 	}
 	if f.config.MaxRetries != 3 {
 		t.Errorf("default MaxRetries = %d, want 3", f.config.MaxRetries)
@@ -125,8 +126,9 @@ func TestBuild_FailAllRetries(t *testing.T) {
 	if result.State != BuildFailed {
 		t.Errorf("state = %q, want %q", result.State, BuildFailed)
 	}
-	if result.Attempts != 2 {
-		t.Errorf("attempts = %d, want 2", result.Attempts)
+	// Changed 29 Nov 2026: MaxRetries counts the tries after the first, so 2 retries are 3 tries.
+	if result.Attempts != 3 {
+		t.Errorf("attempts = %d, want 3", result.Attempts)
 	}
 }
 
@@ -146,8 +148,9 @@ func TestBuild_RetryOnLowScore(t *testing.T) {
 	if result.State != BuildFailed {
 		t.Errorf("state = %q, want %q", result.State, BuildFailed)
 	}
-	if result.Attempts != 2 {
-		t.Errorf("attempts = %d, want 2", result.Attempts)
+	// Changed 29 Nov 2026: MaxRetries counts the tries after the first, so 2 retries are 3 tries.
+	if result.Attempts != 3 {
+		t.Errorf("attempts = %d, want 3", result.Attempts)
 	}
 }
 
@@ -345,5 +348,49 @@ func TestBuild_ContextCancellation(t *testing.T) {
 	}
 	if result.State != BuildFailed {
 		t.Errorf("state = %q, want %q", result.State, BuildFailed)
+	}
+}
+
+// ─── Found while writing the factory's rules (29 Nov 2026) ───
+
+func countingBuilder(n *int64) Builder {
+	return BuilderFunc(func(ctx context.Context, t BuildTarget) (string, error) {
+		atomic.AddInt64(n, 1)
+		return "code", nil
+	})
+}
+
+func TestALockedTargetIsNotBuiltAgain(t *testing.T) {
+	var n int64
+	f := New(Config{Builder: countingBuilder(&n), Evaluator: passEvaluator(0.9)})
+	ctx := context.Background()
+	f.Build(ctx, "go", 0, "value")
+	f.Build(ctx, "go", 0, "value")
+	f.BuildAll(ctx, "go", map[int][]string{0: {"value"}})
+	if n != 1 {
+		t.Fatalf("built %d times", n)
+	}
+}
+
+func TestLevelsAboveSixAreBuilt(t *testing.T) {
+	var n int64
+	f := New(Config{Builder: countingBuilder(&n), Evaluator: passEvaluator(0.9)})
+	f.BuildAll(context.Background(), "go", map[int][]string{7: {"federation"}, 9: {"philosopher"}})
+	if n != 2 {
+		t.Fatalf("built %d targets, want 2", n)
+	}
+}
+
+func TestALevelsResultsComeInItsOrder(t *testing.T) {
+	var n int64
+	f := New(Config{Builder: countingBuilder(&n), Evaluator: passEvaluator(0.9)})
+	prims := []string{"e", "d", "c", "b", "a"}
+	for k := 0; k < 10; k++ {
+		rs, _ := f.BuildLevel(context.Background(), "go", k, prims)
+		for i, r := range rs {
+			if r.Target.Primitive != prims[i] {
+				t.Fatalf("order %v", rs)
+			}
+		}
 	}
 }

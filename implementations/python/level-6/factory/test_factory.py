@@ -185,7 +185,9 @@ class TestFactoryValidation:
         )) as f:
             results = await f.build_all()
             assert results[0].success is False
-            assert results[0].attempts == 2
+            # Changed 29 Nov 2026: max_retries counts the tries after the first, as its name says
+            # (and as the agent's does): 2 retries are 3 tries. It was 2 tries.
+            assert results[0].attempts == 3
 
     @pytest.mark.asyncio
     async def test_retry_on_exception(self):
@@ -353,3 +355,47 @@ class TestFactoryStatus:
         )) as f:
             results = await f.build_all()
             assert results[0].duration >= 0.0
+
+
+# ─── Found while writing the factory's rules (29 Nov 2026) ───
+
+@pytest.mark.asyncio
+async def test_a_locked_target_is_not_built_again():
+    calls = []
+    t = BuildTarget(name='w', spec='s', builder_fn=lambda s: calls.append(1) or 'code')
+    async with Factory(FactoryConfig(targets=[t])) as f:
+        await f.build_one('w')
+        await f.build_one('w')
+        await f.build_all()
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_what_depends_on_a_failed_target_is_not_built():
+    built = []
+
+    def bad(s):
+        raise RuntimeError('no')
+    targets = [BuildTarget(name='base', spec='s', builder_fn=bad),
+               BuildTarget(name='top', spec='s', builder_fn=lambda s: built.append(1) or 'x', depends_on=['base'])]
+    async with Factory(FactoryConfig(targets=targets, max_retries=1)) as f:
+        await f.build_all()
+    assert built == []
+
+
+@pytest.mark.asyncio
+async def test_no_retries_is_one_try():
+    calls = []
+    t = BuildTarget(name='w', spec='s', builder_fn=lambda s: calls.append(1) or 'code')
+    async with Factory(FactoryConfig(targets=[t], max_retries=0)) as f:
+        r = await f.build_one('w')
+    assert r.success and len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_score_below_the_lock_threshold_is_retried():
+    scores = iter([0.5, 0.9])
+    t = BuildTarget(name='w', spec='s', builder_fn=lambda s: 'code', validator_fn=lambda out: next(scores))
+    async with Factory(FactoryConfig(targets=[t], max_retries=1, lock_threshold=0.8)) as f:
+        r = await f.build_one('w')
+    assert r.success and r.attempts == 2 and r.score == 0.9

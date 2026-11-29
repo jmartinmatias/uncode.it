@@ -107,6 +107,7 @@ class BuildResult:
     error: Optional[str] = None
     attempts: int = 1
     duration: float = 0.0
+    score: Optional[float] = None
 
 
 @dataclass
@@ -126,7 +127,7 @@ class BuildTarget:
     name: str
     spec: str = ''           # spec text or path
     builder_fn: Optional[Callable] = None  # (spec) -> code
-    validator_fn: Optional[Callable] = None  # (code) -> bool
+    validator_fn: Optional[Callable] = None  # (code) -> bool, or a score 0-1
     depends_on: List[str] = field(default_factory=list)
 
 
@@ -134,7 +135,8 @@ class BuildTarget:
 class FactoryConfig:
     name: str = 'factory'
     targets: List[BuildTarget] = field(default_factory=list)
-    max_retries: int = 3
+    max_retries: int = 3          # tries after the first: a build tries max_retries + 1 times
+    lock_threshold: float = 0.8   # a score that locks the target (True counts as 1, False as 0)
     max_parallel: int = 4
     agent_config: Optional[AgentConfig] = None
     on_build: Optional[Callable] = None   # hook: (target, result) -> None
@@ -197,13 +199,19 @@ class Factory:
             'targets': list(targets.keys()),
         })
 
-        # Build DAG steps
+        # Build DAG steps. A target is built only when everything below it (what it depends on, and
+        # what that depends on) is locked, as levels are built in order; until
+        # 29 Nov 2026 a failed build was a normal result to the task engine, so the targets that
+        # depend on it were built on top of it.
         te_steps = []
         for t in self._config.targets:
             captured = t
 
             async def make_build_fn(input_data, _t=captured):
-                return await self._build_target(_t)
+                if all(d in self._locked for d in self._below(_t.name)):
+                    return await self._build_target(_t)
+                self._event_bus.publish('target.skipped', {'target': _t.name, 'reason': 'a dependency is not locked'})
+                return None
 
             te_steps.append(Step(
                 name=captured.name,
@@ -228,6 +236,18 @@ class Factory:
 
         return results
 
+    def _below(self, name: str) -> Set[str]:
+        """Everything a target depends on, all the way down."""
+        deps = {t.name: t.depends_on for t in self._config.targets}
+        seen: Set[str] = set()
+        todo = list(deps.get(name, []))
+        while todo:
+            d = todo.pop()
+            if d not in seen:
+                seen.add(d)
+                todo.extend(deps.get(d, []))
+        return seen
+
     async def build_one(self, name: str) -> BuildResult:
         """Build a single target by name."""
         target = None
@@ -241,25 +261,30 @@ class Factory:
         return await self._build_target(target)
 
     async def _build_target(self, target: BuildTarget) -> BuildResult:
-        """Build one target with retry logic."""
+        """Build one target: the rules proved in Lean (Level6.lean, `factory_*`). A locked target is
+        not built again; a build tries at most max_retries + 1 times and locks at the first try whose
+        score reaches lock_threshold; it fails only when every try was used. Until 29 Nov 2026 a
+        locked target was built again on every call, max_retries counted the tries (3 tries, not 3
+        retries), and a validator could only say yes or no."""
+        if target.name in self._locked:
+            return self._results[target.name]
         self._event_bus.publish('target.building', {'target': target.name})
         start = time.monotonic()
         last_error = None
+        score: Optional[float] = None
+        tries = self._config.max_retries + 1
 
-        for attempt in range(1, self._config.max_retries + 1):
+        for attempt in range(1, tries + 1):
             try:
-                # Phase: Ingest spec
                 self._status.phase = BuildPhase.INGESTING.value
                 spec = target.spec
 
-                # Phase: Build
                 self._status.phase = BuildPhase.BUILDING.value
                 if target.builder_fn:
                     output = target.builder_fn(spec)
                     if asyncio.iscoroutine(output):
                         output = await output
                 else:
-                    # Default: use agent to build
                     result = await self._agent.run(spec)
                     if _is_ok(result):
                         output = result.value
@@ -268,40 +293,27 @@ class Factory:
                             str(result.error) if hasattr(result, 'error') else 'Build failed'
                         )
 
-                # Phase: Evaluate
                 self._status.phase = BuildPhase.EVALUATING.value
+                score = 1.0
                 if target.validator_fn:
                     valid = target.validator_fn(output)
                     if asyncio.iscoroutine(valid):
                         valid = await valid
-                    if not valid:
-                        raise ValueError(f'Validation failed for {target.name}')
+                    score = (1.0 if valid else 0.0) if isinstance(valid, bool) else float(valid)
+                if not score >= self._config.lock_threshold:  # NaN does not lock
+                    raise ValueError(f'Score {score} below the lock threshold for {target.name}')
 
-                # Phase: Lock
                 self._status.phase = BuildPhase.LOCKING.value
-                duration = time.monotonic() - start
-                build_result = BuildResult(
-                    target=target.name,
-                    success=True,
-                    output=output,
-                    attempts=attempt,
-                    duration=duration,
-                )
-
+                build_result = BuildResult(target=target.name, success=True, output=output,
+                                           attempts=attempt, duration=time.monotonic() - start, score=score)
                 self._results[target.name] = build_result
                 self._locked.add(target.name)
                 self._status.targets_complete += 1
-
-                self._event_bus.publish('target.locked', {
-                    'target': target.name,
-                    'attempts': attempt,
-                })
-
+                self._event_bus.publish('target.locked', {'target': target.name, 'attempts': attempt})
                 if self._config.on_build:
                     hook = self._config.on_build(target, build_result)
                     if asyncio.iscoroutine(hook):
                         await hook
-
                 return build_result
 
             except Exception as e:
@@ -312,24 +324,12 @@ class Factory:
                     'error': last_error,
                 })
 
-        # All retries exhausted
-        duration = time.monotonic() - start
-        build_result = BuildResult(
-            target=target.name,
-            success=False,
-            error=last_error,
-            attempts=self._config.max_retries,
-            duration=duration,
-        )
+        build_result = BuildResult(target=target.name, success=False, error=last_error,
+                                   attempts=tries, duration=time.monotonic() - start, score=score)
         self._results[target.name] = build_result
         self._status.targets_failed += 1
         self._status.phase = BuildPhase.FAILED.value
-
-        self._event_bus.publish('target.failed', {
-            'target': target.name,
-            'error': last_error,
-        })
-
+        self._event_bus.publish('target.failed', {'target': target.name, 'error': last_error})
         return build_result
 
     # -- Query ---------------------------------------------------------------

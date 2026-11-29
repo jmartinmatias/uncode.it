@@ -101,7 +101,9 @@ async function run() {
       lockThreshold: 0.8,
     }))
     const result = await f.build('typescript', 0, 'identity')
-    return result.ok === false && result.attempts === 2
+    // Changed 29 Nov 2026: maxRetries counts the tries after the first, so 2 retries are 3 tries
+    // (it was 2 tries, and maxRetries 0 meant no try at all).
+    return result.ok === false && result.attempts === 3
   })
 
   await test('build() retries on low score', async () => {
@@ -124,7 +126,8 @@ async function run() {
       lockThreshold: 0.8,
     }))
     await f.build('typescript', 0, 'identity')
-    return attempts === 3
+    // Changed 29 Nov 2026: 3 retries are 4 tries (it was 3).
+    return attempts === 4
   })
 
   await test('build() stores code in result', async () => {
@@ -282,6 +285,25 @@ async function run() {
     }))
     await f.build('typescript', 0, 'identity')
     return receivedSpec.includes('Build the identity primitive')
+  })
+
+  // ---- Found while writing the factory's rules (29 Nov 2026) ----
+
+  await test('no retries is one try', async () => {
+    const f = factory(minimalConfig({ maxRetries: 0, builderAgent: scoringBuilder(1.0), evaluatorAgent: scoringEvaluator(0.9), lockThreshold: 0.8 }))
+    const r = await f.build('typescript', 0, 'identity')
+    return r.ok === true && r.attempts === 1
+  })
+
+  await test('a level that is not all locked stops the levels above it', async () => {
+    const built: string[] = []
+    const f = factory({
+      languages: ['ts'], levels: [0, 1], primitives: { 0: ['low'], 1: ['high'] }, maxRetries: 0, lockThreshold: 0.8,
+      builderAgent: (_l, _lv, prim) => { built.push(prim); return scoringBuilder(1.0)(_l, _lv, prim) },
+      evaluatorAgent: (_l, _lv, prim) => scoringEvaluator(prim === 'low' ? 0.1 : 0.9)(_l, _lv, prim),
+    })
+    await f.buildAll()
+    return JSON.stringify(built) === '["low"]'
   })
 
   // ---- Summary ----

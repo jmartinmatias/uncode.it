@@ -50,7 +50,7 @@ export interface FactoryConfig {
   levels: number[]
   /** Primitives per level. */
   primitives: Record<number, string[]>
-  /** Maximum retries per build. Default 3. */
+  /** Tries after the first, per build: a build tries maxRetries + 1 times. Default 3. */
   maxRetries?: number
   /** Builder agent config factory -- produces an agent for a given lang/level/primitive. */
   builderAgent?: (lang: string, level: number, primitive: string) => Agent
@@ -206,8 +206,13 @@ export function factory(config: FactoryConfig): Factory {
     }
 
     const spec = readSpec(level, primitive)
+    // The rules proved in Lean (Level6.lean, `factory_*`): a build tries at most maxRetries + 1
+    // times, locks at the first try that reaches lockThreshold, and fails only when every try was
+    // used. Until 29 Nov 2026 maxRetries counted the tries (3 tries, not 3 retries), and an
+    // evaluation that gave no score counted as 0.5.
+    const tries = maxRetries + 1
 
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    for (let attempt = 1; attempt <= tries; attempt++) {
       state.attempts = attempt
       state.state = attempt > 1 ? 'retrying' : 'building'
 
@@ -238,7 +243,7 @@ export function factory(config: FactoryConfig): Factory {
         let score = 0
         if (evalResult.ok && evalResult.result) {
           const evalData = evalResult.result as Record<string, unknown>
-          score = typeof evalData.score === 'number' ? evalData.score : 0.5
+          score = typeof evalData.score === 'number' ? evalData.score : 0
         }
 
         state.code = code
@@ -253,7 +258,7 @@ export function factory(config: FactoryConfig): Factory {
         }
 
         // Score too low -- retry if possible
-        if (attempt === maxRetries) {
+        if (attempt === tries) {
           state.state = 'failed'
           const error = `Score ${score.toFixed(2)} below threshold ${lockThreshold}`
           state.lastError = error
@@ -264,7 +269,7 @@ export function factory(config: FactoryConfig): Factory {
         const error = e instanceof Error ? e.message : String(e)
         state.lastError = error
 
-        if (attempt === maxRetries) {
+        if (attempt === tries) {
           state.state = 'failed'
           emit('build:fail', { lang, level, primitive, error })
           return { ok: false, lang, level, primitive, error, attempts: attempt }
@@ -274,7 +279,7 @@ export function factory(config: FactoryConfig): Factory {
 
     // Should not reach here
     state.state = 'failed'
-    return { ok: false, lang, level, primitive, error: 'Exhausted retries', attempts: maxRetries }
+    return { ok: false, lang, level, primitive, error: 'Exhausted retries', attempts: tries }
   }
 
   // Build spec->code data pipeline for a given lang/level
@@ -361,11 +366,16 @@ export function factory(config: FactoryConfig): Factory {
     async buildAll(): Promise<BuildResult[]> {
       const allResults: BuildResult[] = []
 
-      // Process levels in order (each level depends on the previous)
+      // Process levels in order (each level depends on the previous): for each language, a level
+      // that is not all locked stops the levels above it. Until 29 Nov 2026 every level was built
+      // whatever happened below it.
+      const stopped = new Set<string>()
       for (const level of [...levels].sort((a, b) => a - b)) {
         for (const lang of languages) {
+          if (stopped.has(lang)) continue
           const results = await factoryInstance.buildLevel(lang, level)
           allResults.push(...results)
+          if (!results.every((r) => r.ok)) stopped.add(lang)
         }
       }
 

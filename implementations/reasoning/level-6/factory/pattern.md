@@ -53,3 +53,10 @@ A candidate that passes on the fifth attempt is exactly as valid as one that pas
 
 ## Antidote
 **identity** — When the factory's production process over-engineers a reasoning capability, sometimes the simplest, most direct approach — just looking at the thing — is the right answer.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level6.lean` (`factory_*`) on a model; implementations are tested against them.
+- **What is done and accepted is not redone.**
+- **Try a bounded number of times, and stop at the first good result.**
+- **Call it failed only when every try was spent.**
+- **Do not build on a floor that is not finished.**
