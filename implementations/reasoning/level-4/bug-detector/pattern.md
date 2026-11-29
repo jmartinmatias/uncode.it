@@ -43,3 +43,10 @@ You're building a business case with projections. Bug detector checks each step:
 
 ## Antidote
 **guard** — While bug-detector monitors continuously during execution, sometimes you need a hard gate that stops bad reasoning from even starting.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`bd_*`) on a model; implementations are tested against them.
+- **Raise the alarm only when the rule's condition is really met,** and not again before the quiet time is over.
+- **Say the alarm is over only for an alarm that was on.**
+- **The overall state is the worst of the alarms that are on.**
+- **After enough failed attempts in a row, stop trying,** and wait the whole pause before trying once more.

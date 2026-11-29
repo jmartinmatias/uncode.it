@@ -40,6 +40,6 @@ const cases = JSON.parse(readFileSync(0, 'utf8')) as Case[];
     }
     out.push([...held, ...sent].join(' ') || 'none');
   }
-  process.stdout.write(JSON.stringify(out));
-  process.exit(0);
+  // Exit only once the output is written: a pipe takes 64 KB at a time.
+  process.stdout.write(JSON.stringify(out), () => process.exit(0));
 })();

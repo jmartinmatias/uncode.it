@@ -12,7 +12,6 @@ import { monitor as createMonitor, type Monitor } from '../../level-3/monitor/mo
 import { stateMachine, type Machine } from '../../level-3/state-machine/state-machine'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
 import { emitter as createEmitter } from '../../level-2/emitter/index'
-import { circuitBreaker as createCircuitBreaker, type CircuitBreakerHandle } from '../../level-2/circuit-breaker/index'
 
 // ---- Types ---------------------------------------------------------------
 
@@ -63,6 +62,10 @@ export interface BugDetectorOptions {
   }
   onStateChange?: (from: HealthState, to: HealthState) => void
   onRecovery?: (alert: Alert) => void
+  /** The clock, in ms (added 29 Nov 2026). */
+  now?: () => number
+  /** Clean readings in a row before the health is healthy again (added 29 Nov 2026; it was 3, fixed). */
+  recoveryReadings?: number
 }
 
 export interface BugDetectorEventMap {
@@ -119,6 +122,8 @@ export function bugDetector(
     circuitBreaker: cbOptions,
     onStateChange,
     onRecovery,
+    now: clock = Date.now,
+    recoveryReadings = 1,
   } = options
 
   const cbThreshold = cbOptions?.threshold ?? 10
@@ -136,7 +141,6 @@ export function bugDetector(
   const _lastAlertTime = new Map<string, number>()        // cooldown tracking
   // Count of consecutive clean readings (all rules pass) for recovery
   let _consecutiveClean = 0
-  const RECOVERY_THRESHOLD = 3
 
   // Consecutive probe failures for circuit breaker
   let _consecutiveProbeFailures = 0
@@ -173,6 +177,16 @@ export function bugDetector(
       },
     },
   })
+  // The machine above takes these events from each state to the health asked for.
+  const EVENTS: Record<string, string> = {
+    'healthy>degraded': 'WARN', 'healthy>critical': 'CRITICAL', 'degraded>critical': 'CRITICAL',
+    'degraded>healthy': 'RECOVER', 'critical>degraded': 'DOWNGRADE', 'critical>healthy': 'RECOVER',
+    'dead>healthy': 'REVIVE',
+  }
+  function setHealth(to: HealthState): void {
+    const from = healthMachine.state() as HealthState
+    if (from !== to) transitionHealth(to === 'dead' ? 'DEAD' : EVENTS[`${from}>${to}`]!)
+  }
 
   // Build the probe function based on target type
   function buildProbeFn(): () => Promise<ProbeResult> {
@@ -247,24 +261,12 @@ export function bugDetector(
 
   const rawProbe = buildProbeFn()
 
-  // Wrap with circuit breaker (L2)
-  const cb: CircuitBreakerHandle<() => Promise<ProbeResult>> = createCircuitBreaker(
-    rawProbe,
-    {
-      failureThreshold: cbThreshold,
-      timeout: cbResetMs,
-      onStateChange: (from, to) => {
-        if (to === 'open') {
-          transitionHealth('DEAD')
-          emitterInst.emit('circuitOpen', undefined)
-        }
-        if (from === 'open' && to === 'half-open') {
-          // half-open: probe will be attempted
-        }
-      },
-    },
-  )
-
+  // The circuit: until 29 Nov 2026 this was the level 2 circuit breaker around the probe, which
+  // counts thrown errors only. The probes of a function, a stream or a custom target return their
+  // errors instead of throwing them, so the circuit never opened for them; and nothing brought
+  // the health back from dead.
+  let _cbOpen = false
+  let _cbReopenAt = 0
   let _timer: ReturnType<typeof setInterval> | null = null
   let _running = false
 
@@ -280,151 +282,77 @@ export function bugDetector(
     }
   }
 
-  function evaluateRules(reading: ProbeResult): void {
-    let anyAnomaly = false
-    let worstSeverity: Severity = 'info'
-    const currentAlertingRules: string[] = []
-
-    for (const rule of _rules) {
+  /**
+   * Every rule on one reading, then the health: the rules proved in Lean (Level4.lean). A rule
+   * alerts whenever its condition is met, unless it alerted less than `cooldownMs` ago; health is
+   * critical while a critical rule is active, degraded while a warning rule is, and healthy after
+   * `recoveryReadings` clean readings. Until 29 Nov 2026 a rule that recovered and came back alerted
+   * inside its cooldown, the health moved only on an alert that was sent (a suppressed one, or a
+   * critical rule passing with a warning still on, changed nothing), and a windowed rule stopped
+   * being active on any reading without an anomaly, while its window still held enough.
+   */
+  function evaluateRules(reading: ProbeResult, t: number): void {
+    const alerts: DetectionRule[] = []
+    const recoveries: DetectionRule[] = []
+    for (const rule of [..._rules]) {
       let isAnomaly: boolean
       try {
-        isAnomaly = rule.check(reading)
+        isAnomaly = Boolean(rule.check(reading))
       } catch {
         isAnomaly = false
       }
-
-      if (isAnomaly) {
-        anyAnomaly = true
-        emitterInst.emit('anomaly', { rule: rule.name, reading })
-
-        // Update consecutive count
-        const prevConsec = _consecutiveCounts.get(rule.name) ?? 0
-        _consecutiveCounts.set(rule.name, prevConsec + 1)
-
-        // Update window
-        if (rule.window) {
-          const win = _windowReadings.get(rule.name) ?? []
-          win.push(true) // true = anomaly
-          if (win.length > rule.window.size) win.shift()
-          _windowReadings.set(rule.name, win)
-        }
-
-        // Check if rule should fire
-        let shouldFire = false
-        if (rule.consecutive !== undefined && rule.consecutive > 1) {
-          shouldFire = (_consecutiveCounts.get(rule.name) ?? 0) >= rule.consecutive
-        } else if (rule.window) {
-          const win = _windowReadings.get(rule.name) ?? []
-          const anomalyCount = win.filter(Boolean).length
-          shouldFire = anomalyCount >= rule.window.threshold
-        } else {
-          shouldFire = true
-        }
-
-        if (shouldFire) {
-          currentAlertingRules.push(rule.name)
-
-          // Cooldown check
-          const now = Date.now()
-          const lastTime = _lastAlertTime.get(rule.name) ?? 0
-          const wasActive = _activeAlerts.get(rule.name) ?? false
-
-          if (!wasActive || (now - lastTime >= cooldownMs)) {
-            _activeAlerts.set(rule.name, true)
-            _lastAlertTime.set(rule.name, now)
-
-            const alert: Alert = {
-              rule: rule.name,
-              severity: rule.severity,
-              reading,
-              history: [..._history],
-              timestamp: now,
-              process: processId,
-              state: healthMachine.state() as HealthState,
-              message: `Anomaly detected by rule "${rule.name}": severity=${rule.severity}`,
-            }
-
-            alertFn(alert)
-            emitterInst.emit('alert', alert)
-
-            // Update state machine based on severity
-            if (rule.severity === 'critical') {
-              if (healthMachine.state() === 'healthy') {
-                transitionHealth('CRITICAL')
-              } else if (healthMachine.state() === 'degraded') {
-                transitionHealth('CRITICAL')
-              }
-            } else if (rule.severity === 'warn') {
-              if (healthMachine.state() === 'healthy') {
-                transitionHealth('WARN')
-              }
-            }
-          } else {
-            _activeAlerts.set(rule.name, true)
-          }
-
-          if (severityRank(rule.severity) > severityRank(worstSeverity)) {
-            worstSeverity = rule.severity
-          }
-        }
+      if (isAnomaly) emitterInst.emit('anomaly', { rule: rule.name, reading })
+      const streak = isAnomaly ? (_consecutiveCounts.get(rule.name) ?? 0) + 1 : 0
+      _consecutiveCounts.set(rule.name, streak)
+      let triggered: boolean
+      if (rule.window) {
+        const win = _windowReadings.get(rule.name) ?? []
+        win.push(isAnomaly)
+        while (win.length > rule.window.size) win.shift()
+        _windowReadings.set(rule.name, win)
+        triggered = win.filter(Boolean).length >= rule.window.threshold
+      } else if (rule.consecutive !== undefined && rule.consecutive > 1) {
+        triggered = isAnomaly && streak >= rule.consecutive
       } else {
-        // Rule passed
-        _consecutiveCounts.set(rule.name, 0)
-
-        if (rule.window) {
-          const win = _windowReadings.get(rule.name) ?? []
-          win.push(false)
-          if (win.length > rule.window.size) win.shift()
-          _windowReadings.set(rule.name, win)
+        triggered = isAnomaly
+      }
+      const wasActive = _activeAlerts.get(rule.name) ?? false
+      _activeAlerts.set(rule.name, triggered)
+      if (triggered) {
+        const last = _lastAlertTime.get(rule.name)
+        if (last === undefined || last + cooldownMs <= t) {
+          _lastAlertTime.set(rule.name, t)
+          alerts.push(rule)
         }
-
-        // Check for recovery
-        const wasActive = _activeAlerts.get(rule.name) ?? false
-        if (wasActive) {
-          _activeAlerts.set(rule.name, false)
-          const recoveryAlert: Alert = {
-            rule: rule.name,
-            severity: rule.severity,
-            reading,
-            history: [..._history],
-            timestamp: Date.now(),
-            process: processId,
-            state: healthMachine.state() as HealthState,
-            message: `Recovery: rule "${rule.name}" is no longer anomalous`,
-          }
-          emitterInst.emit('recovery', recoveryAlert)
-          onRecovery?.(recoveryAlert)
-        }
+      } else if (wasActive) {
+        recoveries.push(rule)
       }
     }
 
-    // Track consecutive clean readings
-    if (!anyAnomaly) {
-      _consecutiveClean++
-      // Check if all rules are now passing for recovery threshold
-      const anyActive = [..._activeAlerts.values()].some(Boolean)
-      if (!anyActive && _consecutiveClean >= RECOVERY_THRESHOLD) {
-        const currentState = healthMachine.state()
-        if (currentState === 'critical') {
-          transitionHealth('RECOVER')
-        } else if (currentState === 'degraded') {
-          transitionHealth('RECOVER')
-        }
+    const active = _rules.filter((r) => _activeAlerts.get(r.name) ?? false)
+    const critical = active.some((r) => r.severity === 'critical')
+    const warn = active.some((r) => r.severity === 'warn')
+    _consecutiveClean = critical || warn ? 0 : _consecutiveClean + 1
+    if (critical) setHealth('critical')
+    else if (warn) setHealth('degraded')
+    else if (_consecutiveClean >= recoveryReadings) setHealth('healthy')
+
+    const state = healthMachine.state() as HealthState
+    for (const rule of alerts) {
+      const alert: Alert = {
+        rule: rule.name, severity: rule.severity, reading, history: [..._history], timestamp: t,
+        process: processId, state, message: `Anomaly detected by rule "${rule.name}": severity=${rule.severity}`,
       }
-      // If some rules still active but critical ones cleared
-      if (_consecutiveClean >= RECOVERY_THRESHOLD) {
-        const hasCritical = _rules.some(r =>
-          (_activeAlerts.get(r.name) ?? false) && r.severity === 'critical'
-        )
-        const hasWarn = _rules.some(r =>
-          (_activeAlerts.get(r.name) ?? false) && r.severity === 'warn'
-        )
-        if (!hasCritical && hasWarn && healthMachine.state() === 'critical') {
-          transitionHealth('DOWNGRADE')
-        }
+      alertFn(alert)
+      emitterInst.emit('alert', alert)
+    }
+    for (const rule of recoveries) {
+      const recoveryAlert: Alert = {
+        rule: rule.name, severity: rule.severity, reading, history: [..._history], timestamp: t,
+        process: processId, state, message: `Recovery: rule "${rule.name}" is no longer anomalous`,
       }
-    } else {
-      _consecutiveClean = 0
+      emitterInst.emit('recovery', recoveryAlert)
+      onRecovery?.(recoveryAlert)
     }
   }
 
@@ -436,40 +364,57 @@ export function bugDetector(
     }
   }
 
-  async function performProbe(): Promise<ProbeResult> {
-    let reading: ProbeResult
-
+  async function probeOnce(): Promise<ProbeResult> {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      // Create timeout wrapper
-      const probePromise = cb.call()
-      const timeoutMs = intervalMs * 2
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Probe timeout')), timeoutMs)
-      )
-
-      reading = await Promise.race([probePromise, timeoutPromise])
-      _consecutiveProbeFailures = reading.error ? _consecutiveProbeFailures + 1 : 0
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Probe timeout')), intervalMs * 2)
+      })
+      return await Promise.race([rawProbe(), timeoutPromise])
     } catch (e) {
-      _consecutiveProbeFailures++
-      reading = {
-        value: undefined,
-        responseMs: 0,
-        error: e instanceof Error ? e : new Error(String(e)),
-        timestamp: Date.now(),
-      }
+      return { value: undefined, responseMs: 0, error: e instanceof Error ? e : new Error(String(e)), timestamp: clock() }
+    } finally {
+      clearTimeout(timer)
     }
+  }
 
-    // Store in history
+  function keep(reading: ProbeResult): void {
     _history.push(reading)
-    if (_history.length > maxHistory) {
-      _history.shift()
-    }
-
+    if (_history.length > maxHistory) _history.shift()
     emitterInst.emit('probe', reading)
+  }
 
-    // Evaluate detection rules
-    evaluateRules(reading)
-
+  /** One probe, by the rules of the circuit; the loop and check() both use it. */
+  async function performProbe(): Promise<ProbeResult> {
+    const t = clock()
+    if (_cbOpen) {
+      if (t < _cbReopenAt) {
+        return { value: undefined, responseMs: 0, error: new Error('circuit open'), timestamp: t }
+      }
+      const reading = await probeOnce()
+      keep(reading)
+      if (reading.error) {
+        _cbReopenAt = t + cbResetMs
+        return reading
+      }
+      _cbOpen = false
+      _consecutiveProbeFailures = 0
+      _consecutiveClean = 0
+      setHealth('healthy')
+      evaluateRules(reading, t)
+      return reading
+    }
+    const reading = await probeOnce()
+    keep(reading)
+    _consecutiveProbeFailures = reading.error ? _consecutiveProbeFailures + 1 : 0
+    if (_consecutiveProbeFailures >= cbThreshold) {
+      _cbOpen = true
+      _cbReopenAt = t + cbResetMs
+      emitterInst.emit('circuitOpen', undefined)
+      setHealth('dead')
+      return reading
+    }
+    evaluateRules(reading, t)
     return reading
   }
 

@@ -372,3 +372,48 @@ async def test_state_change_events():
     assert len(changes) == 2
     assert changes[0]['to'] == 'degraded'
     assert changes[1]['to'] == 'healthy'
+
+
+# ─── Found while writing the bug detector's rules (29 Nov 2026) ───
+
+def _clocked(rules, values, **opts):
+    clock, cur, alerts = [0], [None], []
+
+    def probe():
+        if cur[0] == 'e':
+            raise RuntimeError('down')
+        return cur[0]
+    d = bug_detector({'type': 'custom', 'probe': probe}, rules, alerts.append,
+                     BugDetectorOptions(now=lambda: clock[0], **opts))
+
+    async def at(t, v):
+        clock[0], cur[0] = t, v
+        return await d.check()
+    return d, alerts, at
+
+
+@pytest.mark.asyncio
+async def test_a_lasting_anomaly_alerts_again_after_the_cooldown():
+    d, alerts, at = _clocked([DetectionRule(name='hot', check=lambda r: r.value == 'bad', severity='warn')], None, cooldown_ms=10)
+    for t in (0, 5, 10):
+        await at(t, 'bad')
+    assert len(alerts) == 2 and alerts[1].timestamp == 10
+
+
+@pytest.mark.asyncio
+async def test_an_info_rule_does_not_change_the_health():
+    d, alerts, at = _clocked([DetectionRule(name='note', check=lambda r: True, severity='info')], None)
+    await at(0, 'x')
+    assert len(alerts) == 1 and d.state() == 'healthy'
+
+
+@pytest.mark.asyncio
+async def test_a_check_honours_the_open_circuit_by_the_clock():
+    d, alerts, at = _clocked([], None, cb_threshold=2, cb_reset_ms=100)
+    await at(0, 'e')
+    await at(1, 'e')
+    assert d.state() == 'dead'
+    r = await at(50, 'ok')
+    assert str(r.error) == 'circuit open' and d.state() == 'dead'
+    await at(101, 'ok')
+    assert d.state() == 'healthy'

@@ -173,3 +173,48 @@ Every behavior traces to Level 0:
 - The `alertFn` is pluggable — Telegram, email, LED, webhook, sound, anything
 - Detection rules are data, not code — can be hot-loaded, stored, shared
 - The entire detector is itself a composable function — you can `monitor` a `bugDetector`
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`bd_*` in `proofs/lean/Uncode/Level4.lean`) on a model: a reading is a failed
+probe, or the anomaly each rule sees; a rule is plain, consecutive (`n` in a row) or windowed
+(`thr` of the last `size`). A rule whose condition is met alerts, unless it alerted less than
+`cooldownMs` ago; one that stops meeting it recovers. Health is critical while a critical rule is
+active, else degraded while a warning rule is, else healthy after `recoveryReadings` clean
+readings in a row (default 1); info rules alert but do not change it. `threshold` failed probes in
+a row open the circuit: the detector is dead, nothing is probed until `resetMs` has passed, and
+then one probe decides. Timeouts, history, messages and the kinds of target are outside the model.
+The code is tested against these rules.
+- **An alert goes only from a rule whose condition is met.**
+- **No alert inside the cooldown,** and an alert sets the rule's time; nothing else moves it.
+- **A recovery comes only from a rule that was active.**
+- **Health follows the active rules:** critical while a critical rule is active, degraded while only warning rules are, never healthy while either is.
+- **The circuit opens after `threshold` failed probes in a row:** dead, no alert, the next try after the reset.
+- **While the circuit is open and the reset has not passed, nothing is probed and nothing changes;** a failed retry stays dead, and only the circuit makes the detector dead.
+
+Choices made where the spec was silent or the three languages differed (29 Nov 2026): the
+cooldown holds across recoveries; a check that fails to run sees no anomaly; a manual `check`
+follows the same rules as the loop; a windowed rule takes precedence over `consecutive`.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/bug_detector_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/BugDetectorDiff.lean`), beside the bug detector in Python, TypeScript and Go, on
+one clock, through manual checks: one to four rules of every severity and mode, up to twenty
+probes, a quarter of them failing, random cooldowns, thresholds, resets and clean readings. On
+every probe, which rules alerted, which recovered and the health must agree, and whether anything
+was probed at all. In the test suite: 800 cases (4031 alerts), all three agree. The old code could
+not be run this way (no clock); its faults were shown by tests that fail on it. Eleven planted
+faults were caught on 300 cases: in Python the cooldown ignored (137 disagreed), an alert only when
+a rule turns on, which is what the old code did (145), consecutive one short (128), the window
+threshold strict (80), info counted as warn (103), no wait for the reset (91), the clean readings
+ignored (90); in TypeScript no wait for the reset (88) and warning before critical (41); in Go the
+circuit one failure late (108) and a window of one reading (76).
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **Python: a lasting anomaly alerted once and never again.**
+- **TypeScript and Go: a rule that recovered and came back alerted inside its cooldown.**
+- **TypeScript: the circuit never opened for a function, stream or custom target, and nothing revived a dead detector.**
+- **Go: a dead detector probed on every tick.**
+- **TypeScript: the health moved only on a sent alert; critical never went to degraded; a windowed rule recovered while its window still held.**
+- **Go: a rule check that panicked took the detector down.**
+- **Python: an info rule degraded the health; a manual check ignored the circuit (also Go).**
+- **All three: no clock and no setting for the clean readings; Python: no `on_state_change` and `on_recovery`.**

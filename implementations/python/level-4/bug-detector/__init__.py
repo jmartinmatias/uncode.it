@@ -98,6 +98,12 @@ class BugDetectorOptions:
     max_history: int = 100
     cb_threshold: int = 10
     cb_reset_ms: float = 300_000
+    # Added 29 Nov 2026: the clock in ms (time.time() * 1000 when None), how many clean readings
+    # in a row bring the health back to healthy, and the two callbacks the spec lists.
+    now: Optional[Callable[[], float]] = None
+    recovery_readings: int = 1
+    on_state_change: Optional[Callable[[str, str], None]] = None
+    on_recovery: Optional[Callable[[Any], None]] = None
 
 
 HealthState = str  # 'healthy', 'degraded', 'critical', 'dead'
@@ -136,6 +142,11 @@ class BugDetector:
         self._max_history = opts.max_history
         self._cb_threshold = opts.cb_threshold
         self._cb_reset_ms = opts.cb_reset_ms
+        self._now_ms: Callable[[], float] = opts.now or (lambda: time.time() * 1000)
+        self._recovery_readings = opts.recovery_readings
+        self._on_state_change = opts.on_state_change
+        self._on_recovery = opts.on_recovery
+        self._clean = 0  # readings in a row with no warning or critical rule active
 
         self._emitter = Emitter()
         self._history: Deque[ProbeResult] = deque(maxlen=opts.max_history)
@@ -224,142 +235,124 @@ class BugDetector:
 
             elapsed = (time.monotonic() - start) * 1000
             result = ProbeResult(value=value, response_ms=elapsed)
-            self._consecutive_failures = 0
             return result
 
         except Exception as e:
             elapsed = (time.monotonic() - start) * 1000
-            self._consecutive_failures += 1
             return ProbeResult(value=None, response_ms=elapsed, error=e)
 
     # ── Detection pipeline ───────────────────────────────────────────────────
 
-    def _evaluate_rules(self, reading: ProbeResult) -> None:
-        any_active_warn = False
-        any_active_critical = False
+    _EVENTS = {('healthy', 'degraded'): 'WARN', ('healthy', 'critical'): 'CRITICAL',
+               ('degraded', 'critical'): 'CRITICAL', ('degraded', 'healthy'): 'RECOVER',
+               ('critical', 'degraded'): 'DEGRADE', ('critical', 'healthy'): 'RECOVER',
+               ('dead', 'healthy'): 'REVIVE'}
 
-        for rule in self._rules:
+    def _set_state(self, to: str) -> None:
+        old = self._sm.state()
+        if old == to:
+            return
+        self._sm.send('DEAD' if to == 'dead' else self._EVENTS[(old, to)])
+        self._emitter.emit('state_change', {'from': old, 'to': to})
+        if self._on_state_change:
+            self._on_state_change(old, to)
+
+    def _evaluate_rules(self, reading: ProbeResult, t: float) -> None:
+        """Every rule on one reading, then the health (the rules proved in Lean, Level4.lean).
+
+        Until 29 Nov 2026 a rule alerted only when it became active, so an anomaly that went on
+        never alerted again after the cooldown; an info rule degraded the health; and the alert
+        carried the state from before the reading.
+        """
+        alerts, recoveries = [], []
+        for rule in list(self._rules):
             try:
-                is_anomaly = rule.check(reading)
+                is_anomaly = bool(rule.check(reading))
             except Exception:
                 is_anomaly = False
-
-            was_active = self._active_rules.get(rule.name, False)
-
-            # Window mode
+            streak = self._consecutive_counts.get(rule.name, 0) + 1 if is_anomaly else 0
+            self._consecutive_counts[rule.name] = streak
             if rule.window is not None:
                 win = self._window_history.setdefault(rule.name, deque(maxlen=rule.window['size']))
                 win.append(is_anomaly)
-                anomaly_count = sum(1 for x in win if x)
-                triggered = anomaly_count >= rule.window['threshold']
-            # Consecutive mode
+                triggered = sum(1 for x in win if x) >= rule.window['threshold']
             elif rule.consecutive > 1:
-                if is_anomaly:
-                    self._consecutive_counts[rule.name] = self._consecutive_counts.get(rule.name, 0) + 1
-                else:
-                    self._consecutive_counts[rule.name] = 0
-                triggered = self._consecutive_counts[rule.name] >= rule.consecutive
+                triggered = is_anomaly and streak >= rule.consecutive
             else:
                 triggered = is_anomaly
+            was_active = self._active_rules.get(rule.name, False)
+            self._active_rules[rule.name] = triggered
+            if triggered:
+                last = self._last_alert_time.get(rule.name)
+                if last is None or last + self._cooldown_ms <= t:
+                    self._last_alert_time[rule.name] = t
+                    alerts.append(rule)
+            elif was_active:
+                recoveries.append(rule)
 
-            if triggered and not was_active:
-                self._active_rules[rule.name] = True
-                now_ms = time.time() * 1000
-                last = self._last_alert_time.get(rule.name, 0)
-                if (now_ms - last) >= self._cooldown_ms:
-                    self._last_alert_time[rule.name] = now_ms
-                    alert = Alert(
-                        rule=rule.name,
-                        severity=rule.severity,
-                        reading=reading,
-                        history=list(self._history),
-                        timestamp=time.time(),
-                        process=self._process_name,
-                        state=self._sm.state(),
-                        message=f'Anomaly detected by rule "{rule.name}"',
-                    )
-                    self._alert_fn(alert)
-                    self._emitter.emit('alert', alert)
-
-            elif not triggered and was_active:
-                self._active_rules[rule.name] = False
-                self._emitter.emit('recovery', {
-                    'rule': rule.name,
-                    'reading': reading,
-                })
-
-            if self._active_rules.get(rule.name, False):
-                if rule.severity == 'critical':
-                    any_active_critical = True
-                elif rule.severity in ('warn', 'info'):
-                    any_active_warn = True
-
-        # Update state machine
+        active = [r for r in self._rules if self._active_rules.get(r.name, False)]
+        critical = any(r.severity == 'critical' for r in active)
+        warn = any(r.severity == 'warn' for r in active)
+        self._clean = 0 if critical or warn else self._clean + 1
         current = self._sm.state()
-        if current == 'dead':
-            return
+        if critical:
+            self._set_state('critical')
+        elif warn:
+            self._set_state('degraded')
+        elif self._clean >= self._recovery_readings:
+            self._set_state('healthy')
 
-        if any_active_critical:
-            if current in ('healthy', 'degraded'):
-                event = 'CRITICAL'
-                result = self._sm.send(event)
-                if _is_ok(result):
-                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
-        elif any_active_warn:
-            if current == 'healthy':
-                result = self._sm.send('WARN')
-                if _is_ok(result):
-                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
-            elif current == 'critical':
-                result = self._sm.send('DEGRADE')
-                if _is_ok(result):
-                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
-        else:
-            if current in ('degraded', 'critical'):
-                result = self._sm.send('RECOVER')
-                if _is_ok(result):
-                    self._emitter.emit('state_change', {'from': current, 'to': self._sm.state()})
+        for rule in alerts:
+            alert = Alert(rule=rule.name, severity=rule.severity, reading=reading, history=list(self._history),
+                          timestamp=t, process=self._process_name, state=self._sm.state(),
+                          message=f'Anomaly detected by rule "{rule.name}"')
+            self._alert_fn(alert)
+            self._emitter.emit('alert', alert)
+        for rule in recoveries:
+            info = {'rule': rule.name, 'reading': reading, 'severity': rule.severity, 'state': self._sm.state()}
+            self._emitter.emit('recovery', info)
+            if self._on_recovery:
+                self._on_recovery(info)
 
-    # ── Poll loop ─────────────────────────────────────────────────────────────
+    async def check(self) -> ProbeResult:
+        """One probe, by the same rules as the loop: while the circuit is open and its reset has not
+        passed nothing is probed (the reading says so and is not kept); after the reset one probe
+        decides. Until 29 Nov 2026 a manual check ignored the circuit, and the circuit waited by
+        the real clock only.
+        """
+        t = self._now_ms()
+        if self._cb_open:
+            if t < self._cb_reset_at:
+                return ProbeResult(value=None, response_ms=0, error=RuntimeError('circuit open'), timestamp=t / 1000)
+            reading = await self._probe()
+            self._history.append(reading)
+            self._emitter.emit('probe', reading)
+            if reading.error is not None:
+                self._cb_reset_at = t + self._cb_reset_ms
+                return reading
+            self._cb_open = False
+            self._consecutive_failures = 0
+            self._clean = 0
+            self._set_state('healthy')
+            self._evaluate_rules(reading, t)
+            return reading
+        reading = await self._probe()
+        self._history.append(reading)
+        self._emitter.emit('probe', reading)
+        self._consecutive_failures = self._consecutive_failures + 1 if reading.error is not None else 0
+        if self._consecutive_failures >= self._cb_threshold:
+            self._cb_open = True
+            self._cb_reset_at = t + self._cb_reset_ms
+            self._emitter.emit('circuit_open', {'failures': self._consecutive_failures})
+            self._set_state('dead')
+            return reading
+        self._evaluate_rules(reading, t)
+        return reading
 
     async def _poll_loop(self) -> None:
         while self._running:
-            # Circuit breaker check
-            if self._cb_open:
-                if self._cb_reset_at and time.monotonic() >= self._cb_reset_at:
-                    # Half-open: try one probe
-                    reading = await self._probe()
-                    self._emitter.emit('probe', reading)
-                    if reading.error is None:
-                        self._cb_open = False
-                        self._consecutive_failures = 0
-                        old = self._sm.state()
-                        self._sm.send('REVIVE')
-                        self._emitter.emit('state_change', {'from': old, 'to': 'healthy'})
-                    else:
-                        self._cb_reset_at = time.monotonic() + self._cb_reset_ms / 1000
-                else:
-                    await asyncio.sleep(self._interval_ms / 1000)
-                    continue
-            else:
-                reading = await self._probe()
-                self._emitter.emit('probe', reading)
-                self._history.append(reading)
-
-                # Check circuit breaker
-                if self._consecutive_failures >= self._cb_threshold:
-                    self._cb_open = True
-                    self._cb_reset_at = time.monotonic() + self._cb_reset_ms / 1000
-                    old = self._sm.state()
-                    self._sm.send('DEAD')
-                    self._emitter.emit('circuit_open', {'failures': self._consecutive_failures})
-                    self._emitter.emit('state_change', {'from': old, 'to': 'dead'})
-                else:
-                    self._evaluate_rules(reading)
-
+            await self.check()
             await asyncio.sleep(self._interval_ms / 1000)
-
-    # ── Public API ────────────────────────────────────────────────────────────
 
     def start(self) -> None:
         if self._running:
@@ -373,14 +366,6 @@ class BugDetector:
         if self._poll_task:
             self._poll_task.cancel()
             self._poll_task = None
-
-    async def check(self) -> ProbeResult:
-        """Manual one-shot probe."""
-        reading = await self._probe()
-        self._history.append(reading)
-        self._emitter.emit('probe', reading)
-        self._evaluate_rules(reading)
-        return reading
 
     def state(self) -> HealthState:
         return self._sm.state()

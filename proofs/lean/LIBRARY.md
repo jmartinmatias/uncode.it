@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 458 definitions and 888 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 480 definitions and 898 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper, task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline
+## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 92 definitions, 87 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 114 definitions, 97 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1901,6 +1901,47 @@ Theorems:
 - `dp_loaded_came_through`: A loaded value came out of the stages from one of the records, and its load did not fail.
 - `dp_dropped_not_loaded`: A record a stage drops is not loaded, and nothing is counted as failed for it.
 - Without a sentence (the name says it, or it is a helper step): `dp_enter_counts`, `dp_enter_keeps_going`, `dp_enter_seen`
+
+### bug-detector: alerts only on a met rule and never inside the cooldown, health follows the
+
+
+Definitions:
+
+- `BSev`
+- `BMode`
+- `BRule`
+- `BCfg`
+- `BHealth`
+- `BRuleSt`
+- `BSt`
+- `bStreak`
+- `bWin`
+- `bTriggered`
+- `bCool`
+- `bAlerts`: Whether rule `r` alerts on anomaly `a` at time `t`.
+- `bRecovers`
+- `bRuleNext`
+- `bRules`: Every rule on one reading: the new states, the rules that alert, the rules that recover.
+- `bActive`
+- `bHealth`
+- `bClean`
+- `BOut`
+- `bEval`: The rules on a reading, then the health.
+- `bStep`: One probe at `t`, or none while the circuit is open and the reset has not passed.
+- `bStart`
+
+Theorems:
+
+- `bd_alert_needs_the_rule`: An alert goes only from a rule whose condition is met: a plain rule on an anomaly, a consecutive one on `n` anomalies in a row, a windowed one on `thr` anomalies in its window.
+- `bd_cooldown_holds`: No alert inside the cooldown: a rule alerts only when it never did, or `cooldown` has passed since its last alert; and an alert sets its last time.
+- `bd_last_moves_only_on_alert`: Only an alert moves the last alert time.
+- `bd_recovery_after_active`: A recovery comes only from a rule that was active and no longer triggers.
+- `bd_health_follows_rules`: Health follows the active rules: critical while a critical rule is active, degraded while only warning rules are, and never healthy while either is.
+- `bd_open_circuit_waits`: While the circuit is open and the reset has not passed, nothing is probed and nothing changes.
+- `bd_failures_open_the_circuit`: `threshold` failed probes in a row open the circuit: the health is dead, no alert goes, and the next probe waits for the reset.
+- `bd_failed_retry_stays_dead`: A dead detector stays dead until a probe succeeds: a failed probe after the reset keeps the circuit open and only moves the next try.
+- `bd_dead_only_by_the_circuit`: Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.
+- Without a sentence (the name says it, or it is a helper step): `bd_eval_not_dead`
 
 ## Level 5: toolbox, kept-machine
 

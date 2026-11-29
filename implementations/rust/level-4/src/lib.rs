@@ -5,6 +5,7 @@
 
 pub mod api_gateway;
 pub mod auth_system;
+pub mod bug_detector;
 pub mod data_pipeline;
 pub mod event_bus;
 pub mod keeper;

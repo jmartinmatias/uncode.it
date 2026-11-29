@@ -30,6 +30,6 @@ const stage = (s: string) => {
     const dead = dp.deadLetters().map((d) => d.record as number).sort((a, b) => a - b);
     out.push(`${loaded.join(',')} | ${dead.join(',')} | ${st.processed} ${st.failed}`);
   }
-  process.stdout.write(JSON.stringify(out));
-  process.exit(0);
+  // Exit only once the output is written: a pipe takes 64 KB at a time.
+  process.stdout.write(JSON.stringify(out), () => process.exit(0));
 })();

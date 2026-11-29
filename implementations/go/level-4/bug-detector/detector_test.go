@@ -428,3 +428,70 @@ func TestBugDetectorRecovery(t *testing.T) {
 		t.Errorf("expected 1 recovery, got %d", recoveries)
 	}
 }
+
+// ─── Found while writing the bug detector's rules (29 Nov 2026) ───
+
+type fake struct {
+	t   time.Time
+	cur string
+	n   int
+}
+
+func (f *fake) probe(ctx context.Context) ProbeResult {
+	f.n++
+	if f.cur == "e" {
+		return ProbeResult{Err: fmt.Errorf("down")}
+	}
+	return ProbeResult{Value: f.cur}
+}
+
+func TestDeadWaitsForTheReset(t *testing.T) {
+	f := &fake{t: time.UnixMilli(0)}
+	d := New("x", f.probe, nil, nil, WithCircuitBreaker(2, 100), WithClock(func() time.Time { return f.t }))
+	f.cur = "e"
+	d.Check(context.Background())
+	d.Check(context.Background())
+	if d.State() != StateDead {
+		t.Fatalf("state %s", d.State())
+	}
+	probes := f.n
+	f.t, f.cur = time.UnixMilli(50), "ok"
+	d.Check(context.Background())
+	if f.n != probes || d.State() != StateDead {
+		t.Fatalf("probed before the reset: %d probes, state %s", f.n-probes, d.State())
+	}
+	f.t = time.UnixMilli(101)
+	d.Check(context.Background())
+	if d.State() != StateHealthy {
+		t.Fatalf("state %s after the reset", d.State())
+	}
+}
+
+func TestAPanickingRuleDoesNotTakeTheDetectorDown(t *testing.T) {
+	f := &fake{cur: "ok"}
+	rules := []DetectionRule{{Name: "bad", Severity: SeverityWarn, Check: func(ProbeResult) bool { panic("boom") }}}
+	d := New("x", f.probe, rules, nil)
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("the check's panic came out: %v", r)
+		}
+	}()
+	d.Check(context.Background())
+	if d.State() != StateHealthy {
+		t.Fatalf("state %s", d.State())
+	}
+}
+
+func TestARecoveredRuleKeepsItsCooldown(t *testing.T) {
+	f := &fake{t: time.UnixMilli(0)}
+	n := 0
+	rules := []DetectionRule{{Name: "r", Severity: SeverityWarn, Check: func(p ProbeResult) bool { return p.Value == "bad" }}}
+	d := New("x", f.probe, rules, func(Alert) { n++ }, WithCooldown(100*time.Millisecond), WithClock(func() time.Time { return f.t }))
+	for i, v := range []string{"bad", "ok", "bad"} {
+		f.t, f.cur = time.UnixMilli(int64(i)), v
+		d.Check(context.Background())
+	}
+	if n != 1 {
+		t.Fatalf("%d alerts inside the cooldown", n)
+	}
+}

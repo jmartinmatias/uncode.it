@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 77,
-  "theorems": 888,
-  "definitions": 458,
+  "bricks": 78,
+  "theorems": 898,
+  "definitions": 480,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -14341,6 +14341,408 @@
       "Uncode.L4.dFail",
       "Uncode.L4.dRun",
       "Uncode.L4.dStep"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L4/bug-detector",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "bug-detector",
+   "plain": "Alerts only on a met rule and never inside the cooldown, health follows the",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "BSev",
+     "full": "Uncode.L4.BSev",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "BMode",
+     "full": "Uncode.L4.BMode",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "BRule",
+     "full": "Uncode.L4.BRule",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BMode",
+      "Uncode.L4.BSev"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "BCfg",
+     "full": "Uncode.L4.BCfg",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRule"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "BHealth",
+     "full": "Uncode.L4.BHealth",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "BRuleSt",
+     "full": "Uncode.L4.BRuleSt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "BSt",
+     "full": "Uncode.L4.BSt",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BRuleSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bStreak",
+     "full": "Uncode.L4.bStreak",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRuleSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bWin",
+     "full": "Uncode.L4.bWin",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BMode",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bTriggered",
+     "full": "Uncode.L4.bTriggered",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BMode",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bStreak",
+      "Uncode.L4.bWin"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bCool",
+     "full": "Uncode.L4.bCool",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BRuleSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bAlerts",
+     "full": "Uncode.L4.bAlerts",
+     "says": "Whether rule `r` alerts on anomaly `a` at time `t`.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bCool",
+      "Uncode.L4.bTriggered"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bRecovers",
+     "full": "Uncode.L4.bRecovers",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bTriggered"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bRuleNext",
+     "full": "Uncode.L4.bRuleNext",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bAlerts",
+      "Uncode.L4.bStreak",
+      "Uncode.L4.bTriggered",
+      "Uncode.L4.bWin"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bRules",
+     "full": "Uncode.L4.bRules",
+     "says": "Every rule on one reading: the new states, the rules that alert, the rules that recover.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bAlerts",
+      "Uncode.L4.bRecovers",
+      "Uncode.L4.bRuleNext"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bActive",
+     "full": "Uncode.L4.bActive",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSev"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bHealth",
+     "full": "Uncode.L4.bHealth",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSev",
+      "Uncode.L4.bActive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bClean",
+     "full": "Uncode.L4.bClean",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSev",
+      "Uncode.L4.bActive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "BOut",
+     "full": "Uncode.L4.BOut",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "bEval",
+     "full": "Uncode.L4.bEval",
+     "says": "The rules on a reading, then the health.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bClean",
+      "Uncode.L4.bHealth",
+      "Uncode.L4.bRules"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bStep",
+     "full": "Uncode.L4.bStep",
+     "says": "One probe at `t`, or none while the circuit is open and the reset has not passed.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bStart",
+     "full": "Uncode.L4.bStart",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_alert_needs_the_rule",
+     "full": "Uncode.L4.bd_alert_needs_the_rule",
+     "says": "An alert goes only from a rule whose condition is met: a plain rule on an anomaly, a consecutive one on `n` anomalies in a row, a windowed one on `thr` anomalies in its window.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BMode",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bAlerts",
+      "Uncode.L4.bCool",
+      "Uncode.L4.bStreak",
+      "Uncode.L4.bTriggered",
+      "Uncode.L4.bWin"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_cooldown_holds",
+     "full": "Uncode.L4.bd_cooldown_holds",
+     "says": "No alert inside the cooldown: a rule alerts only when it never did, or `cooldown` has passed since its last alert; and an alert sets its last time.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bAlerts",
+      "Uncode.L4.bCool",
+      "Uncode.L4.bRuleNext",
+      "Uncode.L4.bStreak",
+      "Uncode.L4.bTriggered",
+      "Uncode.L4.bWin"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_last_moves_only_on_alert",
+     "full": "Uncode.L4.bd_last_moves_only_on_alert",
+     "says": "Only an alert moves the last alert time.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bAlerts",
+      "Uncode.L4.bRuleNext",
+      "Uncode.L4.bStreak",
+      "Uncode.L4.bTriggered",
+      "Uncode.L4.bWin"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_recovery_after_active",
+     "full": "Uncode.L4.bd_recovery_after_active",
+     "says": "A recovery comes only from a rule that was active and no longer triggers.",
+     "uses": [
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.bRecovers",
+      "Uncode.L4.bTriggered"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_health_follows_rules",
+     "full": "Uncode.L4.bd_health_follows_rules",
+     "says": "Health follows the active rules: critical while a critical rule is active, degraded while only warning rules are, and never healthy while either is.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BRule",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSev",
+      "Uncode.L4.bActive",
+      "Uncode.L4.bHealth"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_open_circuit_waits",
+     "full": "Uncode.L4.bd_open_circuit_waits",
+     "says": "While the circuit is open and the reset has not passed, nothing is probed and nothing changes.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_failures_open_the_circuit",
+     "full": "Uncode.L4.bd_failures_open_the_circuit",
+     "says": "`threshold` failed probes in a row open the circuit: the health is dead, no alert goes, and the next probe waits for the reset.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_failed_retry_stays_dead",
+     "full": "Uncode.L4.bd_failed_retry_stays_dead",
+     "says": "A dead detector stays dead until a probe succeeds: a failed probe after the reset keeps the circuit open and only moves the next try.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_eval_not_dead",
+     "full": "Uncode.L4.bd_eval_not_dead",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSev",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bActive",
+      "Uncode.L4.bClean",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bHealth",
+      "Uncode.L4.bRules"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_dead_only_by_the_circuit",
+     "full": "Uncode.L4.bd_dead_only_by_the_circuit",
+     "says": "Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bStep",
+      "Uncode.L4.bd_eval_not_dead"
      ]
     }
    ],

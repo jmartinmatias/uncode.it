@@ -566,6 +566,46 @@ async function run() {
     return r.error !== undefined && r.error.message.includes('not implemented')
   })
 
+  // -- Found while writing the bug detector's rules (29 Nov 2026) --
+
+  function clocked(rules: any[], opts: any = {}) {
+    let clock = 0, cur = ''
+    const alerts: any[] = []
+    const d = bugDetector({ type: 'function', fn: () => { if (cur === 'e') throw new Error('down'); return cur } }, rules,
+      (a) => alerts.push(a), { now: () => clock, ...opts } as any)
+    return { d, alerts, at: async (t: number, v: string) => { clock = t; cur = v; return d.check() } }
+  }
+
+  await test('a function target opens the circuit after the failures', async () => {
+    const { d, at } = clocked([], { circuitBreaker: { threshold: 2, resetMs: 100 } })
+    await at(0, 'e'); await at(1, 'e')
+    return d.state() === 'dead'
+  })
+
+  await test('a rule that recovered does not alert again inside its cooldown', async () => {
+    const { alerts, at } = clocked([{ name: 'r', severity: 'warn', check: (r: any) => r.value === 'bad' }], { cooldownMs: 100 })
+    await at(0, 'bad'); await at(1, 'ok'); await at(2, 'bad')
+    return alerts.length === 1
+  })
+
+  await test('critical goes to degraded when only a warning is left', async () => {
+    const { d, at } = clocked([
+      { name: 'c', severity: 'critical', check: (r: any) => r.value.includes('c') },
+      { name: 'w', severity: 'warn', check: (r: any) => r.value.includes('w') },
+    ])
+    await at(0, 'cw'); const first = d.state()
+    await at(1, 'w')
+    return first === 'critical' && d.state() === 'degraded'
+  })
+
+  await test('a windowed rule stays active while its window holds enough', async () => {
+    const { d, at } = clocked([{ name: 'r', severity: 'warn', check: (r: any) => r.value === 'bad', window: { size: 4, threshold: 2 } }])
+    let recovered = 0
+    d.on('recovery', () => { recovered++ })
+    await at(0, 'bad'); await at(1, 'bad'); await at(2, 'ok')
+    return d.state() === 'degraded' && recovered === 0
+  })
+
   // -- Summary --
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)

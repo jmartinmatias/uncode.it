@@ -12,6 +12,7 @@ package bugdetector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -116,6 +117,21 @@ func WithOnStateChange(fn func(from, to HealthState)) Option {
 	return func(b *BugDetector) { b.onStateChange = fn }
 }
 
+// WithClock sets the clock (added 29 Nov 2026): the cooldown and the circuit's reset are measured by it.
+func WithClock(now func() time.Time) Option {
+	return func(b *BugDetector) { b.now = now }
+}
+
+// WithRecoveryReadings sets how many clean readings in a row bring the health back to healthy
+// (added 29 Nov 2026; default 1).
+func WithRecoveryReadings(n int) Option {
+	return func(b *BugDetector) { b.recoveryReadings = n }
+}
+
+// ErrCircuitOpen is the error of a check made while the circuit is open and its reset has not passed:
+// nothing was probed.
+var ErrCircuitOpen = errors.New("circuit open")
+
 // WithOnRecovery sets the recovery callback.
 func WithOnRecovery(fn func(Alert)) Option {
 	return func(b *BugDetector) { b.onRecovery = fn }
@@ -125,10 +141,10 @@ func WithOnRecovery(fn func(Alert)) Option {
 type BugDetector struct {
 	mu sync.RWMutex
 
-	probeFn  func(context.Context) ProbeResult
-	alertFn  func(Alert)
-	rules    []DetectionRule
-	target   string
+	probeFn func(context.Context) ProbeResult
+	alertFn func(Alert)
+	rules   []DetectionRule
+	target  string
 
 	interval    time.Duration
 	cooldown    time.Duration
@@ -141,11 +157,17 @@ type BugDetector struct {
 
 	// state
 	history        []ProbeResult
-	consecutiveMap map[string]int   // rule name -> consecutive anomaly count
+	consecutiveMap map[string]int    // rule name -> consecutive anomaly count
 	windowMap      map[string][]bool // rule name -> window of results
 	lastAlertTime  map[string]time.Time
-	activeAlerts   map[string]*Alert // rules currently in alert state
-	cbFailures     int              // consecutive probe failures for circuit breaker
+	active         map[string]bool // rules whose condition is met
+	cbFailures     int             // consecutive probe failures for circuit breaker
+	cbOpen         bool
+	cbReopenAt     time.Time
+	clean          int // readings in a row with no warning or critical rule active
+
+	now              func() time.Time
+	recoveryReadings int
 
 	// L3 state machine
 	sm *statemachine.Machine[HealthState, HealthEvent, struct{}]
@@ -156,8 +178,8 @@ type BugDetector struct {
 	wg     sync.WaitGroup
 
 	// event system
-	eventMu   sync.RWMutex
-	listeners map[string][]listenerEntry
+	eventMu        sync.RWMutex
+	listeners      map[string][]listenerEntry
 	nextListenerID int
 }
 
@@ -169,20 +191,22 @@ type listenerEntry struct {
 // New creates a BugDetector that monitors the target using probeFn.
 func New(target string, probeFn func(context.Context) ProbeResult, rules []DetectionRule, alertFn func(Alert), opts ...Option) *BugDetector {
 	b := &BugDetector{
-		probeFn:        probeFn,
-		alertFn:        alertFn,
-		rules:          rules,
-		target:         target,
-		interval:       5 * time.Second,
-		cooldown:       60 * time.Second,
-		maxHistory:     100,
-		cbThreshold:    10,
-		cbResetMs:      300000,
-		consecutiveMap: make(map[string]int),
-		windowMap:      make(map[string][]bool),
-		lastAlertTime:  make(map[string]time.Time),
-		activeAlerts:   make(map[string]*Alert),
-		listeners:      make(map[string][]listenerEntry),
+		probeFn:          probeFn,
+		alertFn:          alertFn,
+		rules:            rules,
+		target:           target,
+		interval:         5 * time.Second,
+		cooldown:         60 * time.Second,
+		maxHistory:       100,
+		cbThreshold:      10,
+		cbResetMs:        300000,
+		consecutiveMap:   make(map[string]int),
+		windowMap:        make(map[string][]bool),
+		lastAlertTime:    make(map[string]time.Time),
+		active:           make(map[string]bool),
+		now:              time.Now,
+		recoveryReadings: 1,
+		listeners:        make(map[string][]listenerEntry),
 	}
 	for _, o := range opts {
 		o(b)
@@ -253,10 +277,9 @@ func (b *BugDetector) Stop() {
 }
 
 // Check performs a single manual probe.
+// Check probes once, by the same rules as the loop.
 func (b *BugDetector) Check(ctx context.Context) ProbeResult {
-	result := b.safeProbe(ctx)
-	b.processResult(result)
-	return result
+	return b.step(ctx)
 }
 
 // State returns the current health state.
@@ -295,7 +318,7 @@ func (b *BugDetector) RemoveRule(name string) {
 			delete(b.consecutiveMap, name)
 			delete(b.windowMap, name)
 			delete(b.lastAlertTime, name)
-			delete(b.activeAlerts, name)
+			delete(b.active, name)
 			return
 		}
 	}
@@ -358,27 +381,207 @@ func (b *BugDetector) tick() {
 	b.mu.RLock()
 	ctx := b.ctx
 	b.mu.RUnlock()
-
 	if ctx == nil {
 		return
 	}
+	b.step(ctx)
+}
 
-	// Check if dead (circuit breaker open).
-	if b.sm.State() == StateDead {
-		// Try half-open probe.
-		result := b.safeProbe(ctx)
-		if result.Err == nil {
-			b.sm.Send(EventRevive)
-			b.mu.Lock()
-			b.cbFailures = 0
-			b.mu.Unlock()
-			b.processResult(result)
+// step is one probe by the rules of the circuit. Until 29 Nov 2026 a dead detector probed on
+// every tick (the reset was never waited for), a check made by hand ignored the circuit, and the
+// time was the real clock only.
+func (b *BugDetector) step(ctx context.Context) ProbeResult {
+	t := b.now()
+	b.mu.RLock()
+	open, reopenAt := b.cbOpen, b.cbReopenAt
+	b.mu.RUnlock()
+	reset := time.Duration(b.cbResetMs) * time.Millisecond
+
+	if open {
+		if t.Before(reopenAt) {
+			return ProbeResult{Err: ErrCircuitOpen, Timestamp: t}
 		}
-		return
+		result := b.safeProbe(ctx)
+		b.keep(result)
+		if result.Err != nil {
+			b.mu.Lock()
+			b.cbReopenAt = t.Add(reset)
+			b.mu.Unlock()
+			return result
+		}
+		b.mu.Lock()
+		b.cbOpen, b.cbFailures, b.clean = false, 0, 0
+		b.mu.Unlock()
+		b.setState(StateHealthy)
+		b.evaluate(result, t)
+		return result
 	}
 
 	result := b.safeProbe(ctx)
-	b.processResult(result)
+	b.keep(result)
+	b.mu.Lock()
+	if result.Err != nil {
+		b.cbFailures++
+	} else {
+		b.cbFailures = 0
+	}
+	opened := b.cbFailures >= b.cbThreshold
+	if opened {
+		b.cbOpen, b.cbReopenAt = true, t.Add(reset)
+	}
+	b.mu.Unlock()
+	if opened {
+		b.emit("circuitOpen", nil)
+		b.setState(StateDead)
+		return result
+	}
+	b.evaluate(result, t)
+	return result
+}
+
+func (b *BugDetector) keep(result ProbeResult) {
+	b.mu.Lock()
+	b.history = append(b.history, result)
+	if len(b.history) > b.maxHistory {
+		b.history = b.history[1:]
+	}
+	b.mu.Unlock()
+	b.emit("probe", result)
+}
+
+var healthEvents = map[[2]HealthState]HealthEvent{
+	{StateHealthy, StateDegraded}: EventWarn, {StateHealthy, StateCritical}: EventCritical,
+	{StateDegraded, StateCritical}: EventCritical, {StateDegraded, StateHealthy}: EventRecover,
+	{StateCritical, StateDegraded}: EventWarn, {StateCritical, StateHealthy}: EventRecover,
+	{StateDead, StateHealthy}: EventRevive,
+}
+
+func (b *BugDetector) setState(to HealthState) {
+	from := b.sm.State()
+	if from == to {
+		return
+	}
+	ev, ok := healthEvents[[2]HealthState{from, to}]
+	if to == StateDead {
+		ev, ok = EventDie, true
+	}
+	if !ok {
+		return
+	}
+	b.sm.Send(ev)
+	if b.sm.State() != from {
+		b.emit("stateChange", [2]HealthState{from, to})
+		if b.onStateChange != nil {
+			b.onStateChange(from, to)
+		}
+	}
+}
+
+// safeCheck runs a rule's check; one that panics sees no anomaly (until 29 Nov 2026 the panic
+// took the detector down).
+func safeCheck(rule DetectionRule, result ProbeResult) (anomaly bool) {
+	defer func() {
+		if recover() != nil {
+			anomaly = false
+		}
+	}()
+	return rule.Check(result)
+}
+
+// evaluate runs every rule on one reading, then sets the health: the rules proved in Lean
+// (Level4.lean). Until 29 Nov 2026 a rule's cooldown was forgotten when it recovered, so a
+// flapping rule alerted on every return; and an info rule could count towards the health.
+func (b *BugDetector) evaluate(result ProbeResult, t time.Time) {
+	b.mu.Lock()
+	historyCopy := make([]ProbeResult, len(b.history))
+	copy(historyCopy, b.history)
+	var alerts, recoveries []DetectionRule
+	for _, rule := range b.rules {
+		anomaly := safeCheck(rule, result)
+		if anomaly {
+			b.consecutiveMap[rule.Name]++
+		} else {
+			b.consecutiveMap[rule.Name] = 0
+		}
+		var triggered bool
+		if rule.Window != nil {
+			window := append(b.windowMap[rule.Name], anomaly)
+			if len(window) > rule.Window.Size {
+				window = window[len(window)-rule.Window.Size:]
+			}
+			b.windowMap[rule.Name] = window
+			count := 0
+			for _, v := range window {
+				if v {
+					count++
+				}
+			}
+			triggered = count >= rule.Window.Threshold
+		} else if rule.Consecutive > 1 {
+			triggered = anomaly && b.consecutiveMap[rule.Name] >= rule.Consecutive
+		} else {
+			triggered = anomaly
+		}
+		was := b.active[rule.Name]
+		b.active[rule.Name] = triggered
+		if triggered {
+			last, ok := b.lastAlertTime[rule.Name]
+			if !ok || !t.Before(last.Add(b.cooldown)) {
+				b.lastAlertTime[rule.Name] = t
+				alerts = append(alerts, rule)
+			}
+		} else if was {
+			recoveries = append(recoveries, rule)
+		}
+	}
+	critical, warn := false, false
+	for _, rule := range b.rules {
+		if b.active[rule.Name] {
+			critical = critical || rule.Severity == SeverityCritical
+			warn = warn || rule.Severity == SeverityWarn
+		}
+	}
+	if critical || warn {
+		b.clean = 0
+	} else {
+		b.clean++
+	}
+	clean := b.clean
+	b.mu.Unlock()
+
+	switch {
+	case critical:
+		b.setState(StateCritical)
+	case warn:
+		b.setState(StateDegraded)
+	case clean >= b.recoveryReadings:
+		b.setState(StateHealthy)
+	}
+	state := b.sm.State()
+
+	for _, rule := range alerts {
+		alert := Alert{Rule: rule.Name, Severity: rule.Severity, Reading: result, History: historyCopy, Timestamp: t,
+			Process: b.target, State: state, Message: fmt.Sprintf("Rule %q triggered: %s severity", rule.Name, rule.Severity)}
+		b.emit("anomaly", alert)
+		b.emit("alert", alert)
+		if b.alertFn != nil {
+			func() {
+				defer func() { recover() }()
+				b.alertFn(alert)
+			}()
+		}
+	}
+	for _, rule := range recoveries {
+		recovery := Alert{Rule: rule.Name, Severity: rule.Severity, Reading: result, Timestamp: t,
+			Process: b.target, State: state, Message: fmt.Sprintf("Rule %q recovered", rule.Name)}
+		b.emit("recovery", recovery)
+		if b.onRecovery != nil {
+			func() {
+				defer func() { recover() }()
+				b.onRecovery(recovery)
+			}()
+		}
+	}
 }
 
 func (b *BugDetector) safeProbe(ctx context.Context) ProbeResult {
@@ -417,199 +620,4 @@ func (b *BugDetector) safeProbe(ctx context.Context) ProbeResult {
 			Timestamp:  time.Now(),
 		}
 	}
-}
-
-func (b *BugDetector) processResult(result ProbeResult) {
-	b.mu.Lock()
-
-	// Store in history.
-	b.history = append(b.history, result)
-	if len(b.history) > b.maxHistory {
-		b.history = b.history[1:]
-	}
-
-	// Track circuit breaker failures.
-	if result.Err != nil {
-		b.cbFailures++
-		if b.cbFailures >= b.cbThreshold {
-			b.mu.Unlock()
-			oldState := b.sm.State()
-			b.sm.Send(EventDie)
-			newState := b.sm.State()
-			if oldState != newState {
-				b.emit("circuitOpen", nil)
-				b.emit("stateChange", [2]HealthState{oldState, newState})
-				if b.onStateChange != nil {
-					b.onStateChange(oldState, newState)
-				}
-			}
-			return
-		}
-	} else {
-		b.cbFailures = 0
-	}
-
-	// Evaluate rules.
-	now := time.Now()
-	rules := make([]DetectionRule, len(b.rules))
-	copy(rules, b.rules)
-	historyCopy := make([]ProbeResult, len(b.history))
-	copy(historyCopy, b.history)
-
-	var alerts []Alert
-	var recoveries []Alert
-	anyActive := false
-	worstSeverity := SeverityInfo
-
-	for _, rule := range rules {
-		anomaly := rule.Check(result)
-
-		if anomaly {
-			b.consecutiveMap[rule.Name]++
-
-			// Window tracking.
-			if rule.Window != nil {
-				window := b.windowMap[rule.Name]
-				window = append(window, true)
-				if len(window) > rule.Window.Size {
-					window = window[1:]
-				}
-				b.windowMap[rule.Name] = window
-
-				count := 0
-				for _, v := range window {
-					if v {
-						count++
-					}
-				}
-				if count < rule.Window.Threshold {
-					continue // Window threshold not met.
-				}
-			} else if rule.Consecutive > 0 && b.consecutiveMap[rule.Name] < rule.Consecutive {
-				continue // Consecutive threshold not met.
-			}
-
-			// Check cooldown.
-			if lastTime, ok := b.lastAlertTime[rule.Name]; ok {
-				if now.Sub(lastTime) < b.cooldown {
-					anyActive = true
-					if compareSeverity(rule.Severity, worstSeverity) > 0 {
-						worstSeverity = rule.Severity
-					}
-					continue
-				}
-			}
-
-			alert := Alert{
-				Rule:      rule.Name,
-				Severity:  rule.Severity,
-				Reading:   result,
-				History:   historyCopy,
-				Timestamp: now,
-				Process:   b.target,
-				State:     b.sm.State(),
-				Message:   fmt.Sprintf("Rule %q triggered: %s severity", rule.Name, rule.Severity),
-			}
-			b.lastAlertTime[rule.Name] = now
-			b.activeAlerts[rule.Name] = &alert
-			alerts = append(alerts, alert)
-			anyActive = true
-			if compareSeverity(rule.Severity, worstSeverity) > 0 {
-				worstSeverity = rule.Severity
-			}
-		} else {
-			b.consecutiveMap[rule.Name] = 0
-
-			// Window tracking.
-			if rule.Window != nil {
-				window := b.windowMap[rule.Name]
-				window = append(window, false)
-				if len(window) > rule.Window.Size {
-					window = window[1:]
-				}
-				b.windowMap[rule.Name] = window
-			}
-
-			// Check for recovery.
-			if _, wasActive := b.activeAlerts[rule.Name]; wasActive {
-				recoveries = append(recoveries, Alert{
-					Rule:      rule.Name,
-					Severity:  rule.Severity,
-					Reading:   result,
-					Timestamp: now,
-					Process:   b.target,
-					State:     b.sm.State(),
-					Message:   fmt.Sprintf("Rule %q recovered", rule.Name),
-				})
-				delete(b.activeAlerts, rule.Name)
-				delete(b.lastAlertTime, rule.Name)
-			}
-		}
-	}
-
-	// Check if any rules still active.
-	if len(b.activeAlerts) > 0 {
-		anyActive = true
-		for _, a := range b.activeAlerts {
-			if compareSeverity(a.Severity, worstSeverity) > 0 {
-				worstSeverity = a.Severity
-			}
-		}
-	}
-
-	b.mu.Unlock()
-
-	// Emit probe event after releasing mu to avoid potential deadlock.
-	b.emit("probe", result)
-
-	// Update state machine based on worst severity.
-	oldState := b.sm.State()
-	if anyActive {
-		switch worstSeverity {
-		case SeverityCritical:
-			b.sm.Send(EventCritical)
-		case SeverityWarn:
-			b.sm.Send(EventWarn)
-		}
-	} else if len(recoveries) > 0 {
-		b.sm.Send(EventRecover)
-	}
-	newState := b.sm.State()
-
-	if oldState != newState {
-		b.emit("stateChange", [2]HealthState{oldState, newState})
-		if b.onStateChange != nil {
-			b.onStateChange(oldState, newState)
-		}
-	}
-
-	// Emit alerts.
-	for _, alert := range alerts {
-		alert.State = newState
-		b.emit("anomaly", alert)
-		b.emit("alert", alert)
-		if b.alertFn != nil {
-			func() {
-				defer func() { recover() }()
-				b.alertFn(alert)
-			}()
-		}
-	}
-
-	// Emit recoveries.
-	for _, recovery := range recoveries {
-		recovery.State = newState
-		b.emit("recovery", recovery)
-		if b.onRecovery != nil {
-			func() {
-				defer func() { recover() }()
-				b.onRecovery(recovery)
-			}()
-		}
-	}
-}
-
-func compareSeverity(a, b Severity) int {
-	order := map[Severity]int{SeverityInfo: 0, SeverityWarn: 1, SeverityCritical: 2}
-	return order[a] - order[b]
 }

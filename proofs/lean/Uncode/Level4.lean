@@ -1613,4 +1613,246 @@ theorem dp_dropped_not_loaded (c : DCfg) (st : DSt) (r : Nat) (h : dRun c.stages
 
 end datapipeline
 
+
+/-! ## bug-detector: alerts only on a met rule and never inside the cooldown, health follows the
+active rules, the circuit opens after the failures and waits
+
+A reading is the result of one probe: `none` when the probe failed, else the anomalies the rules
+see in it (rule `i` sees one when bit `i` is set). A rule is plain (it triggers on an anomaly),
+consecutive (on `n` anomalies in a row) or windowed (on `thr` anomalies among the last `size`
+readings). A rule that triggers sends an alert, unless it sent one less than the cooldown ago; a
+rule that stops triggering recovers. Health is `critical` while a critical rule is active, else
+`degraded` while a warning rule is active, else `healthy` after `recover` clean readings in a row
+(info rules do not change it). `threshold` failed probes in a row open the circuit: the health is
+`dead`, no probe is made until `reset` has passed, and then one probe decides: a reading closes the
+circuit, a failure waits again.
+-/
+
+section bugdetector
+
+inductive BSev where
+  | info
+  | warn
+  | critical
+  deriving DecidableEq
+
+inductive BMode where
+  | plain
+  | consec (n : Nat)
+  | window (size thr : Nat)
+
+structure BRule where
+  sev : BSev
+  mode : BMode
+
+structure BCfg where
+  rules : List BRule
+  cooldown : Nat
+  threshold : Nat
+  reset : Nat
+  recover : Nat
+
+inductive BHealth where
+  | healthy
+  | degraded
+  | critical
+  | dead
+  deriving DecidableEq
+
+structure BRuleSt where
+  streak : Nat
+  win : List Bool
+  active : Bool
+  last : Option Nat
+
+structure BSt where
+  rs : List BRuleSt
+  errs : Nat
+  isOpen : Bool
+  reopenAt : Nat
+  clean : Nat
+  health : BHealth
+
+def bStreak (s : BRuleSt) (a : Bool) : Nat := if a then s.streak + 1 else 0
+
+def bWin (r : BRule) (s : BRuleSt) (a : Bool) : List Bool :=
+  match r.mode with
+  | .window size _ => (s.win ++ [a]).drop ((s.win ++ [a]).length - size)
+  | _ => s.win
+
+def bTriggered (r : BRule) (s : BRuleSt) (a : Bool) : Bool :=
+  match r.mode with
+  | .plain => a
+  | .consec n => a && decide (n ≤ bStreak s a)
+  | .window _ thr => decide (thr ≤ ((bWin r s a).filter id).length)
+
+def bCool (c : BCfg) (s : BRuleSt) (t : Nat) : Bool :=
+  match s.last with
+  | none => true
+  | some l => decide (l + c.cooldown ≤ t)
+
+/-- Whether rule `r` alerts on anomaly `a` at time `t`. -/
+def bAlerts (c : BCfg) (r : BRule) (s : BRuleSt) (a : Bool) (t : Nat) : Bool := bTriggered r s a && bCool c s t
+
+def bRecovers (r : BRule) (s : BRuleSt) (a : Bool) : Bool := !bTriggered r s a && s.active
+
+def bRuleNext (c : BCfg) (r : BRule) (s : BRuleSt) (a : Bool) (t : Nat) : BRuleSt :=
+  ⟨bStreak s a, bWin r s a, bTriggered r s a, if bAlerts c r s a t then some t else s.last⟩
+
+/-- Every rule on one reading: the new states, the rules that alert, the rules that recover. -/
+def bRules (c : BCfg) (bits : List Bool) (t : Nat) : Nat → List BRule → List BRuleSt → List BRuleSt × List Nat × List Nat
+  | i, r :: rs, s :: ss =>
+    let rest := bRules c bits t (i + 1) rs ss
+    (bRuleNext c r s (bits.getD i false) t :: rest.1,
+     (if bAlerts c r s (bits.getD i false) t then [i] else []) ++ rest.2.1,
+     (if bRecovers r s (bits.getD i false) then [i] else []) ++ rest.2.2)
+  | _, _, _ => ([], [], [])
+
+def bActive (sev : BSev) : List BRule → List BRuleSt → Bool
+  | r :: rs, s :: ss => (r.sev == sev && s.active) || bActive sev rs ss
+  | _, _ => false
+
+def bHealth (c : BCfg) (rules : List BRule) (sts : List BRuleSt) (clean : Nat) (h : BHealth) : BHealth :=
+  if bActive .critical rules sts then .critical
+  else if bActive .warn rules sts then .degraded
+  else if c.recover ≤ clean then .healthy else h
+
+def bClean (rules : List BRule) (sts : List BRuleSt) (clean : Nat) : Nat :=
+  if bActive .critical rules sts || bActive .warn rules sts then 0 else clean + 1
+
+structure BOut where
+  probed : Bool
+  alerts : List Nat
+  recovered : List Nat
+
+/-- The rules on a reading, then the health. -/
+def bEval (c : BCfg) (st : BSt) (bits : List Bool) (t : Nat) : BSt × BOut :=
+  match bRules c bits t 0 c.rules st.rs with
+  | (sts, al, rc) =>
+    ({ st with rs := sts, clean := bClean c.rules sts st.clean,
+               health := bHealth c c.rules sts (bClean c.rules sts st.clean) st.health },
+     ⟨true, al, rc⟩)
+
+/-- One probe at `t`, or none while the circuit is open and the reset has not passed. -/
+def bStep (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool)) : BSt × BOut :=
+  if st.isOpen then
+    if t < st.reopenAt then (st, ⟨false, [], []⟩)
+    else match rd with
+      | none => ({ st with reopenAt := t + c.reset }, ⟨true, [], []⟩)
+      | some bits => bEval c { st with isOpen := false, errs := 0, health := .healthy, clean := 0 } bits t
+  else match rd with
+    | none =>
+      if c.threshold ≤ st.errs + 1 then
+        ({ st with errs := st.errs + 1, isOpen := true, reopenAt := t + c.reset, health := .dead }, ⟨true, [], []⟩)
+      else bEval c { st with errs := st.errs + 1 } [] t
+    | some bits => bEval c { st with errs := 0 } bits t
+
+def bStart (c : BCfg) : BSt := ⟨c.rules.map (fun _ => ⟨0, [], false, none⟩), 0, false, 0, 0, .healthy⟩
+
+/-- An alert goes only from a rule whose condition is met: a plain rule on an anomaly, a
+consecutive one on `n` anomalies in a row, a windowed one on `thr` anomalies in its window. -/
+theorem bd_alert_needs_the_rule (c : BCfg) (r : BRule) (s : BRuleSt) (a : Bool) (t : Nat)
+    (h : bAlerts c r s a t = true) :
+    (r.mode = .plain → a = true) ∧
+    (∀ n, r.mode = .consec n → a = true ∧ n ≤ s.streak + 1) ∧
+    (∀ size thr, r.mode = .window size thr → thr ≤ ((bWin r s a).filter id).length ∧ (bWin r s a).length ≤ size) := by
+  simp only [bAlerts, Bool.and_eq_true] at h
+  obtain ⟨ht, _⟩ := h
+  refine ⟨fun hm => by simpa [bTriggered, hm] using ht, fun n hm => ?_, fun size thr hm => ?_⟩
+  · simp only [bTriggered, hm, Bool.and_eq_true, decide_eq_true_eq] at ht
+    obtain ⟨ha, hn⟩ := ht
+    simp [bStreak, ha] at hn
+    exact ⟨ha, hn⟩
+  · simp only [bTriggered, hm, decide_eq_true_eq] at ht
+    refine ⟨ht, ?_⟩
+    simp only [bWin, hm, List.length_drop]
+    omega
+
+/-- No alert inside the cooldown: a rule alerts only when it never did, or `cooldown` has passed
+since its last alert; and an alert sets its last time. -/
+theorem bd_cooldown_holds (c : BCfg) (r : BRule) (s : BRuleSt) (a : Bool) (t : Nat)
+    (h : bAlerts c r s a t = true) :
+    (s.last = none ∨ ∃ l, s.last = some l ∧ l + c.cooldown ≤ t) ∧ (bRuleNext c r s a t).last = some t := by
+  refine ⟨?_, by simp [bRuleNext, h]⟩
+  simp only [bAlerts, Bool.and_eq_true] at h
+  obtain ⟨_, hc⟩ := h
+  unfold bCool at hc
+  split at hc
+  · exact Or.inl (by assumption)
+  · rename_i l hl; exact Or.inr ⟨l, hl, by simpa using hc⟩
+
+/-- Only an alert moves the last alert time. -/
+theorem bd_last_moves_only_on_alert (c : BCfg) (r : BRule) (s : BRuleSt) (a : Bool) (t : Nat)
+    (h : bAlerts c r s a t = false) : (bRuleNext c r s a t).last = s.last := by
+  simp [bRuleNext, h]
+
+/-- A recovery comes only from a rule that was active and no longer triggers. -/
+theorem bd_recovery_after_active (r : BRule) (s : BRuleSt) (a : Bool) (h : bRecovers r s a = true) :
+    s.active = true ∧ bTriggered r s a = false := by
+  simp only [bRecovers, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact ⟨h.2, h.1⟩
+
+/-- Health follows the active rules: critical while a critical rule is active, degraded while
+only warning rules are, and never healthy while either is. -/
+theorem bd_health_follows_rules (c : BCfg) (rules : List BRule) (sts : List BRuleSt) (n : Nat) (h : BHealth) :
+    (bActive .critical rules sts = true → bHealth c rules sts n h = .critical) ∧
+    (bActive .critical rules sts = false → bActive .warn rules sts = true → bHealth c rules sts n h = .degraded) ∧
+    (bHealth c rules sts n h = .healthy → bActive .critical rules sts = false ∧ bActive .warn rules sts = false ∨ h = .healthy) := by
+  refine ⟨fun hc => by simp [bHealth, hc], fun hc hw => by simp [bHealth, hc, hw], fun hh => ?_⟩
+  unfold bHealth at hh
+  by_cases hc : bActive .critical rules sts = true
+  · simp [hc] at hh
+  · by_cases hw : bActive .warn rules sts = true
+    · simp [hc, hw] at hh
+    · simp only [Bool.not_eq_true] at hc hw
+      exact Or.inl ⟨hc, hw⟩
+
+/-- While the circuit is open and the reset has not passed, nothing is probed and nothing changes. -/
+theorem bd_open_circuit_waits (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool))
+    (ho : st.isOpen = true) (ht : t < st.reopenAt) : bStep c st t rd = (st, ⟨false, [], []⟩) := by
+  simp [bStep, ho, ht]
+
+/-- `threshold` failed probes in a row open the circuit: the health is dead, no alert goes, and
+the next probe waits for the reset. -/
+theorem bd_failures_open_the_circuit (c : BCfg) (st : BSt) (t : Nat) (ho : st.isOpen = false)
+    (hn : c.threshold ≤ st.errs + 1) :
+    (bStep c st t none).1.isOpen = true ∧ (bStep c st t none).1.health = .dead ∧
+    (bStep c st t none).2.alerts = [] ∧ (bStep c st t none).1.reopenAt = t + c.reset := by
+  simp [bStep, ho, hn]
+
+/-- A dead detector stays dead until a probe succeeds: a failed probe after the reset keeps the
+circuit open and only moves the next try. -/
+theorem bd_failed_retry_stays_dead (c : BCfg) (st : BSt) (t : Nat) (ho : st.isOpen = true)
+    (ht : st.reopenAt ≤ t) :
+    bStep c st t none = ({ st with reopenAt := t + c.reset }, ⟨true, [], []⟩) := by
+  simp [bStep, ho, Nat.not_lt.mpr ht]
+
+theorem bd_eval_not_dead (c : BCfg) (st : BSt) (bits : List Bool) (t : Nat) (hh : st.health ≠ .dead) :
+    (bEval c st bits t).1.health ≠ .dead := by
+  unfold bEval bHealth
+  split
+  simp only
+  split
+  · simp
+  · split
+    · simp
+    · split
+      · simp
+      · exact hh
+
+/-- Only the circuit makes the detector dead: a probe with the circuit closed that does not open
+it leaves a detector that was not dead not dead. -/
+theorem bd_dead_only_by_the_circuit (c : BCfg) (st : BSt) (t : Nat) (rd : Option (List Bool))
+    (ho : st.isOpen = false) (hh : st.health ≠ .dead) (hs : (bStep c st t rd).1.isOpen = false) :
+    (bStep c st t rd).1.health ≠ .dead := by
+  unfold bStep at hs ⊢
+  simp only [ho, Bool.false_eq_true, if_false] at hs ⊢
+  split
+  · split
+    · rename_i hn; simp [hn] at hs
+    · exact bd_eval_not_dead c _ _ t hh
+  · exact bd_eval_not_dead c _ _ t hh
+
+end bugdetector
+
 end Uncode.L4
