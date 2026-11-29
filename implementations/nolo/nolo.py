@@ -419,6 +419,36 @@ def make_ask(src, model, live, used):
     return ask
 
 
+MAX_DEPTH = 100
+
+
+def too_deep(v):
+    """Whether a value read from outside nolo nests lists and objects more than MAX_DEPTH deep. Without
+    this bound a model reply or an effect result like [[[[...]]]] ran Python past its recursion limit
+    (29 Nov 2026), and the whole test failed instead of the reply being refused."""
+    todo = [(v, 0)]
+    while todo:
+        x, d = todo.pop()
+        if d > MAX_DEPTH:
+            return True
+        if isinstance(x, list):
+            todo.extend((y, d + 1) for y in x)
+        elif isinstance(x, dict):
+            todo.extend((y, d + 1) for y in x.values())
+    return False
+
+
+def load_outside(text, constants=True):
+    """JSON from a model or a command: the value, or ValueError when it is not JSON or nests too deep."""
+    try:
+        v = json.loads(text) if constants else json.loads(text, parse_constant=lambda c: None)
+    except RecursionError:
+        raise ValueError("nested too deep")
+    if too_deep(v):
+        raise ValueError("nested too deep")
+    return v
+
+
 def to_value(v):
     if isinstance(v, list):
         return tuple(to_value(x) for x in v)
@@ -467,7 +497,7 @@ def run_effect(src, name, payload, rid):
         return {"ok": False, "reason": f"the command ended with code {r.returncode}: {r.stderr.strip()[:200]}"}
     text = r.stdout.strip()[:4000]
     try:
-        result = json.loads(text, parse_constant=lambda c: None)
+        result = load_outside(text, constants=False)
     except ValueError:
         result = text
     return {"ok": True, "result": result}
@@ -487,7 +517,7 @@ def cmd_resolve(src, prefix, who, done, failed):
     try:
         if done is not None:
             try:
-                found = json.loads(done)
+                found = load_outside(done, constants=False)
             except ValueError:
                 found = done
             log = gate.done(src.rules, log, rid, at, {"resolved_by": who, "result": found})
@@ -652,11 +682,18 @@ def make_agent(src, a, model, live, used, runs):
                 reply = model.ask(agent_prompt(src, a, args, log))
             replies.append(reply.strip())
             try:
-                msg = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
-            except ValueError:
-                log.append("your reply was not one JSON object")
+                msg = load_outside(reply[reply.index("{"):reply.rindex("}") + 1])
+            except ValueError as err:
+                log.append(f"your reply was not one JSON object of at most {MAX_DEPTH} levels" if str(err) == "nested too deep"
+                           else "your reply was not one JSON object")
                 continue
             if "tool" in msg:
+                # A reply whose tool is not a name or whose arguments are not a list goes back to the model
+                # as a mistake, like a reply that is not JSON (29 Nov 2026: {"tool": "x", "args": true}
+                # raised a Python error inside the agent, reported as "<caller> cannot take string").
+                if not isinstance(msg["tool"], str) or not isinstance(msg.get("args", []), list):
+                    log.append('your reply must name a tool and give its arguments as a list: {"tool": "name", "args": [...]}')
+                    continue
                 name, targs = msg["tool"], [to_value(x) for x in msg.get("args", [])]
                 shown = f"{name}({', '.join(lunna.show(x) for x in targs)})"
                 if name not in a["uses"]:
@@ -1276,8 +1313,8 @@ def apply_ops(items, ops):
 
 def cmd_edit(path, ops_text, verify, model):
     try:
-        ops = json.loads(ops_text)
-    except json.JSONDecodeError as err:
+        ops = load_outside(ops_text)
+    except ValueError as err:
         raise LunnaError(f"the operations are not valid JSON: {err}")
     ops = ops if isinstance(ops, list) else [ops]
     with open(path, encoding="utf-8") as fh:
