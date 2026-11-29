@@ -187,8 +187,11 @@ class Toolbox:
     def stuck(self) -> List[dict]:
         """Calls left started with no outcome: the process died while the tool ran. They are not
         run again; a person finds out what happened and calls the keeper's resolve. (A call of a
-        repeatable tool with a key is asked again by the next call with that key instead.)"""
-        return [s for s in self.history() if s["status"] == "started"]
+        repeatable tool with a key is asked again by the next call with that key instead.)
+        A call that a live process on this machine is running right now is not listed: it is
+        busy, not stuck (keeper.running). Until 29 Nov 2026 it was, and two programs on one log
+        raised false "a person has to look" alarms about each other's calls."""
+        return [s for s in self.history() if s["status"] == "started" and keeper.running(self._path, s["id"]) is not True]
 
     # ---- inside ----
     def _ask_again(self, rid: str, tool: str, args: Any, key: str, at: Optional[str]) -> str:
@@ -198,6 +201,7 @@ class Toolbox:
             q = next(r for r in _gate.requests(self._rules, log) if r["id"] == rid)
             with _RUNNING_LOCK:
                 alive = (os.path.abspath(self._path), rid) in _RUNNING
+            alive = alive or keeper.running(self._path, rid) is True  # another live program is running it
             if q["status"] != "started" or alive:
                 return log
             self._refuse_unless_now(tool)

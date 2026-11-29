@@ -118,6 +118,13 @@ keeper.act(path, rules, prefix, effect, at=None, attempts=1, wait_ms=0) -> dict 
 keeper.resolve(path, rules, prefix, who, *, done=None, failed=None, at=None) -> dict
 keeper.requests(path, rules) / pending(path, rules) / find(path, rules, prefix) / audit(path, rules)
 keeper.lock_owner(path) -> dict | None ; keeper.clear_dead_lock(path) -> bool
+keeper.running(path, prefix, rules=None) -> True | False | None   # is a live process carrying the request out now?
+keeper.submit(inbox, who, what, rule, data=None, at=None) -> slip id        # on another machine; never touches the log
+keeper.slips(inbox) -> [{"id", "file", "slip"}] or [{"file", "problem"}]
+keeper.ingest(path, rules, inbox, accept=None, at=None) -> {"taken": [{"slip", "id"}], "refused": [{"file", "reason"}], "known": n}
+#   accept(slip) is given the slip {"who", "what", "rule", "data", "asked_at"} and returns None to take it,
+#   or a reason (text) to refuse it. It is called one slip at a time, so it may read the log and see the
+#   slips taken earlier in the same ingest. A slip taken becomes a request with data {"slip", "asked_at", "payload"}.
 keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 ```
 `rules` is a plain dict, the gate's: read a rules file with `json.load`. `prefix` is a request id or the start of one.

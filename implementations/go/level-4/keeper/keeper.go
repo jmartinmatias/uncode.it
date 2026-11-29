@@ -203,6 +203,30 @@ func pidAlive(pid int) bool {
 	return !zombie(pid)
 }
 
+func runningFile(path, id string) string {
+	if len(id) > 16 {
+		id = id[:16]
+	}
+	return path + ".running." + id
+}
+
+// Running says whether the request is being carried out right now by a live process: true when a
+// process on this machine that is still running started it, false when none is (it died, or nothing
+// runs it), nil when it was started on another machine. Added 29 Nov 2026: until then a call another
+// live program was running looked exactly like one left by a dead program.
+func Running(path, id string) *bool {
+	no := false
+	marker := runningFile(path, id)
+	owner := ownerOf(marker)
+	if owner == nil {
+		return &no
+	}
+	if owner.Alive != nil && !*owner.Alive {
+		os.Remove(marker)
+	}
+	return owner.Alive
+}
+
 // sweep removes what killed writers left of their own files, when that process is gone.
 func sweep(path string) {
 	dir, base := filepath.Split(path)
@@ -214,11 +238,20 @@ func sweep(path string) {
 		return
 	}
 	for _, e := range entries {
-		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing."} {
+		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing.", base + ".running."} {
 			if !strings.HasPrefix(e.Name(), prefix) {
 				continue
 			}
 			rest := strings.Split(e.Name()[len(prefix):], ".")
+			if strings.HasSuffix(prefix, ".running.") {
+				if len(rest) == 1 && len(rest[0]) == 16 { // a marker itself, left by a process that died after its outcome
+					if o := ownerOf(filepath.Join(dir, e.Name())); o != nil && o.Alive != nil && !*o.Alive {
+						os.Remove(filepath.Join(dir, e.Name()))
+					}
+					continue
+				}
+				rest = rest[1:] // <log>.running.<id>.<pid>.<hex>: a marker's own file
+			}
 			if pid, err := strconv.Atoi(rest[0]); len(rest) == 2 && err == nil && len(rest[1]) == 8 && !pidAlive(pid) {
 				os.Remove(filepath.Join(dir, e.Name()))
 			}
@@ -502,6 +535,10 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	})
 	if err != nil {
 		return Outcome{}, err
+	}
+	// Says, while the effect runs, which process is carrying it out (see Running).
+	if marker := runningFile(path, q.ID); func() bool { took, _ := take(marker); return took }() {
+		defer os.Remove(marker)
 	}
 	// An effect that panics has failed: that is an outcome to record, not the end of the program.
 	once := func() (result any, failure error) {

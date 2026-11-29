@@ -95,6 +95,10 @@ box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> s
 box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
 box.story(key_or_id) -> story   box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
 ```
+A story's fields: `id`, `who`, `key` (text or None), `tool`, `rule`, `args`, `status`, `asked_at`, `approved_by` (a list: a rule may need several approvers), `denied_by` (one name or None: one denial is final), `started_at`, `ended_at`, `result`, `reason` (text or None), `resolved_by` (one name or None). Times are text like `2026-11-29T10:00:00Z`.
+`stuck()` lists the calls left started by a process that is no longer running. A call that a live process on this machine is running right now is busy, not stuck, and is not listed (`keeper.running`); one started on another machine cannot be told and is listed. Until 29 Nov 2026 every started call was listed, and two programs on one log raised false alarms about each other's calls.
+The note names a process, not a thread: a thread that ends while running a call, inside a process that goes on (a Node.js worker that calls `process.exit`, say), leaves a note that says busy until that process ends. Python threads cannot be ended that way; a Go goroutine that ends removes its note.
+`only_if` is asked with no arguments: it cannot see which call it is asked about. A kept machine's `only_in` therefore binds a tool to one machine, so a program with one workflow per ticket uses one toolbox per ticket, and runs them at once itself (`run_allowed` only runs one toolbox's calls). Noted 29 Nov 2026 after the fourth outside user.
 The tool options are exactly `fn`, `rule`, `attempts`, `wait_ms` (milliseconds; the `wait` of the interface above), `repeatable` (True or left out) and `only_if` (a function of nothing: None or True for yes, a text or False for no); any other is refused. `fn` takes the args of the call. Everything refused raises `ToolboxError` with a sentence; a failure of the keeper underneath arrives as a `ToolboxError` too. The workflow events of a kept-machine are in the same log but not in `history()`: read those with `machine.events()` or `keeper.requests`.
 
 ## Where it exists
@@ -148,7 +152,7 @@ real log file with a new toolbox for every event, as after a restart. Every even
 key's requests with the same statuses, oldest first, and make the same number of attempts. In the
 test suite: 300 cases, about 1,300 events, all three languages agree on every one. A death is a
 real one in each language: Python, the tool raises KeyboardInterrupt; TypeScript, the call runs in
-a worker thread that the tool ends with `process.exit`; Go, in a goroutine that the tool ends with
+a child process that the tool ends with `process.exit` (a worker thread until 29 Nov 2026: see `stuck()` above); Go, in a goroutine that the tool ends with
 `runtime.Goexit`. Four faults planted in the Python toolbox were caught: asking again a tool that
 is not repeatable (13 of 300 cases disagreed), `only_if` ignored at the run (42), the old request
 left open when asking again (10), asking again when `only_if` says no (3, the weakest). Not part

@@ -8,7 +8,7 @@ Universal behavioral primitives that produce optimized implementations in any pr
 
 - **What you can use today:** 97 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
 - **What is proved:** the rules of 64 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, 4 of 11 at level 3 (gate, state-machine, queue, worker), 1 of 8 at level 4 (keeper) and 2 of 5 at level 5 (toolbox, kept-machine). 779 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
-- **What the review found:** 205 faults fixed, listed in `BUGS.md`: 72 failed the spec as it stood, 111 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
+- **What the review found:** 207 faults fixed, listed in `BUGS.md`: 74 failed the spec as it stood, 111 were choices where the spec was silent, 19 were wrong statements in the specs, 3 were missing parts.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
 
 ## What Is This?

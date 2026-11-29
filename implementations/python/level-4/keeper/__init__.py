@@ -28,7 +28,7 @@ import time
 import uuid
 from typing import Any, Callable, Optional, Tuple
 
-__all__ = ["KeeperError", "init", "open_log", "load", "save", "update", "lock_owner", "clear_dead_lock", "now", "request", "answer", "check", "run_command", "act", "resolve",
+__all__ = ["KeeperError", "init", "open_log", "load", "save", "update", "lock_owner", "clear_dead_lock", "running", "now", "request", "answer", "check", "run_command", "act", "resolve",
            "submit", "slips", "ingest",
            "requests", "pending", "find", "audit", "keygen", "read_key", "gate"]
 
@@ -44,6 +44,20 @@ OPEN = ("waiting", "allowed", "started")
 
 class KeeperError(Exception):
     pass
+
+
+# One KeeperError for every copy of this file that is loaded: the toolbox and the kept machine each
+# load the keeper by path, and until 29 Nov 2026 each copy had its own KeeperError, so
+# `except keeper.KeeperError` missed an error raised by another brick's copy (found by the fourth
+# outside user). The same is done for the result classes (BUGS row 198).
+import types as _types
+_shared = sys.modules.get("uncode_keeper_classes")
+if _shared is None:
+    _shared = _types.ModuleType("uncode_keeper_classes")
+    _shared.KeeperError = KeeperError
+    sys.modules["uncode_keeper_classes"] = _shared
+else:
+    KeeperError = _shared.KeeperError
 
 
 # ---- the file ----
@@ -255,13 +269,23 @@ def _sweep(path: str) -> None:
     """Remove what killed writers left of their own files (`<log>.lock.<pid>.<hex>`), when that
     process is gone. A live writer's own file is left alone."""
     folder, base = os.path.split(os.path.abspath(path))
-    for prefix in (base + ".lock.", base + ".lock.clearing."):
+    for prefix in (base + ".lock.", base + ".lock.clearing.", base + ".running."):
         try:
             names = os.listdir(folder)
         except OSError:
             return
         for name in names:
             rest = name[len(prefix):].split(".") if name.startswith(prefix) else []
+            if prefix.endswith(".running."):
+                if len(rest) == 1 and len(rest[0]) == 16:  # a marker itself, left by a process that died after its outcome
+                    owner = _owner(os.path.join(folder, name))
+                    if owner is not None and owner["alive"] is False:
+                        try:
+                            os.remove(os.path.join(folder, name))
+                        except OSError:
+                            pass
+                    continue
+                rest = rest[1:]  # <log>.running.<id>.<pid>.<hex>: a marker's own file
             if len(rest) == 2 and rest[0].isdigit() and len(rest[1]) == 8 and not _pid_alive(int(rest[0])):
                 try:
                     os.remove(os.path.join(folder, name))
@@ -412,6 +436,49 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
         return _gate(lambda: gate.start(rules, log, q["id"], now(log, at)))
 
     q = _find_in(rules, update(path, begin), prefix)
+    marker = _running_file(path, q["id"])
+    try:
+        _take(marker)  # says, while the effect runs, which process is carrying it out (see running)
+    except OSError:
+        marker = None
+    try:
+        return _act_started(path, rules, q, effect, at, attempts, wait_ms)
+    finally:
+        if marker:
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
+
+
+def _running_file(path: str, rid: str) -> str:
+    return f"{path}.running.{rid[:16]}"
+
+
+def running(path: str, prefix: str, rules=None) -> Optional[bool]:
+    """Whether the request is being carried out right now by a live process: True when a process on
+    this machine that is still running started it, False when none is (the process that started it
+    died, or nothing is running it), None when it was started on another machine and this one
+    cannot tell. A request left started with running False needs a person; with True it is only
+    busy. Added 29 Nov 2026: until then a call another live program was running looked exactly
+    like one left by a dead program (found by the fourth outside user)."""
+    rid = prefix
+    if rules is not None:
+        rid = find(path, rules, prefix)["id"]
+    marker = _running_file(path, rid)
+    owner = _owner(marker)
+    if owner is None:
+        return False
+    if owner["alive"] is False:
+        try:
+            os.remove(marker)  # left by a process that died
+        except OSError:
+            pass
+        return False
+    return owner["alive"]
+
+
+def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms) -> dict:
     tries, made = _whole_tries(attempts), 0
     while True:
         made += 1

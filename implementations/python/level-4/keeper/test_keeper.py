@@ -760,3 +760,14 @@ def test_a_lock_never_appears_without_its_owner_and_leftovers_of_the_dead_are_sw
     seen = []
     k.update(path, lambda log: seen.append(open(path + ".lock").read()) or log)
     assert json.loads(seen[0])["pid"] == me and sorted(os.listdir(folder)) == ["log.json"]
+
+
+def test_every_copy_of_the_keeper_raises_the_same_error():
+    """Until 29 Nov 2026 the toolbox's and the kept machine's copies of the keeper each had their own
+    KeeperError, so `except keeper.KeeperError` missed an error raised through another brick."""
+    spec = importlib.util.spec_from_file_location("another_keeper_copy", os.path.join(HERE, "__init__.py"))
+    other = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(other)
+    assert other is not k and other.KeeperError is k.KeeperError
+    with pytest.raises(k.KeeperError):
+        other.load("/no/such/log.json")

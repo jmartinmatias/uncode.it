@@ -572,7 +572,11 @@ func TestALockNeverAppearsWithoutItsOwnerAndLeftoversOfTheDeadAreSwept(t *testin
 	}
 	os.Remove(p + ".lock." + me + ".0badc0de")
 	var seen string
-	Update(p, func(log []chain.Link) ([]chain.Link, error) { data, _ := os.ReadFile(p + ".lock"); seen = string(data); return log, nil })
+	Update(p, func(log []chain.Link) ([]chain.Link, error) {
+		data, _ := os.ReadFile(p + ".lock")
+		seen = string(data)
+		return log, nil
+	})
 	if !strings.Contains(seen, `"pid":`+me) {
 		t.Fatalf("the lock held %q", seen)
 	}

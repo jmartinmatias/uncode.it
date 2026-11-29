@@ -477,3 +477,36 @@ def test_only_if_must_be_a_function_and_a_repeatable_call_is_not_asked_again_whe
     with pytest.raises(t.ToolboxError, match="is refused now"):
         box.call("note", 1, key="k")
     assert len(k.load(path)) == size and box.story("k")["status"] == "started" and ran == []
+
+
+def test_a_call_another_live_program_is_running_is_busy_not_stuck(path):
+    """Until 29 Nov 2026 stuck() listed every started call, also one another live program was running
+    right now, and two programs on one log raised false "a person has to look" alarms (found by the
+    fourth outside user). A repeatable call of another live program was also asked again under it."""
+    import signal
+    program = """
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("tb", sys.argv[1]); tb = importlib.util.module_from_spec(spec); spec.loader.exec_module(tb)
+box = tb.toolbox(sys.argv[2], {"free": {"approval": False}}, "agent:a", {"slow": {"fn": lambda a: time.sleep(30), "rule": "free", "repeatable": True}})
+box.call("slow", None, key="k")
+"""
+    child = subprocess.Popen([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), path])
+    try:
+        box = t.toolbox(path, RULES, "agent:a", {"slow": {"fn": lambda a: "ran here", "rule": "free", "repeatable": True}})
+        for _ in range(100):
+            if [s["status"] for s in box.history()] == ["started"]:
+                break
+            time.sleep(0.05)
+        story = box.history()[0]
+        assert story["status"] == "started" and k.running(path, story["id"]) is True
+        assert box.stuck() == []  # busy, not stuck
+        assert box.call("slow", None, key="k")["status"] == "started" and len(box.history()) == 1  # not asked again under it
+        child.send_signal(signal.SIGKILL)
+        child.wait()
+        assert k.running(path, story["id"]) is False and [s["id"] for s in box.stuck()] == [story["id"]]
+        assert box.call("slow", None, key="k")["status"] == "done"  # now it is left by a dead program: asked again
+        assert sorted(os.listdir(os.path.dirname(path))) == ["log.json"]
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()

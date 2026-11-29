@@ -14,8 +14,8 @@ A case: a tool (repeatable or not, under a free rule or one that needs ana's app
 to eight events on one key: a call (the tool's only_if saying yes or no; a limit of tries and which
 attempts succeed), the same call during which the process dies, ana approving or denying the
 newest request, a person resolving one left started. How a death is made: Python, the tool raises
-KeyboardInterrupt, which nothing catches; TypeScript, the call runs in a worker thread and the tool
-ends the thread with process.exit; Go, the call runs in its own goroutine and the tool ends it with
+KeyboardInterrupt, which nothing catches; TypeScript, the call runs in a child process and the tool
+ends the process with process.exit; Go, the call runs in its own goroutine and the tool ends it with
 runtime.Goexit. In each case the process (or thread) is gone and what it wrote stays. What a dying
 call tried is not compared: it is not in the log.
 """

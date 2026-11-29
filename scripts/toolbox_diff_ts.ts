@@ -1,9 +1,11 @@
 // The TypeScript toolbox on the cases of scripts/toolbox_diff.py: reads them as JSON, writes the answers as JSON.
-// A death: the call runs in a worker thread (scripts/toolbox_diff_ts_worker.ts), and the tool ends that thread
-// with process.exit, so nothing after the start is written, as when a process dies.
+// A death: the call runs in a child process (scripts/toolbox_diff_ts_worker.ts), and the tool ends that
+// process with process.exit, so nothing after the start is written. Until 29 Nov 2026 it was a worker
+// thread; but the keeper's note of who is running a call names a process, and a thread shares its
+// process's number, so a dead thread in a live process still looked busy. A process dies whole.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { spawnSync } from 'node:child_process';
 import * as keeper from '../implementations/typescript/level-4/keeper/index';
 import { toolbox, history, ToolboxError } from '../implementations/typescript/level-5/toolbox/index';
 
@@ -11,11 +13,11 @@ type Case = { rep: boolean; gated: boolean; events: string[] };
 const { work, rules, cases } = JSON.parse(readFileSync(0, 'utf8')) as { work: string; rules: keeper.Rules; cases: Case[] };
 const keyed = (path: string) => history(path, rules, 'agent:a').filter((s) => s.key === 'k');
 
-const die = (path: string, c: Case, now: boolean, limit: number): Promise<void> => new Promise((resolve, reject) => {
-  const w = new Worker(join(__dirname, 'toolbox_diff_ts_worker.ts'), { workerData: { path, rules, c, now, limit }, execArgv: process.execArgv });
-  w.on('exit', () => resolve());
-  w.on('error', reject);
-});
+const die = async (path: string, c: Case, now: boolean, limit: number): Promise<void> => {
+  const child = spawnSync(process.execPath, [...process.execArgv, join(__dirname, 'toolbox_diff_ts_worker.ts')],
+    { input: JSON.stringify({ path, rules, c, now, limit }), encoding: 'utf8' });
+  if (child.status !== 7) throw new Error(`the dying call did not die as planned: ${child.status} ${child.stderr}`);
+};
 
 async function main(): Promise<void> {
   const answers: string[][] = [];

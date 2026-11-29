@@ -160,6 +160,23 @@ function take(file: string): boolean {
   }
 }
 
+const runningFile = (path: string, id: string): string => `${path}.running.${id.slice(0, 16)}`;
+
+/** Whether the request is being carried out right now by a live process: true when a process on this
+ *  machine that is still running started it, false when none is (it died, or nothing runs it), null
+ *  when it was started on another machine. Added 29 Nov 2026: until then a call another live program
+ *  was running looked exactly like one left by a dead program. */
+export function running(path: string, id: string): boolean | null {
+  const marker = runningFile(path, id);
+  const owner = ownerOf(marker);
+  if (!owner) return false;
+  if (owner.alive === false) {
+    try { unlinkSync(marker); } catch { /* gone already */ }
+    return false;
+  }
+  return owner.alive;
+}
+
 /** Remove what killed writers left of their own files, when that process is gone. */
 function sweep(path: string): void {
   const dir = dirname(path), base = basename(path);
@@ -170,9 +187,16 @@ function sweep(path: string): void {
     return;
   }
   for (const name of names) {
-    for (const prefix of [base + '.lock.', base + '.lock.clearing.']) {
+    for (const prefix of [base + '.lock.', base + '.lock.clearing.', base + '.running.']) {
       if (!name.startsWith(prefix)) continue;
-      const rest = name.slice(prefix.length).split('.');
+      let rest = name.slice(prefix.length).split('.');
+      if (prefix.endsWith('.running.')) {
+        if (rest.length === 1 && rest[0].length === 16) { // a marker itself, left by a process that died after its outcome
+          if (ownerOf(join(dir, name))?.alive === false) { try { unlinkSync(join(dir, name)); } catch { /* gone already */ } }
+          continue;
+        }
+        rest = rest.slice(1); // <log>.running.<id>.<pid>.<hex>: a marker's own file
+      }
       if (rest.length === 2 && /^\d+$/.test(rest[0]) && rest[1].length === 8 && !pidAlive(Number(rest[0]))) {
         try { unlinkSync(join(dir, name)); } catch { /* gone already */ }
       }
@@ -326,6 +350,11 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
     return gate.start(rules, log, q.id, now(log, at));
   });
   const q = findIn(rules, started, prefix);
+  // Says, while the effect runs, which process is carrying it out (see running).
+  const marker = runningFile(path, q.id);
+  let marked = false;
+  try { marked = take(marker); } catch { /* the request still runs; running() then says false */ }
+  const unmark = (): void => { if (marked) { marked = false; try { unlinkSync(marker); } catch { /* gone already */ } } };
   // How many tries: a whole number, at least 1. Anything else is one try.
   const asked = tries?.attempts;
   const limit = typeof asked === 'number' && Number.isFinite(asked) && asked >= 1 ? Math.floor(asked) : 1;
@@ -335,6 +364,7 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
     let reason = (String((e as Error)?.message ?? e) || 'failed').slice(0, 300);
     if (made > 1) reason = `${reason.slice(0, 270)} (after ${made} attempts)`;
     update(path, (log) => gate.fail(rules, log, q.id, now(log, at), reason));
+    unmark();
     return limit === 1 ? { ok: false, reason } : { ok: false, reason, attempts: made };
   };
   const done = (result: unknown): Outcome => {
@@ -347,6 +377,7 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
       recorded = { result_not_recorded: `a ${typeof result} is not plain data` };
     }
     update(path, (log) => gate.done(rules, log, q.id, now(log, at), [recorded]));
+    unmark();
     return limit === 1 ? { ok: true, result: result ?? null } : { ok: true, result: result ?? null, attempts: made };
   };
   const isPromise = (v: unknown): v is Promise<unknown> => v !== null && typeof v === 'object' && typeof (v as { then?: unknown }).then === 'function';

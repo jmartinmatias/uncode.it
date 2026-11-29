@@ -225,7 +225,8 @@ func (b *Toolbox) askAgain(id, tool string, args any, key string, at ...string) 
 			if q.ID != id {
 				continue
 			}
-			if q.Status != gate.Started || isRunning(b.path+"\n"+id) {
+			live := keeper.Running(b.path, id)
+			if q.Status != gate.Started || isRunning(b.path+"\n"+id) || (live != nil && *live) {
 				return log, nil
 			}
 			if err := b.refuseUnlessNow(tool); err != nil {
@@ -386,7 +387,8 @@ func (b *Toolbox) Stuck() ([]Story, error) {
 	all, err := b.History()
 	var out []Story
 	for _, s := range all {
-		if s.Status == gate.Started {
+		// A call a live process on this machine is running right now is busy, not stuck (keeper.Running).
+		if live := keeper.Running(b.path, s.ID); s.Status == gate.Started && (live == nil || !*live) {
 			out = append(out, s)
 		}
 	}

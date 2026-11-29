@@ -171,7 +171,7 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   const askAgain = (id: string, tool: string, args: unknown, key: string, at?: string): string => {
     guard(() => keeper.update(path, (log: Chain) => {
       const q = gate.requests(rules, log).find((r) => r.id === id)!;
-      if (q.status !== 'started' || running.has(path + '\n' + id)) return log;
+      if (q.status !== 'started' || running.has(path + '\n' + id) || keeper.running(path, id) === true) return log;
       refuseUnlessNow(tool);
       const when = keeper.now(log, at);
       return gate.request(rules, gate.fail(rules, log, id, when, LEFT_STARTED), who, tool, kept.get(tool)!.rule, when, q.data);
@@ -217,7 +217,8 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
       if (found.length !== 1) throw new ToolboxError(`toolbox: ${found.length ? 'more than one' : 'no'} call of this toolbox has the key or id '${keyOrId}'`);
       return found[0];
     },
-    stuck: () => own().filter((s) => s.status === 'started'),
+    // A call a live process on this machine is running right now is busy, not stuck (keeper.running).
+    stuck: () => own().filter((s) => s.status === 'started' && keeper.running(path, s.id) !== true),
   };
 }
 
