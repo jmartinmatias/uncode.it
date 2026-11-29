@@ -15,9 +15,7 @@ Composes from L2: matcher (structural matching)
 
 from __future__ import annotations
 
-import itertools
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from functools import reduce
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple

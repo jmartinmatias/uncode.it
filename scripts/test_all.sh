@@ -9,11 +9,15 @@ PY=$(command -v python3 || command -v python)
 
 # Each group also runs the language's own static check (29 Nov 2026): tsx runs TypeScript without
 # looking at its types, and nothing ran go vet, gofmt or clippy, so 35 type errors (a pipe that took
-# no typed function, a test whose option was dropped) and a dozen lint faults had gone unseen.
+# no typed function, a test whose option was dropped) and a dozen lint faults had gone unseen; and
+# for Python, ruff runs pyflakes' checks.
 t_typescript() { npx tsc --noEmit -p . || { echo "typescript: the type check failed"; return 1; }
     for dir in implementations/typescript/level-*/*/; do
     if ls "$dir"*.test.ts >/dev/null 2>&1; then npx tsx "$dir"*.test.ts || return 1; fi; done; }
-t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio"; return 1; }
+t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
+    # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
+    command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
+    ruff check --select F -q implementations/python examples scripts verify || { echo "python: ruff found faults"; return 1; }
     "$PY" -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap \
     --ignore=implementations/python/level-3/queue --ignore=implementations/python/level-1/select || return 1
     # tap, select and queue share their names with other modules (select and queue with Python's own),

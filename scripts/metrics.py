@@ -139,7 +139,7 @@ def _load_report_scores() -> dict:
             continue
 
         # Detect language from filename or content
-        fname = report_file.stem.lower()
+        report_file.stem.lower()
 
         # Parse table rows: | primitive | ... | AVG | ... |
         # Look for lines like: | identity | 5.0 | 5.0 | 5.0 | 5.0 | 5.0 | **5.0** |
@@ -451,9 +451,9 @@ def generate_report(metrics: dict) -> str:
         avg_str = f"{avg:.2f}" if avg is not None else "N/A"
         lines.append(f"### {lang.capitalize()}")
         lines.append("")
-        lines.append(f"```")
+        lines.append("```")
         lines.append(f"  {_progress_bar(locked, total)}  avg: {avg_str}")
-        lines.append(f"```")
+        lines.append("```")
         lines.append("")
 
         # Per-level breakdown for this language

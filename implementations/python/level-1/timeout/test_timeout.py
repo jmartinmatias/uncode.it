@@ -342,7 +342,6 @@ class TestRealWorldScenarios:
         _retry_mod = importlib.util.module_from_spec(_retry_spec)
         _retry_spec.loader.exec_module(_retry_mod)
         retry_with_fixed_delay = _retry_mod.retry_with_fixed_delay
-        RetryOptions = _retry_mod.RetryOptions
         
         attempts = [0]
         

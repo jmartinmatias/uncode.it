@@ -2,8 +2,6 @@
 
 import pytest
 import sys
-import os
-import importlib
 from typing import Generator
 import asyncio
 

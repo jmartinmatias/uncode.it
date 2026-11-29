@@ -15,12 +15,10 @@ Sliding-window tracking:
 
 from __future__ import annotations
 
-import asyncio
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from functools import wraps
-from inspect import iscoroutinefunction
 from typing import Any, Callable, Dict, Optional, Tuple, TypeVar, Union
 import inspect
 

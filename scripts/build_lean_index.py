@@ -4,7 +4,6 @@
 The index is read from the Lean files themselves: every definition and theorem, with the plain
 sentence written above it. `--check` fails if the file on disk differs, so the index cannot drift.
 """
-import glob
 import os
 import re
 import sys

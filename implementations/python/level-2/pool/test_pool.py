@@ -6,7 +6,7 @@ import time
 
 from . import (
     Pool, AsyncPool, PoolOptions, PoolError, PoolTimeoutError,
-    pool, acquire, release,
+    pool,
 )
 
 

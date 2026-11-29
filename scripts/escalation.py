@@ -445,7 +445,7 @@ def cmd_check() -> int:
                 for dl in e.details.splitlines():
                     print(f"       {dl}")
 
-    print(f"\nRun 'python3 escalation.py escalate' to create GitHub issues.")
+    print("\nRun 'python3 escalation.py escalate' to create GitHub issues.")
     return 1
 
 

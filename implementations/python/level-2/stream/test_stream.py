@@ -3,9 +3,8 @@ Test suite for stream primitive - Lazy Infinite Sequences
 """
 
 import pytest
-from typing import List
 from stream import (
-    Stream, stream, take, repeat, range_stream, from_iterable,
+    stream, take, repeat, range_stream, from_iterable,
     fibonacci, primes, concat, iterate,
     map_stream, filter_stream
 )

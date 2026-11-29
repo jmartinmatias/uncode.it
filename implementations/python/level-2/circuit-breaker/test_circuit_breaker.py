@@ -7,11 +7,11 @@ import time
 import asyncio
 import sys
 import os
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import (
     CircuitBreaker, CircuitBreakerState, CircuitBreakerOptions,
-    CircuitBreakerError, CircuitBreakerOpenError,
+    CircuitBreakerOpenError,
     circuit_breaker, get_circuit_breaker, clear_circuit_breakers,
     BulkheadCircuitBreaker
 )

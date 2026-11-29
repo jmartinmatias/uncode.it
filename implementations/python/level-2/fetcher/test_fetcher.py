@@ -4,10 +4,8 @@ Test suite for fetcher primitive - Resilient Async Data Fetching
 
 import pytest
 import asyncio
-import json
 import time
-from unittest.mock import patch, Mock, AsyncMock
-from typing import Dict, Any
+from unittest.mock import patch
 
 from fetcher import (
     fetcher, retry, timeout, map_response, fallback, fetch_all,

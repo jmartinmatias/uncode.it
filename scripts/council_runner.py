@@ -99,8 +99,8 @@ def _init_api():
 
     if not api_key:
         print(f"{C.RED}ERROR: ANTHROPIC_API_KEY not found{C.RESET}")
-        print(f"  Set it via: export ANTHROPIC_API_KEY=sk-ant-...")
-        print(f"  Or put it in: ~/.config/anthropic/api_key")
+        print("  Set it via: export ANTHROPIC_API_KEY=sk-ant-...")
+        print("  Or put it in: ~/.config/anthropic/api_key")
         sys.exit(1)
 
     try:

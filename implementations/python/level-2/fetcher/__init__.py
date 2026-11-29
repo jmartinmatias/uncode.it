@@ -25,15 +25,13 @@ import os
 import random
 import socket
 import sys
-import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import (
-    Any, Awaitable, Callable, Dict, Generic, List, Literal,
+    Any, Awaitable, Callable, Dict, List, Literal,
     Optional, Tuple, TypeVar, Union,
 )
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 T = TypeVar('T')

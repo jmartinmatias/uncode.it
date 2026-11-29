@@ -18,7 +18,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Deque, Dict, List, Optional, TypeVar, Union,
+    Any, Callable, Deque, Dict, List, Optional,
 )
 
 # ─── Module loader ────────────────────────────────────────────────────────────
@@ -294,7 +294,7 @@ class BugDetector:
         critical = any(r.severity == 'critical' for r in active)
         warn = any(r.severity == 'warn' for r in active)
         self._clean = 0 if critical or warn else self._clean + 1
-        current = self._sm.state()
+        self._sm.state()
         if critical:
             self._set_state('critical')
         elif warn:

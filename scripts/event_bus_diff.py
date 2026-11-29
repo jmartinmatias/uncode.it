@@ -13,7 +13,6 @@ check that they agree.
 
 Request-reply, replay windows and history are outside the model.
 """
-import asyncio
 import json
 import os
 import random

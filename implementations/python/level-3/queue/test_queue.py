@@ -4,7 +4,7 @@ Test suite for queue primitive — Level 3
 
 import pytest
 import asyncio
-from queue import queue, Queue, QueueOptions
+from queue import queue, QueueOptions
 
 
 class TestPushConsume:

@@ -4,7 +4,7 @@ Test suite for emitter primitive - Event Emission Patterns
 
 import pytest
 import asyncio
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock
 from emitter import (
     Emitter, TypedEmitter, AsyncEmitter,
     emitter, on, emit, once

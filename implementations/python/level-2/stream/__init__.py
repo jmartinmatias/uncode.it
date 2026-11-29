@@ -6,11 +6,10 @@ enabling efficient processing of potentially infinite data streams.
 """
 
 from typing import (
-    Callable, TypeVar, Generic, Union, Optional, List, Iterator, 
-    Iterable, Any, Tuple
+    Callable, TypeVar, Generic, List, Iterator, 
+    Iterable, Tuple
 )
-from itertools import islice, count, repeat as itertools_repeat
-from abc import ABC, abstractmethod
+from itertools import islice
 
 T = TypeVar('T')
 U = TypeVar('U')

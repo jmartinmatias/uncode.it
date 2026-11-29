@@ -4,7 +4,6 @@ Tests for cache — Level 3 Python primitive.
 
 from __future__ import annotations
 
-import asyncio
 import sys
 import os
 import time

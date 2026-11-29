@@ -1,10 +1,8 @@
 """Tests for api-gateway — Level 4"""
 
-import asyncio
 import importlib.util
 import os
 import sys
-import time
 
 import pytest
 

@@ -18,9 +18,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
-import re
-import shutil
 import subprocess
 import sys
 import time
@@ -505,8 +502,8 @@ def generate_report(
 
     lines.append("## Summary")
     lines.append("")
-    lines.append(f"| Metric | Count |")
-    lines.append(f"|--------|-------|")
+    lines.append("| Metric | Count |")
+    lines.append("|--------|-------|")
     lines.append(f"| Total test runs | {total_tests} |")
     lines.append(f"| Pass | {total_pass} |")
     lines.append(f"| Fail | {total_fail} |")
@@ -754,7 +751,7 @@ def check_reasoning_coverage(verbose: bool = False) -> dict:
     pct = (covered / total * 100) if total > 0 else 0
 
     print(f"\n{'='*60}")
-    print(f"REASONING COVERAGE REPORT")
+    print("REASONING COVERAGE REPORT")
     print(f"{'='*60}")
     print(f"Code primitives:      {total}")
     print(f"Reasoning patterns:   {covered}")

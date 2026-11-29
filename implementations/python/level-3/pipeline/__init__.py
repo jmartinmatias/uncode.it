@@ -15,7 +15,7 @@ import importlib.util
 import os
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Callable, Coroutine, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional
 
 # ─── Load L2 modules via importlib (path has a dash) ──────────────────────────
 

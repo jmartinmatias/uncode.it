@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -282,7 +282,6 @@ class AsyncEmitter(Emitter):
 
     async def emit_async(self, event: str, data: Any = None) -> None:
         """Emit an event and ``await`` any async handlers."""
-        import asyncio
         import inspect
 
         for listener in self._listeners.get(event, [])[:]:

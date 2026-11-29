@@ -5,7 +5,7 @@ Send one input to multiple functions in parallel. Each function receives the sam
 input independently. The "broadcast" primitive. Inverse of join.
 """
 
-from typing import TypeVar, Callable, List, Any, Tuple, Union, Awaitable
+from typing import TypeVar, Callable, List, Any, Tuple, Awaitable
 import asyncio
 import inspect
 

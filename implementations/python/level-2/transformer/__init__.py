@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import itertools
 from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
 from functools import reduce
 from typing import (
     Any, Awaitable, Callable, Iterable, Iterator, List,

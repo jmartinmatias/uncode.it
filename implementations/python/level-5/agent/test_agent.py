@@ -355,7 +355,6 @@ class TestAgentProtocol:
     """Tool Protocol compliance."""
 
     def test_simple_tool_is_tool(self):
-        from typing import runtime_checkable
         t = SimpleTool(name='test', description='A test tool', _fn=lambda x: x)
         assert isinstance(t, _mod.Tool)
 

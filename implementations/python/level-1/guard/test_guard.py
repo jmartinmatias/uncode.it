@@ -8,8 +8,7 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import (
-    guard, guard_async, GuardCondition, GuardResult,
-    guard_not_none, guard_type, guard_range, guard_length
+    guard, guard_async, GuardCondition, guard_not_none, guard_type, guard_range, guard_length
 )
 
 

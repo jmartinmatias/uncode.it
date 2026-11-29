@@ -11,7 +11,7 @@ Exports:
 from __future__ import annotations
 
 import inspect
-from typing import Any, Awaitable, Callable, TypeVar, Union
+from typing import Awaitable, Callable, TypeVar, Union
 
 __all__ = ["fallback", "fallback_async"]
 

@@ -9,7 +9,6 @@ Tests derived from SPEC.md. Covers:
 import importlib.util
 import os
 
-import pytest
 
 # ---------------------------------------------------------------------------
 # Import module from __init__.py (directory name contains underscore)

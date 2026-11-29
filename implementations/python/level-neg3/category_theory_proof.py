@@ -103,7 +103,7 @@ for val in test_values:
         some_val.map(f) == Some(f(val))
     )
     prove(
-        f"Nothing.map(f) = Nothing",
+        "Nothing.map(f) = Nothing",
         Nothing().map(f) == Nothing()
     )
 

@@ -253,7 +253,7 @@ async def test_run_id_lookup():
     engine = task_engine()
     engine.define('simple', [Step(name='s', fn=lambda x: x)])
 
-    result = await engine.run('simple', 42)
+    await engine.run('simple', 42)
     runs = engine.list_runs()
     assert len(runs) == 1
 

@@ -27,7 +27,6 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 
@@ -877,7 +876,7 @@ def show_status(state: dict):
     # Recent history
     history = state.get("run_history", [])
     if history:
-        print(f"\nRecent activity (last 10):")
+        print("\nRecent activity (last 10):")
         for entry in history[-10:]:
             ts = entry.get("timestamp", "?")[:19]
             action = entry.get("action", "?")

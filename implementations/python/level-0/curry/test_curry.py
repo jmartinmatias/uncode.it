@@ -237,7 +237,6 @@ def test_curry_with_compose_pipeline():
     times2 = curry(multiply)(2)
 
     # Manual compose (f then g): compose(times2, add1)(5) = add1(times2(5)) = 11
-    import functools
 
     def compose(f, g):
         return lambda x: g(f(x))

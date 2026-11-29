@@ -14,7 +14,6 @@ Usage:
 """
 
 import argparse
-import json
 import logging
 import os
 import subprocess
@@ -449,7 +448,7 @@ def cmd_generate(args):
     log.info("Wrote %s (%d bytes)", scenarios_path, len(scenarios_content))
 
     log.info("Generation complete for %s at Level %d", primitive, level)
-    print(f"\nGenerated:")
+    print("\nGenerated:")
     print(f"  SPEC.md      -> {spec_path}")
     print(f"  SCENARIOS.md -> {scenarios_path}")
 

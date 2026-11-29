@@ -11,7 +11,7 @@ import time
 from uncode import keeper
 
 import harness
-from harness import Harness, Refused, report, scripted
+from harness import Harness, report, scripted
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = tempfile.mkdtemp(prefix="agent-harness-")

@@ -185,7 +185,7 @@ class Discoverer:
         """
         gaps: List[Gap] = []
         by_level = _group_by_level(primitives)
-        by_lang = _group_by_lang(primitives)
+        _group_by_lang(primitives)
         all_names = {p.name for p in primitives}
 
         # Missing level coverage

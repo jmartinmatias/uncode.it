@@ -10,9 +10,7 @@ Exports:
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import functools
 from typing import Any, Awaitable, Callable, Union
 
 __all__ = ["pipe", "pipe_async", "compose"]

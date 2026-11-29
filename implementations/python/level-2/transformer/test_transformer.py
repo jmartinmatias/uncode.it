@@ -6,8 +6,6 @@ import pytest
 import asyncio
 import time
 import json
-from unittest.mock import Mock, patch
-from concurrent.futures import ThreadPoolExecutor
 from transformer import (
     transform, pipe, batch, parallel, parallel_async, map_transformer,
     batch_parallel, ChainableTransformer, chainable,

@@ -10,7 +10,6 @@ Composes from L2: result, circuit-breaker, emitter
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import hmac
 import importlib.util
@@ -23,7 +22,7 @@ import uuid
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Dict, List, Optional, Protocol, Set, TypeVar, Union,
+    Any, Callable, Dict, List, Optional, Union,
 )
 
 # ─── Module loader ────────────────────────────────────────────────────────────

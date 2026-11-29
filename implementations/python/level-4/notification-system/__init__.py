@@ -19,10 +19,9 @@ import re
 import sys
 import time
 import uuid
-from collections import deque
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Dict, List, Optional, Set, TypeVar, Union,
+    Any, Callable, Dict, List, Optional, Union,
 )
 
 # ─── Module loader ────────────────────────────────────────────────────────────

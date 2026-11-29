@@ -18,8 +18,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Dict, List, Optional, Protocol, Set, Union,
-    runtime_checkable,
+    Any, Callable, Dict, List, Optional, Protocol, Set, runtime_checkable,
 )
 
 

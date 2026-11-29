@@ -3,16 +3,14 @@ Test suite for monitor primitive — Level 3 Python
 Poll-based system observer with threshold alerting.
 """
 
-import pytest
 import sys
 import os
 import time
-import threading
 
 # Add level-3/monitor to path so we can import it
 sys.path.insert(0, os.path.dirname(__file__))
 
-from monitor import monitor, Monitor, Threshold, Reading, Ok, Err
+from monitor import monitor, Threshold, Reading, Ok, Err
 
 
 class TestCheckOneShot:

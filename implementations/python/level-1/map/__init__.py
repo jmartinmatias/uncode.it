@@ -106,7 +106,7 @@ def map_async(
         An async function that transforms an iterable.
     """
     uses_index = _accepts_index(fn)
-    is_async = asyncio.iscoroutinefunction(fn)
+    asyncio.iscoroutinefunction(fn)
 
     async def _mapper(collection: Iterable[T]) -> list[U]:
         results: list[U] = []

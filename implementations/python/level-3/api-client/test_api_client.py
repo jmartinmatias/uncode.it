@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
 import sys
 import os
 from typing import Any, Dict, Optional

@@ -19,11 +19,10 @@ Pattern resolution order:
 
 from __future__ import annotations
 
-import builtins
 import re
 from dataclasses import dataclass
 from typing import (
-    Any, Callable, Dict, List, Optional, Tuple, Type, Union,
+    Any, Callable, List, Optional, Tuple, Union,
 )
 
 T = TypeVar = Any  # simplified for broad compatibility

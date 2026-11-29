@@ -5,10 +5,9 @@ Test suite for scheduler primitive - Task Scheduling
 import pytest
 import time
 import asyncio
-from unittest.mock import Mock
 from scheduler import (
     schedule, schedule_repeating, delay, async_delay,
-    Scheduler, CronScheduler, ScheduledTask, TaskCancelledException
+    Scheduler, CronScheduler, TaskCancelledException
 )
 
 class TestBasicScheduling:
@@ -20,7 +19,7 @@ class TestBasicScheduling:
         def test_task():
             executed['value'] = True
         
-        scheduled = schedule(test_task, 100)  # 100ms delay
+        schedule(test_task, 100)  # 100ms delay
         
         # Should not execute immediately
         assert executed['value'] is False
@@ -120,8 +119,8 @@ class TestSchedulerClass:
         def task2():
             results['task2'] = True
         
-        id1 = scheduler.schedule(task1, 100)
-        id2 = scheduler.schedule(task2, 150)
+        scheduler.schedule(task1, 100)
+        scheduler.schedule(task2, 150)
         
         assert len(scheduler.get_active_tasks()) == 2
         
@@ -155,7 +154,7 @@ class TestCronScheduler:
         def periodic_job():
             execution_count['value'] += 1
         
-        job_id = cron.add_job(periodic_job, 0.1, 'test_job')  # Every 100ms
+        cron.add_job(periodic_job, 0.1, 'test_job')  # Every 100ms
         cron.start()
         
         time.sleep(0.35)  # Should execute ~3 times
@@ -195,7 +194,7 @@ class TestAsyncTasks:
             await asyncio.sleep(0.01)
             executed['value'] = True
         
-        scheduled = schedule(async_task, 100)
+        schedule(async_task, 100)
         
         # Wait for execution
         await asyncio.sleep(0.2)

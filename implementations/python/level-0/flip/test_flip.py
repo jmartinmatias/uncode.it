@@ -205,7 +205,6 @@ def test_flip_with_bool_args():
 
 def test_flip_used_with_partial_for_map():
     """Apply a fixed value to many functions via flip."""
-    from functools import partial
 
     def power(base, exp):
         return base ** exp

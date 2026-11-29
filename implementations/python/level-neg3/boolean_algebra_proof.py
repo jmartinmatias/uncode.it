@@ -8,7 +8,6 @@ Exhaustive: tests all combinations of True/False.
 import sys
 sys.path.insert(0, str(__import__('pathlib').Path(__file__).parent.parent))
 
-from level_0.not_.index import not_  # noqa: E402 — adjust import path as needed
 
 # Minimal and/or using Python builtins until L0 imports are resolved
 def _and(a: bool, b: bool) -> bool: return a and b

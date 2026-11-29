@@ -10,7 +10,7 @@ import os
 # Add level-3/middleware to path so we can import it
 sys.path.insert(0, os.path.dirname(__file__))
 
-from middleware import middleware, compose_middleware, Middleware, Ok, Err, ok, err
+from middleware import middleware, compose_middleware, Ok, Err
 
 
 class TestBasicPassThrough:

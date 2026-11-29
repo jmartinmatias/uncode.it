@@ -1,6 +1,5 @@
 """Tests for notification-system — Level 4"""
 
-import asyncio
 import importlib.util
 import os
 import sys

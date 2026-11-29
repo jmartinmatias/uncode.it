@@ -5,7 +5,7 @@ Combine multiple values (typically from a split) into one result using a joiner 
 The "merge point" primitive. Inverse of split.
 """
 
-from typing import TypeVar, Callable, List, Any, Tuple
+from typing import TypeVar, Callable, List, Any
 
 A = TypeVar('A')
 B = TypeVar('B')

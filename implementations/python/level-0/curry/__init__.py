@@ -74,7 +74,7 @@ def curry(fn: Callable[..., Any]) -> Any:
         return fn
 
     def _make_curried(collected: tuple[Any, ...]) -> Callable[..., Any]:
-        remaining = arity - len(collected)
+        arity - len(collected)
 
         @functools.wraps(fn)
         def _curried(*args: Any) -> Any:

@@ -243,7 +243,7 @@ async def test_context_manager():
         destinations={'d': DestConfig(name='d', load=lambda x: loaded.append(x))},
     )
 
-    async with DataPipeline(config) as dp:
+    async with DataPipeline(config):
         await asyncio.sleep(0.1)
 
     assert loaded == [10]

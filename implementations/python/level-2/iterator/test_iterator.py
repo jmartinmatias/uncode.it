@@ -14,12 +14,7 @@ import os
 sys.path.insert(0, os.path.dirname(__file__))
 from __init__ import (
     IteratorExhausted,
-    IteratorProtocol,
     SequenceIterator,
-    MappedIterator,
-    FilteredIterator,
-    TakenIterator,
-    DroppedIterator,
     iterator,
     has_next,
     next_item,

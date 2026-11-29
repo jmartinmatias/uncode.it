@@ -266,9 +266,8 @@ def prepare_typescript(locked: list[dict], dry_run: bool = False) -> list[str]:
         level, prim = entry["level"], entry["primitive"]
         if impl_exists("typescript", level, prim):
             # Determine export name (camelCase)
-            export_name = snake(prim).replace("_", "")
+            snake(prim).replace("_", "")
             # Use * to re-export everything
-            rel_path = f"./level-{level}/{prim}/index.js"
             barrel_lines.append(
                 f"export * as {snake(prim)} from './level-{level}/{prim}/index.js';"
             )

@@ -14,10 +14,9 @@ Composes from L4: event-bus (philosophy events)
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from functools import reduce
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 
 # -- Types -------------------------------------------------------------------
@@ -295,7 +294,7 @@ class Philosopher:
         """
         system = self._require_system()
         questions: List[Question] = []
-        prim_map = {p.name: p for p in system.primitives}
+        {p.name: p for p in system.primitives}
         dep_graph = _build_dependent_graph(system.primitives)
 
         for prim in system.primitives:

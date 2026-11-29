@@ -168,13 +168,13 @@ Run the full factory: `python3 scripts/orchestrator.py build --auto`
 ```bash
 # Everything: TypeScript, Python, Go, Rust, lunna, nolo, the README count check and the Lean proofs.
 # A language whose toolchain is not installed is skipped and listed as SKIP.
-# Each language group runs its static check first: tsc (types), gofmt and go vet, clippy.
+# Each language group runs its static check first: tsc (types), ruff (pyflakes), gofmt and go vet, clippy.
 npm test
 
 # One or two languages only
 scripts/test_all.sh python go
 
-# Python needs: pip install pytest pytest-asyncio. TypeScript needs: npm ci.
+# Python needs: pip install pytest pytest-asyncio ruff. TypeScript needs: npm ci.
 
 # Compare what the languages answer on the same inputs
 python3 scripts/cross_verify.py --all

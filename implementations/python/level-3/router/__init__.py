@@ -16,7 +16,7 @@ import sys
 import os
 import importlib.util
 from typing import (
-    Any, Callable, Dict, Generic, List, Optional, Tuple, TypeVar, Union
+    Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 )
 
 # ─── Level-2 imports ──────────────────────────────────────────────────────────
@@ -70,7 +70,7 @@ _PARAM_RE = re.compile(r':([a-zA-Z_][a-zA-Z0-9_]*)')
 
 def _path_to_regex(template: str) -> re.Pattern:
     """Convert '/users/:id' to a regex with named groups."""
-    escaped = re.escape(template)
+    re.escape(template)
     # re.escape turns ':' into r'\:', we need to un-escape the colons that
     # precede param names after the escape.
     # Easier: escape everything EXCEPT the :param parts.
@@ -242,7 +242,6 @@ class Router:
 
     async def handle_async(self, input: Any) -> Result:
         """Async-aware handle: awaits coroutines returned by handlers."""
-        import asyncio
         import inspect
 
         match_result = self.match(input)

@@ -3,12 +3,8 @@ Test suite for matcher primitive - Pattern Matching & Case Expressions
 """
 
 import pytest
-import re
-from typing import Union
 from matcher import (
-    match, match_all, shape, PatternMatcher, MultiValueMatcher,
-    MatchError, ExhaustivenessError,
-    is_even, is_odd, is_positive, is_negative, is_zero,
+    match, match_all, shape, MatchError, is_even, is_odd, is_positive, is_negative, is_zero,
     is_empty, is_none, is_truthy, is_falsy,
     Patterns
 )
@@ -199,7 +195,6 @@ class TestRegexMatching:
         assert result == "user"
     
     def test_should_work_with_named_groups(self):
-        pattern = r'(?P<name>\w+)@(?P<domain>\w+\.\w+)'
         email = "alice@example.com"
         
         # Extract the username part

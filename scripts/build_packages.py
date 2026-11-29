@@ -112,7 +112,7 @@ def verify(found, tgz):
                 return f"{m.group(1)}{m.group(2)}{NAME}/{target}{m.group(2)}"
             return one
 
-        passed = files = 0
+        files = 0
         for level, name in found:
             folder = os.path.join(SRC, f"level-{level}", name)
             for test in sorted(f for f in os.listdir(folder) if f.endswith(".test.ts")):

@@ -14,9 +14,8 @@ Exports:
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, TypeVar, Union
 
 __all__ = [

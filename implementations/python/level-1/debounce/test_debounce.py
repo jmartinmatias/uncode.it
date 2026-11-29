@@ -2,7 +2,6 @@
 Tests for debounce primitive.
 """
 
-import pytest
 import time
 import sys
 import os

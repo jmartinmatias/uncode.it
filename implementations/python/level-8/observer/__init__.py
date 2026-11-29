@@ -15,7 +15,6 @@ Composes from L2: matcher (pattern detection)
 from __future__ import annotations
 
 import time
-from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import reduce
@@ -295,7 +294,6 @@ class Observer:
         insights: List[Insight] = []
         now = time.monotonic()
 
-        all_primitives = self._all_primitives()
 
         # Merge candidates: frequent patterns whose primitives share a tag
         for pat in self.merge_candidates():

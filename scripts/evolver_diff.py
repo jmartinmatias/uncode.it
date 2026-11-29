@@ -19,7 +19,6 @@ import random
 import shutil
 import subprocess
 import sys
-from fractions import Fraction
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")

@@ -109,7 +109,7 @@ def filter_async(
         An async function that filters an iterable.
     """
     uses_index = _accepts_index(predicate)
-    is_async = asyncio.iscoroutinefunction(predicate)
+    asyncio.iscoroutinefunction(predicate)
 
     async def _filterer(collection: Iterable[T]) -> list[T]:
         result: list[T] = []

@@ -4,12 +4,11 @@ Test suite for validator primitive - Composable Validation Chains
 
 import pytest
 import asyncio
-from typing import Any
 from validator import (
     validator, validate, and_validators, or_validators, map_validator,
     async_validator, validate_async, validate_all_errors, validate_all,
     min_length, max_length, is_positive, is_non_empty, matches_pattern,
-    Ok, Err, ValidationError
+    Ok, Err
 )
 
 class TestBasicValidator:

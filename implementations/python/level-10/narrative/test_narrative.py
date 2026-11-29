@@ -109,7 +109,7 @@ class TestChapters:
     def test_filter_chapters_by_status(self):
         n = Narrative()
         ch1 = n.open_chapter('A')
-        ch2 = n.open_chapter('B')
+        n.open_chapter('B')
         n.close_chapter(ch1.id)
         assert len(n.chapters(status=ChapterStatus.OPEN)) == 1
         assert len(n.chapters(status=ChapterStatus.CLOSED)) == 1

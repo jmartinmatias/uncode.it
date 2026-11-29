@@ -65,7 +65,7 @@ class TestPipelineFailure:
 
     @pytest.mark.asyncio
     async def test_pipeline_error_contains_stage_info(self):
-        p = (
+        (
             pipeline()
             .stage('double', lambda n: n * 2)
             .stage('fail', lambda _: (_ for _ in ()).throw(RuntimeError('fail here')))

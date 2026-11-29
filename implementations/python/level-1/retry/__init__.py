@@ -15,7 +15,7 @@ import inspect
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
+from typing import Awaitable, Callable, Optional, TypeVar, Union
 
 __all__ = [
     "retry",
