@@ -180,6 +180,23 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **With the lock no update is lost:** in whatever order the two take their steps, the file holds one record for each writer who finished. At most one writer is ever between loading and saving.
 - **Without the lock an update is lost:** there is an order of steps after which both have finished and the file holds one record.
 
+### Slips against the definition itself, and across languages (29 Nov 2026)
+Several machines share a log by slips: one keeps the log, the others write slips into a shared
+folder. The rules about taking them in are proved about `Uncode.L4.kIngest`.
+`scripts/slips_diff.py` runs that very definition, through Lean's interpreter
+(`proofs/lean/diff/SlipsDiff.lean`), beside `submit` and `ingest` in Python, TypeScript and Go on
+real folders and logs: up to twelve steps of writing one of six slips (the same slip may be
+written again, before or after it was taken in) or taking the inbox in. After every ingest the log
+must hold the same slips in the same order. In the test suite: 300 cases, about 2,000 steps, all
+three agree; the three name each slip the same; and a mixed run, where each step is made by Python
+or Go at random on one inbox and log, agrees on all 60 cases. Two faults planted in the Python
+keeper were caught: a slip already in the log taken again (61 of 300 cases disagreed), slips taken
+in the reverse order of their names (145).
+What this does not cover: the lock across machines. The keeper's lock is a file in the folder of
+the log and is meant for programs on one machine; on a folder shared over the network (NFS, SMB, a
+synced folder) its guarantees are those of that file system, and were not tested here. That is
+why other machines are meant to write slips, which need no lock, and not the log itself.
+
 ### Writers in three languages on one log (29 Nov 2026)
 `scripts/mixed_writers.py` puts Python, TypeScript and Go writers on the same log at once, as a
 real system would, and kills some of them at random moments. A long run: 9 writers, 12 waves, 36

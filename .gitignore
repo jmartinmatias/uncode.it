@@ -18,3 +18,4 @@ scripts/keeper_diff_go/keeper_diff_go
 scripts/machine_diff_go/machine_diff_go
 scripts/toolbox_diff_go/toolbox_diff_go
 scripts/mixed_writers/go/go
+scripts/slips_diff_go/slips_diff_go
