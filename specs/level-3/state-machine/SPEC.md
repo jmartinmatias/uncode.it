@@ -93,6 +93,7 @@ In Python (`uncode.state_machine`, or `brick(3, "state-machine")`):
 Scenario S5 writes `m.context().ready = true` and expects the next `send` to see it. This file says the context is mutable and does not say whether `context()` hands out the machine's own data or a copy. TypeScript and Go hand out a copy, so S5 cannot work there as written; Python hands out the machine's own dict.
 
 ### Fixed (each was reproduced before the fix)
+- **Go: the context was copied only at its top level** (29 Nov 2026). A map, slice or pointer inside it was shared by the configuration, the live context, the one `Reset` went back to, the one a failed move went back to, and `Snapshot`: after two increments of a counter held in a map, `Reset` kept 2 and the configuration's own map said 2; a move that failed after its action changed the map kept the change; a snapshot changed with the machine. Each is now a deep copy, as TypeScript and Python made already.
 - **TypeScript: names such as `toString` and `constructor` counted as defined states and events.** `can("toString")` said yes; an arrow to `"toString"` moved the machine into a state that does not exist; `initial: "constructor"` was accepted. Only a configuration's own entries count now.
 - **TypeScript and Python: `can` said yes and `send` then failed** for an arrow that points at a state the configuration does not define. Both now ask the same questions.
 - **Go: an arrow to an undefined state was taken.** The machine moved there and every later event failed. It is now refused and the machine stays where it was.

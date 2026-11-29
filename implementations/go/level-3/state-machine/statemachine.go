@@ -79,9 +79,9 @@ type Machine[S comparable, E comparable, C any] struct {
 func New[S comparable, E comparable, C any](cfg Config[S, E, C]) *Machine[S, E, C] {
 	m := &Machine[S, E, C]{
 		initial: cfg.Initial,
-		initCtx: cfg.Context,
+		initCtx: deepCopy(cfg.Context),
 		state:   cfg.Initial,
-		ctx:     cfg.Context,
+		ctx:     deepCopy(cfg.Context),
 		states:  cfg.States,
 	}
 	// Run entry effect for the initial state.
@@ -95,9 +95,9 @@ func New[S comparable, E comparable, C any](cfg Config[S, E, C]) *Machine[S, E, 
 func NewFromSnapshot[S comparable, E comparable, C any](cfg Config[S, E, C], snap Snapshot[S, C]) *Machine[S, E, C] {
 	m := &Machine[S, E, C]{
 		initial: cfg.Initial,
-		initCtx: cfg.Context,
+		initCtx: deepCopy(cfg.Context),
 		state:   snap.State,
-		ctx:     snap.Context,
+		ctx:     deepCopy(snap.Context),
 		states:  cfg.States,
 	}
 	return m
@@ -172,7 +172,7 @@ func (m *Machine[S, E, C]) Send(event E) (S, error) {
 func (m *Machine[S, E, C]) move(event E) (state S, info TransitionInfo[S, E], cbs []func(TransitionInfo[S, E]), err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	from, before := m.state, m.ctx
+	from, before := m.state, deepCopy(m.ctx)
 	defer func() {
 		if recover() != nil {
 			m.state, m.ctx = from, before
@@ -214,7 +214,7 @@ func (m *Machine[S, E, C]) Reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.state = m.initial
-	m.ctx = m.initCtx
+	m.ctx = deepCopy(m.initCtx)
 	if sc, ok := m.states[m.state]; ok && sc.Entry != nil {
 		sc.Entry(&m.ctx)
 	}
@@ -224,7 +224,7 @@ func (m *Machine[S, E, C]) Reset() {
 func (m *Machine[S, E, C]) Snapshot() Snapshot[S, C] {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Snapshot[S, C]{State: m.state, Context: m.ctx}
+	return Snapshot[S, C]{State: m.state, Context: deepCopy(m.ctx)} // a copy, as toJSON and to_json give (29 Nov 2026)
 }
 
 // OnTransition registers a callback invoked after every successful transition.
