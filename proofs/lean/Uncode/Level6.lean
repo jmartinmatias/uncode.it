@@ -284,4 +284,138 @@ theorem factory_levels_in_order (c : FaCfg) (lv : List Nat) (lvs : List (List Na
 
 end factory
 
+
+/-! ## evolver: the variant wins only by more than the threshold, a regression is a brick that drops
+by more than it, the history counts every experiment, a strategy is applied only after its last
+experiment was a win
+
+Scores are in hundredths. A build result is good or not and may have a score; it counts as its
+score, else 100 when good and 0 when not. An experiment's control and variant scores are the
+averages of their results (0 for none). The variant wins when it beats the control by more than
+the threshold, the control wins when it beats the variant by more than it, else it is a tie. A
+regression is a brick whose variant score is below its control score by more than the threshold.
+The history keeps every experiment of a hypothesis, in order; a strategy is applied only when the
+last experiment of its hypothesis was a win of the variant.
+-/
+
+section evolver
+
+structure EvRes where
+  brick : Nat
+  ok : Bool
+  score : Option Nat
+
+def evScore (r : EvRes) : Nat := r.score.getD (if r.ok then 100 else 0)
+
+def evSum : List EvRes → Nat
+  | [] => 0
+  | r :: rs => evScore r + evSum rs
+
+inductive EvWinner where
+  | control
+  | variant
+  | tie
+  deriving DecidableEq
+
+/-- `improvement × |control| × |variant|`, exactly: the variant's sum times the control's count less
+the control's sum times the variant's count (with an empty side counting as 0). -/
+def evGap (c v : List EvRes) : Int :=
+  if c.length = 0 ∧ v.length = 0 then 0
+  else if c.length = 0 then (evSum v : Int)
+  else if v.length = 0 then -(evSum c : Int)
+  else (evSum v : Int) * c.length - (evSum c : Int) * v.length
+
+/-- The scale of `evGap`: what one point of improvement is worth in it. -/
+def evScale (c v : List EvRes) : Int :=
+  if c.length = 0 ∧ v.length = 0 then 1
+  else if c.length = 0 then v.length
+  else if v.length = 0 then c.length
+  else (c.length : Int) * v.length
+
+def evWinner (thr : Nat) (c v : List EvRes) : EvWinner :=
+  if evGap c v > (thr : Int) * evScale c v then .variant
+  else if evGap c v < -((thr : Int) * evScale c v) then .control
+  else .tie
+
+def evRegressions (thr : Nat) (c v : List EvRes) : List Nat :=
+  c.filterMap fun r => match v.find? (·.brick == r.brick) with
+    | some w => if (evScore r : Int) - evScore w > thr then some r.brick else none
+    | none => none
+
+structure EvExp where
+  name : Nat
+  winner : EvWinner
+
+def evApply (hist : List EvExp) (name : Nat) : Bool :=
+  match (hist.filter (·.name == name)).getLast? with
+  | some e => e.winner == .variant
+  | none => false
+
+/-- The variant wins only by more than the threshold, and the control likewise: they never both
+win, and a gap within the threshold is a tie. -/
+theorem evolver_winner_needs_the_threshold (thr : Nat) (c v : List EvRes) :
+    (evWinner thr c v = .variant ↔ evGap c v > (thr : Int) * evScale c v) ∧
+    (evWinner thr c v = .control → evGap c v < -((thr : Int) * evScale c v)) ∧
+    (evWinner thr c v = .tie ↔ -((thr : Int) * evScale c v) ≤ evGap c v ∧ evGap c v ≤ (thr : Int) * evScale c v) := by
+  unfold evWinner
+  refine ⟨?_, ?_, ?_⟩
+  · constructor
+    · intro h; split at h
+      · assumption
+      · split at h <;> simp at h
+    · intro h; simp [h]
+  · intro h; split at h
+    · simp at h
+    · split at h
+      · assumption
+      · simp at h
+  · constructor
+    · intro h; split at h
+      · simp at h
+      · split at h
+        · simp at h
+        · omega
+    · intro ⟨h1, h2⟩
+      have : ¬ evGap c v > (thr : Int) * evScale c v := by omega
+      have : ¬ evGap c v < -((thr : Int) * evScale c v) := by omega
+      simp [*]
+
+/-- With the same results on both sides, the experiment is a tie. -/
+theorem evolver_same_is_tie (thr : Nat) (rs : List EvRes) : evWinner thr rs rs = .tie := by
+  unfold evWinner evGap evScale
+  by_cases h : rs.length = 0
+  · have : ¬ ((thr : Int) < 0) := by omega
+    simp [h, this]
+  · simp only [h, and_self, if_false]
+    have h1 : (evSum rs : Int) * rs.length - (evSum rs : Int) * rs.length = 0 := by omega
+    have h0 : (0 : Int) ≤ (thr : Int) * ((rs.length : Int) * rs.length) := by
+      exact_mod_cast Nat.zero_le (thr * (rs.length * rs.length))
+    rw [h1]
+    have : ¬ ((0 : Int) > (thr : Int) * ((rs.length : Int) * rs.length)) := by omega
+    have : ¬ ((0 : Int) < -((thr : Int) * ((rs.length : Int) * rs.length))) := by omega
+    simp [*]
+
+/-- A regression is a brick whose variant score is below its control score by more than the
+threshold. -/
+theorem evolver_regression_is_a_drop (thr : Nat) (c v : List EvRes) (b : Nat) (hb : b ∈ evRegressions thr c v) :
+    ∃ r ∈ c, ∃ w, v.find? (·.brick == r.brick) = some w ∧ r.brick = b ∧ (evScore r : Int) - evScore w > thr := by
+  unfold evRegressions at hb
+  rw [List.mem_filterMap] at hb
+  obtain ⟨r, hr, hm⟩ := hb
+  cases hf : v.find? (·.brick == r.brick) with
+  | none => simp [hf] at hm
+  | some w =>
+    simp only [hf] at hm
+    split at hm
+    · rename_i hd; simp at hm; exact ⟨r, hr, w, hf, hm, hd⟩
+    · simp at hm
+
+/-- A strategy is applied only when the last experiment of its hypothesis was a win of the variant;
+a later tie or loss withdraws it. -/
+theorem evolver_apply_needs_the_last_win (hist : List EvExp) (name : Nat) (e : EvExp) (he : e.name = name) :
+    evApply (hist ++ [e]) name = (e.winner == .variant) := by
+  simp [evApply, List.filter_append, he]
+
+end evolver
+
 end Uncode.L6

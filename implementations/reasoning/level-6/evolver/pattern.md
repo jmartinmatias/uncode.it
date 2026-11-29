@@ -52,3 +52,10 @@ Without these bounds, evolver is a positive feedback loop: it will always find s
 
 ## Antidote
 **constant** — When constant evolution creates instability, sometimes the right move is to freeze the current approach and commit to it fully, gaining depth instead of breadth.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level6.lean` (`evolver_*`) on a model; implementations are tested against them.
+- **A change wins only when it is clearly better,** by more than the margin; otherwise it is a tie.
+- **Measure the change for what it does, not for having run.**
+- **Name every part that got worse by more than the margin.**
+- **Adopt a change only while its latest trial was a win.**

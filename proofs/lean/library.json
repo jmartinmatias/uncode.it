@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 83,
-  "theorems": 938,
-  "definitions": 536,
+  "bricks": 84,
+  "theorems": 942,
+  "definitions": 546,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -16486,6 +16486,159 @@
       "Uncode.L6.FaState",
       "Uncode.L6.faBuild",
       "Uncode.L6.faBuildAll"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L6/evolver",
+   "level": "6",
+   "file": "Uncode/Level6.lean",
+   "title": "evolver",
+   "plain": "The variant wins only by more than the threshold, a regression is a brick that drops",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "EvRes",
+     "full": "Uncode.L6.EvRes",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "evScore",
+     "full": "Uncode.L6.evScore",
+     "says": "",
+     "uses": [
+      "Uncode.L6.EvRes"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "evSum",
+     "full": "Uncode.L6.evSum",
+     "says": "",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.evScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "EvWinner",
+     "full": "Uncode.L6.EvWinner",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "evGap",
+     "full": "Uncode.L6.evGap",
+     "says": "`improvement × |control| × |variant|`, exactly: the variant's sum times the control's count less the control's sum times the variant's count (with an empty side counting as 0).",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.evSum"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "evScale",
+     "full": "Uncode.L6.evScale",
+     "says": "The scale of `evGap`: what one point of improvement is worth in it.",
+     "uses": [
+      "Uncode.L6.EvRes"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "evWinner",
+     "full": "Uncode.L6.evWinner",
+     "says": "",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.EvWinner",
+      "Uncode.L6.evGap",
+      "Uncode.L6.evScale"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "evRegressions",
+     "full": "Uncode.L6.evRegressions",
+     "says": "",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.evScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "EvExp",
+     "full": "Uncode.L6.EvExp",
+     "says": "",
+     "uses": [
+      "Uncode.L6.EvWinner"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "evApply",
+     "full": "Uncode.L6.evApply",
+     "says": "",
+     "uses": [
+      "Uncode.L6.EvExp",
+      "Uncode.L6.EvWinner"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "evolver_winner_needs_the_threshold",
+     "full": "Uncode.L6.evolver_winner_needs_the_threshold",
+     "says": "The variant wins only by more than the threshold, and the control likewise: they never both win, and a gap within the threshold is a tie.",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.EvWinner",
+      "Uncode.L6.evGap",
+      "Uncode.L6.evScale",
+      "Uncode.L6.evWinner"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "evolver_same_is_tie",
+     "full": "Uncode.L6.evolver_same_is_tie",
+     "says": "With the same results on both sides, the experiment is a tie.",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.EvWinner",
+      "Uncode.L6.evGap",
+      "Uncode.L6.evScale",
+      "Uncode.L6.evSum",
+      "Uncode.L6.evWinner"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "evolver_regression_is_a_drop",
+     "full": "Uncode.L6.evolver_regression_is_a_drop",
+     "says": "A regression is a brick whose variant score is below its control score by more than the threshold.",
+     "uses": [
+      "Uncode.L6.EvRes",
+      "Uncode.L6.evRegressions",
+      "Uncode.L6.evScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "evolver_apply_needs_the_last_win",
+     "full": "Uncode.L6.evolver_apply_needs_the_last_win",
+     "says": "A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.",
+     "uses": [
+      "Uncode.L6.EvExp",
+      "Uncode.L6.EvWinner",
+      "Uncode.L6.evApply"
      ]
     }
    ],

@@ -249,6 +249,33 @@ async function run() {
        && typeof record.avgImprovement === 'number'
   })
 
+  // ---- Found while writing the evolver's rules (29 Nov 2026) ----
+
+  const scorer = (score: number) => (_l: string, _lv: number, prim: string) => agent({
+    name: `evaluator-${prim}`,
+    tools: [{ name: 'evaluate', description: 'evaluate', execute: () => ({ score, feedback: 'ok' }) }],
+    planner: { plan: () => [{ name: 's1', tool: 'evaluate', input: {} }] },
+  })
+
+  await test('a variant is scored by its evaluator, not given the lock threshold', async () => {
+    const evo = evolver(makeFactory(0.9))
+    const r = await evo.experiment({ name: 'worse', description: '', strategy: { builderOverride: betterBuilder(), evaluatorOverride: scorer(0.3) } })
+    return Math.abs(r.variantScore - 0.3) < 1e-9 && r.winner === 'control'
+  })
+
+  await test('a gap of exactly the threshold is a tie', async () => {
+    const evo = evolver(makeFactory(0.7), { regressionThreshold: 0.1 })
+    const r = await evo.experiment({ name: 'edge', description: '', strategy: { builderOverride: betterBuilder(), evaluatorOverride: scorer(0.8) } })
+    return r.winner === 'tie'
+  })
+
+  await test('apply gives the winning strategy itself', async () => {
+    const evo = evolver(makeFactory(0.2))
+    const strategy = { builderOverride: betterBuilder(), evaluatorOverride: scorer(0.95), maxRetries: 2 }
+    await evo.experiment({ name: 'win', description: '', strategy })
+    return evo.apply('win') === strategy
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

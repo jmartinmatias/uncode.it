@@ -16,7 +16,7 @@ import { agent, type Agent, type ToolConfig } from '../../level-5/agent/agent'
 import { taskEngine, type TaskEngine, type StepDefinition } from '../../level-4/task-engine/task-engine'
 import { dataPipeline, type DataPipeline, type DataPipelineConfig } from '../../level-4/data-pipeline/data-pipeline'
 import { bugDetector, type BugDetector, type DetectionRule } from '../../level-4/bug-detector/bug-detector'
-import { type Factory, type BuildResult } from '../factory/factory'
+import { factory as makeFactory, type Factory, type BuildResult, type FactoryConfig } from '../factory/factory'
 
 // ---- Types ----------------------------------------------------------------
 
@@ -63,10 +63,18 @@ export interface EvolverConfig {
   testPrimitives?: string[]
   /** Regression detection sensitivity. Default 0.1. */
   regressionThreshold?: number
+  /**
+   * The factory's config (added 29 Nov 2026). With it, the control and the variant are built by
+   * fresh factories, the variant's with the hypothesis's overrides; without it the control is the
+   * given factory and a variant can be built only through its builder override.
+   */
+  factoryConfig?: FactoryConfig
 }
 
 export interface Evolver {
   experiment(hypothesis: Hypothesis): Promise<ExperimentResult>
+  /** Score an experiment whose builds were made, and keep it in the history (added 29 Nov 2026). */
+  record(hypothesis: Hypothesis, controlResults: BuildResult[], variantResults: BuildResult[]): ExperimentResult
   analyze(): StrategyRecord[]
   apply(winnerName: string): StrategyConfig | null
 }
@@ -74,7 +82,12 @@ export interface Evolver {
 // ---- Implementation -------------------------------------------------------
 
 /** Create a self-improvement engine that evolves the factory. */
+// Scores are compared with this slack, so a difference that is the threshold up to float rounding
+// is a tie.
+const EPS = 1e-9
+
 export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): Evolver {
+  const strategies = new Map<string, StrategyConfig>()
   const {
     testLang = 'typescript',
     testLevel = 0,
@@ -130,7 +143,7 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
       if (vr) {
         const controlScore = cr.score ?? (cr.ok ? 1 : 0)
         const variantScore = vr.score ?? (vr.ok ? 1 : 0)
-        if (controlScore - variantScore > regressionThreshold) {
+        if (controlScore - variantScore > regressionThreshold + EPS) {
           regressions.push(
             `Regression in ${cr.primitive}: ${(controlScore * 100).toFixed(0)}% -> ${(variantScore * 100).toFixed(0)}%`
           )
@@ -210,46 +223,54 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
       let controlResults: BuildResult[] = []
       let variantResults: BuildResult[] = []
 
+      // The control and the variant. Until 29 Nov 2026 a variant with a builder override was never
+      // evaluated (any build that ran scored the lock threshold, 0.8), its evaluator override was
+      // ignored, and a variant without one was the control again (the factory skips locked bricks).
+      const buildAll = async (f: Factory) => {
+        const out: BuildResult[] = []
+        for (const prim of testPrimitives) out.push(await f.build(testLang, testLevel, prim))
+        return out
+      }
+      const fc = config.factoryConfig
+      const variantFactory = fc ? makeFactory({
+        ...fc,
+        ...(strategy.builderOverride ? { builderAgent: strategy.builderOverride } : {}),
+        ...(strategy.evaluatorOverride ? { evaluatorAgent: strategy.evaluatorOverride } : {}),
+        ...(strategy.maxRetries !== undefined ? { maxRetries: strategy.maxRetries } : {}),
+        ...(strategy.lockThreshold !== undefined ? { lockThreshold: strategy.lockThreshold } : {}),
+      }) : null
       const steps: StepDefinition[] = [
         {
           name: 'run-control',
           fn: async () => {
-            // Run the factory with current config (control)
-            const results: BuildResult[] = []
-            for (const prim of testPrimitives) {
-              const r = await factoryInstance.build(testLang, testLevel, prim)
-              results.push(r)
-            }
-            controlResults = results
-            return results
+            controlResults = await buildAll(fc ? makeFactory(fc) : factoryInstance)
+            return controlResults
           },
         },
         {
           name: 'run-variant',
           fn: async () => {
-            // Run with variant strategy
-            // We simulate the variant by creating builds with overridden agents
+            if (variantFactory) {
+              variantResults = await buildAll(variantFactory)
+              return variantResults
+            }
+            if (!strategy.builderOverride) {
+              // Without factoryConfig and a builder override the strategy cannot be applied: the
+              // variant is the given factory's build again (give factoryConfig to test the strategy).
+              variantResults = await buildAll(factoryInstance)
+              return variantResults
+            }
             const results: BuildResult[] = []
             for (const prim of testPrimitives) {
-              // Use variant strategy's overrides if available
-              if (strategy.builderOverride) {
-                const builderAgent = strategy.builderOverride(testLang, testLevel, prim)
-                const buildResult = await builderAgent.run(`build ${prim}`)
-                results.push({
-                  ok: buildResult.ok,
-                  lang: testLang,
-                  level: testLevel,
-                  primitive: prim,
-                  code: typeof buildResult.result === 'string' ? buildResult.result : JSON.stringify(buildResult.result),
-                  score: buildResult.ok ? (strategy.lockThreshold ?? 0.8) : 0,
-                  error: buildResult.error,
-                  attempts: 1,
-                })
-              } else {
-                // Fallback: use factory with same config
-                const r = await factoryInstance.build(testLang, testLevel, prim)
-                results.push(r)
+              const built = await strategy.builderOverride(testLang, testLevel, prim).run(`build ${prim}`)
+              const code = typeof built.result === 'string' ? built.result : JSON.stringify(built.result)
+              let score: number | undefined
+              if (built.ok && strategy.evaluatorOverride) {
+                const evaluated = await strategy.evaluatorOverride(testLang, testLevel, prim).run(`evaluate code: ${code}`)
+                const s = evaluated.ok ? (evaluated.result as { score?: unknown } | undefined)?.score : undefined
+                score = typeof s === 'number' ? s : 0
               }
+              results.push({ ok: built.ok, lang: testLang, level: testLevel, primitive: prim, code, score, error: built.error, attempts: 1 })
             }
             variantResults = results
             return results
@@ -258,34 +279,31 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
       ]
 
       engine.define(workflowName, steps)
-      await engine.run(workflowName, {})
+      const run = await engine.run(workflowName, {})
+      if (run.kind === 'err') throw run.error instanceof Error ? run.error : new Error(String(run.error))
+      return evolverInstance.record(hypothesis, controlResults, variantResults)
+    },
 
-      // Score both
+    record(hypothesis: Hypothesis, controlResults: BuildResult[], variantResults: BuildResult[]): ExperimentResult {
+      const { name } = hypothesis
       const controlScore = scoreResults(controlResults)
       const variantScore = scoreResults(variantResults)
       const improvement = variantScore - controlScore
-
-      // Detect regressions
       const regressions = detectRegressions(controlResults, variantResults)
       lastRegressions = regressions
 
-      // Determine winner
+      // The rules proved in Lean (Level6.lean, `evolver_*`): the variant wins only by more than the
+      // threshold, the control likewise, else a tie; with a slack for float rounding (until 29 Nov
+      // 2026, 0.8 - 0.7 = 0.10000000000000009 was a win at a threshold of 0.1).
       let winner: 'control' | 'variant' | 'tie' = 'tie'
-      if (improvement > regressionThreshold) winner = 'variant'
-      else if (improvement < -regressionThreshold) winner = 'control'
+      if (improvement > regressionThreshold + EPS) winner = 'variant'
+      else if (improvement < -regressionThreshold - EPS) winner = 'control'
 
       const result: ExperimentResult = {
-        hypothesis: name,
-        controlScore,
-        variantScore,
-        improvement,
-        controlResults,
-        variantResults,
-        winner,
-        regressions,
+        hypothesis: name, controlScore, variantScore, improvement, controlResults, variantResults, winner, regressions,
       }
+      strategies.set(name, hypothesis.strategy)
 
-      // Record in history
       const existing = strategyHistory.get(name)
       if (existing) {
         existing.experiments.push(result)
@@ -301,19 +319,16 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
         })
       }
 
-      // Record for metrics pipeline
-      experimentRecords.push({
-        hypothesis: name,
-        control: controlScore,
-        variant: variantScore,
-        timestamp: Date.now(),
-      })
-
+      experimentRecords.push({ hypothesis: name, control: controlScore, variant: variantScore, timestamp: Date.now() })
       return result
     },
 
     analyze(): StrategyRecord[] {
-      return [...strategyHistory.values()].sort((a, b) => b.avgImprovement - a.avgImprovement)
+      // Best first; equal ones (up to float rounding) in the order they were first tried.
+      return [...strategyHistory.values()].sort((a, b) => {
+        const d = b.avgImprovement - a.avgImprovement
+        return Math.abs(d) <= EPS ? 0 : d
+      })
     },
 
     apply(winnerName: string): StrategyConfig | null {
@@ -324,14 +339,8 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
       const lastExperiment = record.experiments[record.experiments.length - 1]
       if (lastExperiment.winner !== 'variant') return null
 
-      // Return the strategy config so the caller can apply it to the factory
-      // In a real system, this would mutate the factory's config
-      const winningHypothesis: StrategyConfig = {
-        lockThreshold: undefined,
-        maxRetries: undefined,
-      }
-
-      return winningHypothesis
+      // The hypothesis's own strategy (until 29 Nov 2026 an empty config, whatever had won).
+      return strategies.get(winnerName) ?? null
     },
   }
 

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 536 definitions and 938 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 546 definitions and 942 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2096,9 +2096,9 @@ Theorems:
 - `ws_health`: Health is stopped exactly while the service is not running, and never healthy while a started part is unwell.
 - Without a sentence (the name says it, or it is a helper step): `ws_stop_all_calls`, `ws_start_from`
 
-## Level 6: council, factory
+## Level 6: all 3 bricks
 
-`import Uncode.Level6`, namespace `Uncode.L6`. 19 definitions, 18 theorems.
+`import Uncode.Level6`, namespace `Uncode.L6`. 29 definitions, 22 theorems.
 
 
 ### council: one score per member, kept between 0 and 1, a failed member scores 0, the weighted
@@ -2150,3 +2150,26 @@ Theorems:
 - `factory_locked_stays_locked`: A locked brick stays locked, whatever is built after.
 - `factory_levels_in_order`: Levels go in order: the bricks of a later level are built only when every brick of the levels before is locked.
 - Without a sentence (the name says it, or it is a helper step): `fa_set_same`, `fa_set_other`, `fa_tries_spec`, `fa_build_keeps_locked`, `fa_fold_keeps_locked`
+
+### evolver: the variant wins only by more than the threshold, a regression is a brick that drops
+
+
+Definitions:
+
+- `EvRes`
+- `evScore`
+- `evSum`
+- `EvWinner`
+- `evGap`: `improvement × |control| × |variant|`, exactly: the variant's sum times the control's count less the control's sum times the variant's count (with an empty side counting as 0).
+- `evScale`: The scale of `evGap`: what one point of improvement is worth in it.
+- `evWinner`
+- `evRegressions`
+- `EvExp`
+- `evApply`
+
+Theorems:
+
+- `evolver_winner_needs_the_threshold`: The variant wins only by more than the threshold, and the control likewise: they never both win, and a gap within the threshold is a tie.
+- `evolver_same_is_tie`: With the same results on both sides, the experiment is a tie.
+- `evolver_regression_is_a_drop`: A regression is a brick whose variant score is below its control score by more than the threshold.
+- `evolver_apply_needs_the_last_win`: A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.

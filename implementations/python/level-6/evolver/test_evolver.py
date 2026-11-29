@@ -306,3 +306,28 @@ class TestEvolverMeasurement:
         )
         m = exp.measurements[0]
         assert isinstance(m.metrics, dict)
+
+
+# ─── Found while writing the evolver's rules (29 Nov 2026) ───
+
+def _b(score):
+    return [_mod.ABBuild(primitive='p', ok=True, score=score)]
+
+
+def test_the_variant_must_beat_the_control_by_more_than_the_threshold():
+    evo = Evolver(EvolverConfig())
+    assert evo.record('h', _b(0.7), _b(0.8)).winner == 'tie'  # 0.1 exactly: not more
+    assert evo.record('h', _b(0.5), _b(0.8)).winner == 'variant'
+    assert evo.record('h', _b(0.8), _b(0.5)).regressions == ['p']
+
+
+def test_apply_needs_the_last_experiment_to_be_a_win():
+    evo = Evolver(EvolverConfig())
+    evo.record('h', _b(0.2), _b(0.9), strategy='S')
+    assert evo.apply('h') == 'S'
+    evo.record('h', _b(0.5), _b(0.5), strategy='S')
+    assert evo.apply('h') is None
+
+
+def test_the_default_threshold_is_the_specs():
+    assert EvolverConfig().regression_threshold == 0.1

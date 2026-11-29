@@ -1,0 +1,20 @@
+# evolver: the variant wins only by more than the threshold, a regression is a brick that drops by
+# more than it, a strategy is applied only after its last experiment was a win. This is the model
+# the Lean proofs use (evolver section of Level6.lean), in hundredths and exactly (no division).
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn score(r) = if r.score != nothing then r.score else if r.ok then 100 else 0
+fn sum(rs) = fold(rs, 0, (a, r) => a + score(r))
+fn gap(c, v) = if len(c) == 0 && len(v) == 0 then 0 else if len(c) == 0 then sum(v) else if len(v) == 0 then 0 - sum(c) else sum(v) * len(c) - sum(c) * len(v)
+fn scale(c, v) = if len(c) == 0 && len(v) == 0 then 1 else if len(c) == 0 then len(v) else if len(v) == 0 then len(c) else len(c) * len(v)
+fn winner(thr, c, v) = if gap(c, v) > thr * scale(c, v) then "variant" else if gap(c, v) < 0 - thr * scale(c, v) then "control" else "tie"
+fn regressions(thr, c, v) = map(filter(c, r => any(v, w => w.brick == r.brick) && score(r) - score(nth(filter(v, w => w.brick == r.brick), 0)) > thr), r => r.brick)
+fn apply(hist, name) = let mine = filter(hist, e => e.name == name) in len(mine) > 0 && nth(mine, len(mine) - 1).winner == "variant"
+fn nat(n) = if n < 0 then 0 - n else n
+fn side(x, n) = map(range(n), b => {brick: b, ok: (x + b) % 3 != 0, score: if (x + b) % 4 == 0 then nothing else (x * 7 + b * 31) % 101})
+fn case(seed) = let x = nat(seed) in {c: side(x, x % 4), thr: x % 3 * 10, v: side(x * 3 + 1, (x + 1) % 4)}
+
+test "0.1 exactly is a tie" = winner(10, [{brick: 0, ok: true, score: 70}], [{brick: 0, ok: true, score: 80}]) == "tie"
+law winner_needs_the_threshold(seed: Int) = let k = case(seed) in let w = winner(k.thr, k.c, k.v) in w == "variant" == gap(k.c, k.v) > k.thr * scale(k.c, k.v) && (w != "tie" || gap(k.c, k.v) <= k.thr * scale(k.c, k.v) && gap(k.c, k.v) >= 0 - k.thr * scale(k.c, k.v)) proved "evolver_winner_needs_the_threshold"
+law same_is_tie(seed: Int) = let k = case(seed) in winner(k.thr, k.c, k.c) == "tie" proved "evolver_same_is_tie"
+law regression_is_a_drop(seed: Int) = let k = case(seed) in all(regressions(k.thr, k.c, k.v), b => any(k.c, r => r.brick == b && score(r) - score(nth(filter(k.v, w => w.brick == b), 0)) > k.thr)) proved "evolver_regression_is_a_drop"
+law apply_needs_the_last_win(seed: Int) = let k = case(seed) in let hist = [{name: 0, winner: "variant"}, {name: 0, winner: winner(k.thr, k.c, k.v)}] in apply(hist, 0) == (winner(k.thr, k.c, k.v) == "variant") proved "evolver_apply_needs_the_last_win"

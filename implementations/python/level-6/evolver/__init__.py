@@ -133,7 +133,50 @@ class EvolverConfig:
     score_fn: Optional[Callable] = None    # custom (output) -> float
     compare_fn: Optional[Callable] = None  # custom (measurements) -> winner name
     max_experiments: int = 100
-    regression_threshold: float = 0.05     # tolerable score drop
+    regression_threshold: float = 0.1      # tolerable score drop (the spec's default; 0.05 until 29 Nov 2026)
+
+
+@dataclass
+class ABBuild:
+    """One build result of an A/B experiment (the spec's BuildResult, as far as scoring goes)."""
+    primitive: str
+    ok: bool
+    score: Optional[float] = None
+
+
+@dataclass
+class ABResult:
+    """The spec's ExperimentResult."""
+    hypothesis: str
+    control_score: float
+    variant_score: float
+    improvement: float
+    control_results: List[ABBuild]
+    variant_results: List[ABBuild]
+    winner: str                    # 'control', 'variant' or 'tie'
+    regressions: List[str]
+    strategy: Any = None
+
+
+@dataclass
+class StrategyRecord:
+    name: str
+    experiments: List[ABResult] = field(default_factory=list)
+    win_rate: float = 0.0
+    avg_improvement: float = 0.0
+
+
+# Scores are compared with this slack, so a difference that is the threshold up to float rounding
+# is a tie (0.8 - 0.7 is 0.10000000000000009 in floats).
+_EPS = 1e-9
+
+
+def _ab_score(r: ABBuild) -> float:
+    return r.score if r.score is not None else (1.0 if r.ok else 0.0)
+
+
+def _ab_avg(rs: List[ABBuild]) -> float:
+    return sum(_ab_score(r) for r in rs) / len(rs) if rs else 0.0
 
 
 # -- Evolver -----------------------------------------------------------------
@@ -165,6 +208,7 @@ class Evolver:
         self._store = store_factory({})
         self._experiments: Dict[str, Experiment] = {}
         self._baseline: Dict[str, float] = {}  # name -> best score
+        self._history: Dict[str, StrategyRecord] = {}  # hypothesis -> its A/B experiments
 
     # -- Core API ------------------------------------------------------------
 
@@ -298,6 +342,65 @@ class Evolver:
             return 1.0 if output else 0.0
         return 1.0 if output else 0.0
 
+    # -- The spec's A/B experiment (added 29 Nov 2026) --------------------------
+    #
+    # The rules proved in Lean (Level6.lean, `evolver_*`): the variant wins only when it beats the
+    # control by more than regression_threshold, the control likewise, else it is a tie; a regression
+    # is a primitive whose variant score is below its control score by more than the threshold; the
+    # history keeps every experiment; a strategy is applied only when the last experiment of its
+    # hypothesis was a win of the variant. Until then Python had no A/B experiment, no analyze and
+    # no apply: the strategy with the highest score won, by any margin.
+
+    def record(self, hypothesis: str, control_results: List[ABBuild], variant_results: List[ABBuild],
+               strategy: Any = None) -> ABResult:
+        """Score an A/B experiment whose builds were made, and keep it in the history."""
+        thr = self._config.regression_threshold
+        control, variant = _ab_avg(control_results), _ab_avg(variant_results)
+        improvement = variant - control
+        winner = 'variant' if improvement > thr + _EPS else 'control' if improvement < -thr - _EPS else 'tie'
+        regressions = []
+        for c in control_results:
+            v = next((x for x in variant_results if x.primitive == c.primitive), None)
+            if v is not None and _ab_score(c) - _ab_score(v) > thr + _EPS:
+                regressions.append(c.primitive)
+        result = ABResult(hypothesis, control, variant, improvement, list(control_results), list(variant_results),
+                          winner, regressions, strategy)
+        rec = self._history.setdefault(hypothesis, StrategyRecord(name=hypothesis))
+        rec.experiments.append(result)
+        rec.win_rate = sum(e.winner == 'variant' for e in rec.experiments) / len(rec.experiments)
+        rec.avg_improvement = sum(e.improvement for e in rec.experiments) / len(rec.experiments)
+        if regressions:
+            self._event_bus.publish('evolver.regression', {'experiment': hypothesis, 'regressions': regressions})
+        return result
+
+    async def ab_experiment(self, hypothesis: str, run_control: Callable, run_variant: Callable,
+                            strategy: Any = None) -> ABResult:
+        """Build the control and the variant (each a callable giving ABBuild results), then record."""
+        control = run_control()
+        if asyncio.iscoroutine(control):
+            control = await control
+        variant = run_variant()
+        if asyncio.iscoroutine(variant):
+            variant = await variant
+        return self.record(hypothesis, list(control), list(variant), strategy)
+
+    def analyze(self) -> List[StrategyRecord]:
+        """Every hypothesis's record, by average improvement, best first (equal ones in the order
+        they were first tried)."""
+        import functools
+
+        def cmp(a: StrategyRecord, b: StrategyRecord) -> int:
+            d = b.avg_improvement - a.avg_improvement
+            return 0 if abs(d) <= _EPS else (1 if d > 0 else -1)
+        return sorted(self._history.values(), key=functools.cmp_to_key(cmp))
+
+    def apply(self, name: str) -> Any:
+        """The strategy of hypothesis `name` when its last experiment was a win of the variant, else None."""
+        rec = self._history.get(name)
+        if rec is None or not rec.experiments or rec.experiments[-1].winner != 'variant':
+            return None
+        return rec.experiments[-1].strategy
+
     # -- Query ---------------------------------------------------------------
 
     def experiments(self) -> List[Experiment]:
@@ -321,6 +424,9 @@ def evolver(config: Optional[EvolverConfig] = None) -> Evolver:
 
 
 __all__ = [
+    'ABBuild',
+    'ABResult',
+    'StrategyRecord',
     'evolver',
     'Evolver',
     'EvolverConfig',

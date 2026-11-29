@@ -133,7 +133,7 @@ def diff_checks():
              "clock": "keeper", "queue": "queue", "worker": "worker", "cache": "cache", "store": "store",
              "middleware": "middleware", "pipeline": "pipeline", "router": "router", "monitor": "monitor",
              "api_client": "api-client", "task_engine": "task-engine", "event_bus": "event-bus", "auth": "auth-system",
-             "gateway": "api-gateway", "notification": "notification-system", "data_pipeline": "data-pipeline", "bug_detector": "bug-detector", "agent": "agent", "cli": "cli-tool", "web_service": "web-service", "council": "council", "factory": "factory"}
+             "gateway": "api-gateway", "notification": "notification-system", "data_pipeline": "data-pipeline", "bug_detector": "bug-detector", "agent": "agent", "cli": "cli-tool", "web_service": "web-service", "council": "council", "factory": "factory", "evolver": "evolver"}
     for f in sorted(os.listdir(os.path.join(ROOT, "scripts"))):
         m = re.match(r"(.+)_diff\.py$", f)
         if m and m.group(1) in names:

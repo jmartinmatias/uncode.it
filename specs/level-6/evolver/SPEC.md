@@ -71,3 +71,39 @@ StrategyRecord:
 - apply() returns the StrategyConfig for a named strategy only if its most recent experiment was a variant win; returns null otherwise
 - Bug detector monitors regression count and alerts on detected regressions
 - Metrics pipeline records experiment results (hypothesis, control score, variant score, timestamp)
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`evolver_*` in `proofs/lean/Uncode/Level6.lean`) on a model of the decision, in
+hundredths and exactly: a build result counts as its score, else 1 when good and 0 when not; the
+control and variant scores are the averages of their results (0 for none). The variant wins when
+it beats the control by more than the regression threshold, the control likewise, else it is a
+tie. A regression is a primitive whose variant score is below its control score by more than the
+threshold. The history keeps every experiment; a strategy is applied only when the last experiment
+of its hypothesis was a win of the variant. How the builds are made (the factory, the agents) is
+outside the model. The code is tested against these rules.
+- **The variant wins only by more than the threshold,** the control likewise, and a gap within it is a tie.
+- **The same results on both sides are a tie.**
+- **A regression is a primitive that drops by more than the threshold.**
+- **A strategy is applied only when the last experiment of its hypothesis was a win of the variant;** a later tie or loss withdraws it.
+
+Choices made (29 Nov 2026): the threshold is compared with a slack of 10⁻⁹, so float rounding
+cannot turn a gap of exactly the threshold into a win; `analyze` puts equal averages in the order
+the hypotheses were first tried. Python and Go, which ran experiments of many strategies, also have
+the spec's A/B decision now (`record`, `analyze`, `apply`).
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/evolver_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/EvolverDiff.lean`),
+beside the evolver in Python, TypeScript and Go, on series of up to six experiments of up to three
+hypotheses, with build results given (good or not, scores on the threshold's edge, missing scores,
+empty sides). Every winner, the improvement (exactly, as an integer gap and scale), the regressions,
+the order of `analyze` and what `apply` gives (the hypothesis's own strategy) must agree. In the test
+suite: 800 cases, all three agree, and on two more seeds. Ten planted faults were caught on 300
+cases: in Python no slack at the edge (4 disagreed), ties to the variant (39), regressions not
+strict (51), a missing score as 0 (233), apply on any win (83), analyze worst first (226); in
+TypeScript no slack (2) and apply giving an empty config (153, once the check looked at what apply
+gives); in Go no slack for regressions (5) and analyze worst first (226).
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **TypeScript: a variant was never evaluated** (it scored the lock threshold), **or was the control again;** its overrides were not applied.
+- **TypeScript: `apply` gave an empty config; a gap of exactly the threshold could win by float rounding.**
+- **Python and Go: no A/B experiment, `analyze` or `apply`; Python's default threshold was 0.05, not 0.1.**

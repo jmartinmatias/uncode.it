@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sync/atomic"
 	"testing"
 )
 
@@ -30,13 +31,13 @@ func badStrategy() Strategy {
 }
 
 func flakeyStrategy() Strategy {
-	var calls int
+	// Changed 29 Nov 2026: the trials run in parallel, so the count is atomic (it raced).
+	var calls int64
 	return Strategy{
 		Name:        "flakey",
 		Description: "sometimes fails",
 		Execute: func(ctx context.Context, input any) (any, float64, error) {
-			calls++
-			if calls%2 == 0 {
+			if atomic.AddInt64(&calls, 1)%2 == 0 {
 				return nil, 0, fmt.Errorf("flake!")
 			}
 			return "flakey output", 0.7, nil
@@ -330,5 +331,44 @@ func TestThreeWayExperiment(t *testing.T) {
 	}
 	if result.Stats[2].Name != "bad" {
 		t.Errorf("rank 3 = %q, want bad", result.Stats[2].Name)
+	}
+}
+
+// ─── Found while writing the evolver's rules (29 Nov 2026) ───
+
+func ab(score float64) []ABBuild { return []ABBuild{{Primitive: "p", OK: true, Score: &score}} }
+
+func TestTheVariantMustBeatTheControlByMoreThanTheThreshold(t *testing.T) {
+	e := New()
+	if w := e.Record("h", nil, ab(0.7), ab(0.8)).Winner; w != "tie" {
+		t.Fatalf("0.1 exactly: %s", w)
+	}
+	if w := e.Record("h", nil, ab(0.5), ab(0.8)).Winner; w != "variant" {
+		t.Fatalf("%s", w)
+	}
+	if r := e.Record("h", nil, ab(0.8), ab(0.5)).Regressions; len(r) != 1 || r[0] != "p" {
+		t.Fatalf("regressions %v", r)
+	}
+}
+
+func TestApplyNeedsTheLastExperimentToBeAWin(t *testing.T) {
+	e := New()
+	e.Record("h", "S", ab(0.2), ab(0.9))
+	if s, ok := e.Apply("h"); !ok || s != "S" {
+		t.Fatalf("apply %v %v", s, ok)
+	}
+	e.Record("h", "S", ab(0.5), ab(0.5))
+	if _, ok := e.Apply("h"); ok {
+		t.Fatal("applied after a tie")
+	}
+}
+
+func TestAnalyzeIsBestFirst(t *testing.T) {
+	e := New()
+	e.Record("low", nil, ab(0.5), ab(0.4))
+	e.Record("high", nil, ab(0.1), ab(0.9))
+	recs := e.Analyze()
+	if len(recs) != 2 || recs[0].Name != "high" {
+		t.Fatalf("order %v", recs)
 	}
 }
