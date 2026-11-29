@@ -52,3 +52,10 @@ Observer's insights are descriptive, not prescriptive. "This is how the system c
 
 ## Antidote
 **philosopher** — When observation only tells you what is happening, you need philosophical inquiry to ask whether what's happening is what should be happening.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level8.lean` (`observer_*`) on a model; implementations are tested against them.
+- **Call it a pattern only when it comes back often enough,** counted once per place it is seen.
+- **Suggest merging only what comes together very often and does the same kind of job.**
+- **Suggest retiring what almost nothing uses.**
+- **Call a number odd only when it is more than two deviations from the rest;** moving every number alike changes nothing.

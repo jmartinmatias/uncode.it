@@ -45,5 +45,6 @@ scripts/evolver_diff_go/evolver_diff_go
 scripts/registry_diff_go/registry_diff_go
 scripts/federation_diff_go/federation_diff_go
 scripts/genesis_diff_go/genesis_diff_go
+scripts/observer_diff_go/observer_diff_go
 # nolo writes these while a test runs and removes them after
 *.lunna.build.lunna

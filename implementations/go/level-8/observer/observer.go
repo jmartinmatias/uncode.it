@@ -31,7 +31,8 @@ type Primitive struct {
 	ComposesFrom []string `json:"composes_from"`
 	Tags         []string `json:"tags"`
 	Score        float64  `json:"score"`
-	UsageCount   int      `json:"usage_count"`
+	UsageCount   int      `json:"usage_count"` // not used for deprecation since 29 Nov 2026: usage is counted from what the observed primitives compose from
+	Deprecated   bool     `json:"deprecated"`
 	LastUsed     int64    `json:"last_used"`
 }
 
@@ -56,6 +57,7 @@ const (
 	InsightDeprecation InsightKind = "deprecation_candidate"
 	InsightQuality     InsightKind = "quality_trend"
 	InsightPattern     InsightKind = "composition_pattern"
+	InsightOutlier     InsightKind = "score_outlier"
 )
 
 // Insight is an actionable observation.
@@ -178,6 +180,7 @@ func (b *eventBus) subscribe(fn func(Event)) func() {
 type Observer struct {
 	mu                   sync.RWMutex
 	ecosystems           map[string]Ecosystem
+	order                []string // the ecosystem names in the order they were added
 	snapshots            []Snapshot
 	minPatternFreq       int
 	deprecationThreshold int
@@ -190,8 +193,8 @@ type Observer struct {
 func New(opts ...Option) *Observer {
 	o := &Observer{
 		ecosystems:           make(map[string]Ecosystem),
-		minPatternFreq:       2,
-		deprecationThreshold: 5,
+		minPatternFreq:       3,
+		deprecationThreshold: 1,
 		qualityThreshold:     3.0,
 		maxSnapshots:         100,
 		events:               newEventBus(),
@@ -213,6 +216,9 @@ func (o *Observer) AddEcosystem(eco Ecosystem) error {
 	}
 
 	o.mu.Lock()
+	if _, ok := o.ecosystems[name]; !ok {
+		o.order = append(o.order, name)
+	}
 	o.ecosystems[name] = eco
 	o.mu.Unlock()
 
@@ -226,6 +232,12 @@ func (o *Observer) RemoveEcosystem(name string) bool {
 	_, ok := o.ecosystems[name]
 	if ok {
 		delete(o.ecosystems, name)
+		for i, n := range o.order {
+			if n == name {
+				o.order = append(o.order[:i:i], o.order[i+1:]...)
+				break
+			}
+		}
 	}
 	o.mu.Unlock()
 
@@ -249,6 +261,7 @@ func (o *Observer) Observe(ctx context.Context) (*Snapshot, error) {
 	for k, v := range o.ecosystems {
 		ecos[k] = v
 	}
+	order := append([]string(nil), o.order...)
 	o.mu.RUnlock()
 
 	if len(ecos) == 0 {
@@ -287,8 +300,16 @@ func (o *Observer) Observe(ctx context.Context) (*Snapshot, error) {
 		return nil, fmt.Errorf("all ecosystems failed: %s", strings.Join(errs, "; "))
 	}
 
-	patterns := o.detectPatterns(all)
-	insights := o.generateInsights(all, patterns)
+	var pool []observed
+	for _, name := range order {
+		if prims, ok := all[name]; ok {
+			for _, p := range prims {
+				pool = append(pool, observed{name, p})
+			}
+		}
+	}
+	patterns := o.detectPatterns(pool)
+	insights := o.generateInsights(pool, patterns)
 
 	snap := Snapshot{
 		Ecosystems: all,
@@ -312,121 +333,204 @@ func (o *Observer) Observe(ctx context.Context) (*Snapshot, error) {
 	return &snap, nil
 }
 
-// detectPatterns finds groups of primitives that commonly appear together.
-func (o *Observer) detectPatterns(ecos map[string][]Primitive) []Pattern {
-	// Count co-occurrence of composition pairs across ecosystems.
-	type pair struct{ a, b string }
-	pairCount := make(map[pair]map[string]bool)
+// The rules proved in Lean (Level8.lean, `observer_*`). Until 29 Nov 2026: a pattern's frequency was
+// the number of ecosystems it was in, not of compositions; a primitive was paired with each thing
+// it composes from as if that were composing them together; the threshold was 2, not the spec's 3;
+// patterns of the same frequency, and the insights, came in a random order; a merge candidate was
+// a primitive in two ecosystems; a deprecation candidate was one with a usage count at or under 5;
+// no score was looked at as an outlier; the ecosystems were a map, in no set order.
 
-	for ecoName, prims := range ecos {
-		for _, p := range prims {
-			for i := 0; i < len(p.ComposesFrom); i++ {
-				for j := i + 1; j < len(p.ComposesFrom); j++ {
-					a, b := p.ComposesFrom[i], p.ComposesFrom[j]
-					if a > b {
-						a, b = b, a
-					}
-					k := pair{a, b}
-					if pairCount[k] == nil {
-						pairCount[k] = make(map[string]bool)
-					}
-					pairCount[k][ecoName] = true
-				}
+// observed is an observed primitive with its ecosystem: a context of composition.
+type observed struct {
+	eco  string
+	prim Primitive
+}
+
+// detectPatterns gives the pairs of different primitives that at least minPatternFreq contexts
+// compose from, most frequent first, ties in the order of the names.
+func (o *Observer) detectPatterns(ctx []observed) []Pattern {
+	type pair struct{ a, b string }
+	count := map[pair]int{}
+	ecos := map[pair]map[string]bool{}
+	for _, c := range ctx {
+		seen := map[string]bool{}
+		var deps []string
+		for _, d := range c.prim.ComposesFrom {
+			if !seen[d] {
+				seen[d] = true
+				deps = append(deps, d)
 			}
-			// Also count single-primitive usage patterns.
-			for _, dep := range p.ComposesFrom {
-				k := pair{dep, p.Name}
-				if k.a > k.b {
-					k.a, k.b = k.b, k.a
+		}
+		sort.Strings(deps)
+		for i := 0; i < len(deps); i++ {
+			for j := i + 1; j < len(deps); j++ {
+				k := pair{deps[i], deps[j]}
+				count[k]++
+				if ecos[k] == nil {
+					ecos[k] = map[string]bool{}
 				}
-				if pairCount[k] == nil {
-					pairCount[k] = make(map[string]bool)
-				}
-				pairCount[k][ecoName] = true
+				ecos[k][c.eco] = true
 			}
 		}
 	}
 
 	var patterns []Pattern
-	for k, ecosMap := range pairCount {
-		freq := len(ecosMap)
-		if freq < o.minPatternFreq {
+	for k, n := range count {
+		if n < o.minPatternFreq {
 			continue
 		}
-		ecoNames := make([]string, 0, len(ecosMap))
-		for e := range ecosMap {
-			ecoNames = append(ecoNames, e)
+		names := make([]string, 0, len(ecos[k]))
+		for e := range ecos[k] {
+			names = append(names, e)
 		}
-		sort.Strings(ecoNames)
-		patterns = append(patterns, Pattern{
-			Primitives: []string{k.a, k.b},
-			Frequency:  freq,
-			Ecosystems: ecoNames,
-		})
+		sort.Strings(names)
+		patterns = append(patterns, Pattern{Primitives: []string{k.a, k.b}, Frequency: n, Ecosystems: names})
 	}
-
 	sort.Slice(patterns, func(i, j int) bool {
-		return patterns[i].Frequency > patterns[j].Frequency
+		x, y := patterns[i], patterns[j]
+		if x.Frequency != y.Frequency {
+			return x.Frequency > y.Frequency
+		}
+		if x.Primitives[0] != y.Primitives[0] {
+			return x.Primitives[0] < y.Primitives[0]
+		}
+		return x.Primitives[1] < y.Primitives[1]
 	})
-
 	return patterns
 }
 
+// mergeCandidates gives the patterns seen in more than twice minPatternFreq contexts whose two
+// primitives share a tag.
+func mergeCandidates(ctx []observed, patterns []Pattern, minPatternFreq int) []Pattern {
+	tags := map[string]map[string]bool{}
+	for _, c := range ctx {
+		if tags[c.prim.Name] == nil {
+			tags[c.prim.Name] = map[string]bool{}
+		}
+		for _, t := range c.prim.Tags {
+			tags[c.prim.Name][t] = true
+		}
+	}
+	var out []Pattern
+	for _, p := range patterns {
+		shared := false
+		for t := range tags[p.Primitives[0]] {
+			if tags[p.Primitives[1]][t] {
+				shared = true
+			}
+		}
+		if p.Frequency > 2*minPatternFreq && shared {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// deprecationCandidates gives the live primitives that fewer than threshold contexts compose from,
+// in the order of the names.
+func deprecationCandidates(ctx []observed, threshold int) []string {
+	live := map[string]bool{}
+	for _, c := range ctx {
+		if !c.prim.Deprecated {
+			live[c.prim.Name] = true
+		}
+	}
+	var out []string
+	for n := range live {
+		usage := 0
+		for _, c := range ctx {
+			for _, d := range c.prim.ComposesFrom {
+				if d == n {
+					usage++
+					break
+				}
+			}
+		}
+		if usage < threshold {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// scoreOutliers gives the primitives whose score is more than two standard deviations from the
+// mean, among at least three scores, in context order; a score of 0 or less is no score. Compared
+// exactly: (n x - S)^2 > 4 (n Q - S^2).
+func scoreOutliers(ctx []observed) []string {
+	var xs []float64
+	var names []string
+	for _, c := range ctx {
+		if c.prim.Score > 0 {
+			xs = append(xs, c.prim.Score)
+			names = append(names, c.prim.Name)
+		}
+	}
+	n := float64(len(xs))
+	var s, q float64
+	for _, x := range xs {
+		s += x
+		q += x * x
+	}
+	spread := n*q - s*s
+	if len(xs) < 3 || spread <= 1e-9*math.Max(1, n*q) {
+		return nil
+	}
+	var out []string
+	for i, x := range xs {
+		if d := n*x - s; d*d > 4*spread*(1+1e-12) {
+			out = append(out, names[i])
+		}
+	}
+	return out
+}
+
 // generateInsights produces actionable insights from ecosystem data.
-func (o *Observer) generateInsights(ecos map[string][]Primitive, patterns []Pattern) []Insight {
+func (o *Observer) generateInsights(ctx []observed, patterns []Pattern) []Insight {
 	var insights []Insight
 	now := time.Now()
 
-	// Merge candidates: primitives with similar tags/compositions in different ecosystems.
-	type primKey struct{ name, lang string }
-	seen := make(map[primKey][]string) // primKey -> ecosystems
-
-	for ecoName, prims := range ecos {
-		for _, p := range prims {
-			k := primKey{p.Name, p.Lang}
-			seen[k] = append(seen[k], ecoName)
-		}
+	for _, p := range mergeCandidates(ctx, patterns, o.minPatternFreq) {
+		insights = append(insights, Insight{
+			Kind:       InsightMerge,
+			Message:    fmt.Sprintf("%s composed together %d times and share a tag", strings.Join(p.Primitives, "+"), p.Frequency),
+			Primitives: p.Primitives,
+			Score:      float64(p.Frequency),
+			Time:       now,
+		})
 	}
 
-	for k, ecoNames := range seen {
-		if len(ecoNames) > 1 {
-			insights = append(insights, Insight{
-				Kind:       InsightMerge,
-				Message:    fmt.Sprintf("%s (%s) exists in %d ecosystems", k.name, k.lang, len(ecoNames)),
-				Primitives: []string{k.name},
-				Score:      float64(len(ecoNames)),
-				Time:       now,
-			})
-		}
+	for _, n := range deprecationCandidates(ctx, o.deprecationThreshold) {
+		insights = append(insights, Insight{
+			Kind:       InsightDeprecation,
+			Message:    fmt.Sprintf("%s is used by fewer than %d observed primitives", n, o.deprecationThreshold),
+			Primitives: []string{n},
+			Score:      1,
+			Time:       now,
+		})
 	}
 
-	// Deprecation candidates: low usage.
-	for _, prims := range ecos {
-		for _, p := range prims {
-			if p.UsageCount <= o.deprecationThreshold && p.UsageCount >= 0 {
-				insights = append(insights, Insight{
-					Kind:       InsightDeprecation,
-					Message:    fmt.Sprintf("%s has low usage (%d)", p.Name, p.UsageCount),
-					Primitives: []string{p.Name},
-					Score:      math.Max(0, float64(o.deprecationThreshold-p.UsageCount)),
-					Time:       now,
-				})
-			}
-		}
+	for _, n := range scoreOutliers(ctx) {
+		insights = append(insights, Insight{
+			Kind:       InsightOutlier,
+			Message:    fmt.Sprintf("%s scores more than two standard deviations from the mean", n),
+			Primitives: []string{n},
+			Score:      1,
+			Time:       now,
+		})
 	}
 
 	// Quality trends: low scores.
-	for _, prims := range ecos {
-		for _, p := range prims {
-			if p.Score > 0 && p.Score < o.qualityThreshold {
-				insights = append(insights, Insight{
-					Kind:       InsightQuality,
-					Message:    fmt.Sprintf("%s has low quality score (%.1f)", p.Name, p.Score),
-					Primitives: []string{p.Name},
-					Score:      o.qualityThreshold - p.Score,
-					Time:       now,
-				})
-			}
+	for _, c := range ctx {
+		p := c.prim
+		if p.Score > 0 && p.Score < o.qualityThreshold {
+			insights = append(insights, Insight{
+				Kind:       InsightQuality,
+				Message:    fmt.Sprintf("%s has low quality score (%.1f)", p.Name, p.Score),
+				Primitives: []string{p.Name},
+				Score:      o.qualityThreshold - p.Score,
+				Time:       now,
+			})
 		}
 	}
 
@@ -441,10 +545,10 @@ func (o *Observer) generateInsights(ecos map[string][]Primitive, patterns []Patt
 		})
 	}
 
-	sort.Slice(insights, func(i, j int) bool {
+	// Highest score first; the same score keeps the order above.
+	sort.SliceStable(insights, func(i, j int) bool {
 		return insights[i].Score > insights[j].Score
 	})
-
 	return insights
 }
 

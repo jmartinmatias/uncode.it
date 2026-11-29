@@ -81,3 +81,38 @@ Events:
 - stop() on an already-stopped observer is a no-op
 - Events are emitted synchronously within the observation cycle that triggers them
 - on() returns an unsubscribe function; calling it prevents future handler invocations
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`observer_*` in `proofs/lean/Uncode/Level8.lean`) on a model of what is observed:
+the primitives of the observed ecosystems, one ecosystem after the other, each a context of
+composition with its name, what it composes from, its tags, its score and whether it is deprecated.
+Time (the quality window, the poll interval), quality trends, the events and the insight records
+are outside the model. The code is tested against these rules.
+- **A pattern is exactly a pair of two different primitives that at least `patternThreshold` contexts compose from;** its frequency is how many do.
+- **The patterns come most frequent first** (ties in the order of the names).
+- **A merge candidate is exactly a pattern seen in more than twice `patternThreshold` whose two primitives share a tag** (the overlapping responsibility).
+- **A deprecation candidate is exactly a live primitive that fewer than `deprecationThreshold` observed primitives compose from.**
+- **A score is an outlier when it is more than two standard deviations from the mean of at least three scores;** no common shift of the scores changes that, and it never happens when all scores are equal.
+
+Choices made (29 Nov 2026): a context is an observed primitive, and its composition counts each
+primitive once; a primitive "shares responsibilities" with another when some tag is on both; usage
+is counted from what the observed primitives compose from; the mean and the deviation are over all
+the scores observed now (the spec's rolling window is not modelled), compared exactly as
+(n x - S)² > 4 (n Q - S²). In Go a score of 0 or less is no score.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/observer_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/ObserverDiff.lean`),
+beside the observer in Python, TypeScript and Go, on random ecosystems (primitives listed twice in a
+composition, tags, scores close together with the odd one far off, four equal scores and one other,
+which puts that one at exactly two deviations, deprecated primitives) observed, observed again and
+unobserved. The patterns with their frequency and ecosystems, the merge candidates, the deprecation
+candidates and the outliers must agree. In the test suite: 800 cases, all three agree, and on two
+more seeds. The old code agreed on 431 cases of 800 in Python (and failed on 174 more: a pair of
+one), 467 in TypeScript, and failed in Go. Of 19 planted faults, 17 were caught on 300 cases; the
+two missed change nothing that can be seen: a Python condition that two scores are not enough (two
+scores are never two deviations apart), and TypeScript's early return on observing again.
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **All three: merge and deprecation candidates did not follow the spec; the threshold was 2, not 3.**
+- **Python and TypeScript: a primitive listed twice made a pattern with itself. Go: a pattern counted ecosystems, not compositions, and came in a random order.**
+- **Python and Go: no score was looked at as an outlier. TypeScript: observing an ecosystem twice was an error.**

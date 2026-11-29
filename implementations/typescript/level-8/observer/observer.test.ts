@@ -87,10 +87,12 @@ obs3.addEcosystem(eco3)
 assert(obs3.status().ecosystems === 1, 'ecosystem added')
 obs3.destroy()
 
-// 4. Duplicate ecosystem throws
+// 4. Observing the same ecosystem again changes nothing (changed 29 Nov 2026: the spec makes it
+// idempotent; it threw)
 const obs4 = observer()
 obs4.addEcosystem(makeEcosystem('eco-dup', []))
-assertThrows(() => obs4.addEcosystem(makeEcosystem('eco-dup', [])), 'duplicate ecosystem throws')
+obs4.addEcosystem(makeEcosystem('eco-dup', []))
+assert(obs4.status().ecosystems === 1, 'observing an ecosystem twice keeps one')
 obs4.destroy()
 
 // 5. Empty ecosystem id throws
@@ -185,12 +187,18 @@ assert(
 )
 obs11.destroy()
 
-// 12. Merge candidate insight (high frequency, multi-ecosystem)
+// 12. Merge candidate insight (changed 29 Nov 2026: seen in more than twice the threshold, and the
+// two share a tag, as the spec says; it was 3 times in 2 ecosystems)
 const obs12 = observer({ patternThreshold: 2 })
 obs12.addEcosystem(makeEcosystem('eco-m1', [
+  makePrimitive({ name: 'store', tags: ['data'] }),
+  makePrimitive({ name: 'cache', tags: ['data'] }),
   makePrimitive({ name: 'p1', composesFrom: ['store', 'cache'] }),
   makePrimitive({ name: 'p2', composesFrom: ['store', 'cache'] }),
   makePrimitive({ name: 'p3', composesFrom: ['store', 'cache'] }),
+]))
+obs12.addEcosystem(makeEcosystem('eco-m3', [
+  makePrimitive({ name: 'p5', composesFrom: ['store', 'cache'] }),
 ]))
 obs12.addEcosystem(makeEcosystem('eco-m2', [
   makePrimitive({ name: 'p4', composesFrom: ['store', 'cache'] }),
@@ -308,6 +316,28 @@ obs20.analyze()
 obs20.analyze()
 assert(obs20.snapshots().length === 3, 'snapshots capped at maxSnapshots')
 obs20.destroy()
+
+// ---- Found while writing the observer's rules (29 Nov 2026) ----
+{
+  const o = observer({ patternThreshold: 1 })
+  o.addEcosystem(makeEcosystem('e', [makePrimitive({ name: 'u', composesFrom: ['a', 'a', 'b'] })]))
+  const ps = o.analyze().patterns
+  assert(ps.length === 1 && ps[0].pair.join() === 'a,b' && ps[0].frequency === 1, 'a primitive listed twice makes no pair with itself')
+}
+{
+  const o = observer()
+  o.addEcosystem(makeEcosystem('e1', [makePrimitive({ name: 'u1', composesFrom: ['a', 'b'] }), makePrimitive({ name: 'u2', composesFrom: ['a', 'b'] })]))
+  const before = o.analyze().patterns.length
+  o.addEcosystem(makeEcosystem('e2', [makePrimitive({ name: 'v', composesFrom: ['b', 'a'] })]))
+  assert(before === 0 && o.analyze().patterns.length === 1, 'a pattern needs three contexts by default')
+}
+{
+  const o = observer()
+  o.addEcosystem(makeEcosystem('e', [makePrimitive({ name: 'used' }), makePrimitive({ name: 'idle' }),
+    makePrimitive({ name: 'user', composesFrom: ['used'], deprecated: true })]))
+  const d = o.analyze().insights.filter((i: any) => i.kind === 'deprecation-candidate').map((i: any) => i.primitive)
+  assert(d.join() === 'idle', 'a deprecation candidate is a primitive nothing uses')
+}
 
 // ---- Summary --------------------------------------------------------------
 

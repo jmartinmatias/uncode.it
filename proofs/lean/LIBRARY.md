@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 580 definitions and 977 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 590 definitions and 992 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2267,3 +2267,35 @@ Theorems:
 - `genesis_spawn`: A spec with no subsystem, or a spawn past the limit, is refused; any other spawn adds one, so the spawned ones never pass the limit.
 - `genesis_status`: The status adds up the spawned analyses: a spawn adds its subsystems and its gaps.
 - Without a sentence (the name says it, or it is a helper step): `gn_nodup_eraseDups`
+
+## Level 8: observer
+
+`import Uncode.Level8`, namespace `Uncode.L8`. 10 definitions, 15 theorems.
+
+
+### observer: a pattern is a pair that enough contexts compose from, most frequent first; merge
+
+
+Definitions:
+
+- `ObPrim`: An observed primitive: the ecosystem it is in, its name, what it composes from, its tags, its score (in hundredths, when it has one) and whether it is deprecated.
+- `obFreq`: How many contexts compose from both `a` and `b`.
+- `obPairs`: The pairs that could be patterns: two different names something composes from, smaller first.
+- `obInsert`: Insert keeping the frequencies going down, after those of the same frequency.
+- `obPatterns`: The patterns: the pairs seen in at least `th` contexts, most frequent first, ties in the order of the names.
+- `obOverlap`: Whether some primitive named `a` and some named `b` share a tag.
+- `obMerge`: Merge candidates: patterns seen in more than twice `th` contexts whose primitives share a tag.
+- `obUsage`: How many contexts compose from `n`.
+- `obDeprecation`: Deprecation candidates: the primitives, not deprecated, used by fewer than `th` contexts.
+- `obOutlier`: Score outliers: more than two standard deviations from the mean, among at least three scores, in integers: `(n x - S)² > 4 (n Q - S²)` with `S` the sum and `Q` the sum of squares.
+
+Theorems:
+
+- `observer_pattern_exact`: A pattern is exactly a pair of two different names, the smaller first, that at least `th` contexts compose from.
+- `observer_patterns_ranked`: The patterns come most frequent first.
+- `observer_frequency_counts`: A pattern's frequency is the number of contexts that compose from both.
+- `observer_merge_exact`: A merge candidate is a pattern seen in more than twice `th` contexts whose two primitives share a tag.
+- `observer_deprecation_exact`: A deprecation candidate is exactly the name of a live primitive used by fewer than `th` contexts.
+- `observer_outlier_shift`: The outliers do not change when every score moves by the same amount.
+- `observer_no_outlier_when_equal`: When every score is the same there is no outlier.
+- Without a sentence (the name says it, or it is a helper step): `ob_insert_mem`, `ob_fold_mem`, `ob_insert_sorted`, `ob_fold_sorted`, `ob_sum_shift`, `ob_sq_shift`, `ob_rep_sum`, `ob_rep_sq`

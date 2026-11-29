@@ -39,6 +39,7 @@ class AnomalyKind(Enum):
     ORPHAN_PRIMITIVE = 'orphan-primitive'
     CIRCULAR_DEPENDENCY = 'circular-dependency'
     OVER_COMPOSITION = 'over-composition'
+    SCORE_OUTLIER = 'score-outlier'
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,7 @@ class CompositionPattern:
     primitives: FrozenSet[str]
     frequency: int
     avg_score: float
+    ecosystems: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,36 +106,13 @@ class ObserverStatus:
 @dataclass
 class ObserverConfig:
     """Configuration for the observer."""
-    min_pattern_frequency: int = 2
-    merge_similarity_threshold: float = 0.7
-    deprecation_score_threshold: float = 2.0
+    pattern_threshold: int = 3  # contexts a pair must appear in to be a pattern
+    deprecation_threshold: int = 1  # a live primitive used by fewer contexts is a deprecation candidate
     anomaly_score_drop_threshold: float = 1.0
     max_composition_depth: int = 5
 
 
 # -- Helpers -----------------------------------------------------------------
-
-def _jaccard(a: FrozenSet[str], b: FrozenSet[str]) -> float:
-    """Compute Jaccard similarity between two sets."""
-    if not a and not b:
-        return 1.0
-    union = a | b
-    if not union:
-        return 0.0
-    return len(a & b) / len(union)
-
-
-def _extract_pairs(composes: Tuple[str, ...]) -> List[FrozenSet[str]]:
-    """Extract all 2-element subsets from a composition list."""
-    items = list(composes)
-    pairs: List[FrozenSet[str]] = []
-    for i in range(len(items)):
-        for j in range(i + 1, len(items)):
-            pairs.append(frozenset({items[i], items[j]}))
-    return pairs
-
-
-# -- Observer ----------------------------------------------------------------
 
 class Observer:
     """Level 8 meta-analysis engine across ecosystems.
@@ -227,49 +206,80 @@ class Observer:
 
     # -- Pattern detection ---------------------------------------------------
 
+    # The rules proved in Lean (Level8.lean, `observer_*`). Until 29 Nov 2026: a pair was counted
+    # once for each time it came in a composition, so a primitive listed twice made a "pair" with
+    # itself; the threshold was 2, not the spec's 3; patterns of the same frequency came in no set
+    # order and did not say their ecosystems; merge candidates were pairs of primitives with alike
+    # compositions, not frequent patterns; deprecation candidates were primitives with a low score
+    # and no dependents, not primitives little used; and no score was looked at as an outlier.
+
+    def _contexts(self) -> List[Tuple[str, PrimitiveSnapshot]]:
+        """Every observed primitive with its ecosystem, in the order the ecosystems were added."""
+        return [(eco.name, p) for eco in self._ecosystems.values() for p in eco.primitives]
+
+    def _key(self, n: str) -> str:
+        """Names in order: as text."""
+        return n
+
     def detect_patterns(self) -> List[CompositionPattern]:
-        """Detect composition patterns across all monitored ecosystems.
+        """The pairs of different primitives that at least `pattern_threshold` contexts (observed
+        primitives) compose from, most frequent first, ties in the order of the names."""
+        counts: Dict[Tuple[str, str], List[Tuple[str, PrimitiveSnapshot]]] = {}
+        for eco, prim in self._contexts():
+            deps = sorted(set(prim.composes_from), key=self._key)
+            for i in range(len(deps)):
+                for j in range(i + 1, len(deps)):
+                    counts.setdefault((deps[i], deps[j]), []).append((eco, prim))
 
-        Finds sets of primitives that are frequently composed together.
-
-        Returns:
-            List of detected composition patterns.
-        """
-        pair_counter: Counter[FrozenSet[str]] = Counter()
-        pair_scores: Dict[FrozenSet[str], List[float]] = {}
-
-        for eco in self._ecosystems.values():
-            for prim in eco.primitives:
-                if len(prim.composes_from) < 2:
-                    continue
-                pairs = _extract_pairs(prim.composes_from)
-                for pair in pairs:
-                    pair_counter[pair] += 1
-                    if pair not in pair_scores:
-                        pair_scores[pair] = []
-                    if prim.score is not None:
-                        pair_scores[pair].append(prim.score)
-
-        min_freq = self._config.min_pattern_frequency
         patterns: List[CompositionPattern] = []
-        for pair, freq in pair_counter.items():
-            if freq >= min_freq:
-                scores = pair_scores.get(pair, [])
-                avg = sum(scores) / len(scores) if scores else 0.0
-                pattern = CompositionPattern(
-                    primitives=pair,
-                    frequency=freq,
-                    avg_score=round(avg, 2),
-                )
-                patterns.append(pattern)
-                self._emit('pattern:detected', {
-                    'primitives': sorted(pair),
-                    'frequency': freq,
-                })
+        for (a, b), ctx in sorted(counts.items(), key=lambda kv: (self._key(kv[0][0]), self._key(kv[0][1]))):
+            if len(ctx) < self._config.pattern_threshold:
+                continue
+            scores = [p.score for _, p in ctx if p.score is not None]
+            pattern = CompositionPattern(
+                primitives=frozenset({a, b}),
+                frequency=len(ctx),
+                avg_score=round(sum(scores) / len(scores), 2) if scores else 0.0,
+                ecosystems=tuple(sorted({e for e, _ in ctx}, key=self._key)),
+            )
+            patterns.append(pattern)
+            self._emit('pattern:detected', {'primitives': [a, b], 'frequency': len(ctx)})
 
-        patterns.sort(key=lambda p: p.frequency, reverse=True)
+        patterns.sort(key=lambda p: p.frequency, reverse=True)  # stable: ties stay in name order
         self._patterns = patterns
         return list(patterns)
+
+    def merge_candidates(self) -> List[CompositionPattern]:
+        """The patterns seen in more than twice `pattern_threshold` contexts whose two primitives
+        share a tag (overlapping responsibilities)."""
+        tags: Dict[str, Set[str]] = {}
+        for _, p in self._contexts():
+            tags.setdefault(p.name, set()).update(p.tags)
+        out = []
+        for pat in self.detect_patterns():
+            a, b = sorted(pat.primitives, key=self._key)
+            if pat.frequency > 2 * self._config.pattern_threshold and tags.get(a, set()) & tags.get(b, set()):
+                out.append(pat)
+        return out
+
+    def deprecation_candidates(self) -> List[str]:
+        """The live primitives that fewer than `deprecation_threshold` contexts compose from, in the
+        order of the names."""
+        ctx = self._contexts()
+        live = {p.name for _, p in ctx if not p.deprecated}
+        usage = {n: sum(1 for _, p in ctx if n in p.composes_from) for n in live}
+        return sorted((n for n in live if usage[n] < self._config.deprecation_threshold), key=self._key)
+
+    def score_outliers(self) -> List[str]:
+        """The primitives whose score is more than two standard deviations from the mean, among at
+        least three scores, in context order. Compared exactly: (n x - S)^2 > 4 (n Q - S^2)."""
+        ctx = [p for _, p in self._contexts() if p.score is not None]
+        xs = [p.score for p in ctx]
+        n, s, q = len(xs), sum(xs), sum(x * x for x in xs)
+        spread = n * q - s * s
+        if n < 3 or spread <= 1e-9 * max(1.0, q * n):
+            return []
+        return [p.name for p in ctx if (n * p.score - s) ** 2 > 4 * spread * (1 + 1e-12)]
 
     # -- Insight generation --------------------------------------------------
 
@@ -287,11 +297,21 @@ class Observer:
 
         all_primitives = self._all_primitives()
 
-        # Merge candidates: primitives with very similar compositions
-        insights.extend(self._find_merge_candidates(all_primitives, now))
+        # Merge candidates: frequent patterns whose primitives share a tag
+        for pat in self.merge_candidates():
+            names = sorted(pat.primitives, key=self._key)
+            insights.append(Insight(
+                kind=InsightKind.MERGE_CANDIDATE, title=f'Merge candidate: {" + ".join(names)}',
+                description=f'{" + ".join(names)} are composed together {pat.frequency} times and share a tag',
+                primitives=tuple(names), confidence=min(pat.frequency / (4.0 * max(1, self._config.pattern_threshold)), 1.0),
+                created_at=now))
 
-        # Deprecation candidates: low score, no dependents
-        insights.extend(self._find_deprecation_candidates(all_primitives, now))
+        # Deprecation candidates: little used
+        for n in self.deprecation_candidates():
+            insights.append(Insight(
+                kind=InsightKind.DEPRECATION_CANDIDATE, title=f'Deprecation candidate: {n}',
+                description=f'{n} is used by fewer than {self._config.deprecation_threshold} observed primitives',
+                primitives=(n,), confidence=1.0, created_at=now))
 
         # Quality trends from history
         insights.extend(self._find_quality_trends(now))
@@ -314,73 +334,6 @@ class Observer:
         for eco in self._ecosystems.values():
             result.extend(eco.primitives)
         return result
-
-    def _find_merge_candidates(
-        self,
-        primitives: List[PrimitiveSnapshot],
-        now: float,
-    ) -> List[Insight]:
-        """Find primitives with overlapping compositions that could be merged."""
-        insights: List[Insight] = []
-        seen: Set[FrozenSet[str]] = set()
-        threshold = self._config.merge_similarity_threshold
-
-        for i, a in enumerate(primitives):
-            for b in primitives[i + 1:]:
-                if a.name == b.name:
-                    continue
-                pair_key = frozenset({a.name, b.name})
-                if pair_key in seen:
-                    continue
-                seen.add(pair_key)
-
-                set_a = frozenset(a.composes_from)
-                set_b = frozenset(b.composes_from)
-                if not set_a or not set_b:
-                    continue
-
-                sim = _jaccard(set_a, set_b)
-                if sim >= threshold:
-                    insights.append(Insight(
-                        kind=InsightKind.MERGE_CANDIDATE,
-                        title=f'Merge candidate: {a.name} + {b.name}',
-                        description=(
-                            f'{a.name} and {b.name} share {sim:.0%} '
-                            f'composition similarity'
-                        ),
-                        primitives=(a.name, b.name),
-                        confidence=sim,
-                        created_at=now,
-                    ))
-        return insights
-
-    def _find_deprecation_candidates(
-        self,
-        primitives: List[PrimitiveSnapshot],
-        now: float,
-    ) -> List[Insight]:
-        """Find low-quality primitives with no dependents."""
-        insights: List[Insight] = []
-        threshold = self._config.deprecation_score_threshold
-
-        for prim in primitives:
-            if prim.deprecated:
-                continue
-            if (prim.score is not None
-                    and prim.score < threshold
-                    and prim.dependents_count == 0):
-                insights.append(Insight(
-                    kind=InsightKind.DEPRECATION_CANDIDATE,
-                    title=f'Deprecation candidate: {prim.name}',
-                    description=(
-                        f'{prim.name} has score {prim.score:.1f} '
-                        f'(below {threshold}) and no dependents'
-                    ),
-                    primitives=(prim.name,),
-                    confidence=1.0 - (prim.score / threshold),
-                    created_at=now,
-                ))
-        return insights
 
     def _find_quality_trends(self, now: float) -> List[Insight]:
         """Detect quality trends across ecosystem history."""
@@ -420,7 +373,7 @@ class Observer:
         """Identify highly-reused composition patterns as hotspots."""
         insights: List[Insight] = []
         for pattern in self._patterns:
-            if pattern.frequency >= self._config.min_pattern_frequency * 2:
+            if pattern.frequency >= self._config.pattern_threshold * 2:
                 names = sorted(pattern.primitives)
                 insights.append(Insight(
                     kind=InsightKind.COMPOSITION_HOTSPOT,
@@ -482,6 +435,12 @@ class Observer:
 
         # Score drops across history
         anomalies.extend(self._detect_score_drops(now))
+
+        # Scores more than two standard deviations from the mean
+        for n in self.score_outliers():
+            anomalies.append(Anomaly(kind=AnomalyKind.SCORE_OUTLIER, primitive=n,
+                                     description=f'{n} scores more than two standard deviations from the mean',
+                                     severity=0.7, detected_at=now))
 
         for anomaly in anomalies:
             self._emit('anomaly:detected', {

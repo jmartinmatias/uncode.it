@@ -136,7 +136,8 @@ class TestPatternDetection:
         assert len(events) > 0
 
     def test_min_frequency_config(self):
-        obs = Observer(ObserverConfig(min_pattern_frequency=100))
+        # Changed 29 Nov 2026: the option is the spec's pattern threshold (it was min_pattern_frequency).
+        obs = Observer(ObserverConfig(pattern_threshold=100))
         obs.add_ecosystem('main', _sample_ecosystem())
         patterns = obs.detect_patterns()
         assert len(patterns) == 0
@@ -144,25 +145,31 @@ class TestPatternDetection:
 
 class TestInsightGeneration:
     def test_generates_merge_candidates(self):
-        # pipe and map have identical compositions => merge candidate
+        # Changed 29 Nov 2026: a merge candidate is a pattern seen in more than twice the threshold
+        # whose primitives share a tag, as the spec says (it was two primitives with alike
+        # compositions). pipe and map are composed together seven times and share a tag.
         obs = Observer()
-        obs.add_ecosystem('main', _sample_ecosystem())
+        prims = [_snap('pipe', tags=('flow',)), _snap('map', tags=('flow',))]
+        prims += [_snap(f'user{k}', composes_from=('pipe', 'map')) for k in range(7)]
+        obs.add_ecosystem('main', prims)
         insights = obs.generate_insights()
         merges = [i for i in insights if i.kind == InsightKind.MERGE_CANDIDATE]
-        assert len(merges) > 0
+        assert [m.primitives for m in merges] == [('map', 'pipe')]
 
     def test_generates_deprecation_candidates(self):
         obs = Observer()
+        # Changed 29 Nov 2026: a deprecation candidate is a primitive that fewer observed primitives
+        # use than the threshold (1), as the spec says (it was a low score and no dependents).
         prims = [
-            _snap('old-thing', score=1.0, dependents_count=0),
-            _snap('good-thing', score=5.0, dependents_count=3),
+            _snap('old-thing', score=1.0),
+            _snap('good-thing', score=5.0),
+            _snap('user', composes_from=('good-thing',), deprecated=True),
         ]
         obs.add_ecosystem('test', prims)
         insights = obs.generate_insights()
         deprecations = [i for i in insights
                         if i.kind == InsightKind.DEPRECATION_CANDIDATE]
-        assert len(deprecations) == 1
-        assert 'old-thing' in deprecations[0].primitives
+        assert [d.primitives for d in deprecations] == [('old-thing',)]
 
     def test_generates_quality_trends(self):
         obs = Observer()
@@ -229,3 +236,26 @@ class TestUnsubscribe:
         unsub()
         obs.add_ecosystem('b', [])
         assert len(events) == 1
+
+
+# ─── Found while writing the observer's rules (29 Nov 2026) ───
+
+def test_a_primitive_listed_twice_makes_no_pair_with_itself():
+    obs = Observer(ObserverConfig(pattern_threshold=1))
+    obs.add_ecosystem('e', [_snap('u', composes_from=('a', 'a', 'b'))])
+    assert [(sorted(p.primitives), p.frequency) for p in obs.detect_patterns()] == [(['a', 'b'], 1)]
+
+
+def test_a_pattern_needs_three_contexts_by_default_and_says_its_ecosystems():
+    obs = Observer()
+    obs.add_ecosystem('e1', [_snap(f'u{k}', composes_from=('a', 'b')) for k in range(2)])
+    assert obs.detect_patterns() == []
+    obs.add_ecosystem('e2', [_snap('v', composes_from=('b', 'a'))])
+    [p] = obs.detect_patterns()
+    assert p.frequency == 3 and p.ecosystems == ('e1', 'e2')
+
+
+def test_a_score_far_from_the_rest_is_an_anomaly():
+    obs = Observer()
+    obs.add_ecosystem('e', [_snap(f'p{k}', score=3.0) for k in range(9)] + [_snap('odd', score=0.5)])
+    assert [a.primitive for a in obs.detect_anomalies() if a.kind == _mod.AnomalyKind.SCORE_OUTLIER] == ['odd']

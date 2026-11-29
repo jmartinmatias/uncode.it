@@ -3,6 +3,7 @@ package observer
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -207,11 +208,13 @@ func TestObserve_DetectsPatterns(t *testing.T) {
 	}
 }
 
+// Changed 29 Nov 2026: a merge candidate is a pattern seen in more than twice the threshold whose
+// primitives share a tag, as the spec says (it was a primitive found in two ecosystems).
 func TestObserve_MergeCandidates(t *testing.T) {
-	prim := Primitive{Name: "shared", Level: 0, Lang: "go", UsageCount: 100, Score: 5.0}
+	user := Primitive{Name: "user", Level: 1, Lang: "go", ComposesFrom: []string{"store", "cache"}}
 	o := New(WithMinPatternFreq(1))
-	o.AddEcosystem(newMockEco("alpha", prim))
-	o.AddEcosystem(newMockEco("beta", prim))
+	o.AddEcosystem(newMockEco("alpha", Primitive{Name: "store", Tags: []string{"data"}}, Primitive{Name: "cache", Tags: []string{"data"}}, user, user))
+	o.AddEcosystem(newMockEco("beta", user))
 
 	snap, _ := o.Observe(context.Background())
 
@@ -356,5 +359,55 @@ func TestStatus(t *testing.T) {
 	}
 	if s.Primitives == 0 {
 		t.Error("expected primitives > 0")
+	}
+}
+
+// --- Found while writing the observer's rules (29 Nov 2026) ---
+
+func TestAPatternCountsCompositionsNotEcosystems(t *testing.T) {
+	u := Primitive{Name: "u", ComposesFrom: []string{"a", "b"}}
+	o := New(WithMinPatternFreq(3))
+	o.AddEcosystem(newMockEco("e1", u, u, u))
+	snap, _ := o.Observe(context.Background())
+	if len(snap.Patterns) != 1 || snap.Patterns[0].Frequency != 3 || strings.Join(snap.Patterns[0].Primitives, "+") != "a+b" {
+		t.Fatalf("patterns %+v", snap.Patterns)
+	}
+}
+
+func TestTiesComeInTheOrderOfTheNames(t *testing.T) {
+	for k := 0; k < 20; k++ {
+		o := New(WithMinPatternFreq(1))
+		o.AddEcosystem(newMockEco("e", Primitive{Name: "u", ComposesFrom: []string{"d", "c", "b", "a"}}))
+		snap, _ := o.Observe(context.Background())
+		var got []string
+		for _, p := range snap.Patterns {
+			got = append(got, strings.Join(p.Primitives, ""))
+		}
+		if strings.Join(got, ",") != "ab,ac,ad,bc,bd,cd" {
+			t.Fatalf("order %v", got)
+		}
+	}
+}
+
+func TestDeprecationAndOutliersFollowTheSpec(t *testing.T) {
+	prims := []Primitive{{Name: "used", Score: 3}, {Name: "idle", Score: 3}, {Name: "lonely", Score: 3}, {Name: "user", ComposesFrom: []string{"used"}, Deprecated: true, Score: 3}}
+	for k := 0; k < 7; k++ {
+		prims = append(prims, Primitive{Name: fmt.Sprintf("x%d", k), ComposesFrom: []string{"idle", "used"}, Deprecated: true, Score: 3})
+	}
+	prims = append(prims, Primitive{Name: "odd", ComposesFrom: []string{"used"}, Deprecated: true, Score: 0.5})
+	o := New()
+	o.AddEcosystem(newMockEco("e", prims...))
+	snap, _ := o.Observe(context.Background())
+	var dep, out []string
+	for _, i := range snap.Insights {
+		switch i.Kind {
+		case InsightDeprecation:
+			dep = append(dep, i.Primitives[0])
+		case InsightOutlier:
+			out = append(out, i.Primitives[0])
+		}
+	}
+	if strings.Join(dep, ",") != "lonely" || strings.Join(out, ",") != "odd" {
+		t.Fatalf("deprecation %v, outliers %v", dep, out)
 	}
 }

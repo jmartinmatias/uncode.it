@@ -1,0 +1,31 @@
+# observer: a pattern is a pair of two different primitives that at least the threshold of contexts
+# (observed primitives) compose from, its frequency how many do, most frequent first; a merge
+# candidate is a pattern seen in more than twice the threshold whose primitives share a tag; a
+# deprecation candidate is a live primitive used by fewer contexts than its threshold; a score is an
+# outlier past two standard deviations from the mean of at least three scores. This is the model
+# the Lean proofs use (observer section of Level8.lean): names and tags are numbers, scores whole.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn freq(pool, a, b) = len(filter(pool, p => in_list(p.deps, a) && in_list(p.deps, b)))
+fn names(pool) = sort(dedup(fold(pool, [], (a, p) => a + p.deps)), compare)
+fn pairs(pool) = fold(names(pool), [], (acc, a) => acc + map(filter(names(pool), b => a < b), b => {a: a, b: b}))
+fn insert(pool, x, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && freq(pool, x.a, x.b) > freq(pool, y.a, y.b) then {out: a.out + [x, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [x]
+fn patterns(th, pool) = fold(filter(pairs(pool), x => freq(pool, x.a, x.b) >= th), [], (acc, x) => insert(pool, x, acc))
+fn shares(pool, a, b) = any(pool, p => p.name == a && any(pool, q => q.name == b && any(p.tags, t => in_list(q.tags, t))))
+fn merge(th, pool) = filter(patterns(th, pool), x => freq(pool, x.a, x.b) > 2 * th && shares(pool, x.a, x.b))
+fn usage(pool, n) = len(filter(pool, p => in_list(p.deps, n)))
+fn deprecation(th, pool) = filter(sort(dedup(map(filter(pool, p => p.deprecated == false), p => p.name)), compare), n => usage(pool, n) < th)
+fn outlier(xs, x) = let n = len(xs) in let s = fold(xs, 0, (a, v) => a + v) in let q = fold(xs, 0, (a, v) => a + v * v) in n >= 3 && n * q - s * s > 0 && (n * x - s) * (n * x - s) > 4 * (n * q - s * s)
+fn nat(n) = if n < 0 then 0 - n else n
+fn prim(y) = {deprecated: y % 7 == 0, deps: map(range((y - y % 11) / 11 % 5), j => ((y - y % 13) / 13 + j * 7) % 4 + 1), name: (y - y % 3) / 3 % 6 + 1, tags: map(range((y - y % 17) / 17 % 3), j => ((y - y % 19) / 19 + j) % 2 + 1)}
+fn pool(seed) = let x = nat(seed) * 2654435761 in map(range(x % 12), k => prim(x + k * 40503))
+fn scores(seed) = let x = nat(seed) * 2654435761 in map(range(x % 9), k => if (x + k) % 5 == 4 then 900 else 290 + (x + k * 7) % 21)
+
+test "the case of the Lean runner" = let p = [{deprecated: false, deps: [2, 3], name: 1, tags: [1]}, {deprecated: false, deps: [2, 3, 3], name: 2, tags: [1]}, {deprecated: false, deps: [2, 3], name: 5, tags: []}, {deprecated: false, deps: [2, 3], name: 3, tags: [1]}] in patterns(2, p) == [{a: 2, b: 3}] && freq(p, 2, 3) == 4 && merge(2, p) == [] && deprecation(1, p) == [1, 5] && outlier([100, 400, 200], 400) == false && outlier([300, 300, 300, 300, 300, 300, 300, 900], 900) && freq([{deprecated: false, deps: [2], name: 1, tags: []}, {deprecated: false, deps: [2, 3], name: 4, tags: []}], 2, 3) == 1 && outlier([300, 300, 300, 300, 900], 900) == false
+law pattern_exact(seed: Int, k: Int) = let p = pool(seed) in let th = nat(k) % 3 + 1 in all(range(7), a => all(range(7), b => in_list(patterns(th, p), {a: a, b: b}) == (a < b && any(p, c => in_list(c.deps, a)) && any(p, c => in_list(c.deps, b)) && freq(p, a, b) >= th))) proved "observer_pattern_exact"
+law patterns_ranked(seed: Int, k: Int) = let p = pool(seed) in let ps = patterns(nat(k) % 3 + 1, p) in all(range(len(ps)), i => i == 0 || freq(p, nth(ps, i - 1).a, nth(ps, i - 1).b) >= freq(p, nth(ps, i).a, nth(ps, i).b)) proved "observer_patterns_ranked"
+law merge_exact(seed: Int, k: Int) = let p = pool(seed) in let th = nat(k) % 3 + 1 in all(patterns(th, p), x => in_list(merge(th, p), x) == (freq(p, x.a, x.b) > 2 * th && shares(p, x.a, x.b))) proved "observer_merge_exact"
+law deprecation_exact(seed: Int, k: Int) = let p = pool(seed) in let th = nat(k) % 3 in all(range(8), n => in_list(deprecation(th, p), n) == (any(p, c => c.name == n && c.deprecated == false) && usage(p, n) < th)) proved "observer_deprecation_exact"
+law outlier_shift(seed: Int, c: Int) = let xs = scores(seed) in all(xs, x => outlier(map(xs, v => v + c), x + c) == outlier(xs, x)) proved "observer_outlier_shift"
+law no_outlier_when_equal(seed: Int, v: Int) = all(range(nat(seed) % 9), k => outlier(map(range(nat(seed) % 9), i => v), v + k * 100) == false) proved "observer_no_outlier_when_equal"

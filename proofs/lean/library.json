@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 87,
-  "theorems": 977,
-  "definitions": 580,
+  "bricks": 88,
+  "theorems": 992,
+  "definitions": 590,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -17414,6 +17414,266 @@
       "Uncode.L7.gnSpawn",
       "Uncode.L7.gnTotalGaps",
       "Uncode.L7.gnTotalSubs"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L8/observer",
+   "level": "8",
+   "file": "Uncode/Level8.lean",
+   "title": "observer",
+   "plain": "A pattern is a pair that enough contexts compose from, most frequent first; merge",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "ObPrim",
+     "full": "Uncode.L8.ObPrim",
+     "says": "An observed primitive: the ecosystem it is in, its name, what it composes from, its tags, its score (in hundredths, when it has one) and whether it is deprecated.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "obFreq",
+     "full": "Uncode.L8.obFreq",
+     "says": "How many contexts compose from both `a` and `b`.",
+     "uses": [
+      "Uncode.L8.ObPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obPairs",
+     "full": "Uncode.L8.obPairs",
+     "says": "The pairs that could be patterns: two different names something composes from, smaller first.",
+     "uses": [
+      "Uncode.L8.ObPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obInsert",
+     "full": "Uncode.L8.obInsert",
+     "says": "Insert keeping the frequencies going down, after those of the same frequency.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obPatterns",
+     "full": "Uncode.L8.obPatterns",
+     "says": "The patterns: the pairs seen in at least `th` contexts, most frequent first, ties in the order of the names.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obInsert",
+      "Uncode.L8.obPairs"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obOverlap",
+     "full": "Uncode.L8.obOverlap",
+     "says": "Whether some primitive named `a` and some named `b` share a tag.",
+     "uses": [
+      "Uncode.L8.ObPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obMerge",
+     "full": "Uncode.L8.obMerge",
+     "says": "Merge candidates: patterns seen in more than twice `th` contexts whose primitives share a tag.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obOverlap",
+      "Uncode.L8.obPatterns"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obUsage",
+     "full": "Uncode.L8.obUsage",
+     "says": "How many contexts compose from `n`.",
+     "uses": [
+      "Uncode.L8.ObPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obDeprecation",
+     "full": "Uncode.L8.obDeprecation",
+     "says": "Deprecation candidates: the primitives, not deprecated, used by fewer than `th` contexts.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obUsage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "obOutlier",
+     "full": "Uncode.L8.obOutlier",
+     "says": "Score outliers: more than two standard deviations from the mean, among at least three scores, in integers: `(n x - S)² > 4 (n Q - S²)` with `S` the sum and `Q` the sum of squares.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_insert_mem",
+     "full": "Uncode.L8.ob_insert_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_fold_mem",
+     "full": "Uncode.L8.ob_fold_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obInsert",
+      "Uncode.L8.ob_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_insert_sorted",
+     "full": "Uncode.L8.ob_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obInsert",
+      "Uncode.L8.ob_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_fold_sorted",
+     "full": "Uncode.L8.ob_fold_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obInsert",
+      "Uncode.L8.ob_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_pattern_exact",
+     "full": "Uncode.L8.observer_pattern_exact",
+     "says": "A pattern is exactly a pair of two different names, the smaller first, that at least `th` contexts compose from.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obInsert",
+      "Uncode.L8.obPatterns",
+      "Uncode.L8.ob_fold_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_patterns_ranked",
+     "full": "Uncode.L8.observer_patterns_ranked",
+     "says": "The patterns come most frequent first.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obPairs",
+      "Uncode.L8.obPatterns",
+      "Uncode.L8.ob_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_frequency_counts",
+     "full": "Uncode.L8.observer_frequency_counts",
+     "says": "A pattern's frequency is the number of contexts that compose from both.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_merge_exact",
+     "full": "Uncode.L8.observer_merge_exact",
+     "says": "A merge candidate is a pattern seen in more than twice `th` contexts whose two primitives share a tag.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obMerge",
+      "Uncode.L8.obPatterns"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_deprecation_exact",
+     "full": "Uncode.L8.observer_deprecation_exact",
+     "says": "A deprecation candidate is exactly the name of a live primitive used by fewer than `th` contexts.",
+     "uses": [
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.obDeprecation",
+      "Uncode.L8.obUsage"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_sum_shift",
+     "full": "Uncode.L8.ob_sum_shift",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_sq_shift",
+     "full": "Uncode.L8.ob_sq_shift",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_outlier_shift",
+     "full": "Uncode.L8.observer_outlier_shift",
+     "says": "The outliers do not change when every score moves by the same amount.",
+     "uses": [
+      "Uncode.L8.obOutlier",
+      "Uncode.L8.ob_sq_shift",
+      "Uncode.L8.ob_sum_shift"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_rep_sum",
+     "full": "Uncode.L8.ob_rep_sum",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "ob_rep_sq",
+     "full": "Uncode.L8.ob_rep_sq",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "observer_no_outlier_when_equal",
+     "full": "Uncode.L8.observer_no_outlier_when_equal",
+     "says": "When every score is the same there is no outlier.",
+     "uses": [
+      "Uncode.L8.obOutlier",
+      "Uncode.L8.ob_rep_sq",
+      "Uncode.L8.ob_rep_sum"
      ]
     }
    ],

@@ -133,55 +133,66 @@ export interface Observer {
 }
 
 export interface ObserverConfig {
-  /** Minimum co-occurrence count to consider a composition pattern. Default 2. */
+  /** Contexts (observed primitives) a pair must be composed together in to be a pattern. Default 3. */
   readonly patternThreshold?: number
-  /** Score below which a primitive is flagged for deprecation. Default 0.3. */
-  readonly deprecationScoreThreshold?: number
+  /** A live primitive used by fewer observed primitives than this is a deprecation candidate. Default 1. */
+  readonly deprecationThreshold?: number
   /** Maximum snapshots to retain. Default 100. */
   readonly maxSnapshots?: number
 }
 
 // ---- Pure helpers ---------------------------------------------------------
 
-/**
- * Count how often each pair of primitives appears together in composesFrom
- * across all ecosystems. Returns sorted by frequency descending.
- */
+// The rules proved in Lean (Level8.lean, `observer_*`). Until 29 Nov 2026: a pair was counted once
+// for each time it came in a composition, so a primitive listed twice made a "pair" with itself;
+// the threshold was 2, not the spec's 3, and patterns of the same frequency came in no set order;
+// merge candidates were any pattern seen 3 times in 2 ecosystems, whatever the threshold and with
+// no shared responsibility; deprecation candidates were primitives with a low score, not little
+// used; a score outlier was found in floating point; observing an ecosystem twice was an error.
+
+const contexts = (ecosystems: ReadonlyMap<string, Ecosystem>): Array<[string, ObservedPrimitive]> => {
+  const out: Array<[string, ObservedPrimitive]> = []
+  for (const [ecoId, eco] of ecosystems) for (const p of eco.list()) out.push([ecoId, p])
+  return out
+}
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** The pairs of different primitives that at least `threshold` contexts compose from, most
+ * frequent first, ties in the order of the names. */
 const detectPatterns = (
   ecosystems: ReadonlyMap<string, Ecosystem>,
   threshold: number,
 ): CompositionPattern[] => {
-  const pairCounts = new Map<string, { count: number; ecos: Set<string> }>()
-
-  for (const [ecoId, eco] of ecosystems) {
-    const prims = eco.list()
-    for (const prim of prims) {
-      const deps = [...prim.composesFrom].sort()
-      for (let i = 0; i < deps.length; i++) {
-        for (let j = i + 1; j < deps.length; j++) {
-          const key = `${deps[i]}::${deps[j]}`
-          const entry = pairCounts.get(key) ?? { count: 0, ecos: new Set<string>() }
-          entry.count++
-          entry.ecos.add(ecoId)
-          pairCounts.set(key, entry)
-        }
+  const pairs = new Map<string, { a: string; b: string; count: number; ecos: Set<string> }>()
+  for (const [ecoId, prim] of contexts(ecosystems)) {
+    const deps = [...new Set(prim.composesFrom)].sort(byText)
+    for (let i = 0; i < deps.length; i++) {
+      for (let j = i + 1; j < deps.length; j++) {
+        const key = JSON.stringify([deps[i], deps[j]])
+        const entry = pairs.get(key) ?? { a: deps[i], b: deps[j], count: 0, ecos: new Set<string>() }
+        entry.count++
+        entry.ecos.add(ecoId)
+        pairs.set(key, entry)
       }
     }
   }
+  return [...pairs.values()]
+    .filter((e) => e.count >= threshold)
+    .sort((x, y) => y.count - x.count || byText(x.a, y.a) || byText(x.b, y.b))
+    .map((e) => ({ pair: [e.a, e.b] as const, frequency: e.count, ecosystems: [...e.ecos].sort(byText) }))
+}
 
-  const patterns: CompositionPattern[] = []
-  for (const [key, entry] of pairCounts) {
-    if (entry.count >= threshold) {
-      const [a, b] = key.split('::')
-      patterns.push({
-        pair: [a, b] as const,
-        frequency: entry.count,
-        ecosystems: Array.from(entry.ecos),
-      })
-    }
-  }
-
-  return patterns.sort((a, b) => b.frequency - a.frequency)
+/** The primitives whose score is more than two standard deviations from the mean, among at least
+ * three scores, in context order; compared exactly: (n x - S)^2 > 4 (n Q - S^2). */
+export const scoreOutliers = (prims: readonly ObservedPrimitive[]): ObservedPrimitive[] => {
+  const scored = prims.filter((p) => typeof p.score === 'number')
+  const n = scored.length
+  const s = scored.reduce((a, p) => a + (p.score ?? 0), 0)
+  const q = scored.reduce((a, p) => a + (p.score ?? 0) ** 2, 0)
+  const spread = n * q - s * s
+  if (n < 3 || spread <= 1e-9 * Math.max(1, n * q)) return []
+  return scored.filter((p) => (n * (p.score ?? 0) - s) ** 2 > 4 * spread * (1 + 1e-12))
 }
 
 /**
@@ -217,26 +228,14 @@ const detectAnomalies = (
     }
   }
 
-  // Score outlier detection
-  const scored = allPrims.filter(p => typeof p.score === 'number')
-  if (scored.length > 2) {
-    const mean = scored.reduce((s, p) => s + (p.score ?? 0), 0) / scored.length
-    const stdDev = Math.sqrt(
-      scored.reduce((s, p) => s + Math.pow((p.score ?? 0) - mean, 2), 0) / scored.length,
-    )
-    if (stdDev > 0) {
-      for (const p of scored) {
-        const z = Math.abs((p.score ?? 0) - mean) / stdDev
-        if (z > 2) {
-          anomalies.push({
-            type: 'score-outlier',
-            description: `Primitive '${p.name}' score ${p.score?.toFixed(2)} is ${z.toFixed(1)} std devs from mean`,
-            primitives: [p.name],
-            severity: z > 3 ? 'high' : 'medium',
-          })
-        }
-      }
-    }
+  // Score outliers: more than two standard deviations from the mean
+  for (const p of scoreOutliers(allPrims)) {
+    anomalies.push({
+      type: 'score-outlier',
+      description: `Primitive '${p.name}' score ${p.score} is more than 2 std devs from the mean`,
+      primitives: [p.name],
+      severity: 'medium',
+    })
   }
 
   // Circular composition detection (depth-limited BFS)
@@ -275,6 +274,7 @@ const detectAnomalies = (
 const generateInsights = (
   ecosystems: ReadonlyMap<string, Ecosystem>,
   patterns: readonly CompositionPattern[],
+  patternThreshold: number,
   deprecationThreshold: number,
 ): Insight[] => {
   const insights: Insight[] = []
@@ -289,31 +289,38 @@ const generateInsights = (
     })
   }
 
-  // Merge candidates: pairs that appear together very frequently across multiple ecosystems
+  const allPrims = contexts(ecosystems).map(([, p]) => p)
+  const tags = new Map<string, Set<string>>()
+  for (const p of allPrims) {
+    const s = tags.get(p.name) ?? new Set<string>()
+    for (const t of p.tags) s.add(t)
+    tags.set(p.name, s)
+  }
+
+  // Merge candidates: patterns seen in more than twice the threshold whose primitives share a tag
   for (const pattern of patterns) {
-    if (pattern.frequency >= 3 && pattern.ecosystems.length >= 2) {
+    const [a, b] = pattern.pair
+    const shared = [...(tags.get(a) ?? [])].some((t) => tags.get(b)?.has(t))
+    if (pattern.frequency > 2 * patternThreshold && shared) {
       insights.push({
         kind: 'merge-candidate',
         primitives: pattern.pair,
-        reason: `Co-occur ${pattern.frequency} times across ${pattern.ecosystems.length} ecosystems`,
-        confidence: Math.min(pattern.frequency / 5, 1),
+        reason: `Composed together ${pattern.frequency} times and share a tag`,
+        confidence: Math.min(pattern.frequency / (4 * Math.max(1, patternThreshold)), 1),
       })
     }
   }
 
-  // Deprecation candidates: low-score, deprecated, or unused primitives
-  const allPrims: ObservedPrimitive[] = []
-  for (const eco of ecosystems.values()) {
-    allPrims.push(...eco.list())
-  }
-
-  for (const p of allPrims) {
-    if (typeof p.score === 'number' && p.score < deprecationThreshold && !p.deprecated) {
+  // Deprecation candidates: live primitives that fewer observed primitives use than the threshold
+  const live = [...new Set(allPrims.filter((p) => !p.deprecated).map((p) => p.name))].sort(byText)
+  for (const name of live) {
+    const usage = allPrims.filter((p) => p.composesFrom.includes(name)).length
+    if (usage < deprecationThreshold) {
       insights.push({
         kind: 'deprecation-candidate',
-        primitive: p.name,
-        reason: `Score ${p.score.toFixed(2)} below threshold ${deprecationThreshold}`,
-        confidence: 1 - p.score / deprecationThreshold,
+        primitive: name,
+        reason: `Used by ${usage} observed primitives, fewer than ${deprecationThreshold}`,
+        confidence: 1,
       })
     }
   }
@@ -340,8 +347,8 @@ const generateInsights = (
 /** Create an observer that performs meta-analysis across ecosystems. */
 export function observer(config: ObserverConfig = {}): Observer {
   const {
-    patternThreshold = 2,
-    deprecationScoreThreshold = 0.3,
+    patternThreshold = 3,
+    deprecationThreshold = 1,
     maxSnapshots = 100,
   } = config
 
@@ -363,9 +370,8 @@ export function observer(config: ObserverConfig = {}): Observer {
       if (!ecosystem.id || ecosystem.id.length === 0) {
         throw new Error('Ecosystem id must be a non-empty string')
       }
-      if (ecosystems.has(ecosystem.id)) {
-        throw new Error(`Ecosystem '${ecosystem.id}' already registered`)
-      }
+      // Observing the same ecosystem again changes nothing (until 29 Nov 2026 it was an error).
+      if (ecosystems.has(ecosystem.id)) return
       ecosystems.set(ecosystem.id, ecosystem)
     },
 
@@ -383,7 +389,7 @@ export function observer(config: ObserverConfig = {}): Observer {
       // Pure analysis functions
       const patterns = detectPatterns(ecosystems, patternThreshold)
       const anomalies = detectAnomalies(ecosystems)
-      const insights = generateInsights(ecosystems, patterns, deprecationScoreThreshold)
+      const insights = generateInsights(ecosystems, patterns, patternThreshold, deprecationThreshold)
 
       const snapshot: ObserverSnapshot = {
         timestamp: Date.now(),

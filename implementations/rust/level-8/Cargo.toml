@@ -1,0 +1,8 @@
+[package]
+name = "uncode-level8"
+version = "0.1.0"
+edition = "2021"
+description = "uncode.it level 8 in Rust, started: the observer, as a model"
+license = "MIT"
+
+[dependencies]
