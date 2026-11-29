@@ -228,11 +228,14 @@ def run_python_tests(impl_dir: Path) -> tuple[int, str, str, float]:
     start = time.monotonic()
     try:
         result = subprocess.run(
-            ["python3", "-m", "pytest", str(impl_dir), "-v", "--tb=short"],
+            # Each brick's tests in its own folder, imported by path: tap, select and queue share
+            # their names with other modules (select and queue with Python's own), so a run from the
+            # top could not import them (until 29 Nov 2026 queue always failed here, as a divergence).
+            ["python3", "-m", "pytest", ".", "-q", "--tb=short", "--import-mode=importlib", "-p", "no:cacheprovider"],
             capture_output=True,
             text=True,
             timeout=60,
-            cwd=str(IMPL_DIR / "python"),
+            cwd=str(impl_dir),
         )
         elapsed = time.monotonic() - start
         return result.returncode, result.stdout, result.stderr, elapsed
