@@ -8,16 +8,20 @@ import (
 )
 
 func TestManyListenersAreRemovedInTime(t *testing.T) {
+	n := 30000
+	if raceDetector {
+		n = 3000 // the race detector is slow here; only that all are removed is checked
+	}
 	e := NewEmitter()
-	unsubs := make([]func(), 0, 30000)
+	unsubs := make([]func(), 0, n)
 	t0 := time.Now()
-	for i := 0; i < 30000; i++ {
+	for i := 0; i < n; i++ {
 		unsubs = append(unsubs, e.On("x", func(any) {}))
 	}
 	for _, u := range unsubs {
 		u()
 	}
-	if d := time.Since(t0); d > 4*time.Second {
+	if d := time.Since(t0); d > 4*time.Second && !raceDetector {
 		t.Fatalf("30,000 listeners added and removed in %v", d)
 	}
 	if n := len(e.Listeners("x")); n != 0 {
