@@ -525,3 +525,58 @@ func TestWhoeverAskedCannotResolveItsOwnRequest(t *testing.T) {
 		t.Fatalf("resolved by someone else: %v %v", q.Status, err)
 	}
 }
+
+// Until 29 Nov 2026 a killed writer whose parent had not collected it (a zombie) counted as alive:
+// its lock was never cleared and every other writer waited for ever.
+func TestALockLeftByAWriterKilledButNotYetCollectedIsDead(t *testing.T) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("no /proc here")
+	}
+	p := fresh(t)
+	c := exec.Command("sleep", "30")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	c.Process.Kill()
+	time.Sleep(200 * time.Millisecond) // ended, not collected: a zombie
+	defer c.Wait()
+	host, _ := os.Hostname()
+	os.WriteFile(p+".lock", []byte(`{"pid":`+strconv.Itoa(c.Process.Pid)+`,"host":"`+host+`","at":"`+ts(0)+`"}`), 0o600)
+	if o := LockOwner(p); o == nil || o.Alive == nil || *o.Alive {
+		t.Fatalf("a zombie counted as alive: %+v", o)
+	}
+	if !ClearDeadLock(p) {
+		t.Fatal("a zombie's lock was not cleared")
+	}
+}
+
+// Until 29 Nov 2026 the lock was made empty and its owner written after, and a clearer killed in
+// the middle left a file that stopped every clearing after it.
+func TestALockNeverAppearsWithoutItsOwnerAndLeftoversOfTheDeadAreSwept(t *testing.T) {
+	p := fresh(t)
+	dir := filepath.Dir(p)
+	dead, me := strconv.Itoa(deadPid(t)), strconv.Itoa(os.Getpid())
+	host, _ := os.Hostname()
+	owned := `{"pid":` + dead + `,"host":"` + host + `","at":"` + ts(0) + `"}`
+	for _, f := range []string{p + ".lock." + dead + ".abcdef12", p + ".lock.clearing." + dead + ".12abcdef", p + ".lock." + me + ".0badc0de"} {
+		os.WriteFile(f, []byte("{}"), 0o600)
+	}
+	os.WriteFile(p+".lock.clearing", []byte(owned), 0o600) // a clearer that was killed
+	os.WriteFile(p+".lock", []byte(owned), 0o600)
+	if !ClearDeadLock(p) {
+		t.Fatal("the dead writer's lock was not cleared")
+	}
+	left, _ := os.ReadDir(dir)
+	if len(left) != 2 { // the log, and a live writer's own file
+		t.Fatalf("left: %v", left)
+	}
+	os.Remove(p + ".lock." + me + ".0badc0de")
+	var seen string
+	Update(p, func(log []chain.Link) ([]chain.Link, error) { data, _ := os.ReadFile(p + ".lock"); seen = string(data); return log, nil })
+	if !strings.Contains(seen, `"pid":`+me) {
+		t.Fatalf("the lock held %q", seen)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Fatalf("left after a write: %v", left)
+	}
+}

@@ -180,6 +180,27 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **With the lock no update is lost:** in whatever order the two take their steps, the file holds one record for each writer who finished. At most one writer is ever between loading and saving.
 - **Without the lock an update is lost:** there is an order of steps after which both have finished and the file holds one record.
 
+### Writers in three languages on one log (29 Nov 2026)
+`scripts/mixed_writers.py` puts Python, TypeScript and Go writers on the same log at once, as a
+real system would, and kills some of them at random moments. A long run: 9 writers, 12 waves, 36
+writers killed (13 Go, 9 Python, 14 TypeScript), 3 of them while they held the lock; the others
+cleared those locks and went on; 3,315 requests, every acknowledged one in the log, the log checks
+out, nothing left beside it. In the test suite a short run: 6 writers, 6 waves.
+It found a fault on the first long run: **a writer killed but not yet collected by its parent (a
+zombie) counted as alive**, so its lock was never cleared and every other writer waited for ever.
+All three keepers now read the process's state where Linux gives it (`/proc/<pid>/stat`): a
+zombie runs nothing and holds nothing. On a system without `/proc` the old answer stands.
+A second, rarer gap, found when the release bot example failed once in about ten runs on a lock
+that said nobody: the lock was created empty and its owner written after, so a writer killed in
+between left a lock no program could clear; and the clearer's own file had no owner either. Both
+are now written aside and linked into place, so they appear with their owner or not at all, and
+what a killed writer leaves of its own file (`<log>.lock.<pid>.<hex>`) is swept by the next
+clearing. The empty lock was not caught in the act (400 random kills left none); the fix closes the
+gap by construction, and a test in each language covers the leftovers and a killed clearer.
+The test also had a fault of its own at first: killing the TypeScript writer killed only `npx` in
+front of it, and the writer went on. Each writer now runs in its own process group, and the kill
+is sent to the group.
+
 ### The code against the definition itself (29 Nov 2026)
 The rules about acting (at most once, tries within their limit, only a death leaves a request
 started, a person's resolve) are proved about `Uncode.L4.kStepTry`. `scripts/keeper_diff.py` runs

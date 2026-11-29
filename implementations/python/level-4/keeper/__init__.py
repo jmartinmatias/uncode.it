@@ -123,12 +123,9 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tu
     lock, deadline = path + ".lock", time.monotonic() + wait
     while True:
         try:
-            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:  # who holds it, so that a lock left by a dead writer can be told from a live one
-                os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": _utc_now()}).encode())
-            finally:
-                os.close(fd)
-            break
+            if _take(lock):
+                break
+            raise FileExistsError
         except FileExistsError:
             owner = lock_owner(path)
             if owner is not None and owner["alive"] is False:
@@ -148,31 +145,71 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tu
         os.remove(lock)
 
 
+def _take(file: str) -> bool:
+    """Create file holding who takes it ({pid, host, at}), only if it is not there. True when this
+    call made it. The owner is written to a file of this writer's own first, which is then linked
+    into place: the file appears with its owner in it, or not at all. Until 29 Nov 2026 the lock was
+    created empty and the owner written after, so a writer killed in between left a lock that said
+    nobody, which no program could tell from a live one. A writer killed between the link and the
+    removal of its own file leaves that file (`<file>.<pid>.<hex>`); clear_dead_lock removes it."""
+    mine = f"{file}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": _utc_now()}).encode())
+    finally:
+        os.close(fd)
+    try:
+        os.link(mine, file)  # fails when file is there; never replaces it
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        os.remove(mine)
+
+
 def _utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _zombie(pid: int) -> bool:
+    """A process that has ended but whose parent has not collected it yet: it still answers a
+    signal, but it runs nothing and holds nothing. Until 29 Nov 2026 such a writer's lock counted as
+    held by a live one, and every other writer waited for ever (found by writers in three languages
+    killed on one log). Read where the system says it (Linux /proc); elsewhere, not known: False."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return False
 
 
 def lock_owner(path: str) -> Optional[dict]:
     """Who holds the lock of the log at path: {pid, host, at, alive}, or None when there is no
     lock or it does not say (a lock from an older writer). alive is True or False for a process
     on this machine, None when the lock was taken on another machine."""
+    return _owner(path + ".lock")
+
+
+def _pid_alive(pid: int) -> bool:
     try:
-        with open(path + ".lock", encoding="utf-8") as fh:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass  # it exists; we may not signal it
+    return not _zombie(pid)
+
+
+def _owner(file: str) -> Optional[dict]:
+    try:
+        with open(file, encoding="utf-8") as fh:
             owner = json.load(fh)
         pid, host = owner["pid"], owner["host"]
         if type(pid) is not int or pid <= 0 or not isinstance(host, str):
             return None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    alive: Optional[bool] = None
-    if host == socket.gethostname():
-        try:
-            os.kill(pid, 0)
-            alive = True
-        except ProcessLookupError:
-            alive = False
-        except OSError:
-            alive = True  # it exists; we may not signal it
+    alive: Optional[bool] = _pid_alive(pid) if host == socket.gethostname() else None
     return {"pid": pid, "host": host, "at": owner.get("at"), "alive": alive}
 
 
@@ -182,8 +219,12 @@ def clear_dead_lock(path: str) -> bool:
     who took it, or was taken on another machine, or whose process is running, is left alone.
     The log itself is safe either way: a writer that died before its save changed nothing."""
     lock, clearing = path + ".lock", path + ".lock.clearing"
+    _sweep(path)
     try:
-        os.close(os.open(clearing, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))  # one clearer at a time
+        if not _take(clearing):  # one clearer at a time
+            mate = _owner(clearing)
+            if mate is None or mate["alive"] is not False or not _take_over(clearing):
+                return False
     except OSError:
         return False
     try:
@@ -195,7 +236,37 @@ def clear_dead_lock(path: str) -> bool:
     except OSError:
         return False
     finally:
+        try:
+            os.remove(clearing)
+        except OSError:
+            pass
+
+
+def _take_over(clearing: str) -> bool:
+    """A clearer that was killed left its file: remove it and take it, once."""
+    try:
         os.remove(clearing)
+    except OSError:
+        pass
+    return _take(clearing)
+
+
+def _sweep(path: str) -> None:
+    """Remove what killed writers left of their own files (`<log>.lock.<pid>.<hex>`), when that
+    process is gone. A live writer's own file is left alone."""
+    folder, base = os.path.split(os.path.abspath(path))
+    for prefix in (base + ".lock.", base + ".lock.clearing."):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return
+        for name in names:
+            rest = name[len(prefix):].split(".") if name.startswith(prefix) else []
+            if len(rest) == 2 and rest[0].isdigit() and len(rest[1]) == 8 and not _pid_alive(int(rest[0])):
+                try:
+                    os.remove(os.path.join(folder, name))
+                except OSError:
+                    pass
 
 
 def now(log, at: Optional[str] = None) -> str:

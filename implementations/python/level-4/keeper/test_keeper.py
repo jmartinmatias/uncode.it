@@ -717,3 +717,46 @@ def test_whoever_asked_cannot_resolve_its_own_request(path):
         k.resolve(path, RULES, rid, "agent:a", failed="it did not land")
     assert k.find(path, RULES, rid)["status"] == "started"
     assert k.resolve(path, RULES, rid, "person:ops", failed="it did not land")["status"] == "failed"
+
+
+def test_a_lock_left_by_a_writer_killed_but_not_yet_collected_is_dead(path):
+    """Until 29 Nov 2026 a killed writer whose parent had not collected it (a zombie) counted as alive:
+    its lock was never cleared and every other writer waited for ever."""
+    import signal
+    import socket
+    import time
+    if not os.path.exists("/proc/self/stat"):
+        pytest.skip("no /proc here")
+    child = subprocess.Popen(["sleep", "30"])
+    child.send_signal(signal.SIGKILL)
+    time.sleep(0.2)  # ended, not collected: a zombie
+    try:
+        with open(path + ".lock", "w") as fh:
+            json.dump({"pid": child.pid, "host": socket.gethostname(), "at": T[0]}, fh)
+        assert k.lock_owner(path)["alive"] is False
+        assert k.clear_dead_lock(path) is True
+    finally:
+        child.wait()
+
+
+def test_a_lock_never_appears_without_its_owner_and_leftovers_of_the_dead_are_swept(path):
+    """Until 29 Nov 2026 the lock was made empty and its owner written after: a writer killed in
+    between left a lock that said nobody, and nothing could clear it. And a clearer killed in the
+    middle left its own file, which stopped every clearing after it."""
+    import socket
+    dead, me = _dead_pid(), os.getpid()
+    folder = os.path.dirname(path)
+    strays = [path + ".lock.%d.abcdef12" % dead, path + ".lock.clearing.%d.12abcdef" % dead]
+    mine = path + ".lock.%d.0badc0de" % me
+    for f in strays + [mine]:
+        open(f, "w").write("{}")
+    with open(path + ".lock.clearing", "w") as fh:  # a clearer that was killed
+        json.dump({"pid": dead, "host": socket.gethostname(), "at": T[0]}, fh)
+    with open(path + ".lock", "w") as fh:
+        json.dump({"pid": dead, "host": socket.gethostname(), "at": T[0]}, fh)
+    assert k.clear_dead_lock(path) is True
+    assert sorted(os.listdir(folder)) == sorted(["log.json", os.path.basename(mine)])  # a live writer's own file stays
+    os.remove(mine)
+    seen = []
+    k.update(path, lambda log: seen.append(open(path + ".lock").read()) or log)
+    assert json.loads(seen[0])["pid"] == me and sorted(os.listdir(folder)) == ["log.json"]

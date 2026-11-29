@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -140,9 +141,93 @@ type Owner struct {
 	Alive *bool
 }
 
+// zombie says whether a process has ended but its parent has not collected it yet: it answers a
+// signal, but runs nothing and holds nothing. Until 29 Nov 2026 its lock counted as held by a live
+// writer, and every other writer waited for ever. Read from Linux /proc; elsewhere not known: false.
+func zombie(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	s := string(data)
+	i := strings.LastIndex(s, ")")
+	if i < 0 {
+		return false
+	}
+	fields := strings.Fields(s[i+1:])
+	return len(fields) > 0 && fields[0] == "Z"
+}
+
 // LockOwner says who holds the lock of the log at path, or nil when there is no lock or it does not say.
-func LockOwner(path string) *Owner {
-	data, err := os.ReadFile(path + ".lock")
+func LockOwner(path string) *Owner { return ownerOf(path + ".lock") }
+
+// take creates file holding who takes it, only if it is not there; true when this call made it.
+// The owner is written to a file of this writer's own and linked into place, so the file appears
+// with its owner in it or not at all (the same words the Python and TypeScript keepers write and
+// read). Until 29 Nov 2026 the lock was made empty and the owner written after: a writer killed
+// in between left a lock that said nobody. A writer killed between the link and the removal of
+// its own file leaves `<file>.<pid>.<hex>`; ClearDeadLock removes it.
+func take(file string) (bool, error) {
+	mine := fmt.Sprintf("%s.%d.%08x", file, os.Getpid(), uint32(time.Now().UnixNano()))
+	host, _ := os.Hostname()
+	owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z")})
+	f, err := os.OpenFile(mine, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false, err
+	}
+	_, err = f.Write(owner)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	defer os.Remove(mine)
+	if err != nil {
+		return false, err
+	}
+	if err := os.Link(mine, file); err != nil { // fails when file is there; never replaces it
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func pidAlive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err == nil {
+		err = p.Signal(syscall.Signal(0))
+	}
+	if err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	return !zombie(pid)
+}
+
+// sweep removes what killed writers left of their own files, when that process is gone.
+func sweep(path string) {
+	dir, base := filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing."} {
+			if !strings.HasPrefix(e.Name(), prefix) {
+				continue
+			}
+			rest := strings.Split(e.Name()[len(prefix):], ".")
+			if pid, err := strconv.Atoi(rest[0]); len(rest) == 2 && err == nil && len(rest[1]) == 8 && !pidAlive(pid) {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+}
+
+func ownerOf(file string) *Owner {
+	data, err := os.ReadFile(file)
 	var o struct {
 		Pid  *int    `json:"pid"`
 		Host *string `json:"host"`
@@ -153,17 +238,8 @@ func LockOwner(path string) *Owner {
 	}
 	owner := &Owner{Pid: *o.Pid, Host: *o.Host, At: o.At}
 	if host, _ := os.Hostname(); host == owner.Host {
-		yes, no := true, false
-		p, err := os.FindProcess(owner.Pid)
-		if err == nil {
-			err = p.Signal(syscall.Signal(0))
-		}
-		switch {
-		case err == nil, errors.Is(err, syscall.EPERM):
-			owner.Alive = &yes
-		case errors.Is(err, os.ErrProcessDone), errors.Is(err, syscall.ESRCH):
-			owner.Alive = &no
-		}
+		alive := pidAlive(owner.Pid)
+		owner.Alive = &alive
 	}
 	return owner
 }
@@ -172,11 +248,21 @@ func LockOwner(path string) *Owner {
 // on this machine that is no longer running. True when a lock was removed. Any other lock is left alone.
 func ClearDeadLock(path string) bool {
 	lock, clearing := path+".lock", path+".lock.clearing"
-	f, err := os.OpenFile(clearing, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // one clearer at a time
+	sweep(path)
+	took, err := take(clearing) // one clearer at a time
 	if err != nil {
 		return false
 	}
-	f.Close()
+	if !took { // a clearer that was killed left its file
+		mate := ownerOf(clearing)
+		if mate == nil || mate.Alive == nil || *mate.Alive {
+			return false
+		}
+		os.Remove(clearing)
+		if took, err = take(clearing); !took || err != nil {
+			return false
+		}
+	}
 	defer os.Remove(clearing)
 	owner := LockOwner(path)
 	if owner == nil || owner.Alive == nil || *owner.Alive {
@@ -189,14 +275,12 @@ func ClearDeadLock(path string) bool {
 func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]chain.Link, error) {
 	lock, deadline := path+".lock", time.Now().Add(Wait)
 	for {
-		f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			// who holds it: the same words the Python and TypeScript keepers write and read
-			host, _ := os.Hostname()
-			owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z")})
-			f.Write(owner)
-			f.Close()
+		took, err := take(lock)
+		if took {
 			break
+		}
+		if err == nil {
+			err = os.ErrExist
 		}
 		// Only a lock that exists is worth waiting for. A missing folder, or one that may not
 		// be written, will not get better by waiting.

@@ -8,7 +8,7 @@
  */
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { hash } from '../../level-0/hash/index';
 import { Chain, head } from '../../level-1/chain/index';
 import { sign } from '../../level-1/signature/index';
@@ -96,36 +96,102 @@ export function load(path: string): Chain {
 
 export const save = (path: string, log: Chain): void => write(path, log);
 
+/** A process that has ended but whose parent has not collected it yet: it answers a signal, but runs
+ *  nothing and holds nothing. Until 29 Nov 2026 its lock counted as held by a live writer, and every
+ *  other writer waited for ever. Read from Linux /proc; elsewhere not known: false. */
+function zombie(pid: number): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/stat`, 'latin1').split(')').pop()!.trim().split(' ')[0] === 'Z';
+  } catch {
+    return false;
+  }
+}
+
 export interface LockOwner { pid: number; host: string; at: string | null; alive: boolean | null }
 
 /** Who holds the lock of the log at path, or null when there is no lock or it does not say.
  *  alive is true or false for a process on this machine, null for a lock taken on another machine. */
 export function lockOwner(path: string): LockOwner | null {
+  return ownerOf(path + '.lock');
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ESRCH') return false; // otherwise it exists; we may not signal it
+  }
+  return !zombie(pid);
+}
+
+function ownerOf(file: string): LockOwner | null {
   let o: { pid?: unknown; host?: unknown; at?: unknown };
   try {
-    o = JSON.parse(readFileSync(path + '.lock', 'utf8'));
+    o = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }
   if (!o || typeof o.pid !== 'number' || !Number.isInteger(o.pid) || o.pid <= 0 || typeof o.host !== 'string') return null;
-  let alive: boolean | null = null;
-  if (o.host === hostname()) {
-    try {
-      process.kill(o.pid, 0);
-      alive = true;
-    } catch (e) {
-      alive = (e as NodeJS.ErrnoException).code !== 'ESRCH'; // it exists; we may not signal it
+  const alive = o.host === hostname() ? pidAlive(o.pid) : null;
+  return { pid: o.pid, host: o.host, at: typeof o.at === 'string' ? o.at : null, alive };
+}
+
+/** Create file holding who takes it, only if it is not there; true when this call made it. The owner
+ *  is written to a file of this writer's own and linked into place, so the file appears with its
+ *  owner in it or not at all (the same words the Python and Go keepers write and read). Until 29 Nov
+ *  2026 the lock was made empty and the owner written after: a writer killed in between left a lock
+ *  that said nobody. A writer killed between the link and the unlink leaves `<file>.<pid>.<hex>`. */
+function take(file: string): boolean {
+  const mine = `${file}.${process.pid}.${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
+  const fd = openSync(mine, 'wx', 0o600);
+  try {
+    writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString().slice(0, 19) + 'Z' }));
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(mine, file); // fails when file is there; never replaces it
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw e;
+  } finally {
+    unlinkSync(mine);
+  }
+}
+
+/** Remove what killed writers left of their own files, when that process is gone. */
+function sweep(path: string): void {
+  const dir = dirname(path), base = basename(path);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    for (const prefix of [base + '.lock.', base + '.lock.clearing.']) {
+      if (!name.startsWith(prefix)) continue;
+      const rest = name.slice(prefix.length).split('.');
+      if (rest.length === 2 && /^\d+$/.test(rest[0]) && rest[1].length === 8 && !pidAlive(Number(rest[0]))) {
+        try { unlinkSync(join(dir, name)); } catch { /* gone already */ }
+      }
     }
   }
-  return { pid: o.pid, host: o.host, at: typeof o.at === 'string' ? o.at : null, alive };
 }
 
 /** Remove the lock of the log at path, only when it says it was taken by a process on this machine
  *  that is no longer running. True when a lock was removed. Any other lock is left alone. */
 export function clearDeadLock(path: string): boolean {
   const lock = path + '.lock', clearing = path + '.lock.clearing';
+  sweep(path);
   try {
-    closeSync(openSync(clearing, 'wx', 0o600)); // one clearer at a time
+    if (!take(clearing)) { // one clearer at a time; a clearer that was killed left its file
+      const mate = ownerOf(clearing);
+      if (!mate || mate.alive !== false) return false;
+      try { unlinkSync(clearing); } catch { /* gone already */ }
+      if (!take(clearing)) return false;
+    }
   } catch {
     return false;
   }
@@ -137,7 +203,7 @@ export function clearDeadLock(path: string): boolean {
   } catch {
     return false;
   } finally {
-    unlinkSync(clearing);
+    try { unlinkSync(clearing); } catch { /* gone already */ }
   }
 }
 
@@ -148,13 +214,8 @@ export function update(path: string, change: (log: Chain) => Chain, waitMs = 500
   const lock = path + '.lock', deadline = Date.now() + waitMs;
   for (;;) {
     try {
-      const fd = openSync(lock, 'wx', 0o600);
-      try { // who holds it: the same words the Python and Go keepers write and read
-        writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString().slice(0, 19) + 'Z' }));
-      } finally {
-        closeSync(fd);
-      }
-      break;
+      if (take(lock)) break;
+      throw Object.assign(new Error('exists'), { code: 'EEXIST' });
     } catch (e) {
       // Only a lock that exists is worth waiting for. A missing folder, or one that may not be
       // written, will not get better by waiting.

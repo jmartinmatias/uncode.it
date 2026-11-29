@@ -25,7 +25,9 @@ t_rust() { cargo test --manifest-path implementations/rust/Cargo.toml; }
 t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna; }
 t_readme() { "$PY" scripts/check_readme_counts.py; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
-t_verify() { "$PY" verify/selftest.py; }
+t_verify() { "$PY" verify/selftest.py &&
+    # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
+    { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; }; }
 t_lean() { "$PY" scripts/check_proofs.py &&
     # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
     "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300; }

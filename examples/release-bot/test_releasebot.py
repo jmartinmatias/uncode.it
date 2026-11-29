@@ -65,6 +65,7 @@ class World:
         n = 0
         if not os.path.exists(self.log):          # the bot was killed before it made the log
             return 0
+        keeper.clear_dead_lock(self.log)          # a bot killed a moment ago may have left its lock
         for r in keeper.pending(self.log, self.rules):
             if r["status"] == "waiting":
                 keeper.answer(self.log, self.rules, kind, r["id"], "person:ana",
@@ -75,6 +76,8 @@ class World:
     def operator(self, product, version="1.0.0"):
         """The person who looks: for each call left started, see whether its effect landed."""
         seen = []
+        if os.path.exists(self.log):
+            keeper.clear_dead_lock(self.log)  # a bot killed a moment ago may have left its lock
         for s in history(self.log, self.rules, "bot:" + product):
             if s["status"] != "started" or s["tool"] == "run_checks":
                 continue
