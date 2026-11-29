@@ -242,6 +242,15 @@ async function run() {
     return reg.find('id').length === 0
   })
 
+  await test('list gives the live entries in the order published (untested until 29 Nov 2026)', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('b'))
+    reg.publish(makePrimitive('a'))
+    reg.publish(makePrimitive('c'))
+    reg.deprecate('a')
+    return reg.list().map((e) => e.primitive.name).join() === 'b,c'
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

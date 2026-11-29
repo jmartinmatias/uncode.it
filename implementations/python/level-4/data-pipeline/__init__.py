@@ -122,6 +122,7 @@ class DataPipeline:
         self._task: Optional[asyncio.Task] = None
         self._start_time: Optional[float] = None
         self._dedup_cache = Cache(max_size=10000) if config.dedup else None
+        self._replaying = False
         self._semaphore = asyncio.Semaphore(max(s.concurrency for s in config.stages) if config.stages else 1)
 
     async def __aenter__(self) -> 'DataPipeline':
@@ -170,7 +171,7 @@ class DataPipeline:
         # Dedup check
         if self._dedup_cache is not None:
             record_key = hashlib.sha256(repr(record).encode()).hexdigest()
-            if self._dedup_cache.has(record_key):
+            if not self._replaying and self._dedup_cache.has(record_key):
                 self._stats.skipped += 1
                 return ok({'skipped': True, 'reason': 'duplicate'})
             self._dedup_cache.set(record_key, True)
@@ -238,14 +239,15 @@ class DataPipeline:
         return list(await asyncio.gather(*tasks))
 
     async def replay(self, records: List[Any]) -> List[Union[Ok, Err]]:
-        """Reprocess records (bypasses dedup)."""
-        old_cache = self._dedup_cache
-        self._dedup_cache = None
+        """Reprocess records: they bypass the deduplication check, and are remembered as seen.
+        Until 29 Nov 2026 the replayed records were not remembered, so a later run loaded again a
+        record that had been seen only in a replay."""
+        self._replaying = True
         self._stopped = False
         try:
             return await self.process_batch(records)
         finally:
-            self._dedup_cache = old_cache
+            self._replaying = False
 
     def on(self, event: str, fn: Callable) -> Callable:
         return self._emitter.on(event, fn)

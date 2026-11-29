@@ -669,6 +669,25 @@ async function run() {
   })
 
   // -- Summary --
+  // replay had no test until 29 Nov 2026; it then turned out to forget what deduplication had seen.
+  await test('replay reprocesses, and deduplication still holds afterwards', async () => {
+    const loaded: unknown[] = []
+    let batch: number[] | null = null
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      stages: [{ name: 'same', transform: (r: unknown) => r }],
+      destinations: { out: { load: (rs) => { loaded.push(...rs) }, batchSize: 1 } },
+      errorPolicy: 'skip',
+      dedupKey: (r: unknown) => String(r),
+    })
+    batch = [1, 2]; await dp.start()
+    const first = loaded.join()
+    batch = [3]; await dp.replay(0, Date.now())  // the replay sees only 3
+    const replayed = loaded.join()
+    batch = [1, 2, 3]; await dp.start()  // all three were seen before: nothing new
+    return first === '1,2' && replayed === '1,2,3' && loaded.join() === '1,2,3'
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

@@ -101,6 +101,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
 
   // Dedup cache (L3 cache)
   const dedupCache = dedupKey ? createCache<string, boolean>({ maxSize: 10_000 }) : null
+  let replaying = false
 
   // Metrics
   let _processed = 0
@@ -236,7 +237,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
             // Deduplication check
             if (dedupKey && dedupCache) {
               const key = dedupKey(record)
-              if (dedupCache.has(key)) {
+              if (!replaying && dedupCache.has(key)) { // a replay reprocesses what was seen, and remembers it
                 continue // skip duplicate
               }
               dedupCache.set(key, true)
@@ -353,16 +354,20 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     },
 
     async replay(from: number, to: number): Promise<void> {
-      // Replay requires sources to support it
-      // Reset dedup cache for replay window
-      if (dedupCache) dedupCache.clear()
-
-      // Re-run pipeline (in a real system, sources would filter by time range)
+      // Replay requires sources to support it (in a real system, sources would filter by time range).
+      // The replayed records bypass the deduplication check, which keeps what it had seen and adds them. Until
+      // 29 Nov 2026 the replay emptied it for good, so every record seen before and not replayed was
+      // loaded again by the next run.
       _processed = 0
       _failed = 0
       _stopRequested = false
       _running = true
-      await runPipeline()
+      replaying = true
+      try {
+        await runPipeline()
+      } finally {
+        replaying = false
+      }
     },
 
     deadLetters() {

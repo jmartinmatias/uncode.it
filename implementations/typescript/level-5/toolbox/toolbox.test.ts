@@ -264,6 +264,27 @@ async function run() {
     return said.includes("unknown option 'wait'") && said.includes('waitMs');
   });
 
+  // retry had no test in TypeScript until 29 Nov 2026: the Python test, ported.
+  await test('retry asks once more after a real failure of a repeatable tool', async () => {
+    const p = fresh();
+    let tries = 0; const sent: unknown[] = [];
+    const box = toolbox(p, RULES, 'agent:a', {
+      email: { fn: (a: unknown) => { tries++; if (tries <= 2) throw new Error('mail server down'); sent.push(a); return 'sent'; }, rule: 'free', repeatable: true },
+      pay: { fn: (a: unknown) => a, rule: 'free' },
+    });
+    const first = await box.call('email', 'hi', 'e');
+    const again = box.retry('e');
+    const second = await box.call('email', 'hi', 'e');
+    box.retry('e');
+    const third = await box.call('email', 'hi', 'e');
+    const statuses = box.history().filter((s) => s.key === 'e').map((s) => s.status).join();
+    const refused = [await why(() => box.retry('e')), await why(() => box.retry('nothing')),
+      await why(async () => { await box.call('pay', 1, 'p'); return box.retry('p'); })];
+    return first.status === 'failed' && again.status === 'allowed' && again.key === 'e' && again.args === 'hi'
+      && second.status === 'failed' && third.status === 'done' && sent.length === 1 && statuses === 'failed,failed,done'
+      && refused[0].includes('not failed') && refused[1].includes('no call') && refused[2].includes('not repeatable');
+  });
+
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);
 }

@@ -303,3 +303,14 @@ async def test_a_filter_that_raises_is_a_failure():
     dp, loaded = _dp([StageConfig('a', lambda r: r, filter_fn=lambda r: r['x'] > 0)], 'dead-letter')
     await dp.process_record({'y': 1})
     assert loaded == [] and dp.status()['failed'] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_record_seen_in_a_replay_is_not_loaded_again():
+    loaded = []
+    dp = data_pipeline(DataPipelineConfig(stages=[StageConfig(name='same', fn=lambda r: r)],
+                                          destinations={'out': DestConfig(name='out', load=loaded.append)}, dedup=True))
+    await dp.process_batch([1, 2])
+    await dp.replay([3])
+    await dp.process_batch([1, 2, 3])
+    assert loaded == [1, 2, 3]
