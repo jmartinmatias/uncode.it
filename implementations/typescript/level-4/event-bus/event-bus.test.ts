@@ -272,6 +272,40 @@ async function run() {
 
   // ── Summary ────────────────────────────────────────────────────────────────
 
+  // Found while writing the event bus's rules (29 Nov 2026, BUGS rows 255-263).
+  await test('a subscriber gets its events in the order published, even when one is tried again', async () => {
+    const bus = eventBus({ maxRetries: 2 })
+    const got: number[] = []; let first = true
+    bus.subscribe('t', async (p: unknown) => {
+      if (p === 1 && first) { first = false; await new Promise(r => setTimeout(r, 5)); throw new Error('once') }
+      got.push(p as number)
+    })
+    bus.publish('t', 1); bus.publish('t', 2)
+    await bus.flush()
+    return got.join() === '1,2'
+  })
+
+  await test('deliver and dead-letter notices name the right event', async () => {
+    const bus = eventBus({ maxRetries: 1, deadLetter: true })
+    const delivered: unknown[] = []; const dead: unknown[] = []
+    bus.on('deliver', (d) => { delivered.push(d.event.payload) })
+    bus.on('dead-letter', (d) => { dead.push(d.event.payload) })
+    bus.subscribe('ok', async () => { await new Promise(r => setTimeout(r, 5)) })
+    bus.subscribe('bad', () => { throw new Error('always') })
+    bus.publish('ok', 'A'); bus.publish('bad', 'B')
+    await bus.flush()
+    return delivered.join() === 'A' && dead.join() === 'B'
+  })
+
+  await test('two stars take one part or more, none empty; history takes a pattern', async () => {
+    const bus = eventBus({ persistent: true })
+    const got: string[] = []
+    bus.subscribe('user.**', (_p: unknown, e: BusEvent) => { got.push(e.topic) })
+    for (const t of ['user.a', 'user.a.b', 'user.', 'user..b', 'user']) bus.publish(t, null)
+    await bus.flush()
+    return got.join() === 'user.a,user.a.b' && bus.history('user.*').length === 1
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

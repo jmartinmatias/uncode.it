@@ -11,7 +11,7 @@ Composes from L2: emitter, result
 from __future__ import annotations
 
 import asyncio
-import fnmatch
+import inspect
 import importlib.util
 import os
 import sys
@@ -76,12 +76,26 @@ class EventBusOptions:
 
 # ─── Subscription ─────────────────────────────────────────────────────────────
 
+def _match_parts(ps: List[str], ts: List[str]) -> bool:
+    if not ps:
+        return not ts
+    if not ts:
+        return False
+    p, x = ps[0], ts[0]
+    if p == '**':
+        return x != '' and (_match_parts(ps[1:], ts[1:]) or _match_parts(ps, ts[1:]))
+    if p == '*':
+        return x != '' and _match_parts(ps[1:], ts[1:])
+    return p == x and _match_parts(ps[1:], ts[1:])
+
+
 @dataclass
 class _Subscription:
     topic_pattern: str
     handler: Callable
     once: bool = False
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    pending: Optional[Any] = None  # the last async delivery to this subscription
 
 
 # ─── Event Bus ────────────────────────────────────────────────────────────────
@@ -110,6 +124,7 @@ class EventBus:
         self._dead_letter: List[Dict[str, Any]] = []
         self._emitter = Emitter()
         self._reply_handlers: Dict[str, asyncio.Future] = {}
+        self._tasks: set = set()
 
     def publish(self, topic: str, payload: Any = None) -> Event:
         """Publish an event to a topic."""
@@ -127,19 +142,7 @@ class EventBus:
         to_remove: List[_Subscription] = []
         for sub in list(self._subscriptions):
             if self._matches(sub.topic_pattern, topic):
-                try:
-                    result = sub.handler(event)
-                    if asyncio.iscoroutine(result):
-                        # Schedule async handler
-                        asyncio.ensure_future(self._run_async_handler(sub, event))
-                    else:
-                        self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
-                        # Check if this is a reply
-                        if reply_fut and not reply_fut.done():
-                            reply_fut.set_result(result)
-                except Exception as e:
-                    self._handle_delivery_failure(sub, event, e)
-
+                self._deliver(sub, event, reply_fut)
                 if sub.once:
                     to_remove.append(sub)
 
@@ -149,20 +152,65 @@ class EventBus:
 
         return event
 
-    async def _run_async_handler(self, sub: _Subscription, event: Event) -> None:
-        retries = 0
-        while retries <= self._max_retries:
+    def _deliver(self, sub: _Subscription, event: Event, reply_fut: Optional[asyncio.Future] = None) -> None:
+        """Hand one event to one subscription: tried up to max_retries + 1 times, then the dead
+        letter. Until 29 Nov 2026 a plain (not async) handler was never tried again: its first
+        failure went to the dead letter."""
+        if inspect.iscoroutinefunction(sub.handler) or sub.pending is not None:
+            self._schedule(sub, event, reply_fut, None)
+            return
+        last: Optional[Exception] = None
+        for _ in range(self._max_retries + 1):
             try:
                 result = sub.handler(event)
-                if asyncio.iscoroutine(result):
-                    await result
-                self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
-                return
             except Exception as e:
-                retries += 1
-                if retries > self._max_retries:
-                    self._handle_delivery_failure(sub, event, e)
-                    return
+                last = e
+                continue
+            if inspect.isawaitable(result):
+                # A plain function that gave back an awaitable: that try goes on as async.
+                self._schedule(sub, event, reply_fut, result)
+                return
+            self._delivered(sub, event, result, reply_fut)
+            return
+        self._handle_delivery_failure(sub, event, last)
+
+    def _schedule(self, sub: _Subscription, event: Event, reply_fut: Optional[asyncio.Future], first: Any) -> None:
+        # After this subscription's earlier events, so it gets them in the order published (until
+        # 29 Nov 2026 each async delivery ran on its own, and a retry could pass a later event).
+        task = asyncio.ensure_future(self._deliver_async(sub, event, sub.pending, reply_fut, first))
+        sub.pending = task
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _delivered(self, sub: _Subscription, event: Event, result: Any, reply_fut: Optional[asyncio.Future]) -> None:
+        self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
+        if reply_fut and not reply_fut.done():
+            reply_fut.set_result(result)
+
+    async def _deliver_async(self, sub: _Subscription, event: Event, before: Optional[asyncio.Future],
+                             reply_fut: Optional[asyncio.Future], first: Any) -> None:
+        if before is not None:
+            try:
+                await before
+            except Exception:
+                pass
+        last: Optional[Exception] = None
+        for attempt in range(self._max_retries + 1):
+            try:
+                result = first if attempt == 0 and first is not None else sub.handler(event)
+                if inspect.isawaitable(result):
+                    result = await result
+            except Exception as e:
+                last = e
+                continue
+            self._delivered(sub, event, result, reply_fut)
+            return
+        self._handle_delivery_failure(sub, event, last)
+
+    async def flush(self) -> None:
+        """Wait until every async delivery started so far has ended (added 29 Nov 2026)."""
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     def _handle_delivery_failure(self, sub: _Subscription, event: Event, error: Exception) -> None:
         if self._use_dead_letter:
@@ -246,13 +294,11 @@ class EventBus:
             if to_ts is not None and event.timestamp > to_ts:
                 continue
 
-            # Re-deliver to current subscribers
+            # Delivered as when published: tried again, then the dead letter (until 29 Nov 2026 a
+            # failure was dropped without a word).
             for sub in list(self._subscriptions):
                 if self._matches(sub.topic_pattern, event.topic):
-                    try:
-                        sub.handler(event)
-                    except Exception:
-                        pass
+                    self._deliver(sub, event)
             replayed.append(event)
 
         return replayed
@@ -284,12 +330,11 @@ class EventBus:
         return self._emitter.on(event, fn)
 
     def _matches(self, pattern: str, topic: str) -> bool:
-        """Match topic against pattern, supporting wildcards."""
-        if pattern == topic:
-            return True
-        # Convert dot-wildcard pattern to fnmatch
-        # 'user.*' matches 'user.created', 'user.deleted'
-        return fnmatch.fnmatch(topic, pattern)
+        """Match a topic against a pattern, part by part between dots: `*` is exactly one part,
+        `**` one part or more, a part a star stands for is never empty, any other text is literal;
+        as TypeScript and Go now do. Until 29 Nov 2026 this was fnmatch: `user.*` also matched
+        `user.a.b` and `user.`, and `?` and `[...]` were wildcards too."""
+        return _match_parts(pattern.split('.'), topic.split('.'))
 
 
 # ─── Factory ──────────────────────────────────────────────────────────────────

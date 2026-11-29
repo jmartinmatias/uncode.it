@@ -14,7 +14,7 @@ LEAN = os.path.join(ROOT, "proofs", "lean")
 OUT = os.path.join(LEAN, "LIBRARY.md")
 ORDER = ["LevelNeg3", "Level0", "Level1", "Level2", "Level3", "Level4", "Level5"]
 TITLE = {"LevelNeg3": "Level −3: the mathematics under the bricks", "Level0": "Level 0: the 19 smallest bricks",
-         "Level1": "Level 1: 22 of 23 bricks", "Level2": "Level 2: all 16 bricks", "Level3": "Level 3: all 11 bricks", "Level4": "Level 4: keeper, task-engine", "Level5": "Level 5: toolbox, kept-machine"}
+         "Level1": "Level 1: 22 of 23 bricks", "Level2": "Level 2: all 16 bricks", "Level3": "Level 3: all 11 bricks", "Level4": "Level 4: keeper, task-engine, event-bus", "Level5": "Level 5: toolbox, kept-machine"}
 DECL = re.compile(r"^(theorem|def|abbrev|structure|inductive)\s+([^\s:({\[]+)")
 
 

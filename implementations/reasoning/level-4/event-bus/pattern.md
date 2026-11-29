@@ -43,3 +43,10 @@ During a product strategy session, someone identifies a new competitor. This eve
 
 ## Antidote
 **pipe** — When decoupled broadcast creates confusion about what happens in what order, switch to explicit sequential processing where each step directly feeds the next.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`bus_*`) on a model; implementations are tested against them.
+- **Say exactly what you listen for:** one star is one word, two stars are one word or more, and nothing else is a wildcard.
+- **Everyone who listens hears every message for them, in the order sent;** someone who asked for one message hears one.
+- **A message that cannot be handled is retried a set number of times, then set aside where it can be found.**
+

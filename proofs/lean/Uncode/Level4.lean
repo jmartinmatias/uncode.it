@@ -694,4 +694,188 @@ theorem task_cycle_refused (steps : List TEStep) (i j : Nat) (hi : i < steps.len
 
 end taskengine
 
+/-! ## event-bus: topics with wildcards, fan-out in order, retries and the dead letter
+
+A topic is the list of its parts between dots: `user.created` is `user`, `created`. A pattern part is
+a literal, `*` (exactly one part) or `**` (one part or more); a part a star stands for is never
+empty; any other text, even with a star in it, is literal. Subscriptions are numbered; one may be for one event only. Each published
+event goes to every subscription whose pattern matches it, in the order published; a one-event
+subscription takes the first that matches and is gone. A handler that fails is tried again up to
+`maxRetries` times; still failing, the event goes to the dead letter. How often a handler fails on an
+event is given (`fails j i`: subscription `j`, event `i`).
+-/
+
+section eventbus
+
+inductive PSeg where
+  | lit (s : String)
+  | one
+  | many
+
+def tMatch : List PSeg → List String → Bool
+  | [], [] => true
+  | .lit s :: ps, t :: ts => s == t && tMatch ps ts
+  | .one :: ps, t :: ts => t != "" && tMatch ps ts
+  | .many :: ps, t :: ts => t != "" && (tMatch ps ts || tMatch (.many :: ps) ts)
+  | _, _ => false
+
+/-- A pattern without wildcards matches its own topic and nothing else. -/
+theorem bus_exact_matches_only_itself (p t : List String) : tMatch (p.map .lit) t = true ↔ t = p := by
+  induction p generalizing t with
+  | nil => cases t <;> simp [tMatch]
+  | cons s p ih =>
+    cases t with
+    | nil => simp [tMatch]
+    | cons x xs =>
+      show (s == x && tMatch (p.map .lit) xs) = true ↔ x :: xs = s :: p
+      rw [Bool.and_eq_true, ih, beq_iff_eq]
+      constructor
+      · rintro ⟨rfl, rfl⟩; rfl
+      · intro h; cases h; exact ⟨rfl, rfl⟩
+
+/-- `a.*` matches `a.x` for any part `x` that is not empty, and nothing else: not `a`, not `a.x.y`. -/
+theorem bus_star_is_one_part (a : String) (t : List String) :
+    tMatch [.lit a, .one] t = true ↔ ∃ x, x ≠ "" ∧ t = [a, x] := by
+  match t with
+  | [] => simp [tMatch]
+  | [_] => simp [tMatch]
+  | [y, x] =>
+    show (a == y && (x != "" && tMatch [] [])) = true ↔ _
+    simp only [tMatch, Bool.and_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq]
+    constructor
+    · rintro ⟨rfl, h⟩; exact ⟨x, h, rfl⟩
+    · rintro ⟨x', h, he⟩; cases he; exact ⟨rfl, h⟩
+  | _ :: _ :: _ :: _ => simp [tMatch]
+
+theorem tMatch_many_nil : ∀ ts : List String, tMatch [.many] ts = true ↔ ts ≠ [] ∧ ∀ x ∈ ts, x ≠ ""
+  | [] => by simp [tMatch]
+  | [x] => by
+    show (x != "" && (tMatch [] [] || tMatch [.many] [])) = true ↔ _
+    simp [tMatch]
+  | t :: u :: us => by
+    rw [show tMatch [.many] (t :: u :: us) = (t != "" && (tMatch [] (u :: us) || tMatch [.many] (u :: us))) from rfl,
+      Bool.and_eq_true, Bool.or_eq_true, tMatch_many_nil (u :: us)]
+    simp [tMatch]
+
+/-- `a.**` matches `a` followed by one part or more, none empty, and nothing else. -/
+theorem bus_double_star_is_one_part_or_more (a : String) (t : List String) :
+    tMatch [.lit a, .many] t = true ↔ ∃ rest, rest ≠ [] ∧ (∀ x ∈ rest, x ≠ "") ∧ t = a :: rest := by
+  cases t with
+  | nil => simp [tMatch]
+  | cons x xs =>
+    simp only [tMatch, Bool.and_eq_true, beq_iff_eq, tMatch_many_nil]
+    constructor
+    · rintro ⟨rfl, h1, h2⟩; exact ⟨xs, h1, h2, rfl⟩
+    · rintro ⟨rest, h1, h2, he⟩; cases he; exact ⟨rfl, h1, h2⟩
+
+structure BSub where
+  pat : List PSeg
+  once : Bool
+
+/-- One handler on one event: delivered or dead-lettered, and the tries. -/
+def bTry (r k : Nat) : Bool × Nat := if k ≤ r then (true, k + 1) else (false, r + 1)
+
+/-- A handler that fails `k` times is delivered after `k + 1` tries when `k ≤ maxRetries`; else the
+event goes to the dead letter after `maxRetries + 1` tries. -/
+theorem bus_retry_then_dead_letter (r k : Nat) :
+    (k ≤ r → bTry r k = (true, k + 1)) ∧ (r < k → bTry r k = (false, r + 1)) := by
+  refine ⟨fun h => by simp [bTry, h], fun h => ?_⟩
+  have : ¬ k ≤ r := by omega
+  simp [bTry, this]
+
+/-- A delivery: subscription, event, delivered (else dead letter), tries. -/
+abbrev BRec := Nat × Nat × Bool × Nat
+
+/-- One event `i` with topic `t` through the subscriptions numbered from `j`. -/
+def bEvent (r : Nat) (fails : Nat → Nat → Nat) (i : Nat) (t : List String) :
+    Nat → List BSub → (Nat → Bool) → List BRec × (Nat → Bool)
+  | _, [], act => ([], act)
+  | j, s :: ss, act =>
+    let hit := act j && tMatch s.pat t
+    let act' : Nat → Bool := fun k => if k = j && hit && s.once then false else act k
+    let rest := bEvent r fails i t (j + 1) ss act'
+    ((if hit then [(j, i, (bTry r (fails j i)).1, (bTry r (fails j i)).2)] else []) ++ rest.1, rest.2)
+
+def bRun (r : Nat) (fails : Nat → Nat → Nat) (subs : List BSub) : Nat → List (List String) → (Nat → Bool) → List BRec
+  | _, [], _ => []
+  | i, t :: ts, act =>
+    let e := bEvent r fails i t 0 subs act
+    e.1 ++ bRun r fails subs (i + 1) ts e.2
+
+/-- What subscription `s` should get: every event that matches, in order; the first only when it is
+for one event. -/
+def bExpect (s : BSub) : Nat → List (List String) → Bool → List Nat
+  | _, [], _ => []
+  | i, t :: ts, a =>
+    if a && tMatch s.pat t then i :: bExpect s (i + 1) ts (!s.once) else bExpect s (i + 1) ts a
+
+theorem bEvent_other (r : Nat) (fails : Nat → Nat → Nat) (i : Nat) (t : List String) :
+    ∀ (ss : List BSub) (j1 : Nat) (act : Nat → Bool) (j : Nat), j < j1 →
+      ((bEvent r fails i t j1 ss act).1.filter (·.1 = j)) = [] ∧ (bEvent r fails i t j1 ss act).2 j = act j
+  | [], _, _, _, _ => by simp [bEvent]
+  | u :: us, j1, act, j, hj => by
+    simp only [bEvent]
+    have := bEvent_other r fails i t us (j1 + 1) (fun k => if (k = j1 && (act j1 && tMatch u.pat t) && u.once) = true then false else act k) j (by omega)
+    refine ⟨?_, ?_⟩
+    · rw [List.filter_append, this.1]; split <;> simp <;> omega
+    · rw [this.2]; have : j ≠ j1 := by omega
+      simp [this]
+
+theorem bEvent_proj (r : Nat) (fails : Nat → Nat → Nat) (i : Nat) (t : List String) :
+    ∀ (ss : List BSub) (j0 : Nat) (act : Nat → Bool) (j : Nat) (s : BSub), ss[j - j0]? = some s → j0 ≤ j →
+      ((bEvent r fails i t j0 ss act).1.filter (·.1 = j)).map (·.2.1) = (if act j && tMatch s.pat t then [i] else []) ∧
+      (bEvent r fails i t j0 ss act).2 j = (if act j && tMatch s.pat t && s.once then false else act j)
+  | [], j0, act, j, s, h, _ => by simp at h
+  | s' :: ss, j0, act, j, s, h, hj => by
+    simp only [bEvent]
+    by_cases e : j = j0
+    · subst e
+      simp at h; subst h
+      have o := bEvent_other r fails i t ss (j + 1) (fun k => if (k = j && (act j && tMatch s'.pat t) && s'.once) = true then false else act k) j (by omega)
+      refine ⟨?_, ?_⟩
+      · rw [List.filter_append, o.1]; split <;> simp_all
+      · rw [o.2]; cases act j <;> cases tMatch s'.pat t <;> cases s'.once <;> simp
+    · have hj' : j0 + 1 ≤ j := by omega
+      have h' : ss[j - (j0 + 1)]? = some s := by
+        have : j - j0 = (j - (j0 + 1)) + 1 := by omega
+        rw [this] at h; simpa using h
+      have ih := bEvent_proj r fails i t ss (j0 + 1) (fun k => if (k = j0 && (act j0 && tMatch s'.pat t) && s'.once) = true then false else act k) j s h' hj'
+      have ne : (j0 = j) = False := by simp; omega
+      refine ⟨?_, ?_⟩
+      · rw [List.filter_append, List.map_append, ih.1]
+        have : (if (act j0 && tMatch s'.pat t) then [((j0, i, (bTry r (fails j0 i)).1, (bTry r (fails j0 i)).2) : BRec)] else []).filter (·.1 = j) = [] := by
+          split <;> simp; omega
+        rw [this]; simp [e]
+      · rw [ih.2]; simp [e]
+
+/-- Fan-out in order: what a subscription receives is every published event that matches it, in
+the order published (only the first, for a one-event subscription), whatever the others do. -/
+theorem bus_fanout_in_order (r : Nat) (fails : Nat → Nat → Nat) (subs : List BSub) (j : Nat) (s : BSub)
+    (hs : subs[j]? = some s) : ∀ (i : Nat) (ts : List (List String)) (act : Nat → Bool),
+    ((bRun r fails subs i ts act).filter (·.1 = j)).map (·.2.1) = bExpect s i ts (act j)
+  | _, [], _ => by simp [bRun, bExpect]
+  | i, t :: ts, act => by
+    simp only [bRun, List.filter_append, List.map_append]
+    have p := bEvent_proj r fails i t subs 0 act j s (by simpa using hs) (by omega)
+    rw [p.1, bus_fanout_in_order r fails subs j s hs (i + 1) ts _, p.2]
+    simp only [bExpect]
+    cases act j <;> cases tMatch s.pat t <;> cases s.once <;> simp
+
+/-- A one-event subscription receives at most one event. -/
+theorem bus_once_at_most_one (s : BSub) (h : s.once = true) : ∀ (i : Nat) (ts : List (List String)) (a : Bool),
+    (bExpect s i ts a).length ≤ 1
+  | _, [], _ => by simp [bExpect]
+  | i, t :: ts, a => by
+    simp only [bExpect]
+    split
+    · have none : ∀ i' ts', bExpect s i' ts' false = [] := by
+        intro i' ts'
+        induction ts' generalizing i' with
+        | nil => simp [bExpect]
+        | cons _ _ ih => simp [bExpect, ih]
+      simp [h, none]
+    · exact bus_once_at_most_one s h (i + 1) ts a
+
+end eventbus
+
 end Uncode.L4

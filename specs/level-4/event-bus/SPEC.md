@@ -42,3 +42,44 @@ Events: 'publish', 'deliver', 'dead-letter', 'error'
 - Ordering guaranteed within a topic (not across topics)
 - Multiple handlers per topic: all receive the event (fan-out)
 - Events are immutable objects: { topic, payload, timestamp, id }
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`bus_*` in `proofs/lean/Uncode/Level4.lean`) on a model: a topic is the list of its
+parts between dots; subscriptions are numbered, some for one event; how often a handler fails on an
+event is given. Request-reply, replay windows and history are outside the model. The code is tested
+against these rules.
+- **A pattern without wildcards matches its own topic and nothing else.**
+- **`*` is exactly one part, `**` one part or more; a part a star stands for is never empty;** any other text, a star in it or not, is literal.
+- **Fan-out in order:** a subscription gets every published event that matches it, in the order
+  published, whatever the other subscriptions do; **a one-event subscription gets at most one,** the first that matches.
+- **A handler that fails `k` times is delivered after `k + 1` tries when `k ≤ maxRetries`;** otherwise the event goes to the dead letter after `maxRetries + 1` tries.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/event_bus_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/EventBusDiff.lean`), beside the bus in Python, TypeScript and Go, with up to four
+subscriptions (patterns with `*`, `**`, literal stars, some for one event), eight events on topics
+with empty parts, and handlers that fail a given number of times. What each subscription received,
+in order, with its tries and whether it was delivered or dead-lettered, must agree. In the test
+suite: 800 cases (1602 deliveries), all three agree. On the code as it was before this round, Python
+disagreed in 549 cases and TypeScript in 125 (Go's old bus had no way to wait for its deliveries
+and was checked by hand: its faults are rows 257, 261 and 262). Five faults planted in the Python bus
+were caught: `*` taking several parts (279 of 800 disagreed), `**` taking no part (279), one try too
+few (483), a one-event subscription kept (91), an empty part fitting a star (96).
+
+### Fixed (29 Nov 2026, reproduced before the fix)
+- **Python: a plain handler was never tried again.**
+- **TypeScript: a retried event could arrive after a later one,** and the `deliver` and `dead-letter` notices named the wrong event.
+- **Python: async deliveries were not kept in order.**
+- **Go: `Publish` waited for every handler.** Eight existing Go tests now call `Flush` before they look.
+
+### Choices made where this spec was silent (29 Nov 2026)
+- **The wildcard rule above, in all three** (Python had `fnmatch`, Go no `**`).
+- **A one-event subscription takes the first event that matches,** whether its handler then succeeds or not.
+- **Replay delivers as publish does** (tried again, then the dead letter), and `replay` and `history` take a pattern.
+- **`flush()` (Python, TypeScript) and `Flush()` (Go) wait for the deliveries started so far** (added).
+- TypeScript no longer runs deliveries on the level-3 worker: one queue per subscription keeps the order; the worker had none.
+
+### Open
+- **Python: `publish` runs a plain handler before it returns** (row 264). Async handlers do not hold it up.
+- Defaults still differ: `maxRetries` 0 in TypeScript, 3 in Python and Go; the dead letter off in TypeScript and Go, on in Python.
+

@@ -3,6 +3,8 @@ package eventbus
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,7 @@ func TestEventBusPublishSubscribe(t *testing.T) {
 	})
 
 	bus.Publish("test.event", "hello")
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	if atomic.LoadInt64(&received) != 1 {
 		t.Errorf("expected 1 event received, got %d", received)
@@ -37,6 +40,7 @@ func TestEventBusMultipleSubscribers(t *testing.T) {
 	}
 
 	bus.Publish("topic", "data")
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	if atomic.LoadInt64(&count) != 3 {
 		t.Errorf("expected 3 deliveries, got %d", count)
@@ -59,6 +63,7 @@ func TestEventBusWildcard(t *testing.T) {
 	bus.Publish("user.created", nil)
 	bus.Publish("user.deleted", nil)
 	bus.Publish("order.created", nil)
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -79,6 +84,7 @@ func TestEventBusUnsubscribe(t *testing.T) {
 	bus.Publish("topic", nil)
 	unsub()
 	bus.Publish("topic", nil)
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	if atomic.LoadInt64(&count) != 1 {
 		t.Errorf("expected 1 delivery, got %d", count)
@@ -96,6 +102,7 @@ func TestEventBusSubscribeOnce(t *testing.T) {
 
 	bus.Publish("once-topic", nil)
 	bus.Publish("once-topic", nil)
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	if atomic.LoadInt64(&count) != 1 {
 		t.Errorf("expected 1 delivery, got %d", count)
@@ -134,6 +141,7 @@ func TestEventBusReplay(t *testing.T) {
 	})
 
 	bus.Replay("replay.topic", time.Time{}, time.Time{})
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	if atomic.LoadInt64(&replayed) != 2 {
 		t.Errorf("expected 2 replayed events, got %d", replayed)
@@ -190,6 +198,7 @@ func TestEventBusDeadLetter(t *testing.T) {
 	})
 
 	bus.Publish("failing", "data")
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	dl := bus.DeadLetters()
 	if len(dl) != 1 {
@@ -209,6 +218,7 @@ func TestEventBusRetry(t *testing.T) {
 	})
 
 	bus.Publish("retry-topic", nil)
+	bus.Flush() // Publish no longer waits for handlers (29 Nov 2026)
 
 	if atomic.LoadInt64(&attempts) != 3 {
 		t.Errorf("expected 3 attempts, got %d", attempts)
@@ -257,5 +267,62 @@ func TestEventBusEventImmutability(t *testing.T) {
 	if history[0].Timestamp.IsZero() {
 		t.Error("expected non-zero timestamp")
 	}
+}
+
+// Found while writing the event bus's rules (29 Nov 2026, BUGS rows 255-263).
+func TestFixed29Nov2026(t *testing.T) {
+	t.Run("Publish does not wait for handlers", func(t *testing.T) {
+		bus := New()
+		bus.Subscribe("slow", func(Event) error { time.Sleep(100 * time.Millisecond); return nil })
+		start := time.Now()
+		bus.Publish("slow", 1)
+		if time.Since(start) > 50*time.Millisecond {
+			t.Errorf("Publish took %v", time.Since(start))
+		}
+		bus.Flush()
+	})
+	t.Run("a one-event subscription whose handler fails gets one event", func(t *testing.T) {
+		bus := New(WithMaxRetries(0))
+		var n int64
+		bus.SubscribeOnce("o", func(Event) error { atomic.AddInt64(&n, 1); return fmt.Errorf("fail") })
+		bus.Publish("o", 1)
+		bus.Publish("o", 2)
+		bus.Flush()
+		if n != 1 {
+			t.Errorf("got %d events", n)
+		}
+	})
+	t.Run("stars: one part, or one part or more, never empty", func(t *testing.T) {
+		bus := New()
+		var mu sync.Mutex
+		var got []string
+		rec := func(tag string) HandlerFunc {
+			return func(e Event) error { mu.Lock(); got = append(got, tag+e.Topic); mu.Unlock(); return nil }
+		}
+		bus.Subscribe("user.*", rec("1:"))
+		bus.Subscribe("user.**", rec("2:"))
+		for _, tp := range []string{"user.a", "user.", "user.a.b"} {
+			bus.Publish(tp, nil)
+			bus.Flush()
+		}
+		sort.Strings(got)
+		if strings.Join(got, " ") != "1:user.a 2:user.a 2:user.a.b" {
+			t.Errorf("got %v", got)
+		}
+	})
+	t.Run("a subscriber gets its events in the order published", func(t *testing.T) {
+		bus := New()
+		var got []int
+		bus.Subscribe("t", func(e Event) error { got = append(got, e.Payload.(int)); return nil })
+		for i := 0; i < 50; i++ {
+			bus.Publish("t", i)
+		}
+		bus.Flush()
+		for i, v := range got {
+			if v != i {
+				t.Fatalf("out of order: %v", got)
+			}
+		}
+	})
 }
 

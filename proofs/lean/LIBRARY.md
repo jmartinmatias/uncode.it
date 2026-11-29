@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 405 definitions and 844 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 413 definitions and 853 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper, task-engine
+## Level 4: keeper, task-engine, event-bus
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 39 definitions, 43 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 47 definitions, 52 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1765,6 +1765,30 @@ Theorems:
 - `task_unknown_dependency_refused`: A step that depends on a step that does not exist never runs, so the workflow is refused.
 - `task_cycle_refused`: Two steps that depend on each other never run, so the workflow is refused.
 - Without a sentence (the name says it, or it is a helper step): `tAllDone_of`, `tRun_ok_all_done`, `not_ready_of_dep`, `tAccepted_false`
+
+### event-bus: topics with wildcards, fan-out in order, retries and the dead letter
+
+
+Definitions:
+
+- `PSeg`
+- `tMatch`
+- `BSub`
+- `bTry`: One handler on one event: delivered or dead-lettered, and the tries.
+- `BRec`: A delivery: subscription, event, delivered (else dead letter), tries.
+- `bEvent`: One event `i` with topic `t` through the subscriptions numbered from `j`.
+- `bRun`
+- `bExpect`: What subscription `s` should get: every event that matches, in order; the first only when it is for one event.
+
+Theorems:
+
+- `bus_exact_matches_only_itself`: A pattern without wildcards matches its own topic and nothing else.
+- `bus_star_is_one_part`: `a.*` matches `a.x` for any part `x` that is not empty, and nothing else: not `a`, not `a.x.y`.
+- `bus_double_star_is_one_part_or_more`: `a.**` matches `a` followed by one part or more, none empty, and nothing else.
+- `bus_retry_then_dead_letter`: A handler that fails `k` times is delivered after `k + 1` tries when `k ≤ maxRetries`; else the event goes to the dead letter after `maxRetries + 1` tries.
+- `bus_fanout_in_order`: Fan-out in order: what a subscription receives is every published event that matches it, in the order published (only the first, for a one-event subscription), whatever the others do.
+- `bus_once_at_most_one`: A one-event subscription receives at most one event.
+- Without a sentence (the name says it, or it is a helper step): `tMatch_many_nil`, `bEvent_other`, `bEvent_proj`
 
 ## Level 5: toolbox, kept-machine
 

@@ -231,3 +231,52 @@ def test_history_all_topics():
 
     h = bus.history()
     assert len(h) == 2
+
+
+# ─── Found while writing the event bus's rules (29 Nov 2026, BUGS rows 255-263) ────
+
+def test_a_plain_handler_is_tried_again_before_the_dead_letter():
+    bus = event_bus(EventBusOptions(max_retries=3, dead_letter=True))
+    tries = []
+    def flaky(e):
+        tries.append(e.payload)
+        if len(tries) < 3:
+            raise RuntimeError('not yet')
+    bus.subscribe('t', flaky)
+    bus.publish('t', 1)
+    assert tries == [1, 1, 1] and bus.get_dead_letter() == []
+
+
+def test_a_star_is_one_part_and_two_stars_one_part_or_more():
+    bus = event_bus()
+    one, many = [], []
+    bus.subscribe('user.*', lambda e: one.append(e.topic))
+    bus.subscribe('user.**', lambda e: many.append(e.topic))
+    for t in ['user.a', 'user.a.b', 'user.', 'user', 'users.a']:
+        bus.publish(t)
+    assert one == ['user.a'] and many == ['user.a', 'user.a.b']
+
+
+@pytest.mark.asyncio
+async def test_async_deliveries_keep_the_order_published_even_with_a_retry():
+    bus = event_bus(EventBusOptions(max_retries=2))
+    got, failed_once = [], []
+    async def h(e):
+        if e.payload == 1 and not failed_once:
+            failed_once.append(1)
+            await asyncio.sleep(0.01)
+            raise RuntimeError('first try')
+        got.append(e.payload)
+    bus.subscribe('t', h)
+    bus.publish('t', 1)
+    bus.publish('t', 2)
+    await bus.flush()
+    assert got == [1, 2]
+
+
+def test_replay_tries_again_and_dead_letters():
+    bus = event_bus(EventBusOptions(persistent=True, max_retries=1, dead_letter=True))
+    bus.publish('t', 1)
+    bus.subscribe('t', lambda e: (_ for _ in ()).throw(RuntimeError('always')))
+    bus.replay('t')
+    assert len(bus.get_dead_letter()) == 1

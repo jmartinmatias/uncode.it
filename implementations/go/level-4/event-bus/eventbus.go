@@ -55,9 +55,9 @@ func WithDeadLetter(enabled bool) Option {
 type EventBus struct {
 	mu sync.RWMutex
 
-	subscriptions map[string][]*subscription // topic -> handlers
-	persistent    bool
-	maxRetries    int
+	subscriptions     map[string][]*subscription // topic -> handlers
+	persistent        bool
+	maxRetries        int
 	deadLetterEnabled bool
 
 	// Event log persistence using L3 store.
@@ -68,11 +68,13 @@ type EventBus struct {
 	deadLetters  []Event
 
 	// Meta-event listeners
-	metaMu    sync.RWMutex
+	metaMu        sync.RWMutex
 	metaListeners map[string][]metaListenerEntry
-	nextMetaID int
+	nextMetaID    int
 
 	nextSubID int
+
+	pending sync.WaitGroup // deliveries queued and not yet ended
 }
 
 type metaListenerEntry struct {
@@ -86,6 +88,10 @@ type subscription struct {
 	handler HandlerFunc
 	once    bool
 	fired   int32 // atomic: 0 = not fired, 1 = fired
+
+	mu      sync.Mutex
+	mailbox []letter
+	running bool
 }
 
 // New creates an EventBus with the given options.
@@ -131,7 +137,10 @@ func (b *EventBus) Publish(topic string, payload any) {
 	for pattern, subs := range b.subscriptions {
 		if matchTopic(pattern, topic) {
 			for _, s := range subs {
-				if s.once && atomic.LoadInt32(&s.fired) == 1 {
+				// A one-event subscription takes the first event that matches, whatever its
+				// handler then does (until 29 Nov 2026 it stayed until a delivery succeeded,
+				// so a failing one got every later event too).
+				if s.once && !atomic.CompareAndSwapInt32(&s.fired, 0, 1) {
 					continue
 				}
 				handlers = append(handlers, s)
@@ -140,20 +149,55 @@ func (b *EventBus) Publish(topic string, payload any) {
 	}
 	b.mu.Unlock()
 
-	// Execute handlers asynchronously (fan-out).
-	var wg sync.WaitGroup
+	// Each subscription has a mailbox and gets its events one after another, in the order
+	// published. Publish does not wait for them, as the spec says (until 29 Nov 2026 it waited for
+	// every handler); Flush waits.
 	for _, h := range handlers {
-		h := h
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			b.executeHandler(h, event)
-		}()
+		b.deliver(h, event, nil)
 	}
-
-	// Wait for all handlers to complete.
-	wg.Wait()
 }
+
+type letter struct {
+	event Event
+	done  *sync.WaitGroup
+}
+
+func (b *EventBus) deliver(s *subscription, event Event, done *sync.WaitGroup) {
+	b.pending.Add(1)
+	if done != nil {
+		done.Add(1)
+	}
+	s.mu.Lock()
+	s.mailbox = append(s.mailbox, letter{event, done})
+	start := !s.running
+	s.running = true
+	s.mu.Unlock()
+	if start {
+		go b.drain(s)
+	}
+}
+
+func (b *EventBus) drain(s *subscription) {
+	for {
+		s.mu.Lock()
+		if len(s.mailbox) == 0 {
+			s.running = false
+			s.mu.Unlock()
+			return
+		}
+		l := s.mailbox[0]
+		s.mailbox = s.mailbox[1:]
+		s.mu.Unlock()
+		b.executeHandler(s, l.event)
+		if l.done != nil {
+			l.done.Done()
+		}
+		b.pending.Done()
+	}
+}
+
+// Flush waits until every delivery started so far has ended (added 29 Nov 2026).
+func (b *EventBus) Flush() { b.pending.Wait() }
 
 // Subscribe registers a handler for a topic pattern. Supports wildcards: "user.*".
 // Returns an unsubscribe function.
@@ -265,7 +309,7 @@ func (b *EventBus) Replay(topic string, from, to time.Time) {
 		b.mu.RUnlock()
 
 		for _, h := range handlers {
-			b.executeHandler(h, e)
+			b.deliver(h, e, nil)
 		}
 	}
 }
@@ -373,9 +417,6 @@ func (b *EventBus) executeHandler(s *subscription, event Event) {
 		}()
 
 		if err == nil {
-			if s.once {
-				atomic.StoreInt32(&s.fired, 1)
-			}
 			b.emitMeta("deliver", event)
 			return
 		}
@@ -395,31 +436,27 @@ func (b *EventBus) executeHandler(s *subscription, event Event) {
 // matchTopic checks if a concrete topic matches a pattern.
 // Supports "*" wildcard: "user.*" matches "user.created", "user.deleted".
 func matchTopic(pattern, topic string) bool {
-	if pattern == topic {
-		return true
+	// Part by part between dots: "*" is exactly one part, "**" one part or more, a part a star
+	// stands for is never empty, any other text is literal; as Python and TypeScript now do (until
+	// 29 Nov 2026 Go had no "**", and "*" also took an empty part).
+	return matchParts(strings.Split(pattern, "."), strings.Split(topic, "."))
+}
+
+func matchParts(ps, ts []string) bool {
+	if len(ps) == 0 {
+		return len(ts) == 0
 	}
-
-	// Wildcard matching
-	if strings.Contains(pattern, "*") {
-		patParts := strings.Split(pattern, ".")
-		topicParts := strings.Split(topic, ".")
-
-		if len(patParts) != len(topicParts) {
-			return false
-		}
-
-		for i, pp := range patParts {
-			if pp == "*" {
-				continue
-			}
-			if pp != topicParts[i] {
-				return false
-			}
-		}
-		return true
+	if len(ts) == 0 {
+		return false
 	}
-
-	return false
+	switch ps[0] {
+	case "**":
+		return ts[0] != "" && (matchParts(ps[1:], ts[1:]) || matchParts(ps, ts[1:]))
+	case "*":
+		return ts[0] != "" && matchParts(ps[1:], ts[1:])
+	default:
+		return ps[0] == ts[0] && matchParts(ps[1:], ts[1:])
+	}
 }
 
 func generateEventID() string {

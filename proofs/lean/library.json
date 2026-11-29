@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 72,
-  "theorems": 844,
-  "definitions": 405,
+  "bricks": 73,
+  "theorems": 853,
+  "definitions": 413,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -13183,6 +13183,192 @@
       "Uncode.L4.tRun_inv",
       "Uncode.L4.tStart",
       "Uncode.L4.tWave_keeps_both"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L4/event-bus",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "event-bus",
+   "plain": "Topics with wildcards, fan-out in order, retries and the dead letter",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "PSeg",
+     "full": "Uncode.L4.PSeg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "tMatch",
+     "full": "Uncode.L4.tMatch",
+     "says": "",
+     "uses": [
+      "Uncode.L4.PSeg"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bus_exact_matches_only_itself",
+     "full": "Uncode.L4.bus_exact_matches_only_itself",
+     "says": "A pattern without wildcards matches its own topic and nothing else.",
+     "uses": [
+      "Uncode.L4.PSeg",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bus_star_is_one_part",
+     "full": "Uncode.L4.bus_star_is_one_part",
+     "says": "`a.*` matches `a.x` for any part `x` that is not empty, and nothing else: not `a`, not `a.x.y`.",
+     "uses": [
+      "Uncode.L4.PSeg",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tMatch_many_nil",
+     "full": "Uncode.L4.tMatch_many_nil",
+     "says": "",
+     "uses": [
+      "Uncode.L4.PSeg",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bus_double_star_is_one_part_or_more",
+     "full": "Uncode.L4.bus_double_star_is_one_part_or_more",
+     "says": "`a.**` matches `a` followed by one part or more, none empty, and nothing else.",
+     "uses": [
+      "Uncode.L4.PSeg",
+      "Uncode.L4.tMatch",
+      "Uncode.L4.tMatch_many_nil"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "BSub",
+     "full": "Uncode.L4.BSub",
+     "says": "",
+     "uses": [
+      "Uncode.L4.PSeg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bTry",
+     "full": "Uncode.L4.bTry",
+     "says": "One handler on one event: delivered or dead-lettered, and the tries.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "bus_retry_then_dead_letter",
+     "full": "Uncode.L4.bus_retry_then_dead_letter",
+     "says": "A handler that fails `k` times is delivered after `k + 1` tries when `k ≤ maxRetries`; else the event goes to the dead letter after `maxRetries + 1` tries.",
+     "uses": [
+      "Uncode.L4.bTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "BRec",
+     "full": "Uncode.L4.BRec",
+     "says": "A delivery: subscription, event, delivered (else dead letter), tries.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "bEvent",
+     "full": "Uncode.L4.bEvent",
+     "says": "One event `i` with topic `t` through the subscriptions numbered from `j`.",
+     "uses": [
+      "Uncode.L4.BRec",
+      "Uncode.L4.BSub",
+      "Uncode.L4.bTry",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bRun",
+     "full": "Uncode.L4.bRun",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRec",
+      "Uncode.L4.BSub",
+      "Uncode.L4.bEvent"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bExpect",
+     "full": "Uncode.L4.bExpect",
+     "says": "What subscription `s` should get: every event that matches, in order; the first only when it is for one event.",
+     "uses": [
+      "Uncode.L4.BSub",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bEvent_other",
+     "full": "Uncode.L4.bEvent_other",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRec",
+      "Uncode.L4.BSub",
+      "Uncode.L4.bEvent",
+      "Uncode.L4.bTry",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bEvent_proj",
+     "full": "Uncode.L4.bEvent_proj",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BRec",
+      "Uncode.L4.BSub",
+      "Uncode.L4.bEvent",
+      "Uncode.L4.bEvent_other",
+      "Uncode.L4.bTry",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bus_fanout_in_order",
+     "full": "Uncode.L4.bus_fanout_in_order",
+     "says": "Fan-out in order: what a subscription receives is every published event that matches it, in the order published (only the first, for a one-event subscription), whatever the others do.",
+     "uses": [
+      "Uncode.L4.BRec",
+      "Uncode.L4.BSub",
+      "Uncode.L4.bEvent",
+      "Uncode.L4.bEvent_proj",
+      "Uncode.L4.bExpect",
+      "Uncode.L4.bRun",
+      "Uncode.L4.tMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bus_once_at_most_one",
+     "full": "Uncode.L4.bus_once_at_most_one",
+     "says": "A one-event subscription receives at most one event.",
+     "uses": [
+      "Uncode.L4.BSub",
+      "Uncode.L4.bExpect",
+      "Uncode.L4.tMatch"
      ]
     }
    ],

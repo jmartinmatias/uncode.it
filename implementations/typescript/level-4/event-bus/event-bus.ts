@@ -15,7 +15,6 @@
 
 import { queue, type Queue } from '../../level-3/queue/queue'
 import { store, type Store } from '../../level-3/store/store'
-import { worker, type Worker } from '../../level-3/worker/worker'
 import { emitter, type Emitter } from '../../level-2/emitter/index'
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -62,6 +61,8 @@ export interface EventBus {
   replay(topic: string, from?: number, to?: number): void
   history(topic?: string, limit?: number): BusEvent[]
   topics(): string[]
+  /** Wait until every delivery started so far has ended (added 29 Nov 2026). */
+  flush(): Promise<void>
   on<E extends BusEventName>(event: E, fn: (data: EventBusEventMap[E]) => void): Unsubscribe
 }
 
@@ -78,20 +79,19 @@ export interface EventBus {
  *   - exact match  "user.created" matches only "user.created"
  */
 function buildTopicMatcher(pattern: string): (topic: string) => boolean {
-  if (!pattern.includes('*')) {
-    // Exact match
-    return (topic: string) => topic === pattern
+  // Part by part between dots: `*` is exactly one part, `**` one part or more, a part a star
+  // stands for is never empty, any other text is literal; as Python and Go now do (until
+  // 29 Nov 2026 `**` here was a regex `.+`, which also took empty parts).
+  const ps = pattern.split('.')
+  const go = (i: number, ts: string[], j: number): boolean => {
+    if (i === ps.length) return j === ts.length
+    if (j === ts.length) return false
+    const p = ps[i]; const x = ts[j]
+    if (p === '**') return x !== '' && (go(i + 1, ts, j + 1) || go(i, ts, j + 1))
+    if (p === '*') return x !== '' && go(i + 1, ts, j + 1)
+    return p === x && go(i + 1, ts, j + 1)
   }
-
-  // Convert wildcard pattern to regex
-  const parts = pattern.split('.')
-  const regexParts = parts.map(part => {
-    if (part === '**') return '(.+)'
-    if (part === '*') return '([^.]+)'
-    return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  })
-  const rx = new RegExp(`^${regexParts.join('\\.')}$`)
-  return (topic: string) => rx.test(topic)
+  return (topic: string) => go(0, topic.split('.'), 0)
 }
 
 // ── Event store state ────────────────────────────────────────────────────────
@@ -128,44 +128,39 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
   // Dead-letter queue (L3 queue)
   const dlq: Queue<{ event: BusEvent; error: unknown }> = queue<{ event: BusEvent; error: unknown }>()
 
-  // Worker pool for async handler execution (L3 worker)
-  // Each delivery task = { subscription, event }
-  interface DeliveryTask {
-    subscription: Subscription
-    event: BusEvent
-  }
+  // Delivery: each subscription gets its events one after another, in the order published, each
+  // tried up to maxRetries + 1 times, then the dead letter. Until 29 Nov 2026 every delivery went
+  // to one shared worker (10 at a time), so a retried event could arrive after a later one, and the
+  // 'deliver' and 'dead-letter' notices named whichever task had started last, not the one that
+  // ended (an event that always failed was reported delivered).
+  const tails = new Map<Subscription, Promise<void>>()
+  const inFlight = new Set<Promise<void>>()
 
-  // Track in-flight tasks so event callbacks can access the original task
-  let currentTask: DeliveryTask | undefined
-
-  const deliveryWorker: Worker<DeliveryTask, void> = worker<DeliveryTask, void>(
-    async (task: DeliveryTask) => {
-      currentTask = task
-      await Promise.resolve(task.subscription.handler(task.event.payload, task.event))
-    },
-    { concurrency: 10, retries: maxRetries }
-  )
-  deliveryWorker.start()
-
-  // Track delivery results for error/dead-letter handling
-  deliveryWorker.on('task:complete', () => {
-    const task = currentTask
-    if (task) {
-      busEmitter.emit('deliver', { event: task.event, handler: task.subscription.id })
-    }
-  })
-
-  deliveryWorker.on('task:error', (...args: unknown[]) => {
-    const error = args[0]
-    const task = currentTask
-    if (task) {
-      busEmitter.emit('error', { event: task.event, error })
-      if (deadLetterEnabled) {
-        dlq.push({ event: task.event, error })
-        busEmitter.emit('dead-letter', { event: task.event, error })
+  async function deliverNow(sub: Subscription, evt: BusEvent): Promise<void> {
+    let lastError: unknown
+    for (let attempt = 0; attempt <= Math.max(0, maxRetries); attempt++) {
+      try {
+        await Promise.resolve(sub.handler(evt.payload, evt))
+        busEmitter.emit('deliver', { event: evt, handler: sub.id })
+        return
+      } catch (e) {
+        lastError = e
       }
     }
-  })
+    busEmitter.emit('error', { event: evt, error: lastError })
+    if (deadLetterEnabled) {
+      dlq.push({ event: evt, error: lastError })
+      busEmitter.emit('dead-letter', { event: evt, error: lastError })
+    }
+  }
+
+  function deliver(sub: Subscription, evt: BusEvent): void {
+    const before = tails.get(sub) ?? Promise.resolve()
+    const next = before.then(() => deliverNow(sub, evt))
+    tails.set(sub, next)
+    inFlight.add(next)
+    void next.finally(() => { inFlight.delete(next); if (tails.get(sub) === next) tails.delete(sub) })
+  }
 
   // Set of known topics for topics()
   const knownTopics = new Set<string>()
@@ -205,8 +200,7 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
 
     for (const sub of [...subscriptions]) {
       if (sub.matcher(evt.topic)) {
-        // Submit to worker for async execution
-        deliveryWorker.submit({ subscription: sub, event: evt })
+        deliver(sub, evt)
 
         if (sub.once) {
           toRemove.push(sub)
@@ -293,7 +287,9 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
       if (!persistent) return
 
       const state = eventLog.get()
-      let events = state.events.filter(e => e.topic === topic)
+      // A pattern, as for subscribing, in Python and Go too (until 29 Nov 2026 only the exact topic).
+      const matches = buildTopicMatcher(topic)
+      let events = state.events.filter(e => matches(e.topic))
 
       if (from !== undefined) {
         events = events.filter(e => e.timestamp >= from)
@@ -312,9 +308,8 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
       if (!persistent) return []
 
       const state = eventLog.get()
-      let events = topic
-        ? state.events.filter(e => e.topic === topic)
-        : state.events
+      const matches = topic ? buildTopicMatcher(topic) : () => true
+      let events = state.events.filter(e => matches(e.topic))
 
       if (limit !== undefined) {
         events = events.slice(-limit)
@@ -325,6 +320,10 @@ export function eventBus(options: EventBusOptions = {}): EventBus {
 
     topics(): string[] {
       return [...knownTopics]
+    },
+
+    async flush(): Promise<void> {
+      while (inFlight.size > 0) await Promise.allSettled([...inFlight])
     },
 
     on<E extends BusEventName>(event: E, fn: (data: EventBusEventMap[E]) => void): Unsubscribe {
