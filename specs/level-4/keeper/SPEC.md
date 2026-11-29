@@ -137,6 +137,21 @@ keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
   approval) is signed at the keeper's end.
 - **It is not built for a long log.** Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+  Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
+  in each language, on this machine:
+
+  | records | file | Python | TypeScript | Go |
+  |---|---|---|---|---|
+  | 1,000 | 0.4 MB | 23 ms | 32 ms | 19 ms |
+  | 5,000 | 1.9 MB | 129 ms | 91 ms | 69 ms |
+  | 20,000 | 7.5 MB | 591 ms | 290 ms | 292 ms |
+  | 50,000 | 18.7 MB | 1,573 ms | 640 ms | 755 ms |
+
+  It grows in a straight line with the log, about 30 µs (Python) or 15 µs (TypeScript, Go) per
+  record per write. A tool call is three records (request, start, done), so an agent making one
+  call a second reaches 50,000 records in under five hours, and a write then takes most of a
+  second, during which every other writer waits. Start a new log well before that: at a few
+  thousand records for a busy agent.
 - **It does not protect the file.** Whoever can write the file can cut the log and the head
   together. Keep a copy of the head elsewhere (a git history that is pushed does this).
 - **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
@@ -179,6 +194,16 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 **The lock** (two writers who each load, add one record, and save)
 - **With the lock no update is lost:** in whatever order the two take their steps, the file holds one record for each writer who finished. At most one writer is ever between loading and saving.
 - **Without the lock an update is lost:** there is an order of steps after which both have finished and the file holds one record.
+
+### The clock against the definition itself (29 Nov 2026)
+The rules about the clock (a record is never dated before the last one, whatever the clock says;
+when the clock runs forward its time is kept) are about `Uncode.L4.kStamps`.
+`scripts/clock_diff.py` runs that definition (`proofs/lean/diff/ClockDiff.lean`) beside the keeper
+in Python, TypeScript and Go, each filing requests on a real log while being told the clock goes
+forward, stands still or goes back. In the test suite: 300 cases, 218 of them with the clock going
+back; the times recorded agree in all three. A planted fault, the clock taken as it is, is caught
+by the layer below: the record brick refuses a time that goes back, so the keeper fails loudly
+rather than writing it.
 
 ### Slips against the definition itself, and across languages (29 Nov 2026)
 Several machines share a log by slips: one keeps the log, the others write slips into a shared

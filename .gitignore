@@ -19,3 +19,4 @@ scripts/machine_diff_go/machine_diff_go
 scripts/toolbox_diff_go/toolbox_diff_go
 scripts/mixed_writers/go/go
 scripts/slips_diff_go/slips_diff_go
+scripts/clock_diff_go/clock_diff_go
