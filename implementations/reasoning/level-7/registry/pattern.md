@@ -43,3 +43,11 @@ A consulting firm maintains a registry of its methodologies. When a new partner 
 
 ## Antidote
 **compose** — When the registry's overhead of cataloging and tracking becomes heavier than just combining things directly, skip the catalog and compose reasoning capabilities on the fly.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level7.lean` (`registry_*`) on a model; implementations are tested against them.
+- **Refuse a malformed entry whole:** it changes nothing.
+- **Search only what is live, best match first, and match whole words.**
+- **Never hand out a retired entry,** by search or by name.
+- **Work out who depends on what from the catalog as it is now,** not from what was recorded when each entry came in.
+- **Warn exactly those who depend on what a change would remove.**

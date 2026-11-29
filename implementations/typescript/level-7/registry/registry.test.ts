@@ -208,6 +208,40 @@ async function run() {
     return events.length === 1
   })
 
+  // ---- Found while writing the registry's rules (29 Nov 2026) ----
+
+  await test('a deprecated entry leaves a cached search', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('alpha', { tags: ['fast'] }))
+    const before = reg.find('fast').length
+    reg.deprecate('alpha')
+    return before === 1 && reg.find('fast').length === 0
+  })
+
+  await test('dependents do not depend on the publish order', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('pipe', { composesFrom: ['identity'] }))
+    reg.publish(makePrimitive('identity'))
+    const first = reg.dependents('identity').join()
+    reg.publish(makePrimitive('identity', { version: 2 }))
+    return first === 'pipe' && reg.resolve('identity')!.dependents.join() === 'pipe'
+  })
+
+  await test('the registry hands out copies', () => {
+    const reg = registry()
+    const e = reg.publish(makePrimitive('alpha', { tags: ['fast'] }))
+    e.primitive.tags.push('slow')
+    reg.find('fast')[0].primitive.composesFrom.push('x')
+    const now = reg.resolve('alpha')!
+    return now.primitive.tags.join() === 'fast' && now.primitive.composesFrom.length === 0
+  })
+
+  await test('search matches whole words', () => {
+    const reg = registry()
+    reg.publish(makePrimitive('identity', { description: 'returns its input' }))
+    return reg.find('id').length === 0
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

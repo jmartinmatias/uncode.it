@@ -84,24 +84,11 @@ function tokenize(text: string): string[] {
   return text.toLowerCase().split(/[\s\-_,.:;]+/).filter(t => t.length > 0)
 }
 
+/** How many of the query's words are words of the primitive (until 29 Nov 2026 a query word
+ * matched any part of a word: 'id' matched 'identity'). */
 function matchScore(tokens: string[], entry: PrimitiveMetadata): number {
-  let score = 0
-  const haystack = [
-    entry.name,
-    entry.description,
-    ...entry.tags,
-    ...entry.composesFrom,
-  ].join(' ').toLowerCase()
-
-  for (const token of tokens) {
-    if (haystack.includes(token)) score++
-  }
-
-  return score
-}
-
-function copyEntry(entry: RegistryEntry): RegistryEntry {
-  return { ...entry, primitive: { ...entry.primitive }, dependents: [...entry.dependents] }
+  const words = new Set(tokenize([entry.name, entry.description, ...entry.tags, ...entry.composesFrom].join(' ')))
+  return tokens.filter((t) => words.has(t)).length
 }
 
 // ---- Implementation -------------------------------------------------------
@@ -122,6 +109,30 @@ export function registry(config: RegistryConfig = {}): Registry {
 
   function invalidateCache(): void {
     searchCache.clear()
+  }
+
+  // The rules proved in Lean (Level7.lean, `registry_*`). Until 29 Nov 2026: a primitive was a
+  // dependent only of the entries already published, and republishing an entry lost its dependents;
+  // deprecate left the search cache as it was, so a search could give a deprecated entry; the copies
+  // shared their lists with the catalog, so changing a returned entry's composesFrom changed it.
+
+  /** The live entries that compose from `name`, in catalog order, each name once. */
+  function dependentsOf(name: string): string[] {
+    const out: string[] = []
+    for (const entry of catalog.values()) {
+      if (!entry.deprecated && entry.primitive.composesFrom.includes(name) && !out.includes(entry.primitive.name)) {
+        out.push(entry.primitive.name)
+      }
+    }
+    return out
+  }
+
+  function copyEntry(entry: RegistryEntry): RegistryEntry {
+    return {
+      primitive: { ...entry.primitive, composesFrom: [...entry.primitive.composesFrom], tags: [...entry.primitive.tags] },
+      dependents: dependentsOf(entry.primitive.name),
+      deprecated: entry.deprecated,
+    }
   }
 
   const instance: Registry = {
@@ -149,18 +160,8 @@ export function registry(config: RegistryConfig = {}): Registry {
         deprecated: false,
       }
 
-      catalog.set(key, entry)
+      catalog.set(key, entry) // the same name and language keeps its place in the catalog
       invalidateCache()
-
-      // Update dependents: for each composesFrom, add this primitive as dependent
-      for (const dep of primitive.composesFrom) {
-        // Search across all langs for the dependency
-        for (const [, existing] of catalog) {
-          if (existing.primitive.name === dep && !existing.dependents.includes(primitive.name)) {
-            existing.dependents.push(primitive.name)
-          }
-        }
-      }
 
       emit('primitive:published', { name: primitive.name, level: primitive.level, lang: primitive.lang })
       return copyEntry(entry)
@@ -223,38 +224,25 @@ export function registry(config: RegistryConfig = {}): Registry {
     },
 
     dependents(name: string): string[] {
-      const deps = new Set<string>()
-      for (const entry of catalog.values()) {
-        if (entry.primitive.name === name) {
-          for (const d of entry.dependents) {
-            deps.add(d)
-          }
-        }
-      }
-      return Array.from(deps)
+      return dependentsOf(name)
     },
 
     checkBreaking(name: string, newComposesFrom: string[]): BreakingChange[] {
-      const changes: BreakingChange[] = []
-      const deps = instance.dependents(name)
-
-      if (deps.length > 0) {
-        // Check if composition interface changed
-        for (const entry of catalog.values()) {
-          if (entry.primitive.name === name) {
-            const removed = entry.primitive.composesFrom.filter(c => !newComposesFrom.includes(c))
-            if (removed.length > 0) {
-              for (const dep of deps) {
-                changes.push({
-                  primitive: name,
-                  dependent: dep,
-                  reason: `Removed composition dependencies: ${removed.join(', ')}`,
-                })
-              }
-            }
+      // One change for each dependent, when something name composes from would be removed
+      // (until 29 Nov 2026 one for each dependent and each language of name).
+      const removed: string[] = []
+      for (const entry of catalog.values()) {
+        if (entry.primitive.name === name) {
+          for (const c of entry.primitive.composesFrom) {
+            if (!newComposesFrom.includes(c) && !removed.includes(c)) removed.push(c)
           }
         }
       }
+      const changes: BreakingChange[] = removed.length === 0 ? [] : dependentsOf(name).map((dep) => ({
+        primitive: name,
+        dependent: dep,
+        reason: `Removed composition dependencies: ${removed.join(', ')}`,
+      }))
 
       if (changes.length > 0) {
         emit('breaking:detected', { primitive: name, affectedCount: changes.length })
@@ -272,6 +260,7 @@ export function registry(config: RegistryConfig = {}): Registry {
         }
       }
       if (found) {
+        invalidateCache()
         emit('primitive:deprecated', { name })
       }
       return found
@@ -282,10 +271,11 @@ export function registry(config: RegistryConfig = {}): Registry {
       let totalDeps = 0
       let deprecated = 0
 
+      // The dependencies of the live entries, each once per entry.
       for (const entry of catalog.values()) {
         total++
-        totalDeps += entry.dependents.length
         if (entry.deprecated) deprecated++
+        else totalDeps += new Set(entry.primitive.composesFrom).size
       }
 
       return { totalPrimitives: total, totalDependencies: totalDeps, deprecated }

@@ -91,12 +91,15 @@ def _tokenize(text: str) -> List[str]:
     return [t for t in re.split(r'[\s\-_,.:;]+', text.lower()) if len(t) > 0]
 
 
+def _words(meta: PrimitiveMetadata) -> Set[str]:
+    return set(_tokenize(' '.join([meta.name, meta.description, *meta.tags, *meta.composes_from])))
+
+
 def _match_score(tokens: List[str], meta: PrimitiveMetadata) -> int:
-    haystack = ' '.join([
-        meta.name, meta.description,
-        *meta.tags, *meta.composes_from,
-    ]).lower()
-    return sum(1 for t in tokens if t in haystack)
+    """How many of the query's words are words of the primitive. Until 29 Nov 2026 a query word
+    matched any part of a word ('id' matched 'identity')."""
+    words = _words(meta)
+    return sum(1 for t in tokens if t in words)
 
 
 # -- Registry ----------------------------------------------------------------
@@ -128,33 +131,38 @@ class Registry:
 
     # -- Core API ------------------------------------------------------------
 
+    # The rules proved in Lean (Level7.lean, `registry_*`). Until 29 Nov 2026: a name with ":" got in;
+    # a primitive was recorded as a dependent only of the entries already published, and republishing
+    # an entry lost its dependents; deprecate left the search cache as it was, so a search could give
+    # a deprecated entry; resolve with a language gave deprecated entries; the catalog kept the
+    # caller's own object, so changing it after publish changed the catalog.
+
+    def _copy(self, entry: RegistryEntry) -> RegistryEntry:
+        out = copy.deepcopy(entry)
+        out.dependents = self.dependents(entry.primitive.name)
+        return out
+
     def publish(self, primitive: PrimitiveMetadata) -> RegistryEntry:
         if not primitive.name or not primitive.name.strip():
             raise ValueError('Primitive name must not be empty')
+        if ':' in primitive.name:
+            raise ValueError('Primitive name must not contain ":"')
         if not (0 <= primitive.level <= 7):
             raise ValueError(f'Level must be 0-7, got {primitive.level}')
 
-        key = _entry_key(primitive.name, primitive.lang)
-        if primitive.locked_at is None:
-            primitive.locked_at = time.monotonic()
-
-        entry = RegistryEntry(primitive=primitive)
-        self._catalog[key] = entry
+        stored = copy.deepcopy(primitive)
+        if stored.locked_at is None:
+            stored.locked_at = time.monotonic()
+        # The same name and language is replaced in its place (a dict keeps the place of a key).
+        self._catalog[_entry_key(stored.name, stored.lang)] = RegistryEntry(primitive=stored)
         self._invalidate_cache()
 
-        # Track dependents
-        for dep in primitive.composes_from:
-            for existing in self._catalog.values():
-                if (existing.primitive.name == dep
-                        and primitive.name not in existing.dependents):
-                    existing.dependents.append(primitive.name)
-
         self._emit('primitive:published', {
-            'name': primitive.name,
-            'level': primitive.level,
-            'lang': primitive.lang,
+            'name': stored.name,
+            'level': stored.level,
+            'lang': stored.lang,
         })
-        return entry
+        return self._copy(self._catalog[_entry_key(stored.name, stored.lang)])
 
     def find(self, query: str) -> List[RegistryEntry]:
         if len(query) > 1000:
@@ -163,7 +171,7 @@ class Registry:
         cached = self._search_cache.get(query)
         if cached is not None:
             self._emit('search:hit', {'query': query, 'results': len(cached)})
-            return [copy.deepcopy(e) for e in cached]
+            return [self._copy(e) for e in cached]
 
         tokens = _tokenize(query)
         scored = []
@@ -174,9 +182,11 @@ class Registry:
             if score > 0:
                 scored.append((score, entry))
 
-        scored.sort(key=lambda x: x[0], reverse=True)
+        scored.sort(key=lambda x: x[0], reverse=True)  # stable: ties in catalog order
         results = [e for _, e in scored[:self._config.max_results]]
 
+        if len(self._search_cache) >= 1000:
+            self._search_cache.clear()
         self._search_cache[query] = results
 
         if results:
@@ -184,48 +194,38 @@ class Registry:
         else:
             self._emit('search:miss', {'query': query})
 
-        return [copy.deepcopy(e) for e in results]
+        return [self._copy(e) for e in results]
 
     def resolve(self, name: str, lang: Optional[str] = None) -> Optional[RegistryEntry]:
-        if lang is not None:
-            entry = self._catalog.get(_entry_key(name, lang))
-            return copy.deepcopy(entry) if entry is not None else None
-
         for entry in self._catalog.values():
-            if entry.primitive.name == name and not entry.deprecated:
-                return copy.deepcopy(entry)
+            if entry.primitive.name == name and not entry.deprecated and (lang is None or entry.primitive.lang == lang):
+                return self._copy(entry)
         return None
 
     def dependents(self, name: str) -> List[str]:
-        deps: Set[str] = set()
+        """The live entries that compose from `name`, in catalog order, each name once."""
+        out: List[str] = []
         for entry in self._catalog.values():
-            if entry.primitive.name == name:
-                deps.update(entry.dependents)
-        return list(deps)
+            if not entry.deprecated and name in entry.primitive.composes_from and entry.primitive.name not in out:
+                out.append(entry.primitive.name)
+        return out
 
     def check_breaking(self, name: str, new_composes_from: List[str]) -> List[BreakingChange]:
-        changes = []
-        deps = self.dependents(name)
-
-        if deps:
-            for entry in self._catalog.values():
-                if entry.primitive.name == name:
-                    removed = [c for c in entry.primitive.composes_from
-                               if c not in new_composes_from]
-                    if removed:
-                        for dep in deps:
-                            changes.append(BreakingChange(
-                                primitive=name,
-                                dependent=dep,
-                                reason=f'Removed: {", ".join(removed)}',
-                            ))
-
+        """One change for each dependent of `name`, when republishing it with `new_composes_from`
+        would remove something it composes from."""
+        removed: List[str] = []
+        for entry in self._catalog.values():
+            if entry.primitive.name == name:
+                for c in entry.primitive.composes_from:
+                    if c not in new_composes_from and c not in removed:
+                        removed.append(c)
+        changes = [BreakingChange(primitive=name, dependent=d, reason=f'Removed: {", ".join(removed)}')
+                   for d in (self.dependents(name) if removed else [])]
         if changes:
             self._emit('breaking:detected', {
                 'primitive': name,
                 'affected_count': len(changes),
             })
-
         return changes
 
     def deprecate(self, name: str) -> bool:
@@ -235,17 +235,21 @@ class Registry:
                 entry.deprecated = True
                 found = True
         if found:
+            self._invalidate_cache()
             self._emit('primitive:deprecated', {'name': name})
         return found
 
+    def list(self) -> List[RegistryEntry]:
+        """Every entry that is not deprecated, in catalog order."""
+        return [self._copy(e) for e in self._catalog.values() if not e.deprecated]
+
     def status(self) -> RegistryStatus:
-        total = len(self._catalog)
-        total_deps = sum(len(e.dependents) for e in self._catalog.values())
-        deprecated = sum(1 for e in self._catalog.values() if e.deprecated)
+        """All entries, the deprecated ones, and the dependencies of the live ones (each once per entry)."""
+        live = [e for e in self._catalog.values() if not e.deprecated]
         return RegistryStatus(
-            total_primitives=total,
-            total_dependencies=total_deps,
-            deprecated=deprecated,
+            total_primitives=len(self._catalog),
+            total_dependencies=sum(len(set(e.primitive.composes_from)) for e in live),
+            deprecated=len(self._catalog) - len(live),
         )
 
     def on(self, event: str, fn: Callable) -> Callable[[], None]:

@@ -42,3 +42,4 @@ scripts/web_service_diff_go/web_service_diff_go
 scripts/council_diff_go/council_diff_go
 scripts/factory_diff_go/factory_diff_go
 scripts/evolver_diff_go/evolver_diff_go
+scripts/registry_diff_go/registry_diff_go

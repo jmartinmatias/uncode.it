@@ -84,3 +84,40 @@ Events:
 - Query length capped at 1000 characters
 - Search cache evicted when size exceeds 1000 entries
 - Published entries are defensive copies (mutations to returned entries do not affect the catalog)
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`registry_*` in `proofs/lean/Uncode/Level7.lean`) on a model of the catalog: an
+entry has a name, a language, a level, what it composes from, its words (name, description, tags,
+what it composes from) and whether it is deprecated, in the order it was first published. A search
+scores an entry by how many of the query's words are its words. Events, the cache and the copies
+are outside the model. The code is tested against these rules.
+- **A primitive with an empty name, a ":" in its name or a level past 7 changes nothing;** a valid one is in the catalog afterwards, live, in place of the entry of the same name and language.
+- **A search gives only live entries that score,** at most `maxResults`, best first.
+- **`resolve` never gives a deprecated entry,** and gives one in the language asked for, when one is asked for.
+- **The dependents of a name are exactly the live entries that compose from it,** whatever the order they were published in.
+- **A breaking check reaches exactly the dependents,** and nobody when nothing would be removed.
+- **`deprecate` is true exactly when an entry of that name was there;** after it every entry of that name is deprecated.
+
+Choices made (29 Nov 2026): a query word matches whole words only ("id" does not match
+"identity"); ties in a search, `list`, `dependents` and `resolve` without a language follow the
+order the entries were first published; `checkBreaking` gives one change for each dependent, with
+everything that would be removed; `status` counts what the live entries compose from, each name
+once per entry. Go has `List` now.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/registry_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/RegistryDiff.lean`),
+beside the registry in Python, TypeScript and Go, on series of up to fourteen operations (publish,
+with bad names and levels now and then; search, often asked again; resolve, with and without a
+language; deprecate, often followed by a search asked before and a resolve of that name; breaking
+checks; dependents; list; status). Every answer must agree. In the test suite: 800 cases, all three
+agree, and on two more seeds. Twenty-three planted faults (nine in Python, six in TypeScript, eight
+in Go) were all caught on 300 cases, seven of them only after the cases were made stricter: a level
+of 8, a tag that is part of another (w7 and w70), the same dependency twice, and a search asked
+again after a deprecate.
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **All three: a primitive was a dependent only of what was already published,** republishing lost the dependents, and the registry handed out its own entries.
+- **All three: a query word matched part of a word.**
+- **Python and TypeScript: `deprecate` left the search cache, so an old search gave the deprecated entry.**
+- **Python and Go: a ":" name got in (Go: a level past 7 too); `resolve` with a language gave a deprecated entry.**
+- **Python: the search cache was never emptied. Go: a query was not cut at 1000 characters, and ties came in random order.**

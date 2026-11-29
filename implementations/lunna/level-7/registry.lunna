@@ -1,0 +1,37 @@
+# registry: a primitive with an empty name, a ":" in its name or a level past 7 is refused and
+# changes nothing; the same name and language is replaced in its place; a search gives only live
+# entries that score, best first with ties in catalog order, at most max; resolve never gives a
+# deprecated entry; the dependents of a name are exactly the live entries that compose from it.
+# This is the model the Lean proofs use (registry section of Level7.lean): names, languages and
+# words are numbers, name 0 is the empty name, and names from 90 have a ":".
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn valid(e) = e.name != 0 && e.name < 90 && e.level <= 7
+fn live(e) = {deprecated: false, deps: e.deps, lang: e.lang, level: e.level, name: e.name, words: e.words}
+fn same(x, e) = x.name == e.name && x.lang == e.lang
+fn publish(cat, e) = if valid(e) == false then cat else if any(cat, x => same(x, e)) then map(cat, x => if same(x, e) then live(e) else x) else cat + [live(e)]
+fn score(q, e) = len(filter(q, w => in_list(e.words, w)))
+fn insert(q, e, xs) = let r = fold(xs, {out: [], put: false}, (a, x) => if a.put == false && score(q, e) > score(q, x) then {out: a.out + [e, x], put: true} else {out: a.out + [x], put: a.put}) in if r.put then r.out else r.out + [e]
+fn take(xs, n) = fold(xs, [], (a, x) => if len(a) < n then a + [x] else a)
+fn find(max, q, cat) = take(fold(filter(cat, e => e.deprecated == false && score(q, e) > 0), [], (a, e) => insert(q, e, a)), max)
+fn resolve(cat, n, lang) = fold(cat, nothing, (a, e) => if a == nothing && e.name == n && e.deprecated == false && (lang == nothing || e.lang == lang) then e else a)
+fn dependents(cat, n) = dedup(map(filter(cat, e => e.deprecated == false && in_list(e.deps, n)), e => e.name))
+fn removed(cat, n, nd) = dedup(filter(fold(filter(cat, e => e.name == n), [], (a, e) => a + e.deps), d => in_list(nd, d) == false))
+fn breaking(cat, n, nd) = if removed(cat, n, nd) == [] then [] else dependents(cat, n)
+fn deprecate(cat, n) = {cat: map(cat, e => if e.name == n then {deprecated: true, deps: e.deps, lang: e.lang, level: e.level, name: e.name, words: e.words} else e), found: any(cat, e => e.name == n)}
+fn nat(n) = if n < 0 then 0 - n else n
+fn entry(x) = {deprecated: false, deps: map(range(x % 3), j => 1 + (x + j) % 4), lang: x % 2, level: x % 3 * 4, name: nth([0, 1, 2, 3, 4, 95], x % 6), words: map(range(x % 4), j => ((x - x % 3) / 3 + j) % 5)}
+fn cat(seed) = let x = nat(seed) in fold(range(x % 7), [], (c, k) => let y = x * 31 + k * 17 in let p = publish(c, entry(y)) in if (y - y % 7) / 7 % 4 == 0 then deprecate(p, 1 + y % 4).cat else p)
+fn q(seed) = map(range(nat(seed) % 4), j => (nat(seed) + j) % 5)
+
+test "a small catalog" = let c = publish(publish(publish([], {deprecated: false, deps: [1], lang: 0, level: 1, name: 2, words: [7]}), {deprecated: false, deps: [], lang: 0, level: 1, name: 1, words: [7, 8]}), {deprecated: false, deps: [], lang: 0, level: 1, name: 95, words: [7]}) in len(c) == 2 && dependents(c, 1) == [2] && map(find(10, [7, 8], c), e => e.name) == [1, 2] && resolve(deprecate(c, 2).cat, 2, 0) == nothing
+law invalid_changes_nothing(seed: Int, k: Int) = let e = entry(nat(k)) in valid(e) || publish(cat(seed), e) == cat(seed) proved "registry_invalid_changes_nothing"
+law find_skips_deprecated(seed: Int, m: Int) = let c = cat(seed) in let f = find(nat(m) % 4 + 1, q(seed), c) in len(f) <= nat(m) % 4 + 1 && all(f, e => e.deprecated == false && score(q(seed), e) > 0 && in_list(c, e)) proved "registry_find_skips_deprecated"
+law find_ranked(seed: Int) = let f = find(10, q(seed), cat(seed)) in all(range(len(f)), i => all(range(len(f)), j => i >= j || score(q(seed), nth(f, i)) <= score(q(seed), nth(f, j)))) proved "registry_find_ranked"
+law resolve_is_live(seed: Int, n: Int) = let e = resolve(cat(seed), nat(n) % 5, nat(n) % 2) in e == nothing || e.name == nat(n) % 5 && e.deprecated == false && e.lang == nat(n) % 2 proved "registry_resolve_is_live"
+law dependents_exact(seed: Int, n: Int) = let c = cat(seed) in all(range(5), d => in_list(dependents(c, nat(n) % 5), d) == any(c, e => e.name == d && e.deprecated == false && in_list(e.deps, nat(n) % 5))) proved "registry_dependents_exact"
+law breaking_reaches_the_dependents(seed: Int, n: Int) = let c = cat(seed) in let m = nat(n) % 5 in breaking(c, m, [m % 3]) == (if removed(c, m, [m % 3]) == [] then [] else dependents(c, m)) proved "registry_breaking_reaches_the_dependents"
+law published_is_in(seed: Int, k: Int) = let e = entry(nat(k)) in valid(e) == false || any(publish(cat(seed), e), x => same(x, e) && x.deprecated == false) proved "registry_published_is_in"
+law deprecate(seed: Int, n: Int) = let c = cat(seed) in let d = deprecate(c, nat(n) % 5) in d.found == any(c, e => e.name == nat(n) % 5) && all(d.cat, e => e.name != nat(n) % 5 || e.deprecated) proved "registry_deprecate"
+law catalog_is_valid(seed: Int) = all(cat(seed), e => e.name != 0 && e.name < 90 && e.level <= 7)

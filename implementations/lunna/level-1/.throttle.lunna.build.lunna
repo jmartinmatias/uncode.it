@@ -1,0 +1,45 @@
+# throttle: at most once per interval. lunna has no clock, so this is the rule, not the waiting:
+# given everything that happens to a throttled function and when, which calls fire, and at what time?
+# It is the machine the Lean proofs use, and the other languages' behaviour is tested against it.
+#
+# An event is a call {at, arg} or a cancel {at}; events come in time order. The machine holds the
+# end of the open interval and at most one waiting call. A call inside the interval does not move
+# its end: that is the difference from debounce. A firing is {arg, at}.
+fn call(t, a) = {arg: a, at: t, kind: "call"}
+fn cancel(t) = {at: t, kind: "cancel"}
+let idle = {has: false, out: [], pending: nothing, timer: nothing}
+fn shut(out, until) = {has: false, out: out, pending: nothing, timer: until}
+# An interval whose end has passed: the waiting call fires at the end, and that opens the next interval.
+fn settle(d, s, now) = if s.timer == nothing then s else if s.timer > now then s else if s.has then shut(s.out + [{arg: s.pending, at: s.timer}], if s.timer + d <= now then nothing else s.timer + d) else shut(s.out, nothing)
+fn on_call(leading, trailing, d, s, ev) = if s.timer == nothing then if leading then shut(s.out + [{arg: ev.arg, at: ev.at}], ev.at + d) else {has: trailing, out: s.out, pending: if trailing then ev.arg else nothing, timer: ev.at + d} else if trailing then {has: true, out: s.out, pending: ev.arg, timer: s.timer} else s
+fn apply(leading, trailing, d, s, ev) = if ev.kind == "call" then on_call(leading, trailing, d, s, ev) else shut(s.out, s.timer)
+fn drain(s) = if s.timer != nothing && s.has then s.out + [{arg: s.pending, at: s.timer}] else s.out
+fn run(leading, trailing, d, evs) = drain(fold(evs, idle, (s, ev) => apply(leading, trailing, d, settle(d, s, ev.at), ev)))
+fn nat(n) = if n < 0 then 0 - n else n
+fn calls_in(evs) = len(filter(evs, ev => ev.kind == "call"))
+fn spaced(d, out) = fold(out, {ok: true, prev: nothing}, (s, f) => {ok: s.ok && (s.prev == nothing || s.prev + d <= f.at), prev: f.at}).ok
+# A mixed history made from a count and a seed: calls and cancels, in time order.
+fn history(n, seed) = fold(range(nat(n) % 14), {evs: [], t: 0}, (s, i) => let x = i * nat(seed) + i + nat(seed) in let t = s.t + x % 7 in {evs: s.evs + [if x % 5 == 0 then cancel(t) else call(t, x)], t: t}).evs
+
+test "S1, S7: the first call fires at once" = run(true, false, 100, [call(0, 42)]) == [{arg: 42, at: 0}]
+test "S2: calls inside the interval are ignored" = run(true, false, 100, [call(0, 1), call(1, 2), call(2, 3)]) == [{arg: 1, at: 0}]
+test "S3, S6: a call after the interval fires" = run(true, false, 100, [call(0, 1), call(150, 2), call(300, 3)]) == [{arg: 1, at: 0}, {arg: 2, at: 150}, {arg: 3, at: 300}]
+test "S4: trailing fires at the end with the last arguments" = run(true, true, 100, [call(0, 1), call(1, 2), call(2, 3)]) == [{arg: 1, at: 0}, {arg: 3, at: 100}]
+test "S5: cancel drops the waiting call" = run(true, true, 100, [call(0, 1), call(1, 2), cancel(2)]) == [{arg: 1, at: 0}]
+test "S9: zero interval, every call fires" = run(true, false, 0, [call(0, 1), call(0, 2), call(0, 3)]) == [{arg: 1, at: 0}, {arg: 2, at: 0}, {arg: 3, at: 0}]
+test "S10: leading off, trailing on, skips the first and fires the last" = run(false, true, 100, [call(0, 1), call(1, 2), call(2, 3)]) == [{arg: 3, at: 100}]
+test "S12: the trailing firing starts the next interval" = run(true, true, 100, [call(0, 1), call(1, 2), call(150, 3)]) == [{arg: 1, at: 0}, {arg: 2, at: 100}, {arg: 3, at: 200}]
+test "S17: cancel does not reopen the gate" = run(true, false, 100, [call(0, 1), cancel(1), call(2, 2)]) == [{arg: 1, at: 0}]
+test "with both options off nothing fires" = run(false, false, 100, [call(0, 1), call(500, 2)]) == []
+law the_first_call_fires_at_once(d: Int, t: Int, a: Any, trailing: Bool) = run(true, trailing, nat(d), [call(nat(t), a)]) == [{arg: a, at: nat(t)}] proved "throttle_first_call_fires_at_once"
+law a_call_inside_the_interval_is_ignored(d: Int, t: Int, g: Int, a: Any, b: Any) = !(nat(g) < nat(d)) || run(true, false, nat(d), [call(nat(t), a), call(nat(t) + nat(g), b)]) == [{arg: a, at: nat(t)}] proved "throttle_call_in_window_ignored"
+law a_call_after_the_interval_fires(d: Int, t: Int, g: Int, a: Any, b: Any, trailing: Bool) = let t2 = nat(t) + nat(d) + nat(g) in run(true, trailing, nat(d), [call(nat(t), a), call(t2, b)]) == [{arg: a, at: nat(t)}, {arg: b, at: t2}] proved "throttle_call_after_window_fires"
+law zero_interval_every_call_fires(t: Int, g: Int, h: Int, a: Any, b: Any, c: Any, trailing: Bool) = let t2 = nat(t) + nat(g) in run(true, trailing, 0, [call(nat(t), a), call(t2, b), call(t2 + nat(h), c)]) == [{arg: a, at: nat(t)}, {arg: b, at: t2}, {arg: c, at: t2 + nat(h)}] proved "throttle_zero_interval_every_call_fires"
+law trailing_fires_the_last_call_at_the_end(d: Int, t: Int, g: Int, h: Int, a: Any, b: Any, c: Any) = !(nat(g) < nat(d) && nat(h) < nat(d)) || run(true, true, nat(d), [call(nat(t), a), call(nat(t) + nat(g), b), call(nat(t) + nat(h), c)]) == [{arg: a, at: nat(t)}, {arg: c, at: nat(t) + nat(d)}] proved "throttle_trailing_fires_last_at_window_end"
+law cancel_drops_the_waiting_call(d: Int, t: Int, g: Int, h: Int, a: Any, b: Any) = !(nat(g) < nat(d) && nat(h) < nat(d)) || run(true, true, nat(d), [call(nat(t), a), call(nat(t) + nat(g), b), cancel(nat(t) + nat(h))]) == [{arg: a, at: nat(t)}] proved "throttle_cancel_drops_the_waiting_call"
+law cancel_does_not_reopen_the_gate(d: Int, t: Int, g: Int, h: Int, a: Any, b: Any) = !(nat(g) < nat(d) && nat(h) < nat(d)) || run(true, false, nat(d), [call(nat(t), a), cancel(nat(t) + nat(g)), call(nat(t) + nat(h), b)]) == [{arg: a, at: nat(t)}] proved "throttle_cancel_keeps_the_window"
+law trailing_only_fires_the_last_at_the_end(d: Int, t: Int, g: Int, a: Any, b: Any) = !(nat(g) < nat(d)) || run(false, true, nat(d), [call(nat(t), a), call(nat(t) + nat(g), b)]) == [{arg: b, at: nat(t) + nat(d)}] proved "throttle_trailing_only"
+law firings_are_at_least_an_interval_apart(n: Int, seed: Int, d: Int, leading: Bool, trailing: Bool) = spaced(nat(d) % 12, run(leading, trailing, nat(d) % 12, history(n, seed))) proved "throttle_firings_at_least_an_interval_apart"
+law it_never_fires_more_than_it_was_called(n: Int, seed: Int, d: Int, leading: Bool, trailing: Bool) = let evs = history(n, seed) in len(run(leading, trailing, nat(d) % 12, evs)) <= calls_in(evs) proved "throttle_never_fires_more_than_called"
+law it_fires_only_what_was_called(n: Int, seed: Int, d: Int, leading: Bool, trailing: Bool) = let evs = history(n, seed) in all(run(leading, trailing, nat(d) % 12, evs), f => any(evs, ev => ev.kind == "call" && ev.arg == f.arg)) proved "throttle_fires_only_what_was_called"
+

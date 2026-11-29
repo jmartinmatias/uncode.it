@@ -189,3 +189,58 @@ class TestUnsubscribe:
         unsub()
         r.publish(_prim('b'))
         assert len(events) == 1
+
+
+# ─── Found while writing the registry's rules (29 Nov 2026) ───
+
+def test_a_deprecated_entry_leaves_a_cached_search():
+    r = Registry()
+    r.publish(_prim('alpha', tags=['fast']))
+    assert [e.primitive.name for e in r.find('fast')] == ['alpha']
+    r.deprecate('alpha')
+    assert r.find('fast') == []
+
+
+def test_a_name_with_a_colon_is_refused():
+    r = Registry()
+    with pytest.raises(ValueError):
+        r.publish(_prim('a:b'))
+    assert r.status().total_primitives == 0
+
+
+def test_resolve_in_a_language_skips_deprecated():
+    r = Registry()
+    r.publish(_prim('alpha', lang='go'))
+    r.deprecate('alpha')
+    assert r.resolve('alpha', 'go') is None
+
+
+def test_dependents_do_not_depend_on_the_publish_order():
+    r = Registry()
+    r.publish(_prim('pipe', composes_from=['identity']))
+    r.publish(_prim('identity'))
+    assert r.dependents('identity') == ['pipe']
+    r.publish(_prim('identity', version=2))  # republishing keeps them
+    assert r.resolve('identity').dependents == ['pipe']
+
+
+def test_the_registry_hands_out_copies():
+    r = Registry()
+    e = r.publish(_prim('alpha', tags=['fast']))
+    e.primitive.tags.append('slow')
+    r.find('fast')[0].primitive.composes_from.append('x')
+    assert r.resolve('alpha').primitive.tags == ['fast']
+    assert r.resolve('alpha').primitive.composes_from == []
+
+
+def test_search_matches_whole_words():
+    r = Registry()
+    r.publish(_prim('identity', description='returns its input'))
+    assert r.find('id') == []
+
+
+def test_the_search_cache_is_emptied_past_1000_searches():
+    r = Registry()
+    for k in range(1500):
+        r.find('q%d' % k)
+    assert len(r._search_cache) <= 1000

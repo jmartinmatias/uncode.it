@@ -133,15 +133,19 @@ func tokenize(text string) []string {
 	return result
 }
 
+// matchScore counts the query's words that are words of the primitive (until 29 Nov 2026 a query
+// word matched any part of a word: "id" matched "identity").
 func matchScore(tokens []string, meta PrimitiveMetadata) int {
 	parts := []string{meta.Name, meta.Description}
 	parts = append(parts, meta.Tags...)
 	parts = append(parts, meta.ComposesFrom...)
-	haystack := strings.ToLower(strings.Join(parts, " "))
-
+	words := map[string]bool{}
+	for _, w := range tokenize(strings.Join(parts, " ")) {
+		words[w] = true
+	}
 	score := 0
 	for _, tok := range tokens {
-		if strings.Contains(haystack, tok) {
+		if words[tok] {
 			score++
 		}
 	}
@@ -155,6 +159,7 @@ type Registry struct {
 	mu          sync.RWMutex
 	config      Config
 	catalog     map[string]*Entry
+	order       []string // the keys in the order they were first published
 	searchCache map[string][]*Entry
 	events      *eventBus
 }
@@ -172,193 +177,188 @@ func New(cfg Config) *Registry {
 	}
 }
 
+// The rules proved in Lean (Level7.lean, `registry_*`). Until 29 Nov 2026: a name with ":" or a
+// level outside 0 to 7 got in; a primitive was a dependent only of the entries already published,
+// and republishing an entry lost its dependents; Resolve with a language gave deprecated entries;
+// the catalog was a map, so ties in a search and the entry Resolve found were in no set order; and
+// the registry handed out its own entries, so a caller could change the catalog.
+
+// entries gives the catalog in order. The lock must be held.
+func (r *Registry) entries() []*Entry {
+	out := make([]*Entry, 0, len(r.order))
+	for _, k := range r.order {
+		out = append(out, r.catalog[k])
+	}
+	return out
+}
+
+// dependentsOf gives the live entries that compose from name, in order, each once. The lock must be held.
+func (r *Registry) dependentsOf(name string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, e := range r.entries() {
+		if e.Deprecated || seen[e.Primitive.Name] {
+			continue
+		}
+		for _, d := range e.Primitive.ComposesFrom {
+			if d == name {
+				seen[e.Primitive.Name] = true
+				out = append(out, e.Primitive.Name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// copyOf gives a copy of an entry that the catalog does not share. The lock must be held.
+func (r *Registry) copyOf(e *Entry) *Entry {
+	c := *e
+	c.Primitive.ComposesFrom = append([]string(nil), e.Primitive.ComposesFrom...)
+	c.Primitive.Tags = append([]string(nil), e.Primitive.Tags...)
+	c.Dependents = r.dependentsOf(e.Primitive.Name)
+	return &c
+}
+
 // Publish registers a primitive in the catalog.
 func (r *Registry) Publish(meta PrimitiveMetadata) (*Entry, error) {
 	if meta.Name == "" {
 		return nil, fmt.Errorf("primitive name must not be empty")
 	}
+	if strings.Contains(meta.Name, ":") {
+		return nil, fmt.Errorf("primitive name must not contain \":\"")
+	}
+	if meta.Level < 0 || meta.Level > 7 {
+		return nil, fmt.Errorf("primitive level must be 0-7, got %d", meta.Level)
+	}
 	if meta.Lang == "" {
 		return nil, fmt.Errorf("primitive lang must not be empty")
 	}
-
 	if meta.LockedAt == 0 {
 		meta.LockedAt = time.Now().UnixMilli()
 	}
-
-	entry := &Entry{
-		Primitive:  meta,
-		Dependents: []string{},
-	}
+	meta.ComposesFrom = append([]string(nil), meta.ComposesFrom...)
+	meta.Tags = append([]string(nil), meta.Tags...)
 
 	key := entryKey(meta.Name, meta.Lang)
-
 	r.mu.Lock()
-	r.catalog[key] = entry
-	r.searchCache = make(map[string][]*Entry) // invalidate
-
-	// Track dependents
-	for _, dep := range meta.ComposesFrom {
-		for _, existing := range r.catalog {
-			if existing.Primitive.Name == dep {
-				found := false
-				for _, d := range existing.Dependents {
-					if d == meta.Name {
-						found = true
-						break
-					}
-				}
-				if !found {
-					existing.Dependents = append(existing.Dependents, meta.Name)
-				}
-			}
-		}
+	if _, ok := r.catalog[key]; !ok {
+		r.order = append(r.order, key)
 	}
+	r.catalog[key] = &Entry{Primitive: meta, Dependents: []string{}}
+	r.searchCache = make(map[string][]*Entry) // invalidate
+	out := r.copyOf(r.catalog[key])
 	r.mu.Unlock()
 
 	r.events.emit(Event{Type: "primitive:published", Message: meta.Name})
-	return entry, nil
+	return out, nil
 }
 
-// Find performs semantic search across the catalog.
+// Find performs semantic search across the catalog: live entries, by how many of the query's
+// words match, best first (ties in catalog order), at most MaxResults.
 func (r *Registry) Find(query string) []*Entry {
-	r.mu.RLock()
-	cached, ok := r.searchCache[query]
-	r.mu.RUnlock()
+	if len(query) > 1000 {
+		query = query[:1000]
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
-	if ok {
+	if cached, ok := r.searchCache[query]; ok {
 		r.events.emit(Event{Type: "search:hit", Message: query})
-		return cached
+		out := make([]*Entry, len(cached))
+		for i, e := range cached {
+			out[i] = r.copyOf(e)
+		}
+		return out
 	}
 
 	tokens := tokenize(query)
-
 	type scored struct {
 		entry *Entry
 		score int
 	}
-
-	r.mu.RLock()
 	var results []scored
-	for _, entry := range r.catalog {
+	for _, entry := range r.entries() {
 		if entry.Deprecated {
 			continue
 		}
-		s := matchScore(tokens, entry.Primitive)
-		if s > 0 {
+		if s := matchScore(tokens, entry.Primitive); s > 0 {
 			results = append(results, scored{entry, s})
 		}
 	}
-	r.mu.RUnlock()
-
-	// Sort by score descending
-	sort.Slice(results, func(i, j int) bool {
-		return results[i].score > results[j].score
-	})
-
-	limit := r.config.MaxResults
-	if limit > len(results) {
-		limit = len(results)
+	sort.SliceStable(results, func(i, j int) bool { return results[i].score > results[j].score })
+	if len(results) > r.config.MaxResults {
+		results = results[:r.config.MaxResults]
 	}
-
-	entries := make([]*Entry, limit)
-	for i := 0; i < limit; i++ {
-		entries[i] = results[i].entry
+	found := make([]*Entry, len(results))
+	out := make([]*Entry, len(results))
+	for i := range results {
+		found[i] = results[i].entry
+		out[i] = r.copyOf(results[i].entry)
 	}
-
-	r.mu.Lock()
-	if len(r.searchCache) > 1000 {
+	if len(r.searchCache) >= 1000 {
 		r.searchCache = make(map[string][]*Entry)
 	}
-	r.searchCache[query] = entries
-	r.mu.Unlock()
+	r.searchCache[query] = found
 
-	if len(entries) > 0 {
+	if len(out) > 0 {
 		r.events.emit(Event{Type: "search:hit", Message: query})
 	} else {
 		r.events.emit(Event{Type: "search:miss", Message: query})
 	}
-
-	return entries
+	return out
 }
 
-// Resolve finds a primitive by name, optionally filtered by language.
+// Resolve finds a live primitive by name, in that language when one is given ("" for any).
 func (r *Registry) Resolve(name, lang string) *Entry {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
-	if lang != "" {
-		return r.catalog[entryKey(name, lang)]
-	}
-
-	for _, entry := range r.catalog {
-		if entry.Primitive.Name == name && !entry.Deprecated {
-			return entry
+	for _, e := range r.entries() {
+		if e.Primitive.Name == name && !e.Deprecated && (lang == "" || e.Primitive.Lang == lang) {
+			return r.copyOf(e)
 		}
 	}
 	return nil
 }
 
-// Dependents returns primitives that depend on the named primitive.
+// Dependents returns the live primitives that compose from the named primitive.
 func (r *Registry) Dependents(name string) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
-	deps := make(map[string]bool)
-	for _, entry := range r.catalog {
-		if entry.Primitive.Name == name {
-			for _, d := range entry.Dependents {
-				deps[d] = true
-			}
-		}
-	}
-
-	result := make([]string, 0, len(deps))
-	for d := range deps {
-		result = append(result, d)
-	}
-	return result
+	return r.dependentsOf(name)
 }
 
-// CheckBreaking detects breaking changes if composition dependencies change.
+// CheckBreaking gives one change for each dependent of name, when republishing it with
+// newComposesFrom would remove something it composes from.
 func (r *Registry) CheckBreaking(name string, newComposesFrom []string) []BreakingChange {
 	newSet := make(map[string]bool, len(newComposesFrom))
 	for _, c := range newComposesFrom {
 		newSet[c] = true
 	}
-
-	deps := r.Dependents(name)
-	if len(deps) == 0 {
-		return nil
-	}
-
-	var changes []BreakingChange
-
 	r.mu.RLock()
-	for _, entry := range r.catalog {
-		if entry.Primitive.Name == name {
-			var removed []string
-			for _, c := range entry.Primitive.ComposesFrom {
-				if !newSet[c] {
-					removed = append(removed, c)
-				}
-			}
-			if len(removed) > 0 {
-				for _, dep := range deps {
-					changes = append(changes, BreakingChange{
-						Primitive: name,
-						Dependent: dep,
-						Reason:    "Removed: " + strings.Join(removed, ", "),
-					})
-				}
+	var removed []string
+	seen := map[string]bool{}
+	for _, e := range r.entries() {
+		if e.Primitive.Name != name {
+			continue
+		}
+		for _, c := range e.Primitive.ComposesFrom {
+			if !newSet[c] && !seen[c] {
+				seen[c] = true
+				removed = append(removed, c)
 			}
 		}
 	}
+	var changes []BreakingChange
+	if len(removed) > 0 {
+		for _, dep := range r.dependentsOf(name) {
+			changes = append(changes, BreakingChange{Primitive: name, Dependent: dep, Reason: "Removed: " + strings.Join(removed, ", ")})
+		}
+	}
 	r.mu.RUnlock()
-
 	if len(changes) > 0 {
 		r.events.emit(Event{Type: "breaking:detected", Message: name})
 	}
-
 	return changes
 }
 
@@ -372,36 +372,49 @@ func (r *Registry) Deprecate(name string) bool {
 			found = true
 		}
 	}
-
 	if found {
 		r.searchCache = make(map[string][]*Entry)
 	}
 	r.mu.Unlock()
-
 	if found {
 		r.events.emit(Event{Type: "primitive:deprecated", Message: name})
 	}
 	return found
 }
 
-// Status returns the registry's current status.
+// List gives every live entry, in catalog order (added 29 Nov 2026).
+func (r *Registry) List() []*Entry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := []*Entry{}
+	for _, e := range r.entries() {
+		if !e.Deprecated {
+			out = append(out, r.copyOf(e))
+		}
+	}
+	return out
+}
+
+// Status returns all entries, the deprecated ones, and the dependencies of the live ones (each
+// once per entry).
 func (r *Registry) Status() Status {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
 	var totalDeps, deprecated int
-	for _, entry := range r.catalog {
-		totalDeps += len(entry.Dependents)
-		if entry.Deprecated {
+	for _, e := range r.entries() {
+		if e.Deprecated {
 			deprecated++
+			continue
+		}
+		seen := map[string]bool{}
+		for _, d := range e.Primitive.ComposesFrom {
+			if !seen[d] {
+				seen[d] = true
+				totalDeps++
+			}
 		}
 	}
-
-	return Status{
-		TotalPrimitives:   len(r.catalog),
-		TotalDependencies: totalDeps,
-		Deprecated:        deprecated,
-	}
+	return Status{TotalPrimitives: len(r.catalog), TotalDependencies: totalDeps, Deprecated: deprecated}
 }
 
 // On subscribes to registry events.

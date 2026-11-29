@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 84,
-  "theorems": 942,
-  "definitions": 546,
+  "bricks": 85,
+  "theorems": 955,
+  "definitions": 557,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -16639,6 +16639,268 @@
       "Uncode.L6.EvExp",
       "Uncode.L6.EvWinner",
       "Uncode.L6.evApply"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L7/registry",
+   "level": "7",
+   "file": "Uncode/Level7.lean",
+   "title": "registry",
+   "plain": "Only valid primitives get in, search skips the deprecated and ranks by matches,",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "RgEntry",
+     "full": "Uncode.L7.RgEntry",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "rgValid",
+     "full": "Uncode.L7.rgValid",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgPublish",
+     "full": "Uncode.L7.rgPublish",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgValid"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgScore",
+     "full": "Uncode.L7.rgScore",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgInsert",
+     "full": "Uncode.L7.rgInsert",
+     "says": "Insert keeping the scores going down, after the ones of the same score (so ties keep order).",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgFind",
+     "full": "Uncode.L7.rgFind",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgResolve",
+     "full": "Uncode.L7.rgResolve",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgDependents",
+     "full": "Uncode.L7.rgDependents",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgRemoved",
+     "full": "Uncode.L7.rgRemoved",
+     "says": "What republishing `n` with `newDeps` would remove, and so whom it would break.",
+     "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgBreaking",
+     "full": "Uncode.L7.rgBreaking",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgDependents",
+      "Uncode.L7.rgRemoved"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgDeprecate",
+     "full": "Uncode.L7.rgDeprecate",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_invalid_changes_nothing",
+     "full": "Uncode.L7.registry_invalid_changes_nothing",
+     "says": "An invalid primitive changes nothing.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgPublish",
+      "Uncode.L7.rgValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_insert_mem",
+     "full": "Uncode.L7.rg_insert_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_fold_mem",
+     "full": "Uncode.L7.rg_fold_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rg_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_find_skips_deprecated",
+     "full": "Uncode.L7.registry_find_skips_deprecated",
+     "says": "A search gives no deprecated entry, only entries that match, and at most `max` of them.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgFind",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rg_fold_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_insert_sorted",
+     "full": "Uncode.L7.rg_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rg_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_fold_sorted",
+     "full": "Uncode.L7.rg_fold_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rg_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_find_ranked",
+     "full": "Uncode.L7.registry_find_ranked",
+     "says": "A search is ranked: the scores go down.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgFind",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rg_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_resolve_is_live",
+     "full": "Uncode.L7.registry_resolve_is_live",
+     "says": "`resolve` gives an entry of that name, in that language when one is asked for, and never a deprecated one.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgResolve"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_dependents_exact",
+     "full": "Uncode.L7.registry_dependents_exact",
+     "says": "The dependents of a name are exactly the live entries that compose from it, whatever order they were published in.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgDependents"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_breaking_reaches_the_dependents",
+     "full": "Uncode.L7.registry_breaking_reaches_the_dependents",
+     "says": "A breaking change is reported to each dependent, and only when something is removed.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgBreaking",
+      "Uncode.L7.rgDependents",
+      "Uncode.L7.rgRemoved"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_publish_valid",
+     "full": "Uncode.L7.rg_publish_valid",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgPublish",
+      "Uncode.L7.rgValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_published_is_in",
+     "full": "Uncode.L7.registry_published_is_in",
+     "says": "After a valid publish the primitive is in the catalog, live.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgPublish",
+      "Uncode.L7.rgValid",
+      "Uncode.L7.rg_publish_valid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_deprecate",
+     "full": "Uncode.L7.registry_deprecate",
+     "says": "`deprecate` is true exactly when an entry of that name was there; after it no entry of that name is found, resolved or a dependent.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgDeprecate"
      ]
     }
    ],

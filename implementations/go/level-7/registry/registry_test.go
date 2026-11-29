@@ -244,3 +244,101 @@ func TestOn_Unsubscribe(t *testing.T) {
 		t.Errorf("count = %d, want 1", count)
 	}
 }
+
+// --- Found while writing the registry's rules (29 Nov 2026) ---
+
+func TestANameWithAColonIsRefused(t *testing.T) {
+	r := New(Config{})
+	if _, err := r.Publish(prim("a:b")); err == nil {
+		t.Fatal("a name with a colon got in")
+	}
+	bad := prim("a")
+	bad.Level = 9
+	if _, err := r.Publish(bad); err == nil {
+		t.Fatal("level 9 got in")
+	}
+}
+
+func TestResolveInALanguageSkipsDeprecated(t *testing.T) {
+	r := New(Config{})
+	mustPublish(t, r, prim("alpha"))
+	r.Deprecate("alpha")
+	if r.Resolve("alpha", "typescript") != nil {
+		t.Fatal("got a deprecated entry")
+	}
+}
+
+func TestDependentsDoNotDependOnThePublishOrder(t *testing.T) {
+	r := New(Config{})
+	p := prim("pipe")
+	p.ComposesFrom = []string{"identity"}
+	mustPublish(t, r, p)
+	mustPublish(t, r, prim("identity"))
+	if d := r.Dependents("identity"); len(d) != 1 || d[0] != "pipe" {
+		t.Fatalf("dependents %v", d)
+	}
+	again := prim("identity")
+	again.Version = 2
+	mustPublish(t, r, again)
+	if d := r.Resolve("identity", "").Dependents; len(d) != 1 {
+		t.Fatalf("republishing lost the dependents: %v", d)
+	}
+}
+
+func TestTheRegistryHandsOutCopies(t *testing.T) {
+	r := New(Config{})
+	a := prim("alpha")
+	a.Tags = []string{"fast"}
+	e := mustPublish(t, r, a)
+	e.Primitive.Tags[0] = "slow"
+	r.Find("fast")[0].Deprecated = true
+	got := r.Resolve("alpha", "")
+	if got == nil || got.Primitive.Tags[0] != "fast" {
+		t.Fatalf("the catalog was changed from outside: %+v", got)
+	}
+}
+
+func TestSearchMatchesWholeWords(t *testing.T) {
+	r := New(Config{})
+	a := prim("identity")
+	a.Description = "returns its input"
+	mustPublish(t, r, a)
+	if got := r.Find("id"); len(got) != 0 {
+		t.Fatalf("id matched %d", len(got))
+	}
+}
+
+func TestTiesComeInPublishOrder(t *testing.T) {
+	for k := 0; k < 20; k++ {
+		r := New(Config{})
+		for _, n := range []string{"e", "d", "c", "b", "a"} {
+			p := prim(n)
+			p.Tags = []string{"w"}
+			mustPublish(t, r, p)
+		}
+		got := ""
+		for _, e := range r.Find("w") {
+			got += e.Primitive.Name
+		}
+		if got != "edcba" {
+			t.Fatalf("order %q", got)
+		}
+		if e := r.List(); len(e) != 5 || e[0].Primitive.Name != "e" {
+			t.Fatal("List is not in publish order")
+		}
+	}
+}
+
+func TestAQueryIsCutAt1000Characters(t *testing.T) {
+	r := New(Config{})
+	long := ""
+	for len(long) < 1500 {
+		long += "abcdefghij"
+	}
+	r.Find(long)
+	for q := range r.searchCache {
+		if len(q) > 1000 {
+			t.Fatalf("a query of %d characters was searched", len(q))
+		}
+	}
+}

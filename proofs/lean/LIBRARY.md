@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 546 definitions and 942 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 557 definitions and 955 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2173,3 +2173,37 @@ Theorems:
 - `evolver_same_is_tie`: With the same results on both sides, the experiment is a tie.
 - `evolver_regression_is_a_drop`: A regression is a brick whose variant score is below its control score by more than the threshold.
 - `evolver_apply_needs_the_last_win`: A strategy is applied only when the last experiment of its hypothesis was a win of the variant; a later tie or loss withdraws it.
+
+## Level 7: registry
+
+`import Uncode.Level7`, namespace `Uncode.L7`. 11 definitions, 13 theorems.
+
+
+### registry: only valid primitives get in, search skips the deprecated and ranks by matches,
+
+
+Definitions:
+
+- `RgEntry`
+- `rgValid`
+- `rgPublish`
+- `rgScore`
+- `rgInsert`: Insert keeping the scores going down, after the ones of the same score (so ties keep order).
+- `rgFind`
+- `rgResolve`
+- `rgDependents`
+- `rgRemoved`: What republishing `n` with `newDeps` would remove, and so whom it would break.
+- `rgBreaking`
+- `rgDeprecate`
+
+Theorems:
+
+- `registry_invalid_changes_nothing`: An invalid primitive changes nothing.
+- `registry_find_skips_deprecated`: A search gives no deprecated entry, only entries that match, and at most `max` of them.
+- `registry_find_ranked`: A search is ranked: the scores go down.
+- `registry_resolve_is_live`: `resolve` gives an entry of that name, in that language when one is asked for, and never a deprecated one.
+- `registry_dependents_exact`: The dependents of a name are exactly the live entries that compose from it, whatever order they were published in.
+- `registry_breaking_reaches_the_dependents`: A breaking change is reported to each dependent, and only when something is removed.
+- `registry_published_is_in`: After a valid publish the primitive is in the catalog, live.
+- `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it no entry of that name is found, resolved or a dependent.
+- Without a sentence (the name says it, or it is a helper step): `rg_insert_mem`, `rg_fold_mem`, `rg_insert_sorted`, `rg_fold_sorted`, `rg_publish_valid`
