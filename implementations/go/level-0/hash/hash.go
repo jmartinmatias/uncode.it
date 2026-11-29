@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"sort"
 	"strconv"
+	"unicode/utf8"
 )
 
 func floatBytes(x float64) []byte {
@@ -25,6 +26,17 @@ func floatBytes(x float64) []byte {
 		return []byte("di" + whole.String())
 	}
 	return []byte(fmt.Sprintf("dx%016x", math.Float64bits(x)))
+}
+
+// validText is the text as Go's JSON writer stores it: each byte that is not part of valid UTF-8
+// becomes U+FFFD. Until 29 Nov 2026 the raw bytes were hashed, so a log holding such text (Latin-1,
+// say) checked out until it was saved and read back, and then its link was broken. It is also what
+// TypeScript, Python and lunna do with a lone surrogate.
+func validText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
 }
 
 // Canonical returns the canonical encoding of a value: equal values give equal bytes.
@@ -63,6 +75,7 @@ func Canonical(v any) ([]byte, error) {
 	case float64:
 		return floatBytes(x), nil
 	case string:
+		x = validText(x)
 		return append([]byte("s"+strconv.Itoa(len(x))+":"), x...), nil
 	case []any:
 		out := []byte("l" + strconv.Itoa(len(x)) + ":")
@@ -79,7 +92,7 @@ func Canonical(v any) ([]byte, error) {
 		for k := range x {
 			keys = append(keys, k)
 		}
-		sort.Strings(keys)
+		sort.Slice(keys, func(i, j int) bool { return validText(keys[i]) < validText(keys[j]) })
 		out := []byte("o" + strconv.Itoa(len(x)) + ":")
 		for _, k := range keys {
 			kb, _ := Canonical(k)

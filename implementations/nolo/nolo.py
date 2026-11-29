@@ -276,9 +276,19 @@ class Source:
         return entry["code"] if entry and entry["hash"] == self.key(intent) else None
 
     def save(self):
-        with open(self.lock_path, "w", encoding="utf-8") as fh:
-            json.dump(self.lock, fh, ensure_ascii=False, indent=1, sort_keys=True)
-            fh.write("\n")
+        # Written whole to a new file, then put in place: until 29 Nov 2026 the lock file was opened
+        # for writing first, so a value that could not be written (a lone surrogate from a model
+        # reply such as "A1\\ud800") left it cut in the middle and every later run refused it. Such a
+        # value is now written as a \\u escape, which reads back as the same value.
+        text = json.dumps(self.lock, ensure_ascii=False, indent=1, sort_keys=True)
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            text = json.dumps(self.lock, ensure_ascii=True, indent=1, sort_keys=True)
+        tmp = f"{self.lock_path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        os.replace(tmp, self.lock_path)
 
     def compose(self, bodies):
         tests = [f'test "example {i}: {e.replace(chr(34), chr(39))}" = {e}' for i, e in enumerate(self.examples, 1)]
@@ -1448,6 +1458,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # Text with a lone surrogate (from a JSON escape such as "\\ud800") is printed as that escape
+    # rather than ending the run with an encoding error (29 Nov 2026).
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     sys.setrecursionlimit(1_000_000)
     threading.stack_size(512 * 1024 * 1024)
     out = []

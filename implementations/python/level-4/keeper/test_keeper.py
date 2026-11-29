@@ -886,3 +886,12 @@ def test_a_save_does_not_write_through_a_link_and_a_dead_writers_file_is_swept(p
     open(left, "w").close()
     k.clear_dead_lock(path)  # sweeps what dead writers left
     assert not os.path.exists(left)
+
+
+def test_a_lone_surrogate_is_kept_and_checks_out(path):
+    # Found by scripts/hash_diff.py (29 Nov 2026): a request whose text held a lone surrogate (a JSON
+    # escape such as backslash-u-d800 gives one) could not be written, so the request failed. It is now
+    # written as that escape, and the log checks out in Python as in TypeScript and Go.
+    k.request(path, RULES, "agent:a", "note A1\ud800", "notes", at=T[0])
+    assert [q["what"] for q in k.requests(path, RULES)] == ["note A1\ud800"]
+    assert k.audit(path, RULES)["ok"]

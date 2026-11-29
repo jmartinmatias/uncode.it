@@ -85,3 +85,14 @@ def test_true_is_not_one_and_text_is_not_number():
     assert hash_value("1") != hash_value(1)
     assert hash_value([]) != hash_value({})
     assert hash_value(["ab"]) != hash_value(["a", "b"])
+
+
+def test_a_lone_surrogate_is_the_replacement_character():
+    # found by scripts/hash_diff.py (29 Nov 2026): Python refused text with a lone surrogate (a JSON
+    # escape such as "\ud800" gives one), while TypeScript and Go hashed it as U+FFFD
+    assert hash_value("A1\ud800") == hash_value("A1\ufffd")
+    assert hash_value("\ud83d\ude00") == hash_value("\U0001f600")  # a pair is the one character
+    # keys are ordered by their bytes, as in TypeScript: U+FFFD sorts after U+E000
+    assert _mod.canonical({"\ud800": 1, "\ue000": 2}) == _mod.canonical({"\ue000": 2, "\ufffd": 1})
+    # the same in TypeScript and Go (shared vector)
+    assert hash_value({"\ud800": 1, "\ue000": 2}) == "ede0e06060ad27d2dddd736a6e168896af9b6211769a4d6b3d8ee0583cae3a85"

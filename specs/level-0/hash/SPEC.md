@@ -17,10 +17,10 @@ canonical(value) → bytes                               // the encoding the has
 | a whole number, or a float with no fractional part (1.0, -0.0, 1e300) | `di` + its exact decimal digits; -0.0 is `di0` |
 | any other finite float | `dx` + the 16 hex digits of its IEEE 754 double, big-endian |
 | NaN, +infinity, -infinity | `dnan`, `dinf`, `d-inf` |
-| text | `s` + byte count + `:` + its UTF-8 bytes |
+| text | `s` + byte count + `:` + its UTF-8 bytes; a lone surrogate (TypeScript, Python, lunna) or a byte that is not valid UTF-8 (Go) counts as U+FFFD |
 | list | `l` + item count + `:` + each item's encoding |
 | pair (where the language has one) | `p` + both encodings |
-| object | `o` + key count + `:` + for each key in code point order: the key's encoding, then the value's |
+| object | `o` + key count + `:` + for each key in the order of its encoded bytes (code point order for valid text): the key's encoding, then the value's |
 | function | an error: a function has no fingerprint |
 
 ## Behavior
@@ -30,6 +30,18 @@ canonical(value) → bytes                               // the encoding the has
 - the same value gives the same hash in TypeScript, Python, Go, Rust and lunna (SCENARIOS.md holds the shared vectors)
 - different values give different hashes in every test; that is the property of SHA-256, tested, not proved
 - pure: O(size of the value), no side effects
+
+## Text that is not valid Unicode (29 Nov 2026)
+A JSON escape such as `"\ud800"` gives a lone surrogate, which has no UTF-8 form, and a Go string
+can hold bytes that are not UTF-8. Until 29 Nov 2026 TypeScript hashed a lone surrogate as U+FFFD,
+Go's JSON reader had already replaced it with U+FFFD before any code saw it, Python and lunna
+refused it, and Go hashed invalid bytes as they were although its JSON writer stores each one as
+U+FFFD (so such a Go log checked out until it was saved and read back). Now every language takes
+U+FFFD, as Go's JSON reader and writer and JavaScript's UTF-8 encoder do; that is the only choice
+Go can follow. So `"a\ud800"` and `"a\ufffd"` hash alike, as they read alike to Go. One limit
+stays: two keys that differ only in such characters are one key to Go (its JSON reader merges
+them), two keys elsewhere. `scripts/hash_diff.py` compares Python, lunna, TypeScript and Go on
+random values, with and without such text.
 
 ## Why It Exists
 - Tamper evidence: a record that stores the hash of the previous record cannot be changed unnoticed

@@ -589,14 +589,17 @@ def canonical(v):
                 return b"dx" + struct.pack(">d", v).hex().encode()
         return b"di" + str(int(v)).encode()
     if t == "string":
-        raw = v.encode("utf-8")
+        try:
+            raw = v.encode("utf-8")
+        except UnicodeEncodeError:  # a lone surrogate is U+FFFD, as in every language (29 Nov 2026)
+            raw = v.encode("utf-16-be", "surrogatepass").decode("utf-16-be", "replace").encode("utf-8")
         return b"s" + str(len(raw)).encode() + b":" + raw
     if t == "list":
         return b"l" + str(len(v)).encode() + b":" + b"".join(canonical(x) for x in v)
     if t == "pair":
         return b"p" + canonical(v.a) + canonical(v.b)
     if t == "object":
-        return b"o" + str(len(v)).encode() + b":" + b"".join(canonical(k) + canonical(v[k]) for k in sorted(v))
+        return b"o" + str(len(v)).encode() + b":" + b"".join(canonical(k) + canonical(v[k]) for k in sorted(v, key=lambda k: canonical(k)[canonical(k).index(b":") + 1:]))
     raise LunnaError("hash: a function has no fingerprint")
 
 
@@ -897,6 +900,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # Text with a lone surrogate (from a JSON escape such as "\\ud800") is printed as that escape
+    # rather than ending the run with an encoding error (29 Nov 2026).
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     sys.setrecursionlimit(1_000_000)
     threading.stack_size(512 * 1024 * 1024)
     result = []

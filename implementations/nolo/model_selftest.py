@@ -29,6 +29,9 @@ BAD = [
     ('{"tool": ["double"], "args": [3]}', "must name a tool"),
     ('{"answer": ' + DEEP + '}', "at most 100 levels"),
     ('{"tool": "double", "args": ' + DEEP + '}', "at most 100 levels"),
+    # a lone surrogate (29 Nov 2026): the lock file was opened for writing first and then could not be
+    # written, so it was left cut in the middle
+    ('{"tool": "double", "args": ["A1\\ud800"]}', "failed"),
 ]
 GOOD = ['{"tool": "double", "args": [3]}', '{"answer": 6}']
 tmp = tempfile.mkdtemp()
@@ -47,13 +50,16 @@ try:
     print(("ok  " if good else "FAIL") + f" the run goes on after {len(BAD)} unusable replies: {out.splitlines()[0][-80:] if out else ''}")
     log = []
     if os.path.exists(path + ".lock"):  # the old code wrote no lock: the one bad reply ended the run
-        with open(path + ".lock", encoding="utf-8") as fh:
-            log = next(iter(json.load(fh).get("agents", {}).values()), {}).get("log", [])
+        try:
+            with open(path + ".lock", encoding="utf-8") as fh:
+                log = next(iter(json.load(fh).get("agents", {}).values()), {}).get("log", [])
+        except ValueError:  # the old code left the lock file cut in the middle
+            log = []
     log += [""] * (len(BAD) - len(log))
     for (reply, want), said in zip(BAD, log):
         good = want in said
         failed += not good
-        print(("ok  " if good else "FAIL") + f" {reply[:40]!r} -> {said[:90]}")
+        print(("ok  " if good else "FAIL") + f" {reply[:40]!r} -> {ascii(said[:90])}")
     r = subprocess.run(NOLO + ["test", path], capture_output=True, text=True, timeout=120)
     good = r.returncode == 0
     failed += not good

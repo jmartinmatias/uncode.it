@@ -87,3 +87,19 @@ func TestAFunctionHasNoHash(t *testing.T) {
 		t.Error("S4: expected an error for a function")
 	}
 }
+
+// Found by scripts/hash_diff.py (29 Nov 2026): Go hashed the raw bytes of text that is not valid
+// UTF-8, and its JSON writer stores each such byte as U+FFFD, so a log holding such text (Latin-1,
+// say) checked out until it was saved and read back, and then its first link was broken.
+func TestTextThatIsNotUTF8IsHashedAsItIsStored(t *testing.T) {
+	a, _ := Hash("caf\xe9")
+	b, _ := Hash("caf\ufffd")
+	if a != b {
+		t.Fatal("an invalid byte must hash as U+FFFD, as Go's JSON writer stores it")
+	}
+	// keys are ordered by the text as stored; the same vector as Python and TypeScript
+	got, _ := Hash(map[string]any{"\xff": 1, "\ue000": 2})
+	if got != "ede0e06060ad27d2dddd736a6e168896af9b6211769a4d6b3d8ee0583cae3a85" {
+		t.Fatalf("shared vector, got %s", got)
+	}
+}

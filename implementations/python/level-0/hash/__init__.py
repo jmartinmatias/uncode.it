@@ -25,6 +25,17 @@ def _number(x: Any) -> bytes:
     return b"di" + str(x).encode()
 
 
+def _utf8(text: str) -> bytes:
+    """UTF-8 of the text, with each lone surrogate (a JSON escape such as "\\ud800" gives one) taken as
+    U+FFFD. TypeScript and Go already did so (Go's JSON reader replaces it before any code sees it);
+    until 29 Nov 2026 Python refused such text, so one log got two verdicts. A pair of surrogates
+    is the one character it stands for, as in TypeScript."""
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-16-be", "surrogatepass").decode("utf-16-be", "replace").encode("utf-8")
+
+
 def canonical(value: Any) -> bytes:
     """The canonical encoding of *value*: equal values give equal bytes.
 
@@ -38,7 +49,7 @@ def canonical(value: Any) -> bytes:
     if isinstance(value, (int, float)):
         return _number(value)
     if isinstance(value, str):
-        raw = value.encode("utf-8")
+        raw = _utf8(value)
         return b"s" + str(len(raw)).encode() + b":" + raw
     if isinstance(value, (list, tuple)):
         return b"l" + str(len(value)).encode() + b":" + b"".join(canonical(x) for x in value)
@@ -46,7 +57,7 @@ def canonical(value: Any) -> bytes:
         if not all(isinstance(k, str) for k in value):
             raise TypeError("hash: every key of an object must be text")
         return b"o" + str(len(value)).encode() + b":" + b"".join(
-            canonical(k) + canonical(value[k]) for k in sorted(value))
+            canonical(k) + canonical(value[k]) for k in sorted(value, key=_utf8))
     raise TypeError(f"hash: a {type(value).__name__} has no canonical encoding")
 
 

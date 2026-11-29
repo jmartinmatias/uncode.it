@@ -61,9 +61,21 @@ else:
 
 
 # ---- the file ----
+def _json_text(value, **kw) -> str:
+    """JSON with characters written as they are, or as \\u escapes when the value holds a lone
+    surrogate (a JSON escape such as "\\ud800" gives one), which has no UTF-8 form: until 29 Nov 2026
+    such a value made the write fail. Read back, it is the same value either way."""
+    text = json.dumps(value, ensure_ascii=False, **kw)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(value, ensure_ascii=True, **kw)
+    return text
+
+
 def _write_to(file: str, log) -> None:
     with open(file, "x", encoding="utf-8") as fh:  # a new file, never through a link
-        json.dump({"log": list(log), "head": _chain.head(log)}, fh, ensure_ascii=False, indent=1)
+        fh.write(_json_text({"log": list(log), "head": _chain.head(log)}, indent=1))
         fh.write("\n")
         fh.flush()
         os.fsync(fh.fileno())
@@ -578,7 +590,7 @@ def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Opt
         raise KeeperError("keeper: the data of a slip must be plain data")
     os.makedirs(inbox, exist_ok=True)
     target = os.path.join(inbox, sid[:16] + ".json")
-    _write_new(target, json.dumps(slip, ensure_ascii=False, indent=1, sort_keys=True) + "\n")  # not through a link (29 Nov 2026)
+    _write_new(target, _json_text(slip, indent=1, sort_keys=True) + "\n")  # not through a link (29 Nov 2026)
     return sid
 
 
@@ -671,7 +683,7 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
                     raise
                 reason = str(err)
         refused = item["file"][:-len(".json")] + ".refused.json"
-        _write_new(refused, json.dumps({"reason": reason, "slip": item.get("slip")}, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
+        _write_new(refused, _json_text({"reason": reason, "slip": item.get("slip")}, indent=1, sort_keys=True) + "\n")
         _remove(item["file"])
         report["refused"].append({"file": refused, "reason": reason})
     return report
