@@ -212,12 +212,16 @@ async function run() {
       const t = throttle(() => { stamps.push(performance.now()) }, 30, options)
       for (let i = 0; i < 40; i++) {
         t()
-        if (i % 7 === 0) t.cancel()
+        // Changed 29 Nov 2026: a cancel every 7 calls (about 28 ms) came before a 30 ms trailing firing
+        // could, so with leading off a firing got through only when the 4 ms waits ran long; on a busy
+        // machine only one did ("only 1 firing(s) with {leading:false,trailing:true}"). Every 20 calls
+        // (about 80 ms) still mixes cancels in and leaves room to fire.
+        if (i % 20 === 0) t.cancel()
         await delay(4)
       }
       await delay(50)
-      // When it fails, say what was seen: it failed twice while four test groups ran at once and
-      // could not be made to fail on its own (29 Nov 2026), and the cause is not known yet.
+      // When it fails, say what was seen (it failed while four test groups ran at once; the cause was
+      // the cancel cadence above, found 29 Nov 2026).
       if (stamps.length < 2) { console.log(`   only ${stamps.length} firing(s) with ${JSON.stringify(options)}`); return false }
       for (let i = 1; i < stamps.length; i++) {
         if (stamps[i] - stamps[i - 1] < 30) {
