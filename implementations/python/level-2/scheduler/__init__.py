@@ -37,6 +37,14 @@ class TaskCancelledException(SchedulerError):
 
 # ── ScheduledTask ────────────────────────────────────────────────────────
 
+class _Stopper:
+    """Gives a repeating plan's unsubscribe the `cancel()` of a timer."""
+    __slots__ = ('cancel',)
+
+    def __init__(self, stop: Callable[[], None]) -> None:
+        self.cancel = stop
+
+
 class ScheduledTask:
     """A scheduled task that can be cancelled, and whose result can be read.
 
@@ -247,31 +255,22 @@ class Scheduler:
         return tid
 
     def schedule_repeating(self, task: Task, interval_ms: float, task_id: Optional[str] = None) -> str:
-        """Schedule a repeating task with optional ID."""
+        """Schedule a repeating task with optional ID, on the same plan as `schedule_repeating`:
+        runs at start + k * interval, so the time a run takes does not push the later ones back.
+        Until 29 Nov 2026 this method had a copy of its own, which timed each run from the end of
+        the last one (the fault fixed in the function on 24 Nov 2026), and no test ran it."""
+        if interval_ms <= 0:
+            raise ValueError("interval_ms must be > 0")
         tid = self._make_id(task_id)
         st = ScheduledTask(task, interval_ms, repeating=True)
-        self._tasks[tid] = st
 
-        def _run() -> None:
+        def _run() -> Any:
             if tid not in self._tasks or self._tasks[tid].cancelled:
-                return
-            try:
-                if inspect.iscoroutinefunction(task):
-                    self._executor.submit(asyncio.run, task())
-                else:
-                    task()
-            except Exception as exc:
-                logger.warning("Error in repeating task %s: %s", tid, exc)
-            if tid in self._tasks and not self._tasks[tid].cancelled:
-                t = threading.Timer(interval_ms / 1000.0, _run)
-                t.daemon = True
-                st._timer = t
-                t.start()
+                return None
+            return task()
 
-        initial = threading.Timer(interval_ms / 1000.0, _run)
-        initial.daemon = True
-        st._timer = initial
-        initial.start()
+        self._tasks[tid] = st
+        st._timer = _Stopper(schedule_repeating(_run, interval_ms))  # cancel() stops it
         return tid
 
     def cancel(self, task_id: str) -> bool:

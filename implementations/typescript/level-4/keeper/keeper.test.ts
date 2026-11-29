@@ -4,7 +4,8 @@
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, KeeperError, Rules } from './index';
+import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, running, KeeperError, Rules } from './index';
+import { hostname } from 'node:os';
 import { cpSync, readdirSync } from 'node:fs';
 import { head } from '../../level-1/chain/index';
 import { start as gateStart } from '../../level-3/gate/index';
@@ -356,6 +357,22 @@ test('openLog creates once, never replaces, and leaves nothing beside the log', 
   const bad = why(() => openLog(p + '.bad')).includes('cannot read a log') && readFileSync(p + '.bad', 'utf8') === 'not a log';
   const beside = readdirSync(join(p, '..')).sort().join();
   return !again && kept && refused && made && bad && beside === 'log.json,log.json.bad,log.json.fresh';
+});
+// running was untested in every language until 29 Nov 2026.
+test('running is true only while a live process carries the request out', () => {
+  const p = fresh(); const rid = request(p, RULES, 'agent:a', 'write a note', 'notes', null, T[0]);
+  const marker = `${p}.running.${rid.slice(0, 16)}`;
+  const before = running(p, rid);
+  let during: boolean | null = null;
+  act(p, RULES, rid, () => { during = running(p, rid); return 'ok'; }, T[1]);
+  const after = running(p, rid);
+  const dead = spawnSync(process.execPath, ['-e', '']).pid;
+  writeFileSync(marker, JSON.stringify({ pid: dead, host: hostname(), at: T[2] }));
+  const deadSays = running(p, rid);
+  const deadLeft = existsSync(marker);
+  writeFileSync(marker, JSON.stringify({ pid: 12345, host: 'another-machine.invalid', at: T[2] }));
+  return before === false && during === true && after === false && deadSays === false && !deadLeft
+    && running(p, rid) === null && existsSync(marker);
 });
 test('a lock says who holds it, in the words the Python keeper reads', () => {
   const p = fresh();

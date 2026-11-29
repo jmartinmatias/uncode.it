@@ -784,3 +784,44 @@ def test_every_copy_of_the_keeper_raises_the_same_error():
     assert other is not k and other.KeeperError is k.KeeperError
     with pytest.raises(k.KeeperError):
         other.load("/no/such/log.json")
+
+
+# ---- running: was untested in every language until 29 Nov 2026 ----
+
+def _marker(path, rid):
+    return f"{path}.running.{rid[:16]}"
+
+
+def test_running_is_true_only_while_this_process_carries_the_request_out(path):
+    rid = k.request(path, RULES, "agent:a", "write a note", "notes", at=T[0])
+    assert k.running(path, rid) is False
+    seen = []
+    k.act(path, RULES, rid, lambda q: seen.append(k.running(path, rid)) or "ok", at=T[1])
+    assert seen == [True]
+    assert k.running(path, rid) is False and not os.path.exists(_marker(path, rid))
+    assert k.running(path, rid[:8], RULES) is False  # by a prefix, with the rules
+
+
+def test_running_is_false_for_a_dead_process_and_clears_its_marker(path):
+    rid = k.request(path, RULES, "agent:a", "write a note", "notes", at=T[0])
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()  # gone, and reaped
+    import socket
+    _write(_marker(path, rid), json.dumps({"pid": child.pid, "host": socket.gethostname(), "at": T[1]}))
+    assert k.running(path, rid) is False
+    assert not os.path.exists(_marker(path, rid))
+
+
+def test_running_cannot_tell_for_another_machine(path):
+    rid = k.request(path, RULES, "agent:a", "write a note", "notes", at=T[0])
+    _write(_marker(path, rid), json.dumps({"pid": 12345, "host": "another-machine.invalid", "at": T[1]}))
+    assert k.running(path, rid) is None
+    assert os.path.exists(_marker(path, rid))  # not its to remove
+
+
+def test_save_writes_what_load_reads(path):
+    k.request(path, RULES, "agent:a", "write a note", "notes", at=T[0])
+    log = k.load(path)
+    other = path + ".copy.json"
+    k.save(other, log)
+    assert k.load(other) == log

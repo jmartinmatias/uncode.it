@@ -416,3 +416,24 @@ async def test_a_check_honours_the_open_circuit_by_the_clock():
     assert str(r.error) == 'circuit open' and d.state() == 'dead'
     await at(101, 'ok')
     assert d.state() == 'healthy'
+
+
+# ─── start and stop, untested until 29 Nov 2026 ───
+
+@pytest.mark.asyncio
+async def test_start_probes_on_the_interval_and_stop_ends_it():
+    calls = []
+    detector = bug_detector(
+        target={'type': 'function', 'fn': lambda: calls.append(1) or 1},
+        rules=[DetectionRule(name='never', check=lambda r: False, severity='warn')],
+        alert_fn=lambda a: None, options=BugDetectorOptions(interval_ms=20),
+    )
+    detector.start()
+    detector.start()  # a second start starts no second loop
+    await asyncio.sleep(0.11)
+    detector.stop()
+    n = len(calls)
+    assert 3 <= n <= 7, n  # about one probe each 20 ms, from one loop
+    await asyncio.sleep(0.06)
+    assert len(calls) == n  # stopped
+    detector.stop()  # stopping again is harmless

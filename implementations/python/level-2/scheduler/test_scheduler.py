@@ -7,7 +7,8 @@ import time
 import asyncio
 from scheduler import (
     schedule, schedule_repeating, delay, async_delay,
-    Scheduler, CronScheduler, TaskCancelledException
+    Scheduler, CronScheduler, TaskCancelledException,
+    schedule_with_id, schedule_repeating_with_id, cancel_task, cancel_all_tasks, get_active_task_ids,
 )
 
 class TestBasicScheduling:
@@ -475,3 +476,41 @@ class TestProvedRules:
         at_cancel = len(later)
         time.sleep(0.07)
         assert early == [] and at_cancel >= 2 and len(later) == at_cancel
+
+
+# ─── Scheduler.schedule_repeating, untested until 29 Nov 2026 ───
+
+def test_the_scheduler_class_keeps_the_interval_whatever_a_run_takes():
+    import time as _t
+    starts = []
+    s = Scheduler()
+
+    def slow():
+        starts.append(_t.monotonic())
+        _t.sleep(0.03)
+
+    tid = s.schedule_repeating(slow, 40)
+    _t.sleep(0.45)
+    s.cancel(tid)
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    # about 40 ms apart (it was 70 ms: each run was timed from the end of the last)
+    assert len(starts) >= 8 and sum(gaps) / len(gaps) < 0.055, gaps
+    n = len(starts)
+    _t.sleep(0.1)
+    assert len(starts) == n and tid not in s.get_active_tasks()  # cancel stops it
+    s.shutdown()
+
+
+def test_the_module_ids_schedule_and_cancel():
+    import time as _t
+    ran = []
+    tid = schedule_repeating_with_id(lambda: ran.append(1), 20, task_id="beat")
+    assert tid == "beat" and "beat" in get_active_task_ids()
+    _t.sleep(0.07)
+    assert cancel_task("beat") is True and cancel_task("beat") is False
+    n = len(ran)
+    _t.sleep(0.06)
+    assert n >= 2 and len(ran) == n
+    schedule_with_id(lambda: ran.append(2), 1000, task_id="later")
+    cancel_all_tasks()
+    assert get_active_task_ids() == []

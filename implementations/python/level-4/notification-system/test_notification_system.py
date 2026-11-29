@@ -1,5 +1,6 @@
 """Tests for notification-system — Level 4"""
 
+import asyncio
 import importlib.util
 import os
 import sys
@@ -340,3 +341,26 @@ async def test_a_message_held_by_quiet_hours_goes_when_they_end():
     await ns.run_due()
     await ns.run_due()
     assert [s['to'] for s in sent] == ['u']
+
+
+# ─── start_scheduler and stop_scheduler, untested until 29 Nov 2026 ───
+
+@pytest.mark.asyncio
+async def test_the_background_scheduler_sends_what_is_due_and_stops():
+    import time as _t
+    channel, sent = make_test_channel()
+    ns = notification_system(NotificationConfig(
+        channels={'email': channel},
+        templates={'hello': TemplateConfig(name='hello', body='Hello {{name}}!')},
+        default_channel='email',
+    ))
+    ns.schedule(Notification(to='a@example.com', template='hello', data={'name': 'A'}), _t.time() + 0.03)
+    ns.start_scheduler(interval_s=0.02)
+    ns.start_scheduler(interval_s=0.02)  # a second start starts no second loop
+    await asyncio.sleep(0.12)
+    assert [m['to'] for m in sent] == ['a@example.com']  # sent once, when due
+    ns.stop_scheduler()
+    ns.schedule(Notification(to='b@example.com', template='hello', data={'name': 'B'}), _t.time())
+    await asyncio.sleep(0.06)
+    assert len(sent) == 1  # stopped: nothing more goes
+    ns.stop_scheduler()

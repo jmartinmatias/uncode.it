@@ -584,3 +584,48 @@ func TestALockNeverAppearsWithoutItsOwnerAndLeftoversOfTheDeadAreSwept(t *testin
 		t.Fatalf("left after a write: %v", left)
 	}
 }
+
+// Running was untested in every language until 29 Nov 2026.
+func TestRunningIsTrueOnlyWhileALiveProcessCarriesTheRequestOut(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	rid, _ := Request(p, r, "agent:a", "write a note", "notes", nil, ts(0))
+	if got := Running(p, rid); got == nil || *got {
+		t.Fatalf("before: %v", got)
+	}
+	var during *bool
+	if _, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) { during = Running(p, rid); return "ok", nil }, ts(1)); err != nil {
+		t.Fatal(err)
+	}
+	if during == nil || !*during {
+		t.Fatalf("during: %v", during)
+	}
+	if got := Running(p, rid); got == nil || *got {
+		t.Fatalf("after: %v", got)
+	}
+
+	host, _ := os.Hostname()
+	child := exec.Command(os.Args[0], "-test.run=^$")
+	if err := child.Run(); err != nil {
+		t.Fatal(err)
+	}
+	marker := runningFile(p, rid)
+	if err := os.WriteFile(marker, []byte(`{"pid": `+strconv.Itoa(child.Process.Pid)+`, "host": "`+host+`", "at": "`+ts(2)+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Running(p, rid); got == nil || *got {
+		t.Fatalf("a dead process: %v", got)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("the dead process's marker was left")
+	}
+
+	if err := os.WriteFile(marker, []byte(`{"pid": 12345, "host": "another-machine.invalid", "at": "`+ts(2)+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := Running(p, rid); got != nil {
+		t.Fatalf("another machine: %v", *got)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("another machine's marker was removed")
+	}
+}
