@@ -7,6 +7,19 @@ import threading
 
 import pytest
 
+
+
+def _read(path):
+    """The text of a file, closed at once (until 29 Nov 2026 the tests left it to the collector)."""
+    with open(path) as fh:
+        return fh.read()
+
+
+def _write(path, text):
+    """Write a file and close it at once."""
+    with open(path, "w") as fh:
+        fh.write(text)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("kept_machine_module", os.path.join(HERE, "__init__.py"))
 km = importlib.util.module_from_spec(_spec)
@@ -155,7 +168,7 @@ def test_shared_head_the_same_events_give_the_same_log_in_every_language(path):
     assert m.send("NEXT", {"note": "x"}, at=t[3]) and not m.send("nope", at=t[4])
     assert m.context() == {"step": 1, "fails": 1, "last": {"note": "x"}}
     fixture = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "kept-machine", "fixture-head.txt")
-    assert k._chain.head(k.load(path)) == open(fixture).read().strip()
+    assert k._chain.head(k.load(path)) == _read(fixture).strip()
 
 
 def test_shared_head_without_a_payload_as_in_go(path):
@@ -166,7 +179,7 @@ def test_shared_head_without_a_payload_as_in_go(path):
     assert m.send("NEXT", at=t[3]) and not m.send("nope", at=t[4])
     assert m.context() == {"step": 1, "fails": 1, "last": None}
     fixture = os.path.join(HERE, "..", "..", "..", "..", "specs", "level-5", "kept-machine", "fixture-head-plain.txt")
-    assert k._chain.head(k.load(path)) == open(fixture).read().strip()
+    assert k._chain.head(k.load(path)) == _read(fixture).strip()
 
 
 # ---- a tool bound to a stage of the workflow ----

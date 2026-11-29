@@ -18,12 +18,15 @@ t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "pyt
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
     ruff check --select F -q implementations/python examples scripts verify || { echo "python: ruff found faults"; return 1; }
-    "$PY" -m pytest implementations/python/ -q --ignore=implementations/python/level-1/tap \
+    # A coroutine never awaited, a file or socket left open, an error in a finaliser: each fails
+    # the run (29 Nov 2026; before, a warning at the end of the output said so and nobody looked).
+    local W="-W error::ResourceWarning -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning"
+    "$PY" -m pytest implementations/python/ -q $W --ignore=implementations/python/level-1/tap \
     --ignore=implementations/python/level-3/queue --ignore=implementations/python/level-1/select || return 1
     # tap, select and queue share their names with other modules (select and queue with Python's own),
     # so the run above cannot import their tests. Until 23 Nov 2026 they were left out and never ran.
     for d in level-1/tap level-1/select level-3/queue; do
-        (cd implementations/python/$d && "$PY" -m pytest -q --import-mode=importlib) || return 1
+        (cd implementations/python/$d && "$PY" -m pytest -q $W --import-mode=importlib) || return 1
     done
     # The first program written with the bricks from outside: it must keep working.
     "$PY" -B examples/errand-runner/test_errands.py > /dev/null || { echo "examples/errand-runner failed"; return 1; }; }
@@ -31,7 +34,7 @@ t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] 
     find implementations/go scripts -name go.mod -exec dirname {} \; | sort -u | while read -r d; do
     (cd "$d" && go vet ./...) || { echo "go: vet failed in $d"; exit 1; }; done || return 1
     find implementations/go -name '*_test.go' -exec dirname {} \; | sort -u | while read -r d; do
-    (cd "$d" && go test ./...) || exit 1; done; }
+    (cd "$d" && go test -race ./...) || exit 1; done; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
     cargo test --manifest-path implementations/rust/Cargo.toml; }
 t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna; }

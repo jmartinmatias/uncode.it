@@ -485,10 +485,23 @@ async def fallback(
     Returns:
         Whichever result succeeds first (primary preferred).
     """
-    primary_result = await primary
+    try:
+        primary_result = await primary
+    except BaseException:
+        _close_unused(secondary)
+        raise
     if primary_result.is_ok():
+        # Until 29 Nov 2026 the unused fallback was left as it was: a coroutine never awaited,
+        # which Python warns about when it is collected.
+        _close_unused(secondary)
         return primary_result
     return await secondary
+
+
+def _close_unused(aw: Awaitable[Any]) -> None:
+    """Close a coroutine that will not be awaited, so that it is not left pending."""
+    if inspect.iscoroutine(aw):
+        aw.close()
 
 
 # ── Concurrent fetch ─────────────────────────────────────────────────────

@@ -104,16 +104,20 @@ func TestDefer(t *testing.T) {
 	})
 
 	t.Run("S9: delayMs=0 is still async", func(t *testing.T) {
-		result := "before"
+		// The function waits until it is let go, so a Defer that ran it in the caller would never
+		// return. (Until 29 Nov 2026 the test read a variable the function wrote from its own
+		// goroutine, which the race detector reports, and asserted nothing about it.)
+		release := make(chan struct{})
+		var ran atomic.Bool
 		d := Defer(func() string {
-			result = "after"
+			<-release
+			ran.Store(true)
 			return "after"
 		}, 0)
-		// result should still be "before" before Await
-		// (though in Go goroutines, timing isn't guaranteed, but with 0ms delay
-		// the goroutine typically doesn't run before this line)
-		_ = result // just reference it
-		// Await the result
+		if ran.Load() {
+			t.Fatal("the function ran before Defer returned")
+		}
+		close(release)
 		val, err := d.Await()
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)

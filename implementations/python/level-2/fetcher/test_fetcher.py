@@ -1120,3 +1120,18 @@ class TestProvedRules:
             results = await fetch_all(["http://a", "http://b", "http://c", "http://d"], FetchOptions(timeout=None, retry=None), concurrency=4)
         assert all(r.is_ok() for r in results)
         assert time.monotonic() - start < 0.45  # one after the other would take 0.6 s
+
+
+@pytest.mark.asyncio
+async def test_an_unused_fallback_is_closed_not_left_pending():
+    import inspect as _inspect
+
+    async def primary():
+        return Ok(FetchResponse(data=1, status=200, headers={}, url="u"))
+
+    async def secondary():
+        return Ok(FetchResponse(data=2, status=200, headers={}, url="v"))
+
+    spare = secondary()
+    result = await fallback(primary(), spare)
+    assert result.is_ok() and _inspect.getcoroutinestate(spare) == _inspect.CORO_CLOSED

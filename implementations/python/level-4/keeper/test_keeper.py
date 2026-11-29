@@ -9,6 +9,19 @@ import threading
 
 import pytest
 
+
+
+def _read(path):
+    """The text of a file, closed at once (until 29 Nov 2026 the tests left it to the collector)."""
+    with open(path) as fh:
+        return fh.read()
+
+
+def _write(path, text):
+    """Write a file and close it at once."""
+    with open(path, "w") as fh:
+        fh.write(text)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("keeper_module", os.path.join(HERE, "__init__.py"))
 k = importlib.util.module_from_spec(_spec)
@@ -41,7 +54,7 @@ def story(p):
 def test_shared_fixture_is_what_this_language_writes(path):
     story(path)
     with open(os.path.join(FIXTURE, "fixture-log.json")) as fh:
-        assert json.load(fh) == json.load(open(path))
+        assert json.load(fh) == json.loads(_read(path))
     with open(os.path.join(FIXTURE, "fixture-rules.json")) as fh:
         assert json.load(fh) == RULES
 
@@ -49,7 +62,7 @@ def test_shared_fixture_is_what_this_language_writes(path):
 def test_shared_vector_after_acting_on_the_fixture(path):
     _, wire = story(path)
     assert k.act(path, RULES, wire, lambda q: {"sent": q["data"]["amount"]}, at=T[4])["ok"]
-    assert chain.head(k.load(path)) == open(os.path.join(FIXTURE, "fixture-head-after-act.txt")).read().strip()
+    assert chain.head(k.load(path)) == _read(os.path.join(FIXTURE, "fixture-head-after-act.txt")).strip()
     assert k.audit(path, RULES)["ok"]
 
 
@@ -132,10 +145,10 @@ def test_waiting_and_denied_requests_are_not_run(path):
 
 
 def test_a_refused_change_saves_nothing(path):
-    before = open(path).read()
+    before = _read(path)
     with pytest.raises(k.KeeperError, match="unknown rule"):
         k.request(path, RULES, "agent:a", "x", "made-up", at=T[0])
-    assert open(path).read() == before and not os.path.exists(path + ".lock")
+    assert _read(path) == before and not os.path.exists(path + ".lock")
 
 
 def test_the_clock_never_goes_backwards(path):
@@ -148,19 +161,19 @@ def test_the_clock_never_goes_backwards(path):
 
 def test_tampering_with_the_file_is_found(path):
     story(path)
-    good = open(path).read()
+    good = _read(path)
     for bad, word in ((good.replace("wire 9000", "wire 90"), "broken link"), (good.replace('"amount": 9000', '"amount": 90'), "broken link")):
-        open(path, "w").write(bad)
+        _write(path, bad)
         assert word in k.audit(path, RULES)["reason"]
     data = json.loads(good)
     data["log"] = data["log"][:-1]
-    open(path, "w").write(json.dumps(data))
+    _write(path, json.dumps(data))
     assert "cut" in k.audit(path, RULES)["reason"]
     with pytest.raises(k.KeeperError, match="cut"):
         k.request(path, RULES, "agent:a", "x", "notes", at=T[9])
-    open(path, "w").write("not json")
+    _write(path, "not json")
     assert not k.audit(path, RULES)["ok"]
-    open(path, "w").write('{"log": [1], "head": "x"}')
+    _write(path, '{"log": [1], "head": "x"}')
     assert not k.audit(path, RULES)["ok"]
 
 
@@ -176,7 +189,7 @@ def test_one_writer_at_a_time(path):
 
 
 def test_a_stale_lock_is_reported_not_broken(path):
-    open(path + ".lock", "w").close()
+    _write(path + ".lock", "")
     with pytest.raises(k.KeeperError, match="locked by another writer"):
         k.update(path, lambda log: log, wait=0.2)
     os.remove(path + ".lock")
@@ -200,10 +213,10 @@ def test_the_command(tmp_path):
         return r.returncode, r.stdout + r.stderr
 
     code, out = run("keygen", keyfile)
-    secret = open(keyfile).read().strip()
+    secret = _read(keyfile).strip()
     assert code == 0 and secret not in out
     public = out.split("public key: ")[1].strip()
-    json.dump({"notes": {"approval": False}, "wires": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": public}}}, open(rules, "w"))
+    _write(rules, json.dumps({"notes": {"approval": False}, "wires": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": public}}}))
     assert run(log, rules, "init")[0] == 0
     code, out = run(log, rules, "request", "--as", "agent:a", "--what", "wire 9000", "--rule", "wires", "--data", '{"amount": 9000}')
     assert code == 0 and out.split()[1] == "waiting"
@@ -216,13 +229,13 @@ def test_the_command(tmp_path):
     assert run(log, rules, "done", rid, "--result", '{"sent": true}')[0] == 0
     assert "0 request(s)" in run(log, rules, "pending")[1] and "done" in run(log, rules, "requests")[1]
     assert run(log, rules, "audit") == (0, "ok: 4 record(s)\n")
-    open(log, "w").write(open(log).read().replace("wire 9000", "wire 9"))
+    _write(log, _read(log).replace("wire 9000", "wire 9"))
     assert run(log, rules, "audit")[0] == 1
 
 
 # ---- checks
-CHECK_RULES = json.load(open(os.path.join(FIXTURE, "fixture-check-rules.json")))
-CHECK_HEAD = open(os.path.join(FIXTURE, "fixture-check-head.txt")).read().strip()
+CHECK_RULES = json.loads(_read(os.path.join(FIXTURE, "fixture-check-rules.json")))
+CHECK_HEAD = _read(os.path.join(FIXTURE, "fixture-check-head.txt")).strip()
 
 
 def test_check_then_approve_gives_the_shared_head(path):
@@ -272,7 +285,7 @@ def test_the_check_command(tmp_path):
         return r.returncode, r.stdout + r.stderr
 
     public = run("keygen", keyfile)[1].split("public key: ")[1].strip()
-    json.dump({"closes": {"approval": True, "approvers": ["person:ana"], "check": True, "checkers": ["person:ana"], "keys": {"person:ana": public}}}, open(rules, "w"))
+    _write(rules, json.dumps({"closes": {"approval": True, "approvers": ["person:ana"], "check": True, "checkers": ["person:ana"], "keys": {"person:ana": public}}}))
     run(log, rules, "init")
     rid = run(log, rules, "request", "--as", "agent:a", "--what", "close a task", "--rule", "closes")[1].split()[0]
     assert "not checked" in run(log, rules, "approve", rid, "--as", "person:ana", "--key", keyfile)[1]
@@ -283,7 +296,7 @@ def test_the_check_command(tmp_path):
 
 
 # ---- slips: asking from a machine that does not hold the log
-SLIP_HEAD = open(os.path.join(FIXTURE, "fixture-slips-head.txt")).read().strip() if os.path.exists(os.path.join(FIXTURE, "fixture-slips-head.txt")) else ""
+SLIP_HEAD = _read(os.path.join(FIXTURE, "fixture-slips-head.txt")).strip() if os.path.exists(os.path.join(FIXTURE, "fixture-slips-head.txt")) else ""
 
 
 def two_slips(inbox):
@@ -327,18 +340,18 @@ def test_bad_slips_are_refused_with_the_reason_and_the_rest_go_in(path, tmp_path
     good, _ = two_slips(inbox)
     unknown = k.submit(inbox, "agent:a", "x", "made-up", at=T[2])
     edited = k.submit(inbox, "agent:a", "wire 1", "wires", {"amount": 1}, at=T[3])
-    slip = json.load(open(os.path.join(inbox, edited[:16] + ".json")))
+    slip = json.loads(_read(os.path.join(inbox, edited[:16] + ".json")))
     slip["data"]["amount"] = 1000000
-    json.dump(slip, open(os.path.join(inbox, edited[:16] + ".json"), "w"))
-    open(os.path.join(inbox, "junk.json"), "w").write("not json")
-    open(os.path.join(inbox, "notes.txt"), "w").write("left alone")
+    _write(os.path.join(inbox, edited[:16] + ".json"), json.dumps(slip))
+    _write(os.path.join(inbox, "junk.json"), "not json")
+    _write(os.path.join(inbox, "notes.txt"), "left alone")
     report = k.ingest(path, RULES, inbox, accept=lambda s: "we take no notes today" if s["rule"] == "notes" else None, at=T[5])
     reasons = sorted(r["reason"] for r in report["refused"])
     assert len(report["taken"]) == 1 and len(reasons) == 4
     assert any("unknown rule" in r for r in reasons) and any("edited" in r for r in reasons) and "not a slip" in reasons and "we take no notes today" in reasons
     left = sorted(os.listdir(inbox))
     assert "notes.txt" in left and sum(n.endswith(".refused.json") for n in left) == 4 and len(left) == 5
-    assert json.load(open(os.path.join(inbox, unknown[:16] + ".refused.json")))["reason"].endswith("unknown rule")
+    assert json.loads(_read(os.path.join(inbox, unknown[:16] + ".refused.json")))["reason"].endswith("unknown rule")
     assert k.ingest(path, RULES, inbox, at=T[6]) == {"taken": [], "refused": [], "known": 0} and len(k.load(path)) == 1
 
 
@@ -355,7 +368,7 @@ def test_a_slip_needs_who_what_and_rule(tmp_path):
 def test_ingest_does_not_touch_a_bad_log(tmp_path):
     inbox, bad = str(tmp_path / "inbox"), str(tmp_path / "bad.json")
     two_slips(inbox)
-    open(bad, "w").write('{"log": [], "head": "x"}')
+    _write(bad, '{"log": [], "head": "x"}')
     with pytest.raises(k.KeeperError):
         k.ingest(bad, RULES, inbox, at=T[5])
     assert len(os.listdir(inbox)) == 2
@@ -368,10 +381,10 @@ def test_the_slip_commands(tmp_path):
         r = subprocess.run([sys.executable, os.path.join(HERE, "__init__.py")] + list(args), capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 
-    json.dump({"notes": {"approval": False}}, open(rules, "w"))
+    _write(rules, json.dumps({"notes": {"approval": False}}))
     run(log, rules, "init")
     assert "slip " in run(log, rules, "submit", inbox, "--as", "agent:a", "--what", "write a note", "--rule", "notes", "--data", '{"text": "hi"}')[1]
-    assert open(log).read().count('"entry"') == 0
+    assert _read(log).count('"entry"') == 0
     assert "1 taken, 0 refused, 0 already in the log" in run(log, rules, "ingest", inbox)[1]
     assert "1 request(s)" in run(log, rules, "pending")[1] and run(log, rules, "audit")[0] == 0
 
@@ -656,7 +669,7 @@ def test_open_log_creates_once_and_never_replaces(path):
         fh.write("not a log")
     with pytest.raises(k.KeeperError, match="cannot read a log"):
         k.open_log(path + ".bad")
-    assert open(path + ".bad").read() == "not a log"
+    assert _read(path + ".bad") == "not a log"
 
 
 def test_resolve_must_be_told_done_or_failed_by_name(path):
@@ -749,7 +762,7 @@ def test_a_lock_never_appears_without_its_owner_and_leftovers_of_the_dead_are_sw
     strays = [path + ".lock.%d.abcdef12" % dead, path + ".lock.clearing.%d.12abcdef" % dead]
     mine = path + ".lock.%d.0badc0de" % me
     for f in strays + [mine]:
-        open(f, "w").write("{}")
+        _write(f, "{}")
     with open(path + ".lock.clearing", "w") as fh:  # a clearer that was killed
         json.dump({"pid": dead, "host": socket.gethostname(), "at": T[0]}, fh)
     with open(path + ".lock", "w") as fh:
@@ -758,7 +771,7 @@ def test_a_lock_never_appears_without_its_owner_and_leftovers_of_the_dead_are_sw
     assert sorted(os.listdir(folder)) == sorted(["log.json", os.path.basename(mine)])  # a live writer's own file stays
     os.remove(mine)
     seen = []
-    k.update(path, lambda log: seen.append(open(path + ".lock").read()) or log)
+    k.update(path, lambda log: seen.append(_read(path + ".lock")) or log)
     assert json.loads(seen[0])["pid"] == me and sorted(os.listdir(folder)) == ["log.json"]
 
 

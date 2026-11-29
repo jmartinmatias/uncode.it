@@ -169,6 +169,7 @@ Run the full factory: `python3 scripts/orchestrator.py build --auto`
 # Everything: TypeScript, Python, Go, Rust, lunna, nolo, the README count check and the Lean proofs.
 # A language whose toolchain is not installed is skipped and listed as SKIP.
 # Each language group runs its static check first: tsc (types), ruff (pyflakes), gofmt and go vet, clippy.
+# Go tests run under the race detector; Python's turn a coroutine never awaited or a file left open into a failure.
 npm test
 
 # One or two languages only

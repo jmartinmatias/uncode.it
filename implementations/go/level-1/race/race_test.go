@@ -114,12 +114,18 @@ func TestRace(t *testing.T) {
 			},
 		)
 		fn(1)
-		// Wait for slower to finish too
-		time.Sleep(80 * time.Millisecond)
-		close(finished)
+		// Wait for the slower one to finish too. (Until 29 Nov 2026 the test slept, then closed
+		// the channel the slower one sends on: a late sender would panic, and the race detector
+		// reports the close.)
 		var results []string
-		for r := range finished {
-			results = append(results, r)
+		deadline := time.After(2 * time.Second)
+		for len(results) < 2 {
+			select {
+			case r := <-finished:
+				results = append(results, r)
+			case <-deadline:
+				t.Fatalf("got %v, the loser did not finish", results)
+			}
 		}
 		if len(results) != 2 {
 			t.Errorf("got %v, want [fast slow]", results)

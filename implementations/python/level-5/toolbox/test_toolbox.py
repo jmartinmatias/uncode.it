@@ -8,6 +8,19 @@ import time
 
 import pytest
 
+
+
+def _read(path):
+    """The text of a file, closed at once (until 29 Nov 2026 the tests left it to the collector)."""
+    with open(path) as fh:
+        return fh.read()
+
+
+def _write(path, text):
+    """Write a file and close it at once."""
+    with open(path, "w") as fh:
+        fh.write(text)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("toolbox_module", os.path.join(HERE, "__init__.py"))
 t = importlib.util.module_from_spec(_spec)
@@ -152,7 +165,7 @@ for n in (1, 2, 3):
     run = lambda: subprocess.run([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), work]).returncode
     assert run() == 3      # killed in the middle of step 2
     assert run() == 4      # the restart: step 1 is not repeated, step 2 is left started
-    assert open(os.path.join(work, "out.txt")).read().split() == ["1", "2"]
+    assert _read(os.path.join(work, "out.txt")).split() == ["1", "2"]
 
 
 # ---- run_allowed (toolbox_never_more_than_the_limit_at_once) ----
@@ -263,7 +276,7 @@ def test_shared_head_the_same_steps_give_the_same_log_in_every_language(path):
     k.answer(path, rules, "approve", rid, "person:ana", SK, at=T[2])
     assert box.call("pay", {"to": "bob"}, "p1", T[3])["status"] == "done"
     head = k._chain.head(k.load(path))
-    assert head == open(os.path.join(FIXTURE, "fixture-head.txt")).read().strip()
+    assert head == _read(os.path.join(FIXTURE, "fixture-head.txt")).strip()
 
 
 def test_an_unknown_tool_option_is_refused(path):
@@ -384,11 +397,11 @@ for n in (1, 2, 3):
     run = lambda: subprocess.run([sys.executable, "-B", "-c", program, os.path.join(HERE, "__init__.py"), work]).returncode
     assert run() == 3      # killed in the middle of step 2
     assert run() == 0      # the restart: step 1 is not repeated, step 2 is asked again and runs, step 3 follows
-    assert open(os.path.join(work, "out.txt")).read().split() == ["1", "2", "3"]
+    assert _read(os.path.join(work, "out.txt")).split() == ["1", "2", "3"]
     log = os.path.join(work, "log.json")
     assert [(s["key"], s["status"]) for s in t.history(log, {"free": {"approval": False}})] == [
         ("step-1", "done"), ("step-2", "failed"), ("step-2", "done"), ("step-3", "done")]
-    assert run() == 0 and open(os.path.join(work, "out.txt")).read().split() == ["1", "2", "3"]  # a third run changes nothing
+    assert run() == 0 and _read(os.path.join(work, "out.txt")).split() == ["1", "2", "3"]  # a third run changes nothing
 
 
 def test_shared_head_asking_again_gives_the_same_log_in_every_language(path):
@@ -402,8 +415,8 @@ def test_shared_head_asking_again_gives_the_same_log_in_every_language(path):
     head = k._chain.head(k.load(path))
     fixture = os.path.join(FIXTURE, "fixture-head-again.txt")
     if not os.path.exists(fixture) and os.environ.get("UNCODE_WRITE_FIXTURE"):
-        open(fixture, "w").write(head + "\n")
-    assert head == open(fixture).read().strip()
+        _write(fixture, head + "\n")
+    assert head == _read(fixture).strip()
 
 
 def test_story_gives_one_call_by_key_or_id_and_asks_nothing(path):

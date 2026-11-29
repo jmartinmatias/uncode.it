@@ -131,8 +131,11 @@ func TestTimeout(t *testing.T) {
 
 		for attempts < 3 {
 			attempts++
+			// each attempt keeps its own number: the one that timed out still runs while the
+			// loop goes on (until 29 Nov 2026 it read the loop's counter, a data race)
+			n := attempts
 			val, err := Timeout(func() (int, error) {
-				if attempts == 1 {
+				if n == 1 {
 					time.Sleep(100 * time.Millisecond)
 					return 0, nil
 				}

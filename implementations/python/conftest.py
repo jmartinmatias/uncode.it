@@ -29,7 +29,7 @@ def reset_asyncio_state():
     yield
     # After each test, clean up
     try:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()  # get_event_loop() made a new loop, never closed (until 29 Nov 2026)
         if loop.is_running():
             loop.stop()
     except RuntimeError:

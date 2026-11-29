@@ -8,6 +8,21 @@ import (
 
 func boolPtr(b bool) *bool { return &b }
 
+// lockedInts keeps the first argument of each firing; a trailing firing runs on the timer's
+// goroutine, so it is read only through the lock (until 29 Nov 2026 S4 and S10 shared a plain
+// slice with that goroutine, which the race detector reports).
+type lockedInts struct {
+	mu sync.Mutex
+	xs []int
+}
+
+func (l *lockedInts) fn(args ...any) { l.mu.Lock(); l.xs = append(l.xs, args[0].(int)); l.mu.Unlock() }
+func (l *lockedInts) get() []int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]int(nil), l.xs...)
+}
+
 func TestThrottle(t *testing.T) {
 	t.Run("S1: first call fires immediately", func(t *testing.T) {
 		var result int
@@ -41,12 +56,13 @@ func TestThrottle(t *testing.T) {
 	})
 
 	t.Run("S4: trailing mode — fires at end with last args", func(t *testing.T) {
-		var calls []int
-		fn := Throttle(func(args ...any) { calls = append(calls, args[0].(int)) }, 30, Options{Trailing: true})
+		rec := &lockedInts{}
+		fn := Throttle(rec.fn, 30, Options{Trailing: true})
 		fn.Call(1)
 		fn.Call(2)
 		fn.Call(3)
 		time.Sleep(60 * time.Millisecond)
+		calls := rec.get()
 		if len(calls) < 2 {
 			t.Errorf("calls = %v, want at least [1, 3]", calls)
 		} else {
@@ -120,9 +136,9 @@ func TestThrottle(t *testing.T) {
 	})
 
 	t.Run("S10: leading false, trailing true — skips first, fires last", func(t *testing.T) {
-		var calls []int
+		rec := &lockedInts{}
 		fn := Throttle(
-			func(args ...any) { calls = append(calls, args[0].(int)) },
+			rec.fn,
 			30,
 			Options{Leading: boolPtr(false), Trailing: true},
 		)
@@ -130,11 +146,11 @@ func TestThrottle(t *testing.T) {
 		fn.Call(2)
 		fn.Call(3)
 		// Should not have fired yet
-		if len(calls) != 0 {
+		if calls := rec.get(); len(calls) != 0 {
 			t.Errorf("calls = %v, want [] before delay", calls)
 		}
 		time.Sleep(60 * time.Millisecond)
-		if len(calls) != 1 || calls[0] != 3 {
+		if calls := rec.get(); len(calls) != 1 || calls[0] != 3 {
 			t.Errorf("calls = %v, want [3]", calls)
 		}
 	})
