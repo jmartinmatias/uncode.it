@@ -89,9 +89,9 @@ mod tests {
     #[test]
     fn s8_s9_at_once_and_in_function_order_not_finishing_order() {
         let start = Instant::now();
-        let got = split_at_once(vec![after(100, Ok("slow")), after(10, Ok("fast")), after(100, Ok("also slow"))], &1);
+        let got = split_at_once(vec![after(500, Ok("slow")), after(10, Ok("fast")), after(500, Ok("also slow"))], &1);
         assert_eq!(got, Ok(vec!["slow", "fast", "also slow"]));
-        assert!(start.elapsed() < Duration::from_millis(180));
+        assert!(start.elapsed() < Duration::from_millis(800)); // one after the other: 1010 ms (changed 29 Nov 2026: was 100 ms steps and 180)
     }
 
     #[test]

@@ -200,21 +200,23 @@ func TestProvedRules(t *testing.T) {
 	after := func(ms int, v string, err error) func(any) (string, error) {
 		return func(any) (string, error) { time.Sleep(time.Duration(ms) * time.Millisecond); return v, err }
 	}
+	// Changed 29 Nov 2026: the gaps between who finishes first are several times wider; goroutines
+	// started late on a busy machine could arrive out of turn (the same Rust test failed so once).
 	t.Run("spec S11: settled, all fail: the last failure to arrive comes out, as it is", func(t *testing.T) {
 		late := errors.New("A")
-		if _, err := RaceSettled(after(30, "", late), after(5, "", errors.New("B")))(1); err != late {
+		if _, err := RaceSettled(after(300, "", late), after(5, "", errors.New("B")))(1); err != late {
 			t.Fatalf("err %v", err)
 		}
 	})
 	t.Run("spec S12: settled does not stop at an early failure", func(t *testing.T) {
-		got, err := RaceSettled(after(5, "", errors.New("early")), after(30, "ok", nil), after(50, "", errors.New("late")))(1)
+		got, err := RaceSettled(after(5, "", errors.New("early")), after(200, "ok", nil), after(400, "", errors.New("late")))(1)
 		if got != "ok" || err != nil {
 			t.Fatalf("got %q %v", got, err)
 		}
 	})
 	t.Run("the plain race is won by an error that arrives first", func(t *testing.T) {
 		first := errors.New("first")
-		if _, err := Race(after(5, "", first), after(40, "ok", nil))(1); err != first {
+		if _, err := Race(after(5, "", first), after(300, "ok", nil))(1); err != first {
 			t.Fatalf("err %v", err)
 		}
 	})

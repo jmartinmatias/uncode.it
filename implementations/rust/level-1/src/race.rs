@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn s1_the_fastest_wins() {
-        assert_eq!(race(vec![after(100, Ok("slow")), after(10, Ok("fast"))], 1), Ok("fast"));
+        assert_eq!(race(vec![after(500, Ok("slow")), after(10, Ok("fast"))], 1), Ok("fast"));
     }
 
     #[test]
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn s3_an_error_that_arrives_first_wins() {
-        assert_eq!(race(vec![after(10, Err("fail")), after(100, Ok("ok"))], 1), Err(RaceError::Failed("fail")));
+        assert_eq!(race(vec![after(10, Err("fail")), after(500, Ok("ok"))], 1), Err(RaceError::Failed("fail")));
     }
 
     #[test]
@@ -127,27 +127,29 @@ mod tests {
             let finished = finished.clone();
             Box::new(move |_x| { thread::sleep(Duration::from_millis(ms)); finished.lock().unwrap().push(name); Ok(name) })
         };
-        assert_eq!(race(vec![run(10, "fast"), run(60, "slow")], 1), Ok("fast"));
+        assert_eq!(race(vec![run(10, "fast"), run(300, "slow")], 1), Ok("fast"));
         assert_eq!(*finished.lock().unwrap(), vec!["fast"]);
-        thread::sleep(Duration::from_millis(120));
+        thread::sleep(Duration::from_millis(600));
         assert_eq!(*finished.lock().unwrap(), vec!["fast", "slow"]);
     }
 
     #[test]
     fn s7_s12_settled_waits_for_the_first_success() {
-        assert_eq!(race_settled(vec![after(5, Err("early")), after(30, Ok("ok")), after(60, Err("late"))], 1), Ok("ok"));
+        assert_eq!(race_settled(vec![after(5, Err("early")), after(200, Ok("ok")), after(400, Err("late"))], 1), Ok("ok"));
     }
 
     #[test]
     fn s8_s11_settled_all_fail_gives_the_last_failure_to_arrive() {
-        assert_eq!(race_settled(vec![after(40, Err("A")), after(5, Err("B"))], 1), Err(RaceError::Failed("A")));
+        // Changed 29 Nov 2026: with 40 ms against 5 ms, a busy machine started B late enough that it
+        // arrived last (seen in the full suite). The gaps in these tests are now several times wider.
+        assert_eq!(race_settled(vec![after(300, Err("A")), after(5, Err("B"))], 1), Err(RaceError::Failed("A")));
     }
 
     #[test]
     fn s10_they_run_at_once_not_one_after_another() {
         let start = Instant::now();
-        assert!(race(vec![after(100, Ok("a")), after(100, Ok("b"))], 1).is_ok());
-        assert!(start.elapsed() < Duration::from_millis(180));
+        assert!(race(vec![after(500, Ok("a")), after(500, Ok("b"))], 1).is_ok());
+        assert!(start.elapsed() < Duration::from_millis(800)); // one after the other: 1000 ms
     }
 
     #[test]
