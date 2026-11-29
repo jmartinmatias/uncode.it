@@ -31,3 +31,4 @@ scripts/monitor_diff_go/monitor_diff_go
 scripts/api_client_diff_go/api_client_diff_go
 scripts/task_engine_diff_go/task_engine_diff_go
 scripts/event_bus_diff_go/event_bus_diff_go
+scripts/auth_diff_go/auth_diff_go

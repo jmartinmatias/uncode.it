@@ -174,19 +174,23 @@ async function run() {
     return readOk.kind === 'ok' && writeFail.kind === 'err'
   })
 
+  // Changed 29 Nov 2026: this test edited expiresAt on the session object, which authorize no
+  // longer trusts (it looks the session up); time now moves on a clock instead.
   await test('expired session fails authorization', async () => {
-    const auth = makeAuth()
+    let t = 1_000_000
+    const auth = makeAuth({ now: () => t })
     const result = await auth.authenticate({ provider: 'jwt', username: 'alice', password: 'pass123' })
     if (result.kind !== 'ok') return false
-    // Manually expire the session
-    const expiredSession: Session = { ...result.value, expiresAt: Date.now() - 1000 }
-    const authzResult = auth.authorize(expiredSession, 'read')
+    t += 60001
+    const authzResult = auth.authorize(result.value, 'read')
     return authzResult.kind === 'err' && authzResult.error.code === 'EXPIRED'
   })
 
   // ---- No permissions configured = allow all ----
 
-  await test('no permissions configured allows all actions', async () => {
+  // Reversed 29 Nov 2026 (BUGS row 268): with no permission table every action was allowed. Now
+  // nothing is: refusal is the default.
+  await test('no permissions configured refuses every action', async () => {
     const auth = authSystem({
       providers: {
         jwt: {
@@ -200,7 +204,7 @@ async function run() {
     })
     const result = await auth.authenticate({ provider: 'jwt', username: 'x', password: 'y' })
     if (result.kind !== 'ok') return false
-    return auth.authorize(result.value, 'anything').kind === 'ok'
+    return auth.authorize(result.value, 'anything').kind === 'err'
   })
 
   // ---- Session lookup ----
@@ -460,6 +464,44 @@ async function run() {
   })
 
   // ---- Summary ----
+  // Found while writing the auth system's rules (29 Nov 2026, BUGS rows 265-272).
+  await test('a revoked session cannot act, be refreshed, log in by its token or pass the middleware', async () => {
+    const auth = makeAuth()
+    const r = await auth.authenticate({ provider: 'jwt', username: 'alice', password: 'pass123' })
+    if (r.kind !== 'ok') return false
+    auth.revoke(r.value.id)
+    const byToken = await auth.authenticate({ provider: 'jwt', token: r.value.token })
+    const response = await auth.middleware()({ headers: { authorization: `Bearer ${r.value.token}` } },
+      async () => ({ status: 200, headers: {}, body: 'ok' }))
+    return auth.authorize(r.value, 'read').kind === 'err' && (await auth.refresh(r.value)).kind === 'err' &&
+      byToken.kind === 'err' && response.status === 401
+  })
+
+  await test('a session is refreshed once', async () => {
+    const auth = makeAuth()
+    const r = await auth.authenticate({ provider: 'jwt', username: 'alice', password: 'pass123' })
+    if (r.kind !== 'ok') return false
+    const first = await auth.refresh(r.value)
+    const again = await auth.refresh(r.value)
+    return first.kind === 'ok' && again.kind === 'err' && auth.authorize(r.value, 'read').kind === 'err'
+  })
+
+  await test('wrong passwords lock out that user only', async () => {
+    const auth = makeAuth({ maxFailedAttempts: 3 })
+    for (let i = 0; i < 5; i++) await auth.authenticate({ provider: 'jwt', username: 'mallory', password: 'x' })
+    const alice = await auth.authenticate({ provider: 'jwt', username: 'alice', password: 'pass123' })
+    const mallory = await auth.authenticate({ provider: 'jwt', username: 'mallory', password: 'x' })
+    return alice.kind === 'ok' && mallory.kind === 'err' && mallory.error.code === 'RATE_LIMITED'
+  })
+
+  await test('roles written on the session object are not believed', async () => {
+    const auth = makeAuth()
+    const r = await auth.authenticate({ provider: 'jwt', username: 'bob', password: 'pass456' })
+    if (r.kind !== 'ok') return false
+    const forged = { ...r.value, roles: ['admin'] }
+    return auth.authorize(forged, 'delete').kind === 'err'
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

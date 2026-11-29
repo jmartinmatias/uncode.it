@@ -91,6 +91,9 @@ class AuthConfig:
     api_keys: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     max_failed_attempts: int = 5
     lockout_duration_s: float = 300.0
+    # The clock, in seconds (added 29 Nov 2026, as Go has one), and the work per password hash.
+    now: Optional[Callable[[], float]] = None
+    password_iterations: int = 100_000
 
 
 class AuthError(Exception):
@@ -161,11 +164,14 @@ class AuthSystem:
         # Failed attempt tracking
         self._failed_attempts: Dict[str, int] = {}
         self._lockout_until: Dict[str, float] = {}
+        self._now: Callable[[], float] = config.now or time.time
+        # Hashed for a user that does not exist, so a wrong name takes as long as a wrong password.
+        self._dummy_salt = secrets.token_bytes(16)
 
     def register_user(self, user_id: str, password: str, roles: Optional[List[str]] = None) -> None:
         """Register a user for JWT authentication."""
         salt = secrets.token_bytes(16)
-        pw_hash = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 100_000)
+        pw_hash = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, self._config.password_iterations)
         self._users[user_id] = {
             'password_hash': pw_hash,
             'salt': salt,
@@ -196,15 +202,17 @@ class AuthSystem:
 
         # Check lockout
         lockout = self._lockout_until.get(user_id, 0)
-        if time.time() < lockout:
+        if self._now() < lockout:
             return err(AuthError('Account locked', 'LOCKED'))
 
         user = self._users.get(user_id)
+        password = credentials.get('password', '').encode()
         if user is None:
+            hashlib.pbkdf2_hmac('sha256', password, self._dummy_salt, self._config.password_iterations)
             self._track_failure(user_id)
             return err(AuthError('Invalid credentials', 'INVALID_CREDENTIALS'))
 
-        pw_hash = hashlib.pbkdf2_hmac('sha256', credentials.get('password', '').encode(), user['salt'], 100_000)
+        pw_hash = hashlib.pbkdf2_hmac('sha256', password, user['salt'], self._config.password_iterations)
         if not hmac.compare_digest(pw_hash, user['password_hash']):
             self._track_failure(user_id)
             return err(AuthError('Invalid credentials', 'INVALID_CREDENTIALS'))
@@ -238,18 +246,24 @@ class AuthSystem:
         session = self._sessions.get(session_id)
         if session is None:
             return err(AuthError('Session not found', 'SESSION_NOT_FOUND'))
-        if session.is_expired:
+        if self._expired(session):
             self._sessions.pop(session_id, None)
             return err(AuthError('Session expired', 'EXPIRED'))
 
         return ok(session)
 
     async def authorize(self, session: Session, action: str) -> Union[Ok, Err]:
-        """Check if session's roles permit the requested action."""
-        if session.is_expired:
+        """Check if the session's roles permit the requested action. The session is looked up by
+        its id, so a revoked or refreshed one is refused and the roles are the ones the system
+        gave it. Until 29 Nov 2026 the object passed in was trusted: a revoked session could still
+        act, and so could one built by hand with any roles."""
+        stored = self._sessions.get(session.session_id)
+        if stored is None:
+            return err(AuthError('Session not found or revoked', 'SESSION_NOT_FOUND'))
+        if self._expired(stored):
             return err(AuthError('Session expired', 'EXPIRED'))
 
-        for role in session.roles:
+        for role in stored.roles:
             allowed = self._config.permissions.get(role, [])
             if action in allowed or '*' in allowed:
                 return ok(None)
@@ -261,7 +275,7 @@ class AuthSystem:
         if session.session_id not in self._sessions:
             return err(AuthError('Session not found', 'SESSION_NOT_FOUND'))
 
-        if session.is_expired:
+        if self._expired(session):
             self._sessions.pop(session.session_id, None)
             return err(AuthError('Session expired', 'EXPIRED'))
 
@@ -289,18 +303,18 @@ class AuthSystem:
         # Check cache first
         cached = self._cache.get(session_id, None)
         if cached is not None:
-            if not cached.is_expired:
+            if not self._expired(cached):
                 return cached
             self._cache.delete(session_id)
             self._sessions.pop(session_id, None)
             return None
 
         s = self._sessions.get(session_id)
-        if s and not s.is_expired:
+        if s and not self._expired(s):
             self._cache.set(session_id, s)
             return s
 
-        if s and s.is_expired:
+        if s and self._expired(s):
             self._sessions.pop(session_id, None)
 
         return None
@@ -328,6 +342,9 @@ class AuthSystem:
 
         return auth_middleware
 
+    def _expired(self, s: Session) -> bool:
+        return self._now() > s.expires_at
+
     def on(self, event: str, fn: Callable) -> Callable:
         return self._emitter.on(event, fn)
 
@@ -335,7 +352,7 @@ class AuthSystem:
 
     def _create_session(self, user_id: str, roles: List[str]) -> Session:
         session_id = str(uuid.uuid4())
-        now = time.time()
+        now = self._now()
         token_payload = {
             'session_id': session_id,
             'user_id': user_id,
@@ -362,12 +379,15 @@ class AuthSystem:
             self._purge_expired_lockouts()
         self._failed_attempts[user_id] = self._failed_attempts.get(user_id, 0) + 1
         if self._failed_attempts[user_id] >= self._config.max_failed_attempts:
-            self._lockout_until[user_id] = time.time() + self._config.lockout_duration_s
+            # The count starts again after a lockout (until 29 Nov 2026 it stayed, so one wrong
+            # password after the lock ended locked the user out again at once).
+            self._failed_attempts[user_id] = 0
+            self._lockout_until[user_id] = self._now() + self._config.lockout_duration_s
             self._emitter.emit('lockout', {'user_id': user_id})
 
     def _purge_expired_lockouts(self) -> None:
         """Remove expired lockout entries to bound memory usage."""
-        now = time.time()
+        now = self._now()
         expired = [uid for uid, until in self._lockout_until.items() if now >= until]
         for uid in expired:
             self._lockout_until.pop(uid, None)

@@ -43,3 +43,11 @@ A colleague says "We should switch to microservices — I read an article about 
 
 ## Antidote
 **tap** — Sometimes you need to observe and learn from unauthorized reasoning rather than blocking it. Outsider perspectives can carry legitimate insight without formal credentials.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`auth_*`) on a model; implementations are tested against them.
+- **A pass that is withdrawn stays withdrawn,** whatever happens next; and a renewed pass replaces the old one.
+- **Check the pass against your own records, not against what is written on it.**
+- **When the rules say nothing about an action, the answer is no.**
+- **Too many wrong guesses lock out the one guessing, for a while, not everyone.**
+

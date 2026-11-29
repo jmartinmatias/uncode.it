@@ -3,6 +3,7 @@
 //! keeper itself is not written here: what is here are the models its rules are proved on.
 //! Specs: `specs/level-4/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level4.lean`.
 
+pub mod auth_system;
 pub mod event_bus;
 pub mod keeper;
 pub mod task_engine;

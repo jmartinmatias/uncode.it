@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 413 definitions and 853 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 424 definitions and 862 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper, task-engine, event-bus
+## Level 4: keeper, task-engine, event-bus, auth-system
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 47 definitions, 52 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 58 definitions, 61 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1789,6 +1789,34 @@ Theorems:
 - `bus_fanout_in_order`: Fan-out in order: what a subscription receives is every published event that matches it, in the order published (only the first, for a one-event subscription), whatever the others do.
 - `bus_once_at_most_one`: A one-event subscription receives at most one event.
 - Without a sentence (the name says it, or it is a helper step): `tMatch_many_nil`, `bEvent_other`, `bEvent_proj`
+
+### auth-system: sessions that end for good, refusal by default, a lockout per user
+
+
+Definitions:
+
+- `ASess`
+- `ACfg`
+- `ASt`
+- `AOp`
+- `aUpd`
+- `aKill`
+- `aLive`
+- `aStep`
+- `aRun`
+- `aPermits`
+- `aMay`
+
+Theorems:
+
+- `aStep_keeps_closed`: A step never reopens a session: a closed one stays closed.
+- `auth_revoked_never_acts`: Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act again, and it cannot be refreshed into a new one.
+- `auth_expired_never_acts`: A session past its end may not act.
+- `auth_refresh_ends_the_old`: Refreshing ends the old session: the old one may never act again, and the new one has the same user and roles and a new end.
+- `auth_refuses_by_default`: Refusal by default: a role the permission table does not list may do nothing.
+- `auth_locked_out_cannot_log_in`: A locked-out user cannot log in, even with the right password, until the lock ends; nothing is opened and nothing changes.
+- `auth_lockout_is_per_user`: `max` wrong passwords in a row lock that user out, and only that user.
+- Without a sentence (the name says it, or it is a helper step): `aKill_length`, `aKill_get`
 
 ## Level 5: toolbox, kept-machine
 

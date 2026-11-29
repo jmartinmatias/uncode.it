@@ -261,3 +261,42 @@ async def test_multiple_roles():
     assert is_ok(await auth.authorize(session, 'manage'))
     assert is_ok(await auth.authorize(session, 'read'))
     assert is_err(await auth.authorize(session, 'delete'))
+
+
+# ─── Found while writing the auth system's rules (29 Nov 2026, BUGS rows 265-272) ───
+
+def _fast(**kw):
+    return auth_system(AuthConfig(password_iterations=1, permissions={'admin': ['*'], 'user': ['read']}, **kw))
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_session_cannot_act():
+    a = _fast()
+    a.register_user('alice', 'pw', ['user'])
+    s = (await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})).value
+    a.revoke(s.session_id)
+    assert not is_ok(await a.authorize(s, 'read'))
+
+
+@pytest.mark.asyncio
+async def test_roles_written_on_the_session_object_are_not_believed():
+    a = _fast()
+    a.register_user('alice', 'pw', ['user'])
+    s = (await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})).value
+    forged = Session(session_id=s.session_id, user_id='alice', token=s.token, roles=['admin'],
+                     created_at=s.created_at, expires_at=s.expires_at)
+    assert not is_ok(await a.authorize(forged, 'delete'))
+
+
+@pytest.mark.asyncio
+async def test_the_count_starts_again_after_a_lockout():
+    clock = [0.0]
+    a = _fast(max_failed_attempts=2, lockout_duration_s=10, now=lambda: clock[0])
+    a.register_user('alice', 'pw', ['user'])
+    bad = {'type': 'jwt', 'username': 'alice', 'password': 'no'}
+    await a.authenticate(bad)
+    await a.authenticate(bad)                      # locked until 10
+    clock[0] = 11
+    await a.authenticate(bad)                      # one wrong password after the lock: not locked again
+    r = await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})
+    assert is_ok(r)

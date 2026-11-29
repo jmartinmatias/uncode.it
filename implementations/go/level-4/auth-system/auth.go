@@ -36,6 +36,7 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrSessionExpired     = errors.New("session expired")
 	ErrSessionRevoked     = errors.New("session revoked")
+	ErrLockedOut          = errors.New("locked out after too many wrong passwords")
 	ErrForbidden          = errors.New("forbidden: insufficient permissions")
 	ErrInvalidToken       = errors.New("invalid token")
 	ErrNoSession          = errors.New("no session found")
@@ -55,21 +56,21 @@ const (
 type AuthEvent string
 
 const (
-	EventAttempt    AuthEvent = "attempt"
-	EventSuccess    AuthEvent = "success"
-	EventFailure    AuthEvent = "failure"
-	EventExpire     AuthEvent = "expire"
-	EventRevoke     AuthEvent = "revoke"
+	EventAttempt AuthEvent = "attempt"
+	EventSuccess AuthEvent = "success"
+	EventFailure AuthEvent = "failure"
+	EventExpire  AuthEvent = "expire"
+	EventRevoke  AuthEvent = "revoke"
 )
 
 // Session represents an authenticated session.
 type Session struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id"`
-	Roles     []string  `json:"roles"`
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        string            `json:"id"`
+	UserID    string            `json:"user_id"`
+	Roles     []string          `json:"roles"`
+	Token     string            `json:"token"`
+	ExpiresAt time.Time         `json:"expires_at"`
+	CreatedAt time.Time         `json:"created_at"`
 	Metadata  map[string]string `json:"metadata,omitempty"`
 }
 
@@ -83,6 +84,21 @@ type Credentials struct {
 
 // Option configures an AuthSystem.
 type Option func(*AuthSystem)
+
+// WithClock sets the clock (added 29 Nov 2026, for tests and replays).
+func WithClock(now func() time.Time) Option {
+	return func(a *AuthSystem) { a.now = now }
+}
+
+// WithLockout sets how many wrong passwords in a row lock a user out, and for how long.
+func WithLockout(maxFailed int, d time.Duration) Option {
+	return func(a *AuthSystem) {
+		if maxFailed < 1 {
+			maxFailed = 1
+		}
+		a.maxFailed, a.lockout = maxFailed, d
+	}
+}
 
 // WithSecret sets the JWT signing secret.
 func WithSecret(secret string) Option {
@@ -134,6 +150,10 @@ type AuthSystem struct {
 	sessionCache *cache.Cache[string, Session]
 	sessions     map[string]*Session // sessionID -> session
 	revokedSet   map[string]bool     // revoked session IDs
+	failed       map[string]int      // wrong passwords in a row, per user
+	lockedUntil  map[string]time.Time
+	maxFailed    int
+	lockout      time.Duration
 
 	// Context key for session in request context
 	now func() time.Time
@@ -153,6 +173,10 @@ func New(opts ...Option) *AuthSystem {
 		users:       make(map[string]UserInfo),
 		sessions:    make(map[string]*Session),
 		revokedSet:  make(map[string]bool),
+		failed:      make(map[string]int),
+		lockedUntil: make(map[string]time.Time),
+		maxFailed:   5,
+		lockout:     5 * time.Minute,
 		now:         time.Now,
 	}
 	for _, o := range opts {
@@ -201,8 +225,28 @@ func (a *AuthSystem) Authenticate(ctx context.Context, creds Credentials) (*Sess
 	var roles []string
 	var err error
 
+	if creds.Type == "basic" {
+		if until, locked := a.lockedOut(creds.UserID); locked {
+			sm.Send(EventFailure)
+			return nil, fmt.Errorf("%w: locked out until %v", ErrLockedOut, until)
+		}
+	}
+
 	switch creds.Type {
 	case "jwt":
+		// A token this system issued names its session: it is good only while that session is
+		// open, and it gives that session (until 29 Nov 2026 a revoked session's token opened a
+		// new one).
+		c, cerr := a.jwtClaimsOf(creds.Token)
+		if cerr == nil && c.Sid != "" {
+			s, serr := a.openSession(c.Sid)
+			if serr != nil {
+				sm.Send(EventFailure)
+				return nil, serr
+			}
+			sm.Send(EventSuccess)
+			return s, nil
+		}
 		userID, roles, err = a.validateJWT(creds.Token)
 	case "api-key":
 		userID, roles, err = a.validateAPIKey(creds.Token)
@@ -213,6 +257,9 @@ func (a *AuthSystem) Authenticate(ctx context.Context, creds Credentials) (*Sess
 		return nil, fmt.Errorf("%w: unknown credential type %q", ErrInvalidCredentials, creds.Type)
 	}
 
+	if creds.Type == "basic" {
+		a.countLogin(creds.UserID, err == nil)
+	}
 	if err != nil {
 		sm.Send(EventFailure)
 		return nil, err
@@ -233,18 +280,19 @@ func (a *AuthSystem) Authorize(session *Session, action string) error {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	// Check if session is expired.
-	if a.now().After(session.ExpiresAt) {
+	// The session is looked up by its id, so a revoked or refreshed one is refused and the roles
+	// and end are the ones the system gave it (until 29 Nov 2026 the caller's object was trusted
+	// for both).
+	stored, ok := a.sessions[session.ID]
+	if !ok || a.revokedSet[session.ID] {
+		return ErrSessionRevoked
+	}
+	if a.now().After(stored.ExpiresAt) {
 		return ErrSessionExpired
 	}
 
-	// Check if session is revoked.
-	if a.revokedSet[session.ID] {
-		return ErrSessionRevoked
-	}
-
 	// Check RBAC permissions.
-	for _, role := range session.Roles {
+	for _, role := range stored.Roles {
 		actions, ok := a.permissions[role]
 		if !ok {
 			continue
@@ -268,26 +316,31 @@ func (a *AuthSystem) Refresh(ctx context.Context, session *Session) (*Session, e
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if a.revokedSet[session.ID] {
+	stored, ok := a.sessions[session.ID]
+	if !ok || a.revokedSet[session.ID] {
 		return nil, ErrSessionRevoked
+	}
+	if a.now().After(stored.ExpiresAt) {
+		return nil, ErrSessionExpired
 	}
 
 	// Create new session with extended expiry, same user/roles.
 	newSession := &Session{
 		ID:        generateID(),
-		UserID:    session.UserID,
-		Roles:     session.Roles,
+		UserID:    stored.UserID,
+		Roles:     stored.Roles,
 		ExpiresAt: a.now().Add(a.sessionTTL),
 		CreatedAt: a.now(),
 		Metadata:  session.Metadata,
 	}
-	newSession.Token = a.generateJWT(newSession.UserID, newSession.Roles, newSession.ExpiresAt)
+	newSession.Token = a.generateJWT(newSession.UserID, newSession.Roles, newSession.ExpiresAt, newSession.ID)
 
 	// Revoke old session, store new one.
 	a.revokedSet[session.ID] = true
 	a.sessions[newSession.ID] = newSession
 	a.sessionCache.Set(newSession.Token, *newSession)
-	a.sessionCache.Delete(session.Token)
+	a.sessionCache.Delete(stored.Token)
+	delete(a.sessions, stored.ID)
 
 	return newSession, nil
 }
@@ -306,36 +359,69 @@ func (a *AuthSystem) Revoke(sessionID string) {
 
 // Session retrieves a session by token.
 func (a *AuthSystem) Session(token string) (*Session, error) {
-	// Check cache first.
-	if s, ok := a.sessionCache.Get(token); ok {
-		a.mu.RLock()
-		revoked := a.revokedSet[s.ID]
-		a.mu.RUnlock()
-		if revoked {
-			return nil, ErrSessionRevoked
-		}
-		if a.now().After(s.ExpiresAt) {
-			return nil, ErrSessionExpired
-		}
-		return &s, nil
+	c, err := a.jwtClaimsOf(token)
+	if err == nil && c.Sid != "" {
+		// A token naming a session is good only while that session is open. Until 29 Nov 2026,
+		// once Revoke had dropped it from the cache, the token was read again as a fresh JWT and
+		// gave a new, unrevoked session: revoking did not stop the token.
+		return a.openSession(c.Sid)
 	}
-
-	// Try to validate as JWT.
-	userID, roles, err := a.validateJWT(token)
+	if s, ok := a.sessionCache.Get(token); ok {
+		return a.openSession(s.ID)
+	}
 	if err != nil {
 		return nil, ErrInvalidToken
 	}
+	// A JWT without a session (issued elsewhere with the same secret): kept as a session, so
+	// Authorize and Revoke know it, ending when the token does.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := &Session{ID: generateID(), UserID: c.Sub, Roles: c.Roles, Token: token,
+		ExpiresAt: time.Unix(c.Exp, 0), CreatedAt: a.now()}
+	if c.Exp == 0 {
+		s.ExpiresAt = a.now().Add(a.sessionTTL)
+	}
+	a.sessions[s.ID] = s
+	a.sessionCache.Set(token, *s)
+	return s, nil
+}
 
-	// Create a temporary session from the JWT.
-	s := &Session{
-		ID:        generateID(),
-		UserID:    userID,
-		Roles:     roles,
-		Token:     token,
-		ExpiresAt: a.now().Add(a.sessionTTL),
-		CreatedAt: a.now(),
+// openSession gives the stored session with this id, if it is open.
+func (a *AuthSystem) openSession(id string) (*Session, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	s, ok := a.sessions[id]
+	if !ok || a.revokedSet[id] {
+		return nil, ErrSessionRevoked
+	}
+	if a.now().After(s.ExpiresAt) {
+		return nil, ErrSessionExpired
 	}
 	return s, nil
+}
+
+// lockedOut tells whether a user is locked out by wrong passwords, and until when.
+func (a *AuthSystem) lockedOut(user string) (time.Time, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	until := a.lockedUntil[user]
+	return until, a.now().Before(until)
+}
+
+// countLogin counts a user's wrong passwords in a row; maxFailed of them lock the user out for
+// lockout, and the count starts again (added 29 Nov 2026: Go counted none).
+func (a *AuthSystem) countLogin(user string, ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ok {
+		delete(a.failed, user)
+		return
+	}
+	a.failed[user]++
+	if a.failed[user] >= a.maxFailed {
+		delete(a.failed, user)
+		a.lockedUntil[user] = a.now().Add(a.lockout)
+	}
 }
 
 // --- JWT operations (HMAC-SHA256, no external deps) ---
@@ -350,10 +436,11 @@ type jwtClaims struct {
 	Roles []string `json:"roles"`
 	Exp   int64    `json:"exp"`
 	Iat   int64    `json:"iat"`
-	Jti   string   `json:"jti"` // unique token ID to prevent duplicates
+	Jti   string   `json:"jti"`           // unique token ID to prevent duplicates
+	Sid   string   `json:"sid,omitempty"` // the session the token belongs to (added 29 Nov 2026)
 }
 
-func (a *AuthSystem) generateJWT(userID string, roles []string, expiresAt time.Time) string {
+func (a *AuthSystem) generateJWT(userID string, roles []string, expiresAt time.Time, sid string) string {
 	header := jwtHeader{Alg: "HS256", Typ: "JWT"}
 	claims := jwtClaims{
 		Sub:   userID,
@@ -361,6 +448,7 @@ func (a *AuthSystem) generateJWT(userID string, roles []string, expiresAt time.T
 		Exp:   expiresAt.Unix(),
 		Iat:   a.now().Unix(),
 		Jti:   generateID(),
+		Sid:   sid,
 	}
 
 	headerJSON, _ := json.Marshal(header)
@@ -376,9 +464,17 @@ func (a *AuthSystem) generateJWT(userID string, roles []string, expiresAt time.T
 }
 
 func (a *AuthSystem) validateJWT(token string) (string, []string, error) {
+	c, err := a.jwtClaimsOf(token)
+	if err != nil {
+		return "", nil, err
+	}
+	return c.Sub, c.Roles, nil
+}
+
+func (a *AuthSystem) jwtClaimsOf(token string) (*jwtClaims, error) {
 	parts := strings.SplitN(token, ".", 3)
 	if len(parts) != 3 {
-		return "", nil, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 
 	// Verify signature.
@@ -386,28 +482,28 @@ func (a *AuthSystem) validateJWT(token string) (string, []string, error) {
 	expectedSig := a.sign([]byte(sigInput))
 	actualSig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return "", nil, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	if !hmac.Equal(expectedSig, actualSig) {
-		return "", nil, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 
 	// Decode claims.
 	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", nil, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 	var claims jwtClaims
 	if err := json.Unmarshal(claimsJSON, &claims); err != nil {
-		return "", nil, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
 
 	// Check expiry.
 	if claims.Exp > 0 && a.now().Unix() > claims.Exp {
-		return "", nil, ErrSessionExpired
+		return nil, ErrSessionExpired
 	}
 
-	return claims.Sub, claims.Roles, nil
+	return &claims, nil
 }
 
 func (a *AuthSystem) sign(data []byte) []byte {
@@ -449,7 +545,7 @@ func (a *AuthSystem) createSession(userID string, roles []string) *Session {
 		ExpiresAt: a.now().Add(a.sessionTTL),
 		CreatedAt: a.now(),
 	}
-	session.Token = a.generateJWT(userID, roles, session.ExpiresAt)
+	session.Token = a.generateJWT(userID, roles, session.ExpiresAt, session.ID)
 
 	a.sessions[session.ID] = session
 	a.sessionCache.Set(session.Token, *session)

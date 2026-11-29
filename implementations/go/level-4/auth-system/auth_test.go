@@ -2,6 +2,7 @@ package authsystem
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -291,3 +292,50 @@ func TestMultipleProviders(t *testing.T) {
 		t.Error("editor should not delete")
 	}
 }
+
+// Found while writing the auth system's rules (29 Nov 2026, BUGS rows 265-272).
+func TestFixed29Nov2026(t *testing.T) {
+	mk := func(opts ...Option) *AuthSystem {
+		base := []Option{WithUsers(map[string]UserInfo{"alice": {Secret: "pw", Roles: []string{"user"}}}),
+			WithPermissions(map[string][]string{"user": {"read"}, "admin": {"*"}})}
+		return New(append(base, opts...)...)
+	}
+	login := func(a *AuthSystem, pw string) (*Session, error) {
+		return a.Authenticate(context.Background(), Credentials{Type: "basic", UserID: "alice", Secret: pw})
+	}
+	t.Run("a revoked session's token gives nothing", func(t *testing.T) {
+		a := mk()
+		s, _ := login(a, "pw")
+		a.Revoke(s.ID)
+		if got, err := a.Session(s.Token); err == nil || got != nil {
+			t.Errorf("Session(token) after Revoke gave %v, %v", got, err)
+		}
+		if _, err := a.Authenticate(context.Background(), Credentials{Type: "jwt", Token: s.Token}); err == nil {
+			t.Error("the revoked session's token logged in")
+		}
+	})
+	t.Run("wrong passwords lock the user out", func(t *testing.T) {
+		now := time.Unix(1000, 0)
+		a := mk(WithLockout(3, time.Minute), WithClock(func() time.Time { return now }))
+		for i := 0; i < 3; i++ {
+			login(a, "bad")
+		}
+		if _, err := login(a, "pw"); !errors.Is(err, ErrLockedOut) {
+			t.Errorf("expected a lockout, got %v", err)
+		}
+		now = now.Add(2 * time.Minute)
+		if _, err := login(a, "pw"); err != nil {
+			t.Errorf("after the lock: %v", err)
+		}
+	})
+	t.Run("roles written on the session object are not believed", func(t *testing.T) {
+		a := mk()
+		s, _ := login(a, "pw")
+		forged := *s
+		forged.Roles = []string{"admin"}
+		if a.Authorize(&forged, "delete") == nil {
+			t.Error("forged roles were believed")
+		}
+	})
+}
+

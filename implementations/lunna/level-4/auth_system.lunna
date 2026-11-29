@@ -1,0 +1,27 @@
+# auth-system: sessions that end for good, refusal by default, a lockout per user. This is the model
+# the Lean proofs use (auth section of Level4.lean): a good login opens a session ending at t + ttl;
+# max wrong passwords in a row lock that user out until t + lock and the count starts again; a
+# session can be revoked, or refreshed while open (that ends it and opens a new one); a session may
+# act while open when one of its roles lists the action or "*".
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn get(m, k) = fold(m, 0, (a, p) => if first(p) == k then second(p) else a)
+fn put(m, k, v) = filter(m, p => first(p) != k) + [pair(k, v)]
+fn kill(ss, id) = map(range(len(ss)), i => let s = nth(ss, i) in if i == id then {ends: s.ends, open: false, roles: s.roles, user: s.user} else s)
+fn live(st, id, t) = id < len(st.sess) && nth(st.sess, id).open && t <= nth(st.sess, id).ends
+fn step(c, st, o) = if o.op == "login" then if o.t < get(st.locked, o.u) then st else if o.good then {fails: put(st.fails, o.u, 0), locked: st.locked, sess: st.sess + [{ends: o.t + c.ttl, open: true, roles: [o.u], user: o.u}]} else if get(st.fails, o.u) + 1 >= c.max then {fails: put(st.fails, o.u, 0), locked: put(st.locked, o.u, o.t + c.lock), sess: st.sess} else {fails: put(st.fails, o.u, get(st.fails, o.u) + 1), locked: st.locked, sess: st.sess} else if o.op == "revoke" then {fails: st.fails, locked: st.locked, sess: kill(st.sess, o.id)} else if live(st, o.id, o.t) then let s = nth(st.sess, o.id) in {fails: st.fails, locked: st.locked, sess: kill(st.sess, o.id) + [{ends: o.t + c.ttl, open: true, roles: s.roles, user: s.user}]} else st
+fn run(c, os) = fold(os, {fails: [], locked: [], sess: []}, (st, o) => step(c, st, o))
+fn perms(c, r) = if c.empty then [] else if r == 0 then ["*"] else ["read"]
+fn may(c, st, id, act, t) = live(st, id, t) && any(nth(st.sess, id).roles, r => any(perms(c, r), p => p == act || p == "*"))
+fn nat(n) = if n < 0 then 0 - n else n
+fn op_of(seed, i) = let x = (nat(seed) * 7 + i * 13) % 10 in if x < 5 then {good: x < 3, op: "login", t: i * 3, u: x % 2} else if x < 7 then {id: (nat(seed) + i) % 4, op: "revoke"} else {id: (nat(seed) + i) % 4, op: "refresh", t: i * 3}
+fn ops(seed, size) = map(range(nat(size) % 10), i => op_of(seed, i))
+fn cfg(seed) = {empty: false, lock: 7, max: nat(seed) % 3 + 1, ttl: 10}
+
+test "a revoked session cannot read" = let c = cfg(1) in let st = run(c, [{good: true, op: "login", t: 0, u: 1}, {id: 0, op: "revoke"}]) in may(c, st, 0, "read", 1) == false
+test "refresh ends the old and opens a new one" = let c = cfg(1) in let st = run(c, [{good: true, op: "login", t: 0, u: 1}, {id: 0, op: "refresh", t: 2}]) in may(c, st, 0, "read", 3) == false && may(c, st, 1, "read", 3)
+law revoked_never_acts(seed: Int, size: Int, more: Int, t: Int) = let c = cfg(seed) in let st = run(c, ops(seed, size) + [{good: true, op: "login", t: 0, u: 0}]) in let id = len(st.sess) - 1 in may(c, fold(ops(more, more + 3), step(c, st, {id: id, op: "revoke"}), (s, o) => step(c, s, o)), id, "read", nat(t)) == false proved "auth_revoked_never_acts"
+law expired_never_acts(seed: Int, size: Int, t: Int) = let c = cfg(seed) in let st = run(c, ops(seed, size)) in all(range(len(st.sess)), id => nth(st.sess, id).ends >= nat(t) || may(c, st, id, "read", nat(t)) == false) proved "auth_expired_never_acts"
+law refresh_ends_the_old(seed: Int, size: Int, t: Int) = let c = cfg(seed) in let st = run(c, ops(seed, size) + [{good: true, op: "login", t: 0, u: 1}]) in let id = len(st.sess) - 1 in live(st, id, nat(t) % 10) == false || (let st2 = step(c, st, {id: id, op: "refresh", t: nat(t) % 10}) in nth(st2.sess, id).open == false && nth(st2.sess, len(st.sess)).open) proved "auth_refresh_ends_the_old"
+law refuses_by_default(seed: Int, size: Int, t: Int) = let c = {empty: true, lock: 7, max: 3, ttl: 10} in let st = run(c, ops(seed, size)) in all(range(len(st.sess)), id => may(c, st, id, "read", nat(t)) == false) proved "auth_refuses_by_default"
+law locked_out_cannot_log_in(seed: Int, size: Int, dt: Int) = let c = cfg(seed) in let st = run(c, ops(seed, size)) in let t = get(st.locked, 1) - 1 - nat(dt) % 3 in t < 0 || step(c, st, {good: true, op: "login", t: t, u: 1}) == st proved "auth_locked_out_cannot_log_in"
+law lockout_is_per_user(seed: Int, size: Int) = let c = {empty: false, lock: 7, max: 1, ttl: 10} in let st = run(c, ops(seed, size)) in let t = 1000 in let st2 = step(c, st, {good: false, op: "login", t: t, u: 1}) in get(st2.locked, 1) == t + 7 && get(st2.locked, 0) == get(st.locked, 0) proved "auth_lockout_is_per_user"

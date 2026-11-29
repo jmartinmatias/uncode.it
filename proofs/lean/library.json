@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 73,
-  "theorems": 853,
-  "definitions": 413,
+  "bricks": 74,
+  "theorems": 862,
+  "definitions": 424,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -13369,6 +13369,249 @@
       "Uncode.L4.BSub",
       "Uncode.L4.bExpect",
       "Uncode.L4.tMatch"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L4/auth-system",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "auth-system",
+   "plain": "Sessions that end for good, refusal by default, a lockout per user",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "ASess",
+     "full": "Uncode.L4.ASess",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "ACfg",
+     "full": "Uncode.L4.ACfg",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "ASt",
+     "full": "Uncode.L4.ASt",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ASess"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "AOp",
+     "full": "Uncode.L4.AOp",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "aUpd",
+     "full": "Uncode.L4.aUpd",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "aKill",
+     "full": "Uncode.L4.aKill",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ASess"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aLive",
+     "full": "Uncode.L4.aLive",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aStep",
+     "full": "Uncode.L4.aStep",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aKill",
+      "Uncode.L4.aLive",
+      "Uncode.L4.aUpd"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aRun",
+     "full": "Uncode.L4.aRun",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aPermits",
+     "full": "Uncode.L4.aPermits",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ACfg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "aMay",
+     "full": "Uncode.L4.aMay",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aLive",
+      "Uncode.L4.aPermits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "aKill_length",
+     "full": "Uncode.L4.aKill_length",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ASess",
+      "Uncode.L4.aKill"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "aKill_get",
+     "full": "Uncode.L4.aKill_get",
+     "says": "",
+     "uses": [
+      "Uncode.L4.ASess",
+      "Uncode.L4.aKill"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "aStep_keeps_closed",
+     "full": "Uncode.L4.aStep_keeps_closed",
+     "says": "A step never reopens a session: a closed one stays closed.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aKill",
+      "Uncode.L4.aKill_get",
+      "Uncode.L4.aKill_length",
+      "Uncode.L4.aLive",
+      "Uncode.L4.aStep",
+      "Uncode.L4.aUpd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_revoked_never_acts",
+     "full": "Uncode.L4.auth_revoked_never_acts",
+     "says": "Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act again, and it cannot be refreshed into a new one.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aKill",
+      "Uncode.L4.aKill_get",
+      "Uncode.L4.aLive",
+      "Uncode.L4.aMay",
+      "Uncode.L4.aPermits",
+      "Uncode.L4.aRun",
+      "Uncode.L4.aStep",
+      "Uncode.L4.aStep_keeps_closed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_expired_never_acts",
+     "full": "Uncode.L4.auth_expired_never_acts",
+     "says": "A session past its end may not act.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aLive",
+      "Uncode.L4.aMay",
+      "Uncode.L4.aPermits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_refresh_ends_the_old",
+     "full": "Uncode.L4.auth_refresh_ends_the_old",
+     "says": "Refreshing ends the old session: the old one may never act again, and the new one has the same user and roles and a new end.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aKill",
+      "Uncode.L4.aKill_get",
+      "Uncode.L4.aKill_length",
+      "Uncode.L4.aLive",
+      "Uncode.L4.aStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_refuses_by_default",
+     "full": "Uncode.L4.auth_refuses_by_default",
+     "says": "Refusal by default: a role the permission table does not list may do nothing.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.aPermits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_locked_out_cannot_log_in",
+     "full": "Uncode.L4.auth_locked_out_cannot_log_in",
+     "says": "A locked-out user cannot log in, even with the right password, until the lock ends; nothing is opened and nothing changes.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aStep",
+      "Uncode.L4.aUpd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_lockout_is_per_user",
+     "full": "Uncode.L4.auth_lockout_is_per_user",
+     "says": "`max` wrong passwords in a row lock that user out, and only that user.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aStep",
+      "Uncode.L4.aUpd"
      ]
     }
    ],

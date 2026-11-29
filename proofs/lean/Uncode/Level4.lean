@@ -878,4 +878,171 @@ theorem bus_once_at_most_one (s : BSub) (h : s.once = true) : ∀ (i : Nat) (ts 
 
 end eventbus
 
+/-! ## auth-system: sessions that end for good, refusal by default, a lockout per user
+
+Users log in at a time `t` with a right or a wrong password. A right one, when the user is not
+locked out, opens a session with a new number, the user's roles and an end `t + ttl`. `max` wrong
+ones in a row lock that user out until `t + lock`, and the count starts again. A session can be
+revoked, or refreshed while it is open: that ends it and opens a new one. A session may act when it
+is open (not revoked, not refreshed, `t ≤` its end) and one of its roles lists the action or `*`.
+Signatures on tokens are outside the model: a token here is its session's number.
+-/
+
+section auth
+
+structure ASess where
+  user : Nat
+  roles : List Nat
+  ends : Nat
+  open_ : Bool
+
+structure ACfg where
+  ttl : Nat
+  max : Nat
+  lock : Nat
+  rolesOf : Nat → List Nat
+  perms : Nat → List String
+
+structure ASt where
+  sess : List ASess
+  fails : Nat → Nat
+  lockedUntil : Nat → Nat
+
+inductive AOp where
+  | login (u : Nat) (good : Bool) (t : Nat)
+  | revoke (id : Nat)
+  | refresh (id : Nat) (t : Nat)
+
+def aUpd (f : Nat → Nat) (u v : Nat) : Nat → Nat := fun k => if k = u then v else f k
+
+def aKill (ss : List ASess) (id : Nat) : List ASess :=
+  ss.mapIdx fun i s => if i = id then { s with open_ := false } else s
+
+def aLive (st : ASt) (id t : Nat) : Bool :=
+  match st.sess[id]? with
+  | some s => s.open_ && decide (t ≤ s.ends)
+  | none => false
+
+def aStep (c : ACfg) (st : ASt) : AOp → ASt
+  | .login u good t =>
+    if t < st.lockedUntil u then st
+    else if good then
+      { st with sess := st.sess ++ [⟨u, c.rolesOf u, t + c.ttl, true⟩], fails := aUpd st.fails u 0 }
+    else if st.fails u + 1 ≥ c.max then
+      { st with fails := aUpd st.fails u 0, lockedUntil := aUpd st.lockedUntil u (t + c.lock) }
+    else { st with fails := aUpd st.fails u (st.fails u + 1) }
+  | .revoke id => { st with sess := aKill st.sess id }
+  | .refresh id t =>
+    match st.sess[id]? with
+    | some s =>
+      if aLive st id t then { st with sess := aKill st.sess id ++ [⟨s.user, s.roles, t + c.ttl, true⟩] }
+      else st
+    | none => st
+
+def aRun (c : ACfg) (st : ASt) : List AOp → ASt
+  | [] => st
+  | o :: os => aRun c (aStep c st o) os
+
+def aPermits (c : ACfg) (roles : List Nat) (act : String) : Bool :=
+  roles.any fun r => (c.perms r).contains act || (c.perms r).contains "*"
+
+def aMay (c : ACfg) (st : ASt) (id : Nat) (act : String) (t : Nat) : Bool :=
+  aLive st id t && match st.sess[id]? with
+    | some s => aPermits c s.roles act
+    | none => false
+
+theorem aKill_length (ss : List ASess) (id : Nat) : (aKill ss id).length = ss.length := by
+  simp [aKill]
+
+theorem aKill_get (ss : List ASess) (id i : Nat) :
+    (aKill ss id)[i]? = (ss[i]?).map fun s => if i = id then { s with open_ := false } else s := by
+  simp [aKill, List.getElem?_mapIdx]
+
+/-- A step never reopens a session: a closed one stays closed. -/
+theorem aStep_keeps_closed (c : ACfg) (st : ASt) (o : AOp) (id : Nat) (s : ASess)
+    (h : st.sess[id]? = some s) (hc : s.open_ = false) :
+    ∃ s', (aStep c st o).sess[id]? = some s' ∧ s'.open_ = false := by
+  have hid : id < st.sess.length := by
+    rcases (List.getElem?_eq_some_iff.mp h) with ⟨hl, _⟩; exact hl
+  cases o with
+  | login u good t =>
+    simp only [aStep]
+    split
+    · exact ⟨s, h, hc⟩
+    · split
+      · exact ⟨s, by simp [List.getElem?_append_left hid, h], hc⟩
+      · split <;> exact ⟨s, h, hc⟩
+  | revoke r =>
+    simp only [aStep]
+    refine ⟨if id = r then { s with open_ := false } else s, by simp [aKill_get, h], ?_⟩
+    split <;> simp [hc]
+  | refresh r t =>
+    simp only [aStep]
+    split
+    · split
+      · refine ⟨if id = r then { s with open_ := false } else s, ?_, ?_⟩
+        · rw [List.getElem?_append_left (by simpa [aKill_length] using hid), aKill_get, h]; rfl
+        · split <;> simp [hc]
+      · exact ⟨s, h, hc⟩
+    · exact ⟨s, h, hc⟩
+
+/-- Revoked is for good: once a session is revoked, whatever happens afterwards, it may never act
+again, and it cannot be refreshed into a new one. -/
+theorem auth_revoked_never_acts (c : ACfg) (st : ASt) (id : Nat) (hid : id < st.sess.length) (os : List AOp)
+    (act : String) (t : Nat) : aMay c (aRun c (aStep c st (.revoke id)) os) id act t = false := by
+  have closed : ∀ (os : List AOp) (st' : ASt) (s : ASess), st'.sess[id]? = some s → s.open_ = false →
+      ∃ s', (aRun c st' os).sess[id]? = some s' ∧ s'.open_ = false := by
+    intro os
+    induction os with
+    | nil => intro st' s h hc; exact ⟨s, h, hc⟩
+    | cons o os ih =>
+      intro st' s h hc
+      obtain ⟨s', h', hc'⟩ := aStep_keeps_closed c st' o id s h hc
+      exact ih _ s' h' hc'
+  obtain ⟨s0, h0⟩ : ∃ s0, st.sess[id]? = some s0 := ⟨st.sess[id], by simp [hid]⟩
+  have hr : (aStep c st (.revoke id)).sess[id]? = some { s0 with open_ := false } := by
+    simp [aStep, aKill_get, h0]
+  obtain ⟨s', h', hc'⟩ := closed os _ _ hr rfl
+  simp [aMay, aLive, h', hc']
+
+/-- A session past its end may not act. -/
+theorem auth_expired_never_acts (c : ACfg) (st : ASt) (id : Nat) (s : ASess) (act : String) (t : Nat)
+    (h : st.sess[id]? = some s) (ht : s.ends < t) : aMay c st id act t = false := by
+  have : ¬ t ≤ s.ends := by omega
+  simp [aMay, aLive, h, this]
+
+/-- Refreshing ends the old session: the old one may never act again, and the new one has the
+same user and roles and a new end. -/
+theorem auth_refresh_ends_the_old (c : ACfg) (st : ASt) (id t : Nat) (s : ASess)
+    (h : st.sess[id]? = some s) (hl : aLive st id t = true) :
+    (aStep c st (.refresh id t)).sess[id]? = some { s with open_ := false } ∧
+    (aStep c st (.refresh id t)).sess[st.sess.length]? = some ⟨s.user, s.roles, t + c.ttl, true⟩ := by
+  have hid : id < st.sess.length := by
+    rcases (List.getElem?_eq_some_iff.mp h) with ⟨hl', _⟩; exact hl'
+  simp only [aStep, h, hl, if_true]
+  refine ⟨?_, ?_⟩
+  · rw [List.getElem?_append_left (by simpa [aKill_length] using hid), aKill_get, h]; simp
+  · rw [List.getElem?_append_right (by simp [aKill_length])]; simp [aKill_length]
+
+/-- Refusal by default: a role the permission table does not list may do nothing. -/
+theorem auth_refuses_by_default (c : ACfg) (roles : List Nat) (act : String)
+    (h : ∀ r ∈ roles, c.perms r = []) : aPermits c roles act = false := by
+  simp only [aPermits, List.any_eq_false]
+  intro r hr; simp [h r hr]
+
+/-- A locked-out user cannot log in, even with the right password, until the lock ends; nothing is
+opened and nothing changes. -/
+theorem auth_locked_out_cannot_log_in (c : ACfg) (st : ASt) (u t : Nat) (good : Bool)
+    (h : t < st.lockedUntil u) : aStep c st (.login u good t) = st := by
+  simp [aStep, h]
+
+/-- `max` wrong passwords in a row lock that user out, and only that user. -/
+theorem auth_lockout_is_per_user (c : ACfg) (st : ASt) (u t : Nat)
+    (hn : ¬ t < st.lockedUntil u) (hm : st.fails u + 1 ≥ c.max) (v : Nat) (hv : v ≠ u) :
+    (aStep c st (.login u false t)).lockedUntil u = t + c.lock ∧
+    (aStep c st (.login u false t)).lockedUntil v = st.lockedUntil v := by
+  simp [aStep, hn, hm, aUpd, hv]
+
+end auth
+
 end Uncode.L4
