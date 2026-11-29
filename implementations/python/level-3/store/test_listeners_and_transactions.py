@@ -54,3 +54,17 @@ def test_a_subscriber_that_raises_does_not_stop_the_others_or_the_set():
     d.subscribe(lambda v: derived.append(v))
     s.set({'n': 1})
     assert len(calls) == 1 and derived == [1] and s.get() == {'n': 1}
+
+
+def test_updates_inside_a_transaction_block_are_kept_and_told_once():
+    # Added 29 Nov 2026. SPEC: "Transaction: multiple updates within fn → single subscriber
+    # notification at end". Until this day the block kept only its draft, so updates called on the
+    # store inside it were lost: the store ended where it began.
+    s = _mod.store({'x': 0, 'y': 0})
+    seen = []
+    s.subscribe(lambda st: seen.append(dict(st)))
+    with s.transaction() as draft:
+        s.update(lambda st: {**st, 'x': 1})
+        s.update(lambda st: {**st, 'x': 2})
+        draft['y'] = 7
+    assert s.get() == {'x': 2, 'y': 7} and seen == [{'x': 2, 'y': 7}]

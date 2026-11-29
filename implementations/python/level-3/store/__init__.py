@@ -98,19 +98,44 @@ class _TransactionContext:
         self._store._lock.acquire()  # held until __exit__: the whole block is one change
         self._store._in_transaction = True
         current = self._store._state
+        self._start = current
         if isinstance(current, dict):
             self._draft = dict(current)
         else:
             self._draft = current
         return self._draft
 
+    def _result(self) -> Any:
+        """What the block leaves: the store as its updates left it, with the changes made to the
+        draft on top. Until 29 Nov 2026 the draft alone was kept, so set and update called on the
+        store inside the block were lost (SPEC: "multiple updates within fn → single subscriber
+        notification at end")."""
+        start, now, draft = self._start, self._store._state, self._draft
+        if isinstance(start, dict) and isinstance(draft, dict):
+            if draft == start:
+                return now
+            if now is start:
+                return draft
+            merged = dict(now) if isinstance(now, dict) else {}
+            for k in start:
+                if k not in draft:
+                    merged.pop(k, None)
+            for k, v in draft.items():
+                if k not in start or start[k] is not v:
+                    merged[k] = v
+            return merged
+        return now if draft is start else draft
+
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         try:
             if exc_type is None:
                 # Commit the transaction
-                self._store._push_history(self._draft)
+                result = self._result()
+                if result is not self._store._state:
+                    self._store._push_history(result)
                 self._store._in_transaction = False
-                self._store._notify()
+                if result is not self._start:
+                    self._store._notify()
             else:
                 self._store._in_transaction = False
         finally:
