@@ -26,7 +26,9 @@ t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna; }
 t_readme() { "$PY" scripts/check_readme_counts.py; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py; }
-t_lean() { "$PY" scripts/check_proofs.py; }
+t_lean() { "$PY" scripts/check_proofs.py &&
+    # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
+    "$PY" scripts/gate_diff.py 3000; }
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&

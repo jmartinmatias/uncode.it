@@ -13,3 +13,4 @@ target/
 .DS_Store
 webapp/factory_sessions.db
 scripts/*_cache.json
+scripts/gate_diff_go/gate_diff_go

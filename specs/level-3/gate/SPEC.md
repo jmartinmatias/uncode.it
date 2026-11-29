@@ -114,5 +114,21 @@ permitted to check), `gate_no_self_check`, `gate_no_approval_unchecked`,
 `gate_no_restart`, `gate_no_self_approval`, `gate_no_double_approval`, `gate_waiting_cannot_run`,
 `gate_final`, `gate_free_rule_runs`, and the lemmas they rest on: 22 theorems.
 
+**The code against the definition itself** (28 Nov 2026). The theorems are about `Uncode.L3.step`.
+`scripts/gate_diff.py` runs that very definition, through Lean's interpreter
+(`proofs/lean/diff/GateDiff.lean`), and the gate in Python, TypeScript and Go on the same random
+cases: a rule (approval or not, from how many, who may approve, a check or not, who may check) and
+up to ten approvals, denials, checks, starts, dones and failures by four people. Each event must be
+accepted or refused alike, and leave the request in the same state. Every event goes through each
+language's own step, by adding it to the log as a record and asking the gate's audit, so even an
+event the public calls cannot make (a start by someone other than the requester) is compared.
+It runs in the test suite on 3,000 cases (about 16,000 events): all three languages agree on every
+one. To see that it can fail, five faults were planted in the Python gate one at a time (self
+approval let through, one person approving twice, done without being allowed, a failed check
+counted as passed, one approval taken as enough); each made between 63 and 413 of the 3,000 cases
+disagree. This is not a proof that the code is right: it shows the code and the definition the
+proofs are about agree on every case tried. Signatures and keys are not part of it (the model has
+no keys), nor are several requests in one log.
+
 ## Why It Exists
 A record says what happened. A gate decides what may happen, and leaves the proof in the same log.

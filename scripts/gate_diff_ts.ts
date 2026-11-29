@@ -1,0 +1,29 @@
+// The TypeScript gate on the cases of scripts/gate_diff.py: reads them as JSON, writes the answers as JSON.
+// Each event is added to the log as a raw record and kept only if the gate's own audit accepts the log,
+// so every event, even one the public calls cannot make (a start by someone else), goes through the gate's step.
+import { readFileSync } from 'node:fs';
+import { head } from '../implementations/typescript/level-1/chain/index';
+import { add, make } from '../implementations/typescript/level-2/record/index';
+import * as gate from '../implementations/typescript/level-3/gate/index';
+
+const kinds: Record<string, string> = { a: 'approval', d: 'denial', c: 'check', s: 'start', o: 'done', f: 'failure' };
+const when = (i: number): string => `2026-11-28T10:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`;
+const cases = JSON.parse(readFileSync(0, 'utf8')) as { rules: gate.Rules; events: string[] }[];
+const answers = cases.map(({ rules, events }) => {
+  let log = gate.request(rules, [], 'p0', 'act', 'r', when(0));
+  const id = head(log);
+  return events.map((e, i) => {
+    const detail: Record<string, unknown> = { kind: kinds[e[0]], ref: id };
+    if (e[0] === 'c') { detail.passed = e.endsWith('+'); detail.evidence = null; }
+    const actor = e.slice(1).replace(/[+-]$/, '');
+    try {
+      const next = add(log, make('p' + actor, e[0], 'r', when(i + 1), detail));
+      if (!gate.audit(rules, next).ok) return 'n';
+      log = next;
+      return 'y:' + gate.status(rules, log, id);
+    } catch {
+      return 'n';
+    }
+  });
+});
+process.stdout.write(JSON.stringify(answers));
