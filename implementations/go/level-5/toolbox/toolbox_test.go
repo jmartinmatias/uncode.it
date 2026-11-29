@@ -3,6 +3,7 @@ package toolbox
 // Tests, and the rules proved in Lean (proofs/lean/Uncode/Level5.lean, toolbox).
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -441,5 +442,22 @@ func TestRuleAToolRefusedNowRunsNothingAndKeepsItsApproval(t *testing.T) {
 	stage = "announcing" // a finished call is only read
 	if s, err := box.Call("publish", 1.0, "p"); err != nil || s.Status != gate.Done || ran != 1 {
 		t.Fatalf("a finished call in a later stage: %v %v", s.Status, err)
+	}
+}
+
+func TestTimelineIsTheSameAsInPythonAndTypeScript(t *testing.T) {
+	_, rules := setup(t)
+	got, err := Timeline(filepath.Join(fixture, "fixture-timeline-log.json"), rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(fixture, "fixture-timeline.json"))
+	var want []map[string]any
+	json.Unmarshal(data, &want)
+	gotJSON, _ := json.Marshal(got)
+	var back []map[string]any
+	json.Unmarshal(gotJSON, &back)
+	if !reflect.DeepEqual(back, want) {
+		t.Fatalf("timeline differs:\n got %s\nwant %s", gotJSON, data)
 	}
 }

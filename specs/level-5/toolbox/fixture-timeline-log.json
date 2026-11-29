@@ -1,0 +1,380 @@
+{
+ "log": [
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "note",
+    "rule": "free",
+    "when": "2026-11-29T10:00:00Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "tool": "note",
+      "args": {
+       "n": 1
+      },
+      "key": "n1"
+     }
+    }
+   },
+   "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+   "seal": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "free",
+    "when": "2026-11-29T10:00:00Z",
+    "detail": {
+     "kind": "start",
+     "ref": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a"
+    }
+   },
+   "prev": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a",
+   "seal": "99b5f29731172d30d063c5cb412a29c53f69b8c06e2c87a30ae046e958abf98a"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "done",
+    "rule": "free",
+    "when": "2026-11-29T10:00:00Z",
+    "detail": {
+     "kind": "done",
+     "ref": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a",
+     "result": {
+      "did": {
+       "n": 1
+      }
+     }
+    }
+   },
+   "prev": "99b5f29731172d30d063c5cb412a29c53f69b8c06e2c87a30ae046e958abf98a",
+   "seal": "fdf5cdf2e5af8ac57942facaa93a45d29d9a96a032f1291db21c7b72f2c4e47a"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "event",
+    "rule": "free",
+    "when": "2026-11-29T10:00:01Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "machine": "job",
+      "n": 0,
+      "event": "GO",
+      "payload": null,
+      "key": "go"
+     }
+    }
+   },
+   "prev": "fdf5cdf2e5af8ac57942facaa93a45d29d9a96a032f1291db21c7b72f2c4e47a",
+   "seal": "4da2660774e5be32dff1c85a5dddc4f10529dd804ca789b1d6d3ea1779efdf3d"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "free",
+    "when": "2026-11-29T10:00:01Z",
+    "detail": {
+     "kind": "start",
+     "ref": "4da2660774e5be32dff1c85a5dddc4f10529dd804ca789b1d6d3ea1779efdf3d"
+    }
+   },
+   "prev": "4da2660774e5be32dff1c85a5dddc4f10529dd804ca789b1d6d3ea1779efdf3d",
+   "seal": "e7e162234307f733a0dd6713f79073de17e2afc8e82f5c661ddef14fac6435dc"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "done",
+    "rule": "free",
+    "when": "2026-11-29T10:00:01Z",
+    "detail": {
+     "kind": "done",
+     "ref": "4da2660774e5be32dff1c85a5dddc4f10529dd804ca789b1d6d3ea1779efdf3d",
+     "result": {
+      "state": "acting",
+      "context": {}
+     }
+    }
+   },
+   "prev": "e7e162234307f733a0dd6713f79073de17e2afc8e82f5c661ddef14fac6435dc",
+   "seal": "e2492f8440d2215dbf8d409f75f441931881e6fd49e16344ce06114e6e1e64a1"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "pay",
+    "rule": "money",
+    "when": "2026-11-29T10:00:02Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "tool": "pay",
+      "args": {
+       "to": "bob"
+      },
+      "key": "p1"
+     }
+    }
+   },
+   "prev": "e2492f8440d2215dbf8d409f75f441931881e6fd49e16344ce06114e6e1e64a1",
+   "seal": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83"
+  },
+  {
+   "entry": {
+    "who": "person:ana",
+    "what": "approve",
+    "rule": "money",
+    "when": "2026-11-29T10:00:03Z",
+    "detail": {
+     "kind": "approval",
+     "ref": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+     "sig": "4bd04d0710d0c510b2d30ba931b53ff111b8ac1708404628fe55f9e2c182ea3fbbbba60345b3bacf4ed2155fd59b54ca8c4069ede634d2f36be9c382c33de80d"
+    }
+   },
+   "prev": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+   "seal": "09608f2f2eee85a6e1a07a2ae6957aea5a296c61b9fdac21ad937a9cd5387e4b"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "money",
+    "when": "2026-11-29T10:00:04Z",
+    "detail": {
+     "kind": "start",
+     "ref": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83"
+    }
+   },
+   "prev": "09608f2f2eee85a6e1a07a2ae6957aea5a296c61b9fdac21ad937a9cd5387e4b",
+   "seal": "dd9a1086145064657f87bf2d3cb1894322093f4fcf9f24c5216e7c357b80bb57"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "done",
+    "rule": "money",
+    "when": "2026-11-29T10:00:04Z",
+    "detail": {
+     "kind": "done",
+     "ref": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+     "result": {
+      "paid": {
+       "to": "bob"
+      }
+     }
+    }
+   },
+   "prev": "dd9a1086145064657f87bf2d3cb1894322093f4fcf9f24c5216e7c357b80bb57",
+   "seal": "c32074138693bfa4686e03bd784b6ca679dbf8b133a6ede26dfe35a6072eca38"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "bad",
+    "rule": "free",
+    "when": "2026-11-29T10:00:05Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "tool": "bad",
+      "args": null,
+      "key": "b1"
+     }
+    }
+   },
+   "prev": "c32074138693bfa4686e03bd784b6ca679dbf8b133a6ede26dfe35a6072eca38",
+   "seal": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "free",
+    "when": "2026-11-29T10:00:05Z",
+    "detail": {
+     "kind": "start",
+     "ref": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460"
+    }
+   },
+   "prev": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460",
+   "seal": "071133b84b045922e33a25a7358e163465d7cfbf6960050a696624c6b3ee7e75"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "fail",
+    "rule": "free",
+    "when": "2026-11-29T10:00:05Z",
+    "detail": {
+     "kind": "failure",
+     "ref": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460",
+     "reason": "division by zero"
+    }
+   },
+   "prev": "071133b84b045922e33a25a7358e163465d7cfbf6960050a696624c6b3ee7e75",
+   "seal": "d174f21a9b63a4658fd85feddb0b2c65f67515bb0eecd9901b7fb3f921583902"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "pay",
+    "rule": "money",
+    "when": "2026-11-29T10:00:06Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "tool": "pay",
+      "args": {
+       "to": "eve"
+      },
+      "key": "p2"
+     }
+    }
+   },
+   "prev": "d174f21a9b63a4658fd85feddb0b2c65f67515bb0eecd9901b7fb3f921583902",
+   "seal": "37d30acb12d1631882885e0621640ec71add28a01187ab2abc996111d7c220b4"
+  },
+  {
+   "entry": {
+    "who": "person:ana",
+    "what": "deny",
+    "rule": "money",
+    "when": "2026-11-29T10:00:07Z",
+    "detail": {
+     "kind": "denial",
+     "ref": "37d30acb12d1631882885e0621640ec71add28a01187ab2abc996111d7c220b4",
+     "sig": "17b5d1317058001a2000ff1159cef06eeac0fb9b202d6aa8eec592c8cdfce44bbf39f91934f7106a61289ea4c9d12d190f773a293f35571f8eb5509aae37dd03"
+    }
+   },
+   "prev": "37d30acb12d1631882885e0621640ec71add28a01187ab2abc996111d7c220b4",
+   "seal": "263c4ac321f812bd7d5a015943c487e5e8f52b558a076a3ebb2d3d7cdc8ed3b5"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "note",
+    "rule": "free",
+    "when": "2026-11-29T10:00:08Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "tool": "note",
+      "args": {
+       "n": 2
+      },
+      "key": "n2"
+     }
+    }
+   },
+   "prev": "263c4ac321f812bd7d5a015943c487e5e8f52b558a076a3ebb2d3d7cdc8ed3b5",
+   "seal": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "free",
+    "when": "2026-11-29T10:00:09Z",
+    "detail": {
+     "kind": "start",
+     "ref": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61"
+    }
+   },
+   "prev": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61",
+   "seal": "6dc1594396ac6bedef5d2a5af306343bb5079187d87f741f1d158bd52ac2e18f"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "done",
+    "rule": "free",
+    "when": "2026-11-29T10:00:10Z",
+    "detail": {
+     "kind": "done",
+     "ref": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61",
+     "result": {
+      "resolved_by": "person:ops",
+      "found": "it is there"
+     }
+    }
+   },
+   "prev": "6dc1594396ac6bedef5d2a5af306343bb5079187d87f741f1d158bd52ac2e18f",
+   "seal": "aedced3c8af40bc980116f53f3d2329be8d35210fa620c8524fe9bc53035030f"
+  },
+  {
+   "entry": {
+    "who": "agent:b",
+    "what": "plain request",
+    "rule": "free",
+    "when": "2026-11-29T10:00:11Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "x": 1
+     }
+    }
+   },
+   "prev": "aedced3c8af40bc980116f53f3d2329be8d35210fa620c8524fe9bc53035030f",
+   "seal": "5f383a5933980a3afce88b8b0347ca241fe8ed56914e87f4103d7df324d787ac"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "event",
+    "rule": "free",
+    "when": "2026-11-29T10:00:12Z",
+    "detail": {
+     "kind": "request",
+     "data": {
+      "machine": "job",
+      "n": 1,
+      "event": "DONE",
+      "payload": null,
+      "key": "done"
+     }
+    }
+   },
+   "prev": "5f383a5933980a3afce88b8b0347ca241fe8ed56914e87f4103d7df324d787ac",
+   "seal": "f6446d62ad723462844082d3f0114b68f71d1943c9dbcefc82b8030d445086b4"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "start",
+    "rule": "free",
+    "when": "2026-11-29T10:00:12Z",
+    "detail": {
+     "kind": "start",
+     "ref": "f6446d62ad723462844082d3f0114b68f71d1943c9dbcefc82b8030d445086b4"
+    }
+   },
+   "prev": "f6446d62ad723462844082d3f0114b68f71d1943c9dbcefc82b8030d445086b4",
+   "seal": "53020ee419d7de9564917e80bf861a6605d05fbf70b447d1827ce2d8d4b6850b"
+  },
+  {
+   "entry": {
+    "who": "agent:a",
+    "what": "done",
+    "rule": "free",
+    "when": "2026-11-29T10:00:12Z",
+    "detail": {
+     "kind": "done",
+     "ref": "f6446d62ad723462844082d3f0114b68f71d1943c9dbcefc82b8030d445086b4",
+     "result": {
+      "state": "done",
+      "context": {}
+     }
+    }
+   },
+   "prev": "53020ee419d7de9564917e80bf861a6605d05fbf70b447d1827ce2d8d4b6850b",
+   "seal": "957b4176c964041b213e9d26200cf4e6042902cba1dac0a66cf04eb1a82e7160"
+  }
+ ],
+ "head": "957b4176c964041b213e9d26200cf4e6042902cba1dac0a66cf04eb1a82e7160"
+}

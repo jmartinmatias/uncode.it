@@ -22,6 +22,7 @@ box.history()                               → list of stories, oldest first
 box.story(key or id)                        → story          one call, by its key (the newest request with it) or its id; asks and runs nothing
 box.stuck()                                 → the stories left started
 history(path, rules, who?)                  → list of stories    for a reader who does not hold the tools
+timeline(path, rules)                       → list of items      tool calls and kept machines' moves, in the order written
 
 story: { id, who, key, tool, rule, args, status, asked_at, approved_by, denied_by, started_at, ended_at,
          result, reason, resolved_by }
@@ -88,13 +89,14 @@ status: as the gate's: waiting, allowed, denied, started, done, failed
 ## The Python names
 ```python
 from uncode import keeper
-from uncode.toolbox import toolbox, history, ToolboxError
+from uncode.toolbox import toolbox, history, timeline, ToolboxError
 keeper.open_log(path)                           # the log must be there first; the toolbox does not create it
 box = toolbox(path, rules, who, {name: {"fn": f, "rule": "free", "attempts": 3, "wait_ms": 100}})
 box.ask(tool, args=None, key=None, at=None) -> id      box.run(id, at=None) -> story
 box.call(tool, args=None, key=None, at=None) -> story  box.run_allowed(limit=2, at=None) -> [story]
 box.story(key_or_id) -> story   box.history() -> [story]     box.stuck() -> [story]    history(path, rules, who=None) -> [story]
 ```
+`timeline(path, rules)` (added 29 Nov 2026) gives everything in the log in the order it was written, tool calls and the moves of kept machines on one list: each item has `when`, `who`, `kind` and `id` (the request it is about), and by kind `asked` (tool, key, rule), `approved`, `denied`, `checked` (passed), `started`, `done` (result), `failed` (reason), `resolved` (done or failed: a person's word on a call left started), `moved` (machine, event, state) or `request` (what, rule: anything else, a slip taken in, say). Python, TypeScript (`timeline`) and Go (`Timeline`) give the same items for the same log (`fixture-timeline-log.json`, `fixture-timeline.json`). The second, third and fourth outside users each wrote this by hand.
 A story's fields: `id`, `who`, `key` (text or None), `tool`, `rule`, `args`, `status`, `asked_at`, `approved_by` (a list: a rule may need several approvers), `denied_by` (one name or None: one denial is final), `started_at`, `ended_at`, `result`, `reason` (text or None), `resolved_by` (one name or None). Times are text like `2026-11-29T10:00:00Z`.
 `stuck()` lists the calls left started by a process that is no longer running. A call that a live process on this machine is running right now is busy, not stuck, and is not listed (`keeper.running`); one started on another machine cannot be told and is listed. Until 29 Nov 2026 every started call was listed, and two programs on one log raised false alarms about each other's calls.
 The note names a process, not a thread: a thread that ends while running a call, inside a process that goes on (a Node.js worker that calls `process.exit`, say), leaves a note that says busy until that process ends. Python threads cannot be ended that way; a Go goroutine that ends removes its note.

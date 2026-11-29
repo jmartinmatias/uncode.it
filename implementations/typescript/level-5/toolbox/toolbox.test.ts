@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { head } from '../../level-1/chain/index';
 import { start as gateStart } from '../../level-3/gate/index';
 import * as keeper from '../../level-4/keeper/index';
-import { toolbox, history, ToolboxError, Rules, Tool, LEFT_STARTED } from './index';
+import { toolbox, history, timeline, ToolboxError, Rules, Tool, LEFT_STARTED } from './index';
 
 let passed = 0;
 let failed = 0;
@@ -249,6 +249,13 @@ async function run() {
     const read = (await box.call('publish', 1, 'p')).status === 'done' && ran.length === 1;
     return early && said[0].includes("'publish' is refused now: the release is in preparing, not publishing") && said[1] === said[0] &&
       said[2].includes("'note' is refused now: its onlyIf says no") && kept && done && read;
+  });
+
+  await test('timeline: tool calls and machine moves in order, the same as in Python', async () => {
+    const got = timeline(join(FIXTURE, 'fixture-timeline-log.json'), RULES);
+    const want = JSON.parse(readFileSync(join(FIXTURE, 'fixture-timeline.json'), 'utf8'));
+    const norm = (x: unknown): string => JSON.stringify(x, (_k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
+    return norm(got) === norm(want);
   });
 
   await test('an unknown tool option is refused, not dropped', async () => {

@@ -99,6 +99,64 @@ export function history(path: string, rules: Rules, who?: string): Story[] {
   return [...out.values()];
 }
 
+/** One thing that happened, in the order it was written (see timeline). */
+export type TimelineItem = { when: string; who: string; kind: string; id: string; [field: string]: unknown };
+
+/** Everything that happened, in the order it was written: tool calls and the moves of kept machines on
+ *  one list. The same items as the Python and Go toolboxes give for the same log (fixture-timeline.json):
+ *  asked (tool, key, rule), approved, denied, checked (passed), started, done (result), failed (reason),
+ *  resolved (done or failed), moved (machine, event, state), request (what, rule). Added 29 Nov 2026. */
+export function timeline(path: string, rules: Rules): TimelineItem[] {
+  const log = guard(() => keeper.load(path));
+  const calls = new Map<string, { tool: string; key: string | null }>();
+  const moves = new Map<string, { machine: string; event: unknown }>();
+  const out: TimelineItem[] = [];
+  for (const link of log) {
+    const e = link.entry as { who: string; when: string; what: string; rule: string; detail?: Record<string, unknown> };
+    const d = e.detail;
+    if (!d || typeof d !== 'object') continue;
+    const kind = d.kind, rid = link.seal;
+    if (kind === 'request') {
+      const data = d.data as Record<string, unknown> | null;
+      if (data && typeof data === 'object' && typeof data.tool === 'string') {
+        calls.set(rid, { tool: data.tool, key: (data.key as string | null) ?? null });
+        out.push({ when: e.when, who: e.who, kind: 'asked', id: rid, tool: data.tool, key: (data.key as string | null) ?? null, rule: e.rule });
+      } else if (data && typeof data === 'object' && typeof data.machine === 'string') {
+        moves.set(rid, { machine: data.machine, event: data.event ?? null });
+      } else {
+        out.push({ when: e.when, who: e.who, kind: 'request', id: rid, what: e.what, rule: e.rule });
+      }
+      continue;
+    }
+    const ref = d.ref as string;
+    const move = moves.get(ref);
+    if (move) {
+      if (kind === 'done') {
+        const r = Array.isArray(d.result) ? d.result[0] : d.result;
+        const state = r && typeof r === 'object' ? (r as { state?: unknown }).state ?? null : null;
+        out.push({ when: e.when, who: e.who, kind: 'moved', id: ref, machine: move.machine, event: move.event, state });
+      }
+      continue;
+    }
+    const item: TimelineItem = { when: e.when, who: e.who, kind: '', id: ref, ...(calls.get(ref) ?? {}) };
+    if (kind === 'approval' || kind === 'denial') item.kind = kind === 'approval' ? 'approved' : 'denied';
+    else if (kind === 'check') { item.kind = 'checked'; item.passed = d.passed; }
+    else if (kind === 'start') item.kind = 'started';
+    else if (kind === 'done') {
+      const result = 'result' in d ? (Array.isArray(d.result) ? d.result[0] : d.result) : null;
+      if (result && typeof result === 'object' && !Array.isArray(result) && Object.keys(result).sort().join() === 'found,resolved_by') {
+        item.kind = 'resolved'; item.done = (result as { found: unknown }).found;
+      } else { item.kind = 'done'; item.result = result ?? null; }
+    } else if (kind === 'failure') {
+      const reason = String(d.reason ?? '');
+      if (reason.startsWith('resolved by ') && reason.includes(': ')) { item.kind = 'resolved'; item.failed = reason.slice(reason.indexOf(': ') + 2); }
+      else { item.kind = 'failed'; item.reason = reason; }
+    } else continue;
+    out.push(item);
+  }
+  return out;
+}
+
 /** A toolbox for `who` on the keeper log at `path` (made with the keeper's init). */
 export function toolbox(path: string, rules: Rules, who: string, tools: Record<string, Tool>): Toolbox {
   if (typeof who !== 'string' || !who) throw new ToolboxError("toolbox: who is the asker's name");
@@ -222,4 +280,4 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   };
 }
 
-export default { toolbox, history, ToolboxError };
+export default { toolbox, history, timeline, ToolboxError };

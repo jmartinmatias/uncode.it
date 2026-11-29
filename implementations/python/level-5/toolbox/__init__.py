@@ -26,7 +26,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
-__all__ = ["ToolboxError", "Toolbox", "toolbox", "history", "keeper"]
+__all__ = ["timeline", "ToolboxError", "Toolbox", "toolbox", "history", "keeper"]
 
 _spec = importlib.util.spec_from_file_location(
     "toolbox_keeper",
@@ -271,6 +271,72 @@ def history(path: str, rules: Dict[str, Any], who: Optional[str] = None) -> List
             if reason.startswith("resolved by ") and ": " in reason:
                 story["resolved_by"] = reason[len("resolved by "):].split(": ", 1)[0]
     return list(out.values())
+
+
+def timeline(path: str, rules: Dict[str, Any]) -> List[dict]:
+    """Everything that happened, in the order it was written: tool calls and the moves of kept
+    machines on one list. Each item has `when`, `who` (who wrote it), `kind` and `id` (the request it
+    is about), and, by kind:
+      asked     a tool call was asked for: tool, key, rule
+      approved, denied, checked (with passed)    a person answered it: tool, key
+      started, done (with result), failed (with reason)    the call was carried out: tool, key
+      resolved  a person said how a call left started ended: tool, key, done or failed
+      moved     a kept machine accepted an event: machine, event, state
+      request   a request that is neither (a slip taken in, a plain request): what, rule
+    Added 29 Nov 2026: the second, third and fourth outside users each wrote this by hand."""
+    log = Toolbox._guard(lambda: keeper.load(path))
+    calls: Dict[str, dict] = {}
+    moves: Dict[str, dict] = {}
+    out: List[dict] = []
+    for link in log:
+        e = link["entry"]
+        d = e.get("detail") if isinstance(e, dict) else None
+        if not isinstance(d, dict):
+            continue
+        kind = d.get("kind")
+        if kind == "request":
+            data, rid = d.get("data"), link["seal"]
+            if isinstance(data, dict) and isinstance(data.get("tool"), str):
+                calls[rid] = {"tool": data["tool"], "key": data.get("key")}
+                out.append({"when": e["when"], "who": e["who"], "kind": "asked", "id": rid, "tool": data["tool"],
+                            "key": data.get("key"), "rule": e["rule"]})
+            elif isinstance(data, dict) and isinstance(data.get("machine"), str):
+                moves[rid] = {"machine": data["machine"], "event": data.get("event")}
+            else:
+                out.append({"when": e["when"], "who": e["who"], "kind": "request", "id": rid, "what": e["what"], "rule": e["rule"]})
+            continue
+        ref = d.get("ref")
+        if ref in moves:
+            if kind == "done":
+                result = d.get("result") if isinstance(d.get("result"), dict) else {}
+                out.append({"when": e["when"], "who": e["who"], "kind": "moved", "id": ref, "machine": moves[ref]["machine"],
+                            "event": moves[ref]["event"], "state": result.get("state")})
+            continue
+        item = {"when": e["when"], "who": e["who"], "id": ref}
+        if ref in calls:
+            item.update(calls[ref])
+        if kind in ("approval", "denial"):
+            item["kind"] = "approved" if kind == "approval" else "denied"
+        elif kind == "check":
+            item["kind"], item["passed"] = "checked", d.get("passed")
+        elif kind == "start":
+            item["kind"] = "started"
+        elif kind == "done":
+            result = d.get("result")
+            if isinstance(result, dict) and set(result) == {"resolved_by", "found"}:
+                item["kind"], item["done"] = "resolved", result["found"]
+            else:
+                item["kind"], item["result"] = "done", result
+        elif kind == "failure":
+            reason = d.get("reason") or ""
+            if reason.startswith("resolved by ") and ": " in reason:
+                item["kind"], item["failed"] = "resolved", reason.split(": ", 1)[1]
+            else:
+                item["kind"], item["reason"] = "failed", reason
+        else:
+            continue
+        out.append(item)
+    return out
 
 
 def toolbox(path: str, rules: Dict[str, Any], who: str, tools: Dict[str, Dict[str, Any]]) -> Toolbox:

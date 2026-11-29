@@ -1,0 +1,165 @@
+[
+ {
+  "id": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a",
+  "key": "n1",
+  "kind": "asked",
+  "rule": "free",
+  "tool": "note",
+  "when": "2026-11-29T10:00:00Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a",
+  "key": "n1",
+  "kind": "started",
+  "tool": "note",
+  "when": "2026-11-29T10:00:00Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "f8229c5f4f3d7096aa3856e3cfc54f91bf63f5f8dfc114a9483f15cf768bb78a",
+  "key": "n1",
+  "kind": "done",
+  "result": {
+   "did": {
+    "n": 1
+   }
+  },
+  "tool": "note",
+  "when": "2026-11-29T10:00:00Z",
+  "who": "agent:a"
+ },
+ {
+  "event": "GO",
+  "id": "4da2660774e5be32dff1c85a5dddc4f10529dd804ca789b1d6d3ea1779efdf3d",
+  "kind": "moved",
+  "machine": "job",
+  "state": "acting",
+  "when": "2026-11-29T10:00:01Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+  "key": "p1",
+  "kind": "asked",
+  "rule": "money",
+  "tool": "pay",
+  "when": "2026-11-29T10:00:02Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+  "key": "p1",
+  "kind": "approved",
+  "tool": "pay",
+  "when": "2026-11-29T10:00:03Z",
+  "who": "person:ana"
+ },
+ {
+  "id": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+  "key": "p1",
+  "kind": "started",
+  "tool": "pay",
+  "when": "2026-11-29T10:00:04Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "df7fcb582b3cc507acc7df64c8e7798b1f8292a0b49e1a9a8f2a5dc413b9fe83",
+  "key": "p1",
+  "kind": "done",
+  "result": {
+   "paid": {
+    "to": "bob"
+   }
+  },
+  "tool": "pay",
+  "when": "2026-11-29T10:00:04Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460",
+  "key": "b1",
+  "kind": "asked",
+  "rule": "free",
+  "tool": "bad",
+  "when": "2026-11-29T10:00:05Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460",
+  "key": "b1",
+  "kind": "started",
+  "tool": "bad",
+  "when": "2026-11-29T10:00:05Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "e4655d4fb36ff0af9651e9b5e22f775986482129db95b2d8a0c3a573eec1d460",
+  "key": "b1",
+  "kind": "failed",
+  "reason": "division by zero",
+  "tool": "bad",
+  "when": "2026-11-29T10:00:05Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "37d30acb12d1631882885e0621640ec71add28a01187ab2abc996111d7c220b4",
+  "key": "p2",
+  "kind": "asked",
+  "rule": "money",
+  "tool": "pay",
+  "when": "2026-11-29T10:00:06Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "37d30acb12d1631882885e0621640ec71add28a01187ab2abc996111d7c220b4",
+  "key": "p2",
+  "kind": "denied",
+  "tool": "pay",
+  "when": "2026-11-29T10:00:07Z",
+  "who": "person:ana"
+ },
+ {
+  "id": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61",
+  "key": "n2",
+  "kind": "asked",
+  "rule": "free",
+  "tool": "note",
+  "when": "2026-11-29T10:00:08Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61",
+  "key": "n2",
+  "kind": "started",
+  "tool": "note",
+  "when": "2026-11-29T10:00:09Z",
+  "who": "agent:a"
+ },
+ {
+  "done": "it is there",
+  "id": "e03dfddf138eb1d19451893edd0eaab73f0d777bc7a76f646b4dfa7d5ddfad61",
+  "key": "n2",
+  "kind": "resolved",
+  "tool": "note",
+  "when": "2026-11-29T10:00:10Z",
+  "who": "agent:a"
+ },
+ {
+  "id": "5f383a5933980a3afce88b8b0347ca241fe8ed56914e87f4103d7df324d787ac",
+  "kind": "request",
+  "rule": "free",
+  "what": "plain request",
+  "when": "2026-11-29T10:00:11Z",
+  "who": "agent:b"
+ },
+ {
+  "event": "DONE",
+  "id": "f6446d62ad723462844082d3f0114b68f71d1943c9dbcefc82b8030d445086b4",
+  "kind": "moved",
+  "machine": "job",
+  "state": "done",
+  "when": "2026-11-29T10:00:12Z",
+  "who": "agent:a"
+ }
+]

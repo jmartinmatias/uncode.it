@@ -452,3 +452,81 @@ func History(path string, rules gate.Rules, who string) ([]Story, error) {
 	}
 	return out, nil
 }
+
+// Timeline gives everything that happened, in the order it was written: tool calls and the moves of
+// kept machines on one list, the same items as the Python and TypeScript toolboxes give for the same
+// log (fixture-timeline.json). Each item has when, who, kind and id, and by kind: asked (tool, key,
+// rule), approved, denied, checked (passed), started, done (result), failed (reason), resolved (done
+// or failed), moved (machine, event, state), request (what, rule). Added 29 Nov 2026.
+func Timeline(path string, rules gate.Rules) ([]map[string]any, error) {
+	log, err := keeper.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	type call struct{ tool, key any }
+	type move struct{ machine, event any }
+	calls, moves := map[string]call{}, map[string]move{}
+	out := []map[string]any{}
+	for _, link := range log {
+		e, _ := link.Entry.(map[string]any)
+		d, _ := e["detail"].(map[string]any)
+		if d == nil {
+			continue
+		}
+		kind, _ := d["kind"].(string)
+		if kind == "request" {
+			data, _ := d["data"].(map[string]any)
+			if tool, ok := data["tool"].(string); ok {
+				calls[link.Seal] = call{tool, data["key"]}
+				out = append(out, map[string]any{"when": e["when"], "who": e["who"], "kind": "asked", "id": link.Seal, "tool": tool, "key": data["key"], "rule": e["rule"]})
+			} else if machine, ok := data["machine"].(string); ok {
+				moves[link.Seal] = move{machine, data["event"]}
+			} else {
+				out = append(out, map[string]any{"when": e["when"], "who": e["who"], "kind": "request", "id": link.Seal, "what": e["what"], "rule": e["rule"]})
+			}
+			continue
+		}
+		ref, _ := d["ref"].(string)
+		if mv, ok := moves[ref]; ok {
+			if kind == "done" {
+				result, _ := d["result"].(map[string]any)
+				out = append(out, map[string]any{"when": e["when"], "who": e["who"], "kind": "moved", "id": ref, "machine": mv.machine, "event": mv.event, "state": result["state"]})
+			}
+			continue
+		}
+		item := map[string]any{"when": e["when"], "who": e["who"], "id": ref}
+		if c, ok := calls[ref]; ok {
+			item["tool"], item["key"] = c.tool, c.key
+		}
+		switch kind {
+		case "approval":
+			item["kind"] = "approved"
+		case "denial":
+			item["kind"] = "denied"
+		case "check":
+			item["kind"], item["passed"] = "checked", d["passed"]
+		case "start":
+			item["kind"] = "started"
+		case "done":
+			result, _ := d["result"].(map[string]any)
+			if _, by := result["resolved_by"]; by && len(result) == 2 {
+				if found, ok := result["found"]; ok {
+					item["kind"], item["done"] = "resolved", found
+					break
+				}
+			}
+			item["kind"], item["result"] = "done", d["result"]
+		case "failure":
+			reason, _ := d["reason"].(string)
+			if i := strings.Index(reason, ": "); strings.HasPrefix(reason, "resolved by ") && i >= 0 {
+				item["kind"], item["failed"] = "resolved", reason[i+2:]
+			} else {
+				item["kind"], item["reason"] = "failed", reason
+			}
+		default:
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}

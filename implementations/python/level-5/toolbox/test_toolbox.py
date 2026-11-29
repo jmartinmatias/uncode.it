@@ -510,3 +510,15 @@ box.call("slow", None, key="k")
         if child.poll() is None:
             child.kill()
             child.wait()
+
+
+def test_timeline_is_tool_calls_and_machine_moves_in_order_the_same_in_every_language():
+    import json
+    with open(os.path.join(FIXTURE, "fixture-rules.json")) as fh:
+        rules = json.load(fh)
+    got = t.timeline(os.path.join(FIXTURE, "fixture-timeline-log.json"), rules)
+    with open(os.path.join(FIXTURE, "fixture-timeline.json")) as fh:
+        assert got == json.load(fh)
+    assert [i["kind"] for i in got] == ["asked", "started", "done", "moved", "asked", "approved", "started", "done",
+                                       "asked", "started", "failed", "asked", "denied", "asked", "started", "resolved",
+                                       "request", "moved"]
