@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 320 definitions and 780 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 331 definitions and 788 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1320,7 +1320,7 @@ Theorems:
 
 ## Level 3: gate, state-machine, queue, worker
 
-`import Uncode.Level3`, namespace `Uncode.L3`. 46 definitions, 83 theorems.
+`import Uncode.Level3`, namespace `Uncode.L3`. 57 definitions, 91 theorems.
 
 
 ### gate
@@ -1493,6 +1493,32 @@ Theorems:
 - `worker_a_limit_of_zero_runs_nothing`: A limit of zero runs nothing, ever: no task begins, none completes, none fails.
 - `worker_task_attempts`: One task is tried at least once and at most `retries + 1` times.
 - Without a sentence (the name says it, or it is a helper step): `wSettle_active`, `wSettle_total`, `wStep_total`, `wSubmitted_cons`
+
+### cache: remember with expiry, and forget the least recently used
+
+
+Definitions:
+
+- `CEntry`: One entry: key, value, and the last time it is still good (none: never expires).
+- `cLive`: Whether an entry is still good at time `now`: it expires once `now` is past its time.
+- `cFind`
+- `cDrop`
+- `cGet`: `get`: the value of a good entry, which becomes the most recent; an expired one is forgotten.
+- `cSet`: `set`: the entry becomes the most recent; a new key on a full cache forgets the least recent.
+- `cHas`: `has`: whether a good entry is there; an expired one is forgotten.
+- `cDelete`: `delete`: forgets the key, and says whether it was there.
+- `COp`: What can be done to a cache, with the time it is done at.
+- `cStep`
+- `cRun`
+
+Theorems:
+
+- `cache_never_over_the_limit`: A cache never holds more than its size, whatever is done to it.
+- `cache_expired_is_never_given`: A value that has expired is never given: a get gives a value only from an entry still good.
+- `cache_get_after_set`: What was just set is there: a get right after a set, while the entry is good, gives the value set (for a cache of size at least one).
+- `cache_deleted_misses`: After a delete the key misses, whatever it held.
+- `cache_keys_are_unique`: Each key is in the cache at most once.
+- Without a sentence (the name says it, or it is a helper step): `cDrop_length_le`, `cFind_some_drop_lt`, `cFind_drop_self`
 
 ## Level 4: keeper
 

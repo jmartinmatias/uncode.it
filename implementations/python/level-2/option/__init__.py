@@ -25,6 +25,10 @@ class Some(Generic[T]):
     def __repr__(self) -> str:
         return f"Some({self.value!r})"
 
+    def __bool__(self) -> bool:
+        """A value is there: a yes, whatever it holds, Some(0) and Some(None) too."""
+        return True
+
 
 @dataclass(frozen=True)
 class Nothing:
@@ -32,6 +36,12 @@ class Nothing:
 
     def __repr__(self) -> str:
         return "Nothing"
+
+    def __bool__(self) -> bool:
+        """Nothing is a no, so that `if cache.get(key):` asks what it seems to ask. Until 29 Nov
+        2026 Nothing was truthy like any object, and a miss read as a hit; the same was changed
+        for Err on 25 Nov 2026, at the owner's word (BUGS row 199)."""
+        return False
 
 
 # One pair of classes, however often this file is loaded (see the result brick: bricks load each

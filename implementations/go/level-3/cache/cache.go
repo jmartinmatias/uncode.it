@@ -77,6 +77,9 @@ type Options[K comparable, V any] struct {
 	DefaultTTLMs int
 	// OnEvict is called when an item is evicted due to LRU overflow.
 	OnEvict func(K, V)
+	// Now is the clock the cache reads; time.Now when left out. For tests, and for a program that
+	// keeps its own time (added 29 Nov 2026).
+	Now func() time.Time
 }
 
 // New creates a ready-to-use Cache.
@@ -85,7 +88,7 @@ func New[K comparable, V any](opts ...Options[K, V]) *Cache[K, V] {
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	return &Cache[K, V]{
+	c := &Cache[K, V]{
 		items:      make(map[K]*lruNode[K, V]),
 		maxSize:    o.MaxSize,
 		defaultTTL: time.Duration(o.DefaultTTLMs) * time.Millisecond,
@@ -93,6 +96,10 @@ func New[K comparable, V any](opts ...Options[K, V]) *Cache[K, V] {
 		subs:       make(map[string][]subscription[K, V]),
 		now:        time.Now,
 	}
+	if o.Now != nil {
+		c.now = o.Now
+	}
+	return c
 }
 
 // Get retrieves a value. Returns (value, true) on hit, (zero, false) on miss.

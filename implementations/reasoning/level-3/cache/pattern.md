@@ -54,3 +54,11 @@ The `wrap` operation: instead of manually checking the cache each time, wrap you
 
 ## Antidote
 Caching assumes the past answer is still valid. In rapidly changing domains (breaking news, real-time markets, evolving conversations), caching creates dangerous confidence in stale conclusions. Also, caching error results can prevent recovery — if you cache Err("service down"), you'll keep serving that error even after the service recovers. Be thoughtful about what deserves caching and what deserves fresh derivation every time.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level3.lean` (`cache_*`) on a model; implementations are tested against them.
+- **Never keep more than you have room for.** When something new comes and the shelf is full, the thing untouched longest goes.
+- **Never hand out what has gone stale.**
+- **What you just put away is there when you reach for it,** while it is still good.
+- **What you threw away is gone.**
+- **One place per thing.**

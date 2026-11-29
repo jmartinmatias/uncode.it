@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 64,
-  "theorems": 780,
-  "definitions": 320,
+  "bricks": 65,
+  "theorems": 788,
+  "definitions": 331,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -10870,6 +10870,242 @@
    "used_by": [
     "L5/toolbox"
    ]
+  },
+  {
+   "id": "L3/cache",
+   "level": "3",
+   "file": "Uncode/Level3.lean",
+   "title": "cache",
+   "plain": "Remember with expiry, and forget the least recently used",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "CEntry",
+     "full": "Uncode.L3.CEntry",
+     "says": "One entry: key, value, and the last time it is still good (none: never expires).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "cLive",
+     "full": "Uncode.L3.cLive",
+     "says": "Whether an entry is still good at time `now`: it expires once `now` is past its time.",
+     "uses": [
+      "Uncode.L3.CEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cFind",
+     "full": "Uncode.L3.cFind",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cDrop",
+     "full": "Uncode.L3.cDrop",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cGet",
+     "full": "Uncode.L3.cGet",
+     "says": "`get`: the value of a good entry, which becomes the most recent; an expired one is forgotten.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cLive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cSet",
+     "full": "Uncode.L3.cSet",
+     "says": "`set`: the entry becomes the most recent; a new key on a full cache forgets the least recent.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cHas",
+     "full": "Uncode.L3.cHas",
+     "says": "`has`: whether a good entry is there; an expired one is forgotten.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cLive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cDelete",
+     "full": "Uncode.L3.cDelete",
+     "says": "`delete`: forgets the key, and says whether it was there.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "COp",
+     "full": "Uncode.L3.COp",
+     "says": "What can be done to a cache, with the time it is done at.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "cStep",
+     "full": "Uncode.L3.cStep",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.COp",
+      "Uncode.L3.cDelete",
+      "Uncode.L3.cGet",
+      "Uncode.L3.cHas",
+      "Uncode.L3.cSet"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "cRun",
+     "full": "Uncode.L3.cRun",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.COp",
+      "Uncode.L3.cStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cDrop_length_le",
+     "full": "Uncode.L3.cDrop_length_le",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cFind_some_drop_lt",
+     "full": "Uncode.L3.cFind_some_drop_lt",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cache_never_over_the_limit",
+     "full": "Uncode.L3.cache_never_over_the_limit",
+     "says": "A cache never holds more than its size, whatever is done to it.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.COp",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cDrop_length_le",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cFind_some_drop_lt",
+      "Uncode.L3.cGet",
+      "Uncode.L3.cHas",
+      "Uncode.L3.cLive",
+      "Uncode.L3.cRun",
+      "Uncode.L3.cSet",
+      "Uncode.L3.cStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cache_expired_is_never_given",
+     "full": "Uncode.L3.cache_expired_is_never_given",
+     "says": "A value that has expired is never given: a get gives a value only from an entry still good.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cGet",
+      "Uncode.L3.cLive"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cFind_drop_self",
+     "full": "Uncode.L3.cFind_drop_self",
+     "says": "",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cache_get_after_set",
+     "full": "Uncode.L3.cache_get_after_set",
+     "says": "What was just set is there: a get right after a set, while the entry is good, gives the value set (for a cache of size at least one).",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cFind_drop_self",
+      "Uncode.L3.cGet",
+      "Uncode.L3.cLive",
+      "Uncode.L3.cSet"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cache_deleted_misses",
+     "full": "Uncode.L3.cache_deleted_misses",
+     "says": "After a delete the key misses, whatever it held.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.cDelete",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cFind_drop_self",
+      "Uncode.L3.cGet",
+      "Uncode.L3.cLive"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "cache_keys_are_unique",
+     "full": "Uncode.L3.cache_keys_are_unique",
+     "says": "Each key is in the cache at most once.",
+     "uses": [
+      "Uncode.L3.CEntry",
+      "Uncode.L3.COp",
+      "Uncode.L3.cDrop",
+      "Uncode.L3.cFind",
+      "Uncode.L3.cGet",
+      "Uncode.L3.cHas",
+      "Uncode.L3.cLive",
+      "Uncode.L3.cRun",
+      "Uncode.L3.cSet",
+      "Uncode.L3.cStep"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
   },
   {
    "id": "L4/keeper",

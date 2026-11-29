@@ -562,3 +562,10 @@ class TestProvedLaws:
         ):
             with pytest.raises(TypeError):
                 call()
+
+
+def test_nothing_is_a_no_and_some_is_a_yes_whatever_it_holds():
+    """Until 29 Nov 2026 Nothing was truthy like any object, so `if cache.get(key):` read a miss as a
+    hit. The same was changed for Err on 25 Nov 2026 at the owner's word (BUGS row 199)."""
+    assert not NOTHING and not Nothing()
+    assert some(0) and some(None) and some(False) and some("")

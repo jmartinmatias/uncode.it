@@ -1,6 +1,7 @@
 //! uncode.it level 3 in Rust, started. One module per primitive; each may use the levels below.
 //! Specs: `specs/level-3/<name>/SPEC.md`. Proofs: `proofs/lean/Uncode/Level3.lean`.
 
+pub mod cache;
 pub mod gate;
 pub mod queue;
 pub mod state_machine;

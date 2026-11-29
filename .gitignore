@@ -22,3 +22,4 @@ scripts/slips_diff_go/slips_diff_go
 scripts/clock_diff_go/clock_diff_go
 scripts/queue_diff_go/queue_diff_go
 scripts/worker_diff_go/worker_diff_go
+scripts/cache_diff_go/cache_diff_go

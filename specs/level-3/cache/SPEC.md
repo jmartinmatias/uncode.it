@@ -44,3 +44,33 @@ Events: 'hit', 'miss', 'set', 'evict', 'expire'
 - Cache is in-memory, not persistent across restarts
 - Thread-safe: concurrent get/set handled correctly
 - delete returns true if key existed, false if not
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`cache_*` in `proofs/lean/Uncode/Level3.lean`) on a model: entries kept least
+recently used first, time a number given with every operation, an entry good while the time has not
+passed its expiry. The code is tested against these rules, not proved.
+- **A cache never holds more than its size,** whatever is done to it.
+- **An expired value is never given:** a get gives a value only from an entry still good.
+- **What was just set is there:** a get right after a set, while the entry is good, gives the value.
+- **After a delete the key misses.**
+- **Each key is held at most once.**
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/cache_diff.py` runs the model's definitions, through Lean's interpreter
+(`proofs/lean/diff/CacheDiff.lean`), beside the cache in Python, TypeScript and Go, each on a clock
+the test sets (Python: the module's clock replaced; TypeScript: `Date.now` replaced; Go: the new
+`Options.Now`). A size of 1 to 4, up to 16 gets, has, sets (with or without an expiry), deletes and
+clears on six keys. After every operation, what it answered and which keys are held, least recently
+used first, must agree. In the test suite: 600 cases, about 4,900 operations, all three agree, the
+exact moment of expiry included. Four faults planted in the Python cache were caught: expiring one
+tick early (21 of 600 cases disagreed), an update not making the key the most recent (70), a get
+not making it the most recent (29), the wrong entry evicted (60).
+
+### Choices made where this spec was silent (written down 29 Nov 2026; the three languages already agreed)
+- **`has` is not a use:** it does not make the key the most recent; only `get` and `set` do.
+- **`size` counts the entries not yet found expired;** an expired entry goes when it is next read.
+- **`delete` says whether the key was there,** expired or not.
+- **An entry is good up to and including its expiry time,** and gone after it.
+- **Python's `get` gives an option, and a miss (`Nothing`) is now a no** in an `if`: until 29 Nov 2026
+  it was truthy, so `if cache.get(key):` read a miss as a hit (BUGS row 208).
+

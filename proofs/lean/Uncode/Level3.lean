@@ -1721,4 +1721,231 @@ theorem worker_task_attempts {α ε : Type} (retries : Nat) (outs : Nat → Exce
 
 end worker
 
+/-! ## cache: remember with expiry, and forget the least recently used
+
+A cache holds entries in the order they were last used, the least recently used first. An entry
+has a key, a value and maybe a time after which it has expired; time is a number given with every
+operation. Setting a key that is there updates it and makes it the most recent; setting a new key
+on a full cache forgets the least recently used one. A get of an entry that has expired misses and
+forgets it. Written from the spec and the code; where the spec was silent the code was followed:
+`has` does not count as a use, `size` counts entries not yet found expired, and `delete` says
+whether the key was there, expired or not.
+-/
+
+section cache
+
+/-- One entry: key, value, and the last time it is still good (none: never expires). -/
+structure CEntry where
+  key : Nat
+  value : Nat
+  exp : Option Nat
+  deriving DecidableEq, Repr
+
+/-- Whether an entry is still good at time `now`: it expires once `now` is past its time. -/
+def cLive (now : Nat) (e : CEntry) : Bool :=
+  match e.exp with
+  | none => true
+  | some u => decide (now ≤ u)
+
+def cFind (s : List CEntry) (k : Nat) : Option CEntry := s.find? (·.key == k)
+
+def cDrop (s : List CEntry) (k : Nat) : List CEntry := s.filter (·.key != k)
+
+/-- `get`: the value of a good entry, which becomes the most recent; an expired one is forgotten. -/
+def cGet (now : Nat) (s : List CEntry) (k : Nat) : List CEntry × Option Nat :=
+  match cFind s k with
+  | none => (s, none)
+  | some e => if cLive now e then (cDrop s k ++ [e], some e.value) else (cDrop s k, none)
+
+/-- `set`: the entry becomes the most recent; a new key on a full cache forgets the least recent. -/
+def cSet (cap : Nat) (s : List CEntry) (k v : Nat) (exp : Option Nat) : List CEntry :=
+  match cFind s k with
+  | some _ => cDrop s k ++ [⟨k, v, exp⟩]
+  | none => let s' := s ++ [⟨k, v, exp⟩]; if s'.length > cap then s'.drop 1 else s'
+
+/-- `has`: whether a good entry is there; an expired one is forgotten. Not a use. -/
+def cHas (now : Nat) (s : List CEntry) (k : Nat) : List CEntry × Bool :=
+  match cFind s k with
+  | none => (s, false)
+  | some e => if cLive now e then (s, true) else (cDrop s k, false)
+
+/-- `delete`: forgets the key, and says whether it was there. -/
+def cDelete (s : List CEntry) (k : Nat) : List CEntry × Bool := (cDrop s k, (cFind s k).isSome)
+
+/-- What can be done to a cache, with the time it is done at. -/
+inductive COp where
+  | get (now k : Nat)
+  | set (k v : Nat) (exp : Option Nat)
+  | has (now k : Nat)
+  | delete (k : Nat)
+  | clear
+
+def cStep (cap : Nat) (s : List CEntry) : COp → List CEntry
+  | .get now k => (cGet now s k).1
+  | .set k v u => cSet cap s k v u
+  | .has now k => (cHas now s k).1
+  | .delete k => (cDelete s k).1
+  | .clear => []
+
+def cRun (cap : Nat) (s : List CEntry) (ops : List COp) : List CEntry := ops.foldl (cStep cap) s
+
+theorem cDrop_length_le (s : List CEntry) (k : Nat) : (cDrop s k).length ≤ s.length := List.length_filter_le _ _
+
+theorem cFind_some_drop_lt (s : List CEntry) (k : Nat) (e : CEntry) (h : cFind s k = some e) :
+    (cDrop s k).length + 1 ≤ s.length := by
+  have hm : e ∈ s := List.mem_of_find?_eq_some (by simpa [cFind] using h)
+  have hk : (e.key == k) = true := List.find?_some (p := fun x : CEntry => x.key == k) (by simpa [cFind] using h)
+  unfold cDrop
+  have : (s.filter (·.key != k)).length < s.length := by
+    apply List.length_filter_lt_length_iff_exists.mpr
+    exact ⟨e, hm, by simp_all⟩
+  omega
+
+/-- A cache never holds more than its size, whatever is done to it. -/
+theorem cache_never_over_the_limit (cap : Nat) (ops : List COp) (s : List CEntry) (h : s.length ≤ cap) :
+    (cRun cap s ops).length ≤ cap := by
+  induction ops generalizing s with
+  | nil => exact h
+  | cons op rest ih =>
+    apply ih
+    cases op with
+    | get now k =>
+      show (cGet now s k).1.length ≤ cap
+      unfold cGet; split
+      · exact h
+      · next e he => split
+                     · simp; have := cFind_some_drop_lt s k e he; omega
+                     · exact Nat.le_trans (cDrop_length_le s k) h
+    | set k v u =>
+      show (cSet cap s k v u).length ≤ cap
+      unfold cSet; split
+      · next e he => simp; have := cFind_some_drop_lt s k e he; omega
+      · simp only; split
+        · simp; omega
+        · simp_all
+    | has now k =>
+      show (cHas now s k).1.length ≤ cap
+      unfold cHas; split
+      · exact h
+      · split
+        · exact h
+        · exact Nat.le_trans (cDrop_length_le s k) h
+    | delete k => exact Nat.le_trans (cDrop_length_le s k) h
+    | clear => exact Nat.zero_le _
+
+/-- A value that has expired is never given: a get gives a value only from an entry still good. -/
+theorem cache_expired_is_never_given (now : Nat) (s : List CEntry) (k v : Nat) (h : (cGet now s k).2 = some v) :
+    ∃ e, cFind s k = some e ∧ cLive now e = true ∧ e.value = v := by
+  unfold cGet at h
+  split at h
+  · simp at h
+  · next e he =>
+    split at h
+    · next hl => exact ⟨e, he, hl, by simpa using h⟩
+    · simp at h
+
+theorem cFind_drop_self (s : List CEntry) (k : Nat) : cFind (cDrop s k) k = none := by
+  unfold cFind cDrop
+  rw [List.find?_eq_none]
+  intro x hx
+  have := (List.mem_filter.mp hx).2
+  simp_all
+
+/-- What was just set is there: a get right after a set, while the entry is good, gives the value set
+(for a cache of size at least one). -/
+theorem cache_get_after_set (cap now : Nat) (hc : 1 ≤ cap) (s : List CEntry) (k v : Nat) (u : Option Nat)
+    (hl : cLive now ⟨k, v, u⟩ = true) : (cGet now (cSet cap s k v u) k).2 = some v := by
+  have last : ∀ (t : List CEntry), cFind (t ++ [⟨k, v, u⟩]) k = some ⟨k, v, u⟩ ∨ (∃ e, cFind t k = some e) := by
+    intro t
+    unfold cFind
+    rw [List.find?_append]
+    cases h : t.find? (·.key == k) with
+    | some e => exact Or.inr ⟨e, rfl⟩
+    | none => left; simp
+  unfold cSet
+  split
+  · have hf : cFind (cDrop s k ++ [⟨k, v, u⟩]) k = some ⟨k, v, u⟩ := by
+      rcases last (cDrop s k) with h | ⟨e, he⟩
+      · exact h
+      · rw [cFind_drop_self] at he; cases he
+    unfold cGet; rw [hf]; simp [hl]
+  · next hn =>
+    simp only
+    have hf : cFind (s ++ [⟨k, v, u⟩]) k = some ⟨k, v, u⟩ := by
+      rcases last s with h | ⟨e, he⟩
+      · exact h
+      · rw [hn] at he; cases he
+    split
+    · next hlen =>
+      have hne : s ≠ [] := by intro e; simp [e] at hlen; omega
+      obtain ⟨x, xs, rfl⟩ := List.exists_cons_of_ne_nil hne
+      have hfx : cFind (xs ++ [⟨k, v, u⟩]) k = some ⟨k, v, u⟩ := by
+        unfold cFind at hn ⊢
+        simp only [List.find?_cons] at hn
+        split at hn
+        · cases hn
+        · rw [List.find?_append]; simp [hn]
+      simp only [List.cons_append, List.drop_succ_cons, List.drop_zero]
+      unfold cGet; rw [hfx]; simp [hl]
+    · unfold cGet; rw [hf]; simp [hl]
+
+/-- After a delete the key misses, whatever it held. -/
+theorem cache_deleted_misses (now : Nat) (s : List CEntry) (k : Nat) : (cGet now (cDelete s k).1 k).2 = none := by
+  unfold cGet cDelete; rw [cFind_drop_self]
+
+/-- Each key is in the cache at most once. -/
+theorem cache_keys_are_unique (cap : Nat) (ops : List COp) (s : List CEntry) (h : (s.map (·.key)).Nodup) :
+    ((cRun cap s ops).map (·.key)).Nodup := by
+  have dropNodup : ∀ (t : List CEntry) (k : Nat), (t.map (·.key)).Nodup → ((cDrop t k).map (·.key)).Nodup :=
+    fun t k ht => by unfold cDrop; exact ((List.filter_sublist (p := fun x => x.key != k) (l := t)).map (·.key)).nodup ht
+  have notIn : ∀ (t : List CEntry) (k : Nat), k ∉ (cDrop t k).map (·.key) := by
+    intro t k hk
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hk
+    have := (List.mem_filter.mp hx).2; simp at this
+  have addEnd : ∀ (t : List CEntry) (e : CEntry), (t.map (·.key)).Nodup → e.key ∉ t.map (·.key) →
+      ((t ++ [e]).map (·.key)).Nodup := by
+    intro t e ht hn
+    rw [List.map_append, List.nodup_append]
+    exact ⟨ht, by simp, by intro a ha b hb; simp at hb; subst hb; intro heq; exact hn (heq ▸ ha)⟩
+  induction ops generalizing s with
+  | nil => exact h
+  | cons op rest ih =>
+    apply ih
+    cases op with
+    | get now k =>
+      show ((cGet now s k).1.map (·.key)).Nodup
+      unfold cGet; split
+      · exact h
+      · next e he =>
+        have hek : e.key = k := by have := List.find?_some (p := fun x : CEntry => x.key == k) (by simpa [cFind] using he); simpa using this
+        split
+        · exact addEnd _ _ (dropNodup s k h) (hek ▸ notIn s k)
+        · exact dropNodup s k h
+    | set k v u =>
+      show ((cSet cap s k v u).map (·.key)).Nodup
+      unfold cSet; split
+      · exact addEnd _ ⟨k, v, u⟩ (dropNodup s k h) (notIn s k)
+      · next hn =>
+        have hnot : k ∉ s.map (·.key) := by
+          intro hk
+          obtain ⟨x, hx, hxk⟩ := List.mem_map.mp hk
+          unfold cFind at hn
+          rw [List.find?_eq_none] at hn
+          exact hn x hx (by simp [hxk])
+        have full := addEnd s ⟨k, v, u⟩ h hnot
+        simp only; split
+        · rw [List.map_drop]; exact full.sublist (List.drop_sublist _ _)
+        · exact full
+    | has now k =>
+      show ((cHas now s k).1.map (·.key)).Nodup
+      unfold cHas; split
+      · exact h
+      · split
+        · exact h
+        · exact dropNodup s k h
+    | delete k => exact dropNodup s k h
+    | clear => exact List.nodup_nil
+
+end cache
+
 end Uncode.L3
