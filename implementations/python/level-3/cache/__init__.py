@@ -21,6 +21,7 @@ import inspect
 import importlib.util
 import os
 import sys
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
@@ -84,6 +85,19 @@ CacheEventType = str   # 'hit' | 'miss' | 'set' | 'evict' | 'expire'
 F = TypeVar('F', bound=Callable)
 
 
+def _locked(method):
+    """Runs the method holding the cache's lock (reentrant, so a listener may use the cache).
+    Added 29 Nov 2026 (SPEC: "Thread-safe: concurrent get/set handled correctly"): with no lock,
+    two threads moving entries in the LRU list at once left it disagreeing with the map (a key
+    twice in the list, entries the list had lost), so eviction removed the wrong entry and
+    removed entries could stay referenced."""
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return run
+
+
 class Cache:
     """
     LRU cache with optional TTL and event emission.
@@ -96,7 +110,7 @@ class Cache:
     ``.get(key, default)`` returns the raw value on hit or *default* on miss.
     """
 
-    __slots__ = ('_max_size', '_default_ttl_s', '_map', '_head', '_tail', '_emitter')
+    __slots__ = ('_max_size', '_default_ttl_s', '_map', '_head', '_tail', '_emitter', '_lock')
 
     def __init__(self, max_size: Optional[int] = None, ttl_ms: Optional[float] = None) -> None:
         self._max_size: float = max_size if max_size is not None else float('inf')
@@ -105,9 +119,11 @@ class Cache:
         self._head: Optional[_Node] = None   # MRU end
         self._tail: Optional[_Node] = None   # LRU end
         self._emitter = Emitter()
+        self._lock = threading.RLock()
 
     # ─── Public API ──────────────────────────────────────────────────────────
 
+    @_locked
     def get(self, key, default=_MISSING):
         """Return Some(value) on hit, NOTHING on miss or expiry.
 
@@ -136,6 +152,7 @@ class Cache:
             return node.value
         return some(node.value)
 
+    @_locked
     def set(self, key, value, ttl_ms: Optional[float] = None) -> 'Cache':
         """Store a value with optional per-entry TTL override."""
         if ttl_ms is not None and ttl_ms > 0:
@@ -163,6 +180,7 @@ class Cache:
         self._emitter.emit('set', {'key': key, 'value': value})
         return self
 
+    @_locked
     def has(self, key) -> bool:
         """Return True if key exists and has not expired."""
         node = self._map.get(key)
@@ -174,6 +192,7 @@ class Cache:
             return False
         return True
 
+    @_locked
     def delete(self, key) -> bool:
         """Remove key. Returns True if it was present."""
         node = self._map.get(key)
@@ -182,6 +201,7 @@ class Cache:
         self._delete_node(node)
         return True
 
+    @_locked
     def clear(self) -> 'Cache':
         """Remove all entries."""
         self._map.clear()
@@ -189,14 +209,17 @@ class Cache:
         self._tail = None
         return self
 
+    @_locked
     def size(self) -> int:
         """Number of entries (may include not-yet-expired entries)."""
         return len(self._map)
 
+    @_locked
     def keys(self) -> List:
         """All keys (includes potentially stale but not yet accessed)."""
         return list(self._map.keys())
 
+    @_locked
     def entries(self) -> List[Tuple]:
         """All non-expired [key, value] pairs."""
         now = time.monotonic()

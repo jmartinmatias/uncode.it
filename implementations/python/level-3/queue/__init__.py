@@ -21,6 +21,7 @@ import importlib.util
 import inspect
 import os
 import sys
+import threading
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable, List, Optional, TypeVar
@@ -84,6 +85,10 @@ class Queue:
         self._retry_delay_ms = opts.retry_delay_ms
 
         self._items: deque[_Entry] = deque()
+        # The loop the queue last ran on, and a lock for the size check and the append, so that
+        # pushes from several threads cannot pass max_size together (added 29 Nov 2026).
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._push_lock = threading.Lock()
         self._dead: List[Any] = []
         self._consumers: List[MessageHandler] = []
         self._consumer_index: int = 0
@@ -138,9 +143,10 @@ class Queue:
 
     def push(self, message: Any) -> None:
         """Push a message onto the queue."""
-        if self._max_size is not None and len(self._items) >= self._max_size:
-            raise OverflowError(f'Queue is full (max_size={self._max_size})')
-        self._items.append(_Entry(message=message))
+        with self._push_lock:
+            if self._max_size is not None and len(self._items) >= self._max_size:
+                raise OverflowError(f'Queue is full (max_size={self._max_size})')
+            self._items.append(_Entry(message=message))
         self._emitter.emit('push', message)
         # Feed the async iterator, once there is one
         if self._iterating:
@@ -154,10 +160,11 @@ class Queue:
     def push_batch(self, messages: List[Any]) -> None:
         """Push multiple messages onto the queue."""
         # All or nothing: a batch that does not fit is refused whole, not cut off in the middle.
-        if self._max_size is not None and len(self._items) + len(messages) > self._max_size:
-            raise OverflowError(f'Queue is full (max_size={self._max_size})')
+        with self._push_lock:
+            if self._max_size is not None and len(self._items) + len(messages) > self._max_size:
+                raise OverflowError(f'Queue is full (max_size={self._max_size})')
+            self._items.extend(_Entry(message=msg) for msg in messages)
         for msg in messages:
-            self._items.append(_Entry(message=msg))
             self._emitter.emit('push', msg)
             if self._iterating:
                 try:
@@ -252,16 +259,25 @@ class Queue:
     # ── Internal ───────────────────────────────────────────────────────────
 
     def _schedule_process(self) -> None:
-        """Schedule async processing on the event loop if available."""
+        """Schedule async processing on the event loop if available.
+
+        From another thread (SPEC: "Thread-safe: concurrent push/consume"), the loop the queue
+        last ran on is asked to schedule it, safely. Until 29 Nov 2026 a push from another thread
+        found no loop and did nothing: a message pushed so to an idle queue was never consumed."""
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                loop.create_task(self._process())
-            else:
-                # Will be processed when loop runs
-                pass
+            loop = asyncio.get_running_loop()
         except RuntimeError:
-            pass
+            loop = None
+        if loop is not None:
+            self._loop = loop
+            loop.create_task(self._process())
+            return
+        home = self._loop
+        if home is not None and not home.is_closed():
+            try:
+                home.call_soon_threadsafe(self._schedule_process)
+            except RuntimeError:
+                pass  # the loop closed in between
 
     def _notify_drain_if_empty(self) -> None:
         if not self._items and not self._busy:
