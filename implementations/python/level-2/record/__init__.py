@@ -50,8 +50,17 @@ def make(who: str, what: str, rule: str, when: str, detail: Any = None) -> dict:
     return r
 
 
+def _records(log) -> List[dict]:
+    """The entries of the log that are records. A log made only with add holds nothing else; one put
+    together through the chain directly may (29 Nov 2026: Python crashed on such a log, TypeScript
+    read a time out of whatever was there, Go and Rust used none; now all take its records only)."""
+    return [e for e in (link.get("entry") if isinstance(link, dict) else None for link in log) if is_record(e)]
+
+
 def _last_when(log) -> str:
-    return log[-1]["entry"]["when"] if log else ""
+    """The time of the last record in the log, "" when it has none: a record is never dated before it."""
+    rs = _records(log)
+    return rs[-1]["when"] if rs else ""
 
 
 def add(log, r: Any):
@@ -86,10 +95,11 @@ def check(log) -> dict:
 def by(log, field: str, value: Any) -> List[dict]:
     """The records whose field has this content (compared as level 0 hash does)."""
     want = _hash.hash_value(value)
-    return [e for e in _chain.entries(log) if isinstance(e, dict) and field in e and _hash.hash_value(e[field]) == want]
+    return [e for e in _records(log) if field in e and _hash.hash_value(e[field]) == want]
 
 
 def receipt(log) -> dict:
     """What to hand to a third party: how many records, from when to when, and the head."""
+    rs = _records(log)
     return {"count": len(log), "head": _chain.head(log),
-            "from": log[0]["entry"]["when"] if log else None, "to": _last_when(log) if log else None}
+            "from": rs[0]["when"] if rs else None, "to": rs[-1]["when"] if rs else None}

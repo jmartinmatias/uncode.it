@@ -7,13 +7,16 @@ fn char_ok(i, c) = if i == 4 || i == 7 then c == 45 else if i == 10 then c == 84
 fn is_when(x) = type(x) == "string" && len(x) == 20 && fold(codepoints(x), {i: 0, ok: true}, (s, c) => {i: s.i + 1, ok: s.ok && char_ok(s.i, c)}).ok
 fn is_record(x) = type(x) == "object" && keys(x) == fields && is_text(x.who) && is_text(x.what) && is_text(x.rule) && is_when(x.when)
 fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if is_record(r) then r else fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
-fn last_when(log) = fold(log, "", (acc, link) => link.entry.when)
+# The records of a log. A log made only with add holds nothing else; one put together through the chain
+# directly may, and then the times and by use its records only, as in every language (29 Nov 2026).
+fn records(log) = filter(entries(log), is_record)
+fn last_when(log) = fold(records(log), "", (acc, r) => r.when)
 fn add(log, r) = if !is_record(r) then fail("record: not a record") else if compare(r.when, last_when(log)) < 0 then fail("record: time goes backwards") else append(log, r)
 fn scan(log) = fold(log, {at: 0, last: "", reason: ""}, (s, link) => if s.reason != "" then s else if !is_record(link.entry) then {at: s.at, last: s.last, reason: "not a record"} else if compare(link.entry.when, s.last) < 0 then {at: s.at, last: s.last, reason: "time goes backwards"} else {at: s.at + 1, last: link.entry.when, reason: ""})
 fn check(log) = let b = first_broken(log) in let s = scan(log) in if b >= 0 && (s.reason == "" || b <= s.at) then {at: b, ok: false, reason: "broken link"} else if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
-fn by(log, field, value) = filter(entries(log), r => get(r, field, nothing) == value)
-fn receipt(log) = {count: len(log), from: if len(log) == 0 then nothing else first_when(log), head: head(log), to: if len(log) == 0 then nothing else last_when(log)}
-fn first_when(log) = fold(log, "", (acc, link) => if acc == "" then link.entry.when else acc)
+fn by(log, field, value) = filter(records(log), r => get(r, field, nothing) == value)
+fn receipt(log) = let rs = records(log) in {count: len(log), from: if len(rs) == 0 then nothing else first_when(log), head: head(log), to: if len(rs) == 0 then nothing else last_when(log)}
+fn first_when(log) = fold(records(log), "", (acc, r) => if acc == "" then r.when else acc)
 # For the tests: three records of one refund.
 let r1 = make("agent:support-1", "refund order 1042", "refunds-under-50", "2026-11-22T10:00:00Z", {amount: 12.5})
 let r2 = make("person:ana", "approve refund 1042", "four-eyes", "2026-11-22T10:05:00Z", nothing)
@@ -39,3 +42,6 @@ law made_records_are_records(who: Str, what: Str, rule: Str, d: Any) = !(is_text
 law add_keeps_the_log_good(d: Any) = check(add(demo, make("a", "x", "r", "2026-11-22T11:00:00Z", d))).ok proved "record_add_keeps_good"
 law add_keeps_the_past(d: Any) = let l = add(demo, make("a", "x", "r", "2026-11-22T11:00:00Z", d)) in len(l) == 4 && by(l, "who", "person:ana") == [r2] proved "record_add_appends"
 law anything_else_is_refused(x: Any) = is_record(x) || try(() => add(demo, x), m => m) == "record: not a record" proved "record_add_refuses"
+# Found by scripts/record_diff.py (29 Nov 2026): the languages disagreed on a log with entries that are not records.
+let mixed = append(append(append(append([], {who: "agent:support-1"}), r1), r2), "free text")
+test "a log with entries that are not records uses its records only" = by(mixed, "who", "agent:support-1") == [r1] && receipt(mixed) == {count: 4, from: "2026-11-22T10:00:00Z", head: head(mixed), to: "2026-11-22T10:05:00Z"} && try(() => add(mixed, make("a", "x", "r", "2026-11-22T10:00:00Z", nothing)), m => m) == "record: time goes backwards" && receipt(append([], "free text")).from == nothing

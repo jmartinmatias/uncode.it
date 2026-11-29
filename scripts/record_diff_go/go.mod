@@ -1,0 +1,16 @@
+module github.com/jmartinmatias/uncode.it/scripts/record_diff_go
+
+go 1.22
+
+require (
+	github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain v0.0.0
+	github.com/jmartinmatias/uncode.it/implementations/go/level-2/record v0.0.0
+)
+
+require github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash v0.0.0 // indirect
+
+replace github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash => ../../implementations/go/level-0/hash
+
+replace github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain => ../../implementations/go/level-1/chain
+
+replace github.com/jmartinmatias/uncode.it/implementations/go/level-2/record => ../../implementations/go/level-2/record

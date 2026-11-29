@@ -81,12 +81,28 @@ func FromValue(v any) (Record, bool) {
 	return r, a && b && c && d && e && r.Valid()
 }
 
-func lastWhen(log []chain.Link) string {
-	if len(log) == 0 {
-		return ""
+// records is the entries of the log that are records. A log made only with Add holds nothing else;
+// one put together through the chain directly may (29 Nov 2026: Go took the time of the first or
+// last entry only when that entry was a record, so a non-record at either end hid every time;
+// Python crashed and TypeScript read a time out of whatever was there; now all take the records).
+func records(log []chain.Link) []Record {
+	out := []Record{}
+	for _, link := range log {
+		if r, ok := FromValue(link.Entry); ok {
+			out = append(out, r)
+		}
 	}
-	r, _ := FromValue(log[len(log)-1].Entry)
-	return r.When
+	return out
+}
+
+// lastWhen is the time of the last record in the log, "" when it has none.
+func lastWhen(log []chain.Link) string {
+	for i := len(log) - 1; i >= 0; i-- {
+		if r, ok := FromValue(log[i].Entry); ok {
+			return r.When
+		}
+	}
+	return ""
 }
 
 // Add returns a new log with the record on the end. Refused: not a record, or dated before the last one.
@@ -150,9 +166,8 @@ func By(log []chain.Link, field string, value any) []Record {
 // ReceiptOf sums the log up: how many records, from when to when, and the head.
 func ReceiptOf(log []chain.Link) Receipt {
 	rc := Receipt{Count: len(log), Head: chain.Head(log)}
-	if len(log) > 0 {
-		first, _ := FromValue(log[0].Entry)
-		rc.From, rc.To = first.When, lastWhen(log)
+	if rs := records(log); len(rs) > 0 {
+		rc.From, rc.To = rs[0].When, rs[len(rs)-1].When
 	}
 	return rc
 }
@@ -160,7 +175,7 @@ func ReceiptOf(log []chain.Link) Receipt {
 // Value is the receipt as plain data; From and To are nil for an empty log.
 func (rc Receipt) Value() map[string]any {
 	m := map[string]any{"count": rc.Count, "head": rc.Head, "from": nil, "to": nil}
-	if rc.Count > 0 {
+	if rc.From != "" { // a record's time is never "": From is "" only when the log has no record
 		m["from"], m["to"] = rc.From, rc.To
 	}
 	return m

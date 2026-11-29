@@ -34,6 +34,13 @@ Where:
 - `receipt` is what to hand to a third party: the count, the first and last times, and the head.
   `from` and `to` are nothing for an empty log.
 - The same records give the same record hash, head and receipt hash in every language.
+- **A log that holds entries that are not records** (put in through the chain directly; `check`
+  reports the first): `by` gives records only, "the last one" that `add` compares with is the
+  last *record*, and `receipt`'s `from` and `to` are the times of the first and last records,
+  nothing when the log has none. `count` is still every entry. (Chosen 29 Nov 2026, where this
+  spec was silent: on such a log Python crashed, TypeScript read a time out of whatever was there,
+  Go and Rust took the first or last entry only and so lost every time behind one non-record, and
+  lunna stopped with an error. `scripts/record_diff.py` found it; it runs the three on random logs.)
 
 ## What it does not do
 - **It does not read the clock.** The caller passes `when`, taken from the level −1 clock. This

@@ -37,7 +37,12 @@ export function make(who: string, what: string, rule: string, when: string, deta
   return r;
 }
 
-const lastWhen = (log: Chain): string => (log.length ? (log[log.length - 1].entry as DecisionRecord).when : '');
+/** The entries of the log that are records. A log made only with add holds nothing else; one put together
+ * through the chain directly may (29 Nov 2026: TypeScript read a time out of whatever was there, Python
+ * crashed, Go and Rust used none; now all take its records only). */
+const records = (log: Chain): DecisionRecord[] => entries(log).filter(isRecord);
+/** The time of the last record in the log, '' when it has none: a record is never dated before it. */
+const lastWhen = (log: Chain): string => { const rs = records(log); return rs.length ? rs[rs.length - 1].when : ''; };
 
 /** A new log with the record on the end. Refused: not a record, or dated before the last one. */
 export function add(log: Chain, r: unknown): Chain {
@@ -65,14 +70,14 @@ export function check(log: Chain): Check {
 /** The records whose field has this content (compared as level 0 hash does). */
 export function by(log: Chain, field: string, value: unknown): DecisionRecord[] {
   const want = hash(value);
-  return entries(log).filter((e): e is DecisionRecord =>
-    typeof e === 'object' && e !== null && field in e && hash((e as Record<string, unknown>)[field]) === want);
+  return records(log).filter((e) => field in e && hash((e as unknown as Record<string, unknown>)[field]) === want);
 }
 
 /** What to hand to a third party: how many records, from when to when, and the head. */
-export const receipt = (log: Chain): Receipt => ({
-  count: log.length, head: log.length ? head(log) : GENESIS,
-  from: log.length ? (log[0].entry as DecisionRecord).when : null, to: log.length ? lastWhen(log) : null,
-});
+export const receipt = (log: Chain): Receipt => {
+  const rs = records(log);
+  return { count: log.length, head: log.length ? head(log) : GENESIS,
+    from: rs.length ? rs[0].when : null, to: rs.length ? rs[rs.length - 1].when : null };
+};
 
 export default { FIELDS, isWhen, isRecord, make, add, check, by, receipt };

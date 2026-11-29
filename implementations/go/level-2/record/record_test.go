@@ -137,3 +137,30 @@ func TestADetailThatCannotBeHashedIsRefused(t *testing.T) {
 		t.Fatal("a function as detail must be refused")
 	}
 }
+
+// Found by scripts/record_diff.py (29 Nov 2026): Go took the first or last entry only, so a
+// non-record at either end hid every time; Python crashed and TypeScript read a time out of
+// whatever was there.
+func TestALogWithEntriesThatAreNotRecordsUsesItsRecordsOnly(t *testing.T) {
+	_, rs := demo(t)
+	log := chain.Empty()
+	for _, e := range []any{map[string]any{"who": "agent:support-1"}, rs[0].Value(), rs[1].Value(), "free text"} {
+		var err error
+		if log, err = chain.Append(log, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := By(log, "who", "agent:support-1"); len(got) != 1 || got[0].What != rs[0].What {
+		t.Fatalf("By = %+v", got)
+	}
+	if rc := ReceiptOf(log); rc.Count != 4 || rc.From != rs[0].When || rc.To != rs[1].When {
+		t.Fatalf("receipt = %+v", rc)
+	}
+	if _, err := Add(log, mk(t, "a", "x", "r", rs[0].When, nil)); err != ErrBackwards {
+		t.Fatalf("a record dated before the last record must be refused, got %v", err)
+	}
+	lone, _ := chain.Append(chain.Empty(), "free text")
+	if v := ReceiptOf(lone).Value(); v["from"] != nil || v["to"] != nil {
+		t.Fatalf("a log with no record has no times, got %v", v)
+	}
+}

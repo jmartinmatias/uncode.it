@@ -86,8 +86,12 @@ pub fn make(who: &str, what: &str, rule: &str, when: &str, detail: Value) -> Res
     }
 }
 
+/// The time of the last record in the log, "" when it has none. A log made only with `add` holds
+/// nothing but records; one put together through the chain directly may (29 Nov 2026: this took the
+/// last entry only, so a non-record at the end hid every time; the five languages now all take the
+/// records).
 fn last_when(log: &[Link]) -> String {
-    log.last().and_then(|l| Record::from_value(&l.entry)).map(|r| r.when).unwrap_or_default()
+    log.iter().rev().find_map(|l| Record::from_value(&l.entry)).map(|r| r.when).unwrap_or_default()
 }
 
 /// A new log with the record on the end. Refused: not a record, or dated before the last one.
@@ -139,8 +143,9 @@ pub fn by(log: &[Link], field: &str, value: &Value) -> Vec<Record> {
 
 /// Sum the log up: how many records, from when to when, and the head.
 pub fn receipt(log: &[Link]) -> Receipt {
-    let first = log.first().and_then(|l| Record::from_value(&l.entry)).map(|r| r.when);
-    Receipt { count: log.len(), head: chain::head(log), from: first, to: if log.is_empty() { None } else { Some(last_when(log)) } }
+    let first = log.iter().find_map(|l| Record::from_value(&l.entry)).map(|r| r.when);
+    let to = first.as_ref().map(|_| last_when(log));
+    Receipt { count: log.len(), head: chain::head(log), from: first, to }
 }
 
 impl Receipt {
@@ -250,5 +255,22 @@ mod tests {
     fn a_detail_that_cannot_be_hashed_is_refused() {
         let r = make("a", "x", "r", T0, Value::Function).unwrap();
         assert!(add(&chain::empty(), &r).is_err());
+    }
+
+    #[test]
+    fn a_log_with_entries_that_are_not_records_uses_its_records_only() {
+        // found by scripts/record_diff.py (29 Nov 2026): Rust took the first or last entry only
+        let (_, rs) = demo();
+        let junk = Value::Object(BTreeMap::from([("who".to_string(), s("agent:support-1"))]));
+        let mut log = chain::empty();
+        for e in [junk.clone(), rs[0].value(), rs[1].value(), s("free text")] {
+            log = chain::append(&log, e).unwrap();
+        }
+        let found = by(&log, "who", &s("agent:support-1"));
+        assert!(found.len() == 1 && found[0].what == rs[0].what);
+        assert_eq!(receipt(&log), Receipt { count: 4, head: chain::head(&log), from: Some(T0.into()), to: Some(T5.into()) });
+        assert!(add(&log, &make("a", "x", "r", T0, Value::Nothing).unwrap()).is_err());
+        let lone = chain::append(&chain::empty(), junk).unwrap();
+        assert_eq!((receipt(&lone).from, receipt(&lone).to), (None, None));
     }
 }

@@ -62,5 +62,16 @@ test('who did what', () => by(DEMO, 'who', 'agent:support-1').length === 2 && sa
   by(DEMO, 'who', 'nobody').length === 0 && by(DEMO, 'detail', { amount: 12.5 }).length === 2);
 test('a detail that cannot be hashed is refused', () => refused(() => add([], make('a', 'x', 'r', T0, () => 1))));
 
+test('a log with entries that are not records uses its records only', () => {
+  // found by scripts/record_diff.py (29 Nov 2026): TypeScript read a time out of whatever was there,
+  // Python crashed on such a log, Go and Rust took the first or last entry only
+  const junk = { who: 'agent:support-1' };
+  const log = append(append(append(append([], junk), R1), R2), 'free text');
+  const lone = receipt(append([], junk));
+  return same(by(log, 'who', 'agent:support-1'), [R1]) &&
+    same(receipt(log), { count: 4, head: head(log), from: T0, to: '2026-11-22T10:05:00Z' }) &&
+    refused(() => add(log, make('a', 'x', 'r', T0)), 'time goes backwards') && lone.from === null && lone.to === null;
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

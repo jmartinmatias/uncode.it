@@ -82,3 +82,15 @@ def test_a_record_edited_at_the_start_is_found():
     # found by a mutation sweep (29 Nov 2026): no test broke the first link
     forged = tuple({**l, "entry": {**l["entry"], "who": "person:eve"}} if i == 0 else l for i, l in enumerate(DEMO))
     assert r.check(forged) == {"ok": False, "at": 0, "reason": "broken link"}
+
+
+def test_a_log_with_entries_that_are_not_records_uses_its_records_only():
+    # found by scripts/record_diff.py (29 Nov 2026): Python crashed on such a log, TypeScript read a
+    # time out of whatever was there, Go and Rust took the first or last entry only
+    junk = {"who": "agent:support-1"}
+    log = chain.append(chain.append(chain.append(chain.append((), junk), R1), R2), "free text")
+    assert r.by(log, "who", "agent:support-1") == [R1]
+    assert r.receipt(log) == {"count": 4, "head": chain.head(log), "from": T0, "to": T5}
+    with pytest.raises(ValueError, match="time goes backwards"):
+        r.add(log, r.make("a", "x", "r", T0))
+    assert r.receipt(chain.append((), junk))["from"] is None and r.receipt(chain.append((), junk))["to"] is None
