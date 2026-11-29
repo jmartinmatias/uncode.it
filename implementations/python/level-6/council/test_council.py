@@ -162,12 +162,16 @@ class TestCouncilFeedback:
 
     @pytest.mark.asyncio
     async def test_default_feedback(self):
+        # Changed 29 Nov 2026: the feedback lists only the failing lenses, as the spec says, and
+        # "All evaluation criteria met." when none fails (it listed every lens with PASS or FAIL).
         c = Council(CouncilConfig(
-            members=[_make_member('checker', lens='correctness', score=0.9)],
+            members=[_make_member('checker', lens='correctness', score=0.9),
+                     _make_member('styler', lens='style', score=0.2)],
         ))
         verdict = await c.evaluate('code')
-        assert 'correctness' in verdict.feedback
-        assert 'PASS' in verdict.feedback
+        assert 'style' in verdict.feedback and 'correctness' not in verdict.feedback
+        c = Council(CouncilConfig(members=[_make_member('checker', lens='correctness', score=0.9)]))
+        assert (await c.evaluate('code')).feedback == 'All evaluation criteria met.'
 
     @pytest.mark.asyncio
     async def test_custom_synthesize(self):
@@ -234,3 +238,33 @@ class TestCouncilEvaluationDetails:
         assert ev.member == 'detail'
         assert ev.lens == 'style'
         assert ev.score == 0.75
+
+
+# ─── Found while writing the council's rules (29 Nov 2026) ───
+
+@pytest.mark.asyncio
+async def test_each_member_is_asked_once():
+    calls = []
+
+    def ev(artifact, criteria):
+        calls.append(1)
+        return {'score': 0.9}
+    c = Council(CouncilConfig(members=[CouncilMemberConfig(name='a', lens='correctness', evaluate_fn=ev)]))
+    await c.evaluate('code')
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_score_out_of_range_is_held():
+    c = Council(CouncilConfig(members=[CouncilMemberConfig(name='a', lens='correctness', evaluate_fn=lambda a, k: {'score': 1.7})]))
+    v = await c.evaluate('code')
+    assert v.score == 1.0 and v.evaluations[0].score == 1.0
+
+
+@pytest.mark.asyncio
+async def test_an_async_evaluator_is_awaited():
+    async def ev(artifact, criteria):
+        return {'score': 0.8}
+    c = Council(CouncilConfig(members=[CouncilMemberConfig(name='a', lens='correctness', evaluate_fn=ev)]))
+    v = await c.evaluate('code')
+    assert v.evaluations[0].score == 0.8 and v.passed

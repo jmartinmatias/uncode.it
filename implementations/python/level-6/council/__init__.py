@@ -46,6 +46,7 @@ AgentConfig = _agent_mod.AgentConfig
 SimpleTool = _agent_mod.SimpleTool
 PlanStep = _agent_mod.PlanStep
 PlannerConfig = _agent_mod.PlannerConfig
+SafetyConfig = _agent_mod.SafetyConfig
 
 # -- L4 imports --------------------------------------------------------------
 
@@ -102,14 +103,15 @@ class CouncilMemberConfig:
     lens: str                                # e.g. 'correctness', 'style'
     evaluate_fn: Callable                    # (artifact, criteria) -> Evaluation
     weight: float = 1.0                      # weight in aggregate score
-    threshold: float = 0.5                   # pass threshold for this member
+    threshold: Optional[float] = None        # pass threshold for this member (None: the council's lens_threshold)
 
 
 @dataclass
 class CouncilConfig:
     name: str = 'council'
     members: List[CouncilMemberConfig] = field(default_factory=list)
-    pass_threshold: float = 0.6             # aggregate score to pass
+    pass_threshold: float = 0.7             # aggregate score to pass (the spec's aggregateThreshold; 0.6 until 29 Nov 2026)
+    lens_threshold: float = 0.6             # a member's pass threshold when it gives none (0.5 until 29 Nov 2026)
     require_unanimous: bool = False          # all members must pass
     synthesize_fn: Optional[Callable] = None  # custom (evals) -> feedback
 
@@ -137,6 +139,17 @@ DEFAULT_LENSES = [
 
 # -- Council -----------------------------------------------------------------
 
+# Scores are compared with this slack, so a score that is its threshold up to float rounding passes.
+_EPS = 1e-9
+
+
+def _held(score: Any) -> float:
+    """A score held between 0 and 1; anything that is not a number, or NaN, is 0."""
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or score != score:
+        return 0.0
+    return min(1.0, max(0.0, float(score)))
+
+
 class Council:
     """
     Level 6 evaluation engine: 5 specialized agents score artifacts
@@ -162,10 +175,9 @@ class Council:
                 def tool_fn(input_data):
                     artifact = input_data.get('artifact') if isinstance(input_data, dict) else input_data
                     criteria = input_data.get('criteria') if isinstance(input_data, dict) else None
-                    result = fn(artifact, criteria)
-                    if asyncio.iscoroutine(result):
-                        raise RuntimeError('Use async evaluate_fn via agent')
-                    return result
+                    # A coroutine is awaited by the tool (until 29 Nov 2026 an async
+                    # evaluate_fn was refused).
+                    return fn(artifact, criteria)
                 return tool_fn
 
             tool = SimpleTool(
@@ -183,6 +195,8 @@ class Council:
                 name=f'council-{m.name}',
                 tools=[tool],
                 planner=PlannerConfig(planner_fn=make_planner()),
+                # One call per member: the agent's own retries would run a failing evaluator again.
+                safety=SafetyConfig(max_retries=0, max_cost=float('inf')),
             ))
 
     # -- Core API ------------------------------------------------------------
@@ -197,121 +211,57 @@ class Council:
 
         input_data = {'artifact': artifact, 'criteria': criteria}
 
-        # Run each member agent in parallel via task engine
-        evaluations: List[Evaluation] = []
+        # Each member once, in parallel through the task engine. Until 29 Nov 2026 every member ran
+        # twice: once through the engine, whose results were thrown away, then again one by one.
+        # The rules proved in Lean (Level6.lean, `council_*`): a score is held between 0 and 1 (a
+        # value that is not a number is 0), a member that fails scores 0, a weight of 0 counts for
+        # nothing, a score that reaches its threshold passes. Until then scores were not held (1.7
+        # passed and raised the aggregate above 1).
         member_configs = {m.name: m for m in self._config.members}
+        results: Dict[str, Evaluation] = {}
 
-        te_steps = []
-        for m in self._config.members:
-            captured_m = m
-            captured_agent = self._agents[m.name]
-
-            async def make_eval_fn(_input, _m=captured_m, _ag=captured_agent):
-                result = await _ag.run(input_data)
-                if _is_ok(result):
-                    raw = result.value
-                    if isinstance(raw, dict):
-                        return Evaluation(
-                            member=_m.name,
-                            lens=_m.lens,
-                            score=raw.get('score', 0.0),
-                            passed=raw.get('passed', False),
-                            feedback=raw.get('feedback', ''),
-                            details=raw,
-                        )
-                    return Evaluation(
-                        member=_m.name, lens=_m.lens,
-                        score=1.0, passed=True,
-                        feedback=str(raw),
-                    )
-                return Evaluation(
-                    member=_m.name, lens=_m.lens,
-                    score=0.0, passed=False,
-                    feedback=str(result.error) if hasattr(result, 'error') else 'error',
-                )
-
-            te_steps.append(Step(
-                name=f'eval-{captured_m.name}',
-                fn=make_eval_fn,
-                depends_on=[],
-            ))
-
-        # Collect step to gather results
-        async def collect_fn(input_data):
-            return input_data
-
-        te_steps.append(Step(
-            name='collect',
-            fn=collect_fn,
-            depends_on=[f'eval-{m.name}' for m in self._config.members],
-        ))
-
-        wf_name = f'council-eval-{id(artifact) % 10000}'
-        self._task_engine.define(wf_name, te_steps)
-        wf_result = await self._task_engine.run(wf_name, input_data)
-
-        # Extract evaluations from individual step results
-        for m in self._config.members:
-            step_name = f'eval-{m.name}'
-            # The task engine stores per-step results; each eval step
-            # returns an Evaluation directly.
-            # We need to run them manually if the workflow doesn't
-            # return individual step outputs.
-            pass
-
-        # Fallback: run sequentially if we couldn't extract per-step results
-        if not evaluations:
-            for m in self._config.members:
-                ag = self._agents[m.name]
-                result = await ag.run(input_data)
+        def make_eval_fn(m):
+            async def eval_fn(_input):
+                try:
+                    result = await self._agents[m.name].run(input_data)
+                except Exception as e:  # the agent itself failed
+                    result = _result_mod.err(e)
                 if _is_ok(result):
                     raw = result.value
                     if isinstance(raw, Evaluation):
-                        evaluations.append(raw)
+                        score, feedback, details = raw.score, raw.feedback, raw.details
                     elif isinstance(raw, dict):
-                        evaluations.append(Evaluation(
-                            member=m.name,
-                            lens=m.lens,
-                            score=raw.get('score', 0.0),
-                            passed=raw.get('passed', False),
-                            feedback=raw.get('feedback', ''),
-                            details=raw,
-                        ))
+                        score, feedback, details = raw.get('score', 0.0), raw.get('feedback', ''), raw
                     else:
-                        evaluations.append(Evaluation(
-                            member=m.name, lens=m.lens,
-                            score=1.0, passed=True,
-                            feedback=str(raw),
-                        ))
+                        score, feedback, details = raw, '', {}
+                    results[m.name] = Evaluation(member=m.name, lens=m.lens, score=_held(score),
+                                                 passed=False, feedback=feedback, details=details)
                 else:
-                    evaluations.append(Evaluation(
-                        member=m.name, lens=m.lens,
-                        score=0.0, passed=False,
-                        feedback='Agent returned error',
-                    ))
+                    error = getattr(result, 'error', 'error')
+                    results[m.name] = Evaluation(member=m.name, lens=m.lens, score=0.0, passed=False,
+                                                 feedback=f'Evaluation failed: {error}')
+                return None
+            return eval_fn
+
+        steps = [Step(name=f'eval-{m.name}', fn=make_eval_fn(m), depends_on=[]) for m in self._config.members]
+        self._task_engine.define(f'council-eval-{id(self)}', steps)
+        await self._task_engine.run(f'council-eval-{id(self)}', input_data)
+        evaluations: List[Evaluation] = [results[m.name] for m in self._config.members if m.name in results]
 
         # Aggregate
-        total_weight = sum(m.weight for m in self._config.members) or 1.0
-        weighted_score = 0.0
-        eval_map = {e.member: e for e in evaluations}
-        for m in self._config.members:
-            ev = eval_map.get(m.name)
-            if ev:
-                weighted_score += ev.score * m.weight
-
-        aggregate_score = weighted_score / total_weight
-
-        # Check pass threshold per member
         for ev in evaluations:
-            mc = member_configs.get(ev.member)
-            if mc:
-                ev.passed = ev.score >= mc.threshold
+            mc = member_configs[ev.member]
+            threshold = self._config.lens_threshold if mc.threshold is None else mc.threshold
+            ev.passed = ev.score >= threshold - _EPS
+        total_weight = sum(max(m.weight, 0.0) for m in self._config.members)
+        weighted = sum(ev.score * max(member_configs[ev.member].weight, 0.0) for ev in evaluations)
+        aggregate_score = weighted / total_weight if total_weight > 0 else 0.0
 
         # Determine overall pass
         if self._config.require_unanimous:
             passed = all(e.passed for e in evaluations)
         else:
-            passed = aggregate_score >= self._config.pass_threshold
+            passed = aggregate_score >= self._config.pass_threshold - _EPS
 
         # Synthesize feedback
         if self._config.synthesize_fn:
@@ -319,11 +269,10 @@ class Council:
             if asyncio.iscoroutine(feedback):
                 feedback = await feedback
         else:
-            lines = []
-            for e in evaluations:
-                status = 'PASS' if e.passed else 'FAIL'
-                lines.append(f'[{status}] {e.lens}: {e.score:.2f} - {e.feedback}')
-            feedback = '\n'.join(lines)
+            # Only the failing members, as the spec says (until 29 Nov 2026 every member was listed).
+            failing = [e for e in evaluations if not e.passed]
+            feedback = ('Improvements needed:\n' + '\n'.join(
+                f'[{e.lens}] ({e.score * 100:.0f}%): {e.feedback}' for e in failing)) if failing else 'All evaluation criteria met.'
 
         duration = time.monotonic() - start
 

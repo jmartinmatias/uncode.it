@@ -37,6 +37,8 @@ export interface CouncilMemberConfig {
   lens: CouncilLens
   /** Weight for this lens in aggregate scoring. Default 1. */
   weight?: number
+  /** Pass threshold for this lens (added 29 Nov 2026). Default: the council's lensThreshold. */
+  threshold?: number
   /** Custom evaluation function. Overrides the default. */
   evaluate?: (code: string, spec: string, lang: string) => LensScore | Promise<LensScore>
 }
@@ -46,6 +48,8 @@ export interface CouncilConfig {
   lensThreshold?: number
   /** Pass threshold for aggregate score. Default 0.7. */
   aggregateThreshold?: number
+  /** Pass only when every lens passes, whatever the aggregate (added 29 Nov 2026). */
+  requireUnanimous?: boolean
   /** Custom members. If not provided, all 5 default lenses are used. */
   members?: CouncilMemberConfig[]
 }
@@ -146,6 +150,15 @@ const ALL_LENSES: CouncilLens[] = ['correctness', 'style', 'completeness', 'perf
 
 // ---- Implementation -------------------------------------------------------
 
+// Scores are compared with this slack, so a score that is its threshold up to float rounding passes.
+const EPS = 1e-9
+
+/** A score held between 0 and 1; anything that is not a number, or NaN, is 0. */
+function held(score: unknown): number {
+  if (typeof score !== 'number' || Number.isNaN(score)) return 0
+  return Math.min(1, Math.max(0, score))
+}
+
 /** Create a 5-agent evaluation council. */
 export function council(config: CouncilConfig = {}): Council {
   const {
@@ -183,6 +196,8 @@ export function council(config: CouncilConfig = {}): Council {
     return agent({
       name: `council-${member.lens}`,
       tools: [evalTool],
+      // One call per member: the agent's own retry would run a failing evaluator again.
+      safety: { maxRetries: 0 },
       planner: {
         plan: () => [
           { name: 'eval', tool: `evaluate-${member.lens}`, input: {} },
@@ -205,67 +220,46 @@ export function council(config: CouncilConfig = {}): Council {
 
   const councilInstance: Council = {
     async evaluate(code: string, spec: string, lang: string): Promise<EvaluationResult> {
-      // Define parallel evaluation workflow
-      const workflowName = `council-eval-${Date.now()}`
-      const steps: StepDefinition[] = members.map(member => ({
-        name: `eval-${member.lens}`,
+      // Each member once, in parallel through the task engine. Until 29 Nov 2026 the engine's
+      // results were not found and every member ran again, one by one (twice in all), and in that
+      // second run a member that threw rejected the whole evaluation. The rules proved in Lean
+      // (Level6.lean, `council_*`): a score is held between 0 and 1 (not a number: 0), a member that
+      // fails scores 0, a weight of 0 counts for nothing, a score that reaches its threshold passes.
+      // Until then scores were not held (1.7 raised the aggregate above 1), and the weights were
+      // matched to the scores by position, wrong when a score was missing.
+      const byLens = new Map<CouncilMemberConfig, LensScore>()
+      const workflowName = `council-eval-${Date.now()}-${Math.random()}`
+      const steps: StepDefinition[] = members.map((member, i) => ({
+        name: `eval-${i}-${member.lens}`,
         fn: async () => {
-          const memberAgent = createMemberAgent(member, code, spec, lang)
-          const result = await memberAgent.run(`evaluate ${member.lens}`)
-
-          if (result.ok && result.result) {
-            const lensResult = result.result as LensScore
-            // Ensure pass flag uses our threshold
-            lensResult.pass = lensResult.score >= lensThreshold
-            bus.publish(`council:score:${member.lens}`, lensResult)
-            return lensResult
+          let lensResult: LensScore
+          try {
+            const result = await createMemberAgent(member, code, spec, lang).run(`evaluate ${member.lens}`)
+            if (!result.ok) throw new Error(result.error ?? 'unknown')
+            const raw = result.result as LensScore | number
+            const value = typeof raw === 'number' ? raw : raw?.score
+            lensResult = { lens: member.lens, score: held(value), feedback: typeof raw === 'object' && raw ? raw.feedback ?? '' : '', pass: false }
+          } catch (e) {
+            lensResult = { lens: member.lens, score: 0, feedback: `Evaluation failed: ${e instanceof Error ? e.message : String(e)}`, pass: false }
           }
-
-          // Fallback if agent fails
-          const fallbackScore: LensScore = {
-            lens: member.lens,
-            score: 0,
-            feedback: `Evaluation failed: ${result.error ?? 'unknown'}`,
-            pass: false,
-          }
-          bus.publish(`council:score:${member.lens}`, fallbackScore)
-          return fallbackScore
+          lensResult.pass = lensResult.score >= (member.threshold ?? lensThreshold) - EPS
+          byLens.set(member, lensResult)
+          bus.publish(`council:score:${member.lens}`, lensResult)
+          return lensResult
         },
       }))
-
       engine.define(workflowName, steps)
-      const result = await engine.run(workflowName, { code, spec, lang })
+      await engine.run(workflowName, { code, spec, lang })
+      const scores: LensScore[] = members.map((m) => byLens.get(m)!)
 
-      // Collect scores from state map (task engine returns last layer result)
-      const scores: LensScore[] = []
-      if (result.kind === 'ok') {
-        const resultValue = result.value as Record<string, LensScore>
-        for (const member of members) {
-          const key = `eval-${member.lens}`
-          if (resultValue && typeof resultValue === 'object' && key in resultValue) {
-            scores.push(resultValue[key])
-          }
-        }
-      }
-
-      // If parallel results came as individual values, fallback to running sequentially
-      if (scores.length === 0) {
-        for (const member of members) {
-          const evalFn = member.evaluate ?? DEFAULT_EVALUATORS[member.lens]
-          const lensResult = await Promise.resolve(evalFn(code, spec, lang))
-          lensResult.pass = lensResult.score >= lensThreshold
-          scores.push(lensResult)
-        }
-      }
-
-      // Compute weighted aggregate
+      // Weighted aggregate; a weight below 0 counts as 0
       let totalWeight = 0
       let weightedSum = 0
-      for (let i = 0; i < scores.length; i++) {
-        const weight = members[i]?.weight ?? 1
-        weightedSum += scores[i].score * weight
+      members.forEach((m, i) => {
+        const weight = Math.max(0, m.weight ?? 1)
+        weightedSum += scores[i]!.score * weight
         totalWeight += weight
-      }
+      })
       const aggregate = totalWeight > 0 ? weightedSum / totalWeight : 0
 
       const feedback = synthesizeFromScores(scores)
@@ -273,7 +267,7 @@ export function council(config: CouncilConfig = {}): Council {
       return {
         scores,
         aggregate,
-        pass: aggregate >= aggregateThreshold,
+        pass: config.requireUnanimous ? scores.every((s) => s.pass) : aggregate >= aggregateThreshold - EPS,
         feedback,
       }
     },

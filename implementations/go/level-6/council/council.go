@@ -16,6 +16,7 @@ package council
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -43,21 +44,26 @@ func AllDimensions() []Dimension {
 
 // Score captures the result of a single dimension evaluation.
 type Score struct {
-	Dimension Dimension `json:"dimension"`
-	Value     float64   `json:"value"`    // 0.0 to 1.0
-	Feedback  string    `json:"feedback"` // explanation
+	Dimension Dimension     `json:"dimension"`
+	Value     float64       `json:"value"`    // 0.0 to 1.0
+	Feedback  string        `json:"feedback"` // explanation
 	Duration  time.Duration `json:"duration"`
+	// Pass is true when the score reaches the dimension's threshold (added 29 Nov 2026).
+	Pass bool `json:"pass"`
 }
 
 // --- Evaluation ---
 
 // Evaluation is the aggregate result from the full council.
 type Evaluation struct {
-	Scores       []Score           `json:"scores"`
-	Weights      map[Dimension]float64 `json:"weights"`
-	FinalScore   float64           `json:"final_score"`
-	Feedback     string            `json:"feedback"`
-	Duration     time.Duration     `json:"duration"`
+	Scores     []Score               `json:"scores"`
+	Weights    map[Dimension]float64 `json:"weights"`
+	FinalScore float64               `json:"final_score"`
+	// Pass: the final score reaches the pass threshold, or by unanimity every dimension passes
+	// (added 29 Nov 2026; there was no verdict).
+	Pass     bool          `json:"pass"`
+	Feedback string        `json:"feedback"`
+	Duration time.Duration `json:"duration"`
 }
 
 // --- Evaluator Function ---
@@ -70,9 +76,44 @@ type EvalFunc func(ctx context.Context, code, spec string) (score float64, feedb
 
 // Council is the 5-dimension evaluation engine.
 type Council struct {
-	mu         sync.RWMutex
-	evaluators map[Dimension]EvalFunc
-	weights    map[Dimension]float64
+	mu                           sync.RWMutex
+	evaluators                   map[Dimension]EvalFunc
+	weights                      map[Dimension]float64
+	order                        []Dimension // registration order: the order of the scores
+	thresholds                   map[Dimension]float64
+	lensThreshold, passThreshold float64
+	unanimous                    bool
+}
+
+// Scores are compared with this slack, so a score that is its threshold up to float rounding passes.
+const eps = 1e-9
+
+// SetThreshold sets the pass threshold of one dimension (default: the lens threshold, 0.6).
+func (c *Council) SetThreshold(dim Dimension, t float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.thresholds[dim] = t
+}
+
+// SetLensThreshold sets the pass threshold of every dimension without its own (default 0.6).
+func (c *Council) SetLensThreshold(t float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lensThreshold = t
+}
+
+// SetPassThreshold sets the final score the council passes at (default 0.7).
+func (c *Council) SetPassThreshold(t float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.passThreshold = t
+}
+
+// SetUnanimous makes the council pass only when every dimension passes, whatever the final score.
+func (c *Council) SetUnanimous(u bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unanimous = u
 }
 
 // New creates a Council with default equal weights and no evaluators.
@@ -83,8 +124,11 @@ func New() *Council {
 		weights[d] = 1.0
 	}
 	return &Council{
-		evaluators: make(map[Dimension]EvalFunc),
-		weights:    weights,
+		evaluators:    make(map[Dimension]EvalFunc),
+		weights:       weights,
+		thresholds:    make(map[Dimension]float64),
+		lensThreshold: 0.6,
+		passThreshold: 0.7,
 	}
 }
 
@@ -92,6 +136,9 @@ func New() *Council {
 func (c *Council) Register(dim Dimension, fn EvalFunc) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, ok := c.evaluators[dim]; !ok {
+		c.order = append(c.order, dim)
+	}
 	c.evaluators[dim] = fn
 }
 
@@ -106,16 +153,28 @@ func (c *Council) SetWeight(dim Dimension, weight float64) {
 // Evaluate runs all registered evaluators in parallel (L4 task-engine pattern),
 // aggregates scores with weights (L4 event-bus pattern for score aggregation),
 // and synthesizes feedback (L3 pipeline: evaluate -> synthesize -> result).
+// Evaluate runs every registered evaluator once, in parallel, and gives their scores in
+// registration order: the rules proved in Lean (Level6.lean, `council_*`). A score is held between
+// 0 and 1 (NaN is 0), an evaluator that fails or panics scores 0, a weight of 0 counts for nothing,
+// a score that reaches its threshold passes. Until 29 Nov 2026 the scores came in a random order, a
+// weight of 0 counted as 1, a panicking evaluator took the process down, NaN went through the clamp,
+// and there was no pass or fail.
 func (c *Council) Evaluate(ctx context.Context, code, spec string) (*Evaluation, error) {
 	c.mu.RLock()
+	order := append([]Dimension(nil), c.order...)
 	evals := make(map[Dimension]EvalFunc, len(c.evaluators))
 	weights := make(map[Dimension]float64, len(c.weights))
+	thresholds := make(map[Dimension]float64, len(c.thresholds))
 	for d, fn := range c.evaluators {
 		evals[d] = fn
 	}
 	for d, w := range c.weights {
 		weights[d] = w
 	}
+	for d, th := range c.thresholds {
+		thresholds[d] = th
+	}
+	lensThreshold, passThreshold, unanimous := c.lensThreshold, c.passThreshold, c.unanimous
 	c.mu.RUnlock()
 
 	if len(evals) == 0 {
@@ -123,89 +182,77 @@ func (c *Council) Evaluate(ctx context.Context, code, spec string) (*Evaluation,
 	}
 
 	start := time.Now()
-
-	// Run all evaluators in parallel — goroutines for concurrency.
-	type result struct {
-		dim   Dimension
-		score Score
-		err   error
-	}
-
-	ch := make(chan result, len(evals))
+	scores := make([]Score, len(order))
+	errs := make([]error, len(order))
 	var wg sync.WaitGroup
-
-	for dim, fn := range evals {
+	for i, dim := range order {
 		wg.Add(1)
-		go func(d Dimension, f EvalFunc) {
+		go func(i int, d Dimension, f EvalFunc) {
 			defer wg.Done()
 			evalStart := time.Now()
-			val, feedback, err := f(ctx, code, spec)
-			ch <- result{
-				dim: d,
-				score: Score{
-					Dimension: d,
-					Value:     clamp(val, 0, 1),
-					Feedback:  feedback,
-					Duration:  time.Since(evalStart),
-				},
-				err: err,
+			var val float64
+			var feedback string
+			var err error
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						err = fmt.Errorf("evaluator panicked: %v", r)
+					}
+				}()
+				val, feedback, err = f(ctx, code, spec)
+			}()
+			if err != nil {
+				val, feedback = 0, fmt.Sprintf("evaluation error: %v", err)
 			}
-		}(dim, fn)
+			scores[i] = Score{Dimension: d, Value: clamp(val, 0, 1), Feedback: feedback, Duration: time.Since(evalStart)}
+			errs[i] = err
+		}(i, dim, evals[dim])
 	}
-
 	wg.Wait()
-	close(ch)
 
-	// Collect scores.
-	var scores []Score
-	var errs []string
-	for r := range ch {
-		if r.err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", r.dim, r.err))
-			// Record zero score for failed evaluations.
-			scores = append(scores, Score{
-				Dimension: r.dim,
-				Value:     0,
-				Feedback:  fmt.Sprintf("evaluation error: %v", r.err),
-				Duration:  r.score.Duration,
-			})
-			continue
+	var totalWeight, weightedSum float64
+	allPass := true
+	var msgs []string
+	for i := range scores {
+		s := &scores[i]
+		th, ok := thresholds[s.Dimension]
+		if !ok {
+			th = lensThreshold
 		}
-		scores = append(scores, r.score)
-	}
-
-	// Weighted average.
-	var totalWeight float64
-	var weightedSum float64
-	for _, s := range scores {
-		w := weights[s.Dimension]
-		if w == 0 {
+		s.Pass = s.Value >= th-eps
+		allPass = allPass && s.Pass
+		w, ok := weights[s.Dimension]
+		if !ok {
 			w = 1.0
 		}
+		w = math.Max(0, w)
 		weightedSum += s.Value * w
 		totalWeight += w
+		if errs[i] != nil {
+			msgs = append(msgs, fmt.Sprintf("%s: %v", s.Dimension, errs[i]))
+		}
 	}
 
 	finalScore := 0.0
 	if totalWeight > 0 {
 		finalScore = weightedSum / totalWeight
 	}
-
-	// Synthesize feedback.
-	feedback := synthesizeFeedback(scores, finalScore)
+	pass := finalScore >= passThreshold-eps
+	if unanimous {
+		pass = allPass
+	}
 
 	eval := &Evaluation{
 		Scores:     scores,
 		Weights:    weights,
 		FinalScore: finalScore,
-		Feedback:   feedback,
+		Pass:       pass,
+		Feedback:   synthesizeFeedback(scores, finalScore),
 		Duration:   time.Since(start),
 	}
-
-	if len(errs) > 0 {
-		return eval, fmt.Errorf("evaluation errors: %s", strings.Join(errs, "; "))
+	if len(msgs) > 0 {
+		return eval, fmt.Errorf("evaluation errors: %s", strings.Join(msgs, "; "))
 	}
-
 	return eval, nil
 }
 
@@ -213,9 +260,14 @@ func (c *Council) Evaluate(ctx context.Context, code, spec string) (*Evaluation,
 func (c *Council) EvaluateWith(ctx context.Context, code, spec string, dims []Dimension) (*Evaluation, error) {
 	sub := New()
 	c.mu.RLock()
+	sub.lensThreshold, sub.passThreshold, sub.unanimous = c.lensThreshold, c.passThreshold, c.unanimous
 	for _, d := range dims {
 		if fn, ok := c.evaluators[d]; ok {
 			sub.evaluators[d] = fn
+			sub.order = append(sub.order, d)
+		}
+		if th, ok := c.thresholds[d]; ok {
+			sub.thresholds[d] = th
 		}
 		if w, ok := c.weights[d]; ok {
 			sub.weights[d] = w
@@ -238,10 +290,12 @@ func synthesizeFeedback(scores []Score, finalScore float64) string {
 		}
 		sb.WriteString(line + "\n")
 
-		if s.Value >= 0.8 {
-			strengths = append(strengths, string(s.Dimension))
-		} else if s.Value < 0.5 {
+		// Needs improvement: exactly the dimensions that failed their threshold (until 29 Nov 2026,
+		// those under 0.5 whatever the threshold).
+		if !s.Pass {
 			weaknesses = append(weaknesses, string(s.Dimension))
+		} else if s.Value >= 0.8 {
+			strengths = append(strengths, string(s.Dimension))
 		}
 	}
 
@@ -256,6 +310,9 @@ func synthesizeFeedback(scores []Score, finalScore float64) string {
 }
 
 func clamp(v, min, max float64) float64 {
+	if math.IsNaN(v) {
+		return min
+	}
 	if v < min {
 		return min
 	}

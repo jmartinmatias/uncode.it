@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 517 definitions and 920 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 527 definitions and 928 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2095,3 +2095,34 @@ Theorems:
 - `ws_start_stop_idempotent`: Start while running and stop while stopped change nothing.
 - `ws_health`: Health is stopped exactly while the service is not running, and never healthy while a started part is unwell.
 - Without a sentence (the name says it, or it is a helper step): `ws_stop_all_calls`, `ws_start_from`
+
+## Level 6: council
+
+`import Uncode.Level6`, namespace `Uncode.L6`. 10 definitions, 8 theorems.
+
+
+### council: one score per member, kept between 0 and 1, a failed member scores 0, the weighted
+
+
+Definitions:
+
+- `CoRaw`
+- `CoMember`
+- `CoCfg`
+- `coScore`
+- `coPass`
+- `coNum`: The weighted sum of the scores, and the sum of the weights: the aggregate is their quotient.
+- `coDen`
+- `coOverall`
+- `coDefault`
+- `coFailing`
+
+Theorems:
+
+- `council_score_in_range`: A score is between 0 and 100, and a member that failed scores 0.
+- `council_aggregate_in_range`: The aggregate is between 0 and 1: the weighted sum is at most 100 times the weights.
+- `council_zero_weight_no_effect`: A member of weight 0 counts for nothing in the aggregate.
+- `council_better_score_keeps_pass`: A better score never turns a pass into a fail: raising one member's score keeps a passing council passing, by the aggregate or by unanimity.
+- `council_unanimous`: By unanimity, the council passes exactly when every member does.
+- `council_feedback_names_the_failing`: The feedback names exactly the failing members.
+- Without a sentence (the name says it, or it is a helper step): `council_num_append`, `council_den_append`

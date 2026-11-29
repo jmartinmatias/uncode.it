@@ -43,3 +43,11 @@ A proposed strategy is evaluated by the council. Correctness lens (weight 3): "T
 
 ## Antidote
 **guard** — When the council's nuanced multi-dimensional evaluation is too complex, replace it with a simple binary gate: does this meet the one thing that matters most, yes or no?
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level6.lean` (`council_*`) on a model; implementations are tested against them.
+- **Ask each judge once.**
+- **Keep every mark on the scale, and a judge who cannot mark gives the lowest one.**
+- **A judge with no weight does not move the result.**
+- **A better mark never turns a pass into a fail.**
+- **Name exactly those who found it wanting.**

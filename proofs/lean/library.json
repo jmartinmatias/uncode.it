@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 81,
-  "theorems": 920,
-  "definitions": 517,
+  "bricks": 82,
+  "theorems": 928,
+  "definitions": 527,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -16044,6 +16044,217 @@
       "Uncode.L5.WHealth",
       "Uncode.L5.WSt",
       "Uncode.L5.wHealth"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L6/council",
+   "level": "6",
+   "file": "Uncode/Level6.lean",
+   "title": "council",
+   "plain": "One score per member, kept between 0 and 1, a failed member scores 0, the weighted",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "CoRaw",
+     "full": "Uncode.L6.CoRaw",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "CoMember",
+     "full": "Uncode.L6.CoMember",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoRaw"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "CoCfg",
+     "full": "Uncode.L6.CoCfg",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coScore",
+     "full": "Uncode.L6.coScore",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoRaw"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coPass",
+     "full": "Uncode.L6.coPass",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coNum",
+     "full": "Uncode.L6.coNum",
+     "says": "The weighted sum of the scores, and the sum of the weights: the aggregate is their quotient.",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coDen",
+     "full": "Uncode.L6.coDen",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coOverall",
+     "full": "Uncode.L6.coOverall",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoCfg",
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coDen",
+      "Uncode.L6.coNum",
+      "Uncode.L6.coPass"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coDefault",
+     "full": "Uncode.L6.coDefault",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.CoRaw"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "coFailing",
+     "full": "Uncode.L6.coFailing",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coDefault",
+      "Uncode.L6.coPass"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_score_in_range",
+     "full": "Uncode.L6.council_score_in_range",
+     "says": "A score is between 0 and 100, and a member that failed scores 0.",
+     "uses": [
+      "Uncode.L6.CoRaw",
+      "Uncode.L6.coScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_aggregate_in_range",
+     "full": "Uncode.L6.council_aggregate_in_range",
+     "says": "The aggregate is between 0 and 1: the weighted sum is at most 100 times the weights.",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.CoRaw",
+      "Uncode.L6.coDen",
+      "Uncode.L6.coNum",
+      "Uncode.L6.coScore",
+      "Uncode.L6.council_score_in_range"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_num_append",
+     "full": "Uncode.L6.council_num_append",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coNum",
+      "Uncode.L6.coScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_den_append",
+     "full": "Uncode.L6.council_den_append",
+     "says": "",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coDen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_zero_weight_no_effect",
+     "full": "Uncode.L6.council_zero_weight_no_effect",
+     "says": "A member of weight 0 counts for nothing in the aggregate.",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.CoRaw",
+      "Uncode.L6.coDen",
+      "Uncode.L6.coNum",
+      "Uncode.L6.coScore",
+      "Uncode.L6.council_den_append",
+      "Uncode.L6.council_num_append"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_better_score_keeps_pass",
+     "full": "Uncode.L6.council_better_score_keeps_pass",
+     "says": "A better score never turns a pass into a fail: raising one member's score keeps a passing council passing, by the aggregate or by unanimity.",
+     "uses": [
+      "Uncode.L6.CoCfg",
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coDen",
+      "Uncode.L6.coNum",
+      "Uncode.L6.coOverall",
+      "Uncode.L6.coPass",
+      "Uncode.L6.coScore",
+      "Uncode.L6.council_den_append",
+      "Uncode.L6.council_num_append"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_unanimous",
+     "full": "Uncode.L6.council_unanimous",
+     "says": "By unanimity, the council passes exactly when every member does.",
+     "uses": [
+      "Uncode.L6.CoCfg",
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coDen",
+      "Uncode.L6.coNum",
+      "Uncode.L6.coOverall",
+      "Uncode.L6.coPass"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "council_feedback_names_the_failing",
+     "full": "Uncode.L6.council_feedback_names_the_failing",
+     "says": "The feedback names exactly the failing members.",
+     "uses": [
+      "Uncode.L6.CoMember",
+      "Uncode.L6.coDefault",
+      "Uncode.L6.coFailing",
+      "Uncode.L6.coPass"
      ]
     }
    ],

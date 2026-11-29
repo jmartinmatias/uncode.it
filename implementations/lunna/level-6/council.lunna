@@ -1,0 +1,21 @@
+# council: one score per member, kept between 0 and 1, a failed member scores 0, the weighted
+# average decides, weight 0 counts for nothing, the feedback names exactly the failing lenses.
+# This is the model the Lean proofs use (council section of Level6.lean), in hundredths.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn score(raw) = if raw == nothing then 0 else if raw < 0 then 0 else if raw > 100 then 100 else raw
+fn passes(m) = m.threshold <= score(m.raw)
+fn num(ms) = fold(ms, 0, (a, m) => a + m.weight * score(m.raw))
+fn den(ms) = fold(ms, 0, (a, m) => a + m.weight)
+fn overall(c) = if c.unanimous then all(c.members, passes) else if den(c.members) == 0 then c.threshold == 0 else c.threshold * den(c.members) <= num(c.members)
+fn failing(ms) = filter(range(len(ms)), i => passes(nth(ms, i)) == false)
+fn nat(n) = if n < 0 then 0 - n else n
+fn member(x) = {raw: nth([nothing, -20, 0, 55, 70, 100, 140], x % 7), threshold: x % 5 * 20, weight: x % 4}
+fn cfg(seed) = let x = nat(seed) in {members: map(range(x % 5 + 1), i => member(x * 7 + i * 13)), threshold: x % 6 * 20, unanimous: x % 4 == 0}
+
+test "a failed member and one out of range" = let ms = [{raw: 170, threshold: 60, weight: 1}, {raw: nothing, threshold: 50, weight: 2}, {raw: -5, threshold: 0, weight: 1}] in num(ms) == 100 && den(ms) == 4 && failing(ms) == [1] && overall({members: ms, threshold: 70, unanimous: false}) == false
+law score_in_range(seed: Int) = all(cfg(seed).members, m => score(m.raw) <= 100) && score(nothing) == 0 proved "council_score_in_range"
+law aggregate_in_range(seed: Int) = let ms = cfg(seed).members in num(ms) <= 100 * den(ms) proved "council_aggregate_in_range"
+law zero_weight_no_effect(seed: Int) = let ms = cfg(seed).members in let more = ms + [{raw: 90, threshold: 0, weight: 0}] in num(more) == num(ms) && den(more) == den(ms) proved "council_zero_weight_no_effect"
+law better_score_keeps_pass(seed: Int) = let c = cfg(seed) in let better = {members: [{raw: 100, threshold: nth(c.members, 0).threshold, weight: nth(c.members, 0).weight}] + map(filter(map(range(len(c.members)), i => {i: i, m: nth(c.members, i)}), p => p.i > 0), p => p.m), threshold: c.threshold, unanimous: c.unanimous} in overall(c) == false || overall(better) proved "council_better_score_keeps_pass"
+law unanimous(seed: Int) = let c = cfg(seed) in c.unanimous == false || overall(c) == all(c.members, passes) proved "council_unanimous"
+law feedback_names_the_failing(seed: Int) = let ms = cfg(seed).members in all(range(len(ms)), i => any(failing(ms), j => j == i) == (passes(nth(ms, i)) == false)) proved "council_feedback_names_the_failing"

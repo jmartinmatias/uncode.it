@@ -3,6 +3,7 @@ package council
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,7 @@ import (
 const sampleGoCode = `package sample
 
 import (
+	"math"
 	"context"
 	"fmt"
 )
@@ -288,5 +290,62 @@ func TestParallelEvaluation(t *testing.T) {
 	expected := 0.7
 	if diff := eval.FinalScore - expected; diff > 0.01 || diff < -0.01 {
 		t.Errorf("final score = %f, want ~%f", eval.FinalScore, expected)
+	}
+}
+
+// ─── Found while writing the council's rules (29 Nov 2026) ───
+
+func fixed(v float64) EvalFunc {
+	return func(ctx context.Context, code, spec string) (float64, string, error) { return v, "", nil }
+}
+
+func TestScoresComeInRegistrationOrder(t *testing.T) {
+	for k := 0; k < 20; k++ {
+		c := New()
+		names := []Dimension{"e", "a", "d", "b", "c"}
+		for _, d := range names {
+			c.Register(d, fixed(0.5))
+		}
+		ev, _ := c.Evaluate(context.Background(), "x", "y")
+		for i, s := range ev.Scores {
+			if s.Dimension != names[i] {
+				t.Fatalf("order %v", ev.Scores)
+			}
+		}
+	}
+}
+
+func TestAWeightOfZeroCountsForNothing(t *testing.T) {
+	c := New()
+	c.Register("good", fixed(1))
+	c.Register("ignored", fixed(0))
+	c.SetWeight("ignored", 0)
+	ev, _ := c.Evaluate(context.Background(), "x", "y")
+	if ev.FinalScore != 1 {
+		t.Fatalf("final score %v", ev.FinalScore)
+	}
+}
+
+func TestAPanickingEvaluatorScoresZero(t *testing.T) {
+	c := New()
+	c.Register("good", fixed(1))
+	c.Register("bad", func(ctx context.Context, code, spec string) (float64, string, error) { panic("boom") })
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("the panic came out: %v", r)
+		}
+	}()
+	ev, _ := c.Evaluate(context.Background(), "x", "y")
+	if ev.FinalScore != 0.5 {
+		t.Fatalf("final score %v", ev.FinalScore)
+	}
+}
+
+func TestNaNIsZero(t *testing.T) {
+	c := New()
+	c.Register("nan", fixed(math.NaN()))
+	ev, _ := c.Evaluate(context.Background(), "x", "y")
+	if ev.Scores[0].Value != 0 || ev.FinalScore != 0 {
+		t.Fatalf("value %v, final %v", ev.Scores[0].Value, ev.FinalScore)
 	}
 }

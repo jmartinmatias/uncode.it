@@ -228,6 +228,36 @@ async function run() {
     return typeof result.feedback === 'string'
   })
 
+  // ---- Found while writing the council's rules (29 Nov 2026) ----
+
+  await test('each member is asked once', async () => {
+    let n = 0
+    const c = council({ members: [{ lens: 'correctness', weight: 1, evaluate: () => { n++; return { lens: 'correctness', score: 0.9, feedback: '', pass: true } } }] })
+    await c.evaluate('code', 'spec', 'ts')
+    return n === 1
+  })
+
+  await test('a score out of range is held', async () => {
+    const c = council({ members: [{ lens: 'correctness', weight: 1, evaluate: () => ({ lens: 'correctness', score: 1.7, feedback: '', pass: true }) }] })
+    const r = await c.evaluate('code', 'spec', 'ts')
+    return r.aggregate === 1 && r.scores[0]!.score === 1
+  })
+
+  await test('a lone member that throws scores 0, the evaluation does not reject', async () => {
+    const c = council({ members: [{ lens: 'style', weight: 1, evaluate: () => { throw new Error('down') } }] })
+    const r = await c.evaluate('code', 'spec', 'ts')
+    return r.scores[0]!.score === 0 && !r.pass
+  })
+
+  await test('a member that throws scores 0, the others count', async () => {
+    const c = council({ members: [
+      { lens: 'correctness', weight: 1, evaluate: () => ({ lens: 'correctness', score: 0.8, feedback: '', pass: true }) },
+      { lens: 'style', weight: 1, evaluate: () => { throw new Error('down') } },
+    ] })
+    const r = await c.evaluate('code', 'spec', 'ts')
+    return r.scores[1]!.score === 0 && !r.scores[1]!.pass && Math.abs(r.aggregate - 0.4) < 1e-9
+  })
+
   // ---- Summary ----
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)

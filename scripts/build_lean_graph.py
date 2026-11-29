@@ -14,8 +14,8 @@ import sys
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 OUT = os.path.join(LEAN, "library.json")
-ORDER = [("LevelNeg3", "-3"), ("Level0", "0"), ("Level1", "1"), ("Level2", "2"), ("Level3", "3"), ("Level4", "4"), ("Level5", "5")]
-OPENING = {"Level1": "tap and memo", "Level2": "record", "Level3": "gate", "LevelNeg3": "laws", "Level0": "level 0", "Level4": "level 4", "Level5": "level 5"}
+ORDER = [("LevelNeg3", "-3"), ("Level0", "0"), ("Level1", "1"), ("Level2", "2"), ("Level3", "3"), ("Level4", "4"), ("Level5", "5"), ("Level6", "6")]
+OPENING = {"Level1": "tap and memo", "Level2": "record", "Level3": "gate", "LevelNeg3": "laws", "Level0": "level 0", "Level4": "level 4", "Level5": "level 5", "Level6": "level 6"}
 # One plain line for the bricks whose section heading in the Lean file has none.
 PLAIN = {
     "L-3/Category theory": "Laws about chaining functions one after the other",
