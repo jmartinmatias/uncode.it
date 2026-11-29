@@ -120,6 +120,7 @@ class DataPipeline:
         self._emitter = Emitter()
         self._stats = PipelineStats()
         self._running = False
+        self._stopped = False  # set by a failure under the 'stop' policy
         self._task: Optional[asyncio.Task] = None
         self._start_time: Optional[float] = None
         self._dedup_cache = Cache(max_size=10000) if config.dedup else None
@@ -136,6 +137,7 @@ class DataPipeline:
         if self._running:
             return
         self._running = True
+        self._stopped = False
         self._stats.running = True
         self._start_time = time.monotonic()
         self._task = asyncio.get_running_loop().create_task(self._run())
@@ -165,6 +167,8 @@ class DataPipeline:
 
     async def process_record(self, record: Any) -> Union[Ok, Err]:
         """Process a single record through all stages and destinations."""
+        if self._stopped:  # under 'stop', nothing after the first failure is looked at
+            return err(RuntimeError('pipeline stopped by a failure'))
         # Dedup check
         if self._dedup_cache is not None:
             record_key = hashlib.sha256(repr(record).encode()).hexdigest()
@@ -177,50 +181,47 @@ class DataPipeline:
 
         for stage in self._config.stages:
             # Filter
-            if stage.filter_fn is not None:
-                try:
-                    if not stage.filter_fn(current):
-                        self._stats.skipped += 1
-                        self._emitter.emit('record:skipped', {'record': record, 'stage': stage.name})
-                        return ok({'skipped': True, 'stage': stage.name})
-                except Exception:
-                    pass
-
-            # Transform (respects concurrency via semaphore)
+            # Until 29 Nov 2026 a filter that raised let the record through; it is now a failure
+            # of the stage, like the transform raising.
             try:
+                if stage.filter_fn is not None and not stage.filter_fn(current):
+                    self._stats.skipped += 1
+                    self._emitter.emit('record:skipped', {'record': record, 'stage': stage.name})
+                    return ok({'skipped': True, 'stage': stage.name})
                 async with self._semaphore:
                     result = stage.fn(current)
                     if asyncio.iscoroutine(result):
                         result = await result
                     current = result
             except Exception as e:
-                self._stats.failed += 1
-                self._emitter.emit('stage:error', {'stage': stage.name, 'error': e, 'record': record})
-                self._emitter.emit('record:failed', {'record': record, 'error': e, 'stage': stage.name})
+                return self._failed(record, stage.name, e)
 
-                if self._config.error_policy == 'stop':
-                    return err(e)
-                elif self._config.error_policy == 'dead-letter':
-                    self._stats.dead_letter.append({'record': record, 'error': str(e), 'stage': stage.name})
-                    return err(e)
-                else:  # skip
-                    return ok({'skipped': True, 'error': str(e)})
-
-        # Load to destinations
+        # Load to destinations. Until 29 Nov 2026 a failed load was counted as failed and as
+        # processed both, went to no dead letter, and under 'skip' the record was reported done.
         for dest_name, dest in self._config.destinations.items():
             try:
                 result = dest.load(current)
                 if asyncio.iscoroutine(result):
                     await result
             except Exception as e:
-                self._stats.failed += 1
-                self._emitter.emit('stage:error', {'stage': f'load:{dest_name}', 'error': e})
-                if self._config.error_policy == 'stop':
-                    return err(e)
+                return self._failed(record, f'load:{dest_name}', e)
 
         self._stats.processed += 1
         self._emitter.emit('record:processed', {'record': record, 'output': current})
         return ok(current)
+
+    def _failed(self, record: Any, stage: str, e: Exception) -> Union[Ok, Err]:
+        """One failure of a record, handled by the error policy: 'stop' ends the run."""
+        self._stats.failed += 1
+        self._emitter.emit('stage:error', {'stage': stage, 'error': e, 'record': record})
+        self._emitter.emit('record:failed', {'record': record, 'error': e, 'stage': stage})
+        if self._config.error_policy == 'stop':
+            self._stopped = True
+            return err(e)
+        if self._config.error_policy == 'dead-letter':
+            self._stats.dead_letter.append({'record': record, 'error': str(e), 'stage': stage})
+            return err(e)
+        return ok({'skipped': True, 'error': str(e)})
 
     async def process_batch(self, records: List[Any]) -> List[Union[Ok, Err]]:
         """Process a batch of records, parallelized with semaphore-limited concurrency."""
@@ -242,6 +243,7 @@ class DataPipeline:
         """Reprocess records (bypasses dedup)."""
         old_cache = self._dedup_cache
         self._dedup_cache = None
+        self._stopped = False
         try:
             return await self.process_batch(records)
         finally:
@@ -266,16 +268,18 @@ class DataPipeline:
                     if asyncio.iscoroutine(data):
                         data = await data
 
-                    if isinstance(data, list):
-                        for record in data:
-                            if not self._running:
-                                break
-                            await self.process_record(record)
-                    else:
-                        await self.process_record(data)
+                    # Until 29 Nov 2026 the run went on after a failure under 'stop'.
+                    for record in (data if isinstance(data, list) else [data]):
+                        if not self._running or self._stopped:
+                            break
+                        await self.process_record(record)
                 except Exception as e:
                     self._emitter.emit('stage:error', {'stage': f'extract:{source_name}', 'error': e})
-
+                if self._stopped:
+                    break
+            # Until 29 Nov 2026 a run that had ended still said it was running.
+            self._running = False
+            self._stats.running = False
             self._emitter.emit('pipeline:complete', self.status())
         except asyncio.CancelledError:
             pass

@@ -263,3 +263,43 @@ async def test_multi_stage_pipeline():
     result = await dp.process_record(5)
     assert is_ok(result)
     assert result.value == 16  # ((5 + 1) * 3) - 2
+
+
+# ─── Found while writing the data pipeline's rules (29 Nov 2026) ───
+
+def _dp(stages, policy='skip', load=None, sources=None, dedup=False):
+    loaded = []
+    dest = DestConfig(name='d', load=load or loaded.append)
+    return data_pipeline(DataPipelineConfig(sources=sources or {}, stages=stages, destinations={'d': dest},
+                                            error_policy=policy, dedup=dedup)), loaded
+
+
+@pytest.mark.asyncio
+async def test_stop_policy_ends_the_run_at_the_first_failure():
+    def boom(r):
+        if r == 2:
+            raise ValueError('x')
+        return r
+    dp, loaded = _dp([StageConfig('a', boom)], 'stop', sources={'s': SourceConfig('s', lambda: [1, 2, 3, 4])})
+    await dp.start()
+    await asyncio.sleep(0.05)
+    assert loaded == [1]
+    assert dp.status()['failed'] == 1 and dp.status()['running'] is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_load_is_a_failure_not_a_success():
+    def bad(x):
+        raise IOError('disk')
+    dp, _ = _dp([StageConfig('a', lambda r: r)], 'dead-letter', load=bad)
+    r = await dp.process_record(1)
+    assert type(r).__name__ == 'Err'
+    s = dp.status()
+    assert (s['processed'], s['failed'], s['dead_letter_count']) == (0, 1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_filter_that_raises_is_a_failure():
+    dp, loaded = _dp([StageConfig('a', lambda r: r, filter_fn=lambda r: r['x'] > 0)], 'dead-letter')
+    await dp.process_record({'y': 1})
+    assert loaded == [] and dp.status()['failed'] == 1

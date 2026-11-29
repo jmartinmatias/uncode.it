@@ -351,3 +351,97 @@ func TestDataPipelineErrorPolicyStop(t *testing.T) {
 		t.Error("expected pipeline to stop before processing all records")
 	}
 }
+
+// ─── Found while writing the data pipeline's rules (29 Nov 2026) ───
+
+func idsSource(ids ...string) SourceFunc {
+	return func(ctx context.Context, out chan<- Record) error {
+		for _, id := range ids {
+			out <- Record{ID: id, Data: id}
+		}
+		return nil
+	}
+}
+
+func same(ctx context.Context, r Record) (Record, error) { return r, nil }
+
+type recorder struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+func (r *recorder) load(ctx context.Context, rec Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ids = append(r.ids, rec.ID)
+	return nil
+}
+
+func runToEnd(t *testing.T, p *DataPipeline) {
+	t.Helper()
+	if err := p.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDedupWithTwoStagesLoadsEachRecordOnce(t *testing.T) {
+	var r recorder
+	p := New(idsSource("a", "b", "a"), []StageConfig{{Name: "x", Fn: same}, {Name: "y", Fn: same}}, r.load, WithDeduplication(true))
+	runToEnd(t, p)
+	if fmt.Sprint(r.ids) != "[a b]" || p.Status().Skipped != 1 {
+		t.Fatalf("loaded %v, status %+v", r.ids, p.Status())
+	}
+}
+
+func TestStopOnAFailedLoadLoadsNothingAfter(t *testing.T) {
+	var r recorder
+	dest := func(ctx context.Context, rec Record) error {
+		if rec.ID == "2" {
+			return fmt.Errorf("disk")
+		}
+		return r.load(ctx, rec)
+	}
+	p := New(idsSource("1", "2", "3", "4"), []StageConfig{{Name: "x", Fn: same}}, dest, WithErrorPolicy(PolicyStop))
+	runToEnd(t, p)
+	if fmt.Sprint(r.ids) != "[1]" || p.Status().Failed != 1 {
+		t.Fatalf("loaded %v, status %+v", r.ids, p.Status())
+	}
+}
+
+func TestARunThatEndedIsNotRunning(t *testing.T) {
+	var r recorder
+	done := make(chan struct{})
+	p := New(idsSource("1"), []StageConfig{{Name: "x", Fn: same}}, r.load)
+	p.On("pipeline:complete", func(any) { close(done) })
+	if err := p.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no pipeline:complete without Stop")
+	}
+	if p.Status().Running {
+		t.Fatal("still running after the run ended")
+	}
+}
+
+func TestAStageCanFilter(t *testing.T) {
+	var r recorder
+	odd := func(ctx context.Context, rec Record) (Record, error) {
+		if rec.ID == "2" {
+			return rec, ErrDrop
+		}
+		return rec, nil
+	}
+	p := New(idsSource("1", "2", "3"), []StageConfig{{Name: "x", Fn: odd}}, r.load)
+	runToEnd(t, p)
+	if fmt.Sprint(r.ids) != "[1 3]" || p.Status().Failed != 0 || p.Status().Skipped != 1 {
+		t.Fatalf("loaded %v, status %+v", r.ids, p.Status())
+	}
+}

@@ -640,6 +640,34 @@ async function run() {
     return dp.status().running === false
   })
 
+  // -- Found while writing the data pipeline's rules (29 Nov 2026) --
+
+  const once = (xs: unknown[]) => { let done = false; return { extract: () => { if (done) return []; done = true; return xs } } }
+
+  await test('a record filtered out by one stage reaches no later stage', async () => {
+    const seen: unknown[] = [], loaded: unknown[] = []
+    const dp = dataPipeline({ sources: { s: once([1, 2]) }, errorPolicy: 'skip', destinations: { d: { load: (rs) => { loaded.push(...rs) } } },
+      stages: [{ name: 'a', transform: (r: any) => (r === 1 ? null : r) }, { name: 'b', transform: (r: any) => { seen.push(r); return r } }] })
+    await dp.start()
+    return JSON.stringify(seen) === '[2]' && JSON.stringify(loaded) === '[2]'
+  })
+
+  await test('a failed load is a failure, handled by the error policy', async () => {
+    const dp = dataPipeline({ sources: { s: once([1, 2]) }, errorPolicy: 'stop', destinations: { d: { load: () => { throw new Error('disk') } } },
+      stages: [{ name: 'a', transform: (r: any) => r }] })
+    await dp.start()
+    const s = dp.status()
+    return s.processed === 0 && s.failed === 1
+  })
+
+  await test('a batch source with deduplication ends', async () => {
+    const dp = dataPipeline({ sources: { s: { extract: () => [1, 2] } }, errorPolicy: 'skip', destinations: { d: { load: () => {} } },
+      stages: [{ name: 'a', transform: (r: any) => r }], dedupKey: (r) => String(r) })
+    const ended = await Promise.race([dp.start().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 1000))])
+    if (!ended) await dp.stop()
+    return ended && dp.status().processed === 2
+  })
+
   // -- Summary --
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)

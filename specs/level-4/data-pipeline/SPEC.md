@@ -40,3 +40,44 @@ Events: 'record:processed', 'record:failed', 'stage:error', 'pipeline:complete',
 - Deduplication: cache prevents processing same record twice
 - Replay: reprocess records from a time range (requires source support)
 - Composable: data pipelines can feed into other data pipelines
+
+## Rules proved (29 Nov 2026)
+Proved in Lean (`dp_*` in `proofs/lean/Uncode/Level4.lean`) on a model: a record is a number; a
+stage adds a number, drops the record (a filter) or fails on it; the stages run in order and the
+first that drops or fails ends the record there; a record that came through every stage is
+loaded, and the load may fail. On a failure, `stop` ends the run, `skip` goes on, `dead-letter`
+goes on and keeps the record. With deduplication a record counts as gone in when it enters,
+whatever happens to it then, and one that already went in is skipped. Records are handled one at
+a time; parallel workers, buffering, replay and metrics are outside the model. The code is tested
+against these rules.
+- **The stages run in order:** running one row of stages after another is running the two rows.
+- **Every record is accounted for:** until the run stops, each one is processed, failed or skipped, exactly one of the three.
+- **Stop is final:** under `stop` the first failure ends the run; nothing after it is looked at, so a run fails at most once.
+- **Skip and dead-letter never stop:** every record is counted.
+- **The dead letter holds exactly the failed records** under `dead-letter`, and nothing under the other policies.
+- **No record goes in twice** with deduplication on.
+- **A loaded value came out of the stages** from one of the records, and its load did not fail; a record a stage drops is not loaded and is not a failure.
+
+### The code against the definition itself (29 Nov 2026)
+`scripts/data_pipeline_diff.py` runs the definition, through Lean's interpreter
+(`proofs/lean/diff/DataPipelineDiff.lean`), beside the data pipeline in Python, TypeScript and Go:
+up to four stages that add, filter or fail, a load that fails on some values, up to fourteen
+records with repeats, each policy, deduplication on or off. What was loaded and in what order, the
+dead letter, and the processed, failed and skipped counts must agree (TypeScript keeps no skipped
+count). In the test suite: 800 cases (919 failed records), all three agree; Go, which runs its
+stages as goroutines, also on four more seeds. The check found one fault of the new Go code before
+it was committed: under `stop`, duplicates after the failure were counted as skipped. Ten planted
+faults were caught on 300 cases: in Python `stop` not stopping (50 disagreed), a failed load
+counted as processed (71), no dead letter (48), deduplication off (61), the filter ignored (84),
+the stages in reverse order (83); in TypeScript a filtered record passed on (49) and a failed load
+counted (71); in Go `stop` not stopping (50) and no deduplication under `stop` (10).
+
+### Fixed (29 Nov 2026, each shown by a test that fails on the old code)
+- **Python: `stop` did not stop the run.**
+- **All three: a failed load escaped the error policy.**
+- **TypeScript: a filtered record went on to the next stage, and could be loaded.**
+- **Go: with deduplication and two stages, nothing was loaded.**
+- **Python: a filter that raised let the record through.**
+- **Python and Go: a run that had ended still said it was running.**
+- **TypeScript: a batch source with deduplication never ended, and held the event loop.**
+- **Go: a stage could not filter (now `ErrDrop`); TypeScript: the dead letter could not be read (now `deadLetters()`).**

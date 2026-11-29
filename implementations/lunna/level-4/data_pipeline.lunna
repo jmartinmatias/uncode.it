@@ -1,0 +1,32 @@
+# data-pipeline: stages in order, every record accounted for, stop is final, no record twice.
+# This is the model the Lean proofs use (datapipeline section of Level4.lean): a record is a
+# number; a stage adds a number, drops multiples of m, or fails on multiples of m; a record that
+# came through every stage is loaded, unless the load fails. On a failure, "stop" ends the run,
+# "skip" goes on, "dead" goes on and keeps the record. With dedup a record that went in is skipped.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn stage(s, v) = if s.kind == "add" then {out: "ok", v: v + s.n} else if v % s.n == 0 then {out: if s.kind == "keep" then "drop" else "fail", v: v} else {out: "ok", v: v}
+fn run_stages(ss, v) = fold(ss, {out: "ok", v: v}, (r, s) => if r.out == "ok" then stage(s, r.v) else r)
+fn fail(c, st, r) = {dead: if c.policy == "dead" then st.dead + [r] else st.dead, failed: st.failed + 1, loaded: st.loaded, processed: st.processed, seen: st.seen, skipped: st.skipped, stopped: st.stopped || c.policy == "stop"}
+fn enter(c, st, r) = let st1 = {dead: st.dead, failed: st.failed, loaded: st.loaded, processed: st.processed, seen: st.seen + [r], skipped: st.skipped, stopped: st.stopped} in let x = run_stages(c.stages, r) in if x.out == "drop" then {dead: st1.dead, failed: st1.failed, loaded: st1.loaded, processed: st1.processed, seen: st1.seen, skipped: st1.skipped + 1, stopped: st1.stopped} else if x.out == "fail" || x.v % c.load_mod == 0 then fail(c, st1, r) else {dead: st1.dead, failed: st1.failed, loaded: st1.loaded + [x.v], processed: st1.processed + 1, seen: st1.seen, skipped: st1.skipped, stopped: st1.stopped}
+fn step(c, st, r) = if st.stopped then st else if c.dedup && any(st.seen, s => s == r) then {dead: st.dead, failed: st.failed, loaded: st.loaded, processed: st.processed, seen: st.seen, skipped: st.skipped + 1, stopped: false} else enter(c, st, r)
+fn start() = {dead: [], failed: 0, loaded: [], processed: 0, seen: [], skipped: 0, stopped: false}
+fn run(c, rs) = fold(rs, start(), (st, r) => step(c, st, r))
+fn total(st) = st.processed + st.failed + st.skipped
+fn nat(n) = if n < 0 then 0 - n else n
+fn stage_of(x) = let k = x % 3 in {kind: if k == 0 then "add" else if k == 1 then "keep" else "fail", n: if k == 0 then x % 4 else x % 5 + 2}
+fn cfg(seed, policy) = let x = nat(seed) in {dedup: x % 2 == 0, load_mod: x % 9 + 2, policy: policy, stages: map(range(x % 4), i => stage_of(x * 7 + i * 5))}
+fn records(seed) = map(range(nat(seed) % 11), i => (nat(seed) * 13 + i * 7) % 17)
+fn policy(seed) = let k = nat(seed) % 3 in if k == 0 then "stop" else if k == 1 then "skip" else "dead"
+fn nodup(xs) = all(range(len(xs)), i => all(range(len(xs)), j => i == j || nth(xs, i) != nth(xs, j)))
+fn filtered(xs, v) = filter(xs, x => x == v)
+
+test "a filter and a failure" = run({dedup: true, load_mod: 7, policy: "skip", stages: [{kind: "add", n: 1}, {kind: "keep", n: 3}, {kind: "fail", n: 5}]}, [1, 2, 2, 4, 6, 13]).loaded == [2]
+test "stop ends the run" = run({dedup: false, load_mod: 100, policy: "stop", stages: [{kind: "fail", n: 4}]}, [1, 4, 5, 8]).loaded == [1]
+law stages_in_order(seed: Int, v: Int) = let c = cfg(seed, "skip") in let k = nat(seed) % (len(c.stages) + 1) in let a = filter(range(len(c.stages)), i => i < k) in let b = filter(range(len(c.stages)), i => i >= k) in let first = run_stages(map(a, i => nth(c.stages, i)), nat(v)) in run_stages(c.stages, nat(v)) == (if first.out == "ok" then run_stages(map(b, i => nth(c.stages, i)), first.v) else first) proved "dp_stages_in_order"
+law every_record_counted(seed: Int) = let c = cfg(seed, policy(seed)) in let st = run(c, records(seed)) in st.stopped || total(st) == len(records(seed)) proved "dp_every_record_counted"
+law skip_counts_all(seed: Int) = let c = cfg(seed, if nat(seed) % 2 == 0 then "skip" else "dead") in let st = run(c, records(seed)) in st.stopped == false && total(st) == len(records(seed)) proved "dp_skip_counts_all"
+law stop_fails_once(seed: Int) = run(cfg(seed, "stop"), records(seed)).failed <= 1 proved "dp_stop_fails_once"
+law dead_letter_is_the_failures(seed: Int) = let st = run(cfg(seed, policy(seed)), records(seed)) in if policy(seed) == "dead" then len(st.dead) == st.failed else st.dead == [] proved "dp_dead_letter_is_the_failures"
+law no_record_twice(seed: Int) = let c = cfg(seed, policy(seed)) in let d = {dedup: true, load_mod: c.load_mod, policy: c.policy, stages: c.stages} in nodup(run(d, records(seed)).seen) proved "dp_no_record_twice"
+law loaded_came_through(seed: Int) = let c = cfg(seed, policy(seed)) in all(run(c, records(seed)).loaded, v => any(records(seed), r => run_stages(c.stages, r) == {out: "ok", v: v} && v % c.load_mod != 0)) proved "dp_loaded_came_through"
+law dropped_not_loaded(seed: Int, r: Int) = let c = cfg(seed, policy(seed)) in let st = run(c, records(seed)) in let x = nat(r) % 17 in run_stages(c.stages, x).out != "drop" || step(c, st, x).loaded == st.loaded && step(c, st, x).failed == st.failed proved "dp_dropped_not_loaded"

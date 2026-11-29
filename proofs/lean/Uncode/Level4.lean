@@ -1331,4 +1331,286 @@ theorem notify_cancelled_never_goes (st : NSt) (k : Nat) : ∀ w ∈ (nCancel st
 
 end notification
 
+
+/-! ## data-pipeline: stages in order, every record accounted for, stop is final, no record twice
+
+A record is a number. A stage adds a number, drops the record when it is a multiple of `m` (a
+filter), or fails on a multiple of `m`. The stages run in order; the first that drops or fails ends
+the record there. A record that came through all of them is loaded, and the load itself may fail.
+On a failure the policy decides: `stop` ends the run (nothing after it is looked at), `skip` goes on,
+`dead` goes on and keeps the record in the dead letter. With deduplication, a record that already
+went in is skipped; it counts as gone in when it enters, whatever happens to it then. Records are
+handled one at a time; parallel workers and buffering are outside the model.
+-/
+
+section datapipeline
+
+inductive DStage where
+  | add (k : Nat)
+  | keep (m : Nat)
+  | fail (m : Nat)
+
+inductive DRes where
+  | ok (v : Nat)
+  | drop
+  | fail
+  deriving DecidableEq
+
+def dStage : DStage → Nat → DRes
+  | .add k, v => .ok (v + k)
+  | .keep m, v => if v % m = 0 then .drop else .ok v
+  | .fail m, v => if v % m = 0 then .fail else .ok v
+
+def dRun : List DStage → Nat → DRes
+  | [], v => .ok v
+  | s :: ss, v => match dStage s v with
+    | .ok w => dRun ss w
+    | .drop => .drop
+    | .fail => .fail
+
+inductive DPolicy where
+  | stop
+  | skip
+  | dead
+  deriving DecidableEq
+
+structure DCfg where
+  stages : List DStage
+  loadFails : Nat → Bool
+  policy : DPolicy
+  dedup : Bool
+
+structure DSt where
+  seen : List Nat
+  loaded : List Nat
+  dead : List Nat
+  stopped : Bool
+  processed : Nat
+  failed : Nat
+  skipped : Nat
+
+def DSt.total (st : DSt) : Nat := st.processed + st.failed + st.skipped
+
+def dFail (c : DCfg) (st : DSt) (r : Nat) : DSt :=
+  { st with failed := st.failed + 1, stopped := st.stopped || c.policy == .stop,
+            dead := if c.policy = .dead then st.dead ++ [r] else st.dead }
+
+/-- A record that went in (and is marked as seen), through the stages and the load. -/
+def dEnter (c : DCfg) (st : DSt) (r : Nat) : DSt :=
+  match dRun c.stages r with
+  | .drop => { st with seen := st.seen ++ [r], skipped := st.skipped + 1 }
+  | .fail => dFail c { st with seen := st.seen ++ [r] } r
+  | .ok v => if c.loadFails v then dFail c { st with seen := st.seen ++ [r] } r
+             else { st with seen := st.seen ++ [r], loaded := st.loaded ++ [v], processed := st.processed + 1 }
+
+def dStep (c : DCfg) (st : DSt) (r : Nat) : DSt :=
+  if st.stopped then st
+  else if c.dedup && st.seen.contains r then { st with skipped := st.skipped + 1 }
+  else dEnter c st r
+
+def dStart : DSt := ⟨[], [], [], false, 0, 0, 0⟩
+
+/-- The stages run in order: running a row of stages after another is running the two rows. -/
+theorem dp_stages_in_order (s t : List DStage) (v : Nat) :
+    dRun (s ++ t) v = match dRun s v with
+      | .ok w => dRun t w
+      | .drop => .drop
+      | .fail => .fail := by
+  induction s generalizing v with
+  | nil => simp [dRun]
+  | cons x xs ih =>
+    simp only [List.cons_append, dRun]
+    cases dStage x v <;> simp [ih]
+
+/-- A stopped run looks at nothing more. -/
+theorem dp_stopped_is_final (c : DCfg) (st : DSt) (rs : List Nat) (h : st.stopped = true) :
+    rs.foldl (dStep c) st = st := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => simp only [List.foldl_cons, dStep, h, if_true]; exact ih
+
+theorem dp_enter_counts (c : DCfg) (st : DSt) (r : Nat) : (dEnter c st r).total = st.total + 1 := by
+  unfold dEnter; split
+  · simp [DSt.total]; omega
+  · simp [dFail, DSt.total]; omega
+  · split
+    · simp [dFail, DSt.total]; omega
+    · simp [DSt.total]; omega
+
+/-- Every record is accounted for: until the run stops, each one is processed, failed or
+skipped, exactly one of the three. -/
+theorem dp_every_record_counted (c : DCfg) (st : DSt) (r : Nat) (h : st.stopped = false) :
+    (dStep c st r).total = st.total + 1 := by
+  unfold dStep; simp only [h, Bool.false_eq_true, if_false]
+  split
+  · simp [DSt.total]; omega
+  · exact dp_enter_counts c st r
+
+theorem dp_enter_keeps_going (c : DCfg) (st : DSt) (r : Nat) (hp : c.policy ≠ .stop) (h : st.stopped = false) :
+    (dEnter c st r).stopped = false := by
+  have : (c.policy == DPolicy.stop) = false := by simp [hp]
+  unfold dEnter; split
+  · simpa using h
+  · simp [dFail, h, this]
+  · split
+    · simp [dFail, h, this]
+    · simpa using h
+
+/-- Under `skip` and `dead` the run never stops, so every record is counted. -/
+theorem dp_skip_counts_all (c : DCfg) (hp : c.policy ≠ .stop) :
+    ∀ (rs : List Nat) (st : DSt), st.stopped = false →
+      (rs.foldl (dStep c) st).stopped = false ∧ (rs.foldl (dStep c) st).total = st.total + rs.length := by
+  intro rs
+  induction rs with
+  | nil => intro st h; exact ⟨h, rfl⟩
+  | cons r rs ih =>
+    intro st h
+    have hs : (dStep c st r).stopped = false := by
+      unfold dStep; simp only [h, Bool.false_eq_true, if_false]
+      split
+      · simp
+      · exact dp_enter_keeps_going c st r hp h
+    obtain ⟨a, b⟩ := ih _ hs
+    refine ⟨by simpa using a, ?_⟩
+    simp only [List.foldl_cons, List.length_cons]
+    rw [b, dp_every_record_counted c st r h]; omega
+
+/-- Under `stop` a run fails at most once: the first failure ends it. -/
+theorem dp_stop_fails_once (c : DCfg) (hp : c.policy = .stop) :
+    ∀ (rs : List Nat) (st : DSt), (st.stopped = false → st.failed = 0) → st.failed ≤ 1 →
+      (st.stopped = false → (rs.foldl (dStep c) st).failed ≤ 1) ∧ (rs.foldl (dStep c) st).failed ≤ 1 := by
+  intro rs
+  induction rs with
+  | nil => intro st h0 h1; exact ⟨fun _ => h1, h1⟩
+  | cons r rs ih =>
+    intro st h0 h1
+    simp only [List.foldl_cons]
+    by_cases hs : st.stopped = true
+    · rw [dp_stopped_is_final c (dStep c st r) rs (by simp [dStep, hs])]
+      simp only [dStep, hs, if_true]
+      exact ⟨fun h => by simp_all, h1⟩
+    · simp only [Bool.not_eq_true] at hs
+      have hf := h0 hs
+      have step : ((dStep c st r).stopped = false → (dStep c st r).failed = 0) ∧ (dStep c st r).failed ≤ 1 := by
+        unfold dStep; simp only [hs, Bool.false_eq_true, if_false]
+        split
+        · simp [hf]
+        · unfold dEnter; split
+          · simp [hf]
+          · simp [dFail, hp, hf]
+          · split
+            · simp [dFail, hp, hf]
+            · simp [hf]
+      have := ih (dStep c st r) step.1 step.2
+      exact ⟨fun _ => this.2, this.2⟩
+
+/-- The dead letter holds exactly the failed records: under `dead` one entry per failure, under
+the other policies none. -/
+theorem dp_dead_letter_is_the_failures (c : DCfg) :
+    ∀ (rs : List Nat) (st : DSt),
+      (c.policy = .dead → st.dead.length = st.failed) → (c.policy ≠ .dead → st.dead = []) →
+      (c.policy = .dead → (rs.foldl (dStep c) st).dead.length = (rs.foldl (dStep c) st).failed) ∧
+      (c.policy ≠ .dead → (rs.foldl (dStep c) st).dead = []) := by
+  intro rs
+  induction rs with
+  | nil => intro st a b; exact ⟨a, b⟩
+  | cons r rs ih =>
+    intro st a b
+    apply ih
+    · intro hp
+      have := a hp
+      unfold dStep; split
+      · exact this
+      · split
+        · simpa using this
+        · unfold dEnter; split
+          · simpa using this
+          · simp [dFail, hp, this]
+          · split
+            · simp [dFail, hp, this]
+            · simpa using this
+    · intro hp
+      have := b hp
+      unfold dStep; split
+      · exact this
+      · split
+        · simpa using this
+        · unfold dEnter; split
+          · simpa using this
+          · simp [dFail, hp, this]
+          · split
+            · simp [dFail, hp, this]
+            · simpa using this
+
+theorem dp_enter_seen (c : DCfg) (st : DSt) (r : Nat) : (dEnter c st r).seen = st.seen ++ [r] := by
+  unfold dEnter; split
+  · rfl
+  · simp [dFail]
+  · split
+    · simp [dFail]
+    · rfl
+
+/-- With deduplication no record goes in twice: the records that went in have no repeat. -/
+theorem dp_no_record_twice (c : DCfg) (hd : c.dedup = true) :
+    ∀ (rs : List Nat) (st : DSt), st.seen.Nodup → (rs.foldl (dStep c) st).seen.Nodup := by
+  intro rs
+  induction rs with
+  | nil => intro st h; exact h
+  | cons r rs ih =>
+    intro st h
+    apply ih
+    unfold dStep; split
+    · exact h
+    · split
+      · simpa using h
+      · rename_i hc
+        simp only [hd, Bool.true_and] at hc
+        rw [dp_enter_seen, List.nodup_append]
+        refine ⟨h, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, ?_⟩
+        intro a ha b hb; simp at hb; subst hb
+        intro e; subst e; simp_all
+
+/-- A loaded value came out of the stages from one of the records, and its load did not fail. -/
+theorem dp_loaded_came_through (c : DCfg) :
+    ∀ (rs : List Nat) (st : DSt), ∀ v ∈ (rs.foldl (dStep c) st).loaded,
+      v ∈ st.loaded ∨ ∃ r ∈ rs, dRun c.stages r = .ok v ∧ c.loadFails v = false := by
+  intro rs
+  induction rs with
+  | nil => intro st v hv; exact Or.inl hv
+  | cons r rs ih =>
+    intro st v hv
+    rcases ih (dStep c st r) v hv with h | ⟨q, hq, h⟩
+    · have : v ∈ st.loaded ∨ (dRun c.stages r = .ok v ∧ c.loadFails v = false) := by
+        unfold dStep at h; split at h
+        · exact Or.inl h
+        · split at h
+          · exact Or.inl h
+          · unfold dEnter at h
+            split at h
+            · exact Or.inl h
+            · simp only [dFail] at h; exact Or.inl h
+            · rename_i w hw
+              split at h
+              · simp only [dFail] at h; exact Or.inl h
+              · rename_i hl
+                simp only [List.mem_append, List.mem_singleton] at h
+                rcases h with h | h
+                · exact Or.inl h
+                · subst h; exact Or.inr ⟨hw, by simpa using hl⟩
+      rcases this with h' | h'
+      · exact Or.inl h'
+      · exact Or.inr ⟨r, List.mem_cons_self .., h'⟩
+    · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, h⟩
+
+/-- A record a stage drops is not loaded, and nothing is counted as failed for it. -/
+theorem dp_dropped_not_loaded (c : DCfg) (st : DSt) (r : Nat) (h : dRun c.stages r = .drop) :
+    (dStep c st r).loaded = st.loaded ∧ (dStep c st r).failed = st.failed := by
+  unfold dStep; split
+  · exact ⟨rfl, rfl⟩
+  · split
+    · exact ⟨rfl, rfl⟩
+    · unfold dEnter; rw [h]; exact ⟨rfl, rfl⟩
+
+end datapipeline
+
 end Uncode.L4

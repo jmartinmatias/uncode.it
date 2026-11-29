@@ -79,6 +79,8 @@ export interface DataPipeline {
   stop(): Promise<void>
   status(): PipelineStatus
   replay(from: number, to: number): Promise<void>
+  /** The records that failed under 'dead-letter', in order (added 29 Nov 2026: they were kept but could not be read). */
+  deadLetters(): { record: unknown; stage: string; error: unknown }[]
   on<E extends DataPipelineEvent>(event: E, fn: (data: DataPipelineEventMap[E]) => void): Unsubscribe
 }
 
@@ -120,12 +122,18 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
   let _throughputInterval: ReturnType<typeof setInterval> | null = null
 
   // Build L3 pipeline for stage orchestration
+  // A record a stage filtered out (by returning null or undefined) passes the later stages
+  // untouched. Until 29 Nov 2026 the marker was an ordinary object, which the next stage
+  // transformed like a record, so a filtered record could come out and be loaded.
+  const FILTERED = Symbol('filtered')
+
   function buildRecordPipeline() {
     let builder = createPipeline<unknown>()
     for (const stage of stages) {
       builder = builder.stage(
         stage.name,
         async (input: unknown) => {
+          if (input === FILTERED) return FILTERED
           // Validate if validator is provided
           if (stage.validate && !stage.validate(input as never)) {
             throw new Error(`Validation failed at stage "${stage.name}"`)
@@ -135,7 +143,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
 
           // If transform returns null/undefined, signal filtering via sentinel
           if (result === null || result === undefined) {
-            return { __filtered: true }
+            return FILTERED
           }
 
           return result
@@ -157,7 +165,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     if (pipelineResult.kind === 'ok') {
       const output = pipelineResult.value
       // Check for filtered sentinel
-      if (output && typeof output === 'object' && '__filtered' in output) {
+      if (output === FILTERED) {
         // Update stage metrics for the filtering stage
         for (const stage of stages) {
           _stageMetrics[stage.name].processed++
@@ -201,8 +209,9 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
 
     // Extract records from all sources
     let allDone = false
+    let limitHit = false
 
-    while (!allDone && !_stopRequested) {
+    while (!allDone && !_stopRequested && !limitHit) {
       allDone = true
       for (const [name, source] of Object.entries(sources)) {
         if (_stopRequested) break
@@ -215,12 +224,12 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
         }
 
         if (records.length > 0) {
-          allDone = false
+          let fresh = 0
 
           for (const record of records) {
             if (_stopRequested) break
             if (maxRecords !== undefined && _processed >= maxRecords) {
-              allDone = true
+              limitHit = true
               break
             }
 
@@ -232,26 +241,29 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
               }
               dedupCache.set(key, true)
             }
+            fresh++
 
             // Process through stages
             const result = await processRecord(record)
 
-            if (isOk(result)) {
-              if (result.value !== null) {
-                _processed++
-
-                // Load to destinations
-                for (const [destName, dest] of Object.entries(destinations)) {
-                  try {
-                    await dest.load([result.value])
-                  } catch (e) {
-                    events.emit('stage:error', { stage: `dest:${destName}`, error: e, record: result.value })
-                  }
+            // Until 29 Nov 2026 a failed load was counted as processed and the error policy was
+            // not applied to it: it is now a failure of the record like a failed stage.
+            let failure: { stage: string; error: unknown } | null = isOk(result) ? null : result.error
+            if (isOk(result) && result.value !== null) {
+              for (const [destName, dest] of Object.entries(destinations)) {
+                try {
+                  await dest.load([result.value])
+                } catch (e) {
+                  events.emit('stage:error', { stage: `dest:${destName}`, error: e, record: result.value })
+                  failure = { stage: `dest:${destName}`, error: e }
+                  break
                 }
               }
-            } else {
+              if (failure === null) _processed++
+            }
+            if (failure !== null) {
               _failed++
-              const { stage, error } = result.error
+              const { stage, error } = failure
 
               switch (errorPolicy) {
                 case 'stop':
@@ -266,8 +278,14 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
               }
             }
           }
+          // A source is polled until it gives nothing new. Until 29 Nov 2026 a round of nothing
+          // but duplicates counted as new, so a source that gives its whole batch on every call
+          // never ended with deduplication on.
+          if (fresh > 0) allDone = false
         }
       }
+      // Let timers and stop() run between rounds: the loop used to hold the event loop.
+      await new Promise((resolve) => setImmediate(resolve))
     }
 
     // Cleanup
@@ -345,6 +363,10 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
       _stopRequested = false
       _running = true
       await runPipeline()
+    },
+
+    deadLetters() {
+      return [...deadLetterQueue]
     },
 
     on<E extends DataPipelineEvent>(event: E, fn: (data: DataPipelineEventMap[E]) => void): Unsubscribe {

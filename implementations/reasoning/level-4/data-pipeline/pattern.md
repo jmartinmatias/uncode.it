@@ -43,3 +43,11 @@ A researcher reviews 50 papers on a topic. Stage 1 (filter): discard papers that
 
 ## Antidote
 **identity** — When over-processing obscures the original signal, stop transforming and look at the raw data directly.
+
+## Rules Proved (29 Nov 2026)
+Proved in `proofs/lean/Uncode/Level4.lean` (`dp_*`) on a model; implementations are tested against them.
+- **Do the steps in their order,** and a step that rejects something ends it there.
+- **Every item ends in one place:** done, failed or set aside, never two and never none.
+- **When the rule is to stop at the first failure, stop:** nothing after it is touched.
+- **The failure pile holds exactly what failed.**
+- **Take each item in once.**

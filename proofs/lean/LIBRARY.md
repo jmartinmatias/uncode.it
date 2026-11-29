@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 446 definitions and 876 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 458 definitions and 888 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1670,9 +1670,9 @@ Theorems:
 - `api_join_one_slash`: However many slashes either side has, the result is the same: exactly one at the seam.
 - `api_join_keeps_the_path`: The path is kept as it is after its leading slashes.
 
-## Level 4: keeper, task-engine, event-bus, auth-system, api-gateway, notification-system
+## Level 4: keeper, task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 80 definitions, 75 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 92 definitions, 87 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1870,6 +1870,37 @@ Theorems:
 - `notify_due_is_sent`: A message that is due at a tick, and is urgent or outside quiet hours then, is sent at that tick: a held message is not lost.
 - `notify_cancelled_never_goes`: A cancelled message waits no more: after `cancel k`, nothing scheduled under `k` is left to go.
 - Without a sentence (the name says it, or it is a helper step): `nNextEnd_hour`, `nNextEnd_after`
+
+### data-pipeline: stages in order, every record accounted for, stop is final, no record twice
+
+
+Definitions:
+
+- `DStage`
+- `DRes`
+- `dStage`
+- `dRun`
+- `DPolicy`
+- `DCfg`
+- `DSt`
+- `DSt.total`
+- `dFail`
+- `dEnter`: A record that went in (and is marked as seen), through the stages and the load.
+- `dStep`
+- `dStart`
+
+Theorems:
+
+- `dp_stages_in_order`: The stages run in order: running a row of stages after another is running the two rows.
+- `dp_stopped_is_final`: A stopped run looks at nothing more.
+- `dp_every_record_counted`: Every record is accounted for: until the run stops, each one is processed, failed or skipped, exactly one of the three.
+- `dp_skip_counts_all`: Under `skip` and `dead` the run never stops, so every record is counted.
+- `dp_stop_fails_once`: Under `stop` a run fails at most once: the first failure ends it.
+- `dp_dead_letter_is_the_failures`: The dead letter holds exactly the failed records: under `dead` one entry per failure, under the other policies none.
+- `dp_no_record_twice`: With deduplication no record goes in twice: the records that went in have no repeat.
+- `dp_loaded_came_through`: A loaded value came out of the stages from one of the records, and its load did not fail.
+- `dp_dropped_not_loaded`: A record a stage drops is not loaded, and nothing is counted as failed for it.
+- Without a sentence (the name says it, or it is a helper step): `dp_enter_counts`, `dp_enter_keeps_going`, `dp_enter_seen`
 
 ## Level 5: toolbox, kept-machine
 

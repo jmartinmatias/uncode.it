@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 76,
-  "theorems": 876,
-  "definitions": 446,
+  "bricks": 77,
+  "theorems": 888,
+  "definitions": 458,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -14041,6 +14041,306 @@
       "Uncode.L4.NSt",
       "Uncode.L4.NWait",
       "Uncode.L4.nCancel"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L4/data-pipeline",
+   "level": "4",
+   "file": "Uncode/Level4.lean",
+   "title": "data-pipeline",
+   "plain": "Stages in order, every record accounted for, stop is final, no record twice",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "DStage",
+     "full": "Uncode.L4.DStage",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "DRes",
+     "full": "Uncode.L4.DRes",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "dStage",
+     "full": "Uncode.L4.dStage",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DRes",
+      "Uncode.L4.DStage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dRun",
+     "full": "Uncode.L4.dRun",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DRes",
+      "Uncode.L4.DStage",
+      "Uncode.L4.dStage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "DPolicy",
+     "full": "Uncode.L4.DPolicy",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "DCfg",
+     "full": "Uncode.L4.DCfg",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DStage"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "DSt",
+     "full": "Uncode.L4.DSt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "DSt.total",
+     "full": "Uncode.L4.DSt.total",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dFail",
+     "full": "Uncode.L4.dFail",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dEnter",
+     "full": "Uncode.L4.dEnter",
+     "says": "A record that went in (and is marked as seen), through the stages and the load.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dStep",
+     "full": "Uncode.L4.dStep",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dStart",
+     "full": "Uncode.L4.dStart",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_stages_in_order",
+     "full": "Uncode.L4.dp_stages_in_order",
+     "says": "The stages run in order: running a row of stages after another is running the two rows.",
+     "uses": [
+      "Uncode.L4.DRes",
+      "Uncode.L4.DStage",
+      "Uncode.L4.dRun",
+      "Uncode.L4.dStage"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_stopped_is_final",
+     "full": "Uncode.L4.dp_stopped_is_final",
+     "says": "A stopped run looks at nothing more.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_enter_counts",
+     "full": "Uncode.L4.dp_enter_counts",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.DSt.total",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_every_record_counted",
+     "full": "Uncode.L4.dp_every_record_counted",
+     "says": "Every record is accounted for: until the run stops, each one is processed, failed or skipped, exactly one of the three.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DSt",
+      "Uncode.L4.DSt.total",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dStep",
+      "Uncode.L4.dp_enter_counts"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_enter_keeps_going",
+     "full": "Uncode.L4.dp_enter_keeps_going",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_skip_counts_all",
+     "full": "Uncode.L4.dp_skip_counts_all",
+     "says": "Under `skip` and `dead` the run never stops, so every record is counted.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DSt",
+      "Uncode.L4.DSt.total",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dStep",
+      "Uncode.L4.dp_enter_keeps_going",
+      "Uncode.L4.dp_every_record_counted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_stop_fails_once",
+     "full": "Uncode.L4.dp_stop_fails_once",
+     "says": "Under `stop` a run fails at most once: the first failure ends it.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun",
+      "Uncode.L4.dStep",
+      "Uncode.L4.dp_stopped_is_final"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_dead_letter_is_the_failures",
+     "full": "Uncode.L4.dp_dead_letter_is_the_failures",
+     "says": "The dead letter holds exactly the failed records: under `dead` one entry per failure, under the other policies none.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun",
+      "Uncode.L4.dStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_enter_seen",
+     "full": "Uncode.L4.dp_enter_seen",
+     "says": "",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_no_record_twice",
+     "full": "Uncode.L4.dp_no_record_twice",
+     "says": "With deduplication no record goes in twice: the records that went in have no repeat.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dStep",
+      "Uncode.L4.dp_enter_seen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_loaded_came_through",
+     "full": "Uncode.L4.dp_loaded_came_through",
+     "says": "A loaded value came out of the stages from one of the records, and its load did not fail.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DPolicy",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun",
+      "Uncode.L4.dStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "dp_dropped_not_loaded",
+     "full": "Uncode.L4.dp_dropped_not_loaded",
+     "says": "A record a stage drops is not loaded, and nothing is counted as failed for it.",
+     "uses": [
+      "Uncode.L4.DCfg",
+      "Uncode.L4.DRes",
+      "Uncode.L4.DSt",
+      "Uncode.L4.dEnter",
+      "Uncode.L4.dFail",
+      "Uncode.L4.dRun",
+      "Uncode.L4.dStep"
      ]
     }
    ],

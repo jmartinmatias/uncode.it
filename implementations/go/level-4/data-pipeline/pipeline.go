@@ -11,6 +11,7 @@ package datapipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,10 @@ type SourceFunc func(ctx context.Context, out chan<- Record) error
 // DestinationFunc consumes processed records.
 type DestinationFunc func(ctx context.Context, record Record) error
 
+// ErrDrop, returned by a stage, filters the record out: it goes no further and is not a failure
+// (added 29 Nov 2026; until then a stage could not filter).
+var ErrDrop = errors.New("record dropped by a stage")
+
 // StageConfig configures a processing stage.
 type StageConfig struct {
 	Name    string
@@ -76,6 +81,7 @@ type PipelineStatus struct {
 	Running    bool
 	Processed  int64
 	Failed     int64
+	Skipped    int64   // filtered out by a stage, or a duplicate
 	Throughput float64 // records per second
 }
 
@@ -96,7 +102,11 @@ type DataPipeline struct {
 	running   bool
 	processed int64
 	failed    int64
-	startTime time.Time
+	skipped   int64
+	// stopped is set by the first failure under PolicyStop: nothing after it is looked at.
+	stopped      atomic.Bool
+	stopSource   context.CancelFunc
+	startTime    time.Time
 	deadLetterMu sync.Mutex
 	deadLetters  []Record
 
@@ -106,8 +116,8 @@ type DataPipeline struct {
 	wg     sync.WaitGroup
 
 	// Events
-	eventMu   sync.RWMutex
-	listeners map[string][]dpListenerEntry
+	eventMu        sync.RWMutex
+	listeners      map[string][]dpListenerEntry
 	nextListenerID int
 }
 
@@ -148,6 +158,7 @@ func (dp *DataPipeline) Start(ctx context.Context) error {
 		return fmt.Errorf("pipeline already running")
 	}
 	dp.running = true
+	dp.stopped.Store(false)
 	dp.startTime = time.Now()
 	dp.ctx, dp.cancel = context.WithCancel(ctx)
 	dp.mu.Unlock()
@@ -160,7 +171,7 @@ func (dp *DataPipeline) Start(ctx context.Context) error {
 
 // Stop gracefully stops the pipeline. It waits for the source to finish producing
 // and all in-flight records to drain through stages. If the provided context
-// expires, it force-cancels the pipeline.
+// expires, it force-cancels the pipeline. A run that has ended by itself is already stopped.
 func (dp *DataPipeline) Stop(ctx context.Context) error {
 	dp.mu.Lock()
 	if !dp.running {
@@ -176,22 +187,14 @@ func (dp *DataPipeline) Stop(ctx context.Context) error {
 		close(done)
 	}()
 
-	var err error
 	select {
 	case <-done:
+		return nil
 	case <-ctx.Done():
-		// Force cancel the pipeline if timeout exceeded.
 		pipelineCancel()
 		<-done
-		err = ctx.Err()
+		return ctx.Err()
 	}
-
-	dp.mu.Lock()
-	dp.running = false
-	dp.mu.Unlock()
-
-	dp.emit("pipeline:complete", nil)
-	return err
 }
 
 // Status returns current pipeline statistics.
@@ -216,6 +219,7 @@ func (dp *DataPipeline) Status() PipelineStatus {
 		Running:    running,
 		Processed:  processed,
 		Failed:     failed,
+		Skipped:    atomic.LoadInt64(&dp.skipped),
 		Throughput: throughput,
 	}
 }
@@ -263,43 +267,126 @@ func (dp *DataPipeline) emit(event string, data any) {
 	}
 }
 
+// run carries every record from the source through the stages to the destination. Records are
+// deduplicated once, as they enter (until 29 Nov 2026 every stage checked the same cache, so with
+// two stages and deduplication on, the second stage dropped every record as a duplicate). Under
+// PolicyStop each record goes through every stage and the destination before the next one is
+// taken, so nothing after the first failure is looked at; until then later records were still
+// loaded after a failed load. When the run ends, the pipeline is no longer running.
 func (dp *DataPipeline) run() {
 	defer dp.wg.Done()
 
-	// Create the channel pipeline: source -> stage1 -> stage2 -> ... -> destination
-	sourceCh := make(chan Record, dp.bufferSize)
+	srcCtx, srcCancel := context.WithCancel(dp.ctx)
+	defer srcCancel()
+	dp.mu.Lock()
+	dp.stopSource = srcCancel
+	dp.mu.Unlock()
 
-	// Start source goroutine.
+	sourceCh := make(chan Record, dp.bufferSize)
 	dp.wg.Add(1)
 	go func() {
 		defer dp.wg.Done()
 		defer close(sourceCh)
-		if err := dp.source(dp.ctx, sourceCh); err != nil {
-			if dp.ctx.Err() == nil {
+		if err := dp.source(srcCtx, sourceCh); err != nil {
+			if srcCtx.Err() == nil {
 				dp.emit("stage:error", map[string]any{"stage": "source", "error": err})
 			}
 		}
 	}()
 
-	// Chain stages with channels.
-	input := sourceCh
-	for _, stage := range dp.stages {
-		output := make(chan Record, dp.bufferSize)
-		dp.startStage(stage, input, output)
-		input = output
-	}
-
-	// Consume final output and send to destination.
-	// We drain all records even after context cancellation to avoid data loss.
-	for record := range input {
-		if err := dp.destination(dp.ctx, record); err != nil {
-			dp.handleError("destination", record, err)
-			continue
+	// The entry reads the source to its end even after a stop, so a source never blocks.
+	entry := make(chan Record, dp.bufferSize)
+	dp.wg.Add(1)
+	go func() {
+		defer dp.wg.Done()
+		defer close(entry)
+		for record := range sourceCh {
+			if dp.stopped.Load() {
+				continue
+			}
+			// Under PolicyStop the sequential loop below deduplicates, so that nothing after the
+			// first failure is counted.
+			if dp.errorPolicy != PolicyStop && dp.duplicate(record) {
+				continue
+			}
+			entry <- record
 		}
+	}()
 
-		atomic.AddInt64(&dp.processed, 1)
-		dp.emit("record:processed", record)
+	if dp.errorPolicy == PolicyStop {
+		for record := range entry {
+			if dp.stopped.Load() || dp.duplicate(record) {
+				continue
+			}
+			dp.whole(record)
+		}
+	} else {
+		var input <-chan Record = entry
+		for _, stage := range dp.stages {
+			output := make(chan Record, dp.bufferSize)
+			dp.startStage(stage, input, output)
+			input = output
+		}
+		for record := range input {
+			dp.load(record)
+		}
 	}
+
+	dp.mu.Lock()
+	dp.running = false
+	dp.mu.Unlock()
+	dp.emit("pipeline:complete", dp.Status())
+}
+
+// duplicate tells whether a record already went in (and counts it as skipped), else marks it.
+func (dp *DataPipeline) duplicate(record Record) bool {
+	if !dp.dedup || dp.dedupCache == nil || record.ID == "" {
+		return false
+	}
+	if dp.dedupCache.Has(record.ID) {
+		atomic.AddInt64(&dp.skipped, 1)
+		return true
+	}
+	dp.dedupCache.Set(record.ID, struct{}{})
+	return false
+}
+
+// whole takes one record through every stage and the destination.
+func (dp *DataPipeline) whole(record Record) {
+	for _, s := range dp.stages {
+		next, err := dp.runStage(s, record)
+		if errors.Is(err, ErrDrop) {
+			atomic.AddInt64(&dp.skipped, 1)
+			return
+		}
+		if err != nil {
+			dp.handleError(s.Name, record, err)
+			return
+		}
+		record = next
+	}
+	dp.load(record)
+}
+
+func (dp *DataPipeline) load(record Record) {
+	if dp.stopped.Load() {
+		return
+	}
+	if err := dp.destination(dp.ctx, record); err != nil {
+		dp.handleError("destination", record, err)
+		return
+	}
+	atomic.AddInt64(&dp.processed, 1)
+	dp.emit("record:processed", record)
+}
+
+func (dp *DataPipeline) runStage(s StageConfig, record Record) (r Record, e error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e = fmt.Errorf("stage %q panic: %v", s.Name, rec)
+		}
+	}()
+	return s.Fn(dp.ctx, record)
 }
 
 func (dp *DataPipeline) startStage(stage StageConfig, input <-chan Record, output chan<- Record) {
@@ -315,43 +402,24 @@ func (dp *DataPipeline) startStage(stage StageConfig, input <-chan Record, outpu
 		go func(s StageConfig) {
 			defer dp.wg.Done()
 			defer stageWg.Done()
-
 			for record := range input {
-				// Deduplication check.
-				if dp.dedup && dp.dedupCache != nil && record.ID != "" {
-					if dp.dedupCache.Has(record.ID) {
-						continue // skip duplicate
-					}
-					dp.dedupCache.Set(record.ID, struct{}{})
-				}
-
-				result, err := func() (r Record, e error) {
-					defer func() {
-						if rec := recover(); rec != nil {
-							e = fmt.Errorf("stage %q panic: %v", s.Name, rec)
-						}
-					}()
-					return s.Fn(dp.ctx, record)
-				}()
-
-				if err != nil {
-					shouldStop := dp.handleError(s.Name, record, err)
-					if shouldStop {
-						return
-					}
+				result, err := dp.runStage(s, record)
+				if errors.Is(err, ErrDrop) {
+					atomic.AddInt64(&dp.skipped, 1)
 					continue
 				}
-
+				if err != nil {
+					dp.handleError(s.Name, record, err)
+					continue
+				}
 				select {
 				case output <- result:
 				case <-dp.ctx.Done():
-					return
 				}
 			}
 		}(stage)
 	}
 
-	// Close output when all workers for this stage are done.
 	dp.wg.Add(1)
 	go func() {
 		defer dp.wg.Done()
@@ -360,23 +428,24 @@ func (dp *DataPipeline) startStage(stage StageConfig, input <-chan Record, outpu
 	}()
 }
 
-// handleError processes a stage error according to the error policy.
-// Returns true if the pipeline should stop.
-func (dp *DataPipeline) handleError(stageName string, record Record, err error) bool {
+// handleError counts a failure and applies the error policy.
+func (dp *DataPipeline) handleError(stageName string, record Record, err error) {
 	atomic.AddInt64(&dp.failed, 1)
 	dp.emit("record:failed", map[string]any{"stage": stageName, "record": record, "error": err})
 	dp.emit("stage:error", map[string]any{"stage": stageName, "error": err})
 
 	switch dp.errorPolicy {
 	case PolicyStop:
-		dp.cancel()
-		return true
+		dp.stopped.Store(true)
+		dp.mu.RLock()
+		stop := dp.stopSource
+		dp.mu.RUnlock()
+		if stop != nil {
+			stop()
+		}
 	case PolicyDeadLetter:
 		dp.deadLetterMu.Lock()
 		dp.deadLetters = append(dp.deadLetters, record)
 		dp.deadLetterMu.Unlock()
-		return false
-	default: // PolicySkip
-		return false
 	}
 }
