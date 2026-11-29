@@ -74,6 +74,20 @@ In each language a test now makes the calls in 40 random orders and checks that 
 
 Two reading-found faults stay outside the model, because they are about things it does not have: a progress callback that fails (the model has no callbacks) and a timeout that must hold for a task that ignores it (the model has no time). They are covered by tests only.
 
+### The code against the definition itself (29 Nov 2026)
+The rules are about `Uncode.L3.wStep`. `scripts/worker_diff.py` runs that definition, through Lean's
+interpreter (`proofs/lean/diff/WorkerDiff.lean`), beside the worker in Python, TypeScript and Go:
+a limit of 1 to 3, no retries, tasks the test ends by hand (oldest running first), and up to 16
+starts, stops, kills, submits, oks and fails. After every event: the status, how many wait, how
+many run, how many completed, failed and were turned away. In the test suite: 400 cases, about
+3,500 events, all three agree. Four faults planted in the Python worker were caught: one more
+running than the limit (72 of 400 cases disagreed), a killed worker starting again (47), a task
+submitted while stopping turned away at once (18), a stopping worker beginning waiting tasks (18).
+Bridged, and said plainly: the code begins tasks by itself while there is room, so the model is
+given `begin` after every event until nothing more can begin; a killed worker calls itself
+stopped in the code; and Go's `Pending` counts the running tasks too (below), so the Go runner
+takes them off.
+
 ### Fixed (each was reproduced before the fix)
 - **All three languages: a killed worker started again.** This file says "not after kill".
 - **TypeScript and Go: `kill` did not abort the running task.** TypeScript let it run on and counted it completed after the kill. Go waited inside `Kill` until the task came back and counted it. Now the running task's submitter gets an error at once and whatever the task gives later counts for nothing. (Python already did this.)
