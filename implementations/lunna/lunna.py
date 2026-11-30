@@ -56,10 +56,12 @@ class Closure:
 
 
 class Builtin:
-    __slots__ = ("fn", "arity", "name")
+    """A function written in Python. `host` marks one a host program adds (nolo's ask and agents):
+    a Python error inside it is a fault of that program, and is reported as one."""
+    __slots__ = ("fn", "arity", "name", "host")
 
-    def __init__(self, fn, arity, name):
-        self.fn, self.arity, self.name = fn, arity, name
+    def __init__(self, fn, arity, name, host=False):
+        self.fn, self.arity, self.name, self.host = fn, arity, name, host
 
 
 def unescape(s):
@@ -395,6 +397,16 @@ def need(cond, msg):
 def call(f, args):
     if isinstance(f, Builtin):
         need(f.arity is None or f.arity == len(args), f"{f.name} takes {f.arity} argument(s), got {len(args)}")
+        if f.host:
+            # Not "X cannot take ...": that message blamed the caller for faults in the host's own code
+            # and hid two of them (30 Nov 2026; BUGS rows 478 and 486 were found only with a probe).
+            try:
+                return f.fn(*args)
+            except (LunnaError, RecursionError):
+                raise
+            except Exception as err:
+                raise LunnaError(f"{f.name}: internal error ({type(err).__name__}: {err}); this is a fault in the program "
+                                 "that runs this code, not in the code") from err
         try:
             return f.fn(*args)
         except (TypeError, AttributeError, KeyError, IndexError, ValueError) as err:
@@ -599,7 +611,11 @@ def canonical(v):
     if t == "pair":
         return b"p" + canonical(v.a) + canonical(v.b)
     if t == "object":
-        return b"o" + str(len(v)).encode() + b":" + b"".join(canonical(k) + canonical(v[k]) for k in sorted(v, key=lambda k: canonical(k)[canonical(k).index(b":") + 1:]))
+        enc = {k: canonical(k) for k in v}
+        keys = sorted(v, key=lambda k: enc[k][enc[k].index(b":") + 1:])
+        if any(enc[a] == enc[b] for a, b in zip(keys, keys[1:])):
+            raise LunnaError("hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD")
+        return b"o" + str(len(v)).encode() + b":" + b"".join(enc[k] + canonical(v[k]) for k in keys)
     raise LunnaError("hash: a function has no fingerprint")
 
 

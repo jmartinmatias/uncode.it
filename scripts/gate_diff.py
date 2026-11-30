@@ -18,6 +18,8 @@ import shutil
 import subprocess
 import sys
 
+from diff_common import rust_example
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 ACTORS = [0, 1, 2, 3]
@@ -97,16 +99,8 @@ def run_python(cases):
 
 
 def run_rust(cases):
-    rust = os.path.join(ROOT, "implementations", "rust")
-    build = subprocess.run(["cargo", "build", "-q", "--example", "gate_diff", "-p", "uncode-level3"], cwd=rust,
-                           capture_output=True, text=True, timeout=1800)
-    if build.returncode != 0:
-        sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
-    out = subprocess.run([os.path.join(rust, "target", "debug", "examples", "gate_diff")], input="".join(lean_line(c) + "\n" for c in cases),
-                         capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("the Rust driver failed:\n" + out.stderr[-2000:])
-    return [l.split(" ") if l else [] for l in out.stdout.split("\n")[:len(cases)]]
+    printed = rust_example("uncode-level3", "gate_diff", "".join(lean_line(c) + "\n" for c in cases))
+    return [l.split(" ") if l else [] for l in printed.split("\n")[:len(cases)]]
 
 
 def run_lunna(cases):

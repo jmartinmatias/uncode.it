@@ -13,8 +13,9 @@ import os
 import random
 import shutil
 import struct
-import subprocess
 import sys
+
+from diff_common import run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPECIAL = [0.0, -0.0, 1.0, -1.0, 0.5, 1e300, -1e300, 2.0 ** 53, 2.0 ** 53 + 2, 2.0 ** 63, 2.0 ** 64, 2.0 ** 1023, 5e-324,
@@ -116,23 +117,12 @@ def tokens(t):
 
 
 def run_rust(cases):
-    rust = os.path.join(ROOT, "implementations", "rust")
-    build = subprocess.run(["cargo", "build", "-q", "--example", "hash_diff", "-p", "uncode-level0"], cwd=rust,
-                           capture_output=True, text=True, timeout=1800)
-    if build.returncode != 0:
-        sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
-    p = subprocess.run([os.path.join(rust, "target", "debug", "examples", "hash_diff")], input="".join(" ".join(tokens(c)) + "\n" for c in cases),
-                       capture_output=True, text=True, timeout=1800)
-    if p.returncode != 0:
-        sys.exit("the Rust driver failed:\n" + p.stderr[-2000:])
-    return p.stdout.split()
+    p_text = rust_example("uncode-level0", "hash_diff", "".join(" ".join(tokens(c)) + "\n" for c in cases))
+    return p_text.split()
 
 
 def run_other(cmd, cwd, cases):
-    p = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if p.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (p.stdout + p.stderr)[-2000:]))
-    return json.loads(p.stdout)
+    return run_json(cmd, cwd, cases)
 
 
 def main():

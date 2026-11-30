@@ -26,6 +26,8 @@ import subprocess
 import sys
 import tempfile
 
+from diff_common import rust_example
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 RULES = {"free": {"approval": False}, "money": {"approval": True, "approvers": ["person:ana"]}}
@@ -104,16 +106,8 @@ def run_python(cases, work):
 
 def run_rust_model(cases):
     """The Rust keeper is the model, not a file keeper: its step_try, every event compared."""
-    rust = os.path.join(ROOT, "implementations", "rust")
-    build = subprocess.run(["cargo", "build", "-q", "--example", "keeper_diff", "-p", "uncode-level4"], cwd=rust,
-                           capture_output=True, text=True, timeout=1800)
-    if build.returncode != 0:
-        sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
-    out = subprocess.run([os.path.join(rust, "target", "debug", "examples", "keeper_diff")], input="".join(lean_line(c) + "\n" for c in cases),
-                         capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("the Rust driver failed:\n" + out.stderr[-2000:])
-    return [l.split(" ") for l in out.stdout.split("\n")[:len(cases)]]
+    printed = rust_example("uncode-level4", "keeper_diff", "".join(lean_line(c) + "\n" for c in cases))
+    return [l.split(" ") for l in printed.split("\n")[:len(cases)]]
 
 
 def run_lunna_model(cases):

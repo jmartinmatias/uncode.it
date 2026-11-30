@@ -12,12 +12,12 @@ letter, and the counts. Not a proof that the code is right: a check that they ag
     python3 scripts/data_pipeline_diff.py [cases] [seed]   needs lean on PATH; node and go when present
 """
 import asyncio
-import json
 import os
 import random
 import shutil
-import subprocess
 import sys
+
+from diff_common import lean_rows, run_json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -37,12 +37,7 @@ def lean_line(c):
 
 
 def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/DataPipelineDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    rows = [l for l in out.stdout.splitlines() if not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return rows
+    return lean_rows("DataPipelineDiff", [lean_line(c) for c in cases])
 
 
 def said(loaded, dead, p, f, s):
@@ -92,10 +87,7 @@ def run_python(cases, dm=None):
 
 
 def run_other(cmd, cwd, cases):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
+    return run_json(cmd, cwd, cases)
 
 
 def main():

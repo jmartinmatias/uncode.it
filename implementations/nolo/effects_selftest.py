@@ -114,6 +114,30 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a failed effect still passes the audit", code == 0, out)
 
 with tempfile.TemporaryDirectory() as tmp:
+    # 30 Nov 2026: tests for the nesting bound on what comes back from outside (added 29 Nov without one).
+    # A result nested 1,900 deep is kept as the text the command printed, and the run goes on.
+    deep = 'runs "python3 -c \\"print(chr(91) * 1900 + chr(93) * 1900)\\"" timeout 20'
+    w = World(tmp, lambda t: t.replace('runs "python3 effects/outbox.py" timeout 20', deep, 1))
+    code, out = w.live([call("send_message", "A17", APOLOGY), '{"answer": "told"}', call("order", "B80"), '{"answer": "not refunded"}'], "--allow-effects")
+    with open(w.lock) as fh:
+        done = [l["entry"]["detail"] for r in json.load(fh)["agents"].values() if r["agent"] == "apologise" for l in r["gate"]][-1]
+    check("an effect result nested too deep is kept as text, and the run goes on",
+          done.get("kind") == "done" and isinstance(done.get("result"), str) and done["result"].startswith("[[[") and "recursion" not in out, (ascii(out)[:300], str(done)[:120]))
+    code, out = w.nolo("audit", w.f)
+    check("and the log passes the audit", code == 0, out)
+
+with tempfile.TemporaryDirectory() as tmp:
+    crash = 'runs "python3 effects/outbox.py > /dev/null; kill -9 $PPID" timeout 20'
+    w = World(tmp, lambda t: t.replace('runs "python3 effects/outbox.py" timeout 20', crash, 1))
+    w.live([call("send_message", "A17", APOLOGY)], "--allow-effects")
+    with open(w.lock) as fh:
+        rid = [r["waiting"]["id"] for r in json.load(fh)["agents"].values() if r["agent"] == "apologise"][0]
+    code, out = w.nolo("resolve", w.f, rid[:12], "--as", "person:ops", "--done", "[" * 1900 + "]" * 1900)
+    check("resolve --done nested too deep is recorded as text", code == 0 and "recorded as done" in out, out)
+    code, out = w.nolo("audit", w.f)
+    check("and that log passes the audit too", code == 0, out)
+
+with tempfile.TemporaryDirectory() as tmp:
     w = World(tmp, lambda t: t.replace('runs "python3 effects/outbox.py" timeout 20', 'runs "sleep 5" timeout 1', 1))
     code, out = w.live([call("send_message", "A17", APOLOGY), '{"answer": "not told"}'], "--allow-effects")
     with open(w.lock) as fh:

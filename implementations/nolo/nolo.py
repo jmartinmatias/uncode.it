@@ -295,7 +295,17 @@ class Source:
         tmp = f"{self.lock_path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(text + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())  # on the disk, not only handed to it: "started" must survive a power cut
         os.replace(tmp, self.lock_path)
+        try:  # and the new name with it, where the system allows a folder to be synced
+            fd = os.open(os.path.dirname(os.path.abspath(self.lock_path)), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
 
     def compose(self, bodies):
         tests = [f'test "example {i}: {e.replace(chr(34), chr(39))}" = {e}' for i, e in enumerate(self.examples, 1)]
@@ -418,6 +428,9 @@ def parse_answer(reply, kind):
 def make_ask(src, model, live, used):
     def ask(question, kind):
         lunna.need(isinstance(question, str), "ask: the question must be text")
+        lunna.need(kind in ("Num", "Str", "Bool") if isinstance(kind, str) else
+                   isinstance(kind, tuple) and len(kind) > 0 and all(isinstance(o, str) for o in kind),
+                   'ask: the kind of answer must be "Num", "Str", "Bool" or a list of texts')
         if not src.needs_model:
             raise LunnaError("ask: this file has no 'needs model' line")
         key = hashlib.sha256(json.dumps([question, lunna.show(kind)], ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()[:16]
@@ -831,9 +844,9 @@ def make_agent(src, a, model, live, used, runs):
 
 
 def install(src, model, live, used, runs):
-    lunna.BUILTINS["ask"] = lunna.Builtin(make_ask(src, model, live, used), 2, "ask")
+    lunna.BUILTINS["ask"] = lunna.Builtin(make_ask(src, model, live, used), 2, "ask", host=True)
     for a in src.agents:
-        lunna.BUILTINS[a["name"]] = lunna.Builtin(make_agent(src, a, model, live, used, runs), len(a["params"]), a["name"])
+        lunna.BUILTINS[a["name"]] = lunna.Builtin(make_agent(src, a, model, live, used, runs), len(a["params"]), a["name"], host=True)
 
 
 def cmd_test(src, model, live):

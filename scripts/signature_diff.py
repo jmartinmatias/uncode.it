@@ -9,12 +9,13 @@ same answer; the reference is the plain RFC 8032 check with canonical encodings 
     python3 scripts/signature_diff.py [cases] [seed]        node, go and cargo when present
 """
 import importlib.util
-import json
 import os
 import random
 import shutil
-import subprocess
+import struct
 import sys
+
+from diff_common import run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -105,40 +106,29 @@ def case(rng, n):
 
 
 def run_other(cmd, cwd, cases):
-    p = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if p.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (p.stdout + p.stderr)[-2000:]))
-    return json.loads(p.stdout)
+    return run_json(cmd, cwd, cases)
+
+
+def tokens(v):
+    """A JSON value in the prefix tokens the Rust drivers read (see the level 0 hash driver)."""
+    if v is None:
+        return ["n"]
+    if isinstance(v, bool):
+        return ["t" if v else "f"]
+    if isinstance(v, (int, float)):
+        return ["d" + struct.pack(">d", float(v)).hex()]
+    if isinstance(v, str):
+        return ["s" + v.encode("utf-8").hex()]
+    if isinstance(v, list):
+        return ["l%d" % len(v)] + [t for x in v for t in tokens(x)]
+    return ["o%d" % len(v)] + [t for k, x in v.items() for t in tokens(k) + tokens(x)]
 
 
 def run_rust(cases):
-    rust = os.path.join(ROOT, "implementations", "rust")
-    build = subprocess.run(["cargo", "build", "-q", "--example", "signature_diff", "-p", "uncode-level1"], cwd=rust,
-                           capture_output=True, text=True, timeout=1800)
-    if build.returncode != 0:
-        sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
-    # Rust gets the message (the 64 hash characters), not the value: hashing is compared in hash_diff.py
-    # Rust reads hex itself only through verify, which takes a value; the driver gets bytes, so a
-    # malformed case is answered by Rust's own hex check here
-    def rust_hex(text, size):
-        ok = len(text) == 2 * size and all(ch in "0123456789abcdef" for ch in text)
-        return text if ok else None
-    lines, skip = [], []
-    for i, c in enumerate(cases):
-        sig, pub = rust_hex(c["sig"], 64), rust_hex(c["pub"], 32)
-        if sig is None or pub is None:
-            skip.append(i)
-            sig, pub = "00" * 64, "00" * 32
-        lines.append("%s %s %s\n" % (SIG.message_of(c["value"]).hex(), sig, pub))
-    lines = "".join(lines)
-    p = subprocess.run([os.path.join(rust, "target", "debug", "examples", "signature_diff")], input=lines,
-                       capture_output=True, text=True, timeout=1800)
-    if p.returncode != 0:
-        sys.exit("the Rust driver failed:\n" + p.stderr[-2000:])
-    got = [w == "true" for w in p.stdout.split()]
-    for i in skip:
-        got[i] = False
-    return got
+    # The signature and the key go as hex of their text, so a malformed one reaches Rust's own verify as it is.
+    lines = "".join("%s %s %s\n" % (c["sig"].encode().hex() or "", c["pub"].encode().hex() or "", " ".join(tokens(c["value"]))) for c in cases)
+    p_text = rust_example("uncode-level1", "signature_diff", lines)
+    return [w == "true" for w in p_text.split()]
 
 
 def main():

@@ -38,9 +38,10 @@ Go's JSON reader had already replaced it with U+FFFD before any code saw it, Pyt
 refused it, and Go hashed invalid bytes as they were although its JSON writer stores each one as
 U+FFFD (so such a Go log checked out until it was saved and read back). Now every language takes
 U+FFFD, as Go's JSON reader and writer and JavaScript's UTF-8 encoder do; that is the only choice
-Go can follow. So `"a\ud800"` and `"a\ufffd"` hash alike, as they read alike to Go. One limit
-stays: two keys that differ only in such characters are one key to Go (its JSON reader merges
-them), two keys elsewhere. `scripts/hash_diff.py` compares Python, lunna, TypeScript and Go on
+Go can follow. So `"a\ud800"` and `"a\ufffd"` hash alike, as they read alike to Go. An object with two
+keys that are the same text under this rule is refused (30 Nov 2026): it would be written with the
+same key twice. One limit stays: Go's JSON reader has merged such keys before any code sees them,
+so an object read from JSON by Go is hashed with one of them, where the others refuse it. `scripts/hash_diff.py` compares Python, lunna, TypeScript and Go on
 random values, with and without such text.
 
 ## Why It Exists

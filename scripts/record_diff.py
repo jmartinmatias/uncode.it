@@ -12,8 +12,9 @@ import json
 import os
 import random
 import shutil
-import subprocess
 import sys
+
+from diff_common import run_json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIELDS = ["who", "what", "rule", "when", "detail"]
@@ -99,10 +100,7 @@ def run_python(cases):
 
 
 def run_other(cmd, cwd, cases):
-    p = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if p.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (p.stdout + p.stderr)[-2000:]))
-    return json.loads(p.stdout)
+    return run_json(cmd, cwd, cases)
 
 
 def canon(x):

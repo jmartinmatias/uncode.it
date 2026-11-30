@@ -103,3 +103,13 @@ func TestTextThatIsNotUTF8IsHashedAsItIsStored(t *testing.T) {
 		t.Fatalf("shared vector, got %s", got)
 	}
 }
+
+// 30 Nov 2026: two keys that become the same text would be written as the same bytes twice.
+func TestTwoKeysThatBecomeTheSameTextAreRefused(t *testing.T) {
+	if _, err := Hash(map[string]any{"\xff": 1, "\xfe": 2}); err == nil {
+		t.Fatal("two keys that are both U+FFFD once stored must be refused")
+	}
+	if _, err := Hash(map[string]any{"a\xff": 1, "a\ufffd": 2}); err == nil {
+		t.Fatal("a key equal to another once stored must be refused")
+	}
+}

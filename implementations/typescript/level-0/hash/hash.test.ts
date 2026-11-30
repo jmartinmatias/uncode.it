@@ -66,5 +66,14 @@ test('true is not 1, text is not a number, a list is not an object', () =>
 test('object keys sort by code point, not UTF-16', () =>
   canonical({ '\u{1F600}': 1, '\uFF61': 2 }).toString().indexOf('\uFF61') < canonical({ '\u{1F600}': 1, '\uFF61': 2 }).toString().indexOf('\u{1F600}'));
 
+// 29-30 Nov 2026: a lone surrogate is U+FFFD (the vector is the same in Python and Go), and two keys
+// that become the same text are refused.
+test('a lone surrogate is the replacement character; the shared vector', () =>
+  hash('A1\ud800') === hash('A1\ufffd') &&
+  hash({ '\ud800': 1, '\ue000': 2 }) === 'ede0e06060ad27d2dddd736a6e168896af9b6211769a4d6b3d8ee0583cae3a85');
+test('two keys that become the same text are refused', () => {
+  try { hash({ '\ud800': 1, '\udfff': 2 }); return false; } catch (e) { return e instanceof TypeError; }
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

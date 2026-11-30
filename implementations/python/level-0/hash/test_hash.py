@@ -96,3 +96,11 @@ def test_a_lone_surrogate_is_the_replacement_character():
     assert _mod.canonical({"\ud800": 1, "\ue000": 2}) == _mod.canonical({"\ue000": 2, "\ufffd": 1})
     # the same in TypeScript and Go (shared vector)
     assert hash_value({"\ud800": 1, "\ue000": 2}) == "ede0e06060ad27d2dddd736a6e168896af9b6211769a4d6b3d8ee0583cae3a85"
+
+
+def test_two_keys_that_become_the_same_text_are_refused():
+    # 30 Nov 2026: they would be written as the same bytes twice, so the encoding named no one object
+    with pytest.raises(TypeError, match="two keys"):
+        hash_value(dict([("\ud800", 1), ("\udfff", 2)]))  # built from pairs: a checker reads the two keys as one
+    with pytest.raises(TypeError, match="two keys"):
+        hash_value(dict([("a\ud800", 1), ("a\ufffd", 2)]))

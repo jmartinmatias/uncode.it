@@ -52,3 +52,7 @@ scripts/governor_diff_go/governor_diff_go
 mutation_sweep.json
 mutation_sweep_ts.json
 mutation_sweep_go.json
+
+# coverage data, written by test runs
+.coverage
+.coverage.*

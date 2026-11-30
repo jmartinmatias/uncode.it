@@ -37,15 +37,15 @@ t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] 
     (cd "$d" && go test -race ./...) || exit 1; done; }
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
     cargo test --manifest-path implementations/rust/Cargo.toml; }
-t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py; }
-t_readme() { "$PY" scripts/check_readme_counts.py; }
+t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py && "$PY" implementations/lunna/host_selftest.py; }
+t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
     # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
     { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; }; }
 t_lean() { "$PY" scripts/check_proofs.py &&
     # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
-    "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300 && "$PY" scripts/slips_diff.py 300 && "$PY" scripts/record_diff.py 400 && "$PY" scripts/hash_diff.py 3000 && "$PY" scripts/hash_diff.py 3000 7 --surrogates && "$PY" scripts/signature_diff.py 600 && "$PY" scripts/clock_diff.py 300 && "$PY" scripts/queue_diff.py 400 && "$PY" scripts/worker_diff.py 400 && "$PY" scripts/cache_diff.py 600 && "$PY" scripts/store_diff.py 600 && "$PY" scripts/middleware_diff.py 800 && "$PY" scripts/pipeline_diff.py 800 && "$PY" scripts/router_diff.py 1000 && "$PY" scripts/monitor_diff.py 800 && "$PY" scripts/api_client_diff.py 600 && "$PY" scripts/task_engine_diff.py 600 && "$PY" scripts/event_bus_diff.py 800 && "$PY" scripts/auth_diff.py 800 && "$PY" scripts/gateway_diff.py 800 && "$PY" scripts/notification_diff.py 800 && "$PY" scripts/data_pipeline_diff.py 800 && "$PY" scripts/bug_detector_diff.py 800 && "$PY" scripts/agent_diff.py 800 && "$PY" scripts/cli_diff.py 800 && "$PY" scripts/web_service_diff.py 800 && "$PY" scripts/council_diff.py 800 && "$PY" scripts/factory_diff.py 800 && "$PY" scripts/evolver_diff.py 800 && "$PY" scripts/registry_diff.py 800 && "$PY" scripts/federation_diff.py 800 && "$PY" scripts/genesis_diff.py 800 && "$PY" scripts/observer_diff.py 800 && "$PY" scripts/governor_diff.py 800; }
+    "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300 && "$PY" scripts/slips_diff.py 300 && "$PY" scripts/record_diff.py 400 && "$PY" scripts/hash_diff.py 3000 && "$PY" scripts/hash_diff.py 3000 7 --surrogates && "$PY" scripts/signature_diff.py 600 && "$PY" scripts/lock_diff.py 500 && "$PY" scripts/clock_diff.py 300 && "$PY" scripts/queue_diff.py 400 && "$PY" scripts/worker_diff.py 400 && "$PY" scripts/cache_diff.py 600 && "$PY" scripts/store_diff.py 600 && "$PY" scripts/middleware_diff.py 800 && "$PY" scripts/pipeline_diff.py 800 && "$PY" scripts/router_diff.py 1000 && "$PY" scripts/monitor_diff.py 800 && "$PY" scripts/api_client_diff.py 600 && "$PY" scripts/task_engine_diff.py 600 && "$PY" scripts/event_bus_diff.py 800 && "$PY" scripts/auth_diff.py 800 && "$PY" scripts/gateway_diff.py 800 && "$PY" scripts/notification_diff.py 800 && "$PY" scripts/data_pipeline_diff.py 800 && "$PY" scripts/bug_detector_diff.py 800 && "$PY" scripts/agent_diff.py 800 && "$PY" scripts/cli_diff.py 800 && "$PY" scripts/web_service_diff.py 800 && "$PY" scripts/council_diff.py 800 && "$PY" scripts/factory_diff.py 800 && "$PY" scripts/evolver_diff.py 800 && "$PY" scripts/registry_diff.py 800 && "$PY" scripts/federation_diff.py 800 && "$PY" scripts/genesis_diff.py 800 && "$PY" scripts/observer_diff.py 800 && "$PY" scripts/governor_diff.py 800; }
 t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implementations/lunna
     "$PY" $n/nolo.py test $e/median.nolo $e/triage.nolo $e/support.nolo $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
     "$PY" $n/nolo.py audit $e/refunds.nolo $e/wires.nolo $e/notify.nolo &&
@@ -91,8 +91,8 @@ else
   done
   wait
   for lang in $todo; do echo "== $lang"; cat "$logs/$lang.log"; done
-  # A group that failed side by side is run again alone. Some tests measure time, and four groups at
-  # once on four processors can make a timer late. If it passes alone the summary says so, plainly.
+  # A group that failed side by side is run again alone, to tell a test that depends on load from one
+  # that fails outright. Passing alone is still a failure (see the summary below), unless allowed.
   for lang in $todo; do
     if [ "$(cat "$logs/$lang.result")" = FAIL ]; then
       echo "== $lang (again, alone, after failing side by side)"
@@ -103,7 +103,9 @@ fi
 for lang in "$@"; do
   if [ -f "$logs/$lang.skip" ]; then line=$(cat "$logs/$lang.skip"); summary="$summary\n$line"; case $line in FAIL*) fail=1;; esac
   elif [ -f "$logs/$lang.result" ]; then r=$(cat "$logs/$lang.result")
-    if [ "$r" = PASS-ALONE ]; then summary="$summary\nPASS  $lang  (it FAILED side by side and passed alone: a test that measures time; see its log above)"
+    if [ "$r" = PASS-ALONE ] && [ "${UNCODE_ALLOW_ALONE:-0}" = 1 ]; then summary="$summary\nPASS  $lang  (it FAILED side by side and passed alone, allowed by UNCODE_ALLOW_ALONE=1; see its log above)"
+    elif [ "$r" = PASS-ALONE ]; then fail=1  # since 30 Nov 2026 this is a failure: a test that passes only on a quiet machine hides faults that show under load
+      summary="$summary\nFAIL  $lang  (it failed side by side and passed alone: a test that depends on load; fix it, or set UNCODE_ALLOW_ALONE=1 to accept; see its log above)"
     else summary="$summary\n$r  $lang"; [ "$r" = PASS ] || fail=1; fi
   fi
 done

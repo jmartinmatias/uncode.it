@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 
+from diff_common import rust_example
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 RULES = {"free": {"approval": False}}
@@ -55,16 +57,8 @@ def run_models(cases):
     """The Rust and lunna keepers are the model of the clock, not file keepers: stamps from no record."""
     out = {}
     if shutil.which("cargo"):
-        rust = os.path.join(ROOT, "implementations", "rust")
-        build = subprocess.run(["cargo", "build", "-q", "--example", "clock_diff", "-p", "uncode-level4"], cwd=rust,
-                               capture_output=True, text=True, timeout=1800)
-        if build.returncode != 0:
-            sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
-        p = subprocess.run([os.path.join(rust, "target", "debug", "examples", "clock_diff")], input="".join(" ".join(map(str, c)) + "\n" for c in cases),
-                           capture_output=True, text=True, timeout=1800)
-        if p.returncode != 0:
-            sys.exit("the Rust driver failed:\n" + p.stderr[-2000:])
-        out["rust (model)"] = [[stamp(int(x)) for x in l.split()] for l in p.stdout.split("\n")[:len(cases)]]
+        p_text = rust_example("uncode-level4", "clock_diff", "".join(" ".join(map(str, c)) + "\n" for c in cases))
+        out["rust (model)"] = [[stamp(int(x)) for x in l.split()] for l in p_text.split("\n")[:len(cases)]]
     import importlib.util
     spec = importlib.util.spec_from_file_location("lunna_cd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
     lunna = importlib.util.module_from_spec(spec)

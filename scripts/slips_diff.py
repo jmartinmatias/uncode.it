@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 
+from diff_common import rust_example
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 RULES = {"free": {"approval": False}}
@@ -35,6 +37,33 @@ def keeper():
     k = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(k)
     return k
+
+
+def run_models(lines, cases):
+    """The Rust and lunna keepers touch no file: they are the model of taking slips in. Each is run
+    on the same inboxes as the Lean definition (added 30 Nov 2026)."""
+    out = {}
+
+    def shaped(rows):
+        return [row if "i" in c else [] for c, row in zip(cases, rows)]
+    if shutil.which("cargo"):
+        p_text = rust_example("uncode-level4", "slips_diff", "".join(l + "\n" for l in lines))
+        out["rust (model)"] = shaped([l.split(" ") for l in p_text.split("\n")[:len(lines)]])
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_sl", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    k_ingest = lunna.lookup(lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env, "k_ingest", 0)
+    rows = []
+    for line in lines:
+        log, row = (), []
+        for batch in line.split("|"):
+            lunna.STEPS[0] = 0
+            log = lunna.call(k_ingest, [log, tuple(int(x) for x in batch.split())])
+            row.append(",".join(str(int(x)) for x in log) or "-")
+        rows.append(row)
+    out["lunna (model)"] = shaped(rows)
+    return out
 
 
 def slip_of(k):
@@ -125,10 +154,11 @@ def main():
             langs["typescript"] = [[",".join(str(by_id[s]) for s in row) or "-" for row in c] for c in got["logs"]]
             if got["ids"] != [ids[i] for i in range(6)]:
                 problems.append("TypeScript names slips differently from Python: %s" % got["ids"][:2])
+        langs.update(run_models([lean_inputs(c, name_of) for c in cases], cases))
         events = sum(len(c) for c in cases)
         for lang, rows in langs.items():
             diffs = [i for i in range(n) if rows[i] != lean[i]]
-            print("%-10s %d of %d cases agree with the Lean definition (%d steps)" % (lang, n - len(diffs), n, events))
+            print("%-14s %d of %d cases agree with the Lean definition (%d steps)" % (lang, n - len(diffs), n, events))
             for i in diffs[:4]:
                 print("   case:", " ".join(cases[i]))
                 print("   lean:", " ".join(lean[i]))

@@ -13,12 +13,12 @@ The innermost answer is the input itself: Python and TypeScript do that when the
 Go's chain is given a handler that does it. Go's failures are returned errors, as Go writes them.
 """
 import asyncio
-import json
 import os
 import random
 import shutil
-import subprocess
 import sys
+
+from diff_common import lean_rows, run_json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -36,12 +36,7 @@ def lean_line(c):
 
 
 def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/MiddlewareDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    rows = [l for l in out.stdout.splitlines() if not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return rows
+    return lean_rows("MiddlewareDiff", [lean_line(c) for c in cases])
 
 
 def run_python(cases):
@@ -78,10 +73,7 @@ def run_python(cases):
 
 
 def run_other(cmd, cwd, cases):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
+    return run_json(cmd, cwd, cases)
 
 
 def main():

@@ -12,12 +12,12 @@ held, least recently used first. Not a proof that the code is right: a check tha
 A case: a size of 1 to 4, then up to 16 operations on keys 0 to 5 at times that only go forward:
 get, has, set (with no expiry, or good for 0 to 4 time units), delete, clear.
 """
-import json
 import os
 import random
 import shutil
-import subprocess
 import sys
+
+from diff_common import lean_rows, run_json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -48,12 +48,7 @@ def lean_line(c):
 
 
 def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/CacheDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    rows = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [r.split(" ") for r in rows]
+    return [r.split(" ") for r in lean_rows("CacheDiff", [lean_line(c) for c in cases], keep_empty=False)]
 
 
 def parse(op):
@@ -117,10 +112,7 @@ def _order(cache):
 
 
 def run_other(cmd, cwd, cases):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
+    return run_json(cmd, cwd, cases)
 
 
 def main():

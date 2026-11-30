@@ -41,6 +41,12 @@ export function canonical(value: unknown): Buffer {
     }
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record).sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
+    // Two keys that differ only in lone surrogates would be written as the same bytes twice (30 Nov 2026).
+    for (let i = 1; i < keys.length; i++) {
+      if (Buffer.from(keys[i - 1], 'utf8').equals(Buffer.from(keys[i], 'utf8'))) {
+        throw new TypeError('hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD');
+      }
+    }
     const parts: Buffer[] = [Buffer.from(`o${keys.length}:`)];
     for (const key of keys) parts.push(canonical(key), canonical(record[key]));
     return Buffer.concat(parts);

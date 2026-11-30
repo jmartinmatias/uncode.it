@@ -56,8 +56,11 @@ def canonical(value: Any) -> bytes:
     if isinstance(value, dict):
         if not all(isinstance(k, str) for k in value):
             raise TypeError("hash: every key of an object must be text")
-        return b"o" + str(len(value)).encode() + b":" + b"".join(
-            canonical(k) + canonical(value[k]) for k in sorted(value, key=_utf8))
+        keys = sorted(value, key=_utf8)
+        if any(_utf8(a) == _utf8(b) for a, b in zip(keys, keys[1:])):
+            # two keys that differ only in lone surrogates would be written as the same bytes twice (30 Nov 2026)
+            raise TypeError("hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD")
+        return b"o" + str(len(value)).encode() + b":" + b"".join(canonical(k) + canonical(value[k]) for k in keys)
     raise TypeError(f"hash: a {type(value).__name__} has no canonical encoding")
 
 

@@ -93,6 +93,12 @@ func Canonical(v any) ([]byte, error) {
 			keys = append(keys, k)
 		}
 		sort.Slice(keys, func(i, j int) bool { return validText(keys[i]) < validText(keys[j]) })
+		for i := 1; i < len(keys); i++ {
+			if validText(keys[i-1]) == validText(keys[i]) {
+				// two keys that differ only in bytes that are not UTF-8 would be written as the same bytes twice (30 Nov 2026)
+				return nil, fmt.Errorf("hash: two keys of an object are the same text once a byte that is not UTF-8 is read as U+FFFD")
+			}
+		}
 		out := []byte("o" + strconv.Itoa(len(x)) + ":")
 		for _, k := range keys {
 			kb, _ := Canonical(k)

@@ -63,10 +63,43 @@ def main():
         said = [int(c) for c in cells]
         if said != real + [sum(real)]:
             problems.append(f"{label} row: README says {said}, the folders hold {real + [sum(real)]}")
+    problems += prose_counts(readme)
     for line in problems:
         print("DIFFERENT " + line)
     print(f"README counts {'ok' if not problems else 'differ'}: {unique} primitives, {total} implementations")
     return 1 if problems else 0
+
+
+def prose_counts(text):
+    """The fault and theorem counts in the README's prose, against BUGS.md's running line and the Lean
+    files (added 30 Nov 2026: the README said 359 faults and 942 theorems when there were 487 and 997)."""
+    problems = []
+    lean = os.path.join(ROOT, "proofs", "lean", "Uncode")
+    theorems = 0
+    for name in os.listdir(lean):
+        if name.endswith(".lean"):
+            with open(os.path.join(lean, name), encoding="utf-8") as fh:
+                theorems += len(re.findall(r"^(?:theorem|lemma) ", fh.read(), re.M))
+    m = re.search(r"`proofs/lean` holds (\d+) theorems", text)
+    if not m:
+        problems.append("README no longer says how many theorems `proofs/lean` holds")
+    elif int(m.group(1)) != theorems:
+        problems.append(f"README says {m.group(1)} theorems, the Lean files hold {theorems}")
+    with open(os.path.join(ROOT, "BUGS.md"), encoding="utf-8") as fh:
+        run = re.search(r"^Running figures[^:]*: (\d+) items; A (\d+), B (\d+), C (\d+), L (\d+);", fh.read(), re.M)
+    said = re.search(r"\*\*What the review found:\*\* (\d+) faults listed in `BUGS.md`: (\d+) failed the spec as it stood, (\d+) were "
+                     r"choices where the spec was silent, (\d+) were wrong statements in the specs, (\d+) were missing parts", text)
+    if not run:
+        problems.append("BUGS.md has no 'Running figures' line to check the README against")
+    elif not said:
+        problems.append("README's 'What the review found' line is not in the form this check reads")
+    else:
+        n, a, b, c, l = map(int, run.groups())
+        if n != a + b + c + l:
+            problems.append(f"BUGS.md's running figures do not add up: {n} items, but A+B+C+L is {a + b + c + l}")
+        if tuple(map(int, said.groups())) != (n, a, b, l, c):
+            problems.append(f"README says {said.groups()} (items, A, B, L, C); BUGS.md says {(n, a, b, l, c)}")
+    return problems
 
 
 if __name__ == "__main__":

@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import sys
 
+from diff_common import lean_rows
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
 
@@ -56,12 +58,7 @@ def lean_line(c):
 
 
 def run_lean(cases):
-    out = subprocess.run(["lake", "env", "lean", "--run", "diff/AuthDiff.lean"], cwd=LEAN,
-                         input="".join(lean_line(c) + "\n" for c in cases), capture_output=True, text=True, timeout=1800)
-    rows = [l for l in out.stdout.splitlines() if not l.startswith("diff/")]
-    if out.returncode != 0 or len(rows) != len(cases):
-        sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return rows
+    return lean_rows("AuthDiff", [lean_line(c) for c in cases])
 
 
 def parse(op):

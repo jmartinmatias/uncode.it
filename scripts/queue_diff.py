@@ -17,12 +17,13 @@ the code cannot stop a handler that is running, and ignores what it says when it
 test lets that handler come back (as ok) right after the clear. Retries are made at once (no delay).
 """
 import asyncio
-import json
 import os
 import random
 import shutil
 import subprocess
 import sys
+
+from diff_common import run_json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -127,10 +128,7 @@ def run_python(cases):
 
 
 def run_other(cmd, cwd, cases):
-    out = subprocess.run(cmd, cwd=cwd, input=json.dumps(cases), capture_output=True, text=True, timeout=1800)
-    if out.returncode != 0:
-        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
-    return json.loads(out.stdout)
+    return run_json(cmd, cwd, cases)
 
 
 def main():
