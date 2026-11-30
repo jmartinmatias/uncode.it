@@ -168,7 +168,6 @@ def main():
         langs["rust"] = run_rust(cases)
     few = min(n, LUNNA_CASES)  # the lunna interpreter is slow: the first cases only
     langs["lunna"] = run_lunna(cases[:few])
-    events = sum(len(c["events"]) for c in cases)
     bad = 0
     for lang, got in langs.items():
         m = len(got)
