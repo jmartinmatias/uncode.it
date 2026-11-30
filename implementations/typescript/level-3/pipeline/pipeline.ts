@@ -32,7 +32,9 @@ export interface StageOptions {
   readonly validate?: Validator<unknown>
   readonly retry?: number
   readonly timeout?: number
-  readonly rollback?: (input: unknown, output: unknown) => void | Promise<void>
+  /** Undo on failure: the stage's input and the error that stopped the pipeline, as the spec says
+   * (until 30 Nov 2026 the second argument was the stage's output, which is now the third). */
+  readonly rollback?: (input: unknown, error: unknown, output: unknown) => void | Promise<void>
 }
 
 interface StageDefinition {
@@ -71,11 +73,12 @@ export interface Pipeline<Input, Output> {
 
 async function rollbackCompleted(
   completed: ReadonlyArray<{ stage: StageDefinition; input: unknown; output: unknown }>,
+  error: unknown,
 ): Promise<void> {
   for (let i = completed.length - 1; i >= 0; i--) {
     const { stage, input, output } = completed[i]
     if (stage.options.rollback) {
-      try { await stage.options.rollback(input, output) } catch { /* ignore rollback errors */ }
+      try { await stage.options.rollback(input, error, output) } catch { /* ignore rollback errors */ }
     }
   }
 }
@@ -157,7 +160,7 @@ class PipelineBuilder<Input, Output> {
               emitter.emit('stage:error', pipelineErr)
               emitter.emit('pipeline:error', pipelineErr)
               errorHandler?.(pipelineErr)
-              await rollbackCompleted(completed)
+              await rollbackCompleted(completed, pipelineErr)
               return Err(pipelineErr)
             }
           }
@@ -185,7 +188,7 @@ class PipelineBuilder<Input, Output> {
             emitter.emit('stage:error', pipelineErr)
             emitter.emit('pipeline:error', pipelineErr)
             errorHandler?.(pipelineErr)
-            await rollbackCompleted(completed)
+            await rollbackCompleted(completed, pipelineErr)
             return Err(pipelineErr)
           }
         }

@@ -213,6 +213,18 @@ async function run() {
     return tries === 2
   })
 
+  // Decision 5, 30 Nov 2026 (BUGS row 218): a rollback gets the input and the error, as the spec says,
+  // and the stage's output as a third argument.
+  await test('a rollback gets the input, the error and then the output', async () => {
+    const seen: unknown[][] = []
+    const p = pipeline()
+      .stage('s1', (n: any) => n + 1, { rollback: (i, e, o) => { seen.push([i, (e as any).stage, o]) } })
+      .stage('s2', () => { throw new Error('boom') })
+      .build()
+    const result = await p.run(1)
+    return result.kind !== 'ok' && seen.length === 1 && seen[0][0] === 1 && seen[0][1] === 's2' && seen[0][2] === 2
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }

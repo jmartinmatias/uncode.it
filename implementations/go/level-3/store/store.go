@@ -2,11 +2,14 @@
 // subscriptions, lens-based access, undo/redo, transactions, and derived
 // value selection.
 //
-// All mutations are serialised via a mutex. Subscribers are notified outside
+// All mutations are serialised via a mutex (a transaction keeps other goroutines out for its whole length). Subscribers are notified outside
 // the lock to prevent deadlocks. The store is safe for concurrent use.
 package store
 
 import (
+	"bytes"
+	"runtime"
+	"strconv"
 	"sync"
 )
 
@@ -24,7 +27,11 @@ type subscriberEntry[S any] struct {
 
 // Store is a generic state container.
 type Store[S any] struct {
-	mu sync.RWMutex
+	mu sync.Mutex
+	// A transaction lets go of mu while its function runs and keeps every other goroutine out by
+	// txOwner instead, so that the function's own calls on the store are not locked out.
+	txOwner int64 // the goroutine inside Transaction; 0 when there is none
+	txDone  *sync.Cond
 
 	state   S
 	history []S // undo stack (includes current state at top)
@@ -58,6 +65,7 @@ func New[S any](initial S, opts ...Option[S]) *Store[S] {
 		history:    []S{initial},
 		maxHistory: 100,
 	}
+	st.txDone = sync.NewCond(&st.mu)
 	for _, o := range opts {
 		o(st)
 	}
@@ -66,14 +74,14 @@ func New[S any](initial S, opts ...Option[S]) *Store[S] {
 
 // Get returns the current state.
 func (s *Store[S]) Get() S {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.lock()
+	defer s.mu.Unlock()
 	return s.state
 }
 
 // Set replaces the entire state.
 func (s *Store[S]) Set(state S) {
-	s.mu.Lock()
+	s.lock()
 	s.setState(state)
 	if s.inTransaction {
 		s.txDirty = true
@@ -88,7 +96,7 @@ func (s *Store[S]) Set(state S) {
 
 // Update applies a pure function to produce the next state.
 func (s *Store[S]) Update(fn func(S) S) {
-	s.mu.Lock()
+	s.lock()
 	s.setState(fn(s.state))
 	if s.inTransaction {
 		s.txDirty = true
@@ -104,13 +112,13 @@ func (s *Store[S]) Update(fn func(S) S) {
 // Subscribe registers a callback invoked on every state change.
 // Returns an unsubscribe function.
 func (s *Store[S]) Subscribe(fn func(S)) func() {
-	s.mu.Lock()
+	s.lock()
 	id := s.nextID
 	s.nextID++
 	s.subscribers = append(s.subscribers, subscriberEntry[S]{id: id, fn: fn})
 	s.mu.Unlock()
 	return func() {
-		s.mu.Lock()
+		s.lock()
 		defer s.mu.Unlock()
 		kept := make([]subscriberEntry[S], 0, len(s.subscribers))
 		for _, e := range s.subscribers {
@@ -124,14 +132,14 @@ func (s *Store[S]) Subscribe(fn func(S)) func() {
 
 // GetWith reads a focused value through a lens.
 func GetWith[S, A any](s *Store[S], l Lens[S, A]) A {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.lock()
+	defer s.mu.Unlock()
 	return l.Get(s.state)
 }
 
 // SetWith updates a focused value through a lens.
 func SetWith[S, A any](s *Store[S], l Lens[S, A], val A) {
-	s.mu.Lock()
+	s.lock()
 	s.setState(l.Set(s.state, val))
 	if s.inTransaction {
 		s.txDirty = true
@@ -151,9 +159,9 @@ func Select[S any, T comparable](s *Store[S], selector func(S) T) (<-chan T, cha
 	out := make(chan T, 1)
 	stop := make(chan struct{})
 
-	s.mu.RLock()
+	s.lock()
 	last := selector(s.state)
-	s.mu.RUnlock()
+	s.mu.Unlock()
 
 	// Send initial value.
 	out <- last
@@ -178,35 +186,68 @@ func Select[S any, T comparable](s *Store[S], selector func(S) T) (<-chan T, cha
 	return out, stop
 }
 
-// Transaction batches multiple updates; subscribers are notified only once
-// at the end. The function receives a pointer to the state for direct mutation.
-// Since we cannot compare arbitrary S values, we conservatively treat every
-// transaction as a state change. Change the state only through the pointer: calling
-// Set, Update or Transaction on the same store inside fn waits for ever.
+// Transaction batches multiple updates; subscribers are notified only once at the end. The
+// function receives a pointer to the state for direct mutation, and may also call Get, Set,
+// Update, SetWith and Transaction on the same store: until 30 Nov 2026 those waited for ever,
+// because the transaction held the store's lock while the function ran. Now the goroutine in the
+// transaction is let through and every other goroutine waits until it ends. (A goroutine the
+// function starts is another goroutine: do not wait in the function for one that uses this store.)
+// Since we cannot compare arbitrary S values, every transaction counts as one change: one entry in
+// the history, one notification.
 func (s *Store[S]) Transaction(fn func(*S)) {
-	s.mu.Lock()
-	s.inTransaction = true
-	s.txDirty = false
-
-	fn(&s.state)
-
-	s.inTransaction = false
-
-	// Always push history: fn changes the state through the pointer. fn must not call Set,
-	// Update or Transaction on this store: they wait for the lock this call holds, for ever
-	// (found 29 Nov 2026; the comment here used to say Set and Update could be called).
-	s.pushHistory(s.state)
-
-	subs := s.snapshotSubs()
-	cur := s.state
+	me := goid()
+	s.lock()
+	if s.txOwner == me { // a transaction inside a transaction is part of the outer one
+		s.mu.Unlock()
+		fn(&s.state)
+		return
+	}
+	s.txOwner, s.inTransaction, s.txDirty = me, true, false
 	s.mu.Unlock()
-	s.notifySubs(subs, cur)
+
+	defer func() { // also when fn panics: the store must not stay closed to everyone
+		s.mu.Lock()
+		s.txOwner, s.inTransaction = 0, false
+		s.pushHistory(s.state)
+		subs := s.snapshotSubs()
+		cur := s.state
+		s.txDone.Broadcast()
+		s.mu.Unlock()
+		s.notifySubs(subs, cur)
+	}()
+	fn(&s.state)
+}
+
+// lock takes mu, waiting first for a transaction of another goroutine to end.
+func (s *Store[S]) lock() {
+	s.mu.Lock()
+	if s.txOwner == 0 {
+		return
+	}
+	me := goid()
+	for s.txOwner != 0 && s.txOwner != me {
+		s.txDone.Wait()
+	}
+}
+
+// goid is the number of the running goroutine, read from its stack header ("goroutine 12 [").
+// Go offers no other way to ask; it is used only while a transaction is open.
+func goid() int64 {
+	var buf [64]byte
+	b := buf[:runtime.Stack(buf[:], false)]
+	b = bytes.TrimPrefix(b, []byte("goroutine "))
+	if i := bytes.IndexByte(b, ' '); i > 0 {
+		if n, err := strconv.ParseInt(string(b[:i]), 10, 64); err == nil {
+			return n
+		}
+	}
+	panic("store: cannot read the goroutine number")
 }
 
 // History returns the undo history stack (oldest first, current state last).
 func (s *Store[S]) History() []S {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.lock()
+	defer s.mu.Unlock()
 	out := make([]S, len(s.history))
 	copy(out, s.history)
 	return out
@@ -214,7 +255,7 @@ func (s *Store[S]) History() []S {
 
 // Undo reverts to the previous state. No-op if at the beginning of history.
 func (s *Store[S]) Undo() bool {
-	s.mu.Lock()
+	s.lock()
 	if len(s.history) <= 1 {
 		s.mu.Unlock()
 		return false
@@ -233,7 +274,7 @@ func (s *Store[S]) Undo() bool {
 
 // Redo re-applies the last undone state. No-op if nothing to redo.
 func (s *Store[S]) Redo() bool {
-	s.mu.Lock()
+	s.lock()
 	if len(s.future) == 0 {
 		s.mu.Unlock()
 		return false
@@ -252,15 +293,15 @@ func (s *Store[S]) Redo() bool {
 
 // CanUndo reports whether Undo will succeed.
 func (s *Store[S]) CanUndo() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.lock()
+	defer s.mu.Unlock()
 	return len(s.history) > 1
 }
 
 // CanRedo reports whether Redo will succeed.
 func (s *Store[S]) CanRedo() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.lock()
+	defer s.mu.Unlock()
 	return len(s.future) > 0
 }
 
@@ -270,7 +311,9 @@ func (s *Store[S]) CanRedo() bool {
 // Must be called with mu held.
 func (s *Store[S]) setState(state S) {
 	s.state = state
-	s.pushHistory(state)
+	if !s.inTransaction { // a transaction is one entry in the history, pushed when it ends
+		s.pushHistory(state)
+	}
 }
 
 // pushHistory appends to history and trims to maxHistory. Clears redo.

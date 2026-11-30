@@ -11,6 +11,7 @@ Composes from L2:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import importlib.util
 import os
 import sys
@@ -73,7 +74,7 @@ class StageOptions:
         validate: Optional validator ``fn(input) -> Result``.
         retry: Number of extra retry attempts on failure.
         timeout: Per-stage timeout in seconds.
-        rollback: Undo function ``(input, output) -> None`` (may be async).
+        rollback: Undo function ``(input, error) -> None``, or ``(input, error, output)`` (may be async).
     """
     validate: Optional[Any] = None
     retry: int = 0
@@ -90,14 +91,30 @@ class StageDefinition:
 
 # ─── Rollback helper ───────────────────────────────────────────────────────────
 
+def _takes_output(fn: Callable) -> bool:
+    """Whether a rollback takes a third argument, the stage's output."""
+    try:
+        params = list(inspect.signature(fn).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind is p.VAR_POSITIONAL for p in params):
+        return True
+    return len([p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]) >= 3
+
+
 async def _rollback_completed(
-    completed: List[Dict[str, Any]]
+    completed: List[Dict[str, Any]], error: Any = None
 ) -> None:
+    """Undo the completed stages, newest first. A rollback is given the stage's input and the error
+    that stopped the pipeline, as the spec says (until 30 Nov 2026 Python gave the input and the
+    stage's output); one that takes a third argument is also given the output, which an undo of
+    what the stage made needs."""
     for entry in reversed(completed):
         stage: StageDefinition = entry['stage']
         if stage.options.rollback is not None:
             try:
-                result = stage.options.rollback(entry['input'], entry['output'])
+                fn = stage.options.rollback
+                result = fn(entry['input'], error, entry['output']) if _takes_output(fn) else fn(entry['input'], error)
                 if asyncio.iscoroutine(result):
                     await result
             except Exception:
@@ -203,7 +220,7 @@ class Pipeline:
                     self._emitter.emit('pipeline:error', pipeline_err)
                     if self._error_handler:
                         self._error_handler(pipeline_err)
-                    await _rollback_completed(completed)
+                    await _rollback_completed(completed, pipeline_err)
                     return Err(pipeline_err)
 
             # Execute with optional retry and timeout
@@ -242,7 +259,7 @@ class Pipeline:
                 self._emitter.emit('pipeline:error', pipeline_err)
                 if self._error_handler:
                     self._error_handler(pipeline_err)
-                await _rollback_completed(completed)
+                await _rollback_completed(completed, pipeline_err)
                 return Err(pipeline_err)
 
             completed.append({'stage': stage, 'input': stage_input, 'output': output})

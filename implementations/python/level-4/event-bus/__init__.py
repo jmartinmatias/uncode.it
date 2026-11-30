@@ -125,6 +125,7 @@ class EventBus:
         self._emitter = Emitter()
         self._reply_handlers: Dict[str, asyncio.Future] = {}
         self._tasks: set = set()
+        self._plain_tasks: set = set()
 
     def publish(self, topic: str, payload: Any = None) -> Event:
         """Publish an event to a topic."""
@@ -156,8 +157,11 @@ class EventBus:
         """Hand one event to one subscription: tried up to max_retries + 1 times, then the dead
         letter. Until 29 Nov 2026 a plain (not async) handler was never tried again: its first
         failure went to the dead letter."""
-        if inspect.iscoroutinefunction(sub.handler) or sub.pending is not None:
-            self._schedule(sub, event, reply_fut, None)
+        if inspect.iscoroutinefunction(sub.handler) or sub.pending is not None or self._loop_running():
+            # Decision 6, 30 Nov 2026 (BUGS row 264): with an event loop running, a plain handler too
+            # runs after publish has returned, as the spec says ("publish doesn't wait for
+            # handlers"). With no loop there is nothing to run it later, so it runs here, below.
+            self._schedule(sub, event, reply_fut, None, plain=not inspect.iscoroutinefunction(sub.handler))
             return
         last: Optional[Exception] = None
         for _ in range(self._max_retries + 1):
@@ -174,13 +178,25 @@ class EventBus:
             return
         self._handle_delivery_failure(sub, event, last)
 
-    def _schedule(self, sub: _Subscription, event: Event, reply_fut: Optional[asyncio.Future], first: Any) -> None:
+    @staticmethod
+    def _loop_running() -> bool:
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
+    def _schedule(self, sub: _Subscription, event: Event, reply_fut: Optional[asyncio.Future], first: Any,
+                  plain: bool = False) -> None:
         # After this subscription's earlier events, so it gets them in the order published (until
         # 29 Nov 2026 each async delivery ran on its own, and a retry could pass a later event).
         task = asyncio.ensure_future(self._deliver_async(sub, event, sub.pending, reply_fut, first))
         sub.pending = task
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        if plain:
+            self._plain_tasks.add(task)
+            task.add_done_callback(self._plain_tasks.discard)
 
     def _delivered(self, sub: _Subscription, event: Event, result: Any, reply_fut: Optional[asyncio.Future]) -> None:
         self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
@@ -206,6 +222,14 @@ class EventBus:
             self._delivered(sub, event, result, reply_fut)
             return
         self._handle_delivery_failure(sub, event, last)
+
+    async def settle(self) -> None:
+        """Wait until every plain (not async) handler has had the events published so far. An async
+        operation of a brick that owns a bus ends with this, so that whoever awaited the operation
+        finds its plain listeners already told, as they were when publish ran them itself (until
+        30 Nov 2026). Async handlers are not waited for; use flush for those."""
+        while self._plain_tasks:
+            await asyncio.gather(*list(self._plain_tasks), return_exceptions=True)
 
     async def flush(self) -> None:
         """Wait until every async delivery started so far has ended (added 29 Nov 2026)."""
@@ -338,6 +362,18 @@ class EventBus:
 
 
 # ─── Factory ──────────────────────────────────────────────────────────────────
+
+def settled(method: Callable) -> Callable:
+    """For an async method of a brick that keeps its bus in `self._event_bus`: when the method ends,
+    by returning or by raising, the bus's plain handlers have been told what it published."""
+    async def wrapper(self, *args, **kwargs):
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            await self._event_bus.settle()
+    wrapper.__name__, wrapper.__doc__, wrapper.__wrapped__ = method.__name__, method.__doc__, method
+    return wrapper
+
 
 def event_bus(options: Optional[EventBusOptions] = None) -> EventBus:
     """Create an event bus."""

@@ -35,6 +35,7 @@ Events: 'publish', 'deliver', 'dead-letter', 'error'
 - Publish-subscribe with topic-based routing
 - Wildcard subscriptions: "user.*" matches "user.created", "user.deleted"
 - Handlers execute asynchronously — publish doesn't wait for handlers
+  - Python (decided 30 Nov 2026): with an event loop running, a plain handler runs after `publish` has returned, like an async one; with no loop it runs in `publish`, since nothing could run it later. `settle()` waits for the plain handlers, `flush()` for all. The bricks that own a bus (agent, cli-tool, web-service, council, evolver, factory) end each async operation with `settle()`, so whoever awaited the operation finds its plain listeners told.
 - Failed handlers retry up to maxRetries, then event goes to dead-letter
 - Request-reply: publish expects exactly one response within timeout
 - Persistent mode: all events stored chronologically for replay

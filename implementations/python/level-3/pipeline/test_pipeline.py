@@ -350,3 +350,25 @@ class TestFixed29Nov2026:
     async def test_timeout_zero_means_none(self):
         result = await pipeline().stage('a', lambda x: x + 1, StageOptions(timeout=0)).build().run(1)
         assert result.is_ok() and result.unwrap() == 2
+
+
+class TestRollbackArguments:
+    """Decision 5, 30 Nov 2026 (BUGS row 218): a rollback gets the input and the error, as the spec
+    says; one that takes a third argument also gets the stage's output."""
+
+    @pytest.mark.asyncio
+    async def test_rollback_gets_input_and_error_and_may_take_the_output(self):
+        seen = []
+
+        def raiser(n):
+            raise ValueError('boom')
+        p = (
+            pipeline()
+            .stage('s1', lambda n: n + 1, StageOptions(rollback=lambda i, e: seen.append(('two', i, type(e).__name__, e.stage))))
+            .stage('s2', lambda n: n * 10, StageOptions(rollback=lambda i, e, o: seen.append(('three', i, e.stage, o))))
+            .stage('s3', raiser)
+            .build()
+        )
+        result = await p.run(1)
+        assert result.is_err()
+        assert seen == [('three', 2, 's3', 20), ('two', 1, 'PipelineError', 's3')]

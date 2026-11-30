@@ -49,6 +49,7 @@ _eb_mod = _load_module('l5_ag_eb', os.path.join(_l4, 'event-bus', '__init__.py')
 EventBus = _eb_mod.EventBus
 EventBusOptions = _eb_mod.EventBusOptions
 event_bus = _eb_mod.event_bus
+_settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 
 _ns_mod = _load_module('l5_ag_ns', os.path.join(_l4, 'notification-system', '__init__.py'))
 NotificationSystem = _ns_mod.NotificationSystem
@@ -220,6 +221,7 @@ class Agent:
 
     # -- Core API ------------------------------------------------------------
 
+    @_settled
     async def run(self, task: str) -> Any:
         """
         Execute a task: plan -> execute steps -> return result.

@@ -61,6 +61,7 @@ Step = _te_mod.Step
 
 _eb_mod = _load_module('l6_evo_eb', os.path.join(_l4, 'event-bus', '__init__.py'))
 event_bus = _eb_mod.event_bus
+_settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 EventBusOptions = _eb_mod.EventBusOptions
 
 _bd_mod = _load_module('l6_evo_bd', os.path.join(_l4, 'bug-detector', '__init__.py'))
@@ -212,6 +213,7 @@ class Evolver:
 
     # -- Core API ------------------------------------------------------------
 
+    @_settled
     async def experiment(
         self,
         name: str,
@@ -373,6 +375,7 @@ class Evolver:
             self._event_bus.publish('evolver.regression', {'experiment': hypothesis, 'regressions': regressions})
         return result
 
+    @_settled
     async def ab_experiment(self, hypothesis: str, run_control: Callable, run_variant: Callable,
                             strategy: Any = None) -> ABResult:
         """Build the control and the variant (each a callable giving ABBuild results), then record."""

@@ -57,6 +57,7 @@ _eb_mod = _load_module('l5_ws_eb', os.path.join(_l4, 'event-bus', '__init__.py')
 EventBus = _eb_mod.EventBus
 EventBusOptions = _eb_mod.EventBusOptions
 event_bus = _eb_mod.event_bus
+_settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 
 _te_mod = _load_module('l5_ws_te', os.path.join(_l4, 'task-engine', '__init__.py'))
 TaskEngine = _te_mod.TaskEngine
@@ -219,6 +220,7 @@ class WebService:
             parts.append(_Part('data-pipeline', lambda: self._pipeline.start(), lambda: self._pipeline.stop(), lambda: True))
         return parts + list(self._config.organs)
 
+    @_settled
     async def start(self) -> None:
         """Start the parts in order (event-bus -> auth -> gateway -> pipeline -> the config's parts).
 
@@ -248,6 +250,7 @@ class WebService:
         self._running = True
         self._event_bus.publish('service.started', {'name': self._config.name})
 
+    @_settled
     async def stop(self) -> None:
         """Stop every started part in reverse order (graceful drain), even when one fails to stop;
         then raise ServiceStopError naming those that failed. Until 29 Nov 2026 a part that failed to
@@ -306,6 +309,7 @@ class WebService:
 
     # -- Request handling ----------------------------------------------------
 
+    @_settled
     async def handle(self, request: Request) -> Response:
         """Handle an HTTP request through the full organ chain."""
         self._event_bus.publish('request.received', {
@@ -400,6 +404,7 @@ class WebService:
         """Register a workflow on the task engine."""
         self._task_engine.define(name, steps)
 
+    @_settled
     async def run_workflow(self, name: str, input_data: Any = None):
         """Run a workflow and publish events about it."""
         self._event_bus.publish('workflow.started', {'name': name})

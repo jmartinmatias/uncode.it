@@ -76,7 +76,11 @@ ignored (175).
   tries, TypeScript retried 1.5 twice).
 - **A timeout of 0 means no timeout,** in all three (Python failed every call).
 
-### Open: what a rollback is given
-The interface says `rollback(input, error)`. Go does that; Python and TypeScript give the input and
-the stage's **output**. Not changed: rollbacks written to undo what a stage produced need the output.
+### What a rollback is given (decided 30 Nov 2026)
+`rollback(input, error)`, as the interface says, in all three languages: the stage's input and the
+error that stopped the pipeline. Until then Python and TypeScript gave the input and the stage's
+**output**. An undo of what a stage produced needs that output, so it is still there, as a third
+argument: in TypeScript always, in Python for a rollback that takes three arguments. Go's rollback
+takes the input and the error only. **A rollback written for the old order must be changed:** its
+second argument is now the error.
 

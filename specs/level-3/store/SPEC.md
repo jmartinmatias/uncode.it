@@ -64,12 +64,14 @@ newest dropped at the limit instead of the oldest (128), an undo at the start st
 - **Python had no history limit,** which this spec describes. `store(initial, max_history=n)` keeps
   the newest n states; left out, the history has no limit, as in TypeScript.
 
-### Not fixed, said plainly
-- **Go: a transaction that calls `Set`, `Update` or `Transaction` on the same store waits for
-  ever.** `Transaction` holds the store's lock while it runs the function, and Go's lock is not
-  reentrant. The comment there used to say that `Set` and `Update` could be called inside; it now
-  says to change the state only through the pointer. Making nested calls work needs a change to
-  how a Go transaction is written, which is the owner's call.
+### Go: calls on the store inside its own transaction (fixed 30 Nov 2026)
+A transaction that called `Get`, `Set`, `Update`, `SetWith` or `Transaction` on the same store
+waited for ever: `Transaction` held the store's lock while it ran the function, and Go's lock is
+not reentrant. Now the goroutine inside the transaction is let through and every other goroutine
+waits until the transaction ends; the transaction is still one history entry and one notification,
+also when the function panics. Go has no way to name a goroutine but its stack header, which is
+what the store reads, only while a transaction is open. A goroutine the function starts is another
+goroutine: the function must not wait for one that uses the store.
 
 ### Still different between languages
 - **The history limit:** none by default in Python and TypeScript, 100 by default in Go.

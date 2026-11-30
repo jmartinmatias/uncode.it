@@ -397,3 +397,76 @@ func TestStructState(t *testing.T) {
 		t.Fatalf("expected initial state after undo, got %+v", got)
 	}
 }
+
+// Decision 3, 30 Nov 2026 (BUGS row 211): calls on the store from inside its own transaction
+// waited for ever. They now go through, and the transaction is still one change.
+func TestTransactionMayCallTheStore(t *testing.T) {
+	s := New(0)
+	var told []int
+	s.Subscribe(func(v int) { told = append(told, v) })
+	before := len(s.History())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Transaction(func(p *int) {
+			*p = 1
+			s.Set(s.Get() + 10)
+			s.Update(func(v int) int { return v * 2 })
+			s.Transaction(func(q *int) { *q += 3 })
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a call on the store inside its transaction still waits for ever")
+	}
+	if s.Get() != 25 {
+		t.Fatalf("state = %d, want 25", s.Get())
+	}
+	if len(told) != 1 || told[0] != 25 {
+		t.Fatalf("subscribers were told %v, want one notice of 25", told)
+	}
+	if got := len(s.History()) - before; got != 1 {
+		t.Fatalf("the transaction made %d history entries, want 1", got)
+	}
+}
+
+func TestTransactionKeepsOtherGoroutinesOut(t *testing.T) {
+	s := New(0)
+	inside, release, wrote := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go s.Transaction(func(p *int) {
+		close(inside)
+		<-release
+		*p = 1
+	})
+	<-inside
+	go func() {
+		s.Update(func(v int) int { return v + 100 }) // must see the transaction's result, not run in the middle of it
+		close(wrote)
+	}()
+	select {
+	case <-wrote:
+		t.Fatal("another goroutine wrote while the transaction was open")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-wrote
+	if s.Get() != 101 {
+		t.Fatalf("state = %d, want 101", s.Get())
+	}
+}
+
+func TestTransactionThatPanicsLeavesTheStoreOpen(t *testing.T) {
+	s := New(0)
+	func() {
+		defer func() { _ = recover() }()
+		s.Transaction(func(p *int) { panic("boom") })
+	}()
+	done := make(chan struct{})
+	go func() { s.Set(7); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the store stayed closed after a transaction panicked")
+	}
+}

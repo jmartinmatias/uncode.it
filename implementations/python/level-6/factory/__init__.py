@@ -63,6 +63,7 @@ _eb_mod = _load_module('l6_fac_eb', os.path.join(_l4, 'event-bus', '__init__.py'
 EventBus = _eb_mod.EventBus
 EventBusOptions = _eb_mod.EventBusOptions
 event_bus = _eb_mod.event_bus
+_settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 
 _dp_mod = _load_module('l6_fac_dp', os.path.join(_l4, 'data-pipeline', '__init__.py'))
 DataPipeline = _dp_mod.DataPipeline
@@ -187,6 +188,7 @@ class Factory:
 
     # -- Core API ------------------------------------------------------------
 
+    @_settled
     async def build_all(self) -> List[BuildResult]:
         """Build all targets respecting dependencies. Returns results."""
         targets = {t.name: t for t in self._config.targets}
@@ -248,6 +250,7 @@ class Factory:
                 todo.extend(deps.get(d, []))
         return seen
 
+    @_settled
     async def build_one(self, name: str) -> BuildResult:
         """Build a single target by name."""
         target = None

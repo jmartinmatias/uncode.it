@@ -305,3 +305,43 @@ def test_replay_from_a_time_includes_the_event_at_that_time():
     seen = []
     bus.subscribe('t', lambda ev: seen.append(ev.payload))
     assert [r.payload for r in bus.replay('t', from_ts=e.timestamp, to_ts=e.timestamp)] == ['x'] and seen == ['x']
+
+
+class TestPublishDoesNotWait:
+    """Decision 6, 30 Nov 2026 (BUGS row 264): with an event loop running, a plain handler runs
+    after publish has returned, as the spec says; with none it runs in publish, the only place it can."""
+
+    @pytest.mark.asyncio
+    async def test_a_plain_handler_runs_after_publish_returns(self):
+        bus, seen = event_bus(), []
+        bus.subscribe('t', lambda e: seen.append(e.payload))
+        bus.publish('t', 1)
+        assert seen == []          # publish did not wait
+        await bus.settle()
+        assert seen == [1]
+        bus.publish('t', 2)
+        bus.publish('t', 3)
+        await bus.settle()
+        assert seen == [1, 2, 3]   # in the order published
+
+    def test_with_no_event_loop_a_plain_handler_runs_in_publish(self):
+        bus, seen = event_bus(), []
+        bus.subscribe('t', lambda e: seen.append(e.payload))
+        bus.publish('t', 1)
+        assert seen == [1]
+
+    @pytest.mark.asyncio
+    async def test_settle_does_not_wait_for_async_handlers(self):
+        bus, gate, seen = event_bus(), asyncio.Event(), []
+
+        async def slow(e):
+            await gate.wait()
+            seen.append('slow')
+        bus.subscribe('t', slow)
+        bus.subscribe('t', lambda e: seen.append('plain'))
+        bus.publish('t')
+        await asyncio.wait_for(bus.settle(), 2)
+        assert seen == ['plain']
+        gate.set()
+        await bus.flush()
+        assert seen == ['plain', 'slow']

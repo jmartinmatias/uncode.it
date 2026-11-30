@@ -60,6 +60,7 @@ _eb_mod = _load_module('l6_coun_eb', os.path.join(_l4, 'event-bus', '__init__.py
 EventBus = _eb_mod.EventBus
 EventBusOptions = _eb_mod.EventBusOptions
 event_bus = _eb_mod.event_bus
+_settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 
 _l2 = os.path.normpath(os.path.join(_here, '..', '..', 'level-2'))
 _result_mod = _load_module('l6_coun_result', os.path.join(_l2, 'result', '__init__.py'))
@@ -201,6 +202,7 @@ class Council:
 
     # -- Core API ------------------------------------------------------------
 
+    @_settled
     async def evaluate(self, artifact: Any,
                        criteria: Optional[Any] = None) -> Verdict:
         """Run all council members, aggregate scores, synthesize verdict."""
