@@ -16,7 +16,6 @@
 
 import { stateMachine, type Machine, type Context } from '../../level-3/state-machine/state-machine'
 import { store, type Store } from '../../level-3/store/store'
-import { monitor, type Monitor } from '../../level-3/monitor/monitor'
 import { type Result, ok, err } from '../../level-2/result/index'
 import { emitter, type Emitter } from '../../level-2/emitter/index'
 
@@ -265,22 +264,6 @@ export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
 
   // Event emitter
   const engineEmitter: Emitter<TaskEngineEventMap> = emitter<TaskEngineEventMap>()
-
-  // Progress monitor
-  const progressMonitor: Monitor = monitor(
-    () => {
-      let total = 0
-      let completed = 0
-      for (const run of runs.values()) {
-        for (const ss of Object.values(run.stepStatus)) {
-          total++
-          if ((ss as StepStatus).state === 'completed') completed++
-        }
-      }
-      return total > 0 ? completed / total : 1
-    },
-    { intervalMs: 1000, windowSize: 50 },
-  )
 
   /** Safely resolve a workflow run, preventing double-resolve */
   function safeResolve(run: WorkflowRun, result: Result<unknown, Error>): void {

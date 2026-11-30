@@ -6,13 +6,9 @@ The self-improvement engine. Optimizes the factory itself by forking build strat
 ## Composed From (Level 6)
 - `factory` — the system being optimized (used as the control)
 
-## Composed From (Level 5)
-- `agent` — strategy exploration
-
 ## Composed From (Level 4)
 - `task-engine` — experiment orchestration
-- `data-pipeline` — metrics collection and analysis
-- `bug-detector` — regression detection after optimization
+(Corrected 30 Nov 2026: `agent` (strategy exploration), `data-pipeline` (metrics) and `bug-detector` (regression detection) were listed here until then, and no language's code used them; the TypeScript and Python code created or loaded them and never called them.)
 
 ## Composed From (Level 3)
 - `store` — experiment state and results

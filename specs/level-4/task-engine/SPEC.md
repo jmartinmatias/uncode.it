@@ -9,7 +9,7 @@ Orchestrate complex multi-step workflows with dependencies, retries, and human-i
 - `queue` — task scheduling
 - `worker` — parallel task execution
 - `store` — workflow state persistence
-- `monitor` — progress tracking
+(Corrected 30 Nov 2026: `monitor` (progress tracking) was listed here until then, and no language's code used it; the TypeScript and Python code created or loaded it and never called it.)
 
 ## Interface (pseudocode)
 ```

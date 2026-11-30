@@ -12,10 +12,9 @@
  *   - Level-4 data-pipeline      (spec -> code flow)
  */
 
-import { agent, type Agent, type AgentConfig, type ToolConfig } from '../../level-5/agent/agent'
+import { agent, type Agent } from '../../level-5/agent/agent'
 import { taskEngine, type TaskEngine, type StepDefinition } from '../../level-4/task-engine/task-engine'
 import { eventBus, type EventBus } from '../../level-4/event-bus/event-bus'
-import { dataPipeline, type DataPipeline, type DataPipelineConfig } from '../../level-4/data-pipeline/data-pipeline'
 
 // ---- Types ----------------------------------------------------------------
 
@@ -287,44 +286,6 @@ export function factory(config: FactoryConfig): Factory {
     return { ok: false, lang, level, primitive, error: 'Exhausted retries', attempts: tries }
   }
 
-  // Build spec->code data pipeline for a given lang/level
-  function createSpecPipeline(lang: string, level: number): DataPipeline {
-    const prims = primitives[level] ?? []
-    let index = 0
-
-    return dataPipeline({
-      sources: {
-        specs: {
-          extract: () => {
-            if (index >= prims.length) return []
-            const prim = prims[index++]
-            return [{ lang, level, primitive: prim, spec: readSpec(level, prim) }]
-          },
-        },
-      },
-      stages: [
-        {
-          name: 'parse-spec',
-          transform: (record: unknown) => {
-            const r = record as { lang: string; level: number; primitive: string; spec: string }
-            return { ...r, parsed: true }
-          },
-        },
-      ],
-      destinations: {
-        buildQueue: {
-          load: async (records: unknown[]) => {
-            for (const record of records) {
-              const r = record as { lang: string; level: number; primitive: string }
-              bus.publish('pipeline:spec-ready', r)
-            }
-          },
-        },
-      },
-      errorPolicy: 'skip',
-    })
-  }
-
   const factoryInstance: Factory = {
     async build(lang: string, level: number, primitive: string): Promise<BuildResult> {
       return buildPrimitive(lang, level, primitive)
@@ -342,7 +303,7 @@ export function factory(config: FactoryConfig): Factory {
       }))
 
       engine.define(workflowName, steps)
-      const result = await engine.run(workflowName, { lang, level })
+      await engine.run(workflowName, { lang, level })
 
       // Collect results from state
       const results: BuildResult[] = prims.map(prim => {

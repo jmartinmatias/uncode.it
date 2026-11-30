@@ -4,7 +4,7 @@ notification-system — Level 4 Primitive
 Multi-channel notification delivery with templates, preferences,
 scheduling, and batching. The "voice" organ.
 
-Composes from L3: router, queue, cache, worker, store
+Composes from L3: router, cache, worker, store
 Composes from L2: result, emitter
 """
 
@@ -42,7 +42,6 @@ _l2 = os.path.normpath(os.path.join(_here, '..', '..', 'level-2'))
 # ─── L3 imports ───────────────────────────────────────────────────────────────
 
 _router_mod = _load_module('l4_ns_router', os.path.join(_l3, 'router', '__init__.py'))
-_queue_mod = _load_module('l4_ns_queue', os.path.join(_l3, 'queue', '__init__.py'))
 _cache_mod = _load_module('l4_ns_cache', os.path.join(_l3, 'cache', '__init__.py'))
 Cache = _cache_mod.Cache
 _worker_mod = _load_module('l4_ns_worker', os.path.join(_l3, 'worker', '__init__.py'))
@@ -130,7 +129,7 @@ def _render_template(template: str, data: Dict[str, Any]) -> str:
 
 class NotificationSystem:
     """
-    Multi-channel notification system composing router, queue, cache,
+    Multi-channel notification system composing router, cache,
     worker, and store.
 
     Usage:

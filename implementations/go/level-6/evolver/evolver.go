@@ -1,8 +1,7 @@
 // Package evolver provides the A/B testing engine for build strategies. It
 // forks workflows, runs competing strategies in parallel, measures compound
-// effects, and selects winners. This composes L5 agent (strategy exploration),
-// L4 task-engine (experiment orchestration), L4 data-pipeline (metrics
-// collection), and L3 store (experiment state and results).
+// effects, and selects winners. This composes L4 task-engine (experiment
+// orchestration) and L3 store (experiment state and results).
 //
 // This is Level 6: the self-improvement engine that optimizes the factory.
 package evolver

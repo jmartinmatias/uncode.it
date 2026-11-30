@@ -5,10 +5,7 @@ Self-improvement engine. Forks workflows, A/B tests build strategies,
 measures compound effects, selects winners. The system that optimizes
 the factory itself.
 
-Composes from L5: agent (strategy exploration)
-Composes from L4: task-engine (experiment orchestration),
-                  data-pipeline (metrics collection),
-                  bug-detector (regression detection)
+Composes from L4: task-engine (experiment orchestration)
 Composes from L3: store (experiment state and results)
 """
 
@@ -42,15 +39,6 @@ _l5 = os.path.normpath(os.path.join(_here, '..', '..', 'level-5'))
 _l4 = os.path.normpath(os.path.join(_here, '..', '..', 'level-4'))
 _l3 = os.path.normpath(os.path.join(_here, '..', '..', 'level-3'))
 
-# -- L5 imports --------------------------------------------------------------
-
-_agent_mod = _load_module('l6_evo_agent', os.path.join(_l5, 'agent', '__init__.py'))
-Agent = _agent_mod.Agent
-AgentConfig = _agent_mod.AgentConfig
-SimpleTool = _agent_mod.SimpleTool
-PlanStep = _agent_mod.PlanStep
-PlannerConfig = _agent_mod.PlannerConfig
-
 # -- L4 imports --------------------------------------------------------------
 
 _te_mod = _load_module('l6_evo_te', os.path.join(_l4, 'task-engine', '__init__.py'))
@@ -63,11 +51,6 @@ _eb_mod = _load_module('l6_evo_eb', os.path.join(_l4, 'event-bus', '__init__.py'
 event_bus = _eb_mod.event_bus
 _settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 EventBusOptions = _eb_mod.EventBusOptions
-
-_bd_mod = _load_module('l6_evo_bd', os.path.join(_l4, 'bug-detector', '__init__.py'))
-BugDetector = _bd_mod.BugDetector
-BugDetectorOptions = _bd_mod.BugDetectorOptions
-bug_detector_fn = _bd_mod.bug_detector
 
 # -- L3 imports --------------------------------------------------------------
 

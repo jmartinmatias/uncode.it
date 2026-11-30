@@ -8,7 +8,6 @@ The self-building factory -- the ouroboros.
 Composes from L5: agent (autonomous task execution)
 Composes from L4: task-engine (DAG-based level progression),
                   event-bus (build events, notifications),
-                  data-pipeline (spec ingestion, code generation),
                   bug-detector (quality regression detection)
 """
 
@@ -65,10 +64,6 @@ EventBusOptions = _eb_mod.EventBusOptions
 event_bus = _eb_mod.event_bus
 _settled = _eb_mod.settled  # an async operation ends with its plain listeners told (30 Nov 2026)
 
-_dp_mod = _load_module('l6_fac_dp', os.path.join(_l4, 'data-pipeline', '__init__.py'))
-DataPipeline = _dp_mod.DataPipeline
-DataPipelineConfig = _dp_mod.DataPipelineConfig
-data_pipeline = _dp_mod.data_pipeline
 
 _bd_mod = _load_module('l6_fac_bd', os.path.join(_l4, 'bug-detector', '__init__.py'))
 BugDetector = _bd_mod.BugDetector

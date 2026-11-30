@@ -8,7 +8,6 @@
  *   L2: result, emitter
  */
 
-import { queue as createQueue } from '../../level-3/queue/queue'
 import { createCache } from '../../level-3/cache/cache'
 import { store as createStore } from '../../level-3/store/store'
 import { type Result, ok, err, isOk } from '../../level-2/result/index'
@@ -173,17 +172,6 @@ export function notificationSystem(config: NotificationSystemConfig): Notificati
 
   // Scheduled notifications
   const _scheduled = new Map<string, ScheduledNotification>()
-
-  // Delivery queue (L3 queue)
-  const deliveryQueue = createQueue<{
-    id: string
-    to: string
-    channel: string
-    subject: string
-    body: string
-    priority: Priority
-    metadata: Record<string, unknown>
-  }>({ maxRetries: 3, retryDelayMs: 1000 })
 
   function resolveChannel(notification: Notification, recipient: string): string {
     // Priority: explicit override > user preference > template default > system default

@@ -5,10 +5,11 @@ Multi-channel notification delivery with templates, preferences, and batching. T
 
 ## Composed From (Level 3)
 - `router` — channel selection and routing
-- `queue` — delivery queue with retry
 - `cache` — template and preference caching
 - `worker` — parallel delivery across channels
 - `store` — notification history and read status
+
+(Corrected 30 Nov 2026: `queue` (a delivery queue with retry) was listed here until then, and no language's code used it; the TypeScript and Python code created or loaded it and never called it.)
 
 ## Interface (pseudocode)
 ```

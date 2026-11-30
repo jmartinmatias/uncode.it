@@ -11,9 +11,10 @@ The dark factory runtime. The autonomous build system that reads specs, invokes 
 ## Composed From (Level 4)
 - `task-engine` — DAG-based level progression
 - `event-bus` — build events, notifications
-- `data-pipeline` — spec ingestion, code generation
 - `bug-detector` — quality regression detection
 - `notification-system` — build results delivery
+
+(Corrected 30 Nov 2026: `data-pipeline` (spec ingestion, code generation) was listed here until then, and no language's code used it; the TypeScript and Python code created or loaded it and never called it.)
 
 ## Interface (pseudocode)
 ```

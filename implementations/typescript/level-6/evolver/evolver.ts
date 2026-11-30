@@ -12,10 +12,8 @@
  *   - Level-4 bug-detector     (regression detection after optimization)
  */
 
-import { agent, type Agent, type ToolConfig } from '../../level-5/agent/agent'
+import { type Agent } from '../../level-5/agent/agent'
 import { taskEngine, type TaskEngine, type StepDefinition } from '../../level-4/task-engine/task-engine'
-import { dataPipeline, type DataPipeline, type DataPipelineConfig } from '../../level-4/data-pipeline/data-pipeline'
-import { bugDetector, type BugDetector, type DetectionRule } from '../../level-4/bug-detector/bug-detector'
 import { factory as makeFactory, type Factory, type BuildResult, type FactoryConfig } from '../factory/factory'
 
 // ---- Types ----------------------------------------------------------------
@@ -101,33 +99,6 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
   // Strategy history
   const strategyHistory = new Map<string, StrategyRecord>()
 
-  // L5: Strategy exploration agent
-  const explorerAgent: Agent = agent({
-    name: 'strategy-explorer',
-    tools: [
-      {
-        name: 'analyze-results',
-        description: 'Analyze experiment results for patterns',
-        execute: (input) => {
-          const records = input.records as StrategyRecord[] ?? []
-          if (records.length === 0) return { recommendation: 'No data yet' }
-
-          const sorted = [...records].sort((a, b) => b.avgImprovement - a.avgImprovement)
-          return {
-            bestStrategy: sorted[0]?.name,
-            avgImprovement: sorted[0]?.avgImprovement,
-            recommendation: sorted[0]?.avgImprovement > 0
-              ? `Apply strategy "${sorted[0].name}" (avg improvement: ${(sorted[0].avgImprovement * 100).toFixed(1)}%)`
-              : 'No strategies show consistent improvement',
-          }
-        },
-      },
-    ],
-    planner: {
-      plan: () => [{ name: 'analyze', tool: 'analyze-results', input: {} }],
-    },
-  })
-
   // Score a set of build results
   function scoreResults(results: BuildResult[]): number {
     if (results.length === 0) return 0
@@ -151,66 +122,6 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
       }
     }
     return regressions
-  }
-
-  // L4: Bug detector for regression monitoring
-  let lastRegressions: string[] = []
-  const regressionDetector: BugDetector = bugDetector(
-    {
-      type: 'custom',
-      probe: async () => ({
-        value: lastRegressions.length,
-        responseMs: 0,
-        timestamp: Date.now(),
-        metadata: { regressions: lastRegressions },
-      }),
-    },
-    [
-      {
-        name: 'regression-detected',
-        check: (reading) => (reading.value as number) > 0,
-        severity: 'warn',
-      },
-    ],
-    (_alert) => {
-      // Alert handler -- factory owner gets notified of regressions
-    },
-    { intervalMs: 60000 },
-  )
-
-  // Metrics pipeline
-  const experimentRecords: Array<{ hypothesis: string; control: number; variant: number; timestamp: number }> = []
-
-  function createMetricsPipeline(): DataPipeline {
-    let index = 0
-    return dataPipeline({
-      sources: {
-        experiments: {
-          extract: () => {
-            if (index >= experimentRecords.length) return []
-            const record = experimentRecords[index++]
-            return [record]
-          },
-        },
-      },
-      stages: [
-        {
-          name: 'compute-delta',
-          transform: (record: unknown) => {
-            const r = record as { hypothesis: string; control: number; variant: number; timestamp: number }
-            return { ...r, delta: r.variant - r.control }
-          },
-        },
-      ],
-      destinations: {
-        store: {
-          load: async () => {
-            // Metrics stored in-memory via strategyHistory
-          },
-        },
-      },
-      errorPolicy: 'skip',
-    })
   }
 
   const evolverInstance: Evolver = {
@@ -290,7 +201,6 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
       const variantScore = scoreResults(variantResults)
       const improvement = variantScore - controlScore
       const regressions = detectRegressions(controlResults, variantResults)
-      lastRegressions = regressions
 
       // The rules proved in Lean (Level6.lean, `evolver_*`): the variant wins only by more than the
       // threshold, the control likewise, else a tie; with a slack for float rounding (until 29 Nov
@@ -319,7 +229,6 @@ export function evolver(factoryInstance: Factory, config: EvolverConfig = {}): E
         })
       }
 
-      experimentRecords.push({ hypothesis: name, control: controlScore, variant: variantScore, timestamp: Date.now() })
       return result
     },
 
