@@ -5,9 +5,15 @@ where the full account, the reason and how it was found are given.
 
 ## Unreleased
 
-287 changes since 25 Nov 2026 (commit 508a12c): 152 faults fixed, 115 behaviours chosen where the spec was silent,
-20 parts added, 0 spec statements corrected. No version number has been raised for them: that is done at release.
+299 changes since 25 Nov 2026 (commit 508a12c): 157 faults fixed, 118 behaviours chosen where the spec was silent,
+21 parts added, 3 spec statements corrected. No version number has been raised for them: that is done at release.
 Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.
+
+### Still open
+
+- Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
+- Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.
+- Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes.
 
 ### Level 0
 
@@ -67,6 +73,13 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - fixed (TypeScript): The spec's options `defaultTTL` and `onEvict` were not read (the code reads `ttlMs` and has no evict callback): a cache given them as the spec writes them never expired anything and told no one of an eviction. [456]
 - chosen (Python): No `onEvict` at all (TypeScript and Go have it). [458]
 
+### Level 3, 4
+
+**event-bus, task-engine, store, auth-system**
+- spec corrected (spec): Holdout scenarios used APIs no language has (decision 14): a `reply` function, `fn(input, deps)`, a default retry, `run(...).id`, `lens.path`, `update` on a transaction's argument. [501]
+
+### Level 3
+
 **middleware**
 - fixed (Go): A layer or the handler that panicked took the panic up to the caller of `Run`, instead of stopping the chain with an error. [212]
 
@@ -90,6 +103,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - chosen (Python): A timeout of 0 failed every call at once; in TypeScript and Go 0 means no timeout. [217]
 - fixed (Python, TypeScript): A rollback is given the stage's input and **output**; the spec, and Go, give it the input and the **error**. **Not fixed:** changing it breaks every rollback written to undo what a stage produced, which is what the output is for; the owner's call. [218]
 - fixed (Go): An unsubscribe function removed the callback at the position it was added at. [414]
+- fixed (Python, TypeScript): Row 218 fixed (decision 5): a rollback is given the stage's input and the error, as the spec and Go say; it was given the input and the output. [492]
 
 **queue**
 - chosen (Go): `OnDrain` listeners heard the queue become empty only while someone waited in `Drain`, so a listener alone never heard it; and `Drain` on a queue already empty told them, though nothing had become empty. [411]
@@ -119,6 +133,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - chosen (Python, TypeScript): Its own list of handlers (subscribe and select): an unsubscribe removed the first entry holding the same function. [418]
 - chosen (Python, TypeScript): A subscriber that threw stopped the subscribers after it, and the error came out of the change that told them (set, update, undo, redo, a transaction), after the change was made; the same for subscribers of a `select`. [448]
 - fixed (Python): `with store.transaction() as draft:` kept only the draft: [453]
+- fixed (Go): Row 211 fixed (decision 3): a transaction that called `Get`, `Set`, `Update`, `SetWith` or `Transaction` on its own store waited for ever. [491]
 
 **worker**
 - fixed (TypeScript): The spec's option `timeout` was not read (the code reads `timeoutMs`), so a worker given `{ timeout: 50 }` as the spec writes it had no time limit: a 5 s task came back ok after 5 s. [455]
@@ -137,6 +152,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - chosen (Python, TypeScript, Go): Small differences: in Python a request exactly a window old still counted; in TypeScript and Go `/health` went through the rate limit or the middleware. [283]
 - fixed (Python, TypeScript, Go): The rate limiter kept a client for ever once seen, so a stream of new clients (new addresses, or new `x-client-id` values where that header is read) grew it without end: 5,000 one-off clients were all still kept long after their window. [463]
 - fixed (Go): The response cache had no limit (TypeScript and Python keep 1000), and an expired answer went only when its URL was asked again, so each new URL of a 2xx GET added one for good: 1,500 were kept. [464]
+- fixed (Python, TypeScript): The rate limit believed the request's own `x-client-id` header (decision 7): a caller chose its bucket, so a new value on each request had no limit at all. [494]
 
 ### Level 4, 5
 
@@ -159,6 +175,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - chosen (Go): `WithUsers` kept passwords as given and compared them as text. [275]
 - fixed (TypeScript): The spec's option `sessionTTL` was not read (the code reads `sessionTtlMs`), so an auth system given `sessionTTL: 1000` gave an API-key session the one-hour default: still valid five seconds later. [457]
 - fixed (TypeScript): Each login copied every session to add one, so logging in slowed with the number of sessions: 2,500 logins took 0.8 s, 10,000 took 15 s. [467]
+- fixed (Python, TypeScript, Go, Rust, lunna): A failed-login count was kept for ever for every name ever tried, real or not (decision 15): the table grew without end and anyone could make it grow. [499]
 
 **bug-detector**
 - fixed (Python): A rule alerted only when it became active, so an anomaly that went on never alerted again, cooldown or not. [297]
@@ -188,6 +205,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - added (TypeScript): The dead letter was kept but could not be read. [296]
 - fixed (TypeScript): `replay` emptied the deduplication memory for good: every record seen before and not offered again in the replay was loaded again by the next run. [412]
 - chosen (Python): `replay` did not remember the records it reprocessed, so a record seen only in a replay was loaded again by a later run. [413]
+- chosen (Python, TypeScript, Go): `replay(from, to)` (decision 12): TypeScript ignored both arguments and reprocessed everything, Python took a list, Go had no replay. [498]
 
 **event-bus**
 - fixed (Python): A plain (not async) handler was never tried again: its first failure sent the event to the dead letter, whatever `max_retries` said. [255]
@@ -201,6 +219,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - chosen (Python, TypeScript): Python's `replay` dropped a handler's failure without a word; TypeScript's `replay` and `history` took only the exact topic, where Python and Go take a pattern. [263]
 - fixed (Python): `publish` runs a plain (not async) handler before it returns. **Not fixed:** making it return at once needs an event loop for every caller that uses plain functions; the owner's call. [264]
 - fixed (TypeScript): Each persistent publish copied the whole log to add one event, so publishing slowed with the length of the log: 10,000 took 112 ms, 20,000 took 1,273 ms. [466]
+- fixed (Python): Row 264 fixed (decision 6): with an event loop running, a plain handler runs after `publish` has returned; it ran inside `publish`. [493]
+- chosen (Python): Answering a request (decision 14): Python used the handler's return value, TypeScript and Go a reply topic. [500]
 
 ### Level 4, 5
 
@@ -223,6 +243,14 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - fixed (TypeScript): `schedule` for more than 24.8 days ahead (2^31 − 1 ms) sent the message at once: [285]
 - chosen (Python, TypeScript, Go): No way to give the system a clock: quiet hours were read from the real clock, a schedule waited by it, and nothing could send what was due at a given time. [286]
 - chosen (Go): `UserPreferences` has an `Enabled` field whose zero value is false, so `SetPreferences(u, UserPreferences{Channel: [287]
+- chosen (Go): Row 287 fixed (decision 8): `UserPreferences.Enabled`, false when not set, turned off the messages of a user who only chose a channel. [495]
+
+### Level 4, 6
+
+**notification-system, task-engine, evolver, factory**
+- spec corrected (TypeScript, Python, spec): Lower bricks listed as "Composed From" and never used (decision 13): notification-system's queue, task-engine's monitor, evolver's agent, data-pipeline and bug-detector, factory's data-pipeline. [502]
+
+### Level 4
 
 **task-engine**
 - fixed (Python): A step two levels below a failed one ran: the step between them was marked skipped, and skipped counted as done, so the one below it became ready (and got no input). [246]
@@ -328,6 +356,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - chosen (Go): `Route` chose the factory under a read lock and counted the build after letting it go, so two routes at once under the load strategy could both choose by the same count. [382]
 - chosen (Python, TypeScript): Its own list of handlers (on): an unsubscribe removed the first entry holding the same function. [423]
 - chosen (Python, TypeScript): Its own emit called each listener with no guard: a listener that threw stopped the listeners after it, and the error came out of the call that emitted (for the agent, out of `run`; for the factory, out of `build`). [437]
+- spec corrected (spec): The spec named a third state, offline, "excluded from routing", and promised its count in `status()`; no operation puts a factory in it (decision 9). [496]
 
 **genesis**
 - chosen (Python, TypeScript, Go): A subsystem's primitives: TypeScript and Go listed one named twice twice; Python listed them in the order of a set, a different order on each run. [383]
@@ -385,6 +414,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 - fixed (TypeScript): A test (insight generation, 10) passed `deprecationScoreThreshold`, the option renamed in the same change (row 398), so its setting was dropped without a word. [405]
 - chosen (Python, TypeScript): Its own list of handlers (on): an unsubscribe removed the first entry holding the same function. [425]
 - chosen (Python, TypeScript): Its own emit called each listener with no guard: a listener that threw stopped the listeners after it, and the error came out of the call that emitted (for the agent, out of `run`; for the factory, out of `build`). [439]
+- added (Python, TypeScript, Go): The spec's names (decision 10): `observe`, `unobserve`, `patterns`, `insights` and `stop` did not all exist. [497]
 
 ### Level 9
 

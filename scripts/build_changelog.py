@@ -16,6 +16,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIRST = 204
 CLASS = {"A": "fixed", "B": "chosen", "C": "added", "L": "spec corrected"}
+# What the owner decided on 30 Nov 2026 ("defaults") and is not done yet, or was held back. Edit here.
+STILL_OPEN = [
+    "Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.",
+    "Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.",
+    "Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes.",
+]
 
 
 def rows():
@@ -55,6 +61,7 @@ def changelog(rs):
            f"{len(rs)} changes since 25 Nov 2026 (commit 508a12c): {counts['A']} faults fixed, {counts['B']} behaviours chosen where the spec was silent,",
            f"{counts['C']} parts added, {counts['L']} spec statements corrected. No version number has been raised for them: that is done at release.",
            "Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.", ""]
+    out += ["### Still open", ""] + ["- " + line for line in STILL_OPEN] + [""]
     groups = {}
     for r in rs:
         groups.setdefault((level_key(r), r["level"], r["brick"]), []).append(r)
