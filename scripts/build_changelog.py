@@ -16,8 +16,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIRST = 204
 CLASS = {"A": "fixed", "B": "chosen", "C": "added", "L": "spec corrected"}
+# The release these rows belong to. For the next one: add the rows' first number here and a new section.
+RELEASE = ("0.1.0", "2026-11-30")
 # What the owner decided on 30 Nov 2026 ("defaults") and is not done yet, or was held back. Edit here.
-STILL_OPEN = [
+STILL_OPEN = [  # not in this release
     "Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.",
     "Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.",
     "Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes.",
@@ -57,11 +59,13 @@ def changelog(rs):
     out = ["# Changelog", "",
            "Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand. Each line is one row there, by its number,",
            "where the full account, the reason and how it was found are given.", "",
-           "## Unreleased", "",
+           f"## {RELEASE[0]} ({RELEASE[1]})", "",
+           f"Packages: `@uncode/core` {RELEASE[0]} (TypeScript) and `uncode` {RELEASE[0]} (Python), built in `packages/`; the Go and Rust code is",
+           f"used from the repository at tag `v{RELEASE[0]}`. The version before was 0.0.1.", "",
            f"{len(rs)} changes since 25 Nov 2026 (commit 508a12c): {counts['A']} faults fixed, {counts['B']} behaviours chosen where the spec was silent,",
-           f"{counts['C']} parts added, {counts['L']} spec statements corrected. No version number has been raised for them: that is done at release.",
+           f"{counts['C']} parts added, {counts['L']} spec statements corrected.",
            "Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.", ""]
-    out += ["### Still open", ""] + ["- " + line for line in STILL_OPEN] + [""]
+    out += ["### Not in this release", ""] + ["- " + line for line in STILL_OPEN] + [""]
     groups = {}
     for r in rs:
         groups.setdefault((level_key(r), r["level"], r["brick"]), []).append(r)

@@ -3,13 +3,16 @@
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand. Each line is one row there, by its number,
 where the full account, the reason and how it was found are given.
 
-## Unreleased
+## 0.1.0 (2026-11-30)
+
+Packages: `@uncode/core` 0.1.0 (TypeScript) and `uncode` 0.1.0 (Python), built in `packages/`; the Go and Rust code is
+used from the repository at tag `v0.1.0`. The version before was 0.0.1.
 
 299 changes since 25 Nov 2026 (commit 508a12c): 157 faults fixed, 118 behaviours chosen where the spec was silent,
-21 parts added, 3 spec statements corrected. No version number has been raised for them: that is done at release.
+21 parts added, 3 spec statements corrected.
 Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.
 
-### Still open
+### Not in this release
 
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
 - Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.

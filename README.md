@@ -209,7 +209,7 @@ Levels 0 and 1 build into one package, `@uncode/core`, with one entry per brick:
 python3 scripts/build_packages.py --verify
 ```
 
-This writes `packages/typescript/core/uncode-core-0.0.1.tgz`, installs it in an empty folder and runs the 42 bricks' own tests against the installed copy. It is not on npm yet; until it is, install the file: `npm install ./uncode-core-0.0.1.tgz`.
+This writes `packages/typescript/core/uncode-core-0.1.0.tgz`, installs it in an empty folder and runs the 42 bricks' own tests against the installed copy. It is not on npm yet; until it is, install the file: `npm install ./uncode-core-0.1.0.tgz`.
 
 ```ts
 import { compose } from '@uncode/core/compose';
@@ -228,7 +228,7 @@ Levels 0 to 5 build into one package, `uncode`, with one module per brick:
 
 ```bash
 python3 scripts/build_python_package.py --verify
-pip install packages/python/uncode-0.0.1-py3-none-any.whl
+pip install packages/python/uncode-0.1.0-py3-none-any.whl
 ```
 
 ```python

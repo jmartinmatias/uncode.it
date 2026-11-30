@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "implementations", "python")
 OUT = os.path.join(ROOT, "packages", "python")
 LEVELS = (0, 1, 2, 3, 4, 5)
-NAME, VERSION = "uncode", "0.0.1"
+NAME, VERSION = "uncode", "0.1.0"
 TREE = ("_tree", "implementations", "python")
 
 LOADER = '''"""uncode.it: small building blocks whose rules are proved in Lean on models.
