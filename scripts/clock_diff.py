@@ -3,7 +3,8 @@
 The rules (proofs/lean/Uncode/Level4.lean: a record is never dated before the last one, whatever the
 clock says; when the clock runs forward its time is kept) are about `Uncode.L4.kStamps`. This runs
 that very definition, through Lean's interpreter (proofs/lean/diff/ClockDiff.lean), beside the
-keeper in Python, TypeScript and Go: each files requests on a real log, telling the keeper what
+keeper in Python, TypeScript and Go (and the clock models of the Rust and lunna keepers, which
+touch no file): each files requests on a real log, telling the keeper what
 the clock says for each (`at`), forward or back, and the times recorded must be the same.
 
     python3 scripts/clock_diff.py [cases] [seed]        needs lean on PATH; node and go when present
@@ -50,6 +51,29 @@ def run_python(cases, work):
     return out
 
 
+def run_models(cases):
+    """The Rust and lunna keepers are the model of the clock, not file keepers: stamps from no record."""
+    out = {}
+    if shutil.which("cargo"):
+        rust = os.path.join(ROOT, "implementations", "rust")
+        build = subprocess.run(["cargo", "build", "-q", "--example", "clock_diff", "-p", "uncode-level4"], cwd=rust,
+                               capture_output=True, text=True, timeout=1800)
+        if build.returncode != 0:
+            sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
+        p = subprocess.run([os.path.join(rust, "target", "debug", "examples", "clock_diff")], input="".join(" ".join(map(str, c)) + "\n" for c in cases),
+                           capture_output=True, text=True, timeout=1800)
+        if p.returncode != 0:
+            sys.exit("the Rust driver failed:\n" + p.stderr[-2000:])
+        out["rust (model)"] = [[stamp(int(x)) for x in l.split()] for l in p.stdout.split("\n")[:len(cases)]]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_cd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    k_stamps = lunna.lookup(lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env, "k_stamps", 0)
+    out["lunna (model)"] = [[stamp(int(x)) for x in lunna.call(k_stamps, [0, tuple(c)])] for c in cases]
+    return out
+
+
 def run_other(cmd, cwd, work, cases):
     out = subprocess.run(cmd, cwd=cwd, input=json.dumps({"work": work, "cases": [[stamp(s) for s in c] for c in cases]}),
                          capture_output=True, text=True, timeout=1800)
@@ -78,12 +102,13 @@ def main():
             langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "clock_diff_go"), work, cases)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    langs.update(run_models(cases))
     back = sum(any(b < a for a, b in zip(c, c[1:])) for c in cases)
     bad = 0
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d of them with the clock going back)" % (lang, n - len(diffs), n, back))
+        print("%-14s %d of %d cases agree with the Lean definition (%d of them with the clock going back)" % (lang, n - len(diffs), n, back))
         for i in diffs[:4]:
             print("   clock:", " ".join(stamp(s) for s in cases[i]))
             print("   lean: ", " ".join(lean[i]))

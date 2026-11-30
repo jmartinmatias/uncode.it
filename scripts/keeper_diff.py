@@ -3,7 +3,8 @@
 The keeper's theorems about acting at most once, with tries (proofs/lean/Uncode/Level4.lean), are
 about `Uncode.L4.kStepTry`. This runs that very definition, through Lean's interpreter
 (proofs/lean/diff/KeeperDiff.lean), and the keeper in Python, TypeScript and Go on the same cases,
-each on a real log file, and checks that every event leaves the request in the same state and
+each on a real log file (and the models the Rust and lunna keepers are, which touch no file, with
+every event compared), and checks that every event leaves the request in the same state and
 makes the same number of attempts. Not a proof that the code is right: a check that the code and
 the definition the proofs are about agree, on every case tried.
 
@@ -56,7 +57,7 @@ def run_lean(cases):
     lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
     if out.returncode != 0 or len(lines) != len(cases):
         sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [blind_deaths(c, l.split(" ")) for c, l in zip(cases, lines)]
+    return [l.split(" ") for l in lines]
 
 
 def run_python(cases, work):
@@ -101,6 +102,45 @@ def run_python(cases, work):
     return answers
 
 
+def run_rust_model(cases):
+    """The Rust keeper is the model, not a file keeper: its step_try, every event compared."""
+    rust = os.path.join(ROOT, "implementations", "rust")
+    build = subprocess.run(["cargo", "build", "-q", "--example", "keeper_diff", "-p", "uncode-level4"], cwd=rust,
+                           capture_output=True, text=True, timeout=1800)
+    if build.returncode != 0:
+        sys.exit("the Rust driver did not build:\n" + build.stderr[-2000:])
+    out = subprocess.run([os.path.join(rust, "target", "debug", "examples", "keeper_diff")], input="".join(lean_line(c) + "\n" for c in cases),
+                         capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        sys.exit("the Rust driver failed:\n" + out.stderr[-2000:])
+    return [l.split(" ") for l in out.stdout.split("\n")[:len(cases)]]
+
+
+def run_lunna_model(cases):
+    """lunna cannot touch files either: its keeper is the model too (k_step_try), every event compared."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_kd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-4", "keeper.lunna")).env
+    step = lunna.lookup(env, "k_step_try", 0)
+    answers = []
+    for c in cases:
+        r, out = {"runs": 0, "state": c["start"]}, []
+        for e in c["events"]:
+            if e[0] == "r":
+                ev = {"kind": "resolve", "ok": e == "r+"}
+            else:
+                limit, outs = e[1:].split(":")
+                ev = {"dies": e[0] == "x", "kind": "act", "limit": int(limit), "outs": tuple("ok" if ch == "+" else 0 for ch in outs)}
+            lunna.STEPS[0] = 0
+            nxt = lunna.call(step, [r, ev])
+            out.append("%s/%d" % (nxt["state"], nxt["runs"] - r["runs"]))
+            r = nxt
+        answers.append(out)
+    return answers
+
+
 def run_other(cases, cmd, cwd, work):
     data = json.dumps({"work": work, "rules": RULES, "cases": cases})
     out = subprocess.run(cmd, cwd=cwd, input=data, capture_output=True, text=True, timeout=1800)
@@ -124,15 +164,22 @@ def main():
             langs["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "keeper_diff_go"), work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    langs = {lang: [blind_deaths(c, a) for c, a in zip(cases, got)] for lang, got in langs.items()}
+    blind = [blind_deaths(c, a) for c, a in zip(cases, lean)]
+    models = {}
+    if shutil.which("cargo"):
+        models["rust (model)"] = run_rust_model(cases)
+    models["lunna (model)"] = run_lunna_model(cases)
     events = sum(len(c["events"]) for c in cases)
     bad = 0
-    for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
+    for lang, got in list(langs.items()) + list(models.items()):
+        want = lean if lang in models else blind
+        diffs = [i for i in range(n) if got[i] != want[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d events)" % (lang, n - len(diffs), n, events))
+        print("%-14s %d of %d cases agree with the Lean definition (%d events)" % (lang, n - len(diffs), n, events))
         for i in diffs[:5]:
             print("   case:", lean_line(cases[i]))
-            print("   lean:", " ".join(lean[i]))
+            print("   lean:", " ".join(want[i]))
             print("   %s:" % lang, " ".join(got[i]))
     sys.exit(1 if bad else 0)
 
