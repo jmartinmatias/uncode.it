@@ -166,6 +166,8 @@ type AuthSystem struct {
 	revokedSet   map[string]bool     // revoked session IDs
 	failed       map[string]int      // wrong passwords in a row, per user
 	lockedUntil  map[string]time.Time
+	lastFailure  map[string]time.Time // when each name last gave a wrong password
+	failuresSeen int
 	maxFailed    int
 	lockout      time.Duration
 
@@ -194,6 +196,7 @@ func New(opts ...Option) *AuthSystem {
 		revokedSet:  make(map[string]bool),
 		failed:      make(map[string]int),
 		lockedUntil: make(map[string]time.Time),
+		lastFailure: make(map[string]time.Time),
 		maxFailed:   5,
 		lockout:     5 * time.Minute,
 		now:         time.Now,
@@ -439,12 +442,38 @@ func (a *AuthSystem) countLogin(user string, ok bool) {
 	defer a.mu.Unlock()
 	if ok {
 		delete(a.failed, user)
+		delete(a.lastFailure, user)
 		return
 	}
-	a.failed[user]++
-	if a.failed[user] >= a.maxFailed {
+	now := a.now()
+	// A quiet period as long as the lockout forgets a name's earlier wrong passwords (decided 30 Nov
+	// 2026, Lean: auth_quiet_period_forgets). Until then a count was kept for ever for every name
+	// ever tried, so the table grew without end and could be made to.
+	a.failuresSeen++
+	if a.failuresSeen%1024 == 0 {
+		for name, at := range a.lastFailure {
+			if now.Sub(at) >= a.lockout {
+				delete(a.lastFailure, name)
+				delete(a.failed, name)
+			}
+		}
+		for name, until := range a.lockedUntil {
+			if !now.Before(until) {
+				delete(a.lockedUntil, name)
+			}
+		}
+	}
+	count := a.failed[user]
+	if at, seen := a.lastFailure[user]; seen && now.Sub(at) >= a.lockout {
+		count = 0
+	}
+	count++
+	a.lastFailure[user] = now
+	if count >= a.maxFailed {
 		delete(a.failed, user)
-		a.lockedUntil[user] = a.now().Add(a.lockout)
+		a.lockedUntil[user] = now.Add(a.lockout)
+	} else {
+		a.failed[user] = count
 	}
 }
 

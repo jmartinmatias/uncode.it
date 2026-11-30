@@ -882,7 +882,8 @@ end eventbus
 
 Users log in at a time `t` with a right or a wrong password. A right one, when the user is not
 locked out, opens a session with a new number, the user's roles and an end `t + ttl`. `max` wrong
-ones in a row lock that user out until `t + lock`, and the count starts again. A session can be
+ones in a row lock that user out until `t + lock`, and the count starts again; so does it after a
+quiet period as long as the lockout. A session can be
 revoked, or refreshed while it is open: that ends it and opens a new one. A session may act when it
 is open (not revoked, not refreshed, `t ≤` its end) and one of its roles lists the action or `*`.
 Signatures on tokens are outside the model: a token here is its session's number.
@@ -907,6 +908,7 @@ structure ASt where
   sess : List ASess
   fails : Nat → Nat
   lockedUntil : Nat → Nat
+  lastFail : Nat → Nat
 
 inductive AOp where
   | login (u : Nat) (good : Bool) (t : Nat)
@@ -923,14 +925,21 @@ def aLive (st : ASt) (id t : Nat) : Bool :=
   | some s => s.open_ && decide (t ≤ s.ends)
   | none => false
 
+/-- The wrong passwords still counted against a user at time `t`: none once a quiet period as long
+as the lockout has passed since the last one (decided 30 Nov 2026, so that a count is not kept for
+ever for a name tried once). -/
+def aCount (c : ACfg) (st : ASt) (u t : Nat) : Nat :=
+  if st.lastFail u + c.lock ≤ t then 0 else st.fails u
+
 def aStep (c : ACfg) (st : ASt) : AOp → ASt
   | .login u good t =>
     if t < st.lockedUntil u then st
     else if good then
       { st with sess := st.sess ++ [⟨u, c.rolesOf u, t + c.ttl, true⟩], fails := aUpd st.fails u 0 }
-    else if st.fails u + 1 ≥ c.max then
-      { st with fails := aUpd st.fails u 0, lockedUntil := aUpd st.lockedUntil u (t + c.lock) }
-    else { st with fails := aUpd st.fails u (st.fails u + 1) }
+    else if aCount c st u t + 1 ≥ c.max then
+      { st with fails := aUpd st.fails u 0, lockedUntil := aUpd st.lockedUntil u (t + c.lock),
+                lastFail := aUpd st.lastFail u t }
+    else { st with fails := aUpd st.fails u (aCount c st u t + 1), lastFail := aUpd st.lastFail u t }
   | .revoke id => { st with sess := aKill st.sess id }
   | .refresh id t =>
     match st.sess[id]? with
@@ -1038,10 +1047,28 @@ theorem auth_locked_out_cannot_log_in (c : ACfg) (st : ASt) (u t : Nat) (good : 
 
 /-- `max` wrong passwords in a row lock that user out, and only that user. -/
 theorem auth_lockout_is_per_user (c : ACfg) (st : ASt) (u t : Nat)
-    (hn : ¬ t < st.lockedUntil u) (hm : st.fails u + 1 ≥ c.max) (v : Nat) (hv : v ≠ u) :
+    (hn : ¬ t < st.lockedUntil u) (hm : aCount c st u t + 1 ≥ c.max) (v : Nat) (hv : v ≠ u) :
     (aStep c st (.login u false t)).lockedUntil u = t + c.lock ∧
     (aStep c st (.login u false t)).lockedUntil v = st.lockedUntil v := by
   simp [aStep, hn, hm, aUpd, hv]
+
+/-- After a quiet period as long as the lockout, earlier wrong passwords are forgotten: the next
+wrong one counts as the first. -/
+theorem auth_quiet_period_forgets (c : ACfg) (st : ASt) (u t : Nat)
+    (hn : ¬ t < st.lockedUntil u) (hq : st.lastFail u + c.lock ≤ t) (hm : 1 < c.max) :
+    (aStep c st (.login u false t)).fails u = 1 ∧
+    (aStep c st (.login u false t)).lockedUntil u = st.lockedUntil u := by
+  have h1 : ¬ (0 + 1 ≥ c.max) := by omega
+  simp [aStep, hn, aCount, hq, h1, aUpd]
+
+/-- While a name is still being tried (the last wrong password is more recent than the lockout is
+long), every wrong password is counted: nothing is forgotten early. -/
+theorem auth_counts_while_tried (c : ACfg) (st : ASt) (u t : Nat)
+    (hn : ¬ t < st.lockedUntil u) (hq : t < st.lastFail u + c.lock) (hm : st.fails u + 1 < c.max) :
+    (aStep c st (.login u false t)).fails u = st.fails u + 1 := by
+  have h0 : ¬ (st.lastFail u + c.lock ≤ t) := by omega
+  have h1 : ¬ (st.fails u + 1 ≥ c.max) := by omega
+  simp [aStep, hn, aCount, h0, h1, aUpd]
 
 end auth
 

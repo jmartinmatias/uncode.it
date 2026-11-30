@@ -309,3 +309,23 @@ async def test_without_a_secret_one_systems_token_is_no_good_to_another():
     s = (await a.authenticate({'type': 'jwt', 'username': 'alice', 'password': 'pw'})).value
     assert a._config.secret != 'default-secret-change-me'
     assert b.session(s.token) is None
+
+
+@pytest.mark.asyncio
+async def test_names_quiet_for_the_lockout_are_forgotten():
+    """Decision 15, 30 Nov 2026: a count is not kept for ever for every name ever tried."""
+    clock = [0.0]
+    auth = auth_system(AuthConfig(max_failed_attempts=3, lockout_duration_s=60, now=lambda: clock[0], password_iterations=1))
+    auth.register_user('ana', 'right')
+    for i in range(3000):                                   # 3000 made-up names, one wrong password each
+        await auth.authenticate({'type': 'jwt', 'username': 'ghost-%d' % i, 'password': 'x'})
+    assert len(auth._failed_attempts) >= 2000
+    for _ in range(2):                                      # ana is still being tried: both are counted
+        await auth.authenticate({'type': 'jwt', 'username': 'ana', 'password': 'wrong'})
+    clock[0] = 61.0                                         # a quiet minute for everyone
+    for i in range(1024):
+        await auth.authenticate({'type': 'jwt', 'username': 'late-%d' % i, 'password': 'x'})
+    assert len(auth._failed_attempts) <= 1024               # the 3000 quiet names are gone
+    r = await auth.authenticate({'type': 'jwt', 'username': 'ana', 'password': 'wrong'})
+    assert r.error.code == 'INVALID_CREDENTIALS'            # the first of a new count, not the third
+    assert is_ok(await auth.authenticate({'type': 'jwt', 'username': 'ana', 'password': 'right'}))

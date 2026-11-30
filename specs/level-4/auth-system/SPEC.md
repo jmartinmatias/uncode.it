@@ -50,6 +50,11 @@ outside the model: a token there is its session's number. The code is tested aga
 - **Refusal by default:** a role the permission table does not list may do nothing.
 - **A locked-out user cannot log in, even with the right password,** until the lock ends.
 - **The lockout is per user:** `max` wrong passwords in a row lock that user out, and only that user.
+- **A quiet period as long as the lockout forgets a name's wrong passwords** (decided 30 Nov 2026;
+  `auth_quiet_period_forgets`, `auth_counts_while_tried`): the next wrong one counts as the first.
+  While a name is still being tried, every wrong password is counted. Until then a count was kept
+  for ever for every name ever tried, a real one or not, so the table grew without end and anyone
+  could make it grow. Every 1024 wrong passwords the code drops the names that no longer count.
 
 ### The code against the definition itself (29 Nov 2026)
 `scripts/auth_diff.py` runs the definition, through Lean's interpreter

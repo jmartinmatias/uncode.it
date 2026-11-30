@@ -168,6 +168,8 @@ class AuthSystem:
         # Failed attempt tracking
         self._failed_attempts: Dict[str, int] = {}
         self._lockout_until: Dict[str, float] = {}
+        self._last_failure: Dict[str, float] = {}  # when each name last gave a wrong password
+        self._failures_seen = 0
         self._now: Callable[[], float] = config.now or time.time
         # Hashed for a user that does not exist, so a wrong name takes as long as a wrong password.
         self._dummy_salt = secrets.token_bytes(16)
@@ -223,6 +225,7 @@ class AuthSystem:
 
         # Reset failures on success
         self._failed_attempts.pop(user_id, None)
+        self._last_failure.pop(user_id, None)
         session = self._create_session(user_id, user['roles'])
         self._emitter.emit('authenticate', {'user_id': user_id, 'session_id': session.session_id})
         return ok(session)
@@ -378,24 +381,36 @@ class AuthSystem:
         return session
 
     def _track_failure(self, user_id: str) -> None:
-        # Periodically purge expired lockout entries to prevent unbounded growth
-        if len(self._failed_attempts) > self._config.max_failed_attempts * 10:
-            self._purge_expired_lockouts()
-        self._failed_attempts[user_id] = self._failed_attempts.get(user_id, 0) + 1
-        if self._failed_attempts[user_id] >= self._config.max_failed_attempts:
+        now = self._now()
+        # A quiet period as long as the lockout forgets a name's earlier wrong passwords (decided
+        # 30 Nov 2026, Lean: auth_quiet_period_forgets). Until then a count was kept for ever for
+        # every name ever tried, so the table grew without end and could be made to.
+        self._failures_seen += 1
+        if self._failures_seen % 1024 == 0:
+            self._forget_quiet_names(now)
+        count = self._failed_attempts.get(user_id, 0)
+        if now - self._last_failure.get(user_id, now) >= self._config.lockout_duration_s:
+            count = 0
+        count += 1
+        self._last_failure[user_id] = now
+        if count >= self._config.max_failed_attempts:
             # The count starts again after a lockout (until 29 Nov 2026 it stayed, so one wrong
             # password after the lock ended locked the user out again at once).
             self._failed_attempts[user_id] = 0
-            self._lockout_until[user_id] = self._now() + self._config.lockout_duration_s
+            self._lockout_until[user_id] = now + self._config.lockout_duration_s
             self._emitter.emit('lockout', {'user_id': user_id})
+        else:
+            self._failed_attempts[user_id] = count
 
-    def _purge_expired_lockouts(self) -> None:
-        """Remove expired lockout entries to bound memory usage."""
-        now = self._now()
-        expired = [uid for uid, until in self._lockout_until.items() if now >= until]
-        for uid in expired:
-            self._lockout_until.pop(uid, None)
+    def _forget_quiet_names(self, now: float) -> None:
+        """Drop what no longer counts: names quiet for as long as the lockout, and lockouts that ended.
+        Names still being tried keep their counts."""
+        quiet = self._config.lockout_duration_s
+        for uid in [u for u, at in self._last_failure.items() if now - at >= quiet]:
+            self._last_failure.pop(uid, None)
             self._failed_attempts.pop(uid, None)
+        for uid in [u for u, until in self._lockout_until.items() if now >= until]:
+            self._lockout_until.pop(uid, None)
 
 
 # ─── Factory ──────────────────────────────────────────────────────────────────

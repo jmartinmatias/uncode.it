@@ -27,6 +27,17 @@ pub struct State {
     pub sess: Vec<Sess>,
     fails: HashMap<u32, u32>,
     locked_until: HashMap<u32, u64>,
+    last_fail: HashMap<u32, u64>,
+}
+
+/// The wrong passwords still counted against a user at `t`: none once a quiet period as long as
+/// the lockout has passed since the last one (Lean `aCount`, decided 30 Nov 2026).
+pub fn counted(c: &Cfg, st: &State, u: u32, t: u64) -> u32 {
+    if st.last_fail.get(&u).unwrap_or(&0) + c.lock <= t {
+        0
+    } else {
+        *st.fails.get(&u).unwrap_or(&0)
+    }
 }
 
 pub enum Op {
@@ -48,11 +59,15 @@ pub fn step(c: &Cfg, st: &mut State, op: &Op) {
             if good {
                 st.sess.push(Sess { user: u, roles: vec![u], ends: t + c.ttl, open: true });
                 st.fails.insert(u, 0);
-            } else if st.fails.get(&u).unwrap_or(&0) + 1 >= c.max {
-                st.fails.insert(u, 0);
-                st.locked_until.insert(u, t + c.lock);
             } else {
-                *st.fails.entry(u).or_insert(0) += 1;
+                let n = counted(c, st, u, t) + 1;
+                st.last_fail.insert(u, t);
+                if n >= c.max {
+                    st.fails.insert(u, 0);
+                    st.locked_until.insert(u, t + c.lock);
+                } else {
+                    st.fails.insert(u, n);
+                }
             }
         }
         Op::Revoke(id) => {
@@ -139,6 +154,19 @@ mod tests {
             step(&one, &mut p, &Op::Login(1, false, 1000));
             assert_eq!(p.locked_until.get(&1), Some(&1007));
             assert_eq!(p.locked_until.get(&0), st.locked_until.get(&0));
+            // auth_quiet_period_forgets: after a quiet period as long as the lockout, the next wrong
+            // password counts as the first; auth_counts_while_tried: before that, every one is counted
+            let three = Cfg { ttl: 10, max: 3, lock: 7, perms };
+            let mut q = State::default();
+            step(&three, &mut q, &Op::Login(5, false, 100));
+            step(&three, &mut q, &Op::Login(5, false, 103));
+            assert_eq!(q.fails.get(&5), Some(&2));
+            let mut later = q.clone();
+            step(&three, &mut later, &Op::Login(5, false, 110));
+            assert_eq!((later.fails.get(&5), later.locked_until.get(&5)), (Some(&1), None));
+            let mut soon = q.clone();
+            step(&three, &mut soon, &Op::Login(5, false, 109));
+            assert_eq!(soon.locked_until.get(&5), Some(&116));
         }
     }
 }

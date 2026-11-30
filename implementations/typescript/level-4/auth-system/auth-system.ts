@@ -202,6 +202,15 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
   const lockoutMs = config.lockoutMs ?? 300000
   const failedLogins = new Map<string, number>()
   const lockedUntil = new Map<string, number>()
+  // A quiet period as long as the lockout forgets a name's earlier wrong passwords (decided 30 Nov
+  // 2026, Lean: auth_quiet_period_forgets). Until then a count was kept for ever for every name ever
+  // tried, so the table grew without end and could be made to.
+  const lastFailure = new Map<string, number>()
+  let failuresSeen = 0
+  const forgetQuietNames = (now: number): void => {
+    for (const [name, at] of lastFailure) if (now - at >= lockoutMs) { lastFailure.delete(name); failedLogins.delete(name) }
+    for (const [name, until] of lockedUntil) if (now >= until) lockedUntil.delete(name)
+  }
 
   // Permission map
   const permissions = config.permissions ?? {}
@@ -416,11 +425,16 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       if (user !== undefined && credentials.password !== undefined) {
         if (result.kind === 'ok') {
           failedLogins.delete(user)
+          lastFailure.delete(user)
         } else if (result.error.code === 'INVALID_CREDENTIALS') {
-          const n = (failedLogins.get(user) ?? 0) + 1
+          const now = clock()
+          if (++failuresSeen % 1024 === 0) forgetQuietNames(now)
+          const counted = now - (lastFailure.get(user) ?? now) >= lockoutMs ? 0 : (failedLogins.get(user) ?? 0)
+          const n = counted + 1
+          lastFailure.set(user, now)
           if (n >= maxFailed) {
             failedLogins.delete(user)
-            lockedUntil.set(user, clock() + lockoutMs)
+            lockedUntil.set(user, now + lockoutMs)
           } else {
             failedLogins.set(user, n)
           }

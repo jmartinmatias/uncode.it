@@ -47,7 +47,7 @@ def runCase (line : String) : String :=
   | [head, ops] =>
     match ((head.splitOn " ").filter (· ≠ "")).filterMap String.toNat? with
     | [ttl, mx, lock, empty] =>
-      let st0 : ASt := ⟨[], fun _ => 0, fun _ => 0⟩
+      let st0 : ASt := ⟨[], fun _ => 0, fun _ => 0, fun _ => 0⟩
       " ".intercalate (runOps (cfgOf ttl mx lock empty) st0 ((ops.splitOn " ").filter (· ≠ "")))
     | _ => "bad case"
   | _ => "bad case"
