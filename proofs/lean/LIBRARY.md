@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 595 definitions and 997 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 596 definitions and 999 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1672,7 +1672,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 114 definitions, 97 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 115 definitions, 99 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1802,6 +1802,7 @@ Definitions:
 - `aUpd`
 - `aKill`
 - `aLive`
+- `aCount`: The wrong passwords still counted against a user at time `t`: none once a quiet period as long as the lockout has passed since the last one (decided 30 Nov 2026, so that a count is not kept for ever for a name tried once).
 - `aStep`
 - `aRun`
 - `aPermits`
@@ -1816,6 +1817,8 @@ Theorems:
 - `auth_refuses_by_default`: Refusal by default: a role the permission table does not list may do nothing.
 - `auth_locked_out_cannot_log_in`: A locked-out user cannot log in, even with the right password, until the lock ends; nothing is opened and nothing changes.
 - `auth_lockout_is_per_user`: `max` wrong passwords in a row lock that user out, and only that user.
+- `auth_quiet_period_forgets`: After a quiet period as long as the lockout, earlier wrong passwords are forgotten: the next wrong one counts as the first.
+- `auth_counts_while_tried`: While a name is still being tried (the last wrong password is more recent than the lockout is long), every wrong password is counted: nothing is forgotten early.
 - Without a sentence (the name says it, or it is a helper step): `aKill_length`, `aKill_get`
 
 ### api-gateway: refused while stopped, auth first, a sliding window per client, a cache per identity

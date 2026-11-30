@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 89,
-  "theorems": 997,
-  "definitions": 595,
+  "theorems": 999,
+  "definitions": 596,
   "links_between_bricks": 59
  },
  "bricks": [
@@ -13440,6 +13440,16 @@
     },
     {
      "kind": "definition",
+     "name": "aCount",
+     "full": "Uncode.L4.aCount",
+     "says": "The wrong passwords still counted against a user at time `t`: none once a quiet period as long as the lockout has passed since the last one (decided 30 Nov 2026, so that a count is not kept for ever for a name tried once).",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.ASt"
+     ]
+    },
+    {
+     "kind": "definition",
      "name": "aStep",
      "full": "Uncode.L4.aStep",
      "says": "",
@@ -13448,6 +13458,7 @@
       "Uncode.L4.AOp",
       "Uncode.L4.ASess",
       "Uncode.L4.ASt",
+      "Uncode.L4.aCount",
       "Uncode.L4.aKill",
       "Uncode.L4.aLive",
       "Uncode.L4.aUpd"
@@ -13517,6 +13528,7 @@
       "Uncode.L4.AOp",
       "Uncode.L4.ASess",
       "Uncode.L4.ASt",
+      "Uncode.L4.aCount",
       "Uncode.L4.aKill",
       "Uncode.L4.aKill_get",
       "Uncode.L4.aKill_length",
@@ -13596,6 +13608,7 @@
       "Uncode.L4.AOp",
       "Uncode.L4.ASess",
       "Uncode.L4.ASt",
+      "Uncode.L4.aCount",
       "Uncode.L4.aStep",
       "Uncode.L4.aUpd"
      ]
@@ -13610,6 +13623,37 @@
       "Uncode.L4.AOp",
       "Uncode.L4.ASess",
       "Uncode.L4.ASt",
+      "Uncode.L4.aCount",
+      "Uncode.L4.aStep",
+      "Uncode.L4.aUpd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_quiet_period_forgets",
+     "full": "Uncode.L4.auth_quiet_period_forgets",
+     "says": "After a quiet period as long as the lockout, earlier wrong passwords are forgotten: the next wrong one counts as the first.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aCount",
+      "Uncode.L4.aStep",
+      "Uncode.L4.aUpd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "auth_counts_while_tried",
+     "full": "Uncode.L4.auth_counts_while_tried",
+     "says": "While a name is still being tried (the last wrong password is more recent than the lockout is long), every wrong password is counted: nothing is forgotten early.",
+     "uses": [
+      "Uncode.L4.ACfg",
+      "Uncode.L4.AOp",
+      "Uncode.L4.ASess",
+      "Uncode.L4.ASt",
+      "Uncode.L4.aCount",
       "Uncode.L4.aStep",
       "Uncode.L4.aUpd"
      ]
