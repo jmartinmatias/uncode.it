@@ -411,3 +411,25 @@ func TestDeprecationAndOutliersFollowTheSpec(t *testing.T) {
 		t.Fatalf("deprecation %v, outliers %v", dep, out)
 	}
 }
+
+// Decision 10, 30 Nov 2026: the spec's names, beside the code's own.
+func TestTheSpecsNames(t *testing.T) {
+	o := New()
+	if len(o.Patterns()) != 0 || len(o.Insights()) != 0 {
+		t.Fatal("no patterns or insights before the first analysis")
+	}
+	if err := o.AddEcosystem(newMockEco("alpha", samplePrims()...)); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := o.Observe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Patterns()) != len(snap.Patterns) || len(o.Insights()) != len(snap.Insights) {
+		t.Fatal("Patterns and Insights must be those of the last analysis")
+	}
+	o.Stop()
+	if !o.Unobserve("alpha") || o.Unobserve("alpha") {
+		t.Fatal("Unobserve removes the ecosystem, once")
+	}
+}

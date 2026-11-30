@@ -126,6 +126,14 @@ export interface Observer {
   snapshots(): readonly ObserverSnapshot[]
   /** Current status. */
   status(): ObserverStatus
+  /** The spec's name for addEcosystem (added 30 Nov 2026, beside the names the code already had). */
+  observe(ecosystem: Ecosystem): void
+  /** The spec's name for removeEcosystem. */
+  unobserve(id: string): boolean
+  /** The patterns of the last analysis; none before the first. */
+  patterns(): readonly CompositionPattern[]
+  /** The insights of the last analysis; none before the first. */
+  insights(): readonly Insight[]
   /** Subscribe to events. */
   on<E extends ObserverEventName>(event: E, fn: (data: ObserverEventMap[E]) => void): Unsubscribe
   /** Tear down -- clears all state. */
@@ -446,6 +454,15 @@ export function observer(config: ObserverConfig = {}): Observer {
 
     snapshots(): readonly ObserverSnapshot[] {
       return [...collectedSnapshots]
+    },
+
+    observe(ecosystem: Ecosystem): void { instance.addEcosystem(ecosystem) },
+    unobserve(id: string): boolean { return instance.removeEcosystem(id) },
+    patterns(): readonly CompositionPattern[] {
+      return collectedSnapshots.length ? [...collectedSnapshots[collectedSnapshots.length - 1].patterns] : []
+    },
+    insights(): readonly Insight[] {
+      return collectedSnapshots.length ? [...collectedSnapshots[collectedSnapshots.length - 1].insights] : []
     },
 
     status(): ObserverStatus {

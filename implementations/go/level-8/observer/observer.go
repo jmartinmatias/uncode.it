@@ -552,6 +552,36 @@ func (o *Observer) generateInsights(ctx []observed, patterns []Pattern) []Insigh
 	return insights
 }
 
+// The spec's names, beside the ones the code already had (added 30 Nov 2026). The spec's
+// observe(ecosystem) is AddEcosystem here: Observe was already the name of an analysis.
+
+// Unobserve is the spec's name for RemoveEcosystem.
+func (o *Observer) Unobserve(name string) bool { return o.RemoveEcosystem(name) }
+
+// Patterns returns the patterns of the last analysis; none before the first.
+func (o *Observer) Patterns() []Pattern {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	if len(o.snapshots) == 0 {
+		return []Pattern{}
+	}
+	return append([]Pattern{}, o.snapshots[len(o.snapshots)-1].Patterns...)
+}
+
+// Insights returns the insights of the last analysis; none before the first.
+func (o *Observer) Insights() []Insight {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	if len(o.snapshots) == 0 {
+		return []Insight{}
+	}
+	return append([]Insight{}, o.snapshots[len(o.snapshots)-1].Insights...)
+}
+
+// Stop is the spec's stop. This observer runs no cycle of its own (each analysis is asked for
+// with Observe), so there is nothing to stop; it is here so that code written to the spec builds.
+func (o *Observer) Stop() {}
+
 // Snapshots returns all retained snapshots.
 func (o *Observer) Snapshots() []Snapshot {
 	o.mu.RLock()

@@ -387,6 +387,16 @@ console.log(`\n${'='.repeat(50)}`)
   assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that unsubscribes itself does not make the next one skipped')
 }
 
+// Decision 10, 30 Nov 2026: the spec's names, beside the code's own
+const obsSpec = observer()
+assert(obsSpec.patterns().length === 0 && obsSpec.insights().length === 0, 'no patterns or insights before the first analysis')
+obsSpec.observe(makeEcosystem('eco-spec', [makePrimitive()]))
+assert(obsSpec.status().ecosystems === 1, 'observe adds the ecosystem')
+const snapSpec = obsSpec.analyze()
+assert(obsSpec.patterns().length === snapSpec.patterns.length && obsSpec.insights().length === snapSpec.insights.length, 'patterns and insights are those of the last analysis')
+assert(obsSpec.unobserve('eco-spec') === true && obsSpec.unobserve('eco-spec') === false, 'unobserve removes it, once')
+obsSpec.destroy()
+
 console.log(`observer tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

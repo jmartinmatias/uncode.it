@@ -264,3 +264,14 @@ def test_a_score_far_from_the_rest_is_an_anomaly():
 def test_an_ecosystem_name_of_spaces_is_refused():
     with pytest.raises(ValueError):
         Observer().add_ecosystem('   ', [_snap('a')])
+
+
+def test_the_specs_names_work_beside_the_codes_own():
+    # Decision 10, 30 Nov 2026: observe, unobserve and stop, as the spec names them
+    o = observer_fn()
+    o.observe('eco', _sample_ecosystem())
+    assert o.ecosystem_names() == ['eco']
+    o.detect_patterns()
+    assert o.patterns() == o.detect_patterns() and isinstance(o.insights(), list)
+    o.stop()
+    assert o.unobserve('eco') is True and o.unobserve('eco') is False and o.ecosystem_names() == []

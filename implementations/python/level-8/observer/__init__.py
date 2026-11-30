@@ -483,6 +483,20 @@ class Observer:
                     ))
         return anomalies
 
+    # -- The spec's names, beside the ones the code already had (added 30 Nov 2026) --
+
+    def observe(self, name: str, primitives: List[PrimitiveSnapshot]) -> EcosystemSnapshot:
+        """The spec's name for add_ecosystem."""
+        return self.add_ecosystem(name, primitives)
+
+    def unobserve(self, name: str) -> bool:
+        """The spec's name for remove_ecosystem."""
+        return self.remove_ecosystem(name)
+
+    def stop(self) -> None:
+        """The spec's stop. This observer runs no cycle of its own (each analysis is asked for), so
+        there is nothing to stop; the method is here so that code written to the spec runs."""
+
     # -- Status and queries --------------------------------------------------
 
     def patterns(self) -> List[CompositionPattern]:

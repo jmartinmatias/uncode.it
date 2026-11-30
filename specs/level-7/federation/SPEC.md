@@ -55,7 +55,7 @@ FederationStatus:
   factories: number
   healthy: number
   degraded: number
-  offline: number
+  offline: number            (always 0; kept by the code, no longer promised)
   totalBuilds: number
 
 Events:
@@ -73,12 +73,12 @@ Events:
   - 'load': additionally penalizes factories with higher build counts
   - 'domain': additionally boosts domain-match score
 - If no factory matches a route request, returns BuildResult with ok: false and descriptive error
-- Offline factories are excluded from routing (score = -1)
+- A factory is healthy or degraded. (The spec used to name a third state, offline, excluded from routing; no operation ever puts a factory in it, so it was dropped from the spec on 30 Nov 2026. The code still knows the word: `status()` reports an `offline` count, which is always 0, and a factory set to it by hand is not routed to. Neither is promised.)
 - Degraded factories receive a health penalty but are still eligible
 - route() increments the selected factory's buildCount and lastActive timestamp
 - broadcast() sends an update to all factories in parallel; health-check type verifies factory responsiveness
 - If a factory fails during broadcast, its health is set to 'degraded'
-- status() aggregates pool health: count of healthy, degraded, offline factories and total builds
+- status() aggregates pool health: count of healthy and degraded factories and total builds
 - factories() returns list of registered factory names
 - destroy() clears the pool and all event handlers
 - Events emitted at each lifecycle point for observability
@@ -102,8 +102,8 @@ Choices made (29 Nov 2026): the load strategy takes one point per build and only
 eligible factories (the spec's "no factory matches" means none is eligible); ties, `factories()`
 and the broadcast results follow the order the factories were added; the pool keeps its own copy of
 the capabilities. Under these weights the domain strategy's extra boost changes no choice, since a
-domain match already wins under the capability strategy (the theorem above). Nothing in the spec's
-operations makes a factory offline: the state exists, and is never reached.
+domain match already wins under the capability strategy (the theorem above). The model keeps an offline
+state that nothing in the spec's operations reaches; the spec no longer names it (30 Nov 2026).
 
 ### The code against the definition itself (29 Nov 2026)
 `scripts/federation_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/FederationDiff.lean`),

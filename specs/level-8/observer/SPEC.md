@@ -62,6 +62,12 @@ Events:
   'observation:cycle'            (one observation cycle completed)
 ```
 
+These names are in every language since 30 Nov 2026, beside the names the code already had (add and
+remove ecosystem, analyze or `Observe`, start). Two differences stay. In Go, observe(ecosystem) is
+`AddEcosystem`, because `Observe` was already the name of an analysis. In Python and Go, which run
+no observation cycle of their own, `stop` does nothing. `patterns()` and `insights()` are those of
+the last analysis.
+
 ## Behavior
 - observe() registers an ecosystem for monitoring; throws if ecosystem is null/undefined
 - observe() can be called multiple times to add ecosystems incrementally
