@@ -95,4 +95,4 @@ Run against TypeScript: S1, S3, S10 and S11 pass. The others use an API no langu
 - S5 expects a failing step to be tried again with no `retries` set; every language defaults to 0.
 - S6-S8 read an id from what `run` returns; `run` gives a promise of the result, and the id is found
   with `list`.
-Not changed; the scenarios or the API should move.
+**Decided 30 Nov 2026: the scenarios moved to the API;** S2 and S4 to S9 are rewritten.

@@ -81,11 +81,11 @@ few (483), a one-event subscription kept (91), an empty part fitting a star (96)
 - TypeScript no longer runs deliveries on the level-3 worker: one queue per subscription keeps the order; the worker had none.
 
 ### Open
-- **Python: `publish` runs a plain handler before it returns** (row 264). Async handlers do not hold it up.
+- (Row 264, Python's `publish` and plain handlers, was decided on 30 Nov 2026: see Behavior above.)
 - Defaults still differ: `maxRetries` 0 in TypeScript, 3 in Python and Go; the dead letter off in TypeScript and Go, on in Python.
 
 ### The holdout scenarios against the code (29 Nov 2026)
 Run against TypeScript: S1-S5 and S7-S12 pass. S6 does not, in any language as written: its handler is
 called with `(payload, reply)` and answers with `reply("pong")`. The three languages answer a request
 three ways. Python: the handler's return value is the reply. TypeScript and Go: the handler gets
-`{ payload, replyTopic }` and publishes the answer to `replyTopic`. Not changed; one way should be chosen.
+`{ payload, replyTopic }` and publishes the answer to `replyTopic`. **Decided 30 Nov 2026: the reply topic, in all three.** Python's request now carries `reply_topic` and has `bus.reply(event, answer)`; its older way, the handler's return value when it is not None, still works. S6 is rewritten to it.

@@ -21,6 +21,7 @@
 
 ## S7: Refresh session
 - const newSession = await auth.refresh(session); newSession.isOk() → true; newSession.getOrElse(null).expiry > session.expiry
+- (Note added 30 Nov 2026: in TypeScript a session can be refreshed only when its provider sets `refreshTtlMs`; without it there is no refresh token and `refresh` says so. `session(token)` gives the session or null there, not an Option.)
 
 ## S8: Revoke session
 - auth.revoke(session.id); auth.session(session.token) → none()

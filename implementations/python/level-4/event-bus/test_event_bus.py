@@ -345,3 +345,19 @@ class TestPublishDoesNotWait:
         gate.set()
         await bus.flush()
         assert seen == ['plain', 'slow']
+
+
+@pytest.mark.asyncio
+async def test_a_request_is_answered_on_its_reply_topic():
+    """Decision 14, 30 Nov 2026: one way to answer in every language, the reply topic."""
+    bus = event_bus()
+
+    def handler(e):
+        bus.reply(e, e.payload * 2)        # returns None: the answer goes to the reply topic
+    bus.subscribe('double', handler)
+    assert await bus.request('double', 21, timeout=1.0) == 42
+    with pytest.raises(ValueError):
+        bus.reply(bus.publish('plain', 1), 'x')   # an event that is not a request has no reply topic
+    with pytest.raises(TimeoutError):
+        bus.subscribe('silent', lambda e: None)
+        await bus.request('silent', 1, timeout=0.05)

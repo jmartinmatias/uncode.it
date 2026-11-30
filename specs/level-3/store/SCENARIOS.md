@@ -14,16 +14,18 @@
 - const s = store({ x: 0 }); let notified = false; s.subscribe(() => notified = true); s.update(s => ({ x: 1 })); notified → true
 
 ## S5: Update with lens
-- const s = store({ user: { name: "JL", age: 40 } }); s.update(lens.path("user.age"), age => age + 1); s.get().user.age → 41
+- const s = store({ user: { name: "JL", age: 40 } }); const age = lens(st => st.user.age, (st, a) => ({ ...st, user: { ...st.user, age: a } })); s.update(age, a => a + 1); s.get().user.age → 41
+- (S5 and S6 rewritten 30 Nov 2026: `lens.path("user.age")` exists only in Go; every language builds a lens from a getter and a setter.)
 
 ## S6: Get with lens
-- s.get(lens.path("user.name")) → "JL"
+- s.get(lens(st => st.user.name, (st, n) => ({ ...st, user: { ...st.user, name: n } }))) → "JL"
 
 ## S7: Select — deduped
 - const s = store({ a: 1, b: 2 }); let calls = 0; s.select(state => state.a).subscribe(() => calls++); s.update(state => ({ ...state, b: 99 })); calls → 0 (a didn't change)
 
 ## S8: Transaction — single notification
-- const s = store({ x: 0 }); let notifications = 0; s.subscribe(() => notifications++); s.transaction(s => { s.update(state => ({ x: 1 })); s.update(state => ({ x: 2 })); s.update(state => ({ x: 3 })) }); notifications → 1
+- const s = store({ x: 0 }); let notifications = 0; s.subscribe(() => notifications++); s.transaction(() => { s.update(state => ({ x: 1 })); s.update(state => ({ x: 2 })); s.update(state => ({ x: 3 })); return s.get() }); notifications → 1
+- (Rewritten 30 Nov 2026: the updates are made on the store itself. The callback's argument is the state in TypeScript and Python and a pointer to it in Go, not a store, so `update` could not be called on it. In TypeScript the state after the transaction is what the callback returns, hence `return s.get()`.)
 
 ## S9: Undo
 - const s = store({ x: 0 }); s.update(state => ({ x: 1 })); s.update(state => ({ x: 2 })); s.undo(); s.get().x → 1

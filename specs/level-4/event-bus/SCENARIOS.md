@@ -17,7 +17,8 @@
 - let count = 0; bus.subscribeOnce("test", () => count++); bus.publish("test", 1); bus.publish("test", 2); await delay(10); count → 1
 
 ## S6: Request-reply
-- bus.subscribe("ping", (payload, reply) => reply("pong")); const response = await bus.request("ping", {}, 1000); response → "pong"
+- bus.subscribe("ping", req => bus.publish(req.replyTopic, "pong")); const response = await bus.request("ping", {}, 1000); response → "pong"
+- (Rewritten 30 Nov 2026 to the one way every language answers a request: the handler is given the request with its reply topic and publishes the answer there. TypeScript and Go give `{ payload, replyTopic }`; Python gives the event, with `reply_topic`, and `bus.reply(event, answer)`. The scenario used to call a `reply` function no language had.)
 
 ## S7: Request timeout
 - await bus.request("nobody-listening", {}, 100) → rejects with timeout

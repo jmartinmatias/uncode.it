@@ -64,6 +64,8 @@ class Event:
     payload: Any
     timestamp: float = field(default_factory=time.time)
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # For a request: the topic to publish the answer to (added 30 Nov 2026, as in TypeScript and Go).
+    reply_topic: Optional[str] = None
 
 
 @dataclass
@@ -277,7 +279,16 @@ class EventBus:
         """
         loop = asyncio.get_event_loop()
         fut: asyncio.Future = loop.create_future()
-        event = Event(topic=topic, payload=payload)
+        # One way to answer in every language (decided 30 Nov 2026): publish the answer to the
+        # request's reply topic, `bus.reply(event, answer)`. Python's older way still works: a
+        # handler's return value, when it is not None, is the answer.
+        reply_topic = f'__reply__.{uuid.uuid4()}'
+        event = Event(topic=topic, payload=payload, reply_topic=reply_topic)
+
+        def answered(reply: Event) -> None:
+            if not fut.done():
+                fut.set_result(reply.payload)
+        stop_listening = self.subscribe_once(reply_topic, answered)
 
         if self._persistent:
             self._event_log.append(event)
@@ -292,7 +303,7 @@ class EventBus:
                     result = sub.handler(event)
                     if asyncio.iscoroutine(result):
                         result = await result
-                    if not fut.done():
+                    if result is not None and not fut.done():
                         fut.set_result(result)
                     self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
                 except Exception as e:
@@ -306,6 +317,17 @@ class EventBus:
         except asyncio.TimeoutError:
             self._reply_handlers.pop(event.id, None)
             raise TimeoutError(f'Request to {topic} timed out after {timeout}s')
+        finally:
+            self._reply_handlers.pop(event.id, None)
+            stop_listening()
+
+    def reply(self, request: Any, payload: Any = None) -> None:
+        """Answer a request: publish the answer to its reply topic. `request` is the event a handler
+        was given, or the reply topic itself."""
+        topic = request.reply_topic if isinstance(request, Event) else request
+        if not topic:
+            raise ValueError('reply: this event is not a request')
+        self.publish(topic, payload)
 
     def replay(self, topic: str, from_ts: Optional[float] = None, to_ts: Optional[float] = None) -> List[Event]:
         """Re-emit historical events to current subscribers."""
