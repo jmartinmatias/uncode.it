@@ -74,7 +74,7 @@ class StageOptions:
         validate: Optional validator ``fn(input) -> Result``.
         retry: Number of extra retry attempts on failure.
         timeout: Per-stage timeout in seconds.
-        rollback: Undo function ``(input, error) -> None``, or ``(input, error, output)`` (may be async).
+        rollback: Undo function ``(input, error) -> None``, or ``(input, error, output=...)``: a parameter named ``output`` is given the stage's output (may be async).
     """
     validate: Optional[Any] = None
     retry: int = 0
@@ -92,14 +92,14 @@ class StageDefinition:
 # ─── Rollback helper ───────────────────────────────────────────────────────────
 
 def _takes_output(fn: Callable) -> bool:
-    """Whether a rollback takes a third argument, the stage's output."""
+    """Whether a rollback asks for the stage's output: it has a parameter named `output` (or takes
+    any keyword). By name, not by count: a rollback like `lambda inp, err, i=i: ...`, which has a
+    third parameter of its own, must not be handed the output in its place."""
     try:
-        params = list(inspect.signature(fn).parameters.values())
+        params = inspect.signature(fn).parameters.values()
     except (TypeError, ValueError):
         return False
-    if any(p.kind is p.VAR_POSITIONAL for p in params):
-        return True
-    return len([p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]) >= 3
+    return any(p.kind is p.VAR_KEYWORD or (p.name == 'output' and p.kind is not p.POSITIONAL_ONLY) for p in params)
 
 
 async def _rollback_completed(
@@ -107,14 +107,14 @@ async def _rollback_completed(
 ) -> None:
     """Undo the completed stages, newest first. A rollback is given the stage's input and the error
     that stopped the pipeline, as the spec says (until 30 Nov 2026 Python gave the input and the
-    stage's output); one that takes a third argument is also given the output, which an undo of
+    stage's output); one with a parameter named `output` is also given the output, which an undo of
     what the stage made needs."""
     for entry in reversed(completed):
         stage: StageDefinition = entry['stage']
         if stage.options.rollback is not None:
             try:
                 fn = stage.options.rollback
-                result = fn(entry['input'], error, entry['output']) if _takes_output(fn) else fn(entry['input'], error)
+                result = fn(entry['input'], error, output=entry['output']) if _takes_output(fn) else fn(entry['input'], error)
                 if asyncio.iscoroutine(result):
                     await result
             except Exception:

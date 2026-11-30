@@ -80,7 +80,8 @@ ignored (175).
 `rollback(input, error)`, as the interface says, in all three languages: the stage's input and the
 error that stopped the pipeline. Until then Python and TypeScript gave the input and the stage's
 **output**. An undo of what a stage produced needs that output, so it is still there, as a third
-argument: in TypeScript always, in Python for a rollback that takes three arguments. Go's rollback
+argument in TypeScript, and in Python for a rollback with a parameter named `output` (by name, not
+by count: `lambda inp, err, i=i: ...` keeps its own third parameter). Go's rollback
 takes the input and the error only. **A rollback written for the old order must be changed:** its
 second argument is now the error.
 

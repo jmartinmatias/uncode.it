@@ -354,7 +354,8 @@ class TestFixed29Nov2026:
 
 class TestRollbackArguments:
     """Decision 5, 30 Nov 2026 (BUGS row 218): a rollback gets the input and the error, as the spec
-    says; one that takes a third argument also gets the stage's output."""
+    says; one with a parameter named `output` also gets the stage's output;
+    a third parameter of its own (a default, as closures are written) is left alone."""
 
     @pytest.mark.asyncio
     async def test_rollback_gets_input_and_error_and_may_take_the_output(self):
@@ -364,8 +365,8 @@ class TestRollbackArguments:
             raise ValueError('boom')
         p = (
             pipeline()
-            .stage('s1', lambda n: n + 1, StageOptions(rollback=lambda i, e: seen.append(('two', i, type(e).__name__, e.stage))))
-            .stage('s2', lambda n: n * 10, StageOptions(rollback=lambda i, e, o: seen.append(('three', i, e.stage, o))))
+            .stage('s1', lambda n: n + 1, StageOptions(rollback=lambda i, e, mark='two': seen.append((mark, i, type(e).__name__, e.stage))))
+            .stage('s2', lambda n: n * 10, StageOptions(rollback=lambda i, e, output: seen.append(('three', i, e.stage, output))))
             .stage('s3', raiser)
             .build()
         )
