@@ -49,7 +49,7 @@ func main() {
 		for u := 0; u < 3; u++ {
 			q, p := c.Quiet[u], c.Pref[u]
 			if q != nil || p != nil {
-				pr := ns.UserPreferences{Enabled: true}
+				pr := ns.UserPreferences{}
 				if q != nil {
 					pr.QuietStart, pr.QuietEnd = q[0], q[1]
 				}

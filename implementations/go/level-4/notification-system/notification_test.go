@@ -132,7 +132,7 @@ func TestNotificationUserPreferences(t *testing.T) {
 		return nil
 	})
 
-	ns.SetPreferences("user1", UserPreferences{Channel: "push", Enabled: true})
+	ns.SetPreferences("user1", UserPreferences{Channel: "push"})
 
 	ns.Send(context.Background(), Notification{
 		To:       []string{"user1"},
@@ -340,7 +340,7 @@ func TestNotificationDisabledUser(t *testing.T) {
 		return nil
 	})
 
-	ns.SetPreferences("user1", UserPreferences{Enabled: false})
+	ns.SetPreferences("user1", UserPreferences{Disabled: true})
 
 	reports, _ := ns.Send(context.Background(), Notification{
 		To:       []string{"user1"},
@@ -398,7 +398,7 @@ func TestNotificationQuietHoursMessageGoesWhenTheyEnd(t *testing.T) {
 	var got []string
 	var mu sync.Mutex
 	ns := clockedNS(c, &got, &mu)
-	ns.SetPreferences("u", UserPreferences{Enabled: true, QuietStart: 22, QuietEnd: 7})
+	ns.SetPreferences("u", UserPreferences{QuietStart: 22, QuietEnd: 7})
 	r, _ := ns.Send(context.Background(), Notification{To: []string{"u"}, Template: "welcome"})
 	if r[0].Status != StatusPending || !r[0].DeliverAt.Equal(time.Date(2026, 11, 30, 7, 0, 0, 0, time.UTC)) {
 		t.Fatalf("report %+v", r[0])
@@ -436,4 +436,16 @@ func TestNotificationScheduleFollowsTheClock(t *testing.T) {
 		t.Fatalf("want one delivery, got %v", got)
 	}
 	ns.Cancel(id)
+}
+
+// Decision 8, 30 Nov 2026 (BUGS row 287): preferences that set only a channel leave messages on.
+func TestPreferencesThatSetOnlyAChannelLeaveMessagesOn(t *testing.T) {
+	sent := 0
+	ns := newTestNS()
+	ns.RegisterChannel("sms", func(ctx context.Context, to, subject, body string) error { sent++; return nil })
+	ns.SetPreferences("u", UserPreferences{Channel: "sms"})
+	reports, err := ns.Send(context.Background(), Notification{To: []string{"u"}, Template: "welcome"})
+	if sent != 1 {
+		t.Fatalf("a user who only chose a channel was not sent the message: %+v, %v", reports, err)
+	}
 }

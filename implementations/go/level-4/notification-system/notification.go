@@ -77,7 +77,10 @@ type UserPreferences struct {
 	Channel    string // preferred channel
 	QuietStart int    // quiet hours start (hour 0-23)
 	QuietEnd   int    // quiet hours end (hour 0-23)
-	Enabled    bool
+	// Disabled turns off every message that is not urgent. It replaced Enabled on 30 Nov 2026: with
+	// Enabled, preferences that set only a channel (Enabled left at false, Go's zero value) silently
+	// turned the user's messages off.
+	Disabled bool
 }
 
 // Option configures a NotificationSystem.
@@ -337,7 +340,7 @@ func (ns *NotificationSystem) Preferences(userID string) UserPreferences {
 	if p, ok := ns.preferences[userID]; ok {
 		return p
 	}
-	return UserPreferences{Channel: ns.defaultChannel, Enabled: true}
+	return UserPreferences{Channel: ns.defaultChannel}
 }
 
 // SetPreferences updates a user's notification preferences.
@@ -389,7 +392,7 @@ func (ns *NotificationSystem) deliverToRecipient(ctx context.Context, to string,
 	if n.Priority != PriorityUrgent {
 		ns.mu.RLock()
 		if prefs, ok := ns.preferences[to]; ok {
-			if !prefs.Enabled {
+			if prefs.Disabled {
 				ns.mu.RUnlock()
 				return DeliveryReport{
 					ID:        generateNID(),

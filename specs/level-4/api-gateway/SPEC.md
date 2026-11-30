@@ -79,7 +79,7 @@ caught: a cache key without the credentials (166 of 800 disagreed), the rate lim
 - **The order:** not running → `/health` → CORS preflight → middleware (auth) → rate limit → cache → route → handler.
 - **The cache key:** method, full URL, `Authorization` and cookie. **Only 2xx GET answers are cached.**
 - **A request counts in the window while now is before its time plus the window.**
-- **The client:** Go uses the remote host (no port); Python and TypeScript use `client_id` / `clientId`, or the `x-client-id` header, which is meant to be set by a trusted proxy (a client talking directly can choose it).
+- **The client:** Go uses the remote host (no port); Python and TypeScript use `client_id` / `clientId`, which the host program sets from the connection or the user it has authenticated. The request's own `x-client-id` header is not read (decided 30 Nov 2026: a caller could choose its bucket and so had no limit); callers the host does not name share one bucket, `anonymous`. Behind a proxy, the host reads the proxy's header itself and passes the value as the client.
 - **Clocks:** `now` in Python and TypeScript, `WithClock` in Go; Go's `ServeHTTP` is public; TypeScript marks cached answers `X-Cache: HIT` (added).
 - Existing tests changed: one in Python (row 279).
 

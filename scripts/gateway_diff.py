@@ -98,10 +98,10 @@ def run_python(cases, gm=None):
             if op is None:
                 await g.stop(); out.append("-"); continue
             clock[0] = op["t"]
-            headers = {"x-client-id": "c%d" % op["client"]}
+            headers = {}
             if op["user"] is not None:
                 headers["Authorization"] = "Bearer u%d" % op["user"]
-            r = await g.handle(gm.Request("GET" if op["get"] else "POST", PATHS[op["path"]], headers=headers))
+            r = await g.handle(gm.Request("GET" if op["get"] else "POST", PATHS[op["path"]], headers=headers, client_id="c%d" % op["client"]))
             out.append(said(r.status, r.headers.get("X-Cache") == "HIT", r.body, op["path"]))
         return " ".join(out)
 

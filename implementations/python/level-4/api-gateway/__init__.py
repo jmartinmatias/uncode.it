@@ -100,8 +100,12 @@ class Request:
     client_id: str = ''
 
     def __post_init__(self):
+        # Who is asking, for the rate limit, is what the host program says (the connection's address,
+        # or the user it has authenticated), never what the request says about itself: until
+        # 30 Nov 2026 an `x-client-id` header was believed, so a caller chose its own bucket and
+        # had no limit. Callers the host does not name share one bucket.
         if not self.client_id:
-            self.client_id = self.headers.get('x-client-id', 'anonymous')
+            self.client_id = 'anonymous'
 
 
 @dataclass

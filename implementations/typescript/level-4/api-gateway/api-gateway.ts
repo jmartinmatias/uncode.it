@@ -301,7 +301,10 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
     // Rate limiting middleware
     if (rateLimiter) {
       chain = chain.use(async (input, next) => {
-        const clientId = input.clientId || input.headers['x-client-id'] || 'anonymous'
+        // Who is asking is what the host program says (the connection's address, or the user it has
+        // authenticated), never the request's own `x-client-id` header, which until 30 Nov 2026
+        // was believed: a caller chose its own bucket and had no limit.
+        const clientId = input.clientId || 'anonymous'
         if (!rateLimiter.check(clientId)) {
           return {
             status: 429,

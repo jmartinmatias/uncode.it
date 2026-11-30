@@ -83,4 +83,4 @@ in reverse order (75) and a held message dropped (91).
 - **All three: no clock could be given,** and nothing sent what was due at a given time (`run_due`, `runDue`, `RunDue`).
 
 ### Not fixed
-- **Go: `UserPreferences{Channel: "sms"}` turns the user's messages off,** because `Enabled` is false when not set (BUGS row 287).
+- **Go: preferences leave messages on unless they say otherwise** (decided 30 Nov 2026, BUGS row 287). The field is `Disabled`; it replaced `Enabled`, whose zero value turned the messages of a user who only chose a channel off. Go code that set `Enabled: false` now sets `Disabled: true`; `Enabled: true` is simply left out.

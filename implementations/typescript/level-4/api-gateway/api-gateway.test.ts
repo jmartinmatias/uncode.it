@@ -221,6 +221,23 @@ async function run() {
     return resp.status === 429
   })
 
+  // Decision 7, 30 Nov 2026: who is asking is what the host says, not what the request says.
+  await test('a request cannot choose its own rate limit bucket', async () => {
+    const gw = apiGateway({
+      rateLimit: { windowMs: 10000, max: 2 },
+      routes: [{ method: 'GET', path: '/api', handler: () => ({ status: 200, headers: {}, body: 'ok' }) }],
+    })
+    await gw.start()
+    const codes: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const req = makeReq({ path: '/api', headers: { 'x-client-id': `made-up-${i}` } })
+      delete (req as { clientId?: string }).clientId
+      codes.push((await gw.handleRequest(req)).status)
+    }
+    await gw.stop()
+    return codes.join() === '200,200,429,429'
+  })
+
   await test('rate limiter isolates clients', async () => {
     const gw = apiGateway({
       rateLimit: { windowMs: 10000, max: 2 },

@@ -276,3 +276,15 @@ def test_rate_limiter_drops_clients_with_nothing_left_in_the_window():
     for _ in range(1100):
         rl.allow("steady", 5000)
     assert len(rl._clients) <= 2
+
+
+@pytest.mark.asyncio
+async def test_a_request_cannot_choose_its_own_rate_limit_bucket():
+    """Decision 7, 30 Nov 2026: who is asking is what the host says, not what the request says."""
+    gw = api_gateway(GatewayConfig(rate_limit_max=2, rate_limit_window_ms=60000))
+    gw.route('GET', '/t', lambda req, params: 'ok')
+    async with gw:
+        codes = [(await gw.handle(Request(method='GET', path='/t', headers={'x-client-id': 'made-up-%d' % i}))).status for i in range(4)]
+        assert codes == [200, 200, 429, 429]   # a new header each time is still one caller
+        named = (await gw.handle(Request(method='GET', path='/t', client_id='10.0.0.7'))).status
+        assert named == 200                    # a caller the host names has its own bucket
