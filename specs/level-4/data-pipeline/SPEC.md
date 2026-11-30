@@ -38,7 +38,7 @@ Events: 'record:processed', 'record:failed', 'stage:error', 'pipeline:complete',
 - Queues buffer between stages for backpressure management
 - Monitor tracks throughput, latency, error rates per stage
 - Deduplication: cache prevents processing same record twice
-- Replay: reprocess records from a time range (requires source support)
+- Replay: reprocess the records at positions `from` (included) to `to` (not included) of the source's output, counted from 0, whether or not deduplication has seen them; they are remembered as seen. (Decided 30 Nov 2026. The spec said "a time range", but a record carries no time and no source could be asked for one: TypeScript ignored both arguments, Python took a list, Go had no replay. Now TypeScript `replay(from, to)`, Go `Replay(ctx, from, to)`, and Python, whose pipeline is handed its records, `replay(records, start, end)`.)
 - Composable: data pipelines can feed into other data pipelines
 
 ## Rules proved (29 Nov 2026)

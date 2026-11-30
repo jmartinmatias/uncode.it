@@ -102,6 +102,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
   // Dedup cache (L3 cache)
   const dedupCache = dedupKey ? createCache<string, boolean>({ maxSize: 10_000 }) : null
   let replaying = false
+  let replayRange: [number, number] = [0, Infinity]  // which positions of the sources' output a replay takes
 
   // Metrics
   let _processed = 0
@@ -209,6 +210,7 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
     }, 1000)
 
     // Extract records from all sources
+    let position = 0  // of the next record, counted over everything the sources hand out in this run
     let allDone = false
     let limitHit = false
 
@@ -233,6 +235,10 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
               limitHit = true
               break
             }
+
+            // A replay takes the records at positions from (included) to to (not included).
+            const at = position++
+            if (replaying && (at < replayRange[0] || at >= replayRange[1])) continue
 
             // Deduplication check
             if (dedupKey && dedupCache) {
@@ -362,6 +368,10 @@ export function dataPipeline<T = unknown>(config: DataPipelineConfig<T>): DataPi
       _failed = 0
       _stopRequested = false
       _running = true
+      // from and to are positions in what the sources hand out, counted from 0: decided 30 Nov 2026.
+      // Until then both were ignored and every record was reprocessed. (The spec says "a time range";
+      // a record carries no time, a source hands its records out in an order.)
+      replayRange = [from, to]
       replaying = true
       try {
         await runPipeline()

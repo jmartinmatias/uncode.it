@@ -238,10 +238,17 @@ class DataPipeline:
         tasks = [self.process_record(record) for record in records]
         return list(await asyncio.gather(*tasks))
 
-    async def replay(self, records: List[Any]) -> List[Union[Ok, Err]]:
+    async def replay(self, records: List[Any], start: int = 0, end: Optional[int] = None) -> List[Union[Ok, Err]]:
         """Reprocess records: they bypass the deduplication check, and are remembered as seen.
         Until 29 Nov 2026 the replayed records were not remembered, so a later run loaded again a
-        record that had been seen only in a replay."""
+        record that had been seen only in a replay.
+
+        `start` and `end` are the spec's replay(from, to): positions in the records given, counted
+        from 0, `start` included and `end` not (decided 30 Nov 2026; Python's pipeline is handed its
+        records, so the source's output is the list itself). Without them the whole list is replayed."""
+        if start < 0 or (end is not None and end < 0):
+            raise ValueError('replay: a position is 0 or more')
+        records = records[start:end]
         self._replaying = True
         self._stopped = False
         try:

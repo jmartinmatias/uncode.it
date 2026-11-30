@@ -669,6 +669,22 @@ async function run() {
   })
 
   // -- Summary --
+  // Decision 12, 30 Nov 2026: replay(from, to) takes positions in what the sources hand out.
+  await test('replay(from, to) takes positions in the sources\' output', async () => {
+    const loaded: unknown[] = []
+    let batch: string[] | null = null
+    const dp = dataPipeline({
+      sources: { main: { extract: () => { const b = batch ?? []; batch = null; return b } } },
+      stages: [{ name: 'same', transform: (r: unknown) => r }],
+      destinations: { out: { load: (rs) => { loaded.push(...rs) }, batchSize: 1 } },
+      errorPolicy: 'skip',
+      dedupKey: (r: unknown) => String(r),
+    })
+    batch = ['a', 'b', 'c', 'd', 'e']; await dp.start()
+    batch = ['a', 'b', 'c', 'd', 'e']; await dp.replay(1, 3)
+    return loaded.join('') === 'abcdebc'
+  })
+
   // replay had no test until 29 Nov 2026; it then turned out to forget what deduplication had seen.
   await test('replay reprocesses, and deduplication still holds afterwards', async () => {
     const loaded: unknown[] = []

@@ -314,3 +314,19 @@ async def test_a_record_seen_in_a_replay_is_not_loaded_again():
     await dp.replay([3])
     await dp.process_batch([1, 2, 3])
     assert loaded == [1, 2, 3]
+
+
+@pytest.mark.asyncio
+async def test_replay_takes_positions_in_the_records_given():
+    """Decision 12, 30 Nov 2026: the spec's replay(from, to) is start and end, positions from 0."""
+    loaded = []
+    dp = data_pipeline(DataPipelineConfig(
+        stages=[StageConfig(name='pass', fn=lambda x: loaded.append(x) or x)],
+        dedup=True,
+    ))
+    records = ['a', 'b', 'c', 'd', 'e']
+    await dp.process_batch(records)
+    results = await dp.replay(records, 1, 3)
+    assert [r.value for r in results] == ['b', 'c'] and ''.join(loaded) == 'abcdebc'
+    with pytest.raises(ValueError):
+        await dp.replay(records, -1, 2)

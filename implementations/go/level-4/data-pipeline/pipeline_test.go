@@ -3,6 +3,7 @@ package datapipeline
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -443,5 +444,43 @@ func TestAStageCanFilter(t *testing.T) {
 	runToEnd(t, p)
 	if fmt.Sprint(r.ids) != "[1 3]" || p.Status().Failed != 0 || p.Status().Skipped != 1 {
 		t.Fatalf("loaded %v, status %+v", r.ids, p.Status())
+	}
+}
+
+// Decision 12, 30 Nov 2026: replay(from, to) takes positions in the source's output, and Go has it.
+func TestReplayTakesPositionsInTheSourcesOutput(t *testing.T) {
+	source := func(ctx context.Context, out chan<- Record) error {
+		for i, id := range []string{"a", "b", "c", "d", "e"} {
+			out <- Record{ID: id, Data: i}
+		}
+		return nil
+	}
+	var mu sync.Mutex
+	var loaded []string
+	dest := func(ctx context.Context, r Record) error {
+		mu.Lock()
+		loaded = append(loaded, r.ID)
+		mu.Unlock()
+		return nil
+	}
+	dp := New(source, nil, dest, WithDeduplication(true), WithErrorPolicy(PolicyStop))
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+	if got := strings.Join(loaded, ""); got != "abcde" {
+		t.Fatalf("first run loaded %q", got)
+	}
+	if err := dp.Replay(context.Background(), 1, 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(loaded, ""); got != "abcdebc" {
+		t.Fatalf("replay(1, 3) must reprocess positions 1 and 2 only, loaded %q", got)
+	}
+	dp.Start(context.Background())
+	dp.Stop(context.Background())
+	if got := strings.Join(loaded, ""); got != "abcdebc" {
+		t.Fatalf("after a replay deduplication still holds, loaded %q", got)
+	}
+	if err := dp.Replay(context.Background(), -1, 2); err == nil {
+		t.Fatal("a position below 0 must be refused")
 	}
 }

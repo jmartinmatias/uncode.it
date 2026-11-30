@@ -110,6 +110,11 @@ type DataPipeline struct {
 	deadLetterMu sync.Mutex
 	deadLetters  []Record
 
+	// A replay (set by Replay before the run starts, read by the run): the records at these
+	// positions of the source's output are processed again, whatever deduplication has seen.
+	replaying            bool
+	replayFrom, replayTo int
+
 	// Lifecycle
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -167,6 +172,31 @@ func (dp *DataPipeline) Start(ctx context.Context) error {
 	go dp.run()
 
 	return nil
+}
+
+// Replay runs the source again and processes the records at positions from (included) to to (not
+// included) of its output, counted from 0, whether or not deduplication has seen them; they are
+// remembered as seen. It returns when the run has ended. Added 30 Nov 2026: Go had no replay, and
+// the spec's replay(from, to) was decided to mean positions in the source's output.
+func (dp *DataPipeline) Replay(ctx context.Context, from, to int) error {
+	if from < 0 || to < 0 {
+		return fmt.Errorf("replay: a position is 0 or more")
+	}
+	dp.mu.Lock()
+	if dp.running {
+		dp.mu.Unlock()
+		return fmt.Errorf("pipeline already running")
+	}
+	dp.replaying, dp.replayFrom, dp.replayTo = true, from, to
+	dp.mu.Unlock()
+	err := dp.Start(ctx)
+	if err == nil {
+		dp.wg.Wait()
+	}
+	dp.mu.Lock()
+	dp.replaying = false
+	dp.mu.Unlock()
+	return err
 }
 
 // Stop gracefully stops the pipeline. It waits for the source to finish producing
@@ -300,7 +330,13 @@ func (dp *DataPipeline) run() {
 	go func() {
 		defer dp.wg.Done()
 		defer close(entry)
+		position := 0 // of the next record in the source's output, from 0
 		for record := range sourceCh {
+			at := position
+			position++
+			if dp.replaying && (at < dp.replayFrom || at >= dp.replayTo) {
+				continue
+			}
 			if dp.stopped.Load() {
 				continue
 			}
@@ -343,7 +379,7 @@ func (dp *DataPipeline) duplicate(record Record) bool {
 	if !dp.dedup || dp.dedupCache == nil || record.ID == "" {
 		return false
 	}
-	if dp.dedupCache.Has(record.ID) {
+	if !dp.replaying && dp.dedupCache.Has(record.ID) { // a replay reprocesses what was seen, and remembers it
 		atomic.AddInt64(&dp.skipped, 1)
 		return true
 	}
