@@ -166,6 +166,8 @@ def test_lunna_refuses_text_that_is_not_valid_unicode_too():
     import subprocess
     import sys
     lunna = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lunna")
+    if not os.path.exists(os.path.join(lunna, "lunna.py")):
+        pytest.skip("lunna is not here (the installed package holds the Python bricks only)")
 
     def run(expr):
         out = subprocess.run([sys.executable, "-B", os.path.join(lunna, "lunna.py"), "eval", expr, "--use",

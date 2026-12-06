@@ -1148,7 +1148,7 @@ theorem gateway_auth_comes_first (c : GCfg) (st : GSt) (r : GReq) (hr : st.runni
     (hp : r.path ≠ 0) (hu : r.user = none) :
     ((gStep c st r).1 = .unauthorized ∨ (gStep c st r).1 = .limited) ∧ (gStep c st r).2.cache = st.cache := by
   by_cases hl : c.max ≤ gInWindow c st r.client r.t
-  · simp [gStep, hr, hp, hu, hl]
+  · simp [gStep, hr, hp, hl]
   · simp [gStep, hr, hp, hu, hl]
 
 /-- Refused logins are limited too (decided 6 Dec 2026): a request with no user counts in its

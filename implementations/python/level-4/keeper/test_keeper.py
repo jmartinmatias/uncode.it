@@ -1091,6 +1091,7 @@ def test_a_live_process_whose_first_thread_has_ended_is_not_dead(path):
     finally:
         child.stdin.close()
         child.wait()
+        child.stdout.close()
     assert k.lock_owner(path)["alive"] is False  # now it has ended, all of it
 
 
