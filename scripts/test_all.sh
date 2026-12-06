@@ -2,7 +2,7 @@
 # One runner for every language's tests. CI calls it once per language; `npm test` calls it for all.
 #   scripts/test_all.sh                 every language whose toolchain is installed
 #   scripts/test_all.sh python go       only these
-# Groups: typescript python go rust lunna nolo readme package verify lean
+# Groups: typescript python go rust lunna nolo readme package verify errorpath lean
 # A language whose toolchain is missing is SKIPPED when you ask for all, and FAILS when you name it.
 cd "$(dirname "$0")/.." || exit 1
 PY=$(command -v python3 || command -v python)
@@ -17,7 +17,7 @@ t_typescript() { npx tsc --noEmit -p . || { echo "typescript: the type check fai
 t_python() { "$PY" -c "import pytest, pytest_asyncio" 2>/dev/null || { echo "python tests need: pip install pytest pytest-asyncio ruff"; return 1; }
     # pyflakes' checks (undefined names, unused imports and variables), added 29 Nov 2026
     command -v ruff >/dev/null || { echo "python checks need: pip install ruff"; return 1; }
-    ruff check --select F -q implementations/python examples scripts verify || { echo "python: ruff found faults"; return 1; }
+    ruff check --select F -q implementations/python examples scripts verify errorpath || { echo "python: ruff found faults"; return 1; }
     # A coroutine never awaited, a file or socket left open, an error in a finaliser: each fails
     # the run (29 Nov 2026; before, a warning at the end of the output said so and nobody looked).
     local W="-W error::ResourceWarning -W error::RuntimeWarning -W error::pytest.PytestUnraisableExceptionWarning"
@@ -43,6 +43,12 @@ t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_py
 t_verify() { "$PY" verify/selftest.py &&
     # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
     { ! command -v npx >/dev/null || "$PY" scripts/mixed_writers.py 2 20 6; }; }
+# The error-path check (6 Dec 2026): a description that promises an error, and code that hides it.
+# Its own tests; its traps (9 of 10 must be flagged, no clean example); then every Python brick,
+# read with its spec: a brick whose description and behaviour disagree fails the run.
+t_errorpath() { "$PY" -c "import pytest" 2>/dev/null || { echo "errorpath tests need: pip install pytest"; return 1; }
+    "$PY" -m pytest errorpath -q -p no:cacheprovider && "$PY" errorpath/selftest.py &&
+    "$PY" errorpath/check.py --quiet implementations/python; }
 t_lean() { "$PY" scripts/check_proofs.py &&
     # The gate's code in each language, against the very Lean definition its theorems are about (28 Nov 2026).
     "$PY" scripts/gate_diff.py 3000 && "$PY" scripts/keeper_diff.py 600 && "$PY" scripts/machine_diff.py 400 && "$PY" scripts/toolbox_diff.py 300 && "$PY" scripts/slips_diff.py 300 && "$PY" scripts/record_diff.py 400 && "$PY" scripts/hash_diff.py 3000 && "$PY" scripts/hash_diff.py 3000 7 --surrogates && "$PY" scripts/signature_diff.py 600 && "$PY" scripts/lock_diff.py 500 && "$PY" scripts/clock_diff.py 300 && "$PY" scripts/queue_diff.py 400 && "$PY" scripts/worker_diff.py 400 && "$PY" scripts/cache_diff.py 600 && "$PY" scripts/store_diff.py 600 && "$PY" scripts/middleware_diff.py 800 && "$PY" scripts/pipeline_diff.py 800 && "$PY" scripts/router_diff.py 1000 && "$PY" scripts/monitor_diff.py 800 && "$PY" scripts/api_client_diff.py 600 && "$PY" scripts/task_engine_diff.py 600 && "$PY" scripts/event_bus_diff.py 800 && "$PY" scripts/auth_diff.py 800 && "$PY" scripts/gateway_diff.py 800 && "$PY" scripts/notification_diff.py 800 && "$PY" scripts/data_pipeline_diff.py 800 && "$PY" scripts/bug_detector_diff.py 800 && "$PY" scripts/agent_diff.py 800 && "$PY" scripts/cli_diff.py 800 && "$PY" scripts/web_service_diff.py 800 && "$PY" scripts/council_diff.py 800 && "$PY" scripts/factory_diff.py 800 && "$PY" scripts/evolver_diff.py 800 && "$PY" scripts/registry_diff.py 800 && "$PY" scripts/federation_diff.py 800 && "$PY" scripts/genesis_diff.py 800 && "$PY" scripts/observer_diff.py 800 && "$PY" scripts/governor_diff.py 800; }
@@ -55,7 +61,7 @@ t_nolo() { local n=implementations/nolo e=implementations/nolo/examples l=implem
 
 needs() { case $1 in typescript|package) echo npx;; lean) echo lake;; verify) echo go;; go) echo go;; rust) echo cargo;; *) echo "$PY";; esac; }
 
-ALL="typescript python go rust lunna nolo readme package verify lean"
+ALL="typescript python go rust lunna nolo readme package verify errorpath lean"
 named=1; [ $# -eq 0 ] && { named=0; set -- $ALL; }
 # Run everything: groups side by side, at most JOBS at a time (the number of processors, up to 4;
 # JOBS=1 runs them one after another). The longest group sets the time: about 3 minutes instead of
@@ -82,7 +88,7 @@ if [ "$JOBS" -le 1 ] 2>/dev/null; then
   for lang in $todo; do echo "== $lang"; "t_$lang" && echo PASS > "$logs/$lang.result" || echo FAIL > "$logs/$lang.result"; done
 else
   # the longest groups first, so that they do not start last
-  ordered=""; for g in package typescript lean nolo lunna python verify go rust readme; do case " $todo " in *" $g "*) ordered="$ordered $g";; esac; done
+  ordered=""; for g in package typescript lean nolo lunna python verify go rust errorpath readme; do case " $todo " in *" $g "*) ordered="$ordered $g";; esac; done
   running=0
   for lang in $ordered; do
     run_one "$lang" &
