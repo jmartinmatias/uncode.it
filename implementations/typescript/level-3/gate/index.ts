@@ -32,12 +32,22 @@ const needs = (rules: Rules, rule: string): boolean => has(rules, rule) && rules
 const checks = (rules: Rules, rule: string): boolean => has(rules, rule) && rules[rule].check === true;
 const count = (rules: Rules, rule: string): number => { const n = rules[rule]?.needs; return typeof n === 'number' && Number.isInteger(n) && n > 1 ? n : 1; };
 
+/** A rule whose `approval` and `check`, when given, are true or false. Until 6 Dec 2026 anything else
+ * was read as "no": `approval: 1` or `"true"` meant no approval was needed. Such a rule is now
+ * refused, not guessed at. */
+function wellFormed(rule: unknown): boolean {
+  if (typeof rule !== 'object' || rule === null || Array.isArray(rule)) return false;
+  const r = rule as Record<string, unknown>;
+  return ['approval', 'check'].every((flag) => !(flag in r) || typeof r[flag] === 'boolean');
+}
+
 /** Apply one record to the state. Returns the reason it is refused, or '' when accepted. */
 function step(rules: Rules, state: State, r: DecisionRecord, seal: string): string {
   const d = r.detail as { kind?: unknown; ref?: unknown; sig?: unknown; passed?: unknown; evidence?: unknown } | null;
   const kind = typeof d === 'object' && d !== null ? d.kind : undefined;
   if (kind === 'request') {
     if (!has(rules, r.rule)) return 'unknown rule';
+    if (!wellFormed(rules[r.rule])) return 'rule is not well formed';
     const listed = new Set(rules[r.rule].approvers ?? []);
     const usable = listed.size - (listed.has(r.who) ? 1 : 0);
     if (needs(rules, r.rule) && listed.size > 0 && count(rules, r.rule) > usable) return 'rule asks for more approvers than it lists';

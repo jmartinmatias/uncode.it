@@ -360,3 +360,18 @@ def test_audit_finds_an_approval_slipped_in_before_the_check_passed():
     forged = record.add(C1, record.make("person:ana", "check", "close-checked", "2026-11-22T10:02:00Z",
                                         {"kind": "check", "ref": CID, "passed": True, "evidence": SAW_GOOD, "sig": "00" * 64}))
     assert g.audit(CK, forged) == {"ok": False, "at": 1, "reason": "bad signature"}
+
+
+def test_a_rule_that_cannot_be_read_is_refused_not_guessed_at():
+    # 6 Dec 2026: approval given as 1, "true" or "yes" meant no approval was needed
+    for odd in (1, "true", "yes", 0, None):
+        r = {"x": {"approval": odd, "approvers": ["person:ana"]}}
+        with pytest.raises(ValueError, match="rule is not well formed"):
+            g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+        with pytest.raises(ValueError, match="rule is not well formed"):
+            g.request({"x": {"approval": False, "check": odd}}, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+    # needs given as 2.0 is 2, as in TypeScript (it counted as 1)
+    r = {"x": {"approval": True, "approvers": [], "needs": 2.0}}
+    l = g.request(r, (), "agent:a", "w", "x", "2026-11-22T10:00:00Z")
+    rid = chain.head(l)
+    assert g.status(r, g.approve(r, l, "person:p", rid, "2026-11-22T10:00:01Z"), rid) == "waiting"
