@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "implementations", "typescript")
 OUT = os.path.join(ROOT, "packages", "typescript", "core")
 LEVELS = (0, 1)
-NAME, VERSION = "@uncode/core", "0.1.0"
+NAME, VERSION = "@uncode/core", "0.1.1"
 IMPORT = re.compile(r"""(from\s+|import\s*\(\s*|require\(\s*)(['"])(\.{1,2}/[^'"]+)\2""")
 
 
