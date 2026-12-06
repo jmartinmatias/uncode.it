@@ -533,6 +533,19 @@ def build_reasoning_primitive(state: dict, level: int, name: str) -> dict:
     return {"status": status, "score": avg, "rounds": rounds, "verdict": verdict}
 
 
+def error_path_faults(lang: str, level: int, name: str) -> list[str]:
+    """The promised errors that do not come out of a Python brick (errorpath/README.md).
+    Other languages have no such check yet and give an empty list."""
+    if lang != "python":
+        return []
+    sys.path.insert(0, str(REPO))
+    try:
+        from errorpath.check import brick_faults
+    finally:
+        sys.path.remove(str(REPO))
+    return brick_faults(REPO, level, name)
+
+
 def build_primitive(state: dict, lang: str, level: int, name: str) -> dict:
     """Build and evaluate a single primitive using council_runner.
     For reasoning primitives, delegates to build_reasoning_primitive.
@@ -591,6 +604,18 @@ def build_primitive(state: dict, lang: str, level: int, name: str) -> dict:
     verdict = result.get("verdict", "FAIL")
     avg = result.get("avg", 0)
     rounds = result.get("rounds", 0)
+
+    # One more held-out test kind (6 Dec 2026): an error the spec or a docstring promises must
+    # really come out. A brick that hides one is not locked, whatever the council scored.
+    hidden = error_path_faults(lang, level, name)
+    if hidden:
+        for line in hidden:
+            logger.warning("  ERROR PATH  %s  %s", key, line)
+        state["primitives"][key] = {"status": "evaluated", "score": avg, "rounds": rounds,
+                                    "has_impl": True, "has_spec": True, "error_path": hidden}
+        record_history(state, "build", key, "FAIL", f"error path: {len(hidden)} promised errors do not come out")
+        save_state(state)
+        return {"status": "evaluated", "score": avg, "rounds": rounds, "verdict": "FAIL", "error_path": hidden}
 
     if verdict == "PASS":
         status = "locked"

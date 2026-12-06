@@ -384,6 +384,8 @@ BUGS.md                         every fault found, with its class and how it was
 council/                        Evaluation criteria
   {typescript,python,go}/       Language-specific council rules
 
+errorpath/                      a promised error must really come out: reader, generated tests, report
+
 scripts/                        Dark factory automation
   orchestrator.py               Build orchestration
   council_runner.py             Council evaluation via API
