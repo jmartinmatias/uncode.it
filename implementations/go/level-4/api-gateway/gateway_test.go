@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -355,5 +356,171 @@ func TestFixed29Nov2026(t *testing.T) {
 	clock = clock.Add(10 * time.Second)
 	if w := get("/me", "dave", "10.0.0.4:200"); w.Code != 200 {
 		t.Errorf("after the window: %d", w.Code)
+	}
+}
+
+// 6 Dec 2026: only the Authorization and Cookie headers told callers apart, so a caller named by an
+// X-API-Key header was served the first caller's answer and its cookie, and a cached answer carried
+// the first asker's CORS origin on top of the current one.
+func TestTheCacheNeverGivesOneCallersAnswerToAnother(t *testing.T) {
+	g := New(WithPort(0), WithCacheTTL(60000), WithCORS(CORSConfig{AllowedOrigins: []string{"https://a.example", "https://b.example"}}))
+	g.Route("GET", "/me", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		fmt.Fprint(w, r.Header.Get("X-API-Key"))
+	})
+	g.Route("GET", "/login", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		w.Header().Set("Set-Cookie", "sid="+r.Header.Get("X-API-Key"))
+		fmt.Fprint(w, "in")
+	})
+	g.Route("GET", "/open", func(w http.ResponseWriter, r *http.Request, _ map[string]string) { fmt.Fprint(w, "page") })
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Stop(context.Background())
+	get := func(path, key, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		if key != "" {
+			r.Header.Set("X-API-Key", key)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+	if a, b := get("/me", "alice", ""), get("/me", "bob", ""); a.Body.String() != "alice" || b.Body.String() != "bob" {
+		t.Fatalf("alice got %q, bob got %q", a.Body.String(), b.Body.String())
+	}
+	if w := get("/me", "alice", ""); w.Header().Get("X-Cache") != "HIT" {
+		t.Fatal("the same caller asking again must be served from the cache")
+	}
+	get("/login", "alice", "")
+	if w := get("/login", "alice", ""); w.Header().Get("X-Cache") == "HIT" {
+		t.Fatal("an answer that sets a cookie must not be stored")
+	}
+}
+
+func TestCacheVaryHeadersNarrowsWhatTellsCallersApart(t *testing.T) {
+	g := New(WithPort(0), WithCacheTTL(60000), WithCacheVaryHeaders("X-API-Key"),
+		WithCORS(CORSConfig{AllowedOrigins: []string{"https://a.example", "https://b.example"}}))
+	g.Route("GET", "/me", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		fmt.Fprint(w, r.Header.Get("X-API-Key"))
+	})
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Stop(context.Background())
+	get := func(key, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/me", nil)
+		r.Header.Set("X-API-Key", key)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+	get("alice", "https://a.example")
+	hit := get("alice", "https://b.example")
+	if hit.Header().Get("X-Cache") != "HIT" || hit.Body.String() != "alice" {
+		t.Fatalf("the same key from another origin must hit: %q %q", hit.Header().Get("X-Cache"), hit.Body.String())
+	}
+	if got := hit.Header().Values("Access-Control-Allow-Origin"); len(got) != 1 || got[0] != "https://b.example" {
+		t.Fatalf("a cached answer must carry this request's origin only, got %v", got)
+	}
+	if w := get("bob", "https://a.example"); w.Body.String() != "bob" {
+		t.Fatalf("another key must not be served alice's answer, got %q", w.Body.String())
+	}
+}
+
+// 6 Dec 2026: a route matched "//admin/panel" as "/admin/panel" while a middleware testing the prefix did not see it.
+func TestMiddlewareAndRoutesSeeTheSamePath(t *testing.T) {
+	g := New(WithPort(0))
+	g.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/admin") && r.Header.Get("X-Key") == "" {
+				http.Error(w, "no", http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	g.Route("GET", "/admin/panel", func(w http.ResponseWriter, r *http.Request, _ map[string]string) { fmt.Fprint(w, "panel") })
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Stop(context.Background())
+	for _, path := range []string{"/admin/panel", "//admin/panel", "/admin//panel", "///admin/panel/"} {
+		r := httptest.NewRequest("GET", "http://x"+path, nil)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s without a key: %d, want 401", path, w.Code)
+		}
+	}
+}
+
+// 6 Dec 2026: a request body had no size limit, and a client that stalled its body held a handler for ever.
+func TestRequestBodiesHaveALimitAndATimeLimit(t *testing.T) {
+	g := New(WithPort(0), WithMaxBodyBytes(16), WithTimeouts(300*time.Millisecond, 0))
+	read := make(chan error, 4)
+	g.Route("POST", "/in", func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
+		_, err := io.ReadAll(r.Body)
+		read <- err
+		if err != nil {
+			http.Error(w, "too large or too slow", http.StatusRequestEntityTooLarge)
+		}
+	})
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Stop(context.Background())
+	resp, err := http.Post("http://"+g.Addr()+"/in", "text/plain", strings.NewReader(strings.Repeat("x", 4096)))
+	if err == nil {
+		resp.Body.Close()
+	}
+	if got := <-read; got == nil {
+		t.Fatal("a body over the limit must fail to read")
+	}
+	conn, err := net.Dial("tcp", g.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "POST /in HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc") // then nothing more
+	select {
+	case got := <-read:
+		if got == nil {
+			t.Fatal("a stalled body must fail to read")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a stalled body still holds its handler after 10 s with a 300 ms limit")
+	}
+}
+
+// 6 Dec 2026 (Lean: gateway_refused_logins_are_limited): the limit came after the middleware that
+// checks credentials, so a client could try credentials at any rate.
+func TestRefusedCredentialsAreRateLimited(t *testing.T) {
+	var tried int64
+	g := New(WithPort(0), WithRateLimit(RateLimitConfig{WindowMs: 10000, Max: 3}))
+	g.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt64(&tried, 1)
+			http.Error(w, "no", http.StatusUnauthorized)
+		})
+	})
+	g.Route("GET", "/t", func(w http.ResponseWriter, r *http.Request, _ map[string]string) { fmt.Fprint(w, "ok") })
+	if err := g.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.Stop(context.Background())
+	codes := []int{}
+	for i := 0; i < 8; i++ {
+		r := httptest.NewRequest("GET", "/t", nil)
+		r.RemoteAddr = "10.0.0.9:1234"
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		codes = append(codes, w.Code)
+	}
+	if fmt.Sprint(codes) != "[401 401 401 429 429 429 429 429]" || atomic.LoadInt64(&tried) != 3 {
+		t.Fatalf("codes %v, credentials looked at %d times", codes, tried)
 	}
 }

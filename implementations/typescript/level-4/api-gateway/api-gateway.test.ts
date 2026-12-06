@@ -238,6 +238,22 @@ async function run() {
     return codes.join() === '200,200,429,429'
   })
 
+  // 6 Dec 2026 (Lean: gateway_refused_logins_are_limited): the limiter came after auth, so a client
+  // could try credentials at any rate.
+  await test('refused credentials are rate limited', async () => {
+    let tried = 0
+    const gw = apiGateway({
+      rateLimit: { windowMs: 10000, max: 3 },
+      auth: { validate: () => { tried++; return false } },
+      routes: [{ method: 'GET', path: '/api', handler: () => ({ status: 200, headers: {}, body: 'ok' }) }],
+    } as any)
+    await gw.start()
+    const codes: number[] = []
+    for (let i = 0; i < 8; i++) codes.push((await gw.handleRequest(makeReq({ path: '/api', clientId: 'c1', headers: { authorization: `guess-${i}` } }))).status)
+    await gw.stop()
+    return codes.join() === '401,401,401,429,429,429,429,429' && tried === 3
+  })
+
   await test('rate limiter isolates clients', async () => {
     const gw = apiGateway({
       rateLimit: { windowMs: 10000, max: 2 },
@@ -278,6 +294,39 @@ async function run() {
     await gw.stop()
     return resp1.status === 200 && resp2.status === 200 && callCount === 1
       && (resp1.body as any).count === 1 && (resp2.body as any).count === 1
+  })
+
+  // 6 Dec 2026: only the authorization and cookie headers told callers apart, so a caller named by an
+  // x-api-key header was served the first caller's answer and its cookie.
+  await test('the cache never gives one caller\'s answer to another', async () => {
+    const gw = apiGateway({
+      cacheTtlMs: 60000,
+      routes: [
+        { method: 'GET', path: '/me', handler: (r) => ({ status: 200, headers: {}, body: r.headers['x-api-key'] }) },
+        { method: 'GET', path: '/login', handler: (r) => ({ status: 200, headers: { 'Set-Cookie': 'sid=' + r.headers['x-api-key'] }, body: 'in' }) },
+      ],
+    })
+    await gw.start()
+    const get = (path: string, key: string, extra: Record<string, string> = {}) =>
+      gw.handleRequest(makeReq({ path, headers: { 'x-api-key': key, ...extra } }))
+    const alice = await get('/me', 'alice'), bob = await get('/me', 'bob'), aliceAgain = await get('/me', 'alice')
+    await get('/login', 'alice')
+    const login2 = await get('/login', 'alice')
+    await gw.stop()
+    return alice.body === 'alice' && bob.body === 'bob' && aliceAgain.headers['X-Cache'] === 'HIT' && login2.headers['X-Cache'] !== 'HIT'
+  })
+
+  await test('cacheVaryHeaders narrows what tells callers apart', async () => {
+    const gw = apiGateway({
+      cacheTtlMs: 60000, cacheVaryHeaders: ['x-api-key'],
+      routes: [{ method: 'GET', path: '/me', handler: (r) => ({ status: 200, headers: {}, body: r.headers['x-api-key'] }) }],
+    })
+    await gw.start()
+    const a = await gw.handleRequest(makeReq({ path: '/me', headers: { 'x-api-key': 'alice', 'user-agent': 'one' } }))
+    const b = await gw.handleRequest(makeReq({ path: '/me', headers: { 'x-api-key': 'alice', 'user-agent': 'two' } }))
+    const c = await gw.handleRequest(makeReq({ path: '/me', headers: { 'x-api-key': 'bob', 'user-agent': 'one' } }))
+    await gw.stop()
+    return a.body === 'alice' && b.headers['X-Cache'] === 'HIT' && c.body === 'bob'
   })
 
   await test('POST requests not cached', async () => {

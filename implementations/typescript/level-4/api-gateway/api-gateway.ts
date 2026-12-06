@@ -60,6 +60,10 @@ export interface GatewayConfig {
   cors?: CorsConfig
   auth?: AuthConfig
   cacheTtlMs?: number
+  /** Which request headers tell one caller's cached answer from another's. Left out, the default, it is
+   * every header: whatever header carries the credential, two callers never share an answer. A list
+   * narrows it to those headers (authorization and cookie are always among them). Added 6 Dec 2026. */
+  cacheVaryHeaders?: string[]
   /** The clock, in ms (added 29 Nov 2026). */
   now?: () => number
 }
@@ -279,26 +283,9 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
       )
     }
 
-    // Auth middleware
-    if (config.auth) {
-      chain = chain.use(async (input, next) => {
-        // Skip auth for health endpoint
-        if (input.path === '/health') {
-          return next(input)
-        }
-        const valid = await config.auth!.validate(input)
-        if (!valid) {
-          return {
-            status: 401,
-            headers: { 'Content-Type': 'application/json' },
-            body: { error: 'Unauthorized' },
-          }
-        }
-        return next({ ...input, authenticated: true })
-      })
-    }
-
-    // Rate limiting middleware
+    // Rate limiting middleware. It comes before auth, and a request auth then refuses has counted in
+    // its client's window (decided 6 Dec 2026, Lean: gateway_refused_logins_are_limited): until then
+    // it came after auth, so a client could try credentials at any rate.
     if (rateLimiter) {
       chain = chain.use(async (input, next) => {
         // Who is asking is what the host program says (the connection's address, or the user it has
@@ -316,6 +303,25 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
           }
         }
         return next(input)
+      })
+    }
+
+    // Auth middleware
+    if (config.auth) {
+      chain = chain.use(async (input, next) => {
+        // Skip auth for health endpoint
+        if (input.path === '/health') {
+          return next(input)
+        }
+        const valid = await config.auth!.validate(input)
+        if (!valid) {
+          return {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+            body: { error: 'Unauthorized' },
+          }
+        }
+        return next({ ...input, authenticated: true })
       })
     }
 
@@ -342,11 +348,18 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
       }
 
       // Check response cache for GET requests
-      // The cache key is the method, the full path and the credentials, so one user's answer never
-      // goes to another (until 29 Nov 2026 it was the method and path only: Bob got Alice's page).
-      const cacheKey = JSON.stringify([input.method, input.path,
-        input.headers['authorization'] ?? input.headers['Authorization'] ?? '',
-        input.headers['cookie'] ?? input.headers['Cookie'] ?? ''])
+      // The cache key is the method, the full path and whatever identifies the caller, so one user's
+      // answer never goes to another. Until 29 Nov 2026 it was the method and path only; until 6 Dec
+      // 2026 only the authorization and cookie headers counted, so a caller identified by an
+      // x-api-key header was served the first caller's answer.
+      const wanted = config.cacheVaryHeaders
+        ? new Set([...config.cacheVaryHeaders.map((h) => h.toLowerCase()), 'authorization', 'cookie'])
+        : null
+      const callerKey = Object.entries(input.headers)
+        .map(([k, v]) => [k.toLowerCase(), String(v)] as [string, string])
+        .filter(([k]) => wanted === null || wanted.has(k))
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+      const cacheKey = JSON.stringify([input.method, input.path, callerKey])
       if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0) {
         const cached = responseCache.get(cacheKey)
         if (cached.kind === 'some') {
@@ -387,7 +400,9 @@ export function apiGateway(config: GatewayConfig = {}): Gateway {
 
         // Only a 2xx answer is cached (until 29 Nov 2026 any was, so a passing 503 stayed).
         if (input.method === 'GET' && config.cacheTtlMs && config.cacheTtlMs > 0 &&
-            response.status >= 200 && response.status < 300) {
+            response.status >= 200 && response.status < 300 &&
+            // an answer that sets a cookie is one caller's own and is never stored (6 Dec 2026)
+            !Object.keys(response.headers ?? {}).some((k) => k.toLowerCase() === 'set-cookie')) {
           responseCache.set(cacheKey, response)
         }
 
