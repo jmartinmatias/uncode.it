@@ -329,3 +329,38 @@ async def test_names_quiet_for_the_lockout_are_forgotten():
     r = await auth.authenticate({'type': 'jwt', 'username': 'ana', 'password': 'wrong'})
     assert r.error.code == 'INVALID_CREDENTIALS'            # the first of a new count, not the third
     assert is_ok(await auth.authenticate({'type': 'jwt', 'username': 'ana', 'password': 'right'}))
+
+
+@pytest.mark.asyncio
+async def test_refresh_uses_the_stored_session_not_the_one_handed_in():
+    """6 Dec 2026: refresh believed the roles, user and expiry on the caller's session object, so a
+    holder of any open session got one with any roles, and an expired one could be refreshed."""
+    import copy
+    clock = [1000.0]
+    auth = auth_system(AuthConfig(permissions={'admin': ['delete'], 'user': ['read']}, now=lambda: clock[0],
+                                  password_iterations=1, session_ttl_s=100))
+    auth.register_user('mallory', 'pw', ['user'])
+    s1 = (await auth.authenticate({'type': 'jwt', 'username': 'mallory', 'password': 'pw'})).value
+    forged = copy.copy(s1)
+    forged.roles, forged.user_id = ['admin'], 'root'
+    s2 = (await auth.refresh(forged)).value
+    assert (s2.user_id, s2.roles) == ('mallory', ['user'])
+    assert not is_ok(await auth.authorize(s2, 'delete'))
+    clock[0] += 500                                   # s2 has expired
+    late = copy.copy(s2)
+    late.expires_at = clock[0] + 1000                 # the caller says it has not
+    assert not is_ok(await auth.refresh(late))
+
+
+@pytest.mark.asyncio
+async def test_expired_sessions_are_dropped():
+    """6 Dec 2026: a session went only when that same session was asked for again."""
+    clock = [0.0]
+    auth = auth_system(AuthConfig(now=lambda: clock[0], password_iterations=1, session_ttl_s=10,
+                                  api_keys={'k': {'user_id': 'bot', 'roles': ['user']}}))
+    for _ in range(600):
+        await auth.authenticate({'type': 'api-key', 'key': 'k'})
+    clock[0] = 100.0
+    for _ in range(300):
+        await auth.authenticate({'type': 'api-key', 'key': 'k'})
+    assert len(auth._sessions) <= 300 + 256

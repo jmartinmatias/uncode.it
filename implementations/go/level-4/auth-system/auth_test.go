@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -194,7 +196,7 @@ func TestRefresh(t *testing.T) {
 
 	// Old session should be revoked.
 	auth.mu.RLock()
-	revoked := auth.revokedSet[session.ID]
+	_, revoked := auth.revokedSet[session.ID] // the entry now holds when it may be dropped (6 Dec 2026)
 	auth.mu.RUnlock()
 	if !revoked {
 		t.Error("expected old session to be revoked")
@@ -367,4 +369,84 @@ func TestSecretsAndPasswords(t *testing.T) {
 			t.Error("the password is kept as given")
 		}
 	})
+}
+
+// Found by an independent security review, 6 Dec 2026.
+func TestGuessesSentAtOnceAreNotAllTried(t *testing.T) {
+	a := New(WithUsers(map[string]UserInfo{"victim": {Secret: "right", Roles: []string{"user"}}}),
+		WithPasswordIterations(1), WithLockout(5, time.Minute))
+	var wg sync.WaitGroup
+	var in, lockedOut int64
+	for i := 0; i < 200; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			pw := fmt.Sprintf("guess-%d", i)
+			if i == 150 {
+				pw = "right"
+			}
+			_, err := a.Authenticate(context.Background(), Credentials{Type: "basic", UserID: "victim", Secret: pw})
+			if err == nil {
+				atomic.AddInt64(&in, 1)
+			} else if errors.Is(err, ErrLockedOut) {
+				atomic.AddInt64(&lockedOut, 1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	// At most 5 passwords are ever under test or failed; whether the right one was among the first
+	// five depends on the order they arrived, so only the bound is checked.
+	if lockedOut < 195 {
+		t.Fatalf("200 guesses at once against a limit of 5: only %d were refused as locked out (logged in: %d)", lockedOut, in)
+	}
+}
+
+func TestATokenIssuedElsewhereIsOneSessionAndEndsWithTheToken(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	a := New(WithSecret("test-secret-key-32bytes-long!!!!"), WithSessionTTL(time.Hour),
+		WithPermissions(map[string][]string{"admin": {"delete"}}), WithClock(func() time.Time { return now }))
+	token := a.generateJWT("root", []string{"admin"}, now.Add(5*time.Second), "") // no session named: as if issued elsewhere
+	ctx := context.Background()
+	s1, err := a.Authenticate(ctx, Credentials{Type: "jwt", Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, _ := a.Authenticate(ctx, Credentials{Type: "jwt", Token: token})
+	s3, _ := a.Session(token)
+	if s2 == nil || s3 == nil || s1.ID != s2.ID || s1.ID != s3.ID {
+		t.Fatal("the same token must be the same session however often it is shown")
+	}
+	if !s1.ExpiresAt.Equal(now.Add(5 * time.Second)) {
+		t.Fatalf("the session must end when the token does, got %v", s1.ExpiresAt.Sub(now))
+	}
+	a.Revoke(s1.ID)
+	if _, err := a.Session(token); err == nil {
+		t.Fatal("after Revoke the token must not open another session")
+	}
+	if _, err := a.Authenticate(ctx, Credentials{Type: "jwt", Token: token}); err == nil {
+		t.Fatal("after Revoke the token must not sign in")
+	}
+	other := a.generateJWT("root", []string{"admin"}, now.Add(5*time.Second), "")
+	_ = other
+	now = now.Add(30 * time.Minute)
+	if a.Authorize(s1, "delete") == nil {
+		t.Fatal("a session must not outlive its token")
+	}
+}
+
+func TestATokenHasOneSpelling(t *testing.T) {
+	a := newTestAuth()
+	s, err := a.Authenticate(context.Background(), Credentials{Type: "basic", UserID: "alice", Secret: "password123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := s.Token[len(s.Token)-1]
+	for _, c := range "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" {
+		if byte(c) == last {
+			continue
+		}
+		if _, err := a.jwtClaimsOf(s.Token[:len(s.Token)-1] + string(c)); err == nil {
+			t.Fatalf("the token with its last character changed to %q was accepted", c)
+		}
+	}
 }

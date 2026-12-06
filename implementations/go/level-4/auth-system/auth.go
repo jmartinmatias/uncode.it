@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,9 +163,11 @@ type AuthSystem struct {
 
 	// L3 components
 	sessionCache *cache.Cache[string, Session]
-	sessions     map[string]*Session // sessionID -> session
-	revokedSet   map[string]bool     // revoked session IDs
-	failed       map[string]int      // wrong passwords in a row, per user
+	sessions     map[string]*Session  // sessionID -> session
+	revokedSet   map[string]time.Time // revoked session ids, each until its session would have ended anyway
+	sessionsMade int
+	inFlight     map[string]int // passwords being checked right now, per user
+	failed       map[string]int // wrong passwords in a row, per user
 	lockedUntil  map[string]time.Time
 	lastFailure  map[string]time.Time // when each name last gave a wrong password
 	failuresSeen int
@@ -193,7 +196,8 @@ func New(opts ...Option) *AuthSystem {
 		hashed:      make(map[string]hashedUser),
 		iterations:  passwordIterations,
 		sessions:    make(map[string]*Session),
-		revokedSet:  make(map[string]bool),
+		revokedSet:  make(map[string]time.Time),
+		inFlight:    make(map[string]int),
 		failed:      make(map[string]int),
 		lockedUntil: make(map[string]time.Time),
 		lastFailure: make(map[string]time.Time),
@@ -253,7 +257,10 @@ func (a *AuthSystem) Authenticate(ctx context.Context, creds Credentials) (*Sess
 	var err error
 
 	if creds.Type == "basic" {
-		if until, locked := a.lockedOut(creds.UserID); locked {
+		// One step, under one lock: is the user locked out, and if not, this try is counted as
+		// under way. Until 6 Dec 2026 the test and the count were apart, so 200 guesses sent at
+		// once against a limit of 5 were nearly all tried.
+		if until, locked := a.admitLogin(creds.UserID); locked {
 			sm.Send(EventFailure)
 			return nil, fmt.Errorf("%w: locked out until %v", ErrLockedOut, until)
 		}
@@ -274,7 +281,20 @@ func (a *AuthSystem) Authenticate(ctx context.Context, creds Credentials) (*Sess
 			sm.Send(EventSuccess)
 			return s, nil
 		}
-		userID, roles, err = a.validateJWT(creds.Token)
+		if cerr != nil {
+			sm.Send(EventFailure)
+			return nil, cerr
+		}
+		// A token issued elsewhere with the same secret: one session per token, ending when the
+		// token does. Until 6 Dec 2026 each showing opened a new session with a full new life
+		// and a new token of ours, so a 5 s token gave an hour, and gave it again after Revoke.
+		s, serr := a.outsideSession(c, creds.Token)
+		if serr != nil {
+			sm.Send(EventFailure)
+			return nil, serr
+		}
+		sm.Send(EventSuccess)
+		return s, nil
 	case "api-key":
 		userID, roles, err = a.validateAPIKey(creds.Token)
 	case "basic":
@@ -311,7 +331,7 @@ func (a *AuthSystem) Authorize(session *Session, action string) error {
 	// and end are the ones the system gave it (until 29 Nov 2026 the caller's object was trusted
 	// for both).
 	stored, ok := a.sessions[session.ID]
-	if !ok || a.revokedSet[session.ID] {
+	if !ok || a.isRevoked(session.ID) {
 		return ErrSessionRevoked
 	}
 	if a.now().After(stored.ExpiresAt) {
@@ -344,7 +364,7 @@ func (a *AuthSystem) Refresh(ctx context.Context, session *Session) (*Session, e
 	defer a.mu.Unlock()
 
 	stored, ok := a.sessions[session.ID]
-	if !ok || a.revokedSet[session.ID] {
+	if !ok || a.isRevoked(session.ID) {
 		return nil, ErrSessionRevoked
 	}
 	if a.now().After(stored.ExpiresAt) {
@@ -358,12 +378,12 @@ func (a *AuthSystem) Refresh(ctx context.Context, session *Session) (*Session, e
 		Roles:     stored.Roles,
 		ExpiresAt: a.now().Add(a.sessionTTL),
 		CreatedAt: a.now(),
-		Metadata:  session.Metadata,
+		Metadata:  stored.Metadata, // the stored one, not the caller's (6 Dec 2026)
 	}
 	newSession.Token = a.generateJWT(newSession.UserID, newSession.Roles, newSession.ExpiresAt, newSession.ID)
 
 	// Revoke old session, store new one.
-	a.revokedSet[session.ID] = true
+	a.revokedSet[session.ID] = stored.ExpiresAt
 	a.sessions[newSession.ID] = newSession
 	a.sessionCache.Set(newSession.Token, *newSession)
 	a.sessionCache.Delete(stored.Token)
@@ -377,11 +397,13 @@ func (a *AuthSystem) Revoke(sessionID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	a.revokedSet[sessionID] = true
+	until := a.now().Add(a.sessionTTL)
 	if s, ok := a.sessions[sessionID]; ok {
+		until = s.ExpiresAt
 		a.sessionCache.Delete(s.Token)
 		delete(a.sessions, sessionID)
 	}
+	a.revokedSet[sessionID] = until
 }
 
 // Session retrieves a session by token.
@@ -399,18 +421,65 @@ func (a *AuthSystem) Session(token string) (*Session, error) {
 	if err != nil {
 		return nil, ErrInvalidToken
 	}
-	// A JWT without a session (issued elsewhere with the same secret): kept as a session, so
-	// Authorize and Revoke know it, ending when the token does.
+	return a.outsideSession(c, token)
+}
+
+// outsideSession gives the session of a token issued elsewhere with the same secret (it names no
+// session of ours). Its id is made from the token, so the same token is the same session however
+// often it is shown; it ends when the token does; and once revoked it stays revoked.
+func (a *AuthSystem) outsideSession(c *jwtClaims, token string) (*Session, error) {
+	if c.Exp == 0 {
+		return nil, fmt.Errorf("%w: a token issued elsewhere must say when it expires", ErrInvalidToken)
+	}
+	sum := sha256.Sum256([]byte(token))
+	id := "ext-" + hex.EncodeToString(sum[:16])
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := &Session{ID: generateID(), UserID: c.Sub, Roles: c.Roles, Token: token,
-		ExpiresAt: time.Unix(c.Exp, 0), CreatedAt: a.now()}
-	if c.Exp == 0 {
-		s.ExpiresAt = a.now().Add(a.sessionTTL)
+	if a.isRevoked(id) {
+		return nil, ErrSessionRevoked
+	}
+	if s, ok := a.sessions[id]; ok {
+		if a.now().After(s.ExpiresAt) {
+			return nil, ErrSessionExpired
+		}
+		return s, nil
+	}
+	s := &Session{ID: id, UserID: c.Sub, Roles: c.Roles, Token: token, ExpiresAt: time.Unix(c.Exp, 0), CreatedAt: a.now()}
+	if a.now().After(s.ExpiresAt) {
+		return nil, ErrSessionExpired
 	}
 	a.sessions[s.ID] = s
 	a.sessionCache.Set(token, *s)
+	a.sweepSessions()
 	return s, nil
+}
+
+// isRevoked tells whether a session id was revoked. Must be called with mu held.
+func (a *AuthSystem) isRevoked(id string) bool {
+	_, yes := a.revokedSet[id]
+	return yes
+}
+
+// sweepSessions drops, every 256 sessions made, the sessions that have expired and the revoked
+// ids whose sessions would have ended by now. Until 6 Dec 2026 nothing was ever dropped, so both
+// tables grew with every login for ever. Must be called with mu held.
+func (a *AuthSystem) sweepSessions() {
+	a.sessionsMade++
+	if a.sessionsMade%256 != 0 {
+		return
+	}
+	now := a.now()
+	for id, s := range a.sessions {
+		if now.After(s.ExpiresAt) {
+			a.sessionCache.Delete(s.Token)
+			delete(a.sessions, id)
+		}
+	}
+	for id, until := range a.revokedSet {
+		if now.After(until) {
+			delete(a.revokedSet, id)
+		}
+	}
 }
 
 // openSession gives the stored session with this id, if it is open.
@@ -418,7 +487,7 @@ func (a *AuthSystem) openSession(id string) (*Session, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	s, ok := a.sessions[id]
-	if !ok || a.revokedSet[id] {
+	if !ok || a.isRevoked(id) {
 		return nil, ErrSessionRevoked
 	}
 	if a.now().After(s.ExpiresAt) {
@@ -427,12 +496,25 @@ func (a *AuthSystem) openSession(id string) (*Session, error) {
 	return s, nil
 }
 
-// lockedOut tells whether a user is locked out by wrong passwords, and until when.
-func (a *AuthSystem) lockedOut(user string) (time.Time, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	until := a.lockedUntil[user]
-	return until, a.now().Before(until)
+// admitLogin tells whether a user is locked out by wrong passwords (and until when); if not, it
+// counts this try as under way. Tries under way count against the limit with the failures already
+// seen, so guesses sent at once cannot all be tried.
+func (a *AuthSystem) admitLogin(user string) (time.Time, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	if until := a.lockedUntil[user]; now.Before(until) {
+		return until, true
+	}
+	count := a.failed[user]
+	if at, seen := a.lastFailure[user]; seen && now.Sub(at) >= a.lockout {
+		count = 0
+	}
+	if count+a.inFlight[user] >= a.maxFailed {
+		return now, true
+	}
+	a.inFlight[user]++
+	return time.Time{}, false
 }
 
 // countLogin counts a user's wrong passwords in a row; maxFailed of them lock the user out for
@@ -440,6 +522,11 @@ func (a *AuthSystem) lockedOut(user string) (time.Time, bool) {
 func (a *AuthSystem) countLogin(user string, ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.inFlight[user] > 1 {
+		a.inFlight[user]--
+	} else {
+		delete(a.inFlight, user)
+	}
 	if ok {
 		delete(a.failed, user)
 		delete(a.lastFailure, user)
@@ -533,7 +620,9 @@ func (a *AuthSystem) jwtClaimsOf(token string) (*jwtClaims, error) {
 	// Verify signature.
 	sigInput := parts[0] + "." + parts[1]
 	expectedSig := a.sign([]byte(sigInput))
-	actualSig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	// Strict: the unused bits of the last character must be zero, so one signature has one spelling
+	// (until 6 Dec 2026 three other spellings of each token were accepted).
+	actualSig, err := base64.RawURLEncoding.Strict().DecodeString(parts[2])
 	if err != nil {
 		return nil, ErrInvalidToken
 	}
@@ -542,7 +631,7 @@ func (a *AuthSystem) jwtClaimsOf(token string) (*jwtClaims, error) {
 	}
 
 	// Decode claims.
-	claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
+	claimsJSON, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
 	if err != nil {
 		return nil, ErrInvalidToken
 	}
@@ -607,6 +696,7 @@ func (a *AuthSystem) createSession(userID string, roles []string) *Session {
 
 	a.sessions[session.ID] = session
 	a.sessionCache.Set(session.Token, *session)
+	a.sweepSessions()
 
 	return session
 }
