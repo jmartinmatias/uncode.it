@@ -5,9 +5,15 @@
 package keeper
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,10 +28,167 @@ import (
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 )
 
-type storedLink struct {
-	Entry any    `json:"entry"`
-	Prev  string `json:"prev"`
-	Seal  string `json:"seal"`
+// What a log may hold.
+// (6 Dec 2026: until this day Python wrote NaN, Infinity and whole numbers beyond 2^53 - 1 into the
+// log, which TypeScript and Go then could not read, and TypeScript and Go wrote data nested deeper
+// than Python can read. One such request made the log unreadable for the other keepers. Now the
+// three refuse the same values, with the same words, before anything is written.)
+const (
+	maxWhole     = 1<<53 - 1 // the largest whole number every language reads back as it was written
+	maxDepth     = 100       // how deep lists and objects may be nested in what a caller hands over
+	maxSlipBytes = 1024 * 1024
+	notFinite    = "a number that is NaN or infinite cannot be kept in a log"
+	tooBig       = "a whole number beyond 9007199254740991 (2^53 - 1) cannot be kept in a log: write it as text"
+	tooDeep      = "data nested more than 100 levels deep cannot be kept in a log"
+	tooLarge     = "a slip larger than 1 MB is not taken"
+	linkDepth    = maxDepth + 10 // a stored record wraps the caller's data in a few levels of its own
+)
+
+// unkept says why v cannot be kept in a log, or "" when it can. Only numbers and nesting are
+// judged here; what is not plain data at all is refused by the bricks below, as before.
+func unkept(v any, room int) string {
+	float := func(x float64) string {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return notFinite
+		}
+		if math.Abs(x) > maxWhole { // a number that large has no fraction
+			return tooBig
+		}
+		return ""
+	}
+	whole := func(beyond bool) string {
+		if beyond {
+			return tooBig
+		}
+		return ""
+	}
+	switch x := v.(type) {
+	case float64:
+		return float(x)
+	case float32:
+		return float(float64(x))
+	case int:
+		return whole(int64(x) > maxWhole || int64(x) < -maxWhole)
+	case int64:
+		return whole(x > maxWhole || x < -maxWhole)
+	case uint:
+		return whole(uint64(x) > maxWhole)
+	case uint64:
+		return whole(x > maxWhole)
+	case []any:
+		if room <= 0 {
+			return tooDeep
+		}
+		for _, item := range x {
+			if reason := unkept(item, room-1); reason != "" {
+				return reason
+			}
+		}
+	case map[string]any:
+		if room <= 0 {
+			return tooDeep
+		}
+		for _, item := range x {
+			if reason := unkept(item, room-1); reason != "" {
+				return reason
+			}
+		}
+	}
+	return ""
+}
+
+func keep(v any) error {
+	if reason := unkept(v, maxDepth); reason != "" {
+		return errors.New("keeper: " + reason)
+	}
+	return nil
+}
+
+func keepLinks(links []chain.Link) error {
+	for _, l := range links {
+		if reason := unkept(l.Entry, linkDepth-1); reason != "" {
+			return errors.New("keeper: " + reason)
+		}
+	}
+	return nil
+}
+
+// lockedError says the lock was the trouble, not the log and not what was asked: the caller may
+// try again (see recordOutcome).
+type lockedError struct{ msg string }
+
+func (e *lockedError) Error() string { return e.msg }
+
+func isLocked(err error) bool {
+	var le *lockedError
+	return errors.As(err, &le)
+}
+
+// These stand between the keeper and the system, so that a test can watch what is put on disk and
+// can move the clock itself.
+var (
+	syncFile = func(f *os.File) error { return f.Sync() }
+	clock    = time.Now
+	sleep    = time.Sleep
+)
+
+// realPath is the file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
+// replaced by a regular file at the first save, and the file it pointed to was left behind with
+// the old log. Now the link is followed once, here, and the real file is the one locked and written.)
+func realPath(path string) string {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if r, err := filepath.EvalSymlinks(path); err == nil {
+			return r
+		}
+	}
+	return path
+}
+
+// namespace is the pid namespace of this process, where the system says it (Linux), else "". Two
+// containers that share a folder can have the same host name and the same pids; this tells them apart.
+func namespace() string {
+	ns, err := os.Readlink("/proc/self/ns/pid")
+	if err != nil {
+		return ""
+	}
+	return ns
+}
+
+// tag is eight characters that stand for this host and pid namespace in the name of a writer's
+// own file, the same in the three languages: the first 8 hex of SHA-256 of host, a newline, namespace.
+func tag() string {
+	host, _ := os.Hostname()
+	sum := sha256.Sum256([]byte(host + "\n" + namespace()))
+	return hex.EncodeToString(sum[:])[:8]
+}
+
+func randomHex(bytes int) string {
+	b := make([]byte, bytes)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%0*x", 2*bytes, uint64(time.Now().UnixNano()))[:2*bytes]
+	}
+	return hex.EncodeToString(b)
+}
+
+// own is the name of a file of this writer's own: <prefix><pid>.<8 hex>.<tag of host and namespace>.
+// (6 Dec 2026: the name was <prefix><pid>.<8 hex>, and the sweep judged it by the pid alone, so it
+// deleted the temporary file of a live writer on another machine whose pid was not in use here.
+// With the tag, a file is swept only by a keeper on the host and namespace that made it. The 8 hex
+// were taken from the clock, and two writers in one program could get the same.)
+func own(prefix string) string {
+	return fmt.Sprintf("%s%d.%s.%s", prefix, os.Getpid(), randomHex(4), tag())
+}
+
+// syncDir asks the system to put a rename on disk. (6 Dec 2026: only the file was synced, so after
+// a power cut the new name could be missing.) Where a folder cannot be synced, nothing is done.
+func syncDir(dir string) {
+	if dir == "" {
+		dir = "."
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = syncFile(d)
+		d.Close()
+	}
 }
 
 type stored struct {
@@ -33,7 +196,13 @@ type stored struct {
 	Head *string      `json:"head"`
 }
 
-func writeTo(file string, log []chain.Link) error {
+type storedLink struct {
+	Entry any    `json:"entry"`
+	Prev  string `json:"prev"`
+	Seal  string `json:"seal"`
+}
+
+func writeTo(file string, log []chain.Link, mode *os.FileMode) error {
 	out := stored{Log: make([]storedLink, len(log))}
 	for i, l := range log {
 		out.Log[i] = storedLink{l.Entry, l.Prev, l.Seal}
@@ -44,16 +213,19 @@ func writeTo(file string, log []chain.Link) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(file, append(data, '\n'))
+	return writeFile(file, append(data, '\n'), mode)
 }
 
-func writeFile(file string, data []byte) error {
+func writeFile(file string, data []byte, mode *os.FileMode) error {
 	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // a new file, never through a link
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
+	if _, err = f.Write(data); err == nil && mode != nil {
+		err = f.Chmod(*mode)
+	}
+	if err == nil {
+		err = syncFile(f)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -61,14 +233,37 @@ func writeFile(file string, data []byte) error {
 	return err
 }
 
-func write(path string, log []chain.Link) error {
+// write saves the log at path. With a lock and its token, the save is given up when the lock is no
+// longer this writer's own.
+func write(path string, log []chain.Link, lock, token string) error {
 	// Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
-	tmp := fmt.Sprintf("%s.tmp.%d.%08x", path, os.Getpid(), uint32(time.Now().UnixNano()))
-	if err := writeTo(tmp, log); err != nil {
-		os.Remove(tmp)
-		return err
+	// (6 Dec 2026: three things were wrong here. The new file had mode 0644, so a log its owner
+	// had made 0600 was widened at the next save. The folder was not synced after the rename. And
+	// a writer whose lock had been cleared or deleted while it was alive still renamed its file
+	// over the log, over what the writer after it had saved: now it reads the lock again first,
+	// and gives up when the lock is not its own.)
+	tmp := own(path + ".tmp.")
+	var mode *os.FileMode
+	if st, err := os.Stat(path); err == nil {
+		m := st.Mode().Perm()
+		mode = &m
 	}
-	return os.Rename(tmp, path) // the file is the old log or the new one, never half of each
+	err := writeTo(tmp, log, mode)
+	if err == nil && lock != "" && tokenOf(lock) != token {
+		err = &lockedError{fmt.Sprintf("keeper: the lock of %s was taken from this writer before it saved (it was cleared or deleted while the writer was alive); nothing was written", path)}
+	}
+	if err == nil {
+		err = os.Rename(tmp, path) // the file is the old log or the new one, never half of each
+	}
+	if err != nil {
+		os.Remove(tmp)
+		if isLocked(err) {
+			return err
+		}
+		return fmt.Errorf("keeper: cannot save %s: %v", path, err)
+	}
+	syncDir(filepath.Dir(path))
+	return nil
 }
 
 // create puts an empty log at path only if nothing is there; true when this call made it. The
@@ -76,17 +271,18 @@ func write(path string, log []chain.Link) error {
 // programs start at the same moment. Until 25 Nov 2026 Init checked and then wrote, through the
 // file the writers use: programs starting together could fail, or replace a log that held records.
 func create(path string) (bool, error) {
-	mine := fmt.Sprintf("%s.new.%d.%d", path, os.Getpid(), time.Now().UnixNano())
-	if err := writeTo(mine, chain.Empty()); err != nil {
+	mine := own(path + ".new.")
+	defer os.Remove(mine)
+	if err := writeTo(mine, chain.Empty(), nil); err != nil {
 		return false, fmt.Errorf("keeper: cannot create a log at %s: %v", path, err)
 	}
-	defer os.Remove(mine)
 	if err := os.Link(mine, path); err != nil { // fails when path exists; never replaces it
 		if errors.Is(err, os.ErrExist) {
 			return false, nil
 		}
 		return false, fmt.Errorf("keeper: cannot create a log at %s: %v", path, err)
 	}
+	syncDir(filepath.Dir(path))
 	return true, nil
 }
 
@@ -111,71 +307,195 @@ func OpenLog(path string) (bool, error) {
 	return made, err
 }
 
-// Load reads the log and checks it against its recorded head.
+// Load reads the log and checks it against its recorded head. A log that holds a value no keeper
+// writes (see maxWhole, maxDepth) is refused with the reason.
+// (6 Dec 2026: two things were wrong. The names "log", "head", "entry", "prev" and "seal" were
+// matched whatever their case, so a file with "LOG" and "HEAD" was read as a log here and refused
+// by the other two keepers. And a log holding a number Python wrote and Go cannot read was called
+// cut, "the log was cut or its head changed", which it was not.)
 func Load(path string) ([]chain.Link, error) {
+	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
 	data, err := os.ReadFile(path)
-	var s stored
-	if err != nil || json.Unmarshal(data, &s) != nil || s.Head == nil || s.Log == nil {
-		return nil, fmt.Errorf("keeper: cannot read a log from %s", path)
+	if err != nil {
+		return nil, bad
 	}
-	log := make([]chain.Link, len(s.Log))
-	for i, l := range s.Log {
-		log[i] = chain.Link{Entry: l.Entry, Prev: l.Prev, Seal: l.Seal}
+	// The file is read name by name, so that only the exact names count; what the names hold is
+	// decoded as before.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	opens := func(want json.Delim) bool {
+		tok, err := dec.Token()
+		got, isDelim := tok.(json.Delim)
+		return err == nil && isDelim && got == want
 	}
-	if chain.Head(log) != *s.Head {
+	name := func() (string, bool) {
+		tok, err := dec.Token()
+		s, isText := tok.(string)
+		return s, err == nil && isText
+	}
+	var log []chain.Link
+	var head *string
+	if !opens('{') {
+		return nil, bad
+	}
+	for dec.More() {
+		key, ok := name()
+		if !ok {
+			return nil, bad
+		}
+		switch key {
+		case "log":
+			if !opens('[') {
+				return nil, bad
+			}
+			log = []chain.Link{}
+			for dec.More() {
+				var l chain.Link
+				if !opens('{') {
+					return nil, bad
+				}
+				for dec.More() {
+					key, ok := name()
+					if !ok {
+						return nil, bad
+					}
+					var skipped json.RawMessage
+					into := any(&skipped)
+					switch key {
+					case "entry":
+						l.Entry = nil
+						into = &l.Entry
+					case "prev":
+						into = &l.Prev
+					case "seal":
+						into = &l.Seal
+					}
+					if dec.Decode(into) != nil {
+						return nil, bad
+					}
+				}
+				if !opens('}') {
+					return nil, bad
+				}
+				if reason := unkept(l.Entry, linkDepth-1); reason != "" {
+					return nil, fmt.Errorf("keeper: %s: record %d: %s", path, len(log), reason)
+				}
+				log = append(log, l)
+			}
+			if !opens(']') {
+				return nil, bad
+			}
+		case "head":
+			head = nil
+			if dec.Decode(&head) != nil {
+				return nil, bad
+			}
+		default:
+			var skipped json.RawMessage
+			if dec.Decode(&skipped) != nil {
+				return nil, bad
+			}
+		}
+	}
+	if !opens('}') || log == nil || head == nil {
+		return nil, bad
+	}
+	if _, err := dec.Token(); err != io.EOF { // something stands after the log
+		return nil, bad
+	}
+	if chain.Head(log) != *head {
 		return nil, fmt.Errorf("keeper: %s: the log was cut or its head changed", path)
 	}
 	return log, nil
 }
 
 // Save writes the log and its head.
-func Save(path string, log []chain.Link) error { return write(path, log) }
+func Save(path string, log []chain.Link) error {
+	if err := keepLinks(log); err != nil {
+		return err
+	}
+	return write(realPath(path), log, "", "")
+}
 
 // Wait is how long Update waits for another writer before giving up.
 var Wait = 5 * time.Second
 
+// OutcomeWait is how long Act keeps trying to save the outcome of an effect that has run, while
+// another writer holds the lock.
+var OutcomeWait = 60 * time.Second
+
 // Owner is who holds a lock. Alive is true or false for a process on this machine, and nil for a
-// lock taken on another machine or where this system cannot tell.
+// lock taken on another machine, or in another pid namespace (another container), or where this
+// system cannot tell.
 type Owner struct {
 	Pid   int
 	Host  string
 	At    string
 	Alive *bool
+	// ns is the pid namespace the lock was taken in, and token is the holder's own word for this
+	// one taking of it (6 Dec 2026, see take).
+	ns, token string
+}
+
+func stateOf(file string) string {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return ""
+	}
+	s := string(data)
+	i := strings.LastIndex(s, ")")
+	if i < 0 {
+		return ""
+	}
+	if fields := strings.Fields(s[i+1:]); len(fields) > 0 {
+		return fields[0]
+	}
+	return ""
 }
 
 // zombie says whether a process has ended but its parent has not collected it yet: it answers a
 // signal, but runs nothing and holds nothing. Until 29 Nov 2026 its lock counted as held by a live
 // writer, and every other writer waited for ever. Read from Linux /proc; elsewhere not known: false.
+// (6 Dec 2026: only the state of the first thread was read. A live process whose first thread has
+// ended shows Z there while its other threads run, so a live writer's lock was cleared. Now a
+// process is a zombie only when none of its threads is alive.)
 func zombie(pid int) bool {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return false
+	threads, _ := os.ReadDir(fmt.Sprintf("/proc/%d/task", pid))
+	seen := false
+	for _, t := range threads {
+		if s := stateOf(fmt.Sprintf("/proc/%d/task/%s/stat", pid, t.Name())); s != "" {
+			if s != "Z" && s != "X" {
+				return false
+			}
+			seen = true
+		}
 	}
-	s := string(data)
-	i := strings.LastIndex(s, ")")
-	if i < 0 {
-		return false
+	if seen {
+		return true
 	}
-	fields := strings.Fields(s[i+1:])
-	return len(fields) > 0 && fields[0] == "Z"
+	return stateOf(fmt.Sprintf("/proc/%d/stat", pid)) == "Z"
 }
 
 // LockOwner says who holds the lock of the log at path, or nil when there is no lock or it does not say.
-func LockOwner(path string) *Owner { return ownerOf(path + ".lock") }
+func LockOwner(path string) *Owner { return ownerOf(realPath(path) + ".lock") }
 
-// take creates file holding who takes it, only if it is not there; true when this call made it.
-// The owner is written to a file of this writer's own and linked into place, so the file appears
-// with its owner in it or not at all (the same words the Python and TypeScript keepers write and
-// read). Until 29 Nov 2026 the lock was made empty and the owner written after: a writer killed
-// in between left a lock that said nobody. A writer killed between the link and the removal of
-// its own file leaves `<file>.<pid>.<hex>`; ClearDeadLock removes it.
-func take(file string) (bool, error) {
-	mine := fmt.Sprintf("%s.%d.%08x", file, os.Getpid(), uint32(time.Now().UnixNano()))
+// take creates file holding who takes it ({pid, host, at, ns, token}), only if it is not there;
+// the token when this call made it, else "". The owner is written to a file of this writer's own
+// and linked into place, so the file appears with its owner in it or not at all (the same words
+// the Python and TypeScript keepers write and read). Until 29 Nov 2026 the lock was made empty
+// and the owner written after: a writer killed in between left a lock that said nobody. A writer
+// killed between the link and the removal of its own file leaves `<file>.<pid>.<hex>.<tag>`;
+// ClearDeadLock removes it.
+// (6 Dec 2026: the owner was {pid, host, at}. Two containers that share a folder, with the same
+// host name, each took the other's live lock for a dead one, because the pid was not running
+// where they looked; and nothing told a writer that the lock at the name was no longer its own.
+// Now the record also holds the pid namespace, ns, and a random token of this holder.)
+func take(file string) (string, error) {
+	mine, token := own(file+"."), randomHex(16)
 	host, _ := os.Hostname()
-	owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z")})
+	owner, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": time.Now().UTC().Format("2006-01-02T15:04:05Z"), "ns": namespace(), "token": token})
 	f, err := os.OpenFile(mine, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	_, err = f.Write(owner)
 	if cerr := f.Close(); err == nil {
@@ -183,15 +503,29 @@ func take(file string) (bool, error) {
 	}
 	defer os.Remove(mine)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if err := os.Link(mine, file); err != nil { // fails when file is there; never replaces it
 		if errors.Is(err, os.ErrExist) {
-			return false, nil
+			return "", nil
 		}
-		return false, err
+		return "", err
 	}
-	return true, nil
+	return token, nil
+}
+
+func tokenOf(file string) string {
+	if o := seenOf(file); o != nil {
+		return o.token
+	}
+	return ""
+}
+
+// release removes a lock, a clearer's file or a marker, only when it is still this holder's own.
+func release(file, token string) {
+	if token != "" && tokenOf(file) == token {
+		os.Remove(file)
+	}
 }
 
 func pidAlive(pid int) bool {
@@ -218,7 +552,7 @@ func runningFile(path, id string) string {
 // live program was running looked exactly like one left by a dead program.
 func Running(path, id string) *bool {
 	no := false
-	marker := runningFile(path, id)
+	marker := runningFile(realPath(path), id)
 	owner := ownerOf(marker)
 	if owner == nil {
 		return &no
@@ -229,7 +563,14 @@ func Running(path, id string) *bool {
 	return owner.Alive
 }
 
-// sweep removes what killed writers left of their own files, when that process is gone.
+// sweep removes what killed writers left of their own files (`<log>.lock.<pid>.<hex>.<tag>`, and
+// the same under .lock.clearing, .running.<id>, .tmp and .new), when the tag says they were made
+// on this host and pid namespace and that process is gone. A live writer's own file, and a file
+// made somewhere else, is left alone. (6 Dec 2026: see own. A file named in the old way, without
+// the tag, says nothing of where it was made and is left alone too; it is never read and can be
+// deleted by hand. Files left by a killed Init, `<log>.new.*`, were not swept. And a stray file
+// `<log>.running.<x>` whose name had no further part made this function, and so ClearDeadLock,
+// panic: it looked at the first of the parts before it had counted them.)
 func sweep(path string) {
 	dir, base := filepath.Split(path)
 	if dir == "" {
@@ -239,8 +580,9 @@ func sweep(path string) {
 	if err != nil {
 		return
 	}
+	mine := tag()
 	for _, e := range entries {
-		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing.", base + ".running.", base + ".tmp."} {
+		for _, prefix := range []string{base + ".lock.", base + ".lock.clearing.", base + ".running.", base + ".tmp.", base + ".new."} {
 			if !strings.HasPrefix(e.Name(), prefix) {
 				continue
 			}
@@ -252,93 +594,151 @@ func sweep(path string) {
 					}
 					continue
 				}
-				rest = rest[1:] // <log>.running.<id>.<pid>.<hex>: a marker's own file
+				rest = rest[1:] // <log>.running.<id>.<pid>.<hex>.<tag>: a marker's own file
 			}
-			if pid, err := strconv.Atoi(rest[0]); len(rest) == 2 && err == nil && len(rest[1]) == 8 && !pidAlive(pid) {
+			if len(rest) != 3 || len(rest[1]) != 8 || rest[2] != mine || strings.Trim(rest[0], "0123456789") != "" {
+				continue
+			}
+			if pid, err := strconv.Atoi(rest[0]); err == nil && !pidAlive(pid) {
 				os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}
 	}
 }
 
-func ownerOf(file string) *Owner {
+// seenOf reads what an owner file says, or nil when it does not say.
+func seenOf(file string) *Owner {
 	data, err := os.ReadFile(file)
 	var o struct {
-		Pid  *int    `json:"pid"`
-		Host *string `json:"host"`
-		At   string  `json:"at"`
+		Pid   *int    `json:"pid"`
+		Host  *string `json:"host"`
+		At    any     `json:"at"`
+		Ns    any     `json:"ns"`
+		Token any     `json:"token"`
 	}
 	if err != nil || json.Unmarshal(data, &o) != nil || o.Pid == nil || *o.Pid <= 0 || o.Host == nil {
 		return nil
 	}
-	owner := &Owner{Pid: *o.Pid, Host: *o.Host, At: o.At}
-	if host, _ := os.Hostname(); host == owner.Host {
+	owner := &Owner{Pid: *o.Pid, Host: *o.Host}
+	owner.At, _ = o.At.(string)
+	owner.ns, _ = o.Ns.(string)
+	owner.token, _ = o.Token.(string)
+	return owner
+}
+
+// ownerOf is seenOf, and whether that process is alive: true or false when it is on this host and
+// in this pid namespace, nil when it is somewhere this process cannot look. An owner record with
+// no namespace (written by a keeper older than 6 Dec 2026, or on a system that has none) is judged
+// by host name and pid, as before.
+func ownerOf(file string) *Owner {
+	owner := seenOf(file)
+	if owner == nil {
+		return nil
+	}
+	host, _ := os.Hostname()
+	if mine := namespace(); host == owner.Host && (owner.ns == "" || mine == "" || owner.ns == mine) {
 		alive := pidAlive(owner.Pid)
 		owner.Alive = &alive
 	}
 	return owner
 }
 
+// steal removes file, only if it is still the one that was judged. It is renamed to a name of
+// this process's own first, which one process at most can do, and looked at again there; another
+// one found in its place is put back. True when the judged file was removed.
+// (6 Dec 2026: a dead clearer's file, and the dead lock itself, were removed by name after they
+// were read. Two clearers could both read the dead clearer's file, and the second then removed
+// the file the first had just made in its place: both went on, and the second removed the lock of
+// a writer that had started after the first had cleared the dead one.)
+func steal(file string, judged *Owner) bool {
+	mine := own(file + ".")
+	if os.Rename(file, mine) != nil {
+		return false
+	}
+	got := seenOf(mine)
+	same := got != nil && got.Pid == judged.Pid && got.Host == judged.Host && got.At == judged.At && got.ns == judged.ns && got.token == judged.token
+	if !same {
+		_ = os.Link(mine, file) // put it back, unless another one stands there by now
+	}
+	os.Remove(mine)
+	return same
+}
+
 // ClearDeadLock removes the lock of the log at path, only when it says it was taken by a process
-// on this machine that is no longer running. True when a lock was removed. Any other lock is left alone.
+// on this machine that is no longer running. True when a lock was removed. Any other lock is left
+// alone: one that does not say who took it, one taken on another machine or in another pid
+// namespace, one whose process is running.
 func ClearDeadLock(path string) bool {
+	path = realPath(path)
 	lock, clearing := path+".lock", path+".lock.clearing"
 	sweep(path)
-	took, err := take(clearing) // one clearer at a time
+	token, err := take(clearing) // one clearer at a time
 	if err != nil {
 		return false
 	}
-	if !took { // a clearer that was killed left its file
+	if token == "" { // a clearer that was killed left its file: remove exactly that file and take its place
 		mate := ownerOf(clearing)
-		if mate == nil || mate.Alive == nil || *mate.Alive {
+		if mate == nil || mate.Alive == nil || *mate.Alive || !steal(clearing, mate) {
 			return false
 		}
-		os.Remove(clearing)
-		if took, err = take(clearing); !took || err != nil {
+		if token, err = take(clearing); token == "" || err != nil {
 			return false
 		}
 	}
-	defer os.Remove(clearing)
-	owner := LockOwner(path)
+	defer release(clearing, token) // (6 Dec 2026: removed whatever clearer's file was there)
+	owner := ownerOf(lock)
 	if owner == nil || owner.Alive == nil || *owner.Alive {
 		return false
 	}
-	return os.Remove(lock) == nil
+	return steal(lock, owner)
 }
 
 // Update loads, changes and saves, with one writer at a time. Nothing is saved when change fails.
 func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]chain.Link, error) {
-	lock, deadline := path+".lock", time.Now().Add(Wait)
+	return updateWithin(path, change, Wait)
+}
+
+func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), wait time.Duration) ([]chain.Link, error) {
+	path = realPath(path)
+	lock, deadline := path+".lock", clock().Add(wait)
+	var token string
 	for {
-		took, err := take(lock)
-		if took {
+		var err error
+		if token, err = take(lock); token != "" {
 			break
-		}
-		if err == nil {
-			err = os.ErrExist
 		}
 		// Only a lock that exists is worth waiting for. A missing folder, or one that may not
 		// be written, will not get better by waiting.
-		if !errors.Is(err, os.ErrExist) {
+		if err != nil {
 			return nil, fmt.Errorf("keeper: cannot take the lock for %s: %v", path, err)
 		}
-		if owner := LockOwner(path); owner != nil && owner.Alive != nil && !*owner.Alive {
-			return nil, fmt.Errorf("keeper: %s is locked by another writer, process %d on this machine, which is no longer running; call ClearDeadLock or delete %s", path, owner.Pid, lock)
+		if owner := ownerOf(lock); owner != nil && owner.Alive != nil && !*owner.Alive {
+			return nil, &lockedError{fmt.Sprintf("keeper: %s is locked by another writer, process %d on this machine, which is no longer running; call ClearDeadLock or delete %s", path, owner.Pid, lock)}
 		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)
+		if !clock().Before(deadline) {
+			return nil, &lockedError{fmt.Sprintf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)}
 		}
-		time.Sleep(50 * time.Millisecond)
+		sleep(50 * time.Millisecond)
 	}
-	defer os.Remove(lock)
-	log, err := Load(path)
+	defer release(lock, token) // (6 Dec 2026: the release removed whatever lock file was there, also another writer's)
+	old, err := Load(path)
 	if err != nil {
 		return nil, err
 	}
-	if log, err = change(log); err != nil {
+	had := len(old)
+	log, err := change(old)
+	if err != nil {
 		return nil, err
 	}
-	return log, write(path, log)
+	if len(log) > had { // what this change adds; what was there was checked by Load
+		if err := keepLinks(log[had:]); err != nil {
+			return nil, err
+		}
+	}
+	if err := write(path, log, lock, token); err != nil {
+		return nil, err
+	}
+	return log, nil
 }
 
 // Now is the time for the next record: the clock in UTC (or at, when given), never earlier than the last record.
@@ -427,6 +827,9 @@ func Audit(path string, rules gate.Rules) Verdict {
 
 // Request records a request and returns its id.
 func Request(path string, rules gate.Rules, who, what, rule string, data any, at ...string) (string, error) {
+	if err := keep(data); err != nil {
+		return chain.Head(nil), err
+	}
 	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		return gate.Request(rules, log, who, what, rule, Now(log, at...), data)
 	})
@@ -474,6 +877,9 @@ func Check(path string, rules gate.Rules, prefix, who string, run func(gate.Requ
 		return gate.RequestInfo{}, err
 	}
 	passed, evidence := run(q)
+	if err := keep(evidence); err != nil {
+		return gate.RequestInfo{}, err
+	}
 	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		when, sig := Now(log, at...), []string{}
 		if secret != "" {
@@ -516,16 +922,46 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 	return ActWith(path, rules, prefix, effect, Tries{}, at...)
 }
 
+// recordOutcome saves the outcome of an effect that has run. (6 Dec 2026: one wait of 5 seconds
+// for the lock, and when another writer held it longer the request stayed started with this
+// process alive, against "only a death leaves a request started". Now the save is tried again for
+// OutcomeWait, and when it still fails the error says so in plain words.)
+func recordOutcome(path string, change func([]chain.Link) ([]chain.Link, error)) error {
+	deadline := clock().Add(OutcomeWait)
+	for {
+		wait := deadline.Sub(clock())
+		if wait > Wait {
+			wait = Wait
+		}
+		if wait < 0 {
+			wait = 0
+		}
+		_, err := updateWithin(path, change, wait)
+		if err == nil {
+			return nil
+		}
+		if isLocked(err) && clock().Before(deadline) {
+			sleep(50 * time.Millisecond)
+			continue
+		}
+		return fmt.Errorf("keeper: the effect ran and its outcome is not recorded: %s. The request stays started: resolve it", strings.TrimPrefix(err.Error(), "keeper: "))
+	}
+}
+
 // ActWith is Act with several tries: when the effect fails it is tried again, up to
 // tries.Attempts times, inside the one "start". A process that dies during the tries leaves the
 // request started, and it is not tried again.
+// When the outcome cannot be saved because another writer holds the lock, ActWith keeps trying for
+// OutcomeWait. If it still cannot be saved, it returns an error that says the effect ran and its
+// outcome is not recorded, and the request stays started: resolve it.
 func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.RequestInfo) (any, error), tries Tries, at ...string) (Outcome, error) {
+	path = realPath(path)
 	var q gate.RequestInfo
 	// The marker says, while the effect runs, which process is carrying it out (see Running). It is
 	// made inside the update, before "start" is saved, so nobody can see the request started with no
 	// marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
 	// that no live process was running, and Stuck called a person.
-	marker, marked := "", false
+	marker, marked := "", ""
 	_, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		found, err := findIn(rules, log, prefix)
 		if err != nil {
@@ -538,14 +974,14 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 			return nil, fmt.Errorf("keeper: that request is %s, not allowed", found.Status)
 		}
 		q = found
-		if !marked {
+		if marked == "" {
 			marker = runningFile(path, found.ID)
 			marked, _ = take(marker)
 		}
 		return gate.Start(rules, log, found.ID, Now(log, at...))
 	})
-	if marked {
-		defer os.Remove(marker)
+	if marked != "" {
+		defer release(marker, marked)
 	}
 	if err != nil {
 		return Outcome{}, err
@@ -589,18 +1025,21 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 			}
 			reason = fmt.Sprintf("%s (after %d attempts)", reason, made)
 		}
-		_, err = Update(path, func(log []chain.Link) ([]chain.Link, error) {
+		err = recordOutcome(path, func(log []chain.Link) ([]chain.Link, error) {
 			return gate.Fail(rules, log, q.ID, Now(log, at...), reason)
 		})
 		return Outcome{Ok: false, Reason: reason, Attempts: reported}, err
 	}
 	// The effect ran. If what it gave cannot be written to the log, the log still says done, with
 	// a note in place of the result: "started" is kept for a process that died.
+	// (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see unkept.)
 	recorded := result
 	if _, bad := hash.Hash(result); bad != nil {
 		recorded = map[string]any{"result_not_recorded": fmt.Sprintf("a %T is not plain data", result)}
+	} else if reason := unkept(result, maxDepth); reason != "" {
+		recorded = map[string]any{"result_not_recorded": reason}
 	}
-	_, err = Update(path, func(log []chain.Link) ([]chain.Link, error) {
+	err = recordOutcome(path, func(log []chain.Link) ([]chain.Link, error) {
 		return gate.Finish(rules, log, q.ID, Now(log, at...), recorded)
 	})
 	return Outcome{Ok: true, Result: result, Attempts: reported}, err
@@ -609,6 +1048,11 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 // Resolve lets a person record how a started request ended, after checking the outside world.
 // Pass found for "done", or a non-empty failed for "failed".
 func Resolve(path string, rules gate.Rules, prefix, who string, found any, failed string, at ...string) (gate.RequestInfo, error) {
+	if failed == "" {
+		if err := keep(found); err != nil {
+			return gate.RequestInfo{}, err
+		}
+	}
 	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
 		q, err := findIn(rules, log, prefix)
 		if err != nil {
@@ -665,22 +1109,35 @@ func Submit(inbox, who, what, rule string, data any, at ...string) (string, erro
 			return "", fmt.Errorf("keeper: a slip needs %s", name)
 		}
 	}
+	if err := keep(data); err != nil {
+		return "", err
+	}
 	id, err := hash.Hash(slip.value())
 	if err != nil {
 		return "", errors.New("keeper: the data of a slip must be plain data")
-	}
-	if err := os.MkdirAll(inbox, 0o755); err != nil {
-		return "", err
 	}
 	body, err := json.MarshalIndent(slip.value(), "", " ")
 	if err != nil {
 		return "", errors.New("keeper: the data of a slip must be plain data")
 	}
+	if len(body)+1 > maxSlipBytes {
+		return "", errors.New("keeper: " + tooLarge)
+	}
 	target := filepath.Join(inbox, id[:16]+".json")
-	return id, writeNew(target, append(body, '\n')) // not through a link (29 Nov 2026)
+	err = os.MkdirAll(inbox, 0o755)
+	if err == nil {
+		err = writeNew(target, append(body, '\n')) // not through a link (29 Nov 2026)
+	}
+	if err != nil {
+		return "", fmt.Errorf("keeper: cannot write a slip into %s: %v", inbox, err)
+	}
+	return id, nil
 }
 
 // Slips lists the slips waiting in the inbox, in name order.
+// (6 Dec 2026: a slip holding a whole number beyond 2^53 - 1, or nested deeper than Python reads,
+// was taken in, and the log was then unreadable for another keeper; Python took in NaN. A slip of
+// any size was read and taken. Now the three refuse the same slips with the same words.)
 func Slips(inbox string) []SlipFile {
 	entries, err := os.ReadDir(inbox)
 	if err != nil {
@@ -696,6 +1153,14 @@ func Slips(inbox string) []SlipFile {
 	out := []SlipFile{}
 	for _, name := range names {
 		file := filepath.Join(inbox, name)
+		st, err := os.Lstat(file)
+		if err != nil {
+			continue // another keeper took it meanwhile
+		}
+		if st.Size() > maxSlipBytes {
+			out = append(out, SlipFile{File: file, Problem: tooLarge})
+			continue
+		}
 		var v map[string]any
 		data, _ := os.ReadFile(file)
 		who, a := "", false
@@ -713,6 +1178,10 @@ func Slips(inbox string) []SlipFile {
 			out = append(out, SlipFile{File: file, Problem: "not a slip"})
 			continue
 		}
+		if reason := unkept(v["data"], maxDepth); reason != "" {
+			out = append(out, SlipFile{File: file, Problem: reason})
+			continue
+		}
 		slip := Slip{who, what, rule, v["data"], asked}
 		id, err := hash.Hash(slip.value())
 		if err != nil || id[:16]+".json" != name {
@@ -724,11 +1193,13 @@ func Slips(inbox string) []SlipFile {
 	return out
 }
 
-// IngestReport says what Ingest did with each slip.
+// IngestReport says what Ingest did with each slip. Skipped lists the slips that had to be left
+// where they are (the note of a refusal could not be written), with the reason.
 type IngestReport struct {
 	Taken   []Taken
 	Refused []Refusal
 	Known   int
+	Skipped []Refusal
 }
 
 // Taken pairs a slip with the request it became.
@@ -737,12 +1208,27 @@ type Taken struct{ Slip, ID string }
 // Refusal names the file a refused slip was renamed to, and why.
 type Refusal struct{ File, Reason string }
 
+// hasSlip says whether the log holds the request Ingest made of this slip: a request whose data
+// is {slip, asked_at, payload} and which, put back together as a slip, has this very id.
+// (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a request
+// could make somebody else's slip vanish as "known" before it was ever taken.)
 func hasSlip(log []chain.Link, id string) bool {
 	for _, l := range log {
 		e, _ := l.Entry.(map[string]any)
 		d, _ := e["detail"].(map[string]any)
 		data, _ := d["data"].(map[string]any)
-		if d["kind"] == "request" && data["slip"] == id {
+		if d["kind"] != "request" || data["slip"] != id || len(data) != 3 {
+			continue
+		}
+		payload, hasPayload := data["payload"]
+		asked, hasAsked := data["asked_at"].(string)
+		who, _ := e["who"].(string)
+		what, _ := e["what"].(string)
+		rule, _ := e["rule"].(string)
+		if !hasPayload || !hasAsked {
+			continue
+		}
+		if made, err := hash.Hash(Slip{who, what, rule, payload, asked}.value()); err == nil && made == id {
 			return true
 		}
 	}
@@ -752,8 +1238,8 @@ func hasSlip(log []chain.Link, id string) bool {
 // Ingest takes every slip in the inbox into the log, one request each, and removes its file.
 // Only the keeper of the log calls this, so the log has one writer however many parties ask. The
 // request's data is {slip, asked_at, payload}. A slip already in the log is not taken twice.
-// accept may return a reason to refuse a slip (pass nil to accept all); a refused slip is renamed
-// <name>.refused.json with the reason inside.
+// accept may return a reason to refuse a slip (pass nil to accept all; an empty text takes the
+// slip); a refused slip is renamed <name>.refused.json with the reason inside.
 func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) string, at ...string) (IngestReport, error) {
 	report := IngestReport{}
 	for _, item := range Slips(inbox) {
@@ -773,35 +1259,41 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 			reason = accept(item.Slip)
 		}
 		if reason == "" {
-			before, err := Load(path)
-			if err != nil {
-				return report, err
-			}
+			// (6 Dec 2026: two things were wrong here. "Taken" or "known" was decided by comparing
+			// the length of the log with a copy read before the lock was taken, so of two keepers on
+			// one inbox both could report the same slip as taken, one of them with the id of another
+			// request. It is now decided inside the lock, as in Python and TypeScript. And every
+			// error but three known sentences was taken as a reason to refuse the slip, so a full
+			// disk, or a lock that could not be made, refused a good slip for good. Now only what
+			// the gate says of the slip refuses it; anything else leaves the slip where it is and
+			// is returned.)
+			took, refusal := false, ""
 			log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
-				for _, l := range log {
-					e, _ := l.Entry.(map[string]any)
-					d, _ := e["detail"].(map[string]any)
-					data, _ := d["data"].(map[string]any)
-					if d["kind"] == "request" && data["slip"] == item.ID {
-						return log, nil
-					}
+				took = false
+				if hasSlip(log, item.ID) { // asked again inside the lock: another keeper may have taken it in the meantime
+					return log, nil
 				}
+				took = true
 				data := map[string]any{"slip": item.ID, "asked_at": item.Slip.AskedAt, "payload": item.Slip.Data}
-				return gate.Request(rules, log, item.Slip.Who, item.Slip.What, item.Slip.Rule, Now(log, at...), data)
+				next, err := gate.Request(rules, log, item.Slip.Who, item.Slip.What, item.Slip.Rule, Now(log, at...), data)
+				if err != nil {
+					refusal = err.Error() // the gate refuses this slip: that is the slip's reason
+				}
+				return next, err
 			})
 			if err == nil {
-				if len(log) == len(before) {
-					report.Known++
-				} else {
+				if took {
 					report.Taken = append(report.Taken, Taken{item.ID, chain.Head(log)})
+				} else {
+					report.Known++
 				}
 				os.Remove(item.File)
 				continue
 			}
-			if msg := err.Error(); strings.Contains(msg, "locked by another writer") || strings.Contains(msg, "cannot read a log") || strings.Contains(msg, "was cut") {
+			if refusal == "" {
 				return report, err
 			}
-			reason = err.Error()
+			reason = refusal
 		}
 		refused := strings.TrimSuffix(item.File, ".json") + ".refused.json"
 		var slip any
@@ -810,7 +1302,13 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 		}
 		body, _ := json.MarshalIndent(map[string]any{"reason": reason, "slip": slip}, "", " ")
 		// Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip.
-		_ = writeNew(refused, append(body, '\n'))
+		// (6 Dec 2026: when the note could not be written, because a folder stood at its name, the
+		// error was dropped: the slip was deleted with no note, and reported as refused to a file
+		// that did not exist. The slip is now left in place and reported as skipped.)
+		if err := writeNew(refused, append(body, '\n')); err != nil {
+			report.Skipped = append(report.Skipped, Refusal{item.File, fmt.Sprintf("the note %s could not be written (%v), so the slip was left in place; it is refused because: %s", refused, err, reason)})
+			continue
+		}
 		os.Remove(item.File)
 		report.Refused = append(report.Refused, Refusal{refused, reason})
 	}
@@ -840,19 +1338,18 @@ func ReadRules(path string) (gate.Rules, error) {
 
 // writeNew writes data to target without following what stands at its name: to a new file of its
 // own, then renamed into place (see Ingest).
+// (6 Dec 2026: when the rename failed, because a folder stood at the name, the new file was left
+// behind; and neither the file nor the folder was synced.)
 func writeNew(target string, data []byte) error {
-	tmp := fmt.Sprintf("%s.%d.%08x.tmp", target, os.Getpid(), uint32(time.Now().UnixNano()))
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	tmp := fmt.Sprintf("%s.%d.%s.tmp", target, os.Getpid(), randomHex(4))
+	err := writeFile(tmp, data, nil)
+	if err == nil {
+		err = os.Rename(tmp, target)
+	}
 	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
-	_, werr := f.Write(data)
-	if cerr := f.Close(); werr == nil && cerr == nil {
-		return os.Rename(tmp, target)
-	}
-	os.Remove(tmp)
-	if werr != nil {
-		return werr
-	}
-	return errors.New("keeper: could not write " + target)
+	syncDir(filepath.Dir(target))
+	return nil
 }

@@ -1,15 +1,23 @@
 package keeper
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 )
@@ -558,7 +566,10 @@ func TestALockNeverAppearsWithoutItsOwnerAndLeftoversOfTheDeadAreSwept(t *testin
 	dead, me := strconv.Itoa(deadPid(t)), strconv.Itoa(os.Getpid())
 	host, _ := os.Hostname()
 	owned := `{"pid":` + dead + `,"host":"` + host + `","at":"` + ts(0) + `"}`
-	for _, f := range []string{p + ".lock." + dead + ".abcdef12", p + ".lock.clearing." + dead + ".12abcdef", p + ".lock." + me + ".0badc0de"} {
+	// (6 Dec 2026: the names were <log>.lock.<pid>.<hex>, and this test asserted that such a file is
+	// swept when the pid is not running here. That was the fault: the name did not say where the
+	// file was made. A writer's own file now ends in a tag of its host and pid namespace.)
+	for _, f := range []string{p + ".lock." + dead + ".abcdef12." + tagHere(), p + ".lock.clearing." + dead + ".12abcdef." + tagHere(), p + ".lock." + me + ".0badc0de." + tagHere()} {
 		os.WriteFile(f, []byte("{}"), 0o600)
 	}
 	os.WriteFile(p+".lock.clearing", []byte(owned), 0o600) // a clearer that was killed
@@ -570,7 +581,7 @@ func TestALockNeverAppearsWithoutItsOwnerAndLeftoversOfTheDeadAreSwept(t *testin
 	if len(left) != 2 { // the log, and a live writer's own file
 		t.Fatalf("left: %v", left)
 	}
-	os.Remove(p + ".lock." + me + ".0badc0de")
+	os.Remove(p + ".lock." + me + ".0badc0de." + tagHere())
 	var seen string
 	Update(p, func(log []chain.Link) ([]chain.Link, error) {
 		data, _ := os.ReadFile(p + ".lock")
@@ -627,5 +638,685 @@ func TestRunningIsTrueOnlyWhileALiveProcessCarriesTheRequestOut(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("another machine's marker was removed")
+	}
+}
+
+// ---- 6 Dec 2026: the faults a review of the keeper reproduced, one test or more for each ----
+
+func nsHere() string {
+	ns, _ := os.Readlink("/proc/self/ns/pid")
+	return ns
+}
+
+// tagHere is the tag a writer's own file ends in: the same rule in the three languages.
+func tagHere() string {
+	host, _ := os.Hostname()
+	sum := sha256.Sum256([]byte(host + "\n" + nsHere()))
+	return hex.EncodeToString(sum[:])[:8]
+}
+
+// otherOwner writes an owner file as another holder would have written it.
+func otherOwner(t *testing.T, file string, pid int, token, ns string) {
+	t.Helper()
+	host, _ := os.Hostname()
+	data, _ := json.Marshal(map[string]any{"pid": pid, "host": host, "at": ts(0), "ns": ns, "token": token})
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tokenIn(file string) string {
+	var o struct{ Token string }
+	data, _ := os.ReadFile(file)
+	json.Unmarshal(data, &o)
+	return o.Token
+}
+
+func beside(t *testing.T, p string) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return strings.Join(names, ",")
+}
+
+func deepValue(levels int) any {
+	var v any = 1
+	for i := 0; i < levels; i++ {
+		v = []any{v}
+	}
+	return v
+}
+
+type badValue struct {
+	value any
+	words string
+}
+
+func badValues() []badValue {
+	return []badValue{{math.NaN(), "NaN or infinite"}, {math.Inf(1), "NaN or infinite"}, {math.Inf(-1), "NaN or infinite"},
+		{int64(1) << 53, "whole number beyond"}, {-(int64(1) << 53), "whole number beyond"}, {uint64(1) << 63, "whole number beyond"},
+		{1e300, "whole number beyond"}, {deepValue(101), "nested more than 100"}}
+}
+
+// K3. Until 6 Dec 2026 Go wrote data nested deeper than Python reads, and took Python's large
+// numbers for a cut log.
+func TestValuesAnotherLanguageCannotReadAreRefusedBeforeAnythingIsWritten(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	c, cr := fresh(t), checkRules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	rid, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	Update(p, func(log []chain.Link) ([]chain.Link, error) { return gate.Start(r, log, rid, ts(1)) })
+	closes, _ := Request(c, cr, "agent:a", "close", "closes", nil, ts(0))
+	before, _ := os.ReadFile(p)
+	beforeC, _ := os.ReadFile(c)
+	for _, bad := range badValues() {
+		for _, value := range []any{bad.value, map[string]any{"deep": []any{bad.value}}} {
+			raw := value // a stored record may be a little deeper: it wraps what the caller gave
+			if strings.HasPrefix(bad.words, "nested") {
+				raw = deepValue(120)
+			}
+			_, e1 := Request(p, r, "agent:a", "note", "notes", value, ts(2))
+			_, e2 := Resolve(p, r, rid, "person:ops", value, "", ts(2))
+			_, e3 := Check(c, cr, closes, "person:ana", func(gate.RequestInfo) (bool, any) { return true, value }, "", ts(2))
+			_, e4 := Submit(inbox, "agent:a", "note", "notes", value, ts(2))
+			_, e5 := Update(p, func(log []chain.Link) ([]chain.Link, error) {
+				return append(log, chain.Link{Entry: map[string]any{"n": raw}, Prev: chain.Head(log), Seal: "x"}), nil
+			})
+			for n, err := range []error{e1, e2, e3, e4, e5} {
+				if err == nil || !strings.HasPrefix(err.Error(), "keeper: ") || !strings.Contains(err.Error(), bad.words) {
+					t.Fatalf("%v, call %d: %v", bad.words, n+1, err)
+				}
+			}
+		}
+	}
+	after, _ := os.ReadFile(p)
+	afterC, _ := os.ReadFile(c)
+	if _, err := os.Stat(inbox); string(after) != string(before) || string(afterC) != string(beforeC) || err == nil || beside(t, p) != "log.json" {
+		t.Fatalf("something was written: %s", beside(t, p))
+	}
+	for _, fine := range []any{int64(1)<<53 - 1, -(int64(1)<<53 - 1), 1.5, 1e-7, deepValue(100)} {
+		if _, err := Request(p, r, "agent:a", "note", "notes", fine, ts(3)); err != nil {
+			t.Fatalf("%v: %v", fine, err)
+		}
+	}
+	if v := Audit(p, r); !v.Ok {
+		t.Fatal(v)
+	}
+}
+
+// K3, the act result: the effect has run, so the request is done; the note says why the result is not there.
+func TestAResultNoLogMayHoldIsRecordedAsANoteAndTheRequestIsDone(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	for n, bad := range badValues() {
+		rid, _ := Request(p, r, "agent:a", fmt.Sprintf("note %d", n), "notes", nil, ts(0))
+		out, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) { return bad.value, nil }, ts(1))
+		log := mustLoad(t, p)
+		detail, _ := log[len(log)-1].Entry.(map[string]any)["detail"].(map[string]any)
+		kept, _ := detail["result"].(map[string]any)
+		note, _ := kept["result_not_recorded"].(string)
+		if err != nil || !out.Ok || statusOf(t, p, r, rid) != "done" || !strings.Contains(note, bad.words) {
+			t.Fatalf("%v: %v %+v %q", bad.words, err, out, note)
+		}
+	}
+	if v := Audit(p, r); !v.Ok {
+		t.Fatal(v)
+	}
+}
+
+// K3, slips.
+func TestASlipHoldingSuchAValueIsRefusedWithANote(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	os.MkdirAll(inbox, 0o755)
+	texts := [][2]string{{"NaN", "not a slip"}, {"Infinity", "not a slip"}, {"9007199254740993", "whole number beyond"}, {"1e300", "whole number beyond"},
+		{strings.Repeat("[", 150) + "1" + strings.Repeat("]", 150), "nested more than 100"}, {strings.Repeat("[", 5000) + "1" + strings.Repeat("]", 5000), "nested more than 100"}}
+	for n, text := range texts {
+		os.WriteFile(filepath.Join(inbox, fmt.Sprintf("%016d.json", n)), []byte(`{"who":"agent","what":"w","rule":"notes","data":`+text[0]+`,"asked_at":"`+ts(0)+`"}`), 0o644)
+	}
+	good, _ := Submit(inbox, "agent:a", "a good one", "notes", map[string]any{"n": int64(1)<<53 - 1}, ts(0))
+	report, err := Ingest(p, r, inbox, nil, ts(1))
+	if err != nil || len(report.Taken) != 1 || report.Taken[0].Slip != good || len(mustLoad(t, p)) != 1 || len(report.Refused) != len(texts) {
+		t.Fatalf("%v %+v", err, report)
+	}
+	for n, refusal := range report.Refused {
+		if !strings.Contains(refusal.Reason, texts[n][1]) {
+			t.Fatalf("slip %d: %q, want %q", n, refusal.Reason, texts[n][1])
+		}
+	}
+	left, _ := os.ReadDir(inbox)
+	for _, e := range left {
+		if !strings.HasSuffix(e.Name(), ".refused.json") {
+			t.Fatalf("left in the inbox: %s", e.Name())
+		}
+	}
+}
+
+// K3, loading. A log Python wrote before 6 Dec 2026 can hold such a number. Until then this keeper called it cut.
+func TestALogThatAlreadyHoldsSuchAValueIsRefusedInPlainWords(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	Request(p, r, "agent:a", "note", "notes", map[string]any{"n": 1234567}, ts(0))
+	good, _ := os.ReadFile(p)
+	for _, c := range [][2]string{{"9007199254740993", "record 0: a whole number beyond"}, {strings.Repeat("[", 300) + "1" + strings.Repeat("]", 300), "record 0: data nested more than 100"}} {
+		before := strings.Replace(string(good), "1234567", c[0], 1)
+		os.WriteFile(p, []byte(before), 0o644)
+		_, e1 := Load(p)
+		_, e2 := Request(p, r, "agent:a", "another", "notes", nil, ts(1))
+		v := Audit(p, r)
+		after, _ := os.ReadFile(p)
+		if e1 == nil || e2 == nil || !strings.Contains(e1.Error(), c[1]) || !strings.Contains(e2.Error(), c[1]) || v.Ok || !strings.Contains(v.Reason, c[1]) || string(after) != before {
+			t.Fatalf("%s: load %v, request %v, audit %+v", c[1], e1, e2, v)
+		}
+	}
+}
+
+// K4 (a). Until 6 Dec 2026 the owner was host name and pid: two containers sharing a folder, with
+// the same host name, each took the other's live lock for a dead one and cleared it.
+func TestAnOwnerInAnotherPidNamespaceIsNotJudgedAndItsLockIsNeverCleared(t *testing.T) {
+	if nsHere() == "" {
+		t.Skip("this system does not say which pid namespace a process is in")
+	}
+	p, r := fresh(t), rules(t)
+	rid, _ := Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	marker := p + ".running." + rid[:16]
+	otherOwner(t, p+".lock", deadPid(t), "x", "pid:[1]")
+	otherOwner(t, marker, deadPid(t), "x", "pid:[1]")
+	if o := LockOwner(p); o == nil || o.Alive != nil || ClearDeadLock(p) || Running(p, rid) != nil {
+		t.Fatalf("an owner in another namespace was judged: %+v", o)
+	}
+	if _, err := os.Stat(p + ".lock"); err != nil {
+		t.Fatal("the lock was removed")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the marker was removed")
+	}
+	otherOwner(t, p+".lock", deadPid(t), "x", nsHere()) // the same namespace as this process: judged by its pid, as before
+	if o := LockOwner(p); o == nil || o.Alive == nil || *o.Alive || !ClearDeadLock(p) {
+		t.Fatalf("a dead owner in this namespace: %+v", o)
+	}
+	var seen map[string]any
+	Update(p, func(log []chain.Link) ([]chain.Link, error) {
+		data, _ := os.ReadFile(p + ".lock")
+		json.Unmarshal(data, &seen)
+		return log, nil
+	})
+	if token, _ := seen["token"].(string); seen["ns"] != nsHere() || len(token) != 32 {
+		t.Fatalf("the lock said %v", seen)
+	}
+}
+
+// K4 (b). Until 6 Dec 2026 the state of the first thread was read: it says Z, a zombie, while the
+// other threads of the process run, so a live writer's lock was cleared.
+func TestALiveProcessWhoseFirstThreadHasEndedIsNotDead(t *testing.T) {
+	if _, err := os.Stat("/proc/self/task"); err != nil {
+		t.Skip("no /proc here")
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3 here to make such a process")
+	}
+	p := fresh(t)
+	child := exec.Command(python, "-c", "import ctypes, os, threading, time\ndef work():\n    time.sleep(60)\n    os._exit(0)\nthreading.Thread(target=work).start()\nctypes.CDLL(None).pthread_exit(None)\n")
+	if err := child.Start(); err != nil {
+		t.Skip("could not start it: " + err.Error())
+	}
+	defer func() { child.Process.Kill(); child.Wait() }()
+	first := func() string {
+		data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", child.Process.Pid))
+		if i := strings.LastIndex(string(data), ")"); i >= 0 && len(strings.Fields(string(data)[i+1:])) > 0 {
+			return strings.Fields(string(data)[i+1:])[0]
+		}
+		return ""
+	}
+	for tries := 0; first() != "Z"; tries++ { // until the system shows the first thread as ended
+		if tries > 2000 {
+			t.Skip("the first thread did not end here")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	host, _ := os.Hostname()
+	os.WriteFile(p+".lock", []byte(`{"pid":`+strconv.Itoa(child.Process.Pid)+`,"host":"`+host+`","at":"`+ts(0)+`"}`), 0o600)
+	if o := LockOwner(p); o == nil || o.Alive == nil || !*o.Alive || ClearDeadLock(p) {
+		t.Fatalf("a live process counted as dead: %+v", o)
+	}
+	if _, err := os.Stat(p + ".lock"); err != nil {
+		t.Fatal("the lock of a live writer was cleared")
+	}
+}
+
+// K4 (c). Until 6 Dec 2026 a writer whose lock had been cleared or deleted while it was alive still
+// renamed its file over the log, and its release removed the lock of the writer after it.
+func TestAWriterWhoseLockWasTakenAwaySavesNothingAndLeavesTheOtherLock(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	first, _ := Request(p, r, "agent:a", "first", "notes", nil, ts(0))
+	before, _ := os.ReadFile(p)
+	_, err := Update(p, func(log []chain.Link) ([]chain.Link, error) {
+		os.Remove(p + ".lock")                                            // someone deleted the lock of this live writer ...
+		otherOwner(t, p+".lock", os.Getpid(), "another-holder", nsHere()) // ... and another writer took it
+		return gate.Start(r, log, first, ts(1))
+	})
+	after, _ := os.ReadFile(p)
+	if err == nil || !strings.Contains(err.Error(), "was taken from this writer before it saved") || string(after) != string(before) {
+		t.Fatalf("the writer saved, or said: %v", err)
+	}
+	if tokenIn(p+".lock") != "another-holder" || beside(t, p) != "log.json,log.json.lock" {
+		t.Fatalf("the other writer's lock: %q; beside: %s", tokenIn(p+".lock"), beside(t, p))
+	}
+}
+
+// K5. Until 6 Dec 2026 a clearer that found a dead clearer's file removed whatever stood at that
+// name and took it. This is the moment between its look and its removal: another clearer has taken
+// the dead one's place meanwhile. The dead clearer's file is a pipe here, so that the keeper's read
+// of it ends only when the other clearer has done that.
+func TestTwoClearersCannotBothTakeOverADeadClearersFile(t *testing.T) {
+	p := fresh(t)
+	clearing := p + ".lock.clearing"
+	otherOwner(t, p+".lock", deadPid(t), "dead-writer", nsHere())
+	if err := syscall.Mkfifo(clearing, 0o600); err != nil {
+		t.Skip("no named pipes here: " + err.Error())
+	}
+	host, _ := os.Hostname()
+	dead, _ := json.Marshal(map[string]any{"pid": deadPid(t), "host": host, "at": ts(0), "ns": nsHere(), "token": "dead-clearer"})
+	other := make(chan error, 1)
+	go func() {
+		pipe, err := os.OpenFile(clearing, os.O_WRONLY, 0) // waits until the keeper opens it to read
+		if err != nil {
+			other <- err
+			return
+		}
+		pipe.Write(dead)
+		os.Remove(clearing) // the other clearer removed the dead one's file ...
+		live, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "host": host, "at": ts(0), "ns": nsHere(), "token": "the-other-clearer"})
+		err = os.WriteFile(clearing, live, 0o600) // ... and made its own: it is at work now
+		pipe.Close()                              // only now does the keeper's read of the dead one's file end
+		other <- err
+	}()
+	cleared := ClearDeadLock(p)
+	if err := <-other; err != nil {
+		t.Fatal(err)
+	}
+	if cleared || tokenIn(clearing) != "the-other-clearer" || tokenIn(p+".lock") != "dead-writer" || beside(t, p) != "log.json,log.json.lock,log.json.lock.clearing" {
+		t.Fatalf("cleared %v; the clearer's file says %q, the lock %q; beside: %s", cleared, tokenIn(clearing), tokenIn(p+".lock"), beside(t, p))
+	}
+	otherOwner(t, clearing, deadPid(t), "dead-clearer", nsHere()) // a clearer that is alone still takes a dead one's place
+	if !ClearDeadLock(p) || beside(t, p) != "log.json" {
+		t.Fatalf("a dead clearer's file stopped the clearing; beside: %s", beside(t, p))
+	}
+}
+
+// K6, K11 (viii). Until 6 Dec 2026 the sweep judged `<log>.tmp.<pid>.<hex>` by the pid alone and
+// deleted the temporary file of a live writer on another machine; `<log>.new.*` was never swept;
+// and a stray `<log>.running.<x>` made ClearDeadLock panic.
+func TestTheSweepRemovesOnlyFilesMadeOnThisHostAndNamespace(t *testing.T) {
+	p := fresh(t)
+	dead, tag := strconv.Itoa(deadPid(t)), tagHere()
+	elsewhere := []string{"log.json.tmp." + dead + ".abcdef12.00000000", "log.json.lock." + dead + ".abcdef12.00000000", "log.json.tmp." + dead + ".abcdef12",
+		"log.json.running.bak", "log.json.running.0123456789abcdef.x"}
+	ours := []string{"log.json.tmp." + dead + ".abcdef12." + tag, "log.json.new." + dead + ".abcdef12." + tag, "log.json.lock." + dead + ".abcdef12." + tag,
+		"log.json.running.0123456789abcdef." + dead + ".abcdef12." + tag}
+	alive := "log.json.new." + strconv.Itoa(os.Getpid()) + ".abcdef12." + tag
+	for _, name := range append(append(append([]string{}, elsewhere...), ours...), alive) {
+		os.WriteFile(filepath.Join(filepath.Dir(p), name), nil, 0o600)
+	}
+	if ClearDeadLock(p) { // there is no lock; the sweep ran
+		t.Fatal("cleared a lock that was not there")
+	}
+	want := append([]string{"log.json", alive}, elsewhere...)
+	sort.Strings(want)
+	if got := beside(t, p); got != strings.Join(want, ",") {
+		t.Fatalf("left: %s\nwant: %s", got, strings.Join(want, ","))
+	}
+}
+
+// K8. Until 6 Dec 2026 the error was dropped: the slip was deleted with no note, reported as refused
+// to a file that did not exist, and a temporary file was left in the inbox.
+func TestAFolderAtTheNameOfARefusedNoteSkipsThatSlipAndTheRestAreTaken(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	os.MkdirAll(filepath.Join(inbox, "0000.refused.json", "x"), 0o755)
+	os.WriteFile(filepath.Join(inbox, "0000.json"), []byte("not json"), 0o644)
+	a, _ := Submit(inbox, "agent:a", "one", "notes", nil, ts(0))
+	b, _ := Submit(inbox, "agent:a", "two", "notes", nil, ts(0))
+	for run := 0; run < 2; run++ {
+		report, err := Ingest(p, r, inbox, nil, ts(1))
+		if err != nil || len(report.Refused) != 0 || len(report.Taken) != 2-2*run { // what the report says of the skipped slip: see the last tests
+			t.Fatalf("run %d: %v %+v", run, err, report)
+		}
+		left, _ := os.ReadDir(inbox)
+		if len(left) != 2 || left[0].Name() != "0000.json" || left[1].Name() != "0000.refused.json" {
+			t.Fatalf("run %d: the inbox holds %v", run, left)
+		}
+	}
+	got, want := slipIDs(t, p), []string{a, b}
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("taken: %v", got)
+	}
+}
+
+// K9. Until 6 Dec 2026 one wait for the lock: a writer that held it longer left the request started
+// with the acting process alive. The other writer here lets go after four of those waits, however
+// long the machine takes over them.
+func TestAnOutcomeThatCannotBeSavedAtOnceIsTriedAgain(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	old := Wait
+	Wait = 100 * time.Millisecond
+	defer func() { Wait = old }()
+	rid, _ := Request(p, r, "agent:a", "send it once", "notes", nil, ts(0))
+	effects := 0
+	gone := make(chan struct{})
+	out, err := Act(p, r, rid, func(gate.RequestInfo) (any, error) {
+		effects++
+		otherOwner(t, p+".lock", os.Getpid(), "another-holder", nsHere())
+		go func() {
+			time.Sleep(4 * Wait)
+			os.Remove(p + ".lock")
+			close(gone)
+		}()
+		return "sent", nil
+	}, ts(1))
+	<-gone
+	if err != nil || !out.Ok || out.Result != "sent" || effects != 1 || statusOf(t, p, r, rid) != "done" || beside(t, p) != "log.json" {
+		t.Fatalf("%v %+v, %d effect(s), %s, beside: %s", err, out, effects, statusOf(t, p, r, rid), beside(t, p))
+	}
+}
+
+// K10. Until 6 Dec 2026 Go decided "taken" or "known" by comparing the length of the log with a
+// copy read before the lock was taken. Here another keeper holds the lock when this one comes to
+// the slip, takes the slip in itself, and lets go. The pause gives this keeper time to read its
+// copy and start waiting for the lock; the fixed code gives the right answer however long it takes.
+func TestTakenOrKnownIsDecidedInsideTheLock(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	sid, _ := Submit(inbox, "agent:a", "pay the supplier", "notes", map[string]any{"amount": 5}, ts(0))
+	asked := make(chan struct{})
+	type result struct {
+		report IngestReport
+		err    error
+	}
+	done := make(chan result, 1)
+	otherOwner(t, p+".lock", os.Getpid(), "another-keeper", nsHere())
+	go func() {
+		report, err := Ingest(p, r, inbox, func(Slip) string { close(asked); return "" }, ts(2))
+		done <- result{report, err}
+	}()
+	<-asked
+	time.Sleep(300 * time.Millisecond)
+	log, err := gate.Request(r, mustLoad(t, p), "agent:a", "pay the supplier", "notes", ts(1), map[string]any{"slip": sid, "asked_at": ts(0), "payload": map[string]any{"amount": 5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := chain.Head(log)
+	if err := Save(p, log); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(p + ".lock")
+	got := <-done
+	if got.err != nil || got.report.Known != 1 || len(got.report.Taken) != 0 {
+		t.Fatalf("the slip the other keeper took was reported as %+v (%v); the other keeper's request is %s", got.report, got.err, theirs[:12])
+	}
+	if ids := slipIDs(t, p); len(ids) != 1 {
+		t.Fatalf("the log holds %v", ids)
+	}
+}
+
+// K11 (ii). Until 6 Dec 2026 a log its owner had made 0600 was 0644 after the next save.
+func TestASaveKeepsTheModeOfTheLog(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	os.Chmod(p, 0o600)
+	Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	old := syscall.Umask(0)
+	Request(p, r, "agent:a", "note", "notes", nil, ts(1))
+	syscall.Umask(old)
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+		t.Fatalf("the mode is now %o", st.Mode().Perm())
+	}
+}
+
+// K11 (iii). Until 6 Dec 2026 the first save replaced the link by a regular file, and the file it
+// pointed to kept the old log.
+func TestALogPathThatIsALinkStaysALinkAndTheRealFileIsWritten(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	link := filepath.Join(filepath.Dir(p), "link.json")
+	if err := os.Symlink(p, link); err != nil {
+		t.Skip("no links here: " + err.Error())
+	}
+	rid, _ := Request(link, r, "agent:a", "note", "notes", nil, ts(0))
+	out, err := Act(link, r, rid, func(gate.RequestInfo) (any, error) { return *Running(link, rid), nil }, ts(1))
+	if err != nil || out.Result != true {
+		t.Fatalf("%v %+v", err, out)
+	}
+	if err := Save(link, mustLoad(t, link)); err != nil {
+		t.Fatal(err)
+	}
+	one := false
+	Update(link, func(log []chain.Link) ([]chain.Link, error) {
+		_, err := os.Stat(p + ".lock")
+		a, b := LockOwner(link), LockOwner(p)
+		one = err == nil && a != nil && b != nil && a.Pid == os.Getpid() && b.Pid == os.Getpid()
+		return log, nil
+	})
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 || len(mustLoad(t, p)) != 3 || len(mustLoad(t, link)) != 3 || !one || beside(t, p) != "link.json,log.json" {
+		t.Fatalf("link still a link %v, records %d, one lock %v, beside: %s", fi.Mode()&os.ModeSymlink != 0, len(mustLoad(t, p)), one, beside(t, p))
+	}
+}
+
+// K11 (iv). Until 6 Dec 2026 Go matched the names in the file whatever their case, so it read as a
+// log, and wrote on, a file the other two keepers refuse.
+func TestLoadRefusesNamesInTheWrongCase(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	good, _ := os.ReadFile(p)
+	for _, c := range [][2]string{{`"log"`, `"LOG"`}, {`"head"`, `"HEAD"`}, {`"head"`, `"Head"`}, {`"entry"`, `"Entry"`}, {`"seal"`, `"SEAL"`}} {
+		before := strings.Replace(string(good), c[0], c[1], 1)
+		os.WriteFile(p, []byte(before), 0o644)
+		_, e1 := Load(p)
+		_, e2 := Request(p, r, "agent:a", "another", "notes", nil, ts(1))
+		after, _ := os.ReadFile(p)
+		// A record with no "entry" is not seen by Load, which checks the head, in any of the three
+		// keepers; the audit, and so every write, refuses it.
+		if (e1 == nil && c[0] != `"entry"`) || e2 == nil || Audit(p, r).Ok || string(after) != before {
+			t.Fatalf("%s for %s: load %v, request %v", c[1], c[0], e1, e2)
+		}
+	}
+	os.WriteFile(p, good, 0o644)
+	if _, err := Load(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// K11 (v). Until 6 Dec 2026 any request whose data said {"slip": <id>} made that slip vanish as
+// "known" before it was ever taken.
+func TestOnlyARequestMadeFromTheSlipMakesItKnown(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	sid, _ := Submit(inbox, "agent:a", "pay the supplier", "notes", map[string]any{"amount": 5}, ts(0))
+	Request(p, r, "agent:m", "nothing to see", "notes", map[string]any{"slip": sid}, ts(1))
+	Request(p, r, "agent:m", "nothing to see", "notes", map[string]any{"slip": sid, "asked_at": ts(0), "payload": map[string]any{"amount": 5}}, ts(1))
+	report, err := Ingest(p, r, inbox, nil, ts(2))
+	if err != nil || len(report.Taken) != 1 || report.Taken[0].Slip != sid || report.Known != 0 || len(mustLoad(t, p)) != 3 {
+		t.Fatalf("%v %+v", err, report)
+	}
+	Submit(inbox, "agent:a", "pay the supplier", "notes", map[string]any{"amount": 5}, ts(0)) // it comes round again
+	if again, err := Ingest(p, r, inbox, nil, ts(3)); err != nil || again.Known != 1 || len(again.Taken) != 0 || len(again.Refused) != 0 {
+		t.Fatalf("again: %v %+v", err, again)
+	}
+}
+
+// K11 (vi). Until 6 Dec 2026 a slip of any size was taken, and every later write paid for it.
+func TestASlipLargerThan1MBIsRefusedWithANote(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	os.MkdirAll(inbox, 0o755)
+	big := strings.Repeat("x", 1<<20)
+	if _, err := Submit(inbox, "agent:a", big, "notes", nil, ts(0)); err == nil || !strings.Contains(err.Error(), "a slip larger than 1 MB") {
+		t.Fatalf("submit: %v", err)
+	}
+	if left, _ := os.ReadDir(inbox); len(left) != 0 {
+		t.Fatalf("submit left %v", left)
+	}
+	slip := Slip{"agent:a", big, "notes", nil, ts(0)}
+	id, _ := hash.Hash(slip.value())
+	body, _ := json.Marshal(slip.value())
+	os.WriteFile(filepath.Join(inbox, id[:16]+".json"), body, 0o644)
+	report, err := Ingest(p, r, inbox, nil, ts(1))
+	if err != nil || len(report.Refused) != 1 || report.Refused[0].Reason != "a slip larger than 1 MB is not taken" || len(mustLoad(t, p)) != 0 {
+		t.Fatalf("%v %+v", err, report)
+	}
+	if note, _ := os.ReadFile(report.Refused[0].File); !strings.Contains(string(note), `"slip": null`) {
+		t.Fatalf("the note: %.80s", note)
+	}
+}
+
+// K11 (vii). The rule, the same in the three: a text that is not empty refuses the slip, with that
+// reason; nothing, or an empty text, takes it. (Python and TypeScript differed until 6 Dec 2026;
+// Go, where accept can only give a text, already did this.)
+func TestAcceptRefusesWithAReasonAndTakesWithAnEmptyText(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	Submit(inbox, "agent:a", "note 0", "notes", nil, ts(0))
+	Submit(inbox, "agent:b", "note 1", "notes", nil, ts(0))
+	report, err := Ingest(p, r, inbox, func(s Slip) string {
+		if s.Who == "agent:b" {
+			return "not today"
+		}
+		return ""
+	}, ts(1))
+	if err != nil || len(report.Taken) != 1 || len(report.Refused) != 1 || report.Refused[0].Reason != "not today" {
+		t.Fatalf("%v %+v", err, report)
+	}
+}
+
+// K11 (x). Until 6 Dec 2026 every error but three known sentences was a reason to refuse the slip,
+// so a lock that could not be made refused a good slip for good. Here the name of the log is so
+// long that the lock's own file cannot be made beside it.
+func TestALockThatCannotBeMadeDoesNotRefuseAGoodSlip(t *testing.T) {
+	short, r := fresh(t), rules(t)
+	p := filepath.Join(filepath.Dir(short), strings.Repeat("l", 245)+".json")
+	if err := os.Rename(short, p); err != nil {
+		t.Skip("no such long names here: " + err.Error())
+	}
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	sid, _ := Submit(inbox, "agent:a", "note", "notes", nil, ts(0))
+	report, err := Ingest(p, r, inbox, nil, ts(1))
+	if err == nil || !strings.Contains(err.Error(), "cannot take the lock") || len(report.Refused) != 0 {
+		t.Fatalf("%v %+v", err, report)
+	}
+	if left, _ := os.ReadDir(inbox); len(left) != 1 || left[0].Name() != sid[:16]+".json" {
+		t.Fatalf("the inbox holds %v", left)
+	}
+	os.Rename(p, short)
+	if report, err := Ingest(short, r, inbox, nil, ts(2)); err != nil || len(report.Taken) != 1 || report.Taken[0].Slip != sid {
+		t.Fatalf("afterwards: %v %+v", err, report)
+	}
+}
+
+// The record brick refuses text that is not valid Unicode (6 Dec 2026); the keeper passes it on as
+// its own error and writes nothing.
+func TestWhatTheBricksBelowRefuseComesBackAsAnError(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	for _, data := range []any{map[string]any{"a\xff": 1, "a\xfe": 2}, func() {}, map[string]any{"c": make(chan int)}} {
+		if _, err := Request(p, r, "agent:a", "note", "notes", data, ts(0)); err == nil {
+			t.Fatalf("%T was accepted", data)
+		}
+	}
+	if len(mustLoad(t, p)) != 0 || beside(t, p) != "log.json" {
+		t.Fatalf("something was written: %s", beside(t, p))
+	}
+}
+
+// ---- the tests below reach the keeper through names that are new on 6 Dec 2026 (OutcomeWait, and
+// the clock, sleep and syncFile it now goes through), so they cannot be built against older code ----
+
+// K9. The one other way a request stays started: say it in plain words, and leave no marker. The
+// clock here moves only when the keeper waits.
+func TestAnOutcomeThatCanNeverBeSavedSaysTheEffectRan(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	now := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	oldClock, oldSleep := clock, sleep
+	clock, sleep = func() time.Time { return now }, func(d time.Duration) { now = now.Add(d) }
+	defer func() { clock, sleep = oldClock, oldSleep }()
+	for n, how := range []string{"returns", "fails", "panics"} {
+		rid, _ := Request(p, r, "agent:a", fmt.Sprintf("send it once %d", n), "notes", nil, ts(0))
+		effects, began := 0, now
+		effect := func(gate.RequestInfo) (any, error) {
+			effects++
+			otherOwner(t, p+".lock", os.Getpid(), "another-holder", nsHere())
+			switch how {
+			case "fails":
+				return nil, errors.New("no route")
+			case "panics":
+				panic("no route")
+			}
+			return "sent", nil
+		}
+		_, err := Act(p, r, rid, effect, ts(1))
+		if err == nil || !strings.Contains(err.Error(), "the effect ran and its outcome is not recorded") || !strings.Contains(err.Error(), "locked by another writer") {
+			t.Fatalf("%s: %v", how, err)
+		}
+		if waited := now.Sub(began); waited < OutcomeWait || waited > OutcomeWait+10*time.Second || effects != 1 {
+			t.Fatalf("%s: waited %v with %d effect(s)", how, waited, effects)
+		}
+		os.Remove(p + ".lock")
+		if run := Running(p, rid); statusOf(t, p, r, rid) != "started" || run == nil || *run || beside(t, p) != "log.json" {
+			t.Fatalf("%s: %s, beside: %s", how, statusOf(t, p, r, rid), beside(t, p))
+		}
+		if _, err := Act(p, r, rid, effect, ts(2)); err == nil || !strings.Contains(err.Error(), "will not be run again") {
+			t.Fatalf("%s, a second act: %v", how, err)
+		}
+		if _, err := Resolve(p, r, rid, "person:ops", "it was sent", "", ts(3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// K8, what the report says: the slip that was left in place is listed as skipped, with the reason.
+func TestASlipWhoseNoteCannotBeWrittenIsReportedAsSkipped(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	os.MkdirAll(filepath.Join(inbox, "0000.refused.json", "x"), 0o755)
+	os.WriteFile(filepath.Join(inbox, "0000.json"), []byte("not json"), 0o644)
+	report, err := Ingest(p, r, inbox, nil, ts(1))
+	if err != nil || len(report.Skipped) != 1 || report.Skipped[0].File != filepath.Join(inbox, "0000.json") || len(report.Refused) != 0 ||
+		!strings.Contains(report.Skipped[0].Reason, "could not be written") || !strings.Contains(report.Skipped[0].Reason, "not a slip") {
+		t.Fatalf("%v %+v", err, report)
+	}
+}
+
+// K11 (i). Until 6 Dec 2026 only the log's new file was synced: not the folder after the rename,
+// and not a slip or a refused note at all.
+func TestTheFolderIsSyncedAfterARenameAndSlipsAndNotesAreSynced(t *testing.T) {
+	p, r := fresh(t), rules(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	var synced []string
+	old := syncFile
+	syncFile = func(f *os.File) error {
+		kind := "file"
+		if st, err := f.Stat(); err == nil && st.IsDir() {
+			kind = "folder"
+		}
+		synced = append(synced, kind)
+		return old(f)
+	}
+	defer func() { syncFile = old }()
+	seen := []string{}
+	next := func() { seen = append(seen, strings.Join(synced, ",")); synced = nil }
+	Request(p, r, "agent:a", "note", "notes", nil, ts(0))
+	next()
+	Submit(inbox, "agent:a", "note", "notes", nil, ts(0))
+	next()
+	os.WriteFile(filepath.Join(inbox, "0000.json"), []byte("not a slip"), 0o644)
+	Ingest(p, r, inbox, func(Slip) string { return "not today" }, ts(1))
+	next()
+	Init(p + ".second")
+	next()
+	if got := strings.Join(seen, " | "); got != "file,folder | file,folder | file,folder,file,folder | file,folder" {
+		t.Fatalf("synced: %s", got)
 	}
 }
