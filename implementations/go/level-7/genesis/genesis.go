@@ -191,8 +191,12 @@ func decomposeSpec(spec string, known map[string]bool) []Subsystem {
 
 	var subsystems []Subsystem
 	for _, part := range parts {
+		// A sentence is a subsystem when it holds a word (a letter or a digit), however short.
+		// (6 Dec 2026: a sentence of three bytes or fewer was dropped, so the specs "CRM", "API"
+		// and "CRM.\nETL." were refused as having no subsystem, and a longer sentence of signs
+		// only, "----", was one.)
 		section := strings.TrimSpace(part)
-		if len(section) < 4 {
+		if !strings.ContainsFunc(section, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
 			continue
 		}
 

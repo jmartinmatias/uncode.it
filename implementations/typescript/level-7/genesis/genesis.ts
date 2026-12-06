@@ -116,8 +116,11 @@ export function initialPrimitives(analysis: DomainAnalysis): string[] {
 }
 
 function decomposeSpec(spec: string, knownSet: Set<string>): Subsystem[] {
-  // Parse domain spec into subsystems by splitting on sections/sentences
-  const sections = spec.split(/[.\n]+/).map(s => s.trim()).filter(s => s.length > 3)
+  // Parse domain spec into subsystems by splitting on sections/sentences. A sentence is a subsystem
+  // when it holds a word (a letter or a digit), however short. (6 Dec 2026: a sentence of three
+  // characters or fewer was dropped, so the specs "CRM", "API" and "CRM.\nETL." were refused as
+  // having no subsystem, and a longer sentence of signs only, "----", was one.)
+  const sections = spec.split(/[.\n]+/).map(s => s.trim()).filter(s => /[\p{L}\p{N}]/u.test(s))
 
   return sections.map(section => {
     const words = section.toLowerCase().split(/[\s\-_,]+/)

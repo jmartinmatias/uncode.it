@@ -133,7 +133,7 @@ type SafetyConfig struct {
 	MaxDuration    time.Duration // max time per task
 	AllowedTools   []string      // tool allowlist (empty = all)
 	ForbiddenTools []string      // tool denylist
-	MaxRetries     int           // tries after a failed call of a tool (added 29 Nov 2026)
+	MaxRetries     int           // tries after a failed call of a tool (added 29 Nov 2026); 0 unless set, in all three languages since 6 Dec 2026
 }
 
 // Config configures an Agent.

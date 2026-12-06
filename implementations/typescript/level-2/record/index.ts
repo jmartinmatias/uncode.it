@@ -16,7 +16,8 @@ export interface DecisionRecord {
   readonly detail: unknown;
 }
 export interface Check { ok: boolean; at: number; reason: '' | 'broken link' | 'not a record' | 'time goes backwards' }
-export interface Receipt { count: number; head: string; from: string | null; to: string | null }
+/** `records` is there only when the log holds entries that are not records: how many are records. */
+export interface Receipt { count: number; head: string; from: string | null; to: string | null; records?: number }
 
 export const FIELDS = ['detail', 'rule', 'what', 'when', 'who'];
 const WHEN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
@@ -25,15 +26,35 @@ const isText = (x: unknown): x is string => typeof x === 'string' && x.length > 
 /** UTC time as text in one fixed shape, 2026-11-22T10:00:00Z, so that text order is time order. */
 export const isWhen = (x: unknown): x is string => typeof x === 'string' && WHEN.test(x);
 
-export function isRecord(x: unknown): x is DecisionRecord {
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** False when x is, or holds anywhere inside it (a list item, an object's key or value), text with a lone
+ * surrogate: half of a pair, which is not a character. (6 Dec 2026: such text was let in. Level 0 hash
+ * reads every lone surrogate as U+FFFD, so two different texts sealed alike and one could be swapped for
+ * the other unseen, and Go's JSON reader rewrites it, so one log got two verdicts. hash keeps that rule to
+ * go on checking old logs; a new record may not hold such text.) */
+function validUnicode(x: unknown, seen: Set<object> = new Set()): boolean {
+  if (typeof x === 'string') return !LONE.test(x);
+  if (typeof x !== 'object' || x === null) return true;
+  if (seen.has(x)) return true; // a value that holds itself: hash refuses it later, there is no new text in it
+  seen.add(x);
+  if (Array.isArray(x)) return x.every((v) => validUnicode(v, seen));
+  return Object.entries(x).every(([k, v]) => validUnicode(k) && validUnicode(v, seen));
+}
+
+function hasShape(x: unknown): x is DecisionRecord {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) return false;
   const r = x as Record<string, unknown>;
   return Object.keys(r).sort().join() === FIELDS.join() && isText(r.who) && isText(r.what) && isText(r.rule) && isWhen(r.when);
 }
 
+export function isRecord(x: unknown): x is DecisionRecord {
+  return hasShape(x) && validUnicode(x);
+}
+
 export function make(who: string, what: string, rule: string, when: string, detail: unknown = null): DecisionRecord {
   const r = { who, what, rule, when, detail };
-  if (!isRecord(r)) throw new Error('record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z');
+  if (!hasShape(r)) throw new Error('record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z');
+  if (!validUnicode(r)) throw new Error('record: text that is not valid Unicode (a lone surrogate) cannot be recorded');
   return r;
 }
 
@@ -41,8 +62,18 @@ export function make(who: string, what: string, rule: string, when: string, deta
  * through the chain directly may (29 Nov 2026: TypeScript read a time out of whatever was there, Python
  * crashed, Go and Rust used none; now all take its records only). */
 const records = (log: Chain): DecisionRecord[] => entries(log).filter(isRecord);
-/** The time of the last record in the log, '' when it has none: a record is never dated before it. */
-const lastWhen = (log: Chain): string => { const rs = records(log); return rs.length ? rs[rs.length - 1].when : ''; };
+/** The time of the last record in the log, '' when it has none: a record is never dated before it. Found by
+ * walking back from the end and stopping at the first record. (6 Dec 2026: since 29 Nov every add put the
+ * whole log through isRecord to find it, so building a log took time that grew with the square of its
+ * length: 8000 adds took 14 seconds.) */
+const lastWhen = (log: Chain): string => {
+  for (let i = log.length - 1; i >= 0; i--) {
+    const link = log[i];
+    const entry = link && typeof link === 'object' ? link.entry : undefined;
+    if (isRecord(entry)) return entry.when;
+  }
+  return '';
+};
 
 /** A new log with the record on the end. Refused: not a record, or dated before the last one. */
 export function add(log: Chain, r: unknown): Chain {
@@ -73,11 +104,15 @@ export function by(log: Chain, field: string, value: unknown): DecisionRecord[] 
   return records(log).filter((e) => field in e && hash((e as unknown as Record<string, unknown>)[field]) === want);
 }
 
-/** What to hand to a third party: how many records, from when to when, and the head. */
+/** What to hand to a third party: how many entries, from when to when, and the head. When the log holds
+ * entries that are not records, `records` says how many are (6 Dec 2026: the receipt gave no sign of them;
+ * a log of records only has no such field, so its receipt hashes as before). */
 export const receipt = (log: Chain): Receipt => {
   const rs = records(log);
-  return { count: log.length, head: log.length ? head(log) : GENESIS,
+  const out: Receipt = { count: log.length, head: log.length ? head(log) : GENESIS,
     from: rs.length ? rs[0].when : null, to: rs.length ? rs[rs.length - 1].when : null };
+  if (rs.length !== log.length) out.records = rs.length;
+  return out;
 };
 
 export default { FIELDS, isWhen, isRecord, make, add, check, by, receipt };

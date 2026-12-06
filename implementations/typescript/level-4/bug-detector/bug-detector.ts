@@ -64,7 +64,9 @@ export interface BugDetectorOptions {
   onRecovery?: (alert: Alert) => void
   /** The clock, in ms (added 29 Nov 2026). */
   now?: () => number
-  /** Clean readings in a row before the health is healthy again (added 29 Nov 2026; it was 3, fixed). */
+  /** Clean readings in a row before the health is healthy again, 3 by default (added 29 Nov 2026;
+   * it was 3, fixed. The default was then made 1 as in Python and Go; on 6 Dec 2026 all three went
+   * to 3: the spec says "for N consecutive readings", and one clean reading is not yet a recovery). */
   recoveryReadings?: number
 }
 
@@ -123,7 +125,7 @@ export function bugDetector(
     onStateChange,
     onRecovery,
     now: clock = Date.now,
-    recoveryReadings = 1,
+    recoveryReadings = 3,
   } = options
 
   const cbThreshold = cbOptions?.threshold ?? 10
@@ -294,12 +296,19 @@ export function bugDetector(
   function evaluateRules(reading: ProbeResult, t: number): void {
     const alerts: DetectionRule[] = []
     const recoveries: DetectionRule[] = []
+    let unknown = false // a warning or critical rule could not be checked on this reading
     for (const rule of [..._rules]) {
+      // A check that throws says nothing about the reading: its error is emitted and the rule stays
+      // exactly as it was, active or not, with its streak, its window and its cooldown. (6 Dec 2026:
+      // it counted as "no anomaly", so an active rule recovered and the health improved because the
+      // check itself had broken.)
       let isAnomaly: boolean
       try {
         isAnomaly = Boolean(rule.check(reading))
-      } catch {
-        isAnomaly = false
+      } catch (e) {
+        unknown = unknown || rule.severity === 'critical' || rule.severity === 'warn'
+        emitterInst.emit('error', e instanceof Error ? e : new Error(String(e)))
+        continue
       }
       if (isAnomaly) emitterInst.emit('anomaly', { rule: rule.name, reading })
       const streak = isAnomaly ? (_consecutiveCounts.get(rule.name) ?? 0) + 1 : 0
@@ -332,7 +341,9 @@ export function bugDetector(
     const active = _rules.filter((r) => _activeAlerts.get(r.name) ?? false)
     const critical = active.some((r) => r.severity === 'critical')
     const warn = active.some((r) => r.severity === 'warn')
-    _consecutiveClean = critical || warn ? 0 : _consecutiveClean + 1
+    // A reading on which a warning or critical rule could not be checked is not known to be clean:
+    // it does not count towards the recovery, and does not undo the count either.
+    _consecutiveClean = critical || warn ? 0 : _consecutiveClean + (unknown ? 0 : 1)
     if (critical) setHealth('critical')
     else if (warn) setHealth('degraded')
     else if (_consecutiveClean >= recoveryReadings) setHealth('healthy')

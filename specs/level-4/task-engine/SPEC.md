@@ -86,6 +86,10 @@ many (314), the run going on after a failure (it never ends; the check stops it)
 - **A step gets the workflow's input and its own dependencies' outputs** (TypeScript gave it every output so far). Python keeps its own shape: one dependency's output as it is, several as a dict, none: the workflow's input.
 - **A step's own `retries`, when given, wins over the engine's,** also when it is 0 (Python).
 - **Go: `concurrency` below 1 counts as 1.**
+- **In all three, `retries` below zero counts as none and `concurrency` below 1 counts as 1**
+  (6 Dec 2026, as BUGS rows 216 and 254 chose for other bricks). Before: Go's `WithRetries(-1)` ran
+  no step and `Run` reported no error; Python made no try, for the engine's `retries` and for a
+  step's own; TypeScript failed with "Error: undefined"; Python's `concurrency=0` waited for ever.
 
 ### The holdout scenarios against the code (29 Nov 2026)
 Run against TypeScript: S1, S3, S10 and S11 pass. The others use an API no language has:

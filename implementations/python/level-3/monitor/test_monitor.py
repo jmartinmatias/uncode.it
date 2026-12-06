@@ -413,6 +413,30 @@ class TestFixed29Nov2026:
         m.on('error', errors.append)
         assert isinstance(m.check(), Ok) and m.status() == 'healthy' and len(errors) == 1
 
+    def test_a_check_that_starts_raising_while_breached_leaves_the_threshold_as_it_was(self):
+        # 6 Dec 2026: a check that raised counted as not breached, so a breached threshold sent
+        # 'recovery' and the status went back to healthy because the check itself had broken
+        value, seen = [95], []
+        def high(v):
+            if not isinstance(v, (int, float)):
+                raise TypeError('not a number')
+            return v > 90
+        m = monitor(lambda: value[0], thresholds={
+            'high': Threshold(check=high, severity='critical'),
+            'low': Threshold(check=lambda v: v == 'oops', severity='warning')}, cooldown_ms=0)
+        for name in ('alert', 'recovery'):
+            m.on(name, lambda a, name=name: seen.append(name + ' ' + a['name']))
+        m.on('error', lambda e: seen.append('error'))
+        m.check()
+        assert seen == ['alert high'] and m.status() == 'critical'
+        value[0] = 'oops'
+        m.check()
+        # the error is told, 'high' neither recovers nor alerts again, and the next threshold still runs
+        assert seen == ['alert high', 'error', 'alert low'] and m.status() == 'critical'
+        value[0] = 50
+        m.check()
+        assert seen[3:] == ['recovery high', 'recovery low'] and m.status() == 'healthy'
+
     def test_a_sync_check_of_an_async_probe_is_an_error_not_a_coroutine(self):
         async def probe():
             return 5

@@ -3,6 +3,7 @@ package record
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -64,7 +65,7 @@ func TestLogChecksOutAndReceipt(t *testing.T) {
 	if c := Verify(log); c != (Check{true, -1, ""}) || !Verify(chain.Empty()).Ok {
 		t.Fatalf("check = %+v", c)
 	}
-	if rc := ReceiptOf(log); rc != (Receipt{3, chain.Head(log), t0, t5}) {
+	if rc := ReceiptOf(log); rc != (Receipt{3, chain.Head(log), t0, t5, 3}) {
 		t.Fatalf("receipt = %+v", rc)
 	}
 	if rc := ReceiptOf(chain.Empty()); rc.Count != 0 || rc.Head != chain.Genesis || rc.Value()["from"] != nil {
@@ -162,5 +163,99 @@ func TestALogWithEntriesThatAreNotRecordsUsesItsRecordsOnly(t *testing.T) {
 	lone, _ := chain.Append(chain.Empty(), "free text")
 	if v := ReceiptOf(lone).Value(); v["from"] != nil || v["to"] != nil {
 		t.Fatalf("a log with no record has no times, got %v", v)
+	}
+}
+
+// 6 Dec 2026: a receipt gave no sign that the log held entries that are not records. It now counts
+// the records; as plain data "records" is there only for such a log, so the shared vector stands.
+func TestTheReceiptCountsTheRecordsOnlyWhenSomeEntriesAreNotRecords(t *testing.T) {
+	log, _ := demo(t)
+	if rc := ReceiptOf(log); rc.Records != 3 {
+		t.Fatalf("records = %d", rc.Records)
+	}
+	if _, has := ReceiptOf(log).Value()["records"]; has {
+		t.Fatal("a log of records only must keep the receipt it had")
+	}
+	if _, has := ReceiptOf(chain.Empty()).Value()["records"]; has {
+		t.Fatal("the empty log must keep the receipt it had")
+	}
+	mixed, _ := chain.Append(log, "free text")
+	if rc := ReceiptOf(mixed); rc.Count != 4 || rc.Records != 3 || rc.Value()["records"] != 3 {
+		t.Fatalf("mixed receipt = %+v", rc)
+	}
+	lone, _ := chain.Append(chain.Empty(), "free text")
+	if v := ReceiptOf(lone).Value(); v["records"] != 0 || v["count"] != 1 {
+		t.Fatalf("lone receipt = %v", v)
+	}
+}
+
+func TestTheLastRecordIsFoundBehindEntriesThatAreNotRecords(t *testing.T) {
+	log, _ := demo(t)
+	for _, e := range []any{"free text", map[string]any{"who": "a"}, nil} {
+		log, _ = chain.Append(log, e)
+	}
+	if _, err := Add(log, mk(t, "a", "x", "r", t0, nil)); err != ErrBackwards {
+		t.Fatalf("want ErrBackwards, got %v", err)
+	}
+	if next, err := Add(log, mk(t, "a", "x", "r", t5, nil)); err != nil || len(next) != 7 {
+		t.Fatalf("the same second must be allowed: %v", err)
+	}
+}
+
+// 6 Dec 2026: in Python and TypeScript every add read the whole log to find the time of the last
+// record, so building a log took quadratic time. Go already walked back from the end; this keeps
+// it so. The chain copies the log on every append, so the measure is a ratio against the chain:
+// 4,000 adds may take no more than 3 times as long as 4,000 plain appends of the same records
+// (4,000 and not 20,000 as in Python and TypeScript: under the race detector the chain's own
+// copying makes 20,000 take two minutes).
+func TestBuildingALongLogDoesNotTakeQuadraticTime(t *testing.T) {
+	r := mk(t, "a", "x", "r", t0, nil)
+	clock := func(step func([]chain.Link) ([]chain.Link, error)) time.Duration {
+		log, start := chain.Empty(), time.Now()
+		for i := 0; i < 4000; i++ {
+			next, err := step(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log = next
+		}
+		return time.Since(start)
+	}
+	plain := clock(func(log []chain.Link) ([]chain.Link, error) { return chain.Append(log, r.Value()) })
+	if again := clock(func(log []chain.Link) ([]chain.Link, error) { return chain.Append(log, r.Value()) }); again < plain {
+		plain = again
+	}
+	if adds := clock(func(log []chain.Link) ([]chain.Link, error) { return Add(log, r) }); adds > 3*plain {
+		t.Fatalf("4,000 adds took %v, 4,000 plain appends %v", adds, plain)
+	}
+}
+
+// 6 Dec 2026: hash reads every byte that is not UTF-8 as U+FFFD, so "pay \xff" and "pay \xfe" sealed
+// alike and one could replace the other in a log without Verify noticing.
+func TestTextThatIsNotValidUnicodeIsRefused(t *testing.T) {
+	bad := "pay \xff"
+	for i, a := range []Record{{"a" + bad, "x", "r", t0, nil}, {"a", bad, "r", t0, nil}, {"a", "x", "\xc3", t0, nil},
+		{"a", "x", "r", t0, "note " + bad}, {"a", "x", "r", t0, map[string]any{"k": []any{"deep", map[string]any{"n": bad}}}},
+		{"a", "x", "r", t0, map[string]any{"key" + bad: 1}}} {
+		if _, err := Make(a.Who, a.What, a.Rule, a.When, a.Detail); !errors.Is(err, ErrNotUnicode) {
+			t.Errorf("case %d: Make gave %v", i, err)
+		}
+		if a.Valid() {
+			t.Errorf("case %d: Valid said true", i)
+		}
+		log, _ := demo(t)
+		if _, err := Add(log, a); !errors.Is(err, ErrNotARecord) {
+			t.Errorf("case %d: Add gave %v", i, err)
+		}
+		slipped, _ := chain.Append(log, a.Value())
+		if c := Verify(slipped); c != (Check{false, 3, "not a record"}) {
+			t.Errorf("case %d: Verify gave %+v", i, c)
+		}
+		if rc := ReceiptOf(slipped); rc.Records != 3 || rc.Count != 4 {
+			t.Errorf("case %d: receipt %+v", i, rc)
+		}
+	}
+	if _, err := Make("a", "pay \U0001F600 \ufffd", "r", t0, map[string]any{"é": "ü"}); err != nil {
+		t.Fatalf("valid text was refused: %v", err)
 	}
 }

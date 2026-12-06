@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -339,6 +341,43 @@ func TestAQueryIsCutAt1000Characters(t *testing.T) {
 	for q := range r.searchCache {
 		if len(q) > 1000 {
 			t.Fatalf("a query of %d characters was searched", len(q))
+		}
+	}
+}
+
+// 6 Dec 2026: Go cut words at the space character and - _ , . : ; only, so "email" was not a word
+// of "(email, url)" nor "key" of "Key/value", and a description with a newline or a tab was read
+// differently from Python and TypeScript.
+func TestWordsAreCutAtEveryCharacterThatIsNotALetterOrADigit(t *testing.T) {
+	r := New(Config{})
+	for name, d := range map[string]string{
+		"validator":  "Validates input (email, url) against a schema.",
+		"cache":      "Key/value store with TTL; evicts least-recently-used entries.",
+		"api-client": "HTTP\nclient with\tretries \"quoted\" caf\u00e9+na\u00efve 3x/day [v2]",
+	} {
+		p := prim(name)
+		p.Description = d
+		mustPublish(t, r, p)
+	}
+	names := func(q string) string {
+		got := []string{}
+		for _, e := range r.Find(q) {
+			got = append(got, e.Primitive.Name)
+		}
+		sort.Strings(got)
+		return strings.Join(got, ",")
+	}
+	for want, qs := range map[string][]string{
+		"validator":        {"email", "url", "EMAIL", "(email)"},
+		"cache":            {"key", "value", "ttl", "Recently"},
+		"api-client":       {"http", "client", "retries", "quoted", "caf\u00e9", "na\u00efve", "3x", "day", "v2", "api"},
+		"api-client,cache": {"with"},
+		"":                 {"caf", "/", "()"},
+	} {
+		for _, q := range qs {
+			if got := names(q); got != want {
+				t.Errorf("Find(%q) = %q, want %q", q, got, want)
+			}
 		}
 	}
 }

@@ -98,6 +98,16 @@ are outside the model. The code is tested against these rules.
 - **A breaking check reaches exactly the dependents,** and nobody when nothing would be removed.
 - **`deprecate` is true exactly when an entry of that name was there;** after it every entry of that name is deprecated.
 
+**What a word is (6 Dec 2026).** The words of a name, description, tag or query are its runs of
+letters and digits (Unicode ones, with the marks that belong to a letter, such as an accent written
+apart), in lower case; every other character cuts. Before, Python and TypeScript cut at white space
+and `- _ , . : ;` only, and Go at the space character and those, so "email" was not a word of
+"(email, url)" nor "key" of "Key/value store", and the three disagreed on a description holding a
+newline or a tab. Not changed: a query word still matches whole words only. Matching a query word
+of two or more characters with the start of a longer word ("valid" finding "validator") was asked
+for on 6 Dec 2026 and is held back: the Lean definition (`scripts/registry_diff.py` tests it with
+the tags w7 and w70) says whole words, and it has to change first.
+
 Choices made (29 Nov 2026): a query word matches whole words only ("id" does not match
 "identity"); ties in a search, `list`, `dependents` and `resolve` without a language follow the
 order the entries were first published; `checkBreaking` gives one change for each dependent, with

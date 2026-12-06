@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import time
 
 import pytest
 
@@ -90,7 +91,93 @@ def test_a_log_with_entries_that_are_not_records_uses_its_records_only():
     junk = {"who": "agent:support-1"}
     log = chain.append(chain.append(chain.append(chain.append((), junk), R1), R2), "free text")
     assert r.by(log, "who", "agent:support-1") == [R1]
-    assert r.receipt(log) == {"count": 4, "head": chain.head(log), "from": T0, "to": T5}
+    # (6 Dec 2026: the receipt of such a log now also says how many of its entries are records)
+    assert r.receipt(log) == {"count": 4, "records": 2, "head": chain.head(log), "from": T0, "to": T5}
     with pytest.raises(ValueError, match="time goes backwards"):
         r.add(log, r.make("a", "x", "r", T0))
     assert r.receipt(chain.append((), junk))["from"] is None and r.receipt(chain.append((), junk))["to"] is None
+
+
+def test_the_receipt_counts_the_records_only_when_some_entries_are_not_records():
+    # 6 Dec 2026: a receipt gave no sign that the log held entries that are not records. It now has
+    # `records` for such a log; a log of records only has no such field, so the shared vector stands.
+    assert "records" not in r.receipt(DEMO) and "records" not in r.receipt(())
+    assert r.receipt(chain.append(DEMO, "free text"))["records"] == 3
+    assert r.receipt(chain.append((), "free text")) == {
+        "count": 1, "records": 0, "head": chain.head(chain.append((), "free text")), "from": None, "to": None}
+
+
+def test_the_last_record_is_found_behind_entries_that_are_not_records():
+    # the walk back from the end must pass over any number of non-records and stop at a record
+    log = chain.append(chain.append(chain.append(DEMO, "free text"), {"who": "a"}), None)
+    with pytest.raises(ValueError, match="time goes backwards"):
+        r.add(log, r.make("a", "x", "r", T0))
+    assert len(r.add(log, r.make("a", "x", "r", T5))) == 7
+    assert len(r.add(chain.append((), "free text"), r.make("a", "x", "r", T0))) == 2
+
+
+def test_building_a_long_log_does_not_take_quadratic_time():
+    # 6 Dec 2026: since 29 Nov every add put the whole log through is_record to find the time of the
+    # last record, so 4000 adds took 7 seconds and 20,000 took minutes. The chain itself copies the
+    # log on every append, so the measure is a ratio against the chain: 20,000 adds may take no more
+    # than 3 times as long as 20,000 plain appends of the same records (before: about 100 times).
+    rec = r.make("a", "x", "r", T0)
+
+    def clock(step):
+        log, t0 = (), time.perf_counter()
+        for _ in range(20000):
+            log = step(log)
+        assert len(log) == 20000
+        return time.perf_counter() - t0
+
+    plain = min(clock(lambda log: chain.append(log, dict(rec))) for _ in range(2))
+    assert clock(lambda log: r.add(log, rec)) < 3 * plain
+
+
+LONE = "\ud800"
+
+
+@pytest.mark.parametrize("args", [
+    ("a" + LONE, "x", "r", T0), ("a", "pay " + LONE, "r", T0), ("a", "x", "\udfff", T0),
+    ("a", "x", "r", T0, "note " + LONE), ("a", "x", "r", T0, {"k": ["deep", {"n": LONE}]}),
+    ("a", "x", "r", T0, {"key" + LONE: 1}), ("a", "x", "r", T0, ("in a tuple", LONE))])
+def test_text_that_is_not_valid_unicode_is_refused(args):
+    # 6 Dec 2026: hash reads every lone surrogate as U+FFFD, so "pay \ud800" and "pay \udc00" sealed
+    # alike and one could replace the other in a log without check noticing
+    with pytest.raises(ValueError, match="record: .*not valid Unicode"):
+        r.make(*args)
+
+
+def test_a_value_with_text_that_is_not_valid_unicode_is_not_a_record():
+    bad = {**R1, "what": "pay " + LONE}
+    deep = {**R1, "detail": {"amount": 12.5, "note": [LONE]}}
+    assert not r.is_record(bad) and not r.is_record(deep) and r.is_record({**R1, "what": "pay \U0001F600 \ufffd"})
+    for x in (bad, deep):
+        with pytest.raises(ValueError, match="not a record"):
+            r.add(DEMO, x)
+        assert r.check(chain.append(DEMO, x)) == {"ok": False, "at": 3, "reason": "not a record"}
+    assert r.receipt(chain.append(DEMO, bad))["records"] == 3
+
+
+def test_lunna_refuses_text_that_is_not_valid_unicode_too():
+    # the lunna record cannot hold this test itself: its formatter cannot save a file with a lone
+    # surrogate in it, so the lunna brick is run from here (6 Dec 2026)
+    import json
+    import subprocess
+    import sys
+    lunna = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lunna")
+    if not os.path.exists(os.path.join(lunna, "lunna.py")):
+        pytest.skip("lunna is not here (the installed package holds the Python bricks only)")
+
+    def run(expr):
+        out = subprocess.run([sys.executable, "-B", os.path.join(lunna, "lunna.py"), "eval", expr, "--use",
+                              os.path.join(lunna, "level-2", "record.lunna"), "--json"], capture_output=True, text=True)
+        return json.loads(out.stdout)["value"]
+
+    when = '"2026-11-22T10:00:00Z"'
+    assert "not valid Unicode" in run('try(() => make("a", "pay \\u{d800}", "r", %s, nothing), m => m)' % when)
+    assert "not valid Unicode" in run('try(() => make("a", "x", "r", %s, {"k\\u{dc00}": [1]}), m => m)' % when)
+    bad = '{detail: [{n: "\\u{d800}"}], rule: "r", what: "x", when: %s, who: "a"}' % when
+    assert run("is_record(%s)" % bad) == "false"
+    assert run('try(() => add(demo, %s), m => m)' % bad) == '"record: not a record"'
+    assert run("check(append(demo, %s)).reason" % bad) == '"not a record"'

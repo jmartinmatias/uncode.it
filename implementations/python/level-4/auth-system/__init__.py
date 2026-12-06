@@ -170,6 +170,7 @@ class AuthSystem:
         self._lockout_until: Dict[str, float] = {}
         self._last_failure: Dict[str, float] = {}  # when each name last gave a wrong password
         self._failures_seen = 0
+        self._sessions_opened = 0
         self._now: Callable[[], float] = config.now or time.time
         # Hashed for a user that does not exist, so a wrong name takes as long as a wrong password.
         self._dummy_salt = secrets.token_bytes(16)
@@ -279,17 +280,22 @@ class AuthSystem:
 
     async def refresh(self, session: Session) -> Union[Ok, Err]:
         """Extend a session without re-authentication."""
-        if session.session_id not in self._sessions:
+        # The session is the one the system stored under this id, never the object handed in: until
+        # 6 Dec 2026 the caller's user, roles and expiry were believed, so a holder of any open
+        # session could refresh into one with any roles, or refresh an expired one.
+        stored = self._sessions.get(getattr(session, 'session_id', None))
+        if stored is None:
             return err(AuthError('Session not found', 'SESSION_NOT_FOUND'))
 
-        if self._expired(session):
-            self._sessions.pop(session.session_id, None)
+        if self._expired(stored):
+            self._sessions.pop(stored.session_id, None)
+            self._cache.delete(stored.session_id)
             return err(AuthError('Session expired', 'EXPIRED'))
 
-        new_session = self._create_session(session.user_id, session.roles)
+        new_session = self._create_session(stored.user_id, stored.roles)
         # Remove old session
-        self._sessions.pop(session.session_id, None)
-        self._cache.delete(session.session_id)
+        self._sessions.pop(stored.session_id, None)
+        self._cache.delete(stored.session_id)
 
         self._emitter.emit('refresh', {'old_id': session.session_id, 'new_id': new_session.session_id})
         return ok(new_session)
@@ -378,6 +384,13 @@ class AuthSystem:
         )
         self._sessions[session_id] = session
         self._cache.set(session_id, session)
+        # Every 256 sessions opened, the expired ones are dropped: until 6 Dec 2026 a session went
+        # only when that same session was asked for again, so the table grew with every login.
+        self._sessions_opened += 1
+        if self._sessions_opened % 256 == 0:
+            for sid in [k for k, v in self._sessions.items() if self._expired(v)]:
+                self._sessions.pop(sid, None)
+                self._cache.delete(sid)
         return session
 
     def _track_failure(self, user_id: str) -> None:

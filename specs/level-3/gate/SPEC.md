@@ -85,6 +85,13 @@ Where:
 - No function changes the log it is given.
 - The same steps give the same request id and head in every language.
 
+### A rule that cannot be read is refused (6 Dec 2026)
+A rule's `approval` and `check`, when given, must be true or false. Anything else (`1`, `"true"`,
+`"yes"`, nothing) used to be read as "no", so a rule meant to require an approval required none;
+`request` now refuses with "rule is not well formed", in Python, TypeScript and lunna (Go and Rust
+rules are typed and cannot hold such a value). `needs` keeps its rule, that anything which is not
+a whole number above one means one; Python now reads `2.0` as 2, as TypeScript does.
+
 ## What it does not do
 - **It does not run the action.** `start`, `done` and `fail` record what the requester says. The
   caller must call the gate before acting; nolo does that for every tool and effect.
@@ -98,6 +105,14 @@ Where:
 - **A check is only as good as its command.** The gate records who ran it, what they saw and
   whether it passed. It does not know whether the command tests the right thing. A checker who
   runs a command the requester proposed should read it first.
+- **It does not prove who ASKED, even with keys** (said plainly on 6 Dec 2026, after a security
+  review). A request is not signed: its `who` is what the caller says. "Someone other than the
+  requester" compares names, so an approver with a key can file a request under another name and
+  then approve it alone. The gate's separation of duties holds only when the host program
+  establishes who is asking before it calls `request`. Signing requests is not built.
+- **A later passing check replaces a failed one** (also noted 6 Dec 2026). That is what lets a
+  fix be checked again; it also means that when a rule lists no checkers, any name other than the
+  requester's can record the pass. List the checkers on any rule where that matters.
 - **No roles or thresholds by amount.** A rule says how many people, not "one from finance and one
   from legal", and it does not read the request's data. Use different rules for different sizes.
 

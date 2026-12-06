@@ -759,8 +759,11 @@ def test_a_lock_never_appears_without_its_owner_and_leftovers_of_the_dead_are_sw
     import socket
     dead, me = _dead_pid(), os.getpid()
     folder = os.path.dirname(path)
-    strays = [path + ".lock.%d.abcdef12" % dead, path + ".lock.clearing.%d.12abcdef" % dead]
-    mine = path + ".lock.%d.0badc0de" % me
+    # (6 Dec 2026: the names were <log>.lock.<pid>.<hex>, and this test asserted that such a file
+    # is swept when the pid is not running here. That was the fault: the name did not say where
+    # the file was made. A writer's own file now ends in a tag of its host and pid namespace.)
+    strays = [path + ".lock.%d.abcdef12.%s" % (dead, _tag_here()), path + ".lock.clearing.%d.12abcdef.%s" % (dead, _tag_here())]
+    mine = path + ".lock.%d.0badc0de.%s" % (me, _tag_here())
     for f in strays + [mine]:
         _write(f, "{}")
     with open(path + ".lock.clearing", "w") as fh:  # a clearer that was killed
@@ -882,16 +885,496 @@ def test_a_save_does_not_write_through_a_link_and_a_dead_writers_file_is_swept(p
     assert victim.read_text() == "the owner's file\n" and len(k.requests(path, RULES)) == 1
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
-    left = f"{path}.tmp.{dead.pid}.abcdef12"
+    left = f"{path}.tmp.{dead.pid}.abcdef12.{_tag_here()}"  # (6 Dec 2026: the name now ends in the tag of where it was made)
     open(left, "w").close()
     k.clear_dead_lock(path)  # sweeps what dead writers left
     assert not os.path.exists(left)
 
 
-def test_a_lone_surrogate_is_kept_and_checks_out(path):
+def test_text_that_is_not_valid_unicode_is_refused_with_a_keeper_error(path):
     # Found by scripts/hash_diff.py (29 Nov 2026): a request whose text held a lone surrogate (a JSON
-    # escape such as backslash-u-d800 gives one) could not be written, so the request failed. It is now
-    # written as that escape, and the log checks out in Python as in TypeScript and Go.
-    k.request(path, RULES, "agent:a", "note A1\ud800", "notes", at=T[0])
-    assert [q["what"] for q in k.requests(path, RULES)] == ["note A1\ud800"]
+    # escape such as backslash-u-d800 gives one) could not be written, so the request failed. It was
+    # then written as that escape.
+    # (6 Dec 2026: this test was "a lone surrogate is kept and checks out". The record brick now
+    # refuses such text when a record is made, so the keeper no longer keeps it: what the keeper
+    # owes is that the refusal comes out as a KeeperError and nothing is written.)
+    with pytest.raises(k.KeeperError, match="not valid Unicode"):
+        k.request(path, RULES, "agent:a", "note A1\ud800", "notes", at=T[0])
+    assert k.requests(path, RULES) == [] and sorted(os.listdir(os.path.dirname(path))) == ["log.json"]
+
+
+# ---- 6 Dec 2026: the faults a review of the keeper reproduced, one test or more for each ----
+
+import socket
+import stat
+
+
+def _deep(levels):
+    value = 1
+    for _ in range(levels):
+        value = [value]
+    return value
+
+
+def _beside(path):
+    return sorted(os.listdir(os.path.dirname(path)))
+
+
+def _ns_here():
+    """The pid namespace of this process as the system names it, "" where it does not."""
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+
+
+def _tag_here():
+    """The tag a writer's own file ends in: the same rule in the three languages."""
+    import hashlib
+    return hashlib.sha256((socket.gethostname() + "\n" + _ns_here()).encode()).hexdigest()[:8]
+
+
+def _first_thread_state(pid):
+    try:
+        return _read("/proc/%d/stat" % pid).rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return ""
+
+
+def _other_owner(file, pid=None, token="another-holder", ns=None):
+    """An owner file as another live holder would have written it."""
+    _write(file, json.dumps({"pid": pid or os.getpid(), "host": socket.gethostname(), "at": T[0],
+                             "ns": _ns_here() if ns is None else ns, "token": token}))
+
+
+class _Clock:
+    """A clock for the keeper that moves only when the keeper sleeps, so a test that is about
+    waiting does not wait and does not depend on how fast the machine is."""
+
+    def __init__(self, on_sleep=None):
+        self.t, self.on_sleep = 1000.0, on_sleep
+
+    def monotonic(self):
+        return self.t
+
+    def sleep(self, seconds):
+        self.t += seconds
+        if self.on_sleep:
+            self.on_sleep(self.t - 1000.0)
+
+
+BAD_VALUES = [(float("nan"), "NaN or infinite"), (float("inf"), "NaN or infinite"), (float("-inf"), "NaN or infinite"),
+              (2 ** 53, "whole number beyond"), (-(2 ** 53), "whole number beyond"), (2 ** 63 + 1, "whole number beyond"),
+              (1e300, "whole number beyond"), (_deep(101), "nested more than 100")]
+
+
+def test_values_another_language_cannot_read_are_refused_before_anything_is_written(path, tmp_path):
+    """K3. Until 6 Dec 2026 Python wrote NaN, Infinity and whole numbers beyond 2^53 - 1, and
+    TypeScript and Go then called the log unreadable or cut."""
+    rules = {"c": {"approval": False, "check": True, "checkers": ["bot:ci"]}, **RULES}
+    rid = k.request(path, rules, "agent:a", "note", "notes", at=T[0])
+    k.update(path, lambda log: k.gate.start(rules, log, rid, T[1]))
+    wire = k.request(path, rules, "agent:a", "x", "c", at=T[2])
+    before = _read(path)
+    for bad, words in BAD_VALUES:
+        for value in (bad, {"deep": [bad]}):
+            with pytest.raises(k.KeeperError, match=words):
+                k.request(path, rules, "agent:a", "note", "notes", value, at=T[3])
+            with pytest.raises(k.KeeperError, match=words):
+                k.resolve(path, rules, rid, "person:ops", done=value, at=T[3])
+            with pytest.raises(k.KeeperError, match=words):
+                k.check(path, rules, wire, "bot:ci", lambda q: (True, value), at=T[3])
+            with pytest.raises(k.KeeperError, match=words):
+                k.submit(str(tmp_path / "inbox"), "agent:a", "note", "notes", value, at=T[3])
+            # the last guard, for a change made by hand: a stored record may be a little deeper,
+            # because it wraps what the caller gave in a few levels of its own
+            raw = _deep(120) if words.startswith("nested") else value
+            with pytest.raises(k.KeeperError, match=words):
+                k.update(path, lambda log: k._chain.append(log, {"who": "x", "n": raw}))
+    assert _read(path) == before and not os.path.exists(tmp_path / "inbox") and _beside(path) == ["log.json"]
+    # what every language reads back the same is kept
+    for fine in (2 ** 53 - 1, -(2 ** 53 - 1), 1.5, 1e-7, -0.0, _deep(100)):
+        k.request(path, rules, "agent:a", "note", "notes", fine, at=T[4])
+    assert k.audit(path, rules)["ok"]
+
+
+def test_a_result_no_log_may_hold_is_recorded_as_a_note_and_the_request_is_done(path):
+    """K3, the act result: the effect has run, so the request is done; the note says why the result is not there."""
+    for n, (bad, words) in enumerate(BAD_VALUES):
+        rid = k.request(path, RULES, "agent:a", "note %d" % n, "notes", at=T[0])
+        out = k.act(path, RULES, rid, lambda q: bad, at=T[1])
+        note = k.load(path)[-1]["entry"]["detail"]["result"]
+        assert out["ok"] and k.find(path, RULES, rid)["status"] == "done" and words in note["result_not_recorded"], note
     assert k.audit(path, RULES)["ok"]
+
+
+def test_a_slip_holding_such_a_value_is_refused_with_a_note(path, tmp_path):
+    """K3, slips. Until 6 Dec 2026 the Python keeper took a slip holding NaN or 2^53 + 1 in."""
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    texts = {"NaN": "not a slip", "Infinity": "not a slip", "9007199254740993": "whole number beyond", "1e300": "whole number beyond",
+             "[" * 150 + "1" + "]" * 150: "nested more than 100", "[" * 5000 + "1" + "]" * 5000: "nested more than 100"}
+    for n, text in enumerate(texts):
+        (inbox / ("%016d.json" % n)).write_text('{"who":"agent","what":"w","rule":"notes","data":%s,"asked_at":"%s"}' % (text, T[0]))
+    good = k.submit(str(inbox), "agent:a", "a good one", "notes", {"n": 2 ** 53 - 1}, at=T[0])
+    report = k.ingest(path, RULES, str(inbox), at=T[1])
+    assert [t["slip"] for t in report["taken"]] == [good] and len(k.load(path)) == 1
+    reasons = [r["reason"] for r in report["refused"]]
+    assert len(reasons) == len(texts) and all(words in reason for words, reason in zip(texts.values(), reasons)), reasons
+    assert all(name.endswith(".refused.json") for name in os.listdir(inbox))
+
+
+def test_a_log_that_already_holds_such_a_value_is_refused_in_plain_words(path):
+    """K3, loading. A log written before 6 Dec 2026 can hold such a value: say so, and write nothing."""
+    whole = k.gate.request(RULES, (), "agent:a", "note", "notes", T[0], {"n": 2 ** 53 + 1})
+    os.remove(path)
+    k._write_to(path, whole)
+    deep = path + ".deep"
+    k._write_to(deep, k.gate.request(RULES, (), "agent:a", "note", "notes", T[0], {"here": 1}))
+    for levels in (300, 20000):
+        _write(deep, _read(deep).replace('"here": 1', '"here": ' + "[" * levels + "1" + "]" * levels))
+        with pytest.raises(k.KeeperError, match="nested more than 100"):
+            k.load(deep)
+        _write(deep, _read(deep).replace("[" * levels + "1" + "]" * levels, "1"))
+    before = _read(path)
+    with pytest.raises(k.KeeperError, match="record 0: a whole number beyond"):
+        k.load(path)
+    with pytest.raises(k.KeeperError, match="whole number beyond"):
+        k.request(path, RULES, "agent:a", "another", "notes", at=T[1])
+    verdict = k.audit(path, RULES)
+    assert verdict["ok"] is False and "whole number beyond" in verdict["reason"] and _read(path) == before
+
+
+def test_an_owner_in_another_pid_namespace_is_not_judged_and_its_lock_is_never_cleared(path):
+    """K4 (a). Until 6 Dec 2026 the owner was host name and pid: two containers sharing a folder,
+    with the same host name, each took the other's live lock for a dead one and cleared it."""
+    if not _ns_here():
+        pytest.skip("this system does not say which pid namespace a process is in")
+    rid = k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    _other_owner(path + ".lock", pid=_dead_pid(), ns="pid:[1]")
+    _other_owner(path + ".running." + rid[:16], pid=_dead_pid(), ns="pid:[1]")
+    assert k.lock_owner(path)["alive"] is None and k.clear_dead_lock(path) is False and os.path.exists(path + ".lock")
+    assert k.running(path, rid) is None and os.path.exists(path + ".running." + rid[:16])
+    with pytest.raises(k.KeeperError, match="locked by another writer; if none is running"):
+        k.update(path, lambda log: log, wait=0.1)
+    # the same namespace as this process: judged by its pid, as before
+    _other_owner(path + ".lock", pid=_dead_pid())
+    assert k.lock_owner(path)["alive"] is False and k.clear_dead_lock(path) is True
+    # every lock says where it was taken, and by which holder
+    seen = []
+    k.update(path, lambda log: seen.append(json.loads(_read(path + ".lock"))) or log)
+    assert seen[0]["ns"] == _ns_here() and len(seen[0]["token"]) == 32
+
+
+def test_a_live_process_whose_first_thread_has_ended_is_not_dead(path):
+    """K4 (b). Until 6 Dec 2026 the state of the first thread was read: it says Z, a zombie, while
+    the other threads of the process run, so a live writer's lock was cleared."""
+    if not os.path.isdir("/proc/self/task"):
+        pytest.skip("no /proc here")
+    code = ("import ctypes, os, sys, threading\n"
+            "def work():\n    sys.stdin.read()\n    os._exit(0)\n"
+            "threading.Thread(target=work).start()\n"
+            "print('up', flush=True)\n"
+            "ctypes.CDLL(None).pthread_exit(None)\n")
+    child = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        child.stdout.readline()
+        for _ in range(2000):  # until the system shows the first thread as ended
+            if _first_thread_state(child.pid) == "Z":
+                break
+            threading.Event().wait(0.005)
+        else:
+            pytest.skip("the first thread did not end here")
+        _write(path + ".lock", json.dumps({"pid": child.pid, "host": socket.gethostname(), "at": T[0]}))
+        assert k.lock_owner(path)["alive"] is True
+        assert k.clear_dead_lock(path) is False and os.path.exists(path + ".lock")
+    finally:
+        child.stdin.close()
+        child.wait()
+        child.stdout.close()
+    assert k.lock_owner(path)["alive"] is False  # now it has ended, all of it
+
+
+def test_a_writer_whose_lock_was_taken_away_saves_nothing_and_leaves_the_other_lock(path):
+    """K4 (c). Until 6 Dec 2026 a writer whose lock had been cleared or deleted while it was alive
+    still renamed its file over the log, and its release removed the lock of the writer after it."""
+    k.request(path, RULES, "agent:a", "first", "notes", at=T[0])
+    before = _read(path)
+
+    def change(log):
+        os.remove(path + ".lock")          # someone deleted the lock of this live writer ...
+        _other_owner(path + ".lock")       # ... and another writer took it
+        return k.gate.request(RULES, log, "agent:a", "second", "notes", T[1])
+
+    with pytest.raises(k.KeeperError, match="was taken from this writer before it saved"):
+        k.update(path, change)
+    assert _read(path) == before
+    assert json.loads(_read(path + ".lock"))["token"] == "another-holder"
+    assert _beside(path) == ["log.json", "log.json.lock"]
+
+
+def test_two_clearers_cannot_both_take_over_a_dead_clearers_file(path, monkeypatch):
+    """K5. Until 6 Dec 2026 a clearer that found a dead clearer's file removed whatever stood at
+    that name and took it. This is the moment between its look and its removal: another clearer
+    has taken the dead one's place meanwhile."""
+    _other_owner(path + ".lock", pid=_dead_pid(), token="dead-writer")
+    _other_owner(path + ".lock.clearing", pid=_dead_pid(), token="dead-clearer")
+    real, looked = k._owner, []
+
+    def owner(file):
+        seen = real(file)
+        if file.endswith(".clearing") and not looked:
+            looked.append(file)
+            os.remove(file)                                # the other clearer removed the dead one's file ...
+            _other_owner(file, token="the-other-clearer")  # ... and made its own: it is at work now
+        return seen
+
+    monkeypatch.setattr(k, "_owner", owner)
+    assert k.clear_dead_lock(path) is False
+    assert looked and json.loads(_read(path + ".lock.clearing"))["token"] == "the-other-clearer"
+    assert json.loads(_read(path + ".lock"))["token"] == "dead-writer"  # left to the clearer that is at work
+    assert _beside(path) == ["log.json", "log.json.lock", "log.json.lock.clearing"]
+    # a clearer removes only a clearing file that is its own, and one that is alone still works
+    monkeypatch.setattr(k, "_owner", real)
+    _other_owner(path + ".lock.clearing", pid=_dead_pid(), token="dead-clearer")
+    assert k.clear_dead_lock(path) is True and _beside(path) == ["log.json"]
+
+
+def test_the_sweep_removes_only_files_made_on_this_host_and_namespace(path):
+    """K6, K11 (viii). Until 6 Dec 2026 the sweep judged `<log>.tmp.<pid>.<hex>` by the pid alone and
+    deleted the temporary file of a live writer on another machine; `<log>.new.*` was never swept."""
+    dead, tag = _dead_pid(), _tag_here()
+    elsewhere = ["log.json.tmp.%d.abcdef12.00000000" % dead, "log.json.lock.%d.abcdef12.00000000" % dead,
+                 "log.json.tmp.%d.abcdef12" % dead, "log.json.running.bak", "log.json.running.0123456789abcdef.x"]
+    ours = ["log.json.tmp.%d.abcdef12.%s" % (dead, tag), "log.json.new.%d.abcdef12.%s" % (dead, tag),
+            "log.json.running.0123456789abcdef.%d.abcdef12.%s" % (dead, tag)]
+    alive = "log.json.new.%d.abcdef12.%s" % (os.getpid(), tag)
+    for name in elsewhere + ours + [alive]:
+        _write(os.path.join(os.path.dirname(path), name), "")
+    assert k.clear_dead_lock(path) is False  # there is no lock; the sweep ran
+    assert _beside(path) == sorted(["log.json", alive] + elsewhere)
+    # what a writer makes for itself carries the tag
+    seen = []
+    k.update(path, lambda log: seen.extend(_beside(path)) or log)
+    assert not [n for n in seen if n.count(".") > 2 and not n.endswith("." + tag) and n not in elsewhere + [alive]], seen
+    assert tag == k._tag()
+
+
+def test_the_keeper_command_prints_text_that_is_not_valid_unicode_as_an_escape(path):
+    """K7. Until 6 Dec 2026 the command stopped with a UnicodeEncodeError when it had to print
+    such text (found with `pending` on a request holding a lone surrogate; the record brick now
+    refuses such a request, so here the text comes in as a file name that is not UTF-8)."""
+    out = subprocess.run([sys.executable, "-B", os.path.join(HERE, "__init__.py"), path, b"rules\xff.json", "pending"],
+                         capture_output=True, text=True, env={**os.environ, "PYTHONIOENCODING": "utf-8", "LC_ALL": "C.UTF-8"})
+    assert out.returncode == 1 and out.stderr == "", out.stderr[-300:]
+    assert out.stdout == "refused: keeper: cannot read rules from rules\\udcff.json\n", out.stdout
+
+
+def test_run_command_reads_output_that_is_not_utf8():
+    """K7. Until 6 Dec 2026 this raised UnicodeDecodeError and nothing was recorded."""
+    passed, evidence = k.run_command("printf 'ok \\377\\n'")
+    assert passed is True and evidence["output_tail"] == "ok �" and evidence["exit"] == 0
+
+
+def test_what_the_bricks_below_refuse_comes_out_as_a_keeper_error(path):
+    """K7. Until 6 Dec 2026 only a ValueError did; a TypeError from the hash brick came out bare."""
+    twins = dict([("a\ud800", 1), ("a\udc00", 2)])  # two keys that differ only in a lone surrogate
+    for data in (twins, {1, 2}, {1: "a key that is not text"}, object()):
+        with pytest.raises(k.KeeperError):
+            k.request(path, RULES, "agent:a", "note", "notes", data, at=T[0])
+    assert k.load(path) == () and _beside(path) == ["log.json"]
+
+
+def test_a_folder_at_the_name_of_a_refused_note_skips_that_slip_and_the_rest_are_taken(path, tmp_path):
+    """K8. Until 6 Dec 2026 this stopped ingest with a bare IsADirectoryError before the good slips
+    after it, and left one more temporary file in the inbox on every run."""
+    inbox = tmp_path / "inbox"
+    (inbox / "0000.refused.json" / "x").mkdir(parents=True)
+    (inbox / "0000.json").write_text("not json")
+    a = k.submit(str(inbox), "agent:a", "one", "notes", at=T[0])
+    b = k.submit(str(inbox), "agent:a", "two", "notes", at=T[0])
+    for _ in range(2):
+        report = k.ingest(path, RULES, str(inbox), at=T[1])
+        assert [s["file"] for s in report["skipped"]] == [str(inbox / "0000.json")]
+        assert "could not be written" in report["skipped"][0]["reason"] and "not a slip" in report["skipped"][0]["reason"]
+        assert report["refused"] == [] and sorted(os.listdir(inbox)) == ["0000.json", "0000.refused.json"]
+    assert sorted(_slip_ids(path)) == sorted([a, b])
+
+
+def _lock_at_outcome(path, rid, effects):
+    """An effect that leaves another live writer's lock on the log, so the outcome cannot be saved."""
+    def effect(q):
+        effects.append(q["id"])
+        _other_owner(path + ".lock")
+        return "sent"
+    return effect
+
+
+def test_an_outcome_that_cannot_be_saved_at_once_is_tried_again_for_a_minute(path, monkeypatch):
+    """K9. Until 6 Dec 2026 one wait of 5 seconds: a writer that held the lock longer left the
+    request started with the acting process alive."""
+    rid = k.request(path, RULES, "agent:a", "send it once", "notes", at=T[0])
+    effects = []
+    clock = _Clock(lambda waited: waited >= 12 and os.path.exists(path + ".lock") and os.remove(path + ".lock"))
+    monkeypatch.setattr(k, "time", clock)  # the other writer lets go after 12 of the keeper's seconds
+    out = k.act(path, RULES, rid, _lock_at_outcome(path, rid, effects), at=T[1])
+    assert out == {"ok": True, "result": "sent"} and len(effects) == 1
+    assert k.find(path, RULES, rid)["status"] == "done" and _beside(path) == ["log.json"]
+
+
+def test_an_outcome_that_can_never_be_saved_says_the_effect_ran(path, monkeypatch):
+    """K9. The one other way a request stays started: say it in plain words, and leave no marker."""
+    clock = _Clock()
+    monkeypatch.setattr(k, "time", clock)
+    for n, effect in enumerate(("returns", "raises")):
+        rid = k.request(path, RULES, "agent:a", "send it once %d" % n, "notes", at=T[0])
+        effects = []
+
+        def run(q, effect=effect, inner=_lock_at_outcome(path, rid, effects)):
+            inner(q)
+            if effect == "raises":
+                raise RuntimeError("no route")
+            return "sent"
+
+        began = clock.t
+        with pytest.raises(k.KeeperError, match="the effect ran and its outcome is not recorded.*locked by another writer"):
+            k.act(path, RULES, rid, run, at=T[1], attempts=1)
+        assert 60 <= clock.t - began < 70 and len(effects) == 1
+        os.remove(path + ".lock")
+        assert k.find(path, RULES, rid)["status"] == "started" and k.running(path, rid) is False
+        assert _beside(path) == ["log.json"]
+        with pytest.raises(k.KeeperError, match="will not be run again"):
+            k.act(path, RULES, rid, run, at=T[2])
+        k.resolve(path, RULES, rid, "person:ops", done="it was sent", at=T[3])
+
+
+def test_the_folder_is_synced_after_a_rename_and_slips_and_notes_are_synced(path, tmp_path, monkeypatch):
+    """K11 (i). Until 6 Dec 2026 only the log's new file was synced: not the folder after the
+    rename, and not a slip or a refused note at all."""
+    synced, real = [], os.fsync
+
+    def fsync(fd):
+        synced.append("folder" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file")
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    assert synced == ["file", "folder"]
+    del synced[:]
+    inbox = tmp_path / "inbox"
+    k.submit(str(inbox), "agent:a", "note", "notes", at=T[0])
+    assert synced == ["file", "folder"]
+    (inbox / "0000.json").write_text("not a slip")
+    del synced[:]
+    k.ingest(path, RULES, str(inbox), accept=lambda slip: "not today", at=T[1])
+    assert synced == ["file", "folder"] * 2
+    del synced[:]
+    k.init(path + ".second")
+    assert synced == ["file", "folder"]
+
+
+def test_a_save_keeps_the_mode_of_the_log(path):
+    """K11 (ii). Until 6 Dec 2026 a log its owner had made 0600 was 0644 after the next save."""
+    os.chmod(path, 0o600)
+    k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    old = os.umask(0)
+    try:
+        k.request(path, RULES, "agent:a", "note", "notes", at=T[1])
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_a_log_path_that_is_a_link_stays_a_link_and_the_real_file_is_written(path, tmp_path):
+    """K11 (iii). Until 6 Dec 2026 the first save replaced the link by a regular file, and the
+    file it pointed to kept the old log."""
+    link = str(tmp_path / "link.json")
+    os.symlink(path, link)
+    rid = k.request(link, RULES, "agent:a", "note", "notes", at=T[0])
+    assert k.act(link, RULES, rid, lambda q: k.running(link, rid), at=T[1]) == {"ok": True, "result": True}
+    k.save(link, k.load(link))
+    assert os.path.islink(link) and len(k.load(path)) == 3 and k.load(link) == k.load(path)
+    seen = []
+    k.update(link, lambda log: seen.append((k.lock_owner(link), k.lock_owner(path), os.path.exists(path + ".lock"))) or log)
+    assert seen[0][0] == seen[0][1] and seen[0][0]["pid"] == os.getpid() and seen[0][2]  # one lock, beside the real file
+    assert sorted(os.listdir(tmp_path)) == ["link.json", "log.json"]
+
+
+def test_only_a_request_made_from_the_slip_makes_it_known(path, tmp_path):
+    """K11 (v). Until 6 Dec 2026 any request whose data said {"slip": <id>} made that slip vanish
+    as "known" before it was ever taken."""
+    inbox = str(tmp_path / "inbox")
+    sid = k.submit(inbox, "agent:a", "pay the supplier", "notes", {"amount": 5}, at=T[0])
+    k.request(path, RULES, "agent:m", "nothing to see", "notes", {"slip": sid}, at=T[1])
+    k.request(path, RULES, "agent:m", "nothing to see", "notes", {"slip": sid, "asked_at": T[0], "payload": {"amount": 5}}, at=T[1])
+    report = k.ingest(path, RULES, inbox, at=T[2])
+    assert [t["slip"] for t in report["taken"]] == [sid] and report["known"] == 0
+    assert [q["what"] for q in k.requests(path, RULES)] == ["nothing to see", "nothing to see", "pay the supplier"]
+    k.submit(inbox, "agent:a", "pay the supplier", "notes", {"amount": 5}, at=T[0])  # it comes round again
+    assert k.ingest(path, RULES, inbox, at=T[3]) == {"taken": [], "refused": [], "known": 1}
+
+
+def test_a_slip_larger_than_1_mb_is_refused_with_a_note(path, tmp_path):
+    """K11 (vi). Until 6 Dec 2026 a slip of any size was taken, and every later write paid for it."""
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    with pytest.raises(k.KeeperError, match="a slip larger than 1 MB"):
+        k.submit(str(inbox), "agent:a", "x" * (1 << 20), "notes", at=T[0])
+    assert os.listdir(inbox) == []
+    slip = {"who": "agent:a", "what": "x" * (1 << 20), "rule": "notes", "data": None, "asked_at": T[0]}
+    (inbox / (hash_value(slip)[:16] + ".json")).write_text(json.dumps(slip))
+    report = k.ingest(path, RULES, str(inbox), at=T[1])
+    assert [r["reason"] for r in report["refused"]] == ["a slip larger than 1 MB is not taken"] and k.load(path) == ()
+    assert json.loads(_read(report["refused"][0]["file"])) == {"reason": "a slip larger than 1 MB is not taken", "slip": None}
+
+
+def test_accept_refuses_with_a_reason_or_false_and_takes_with_nothing(path, tmp_path):
+    """K11 (vii). Until 6 Dec 2026 Python refused a slip when accept gave "" and TypeScript took one
+    when it gave false. The rule, the same in the three: a text that is not empty refuses, with
+    that reason; false refuses; nothing or an empty text takes; anything else is an error."""
+    inbox = str(tmp_path / "inbox")
+    ids = [k.submit(inbox, "agent:a", "note %d" % n, "notes", at=T[0]) for n in range(3)]
+    answers = dict(zip(sorted(ids), ["", False, None]))
+    report = k.ingest(path, RULES, inbox, accept=lambda slip: answers[hash_value(slip)], at=T[1])
+    assert len(report["taken"]) == 2 and [r["reason"] for r in report["refused"]] == ["refused by accept"]
+    k.submit(inbox, "agent:a", "another", "notes", at=T[0])
+    with pytest.raises(k.KeeperError, match="accept gives a reason"):
+        k.ingest(path, RULES, inbox, accept=lambda slip: True, at=T[2])
+    assert len(k.load(path)) == 2 and len([n for n in os.listdir(inbox) if not n.endswith(".refused.json")]) == 1
+
+
+def test_a_disk_error_during_a_save_is_a_keeper_error_and_the_log_stays(path, monkeypatch):
+    """K11 (ix). Until 6 Dec 2026 it came out as a bare OSError."""
+    k.request(path, RULES, "agent:a", "note", "notes", at=T[0])
+    before, real = _read(path), k._write_to
+
+    def full(file, log, *more):
+        with open(file, "x") as fh:
+            fh.write('{"log": [')  # the disk took this much
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(k, "_write_to", full)
+    with pytest.raises(k.KeeperError, match="cannot save .*No space left on device"):
+        k.request(path, RULES, "agent:a", "another", "notes", at=T[1])
+    with pytest.raises(k.KeeperError, match="cannot save"):
+        k.save(path, k.load(path))
+    monkeypatch.setattr(k, "_write_to", real)
+    assert _read(path) == before and _beside(path) == ["log.json"]
+
+
+def test_a_lock_that_cannot_be_made_does_not_refuse_a_good_slip(path, tmp_path, monkeypatch):
+    """K11 (x). Until 6 Dec 2026 every error but three known sentences was a reason to refuse the
+    slip, so a full disk at the moment of taking the lock refused a good slip for good."""
+    inbox = str(tmp_path / "inbox")
+    sid = k.submit(inbox, "agent:a", "note", "notes", at=T[0])
+    real = k._take
+
+    def full(file):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(k, "_take", full)
+    with pytest.raises(k.KeeperError, match="cannot take the lock.*No space left on device"):
+        k.ingest(path, RULES, inbox, at=T[1])
+    assert os.listdir(inbox) == [sid[:16] + ".json"] and k.load(path) == ()
+    monkeypatch.setattr(k, "_take", real)
+    assert [t["slip"] for t in k.ingest(path, RULES, inbox, at=T[2])["taken"]] == [sid]

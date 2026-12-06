@@ -49,6 +49,10 @@ outside the model: a token there is its session's number. The code is tested aga
 - **Refreshing ends the old session:** the old one may never act again; the new one has the same user and roles and a new end.
 - **Refusal by default:** a role the permission table does not list may do nothing.
 - **A locked-out user cannot log in, even with the right password,** until the lock ends.
+- **`refresh` reads the session the system stored, never the object handed in** (6 Dec 2026): the user, roles, expiry and, in TypeScript, the refresh token are the stored ones. Until then Python and TypeScript believed the caller's object, so a holder of any session could refresh into one with any roles.
+- **Passwords being checked count against the lockout with the failures already seen** (6 Dec 2026, Go and TypeScript), so guesses sent at once are not all tried; only a password login clears a user's count.
+- **A token issued elsewhere with the same secret** is one session however often it is shown, ends when the token does, must say when it expires, and stays revoked once revoked (6 Dec 2026, Go and TypeScript).
+- **Expired sessions are dropped** every 256 sessions opened (6 Dec 2026); until then a session went only when that same session was asked for again.
 - **The lockout is per user:** `max` wrong passwords in a row lock that user out, and only that user.
 - **A quiet period as long as the lockout forgets a name's wrong passwords** (decided 30 Nov 2026;
   `auth_quiet_period_forgets`, `auth_counts_while_tried`): the next wrong one counts as the first.

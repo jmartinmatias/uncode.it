@@ -719,6 +719,11 @@ def make_agent(src, a, model, live, used, runs):
                 log.append(f"your reply was not one JSON object of at most {MAX_DEPTH} levels" if str(err) == "nested too deep"
                            else "your reply was not one JSON object")
                 continue
+            try:  # text with a lone surrogate cannot be sealed in a record (6 Dec 2026), so it goes back as a mistake
+                json.dumps(msg, ensure_ascii=False).encode("utf-8")
+            except UnicodeEncodeError:
+                log.append("your reply holds text that is not valid Unicode (a lone surrogate); send it again without")
+                continue
             if "tool" in msg:
                 # A reply whose tool is not a name or whose arguments are not a list goes back to the model
                 # as a mistake, like a reply that is not JSON (29 Nov 2026: {"tool": "x", "args": true}

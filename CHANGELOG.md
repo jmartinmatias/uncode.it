@@ -2,21 +2,103 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand. Each line is one row there, by its number,
 where the full account, the reason and how it was found are given.
-
-## 0.1.0 (2026-11-30)
-
-Packages: `@uncode/core` 0.1.0 (TypeScript) and `uncode` 0.1.0 (Python), built in `packages/`; the Go and Rust code is
-used from the repository at tag `v0.1.0`. The version before was 0.0.1.
-
-299 changes since 25 Nov 2026 (commit 508a12c): 157 faults fixed, 118 behaviours chosen where the spec was silent,
-21 parts added, 3 spec statements corrected.
 Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.
+
+## 0.1.1 (2026-12-06)
+
+Packages: `@uncode/core` 0.1.1 (TypeScript) and `uncode` 0.1.1 (Python), built in `packages/`; the Go and Rust code is
+used from the repository at branch `release-0.1.1`. The version before was 0.1.0.
+
+30 changes since the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices): 22 faults fixed, 6 behaviours chosen where the spec was silent,
+1 parts added, 1 spec statements corrected.
 
 ### Not in this release
 
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
 - Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.
-- Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes.
+- Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
+- Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
+- Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
+- Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
+- Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
+- Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
+- Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
+
+### Level 2
+
+**record**
+- fixed (Python, TypeScript, lunna): Row 481's rule was computed by filtering the whole log on every `add`, so building a log took time growing with the square of its length (4000 adds: 7 s in Python, 0.15 s before). [522]
+- added (Python, TypeScript, Go, Rust, lunna): The receipt of a log holding entries that are not records looked like any other. [523]
+- chosen (Python, TypeScript, Go, lunna): Text that is not valid Unicode (a lone surrogate; in Go, bytes that are not UTF-8) is refused when a record is made. [524]
+
+### Level 3
+
+**gate**
+- fixed (Python, TypeScript, lunna): A rule whose `approval` or `check` was not true or false (`1`, `"true"`, `"yes"`) was read as "no", so a rule meant to require an approval required none; Python read `needs: 2.0` as 1 where TypeScript read 2. [513]
+- spec corrected (spec): The spec did not say that a request is not signed (so with keys the gate proves who approved, not who asked: an approver can file under another name and approve alone unless the host establishes who is asking), nor that a later passing check replaces a failed ... [514]
+
+### Level 3, 4
+
+**monitor, bug-detector**
+- fixed (Python, TypeScript, Go): Rows 232 and 303 chose that a check which throws "counts as not breached", so when a breached threshold's check started crashing, the monitor announced a recovery and the status improved. [525]
+
+### Level 4
+
+**api-gateway**
+- fixed (Python, TypeScript, Go): The response cache gave one caller's answer, and its `Set-Cookie`, to another: only the `Authorization` and `Cookie` headers told callers apart (in Python only in two spellings), so a caller named by an `X-API-Key` header was served the first caller's page. [503]
+- fixed (Python, TypeScript, Go, Rust, lunna): Requests refused by auth were never rate limited, so credentials could be tried at any rate (in Python since the reorder of 29 Nov; in TypeScript and Go from the start). [504]
+- fixed (Go): No limit on a request body and no time limit past the headers: a client that stalled its body held a handler for ever, and a 100 MB body was read whole; every answer was copied into memory, cached or not. [505]
+- fixed (Go): A route matched `//admin/panel` as `/admin/panel` while a middleware testing the prefix `/admin` did not see it, so the check was walked around. [506]
+- fixed (Go, Python): Go: a cached answer carried the first asker's CORS origin on top of the current one, which browsers reject. [507]
+
+**auth-system**
+- fixed (Python, TypeScript): `refresh` believed the user, roles and expiry written on the session object handed in, so a holder of any open session could refresh into one with any roles (and in Python refresh an expired one). [508]
+- fixed (TypeScript): The session id `__proto__` passed as an open session, and a revoked session's refresh token still worked when shown with another open session's id; a refresh token was accepted to sign in; `authorize` threw for a role named `constructor`; an unknown token ... [509]
+- fixed (TypeScript, Go): The lockout could be walked around: in TypeScript any successful call carrying a username cleared that user's count, so a holder of any valid key kept a victim's count at zero; in Go and TypeScript the test and the count were apart, so 200 guesses sent at ... [510]
+- fixed (Go, TypeScript): A token issued elsewhere with the same secret opened a new session on every showing, with a full new life (a 5 s token gave an hour) and again after `Revoke`; one with no expiry never ended. [511]
+- fixed (Python, TypeScript, Go): Expired sessions, and in Go revoked ids, were never dropped unless that same session was asked for again, so anyone with one valid credential grew the tables without end. [512]
+
+**bug-detector**
+- chosen (Python, TypeScript, Go): Row 306 set the clean readings needed to recover to 1 in all three, down from TypeScript's 3, so the spec's word "consecutive" did nothing. [526]
+
+**event-bus**
+- fixed (Python, TypeScript, Go): Python (row 500, 30 Nov): a request could be answered two ways at once, and any subscriber's return value won over the handler that called `bus.reply`, so a logger that returned a number answered every request; a reply now always wins. [528]
+
+**keeper**
+- fixed (TypeScript): A short write (a full disk, a file size limit) replaced the good log with a cut-off file, and the write was acknowledged: the audit log was destroyed. [515]
+- fixed (TypeScript): With an effect that returns a promise, a failure to save the outcome was caught as a failure of the effect: the effect ran a second time, or a success was recorded as failed. [516]
+- fixed (Python, TypeScript, Go): One request or slip could make the log unreadable in another language: [517]
+- fixed (Python, TypeScript, Go): A live writer's lock could be judged dead and cleared, and an acknowledged record lost with a clean audit: the owner was host name and pid only (two containers with one host name), a process whose first thread had ended read as a zombie (a rule added on 29 ... [518]
+- fixed (Python, TypeScript, Go): Two clearers could both take over a dead clearer's file, and the second then removed a live writer's lock (introduced 29 Nov). [519]
+- fixed (Python, TypeScript, Go): When an outcome could not be saved in one 5 s wait, the request stayed "started" with the process alive, against the SPEC ("only a death leaves a request started"). [520]
+- fixed (Python, TypeScript, Go): Smaller repairs: the folder is synced after a rename and slips and notes when written; a save keeps the log's mode (0600 became 0644); a log path that is a link stays a link; Go refused no keys in the wrong case; a request whose data said `{"slip": id}` made ... [521]
+
+**task-engine**
+- fixed (Python, TypeScript, Go): The rule of rows 216 and 254 (a count below zero means none, a concurrency below 1 means 1) had not reached the task engine: with retries of -1 no step ran, Go reported no error, TypeScript failed with "Error: undefined", and Python's concurrency 0 waited for ... [527]
+
+### Level 5
+
+**agent**
+- chosen (Python, TypeScript): Row 312 left the default retries of a failing tool at 3, 1 and 0 while every try is billed, so one failing tool was called 4, 2 or 1 times. [531]
+
+**cli-tool**
+- chosen (Go): Row 327 kept "only nil reads the process's arguments", and a nil list is what Go holds after appending nothing, so a caller with no arguments ran the program's own command line. [530]
+
+### Level 7
+
+**genesis**
+- chosen (Python, TypeScript, Go): Row 386 refused a spec with "no subsystem", where a subsystem was a sentence longer than three characters: [532]
+
+**registry**
+- chosen (Python, TypeScript, Go): Row 365's "whole words only" search cut words only at spaces and a few signs, so "email" was not found in "(email, url)", and Go cut at the space character only, so the three disagreed on a description with a newline. [529]
+
+## 0.1.0 (2026-11-30)
+
+Packages: `@uncode/core` 0.1.0 (TypeScript) and `uncode` 0.1.0 (Python), built in `packages/`; the Go and Rust code is
+used from the repository at branch `release-0.1.0`. The version before was 0.0.1.
+
+299 changes since 25 Nov 2026 (commit 508a12c): 157 faults fixed, 118 behaviours chosen where the spec was silent,
+21 parts added, 3 spec statements corrected.
 
 ### Level 0
 

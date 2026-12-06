@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 596 definitions and 999 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 596 definitions and 1000 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1672,7 +1672,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 115 definitions, 99 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 115 definitions, 100 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1821,7 +1821,7 @@ Theorems:
 - `auth_counts_while_tried`: While a name is still being tried (the last wrong password is more recent than the lockout is long), every wrong password is counted: nothing is forgotten early.
 - Without a sentence (the name says it, or it is a helper step): `aKill_length`, `aKill_get`
 
-### api-gateway: refused while stopped, auth first, a sliding window per client, a cache per identity
+### api-gateway: refused while stopped, a sliding window per client, auth before any answer, a cache per identity
 
 
 Definitions:
@@ -1839,8 +1839,9 @@ Definitions:
 Theorems:
 
 - `gateway_stopped_refuses`: A gateway that is not running refuses every request, and nothing changes.
-- `gateway_auth_comes_first`: A request with no user is refused before anything else is looked at: no cached answer, no handler, and it costs the client nothing in the window.
-- `gateway_window_holds`: The window: a request is let through only while fewer than `max` of the same client's were let through in the window, so after it there are at most `max`; a refused one changes nothing.
+- `gateway_auth_comes_first`: A request with no user never reaches a cached answer or a handler: it is refused, as unauthorized or, when its client's window is full, as limited, and the cache is as it was.
+- `gateway_refused_logins_are_limited`: Refused logins are limited too (decided 6 Dec 2026): a request with no user counts in its client's window like any other, so once the window is full the next one is refused as limited before any credential is looked at.
+- `gateway_window_holds`: The window: a request, with a user or without, is let through only while fewer than `max` of the same client's were let through in the window, so after it there are at most `max`; a refused one changes nothing.
 - `gateway_cache_is_per_identity`: A cached answer goes only to a GET for the same path from the same user: one stored for another user, another path, or another method is never given.
 - `gateway_failure_not_cached`: A handler that fails gives a 500 and is not cached: nothing is stored.
 - Without a sentence (the name says it, or it is a helper step): `gStep_serve`

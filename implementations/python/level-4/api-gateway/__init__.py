@@ -88,6 +88,11 @@ class GatewayConfig:
     cors_headers: List[str] = field(default_factory=lambda: ['Content-Type', 'Authorization'])
     # The clock, in seconds (added 29 Nov 2026).
     now: Optional[Callable[[], float]] = None
+    # Which request headers tell one caller's cached answer from another's. None, the default, is
+    # every header: whatever header carries the credential, two callers never share an answer. A list
+    # narrows it to those headers (Authorization and Cookie are always among them), for more cache
+    # hits when the host knows where its credentials travel (added 6 Dec 2026).
+    cache_vary_headers: Optional[List[str]] = None
 
 
 @dataclass
@@ -257,6 +262,15 @@ class Gateway:
             if request.method == 'OPTIONS':
                 return Response(status=204, headers=self._cors_headers(request, preflight=True))
 
+            # The rate limit comes before the middleware, where the credentials are checked, and a
+            # refused request counts in its client's window (decided 6 Dec 2026, Lean:
+            # gateway_refused_logins_are_limited). From 29 Nov to then it came after, so a client
+            # could try credentials at any rate; before 29 Nov the cache came before auth as well.
+            if not self._rate_limiter.allow(request.client_id, self._clock() * 1000):
+                response = Response(status=429, body={'error': 'Rate limit exceeded'})
+                response.headers.update(self._cors_headers(request, preflight=False))
+                return response
+
             async def terminal(req: Request, next_fn: Callable) -> Response:
                 return await self._serve(req)
 
@@ -285,16 +299,14 @@ class Gateway:
             self._active_connections -= 1
 
     async def _serve(self, request: Request) -> Response:
-        if not self._rate_limiter.allow(request.client_id, self._clock() * 1000):
-            return Response(status=429, body={'error': 'Rate limit exceeded'})
-
         cache_key = None
         if request.method == 'GET':
-            # The full URL and the credentials, so one user's answer never goes to another.
-            query = '&'.join(f'{k}={v}' for k, v in sorted(request.query.items()))
-            creds = request.headers.get('Authorization', request.headers.get('authorization', ''))
-            cookie = request.headers.get('Cookie', request.headers.get('cookie', ''))
-            cache_key = (request.method, request.path, query, creds, cookie)
+            # The full URL and whatever identifies the caller, so one user's answer never goes to
+            # another. Until 6 Dec 2026 only the Authorization and Cookie headers counted (and only in
+            # two spellings), so a caller identified by an X-API-Key header, or by AUTHORIZATION,
+            # was served the first caller's answer; and the query was joined with "&" and "=", so
+            # {a: "1&b=2"} and {a: "1", b: "2"} shared a key.
+            cache_key = (request.method, request.path, tuple(sorted(request.query.items())), self._caller_key(request))
             cached = self._cache.get(cache_key, None)
             if cached is not None:
                 return Response(status=cached.status, body=cached.body, headers={**cached.headers, 'X-Cache': 'HIT'})
@@ -319,10 +331,19 @@ class Gateway:
             return Response(status=500, body={'error': 'Internal server error'})
         response = result if isinstance(result, Response) else Response(status=200, body=result)
 
-        if cache_key is not None and 200 <= response.status < 300:
+        # An answer that sets a cookie is one caller's own and is never stored (6 Dec 2026).
+        sets_cookie = any(k.lower() == 'set-cookie' for k in response.headers)
+        if cache_key is not None and 200 <= response.status < 300 and not sets_cookie:
             self._cache.set(cache_key, Response(status=response.status, body=response.body, headers=dict(response.headers)))
             response.headers['X-Cache'] = 'MISS'
         return response
+
+    def _caller_key(self, request: Request) -> tuple:
+        """The request headers that tell callers apart, names in lower case, in order."""
+        vary = self._config.cache_vary_headers
+        wanted = None if vary is None else {h.lower() for h in vary} | {'authorization', 'cookie'}
+        return tuple(sorted((k.lower(), str(v)) for k, v in request.headers.items()
+                            if wanted is None or k.lower() in wanted))
 
     def _cors_headers(self, request: Request, preflight: bool) -> Dict[str, str]:
         """One origin, the request's, when it is allowed, or '*' (until 29 Nov 2026 every allowed

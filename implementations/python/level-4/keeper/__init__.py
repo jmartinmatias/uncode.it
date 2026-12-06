@@ -18,11 +18,13 @@ As a command:
 """
 
 import datetime
+import hashlib
 import importlib.util
 import inspect
 import json
 import os
 import socket
+import stat
 import sys
 import time
 import uuid
@@ -60,6 +62,65 @@ else:
     KeeperError = _shared.KeeperError
 
 
+# ---- what a log may hold ----
+# (6 Dec 2026: until this day Python wrote NaN, Infinity and whole numbers beyond 2^53 - 1 into the
+# log, which TypeScript and Go then could not read, and TypeScript and Go wrote data nested deeper
+# than Python can read. One such request made the log unreadable for the other keepers. Now the
+# three refuse the same values, with the same words, before anything is written.)
+MAX_WHOLE = 2 ** 53 - 1  # the largest whole number every language reads back as it was written
+MAX_DEPTH = 100          # how deep lists and objects may be nested in what a caller hands over
+MAX_SLIP_BYTES = 1024 * 1024
+NOT_FINITE = "a number that is NaN or infinite cannot be kept in a log"
+TOO_BIG = "a whole number beyond 9007199254740991 (2^53 - 1) cannot be kept in a log: write it as text"
+TOO_DEEP = "data nested more than 100 levels deep cannot be kept in a log"
+TOO_LARGE = "a slip larger than 1 MB is not taken"
+_LINK_DEPTH = MAX_DEPTH + 10  # a stored record wraps the caller's data in a few levels of its own
+
+
+def _unkept(value: Any, room: int = MAX_DEPTH) -> Optional[str]:
+    """Why value cannot be kept in a log, or None when it can. Only numbers and nesting are
+    judged here; what is not plain data at all is refused by the bricks below, as before."""
+    if value is None or isinstance(value, (str, bool)):
+        return None
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            return NOT_FINITE
+        return TOO_BIG if abs(value) > MAX_WHOLE else None  # a number that large has no fraction
+    if isinstance(value, int):
+        return TOO_BIG if abs(value) > MAX_WHOLE else None
+    if isinstance(value, (list, tuple, dict)):
+        if room <= 0:
+            return TOO_DEEP
+        for item in (value.values() if isinstance(value, dict) else value):
+            if item is None or type(item) is str:  # most of a log is text: not worth a call each
+                continue
+            reason = _unkept(item, room - 1)
+            if reason:
+                return reason
+    return None
+
+
+def _keep(value: Any) -> None:
+    reason = _unkept(value)
+    if reason:
+        raise KeeperError("keeper: " + reason)
+
+
+def _keep_links(links) -> None:
+    for link in links:
+        reason = _unkept(link, _LINK_DEPTH)
+        if reason:
+            raise KeeperError("keeper: " + reason)
+
+
+def _locked(message: str) -> Exception:
+    """A KeeperError that says the lock was the trouble, not the log and not what was asked:
+    the caller may try again (see _record_outcome)."""
+    err = KeeperError(message)
+    err.locked = True
+    return err
+
+
 # ---- the file ----
 def _json_text(value, **kw) -> str:
     """JSON with characters written as they are, or as \\u escapes when the value holds a lone
@@ -73,26 +134,91 @@ def _json_text(value, **kw) -> str:
     return text
 
 
-def _write_to(file: str, log) -> None:
+def _real(path: str) -> str:
+    """The file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
+    replaced by a regular file at the first save, and the file it pointed to was left behind
+    with the old log. Now the link is followed once, here, and the real file is the one locked
+    and written.)"""
+    return os.path.realpath(path) if os.path.islink(path) else path
+
+
+def _ns() -> str:
+    """The pid namespace of this process, where the system says it (Linux), else "". Two
+    containers that share a folder can have the same host name and the same pids; this tells
+    them apart."""
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+
+
+def _tag() -> str:
+    """Eight characters that stand for this host and pid namespace in the name of a writer's own
+    file, the same in the three languages: the first 8 hex of SHA-256 of host, a newline, namespace."""
+    return hashlib.sha256((socket.gethostname() + "\n" + _ns()).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _own(prefix: str) -> str:
+    """The name of a file of this writer's own: <prefix><pid>.<8 hex>.<tag of host and namespace>.
+    (6 Dec 2026: the name was <prefix><pid>.<8 hex>, and the sweep judged it by the pid alone, so
+    it deleted the temporary file of a live writer on another machine whose pid was not in use
+    here. With the tag, a file is swept only by a keeper on the host and namespace that made it.)"""
+    return f"{prefix}{os.getpid()}.{uuid.uuid4().hex[:8]}.{_tag()}"
+
+
+def _sync_dir(folder: str) -> None:
+    """Ask the system to put a rename on disk. (6 Dec 2026: only the file was synced, so after a
+    power cut the new name could be missing.) Where a folder cannot be synced, nothing is done."""
+    try:
+        fd = os.open(folder or ".", os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_to(file: str, log, mode: Optional[int] = None) -> None:
     with open(file, "x", encoding="utf-8") as fh:  # a new file, never through a link
         fh.write(_json_text({"log": list(log), "head": _chain.head(log)}, indent=1))
         fh.write("\n")
         fh.flush()
+        if mode is not None:
+            os.fchmod(fh.fileno(), mode)
         os.fsync(fh.fileno())
 
 
-def _write(path: str, log) -> None:
+def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = None) -> None:
     # Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
-    tmp = f"{path}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    # (6 Dec 2026: four things were wrong here. A disk error came out as a bare OSError. The new
+    # file had the mode the system gives a new file, so a log its owner had made 0600 became 0644
+    # at the next save. The folder was not synced after the rename. And a writer whose lock had
+    # been cleared or deleted while it was alive still renamed its file over the log, over what
+    # the writer after it had saved: now it reads the lock again first, and gives up when the
+    # lock is not its own.)
+    tmp = _own(path + ".tmp.")
     try:
-        _write_to(tmp, log)
-    except BaseException:
+        try:
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+        except OSError:
+            mode = None
+        _write_to(tmp, log, mode)
+        if lock is not None and _token(lock) != token:
+            raise _locked(f"keeper: the lock of {path} was taken from this writer before it saved "
+                          f"(it was cleared or deleted while the writer was alive); nothing was written")
+        os.replace(tmp, path)  # the file is the old log or the new one, never half of each
+    except BaseException as err:
         try:
             os.remove(tmp)
         except OSError:
             pass
+        if isinstance(err, OSError):
+            raise KeeperError(f"keeper: cannot save {path}: {err.strerror or err}")
         raise
-    os.replace(tmp, path)  # the file is the old log or the new one, never half of each
+    _sync_dir(os.path.dirname(path))
 
 
 def _create(path: str) -> bool:
@@ -101,13 +227,18 @@ def _create(path: str) -> bool:
     programs start at the same moment. Until 25 Nov 2026 init checked and then wrote, through the
     file the writers use: two programs starting together crashed, and a late init could replace a
     log that already held records."""
-    mine = f"{path}.new.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+    mine = _own(path + ".new.")
     try:
         _write_to(mine, ())
     except OSError as err:
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
         raise KeeperError(f"keeper: cannot create a log at {path}: {err.strerror or err}")
     try:
         os.link(mine, path)  # fails when path exists; never replaces it
+        _sync_dir(os.path.dirname(path))
         return True
     except FileExistsError:
         return False
@@ -133,13 +264,21 @@ def open_log(path: str) -> bool:
 
 
 def load(path: str) -> tuple:
-    """Read the log and check it against its recorded head."""
+    """Read the log and check it against its recorded head. A log that holds a value no keeper
+    writes (see MAX_WHOLE, MAX_DEPTH) is refused with the reason. (6 Dec 2026: such a log, written
+    by another language, made Python stop with a RecursionError, or be called cut by the others.)"""
     try:
         with open(path, encoding="utf-8") as fh:
             stored = json.load(fh)
         log, head = tuple(stored["log"]), stored["head"]
+    except RecursionError:
+        raise KeeperError(f"keeper: {path}: {TOO_DEEP}") from None
     except (OSError, ValueError, KeyError, TypeError):
         raise KeeperError(f"keeper: cannot read a log from {path}")
+    for at, link in enumerate(log):
+        reason = _unkept(link, _LINK_DEPTH)
+        if reason:
+            raise KeeperError(f"keeper: {path}: record {at}: {reason}")
     try:
         if _chain.head(log) != head:
             raise KeeperError(f"keeper: {path}: the log was cut or its head changed")
@@ -149,79 +288,124 @@ def load(path: str) -> tuple:
 
 
 def save(path: str, log) -> None:
-    _write(path, log)
+    _keep_links(log)
+    _write(_real(path), log)
 
 
 def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tuple:
     """Load, change, save, with one writer at a time. Nothing is saved when change raises."""
+    path = _real(path)
     lock, deadline = path + ".lock", time.monotonic() + wait
     while True:
         try:
-            if _take(lock):
+            token = _take(lock)
+            if token:
                 break
             raise FileExistsError
         except FileExistsError:
             owner = lock_owner(path)
             if owner is not None and owner["alive"] is False:
-                raise KeeperError(f"keeper: {path} is locked by another writer, process {owner['pid']} on this machine, "
-                                  f"which is no longer running; call clear_dead_lock or delete {lock}")
+                raise _locked(f"keeper: {path} is locked by another writer, process {owner['pid']} on this machine, "
+                              f"which is no longer running; call clear_dead_lock or delete {lock}")
             if time.monotonic() >= deadline:
-                raise KeeperError(f"keeper: {path} is locked by another writer; if none is running, delete {lock}")
+                raise _locked(f"keeper: {path} is locked by another writer; if none is running, delete {lock}")
             time.sleep(0.05)
         except OSError as err:
             # Not a lock held by someone: the folder is missing or may not be written. Waiting will not help.
             raise KeeperError(f"keeper: cannot take the lock for {path}: {err.strerror or err}")
     try:
-        log = change(load(path))
-        _write(path, log)
+        old = load(path)
+        log = change(old)
+        _keep_links(list(log)[len(old):])  # what this change adds; what was there was checked by load
+        _write(path, log, lock, token)
         return log
     finally:
-        os.remove(lock)
+        # (6 Dec 2026: the release removed whatever lock file was there, also another writer's.)
+        _release(lock, token)
 
 
-def _take(file: str) -> bool:
-    """Create file holding who takes it ({pid, host, at}), only if it is not there. True when this
-    call made it. The owner is written to a file of this writer's own first, which is then linked
-    into place: the file appears with its owner in it, or not at all. Until 29 Nov 2026 the lock was
-    created empty and the owner written after, so a writer killed in between left a lock that said
-    nobody, which no program could tell from a live one. A writer killed between the link and the
-    removal of its own file leaves that file (`<file>.<pid>.<hex>`); clear_dead_lock removes it."""
-    mine = f"{file}.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-    fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+def _take(file: str) -> Optional[str]:
+    """Create file holding who takes it ({pid, host, at, ns, token}), only if it is not there.
+    Returns the token when this call made it, else None. The owner is written to a file of this
+    writer's own first, which is then linked into place: the file appears with its owner in it,
+    or not at all. Until 29 Nov 2026 the lock was created empty and the owner written after, so a
+    writer killed in between left a lock that said nobody, which no program could tell from a
+    live one. A writer killed between the link and the removal of its own file leaves that file
+    (`<file>.<pid>.<hex>.<tag>`); clear_dead_lock removes it.
+    (6 Dec 2026: the owner was {pid, host, at}. Two containers that share a folder, with the same
+    host name, each took the other's live lock for a dead one, because the pid was not running
+    where they looked; and nothing told a writer that the lock at the name was no longer its
+    own. Now the record also holds the pid namespace, ns, and a random token of this holder.)"""
+    mine, token = _own(file + "."), uuid.uuid4().hex
     try:
-        os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": _utc_now()}).encode())
-    finally:
-        os.close(fd)
-    try:
+        fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "at": _utc_now(),
+                                     "ns": _ns(), "token": token}).encode())
+        finally:
+            os.close(fd)
         os.link(mine, file)  # fails when file is there; never replaces it
-        return True
+        return token
     except FileExistsError:
-        return False
+        return None
     finally:
-        os.remove(mine)
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
+
+
+def _token(file: str) -> Optional[str]:
+    seen = _seen(file)
+    return seen["token"] if seen else None
+
+
+def _release(file: str, token: Optional[str]) -> None:
+    """Remove a lock, a clearer's file or a marker, only when it is still this holder's own."""
+    try:
+        if token and _token(file) == token:
+            os.remove(file)
+    except OSError:
+        pass
 
 
 def _utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _state(file: str) -> str:
+    try:
+        with open(file, encoding="ascii", errors="replace") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return ""
+
+
 def _zombie(pid: int) -> bool:
     """A process that has ended but whose parent has not collected it yet: it still answers a
     signal, but it runs nothing and holds nothing. Until 29 Nov 2026 such a writer's lock counted as
     held by a live one, and every other writer waited for ever (found by writers in three languages
-    killed on one log). Read where the system says it (Linux /proc); elsewhere, not known: False."""
+    killed on one log). Read where the system says it (Linux /proc); elsewhere, not known: False.
+    (6 Dec 2026: only the state of the first thread was read. A live process whose first thread
+    has ended shows Z there while its other threads run, so a live writer's lock was cleared.
+    Now a process is a zombie only when none of its threads is alive.)"""
     try:
-        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as fh:
-            return fh.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except (OSError, IndexError):
-        return False
+        threads = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        threads = []
+    states = [s for s in (_state(f"/proc/{pid}/task/{t}/stat") for t in threads) if s]
+    if states:
+        return all(s in ("Z", "X") for s in states)
+    return _state(f"/proc/{pid}/stat") == "Z"
 
 
 def lock_owner(path: str) -> Optional[dict]:
     """Who holds the lock of the log at path: {pid, host, at, alive}, or None when there is no
     lock or it does not say (a lock from an older writer). alive is True or False for a process
-    on this machine, None when the lock was taken on another machine."""
-    return _owner(path + ".lock")
+    on this machine, None when the lock was taken on another machine, or in another pid
+    namespace (another container), where this one cannot look."""
+    owner = _owner(_real(path) + ".lock")
+    return None if owner is None else {key: owner[key] for key in ("pid", "host", "at", "alive")}
 
 
 def _pid_alive(pid: int) -> bool:
@@ -234,66 +418,110 @@ def _pid_alive(pid: int) -> bool:
     return not _zombie(pid)
 
 
-def _owner(file: str) -> Optional[dict]:
+def _seen(file: str) -> Optional[dict]:
+    """What an owner file says: {pid, host, at, ns, token}, or None when it does not say."""
     try:
         with open(file, encoding="utf-8") as fh:
             owner = json.load(fh)
         pid, host = owner["pid"], owner["host"]
         if type(pid) is not int or pid <= 0 or not isinstance(host, str):
             return None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    alive: Optional[bool] = _pid_alive(pid) if host == socket.gethostname() else None
-    return {"pid": pid, "host": host, "at": owner.get("at"), "alive": alive}
+    ns, token = owner.get("ns"), owner.get("token")
+    return {"pid": pid, "host": host, "at": owner.get("at"), "ns": ns if isinstance(ns, str) else "",
+            "token": token if isinstance(token, str) else None}
+
+
+def _owner(file: str) -> Optional[dict]:
+    """_seen, and whether that process is alive: True or False when it is on this host and in
+    this pid namespace, None when it is somewhere this process cannot look. An owner record with
+    no namespace (written by a keeper older than 6 Dec 2026, or on a system that has none) is
+    judged by host name and pid, as before."""
+    seen = _seen(file)
+    if seen is None:
+        return None
+    here = seen["host"] == socket.gethostname() and (not seen["ns"] or not _ns() or seen["ns"] == _ns())
+    return dict(seen, alive=_pid_alive(seen["pid"]) if here else None)
+
+
+def _steal(file: str, judged: dict) -> bool:
+    """Remove file, only if it is still the one that was judged. It is renamed to a name of this
+    process's own first, which one process at most can do, and looked at again there; another
+    one found in its place is put back. True when the judged file was removed.
+    (6 Dec 2026: a dead clearer's file, and the dead lock itself, were removed by name after
+    they were read. Two clearers could both read the dead clearer's file, and the second then
+    removed the file the first had just made in its place: both went on, and the second removed
+    the lock of a writer that had started after the first had cleared the dead one.)"""
+    mine = _own(file + ".")
+    try:
+        os.rename(file, mine)
+    except OSError:
+        return False
+    got = _seen(mine)
+    same = got is not None and all(got[key] == judged[key] for key in ("pid", "host", "at", "ns", "token"))
+    if not same:
+        try:
+            os.link(mine, file)  # put it back, unless another one stands there by now
+        except OSError:
+            pass
+    try:
+        os.remove(mine)
+    except OSError:
+        pass
+    return same
 
 
 def clear_dead_lock(path: str) -> bool:
     """Remove the lock of the log at path, only when it says it was taken by a process on this
     machine that is no longer running. True when a lock was removed. A lock that does not say
-    who took it, or was taken on another machine, or whose process is running, is left alone.
+    who took it, or was taken on another machine or in another pid namespace, or whose process
+    is running, is left alone.
     The log itself is safe either way: a writer that died before its save changed nothing."""
+    path = _real(path)
     lock, clearing = path + ".lock", path + ".lock.clearing"
     _sweep(path)
     try:
-        if not _take(clearing):  # one clearer at a time
+        token = _take(clearing)  # one clearer at a time
+        if not token:
             mate = _owner(clearing)
-            if mate is None or mate["alive"] is not False or not _take_over(clearing):
+            if mate is None or mate["alive"] is not False:
+                return False
+            token = _take_over(clearing, mate)
+            if not token:
                 return False
     except OSError:
         return False
     try:
-        owner = lock_owner(path)
+        owner = _owner(lock)
         if owner is None or owner["alive"] is not False:
             return False
-        os.remove(lock)
-        return True
+        return _steal(lock, owner)
     except OSError:
         return False
     finally:
-        try:
-            os.remove(clearing)
-        except OSError:
-            pass
+        _release(clearing, token)  # (6 Dec 2026: removed whatever clearer's file was there)
 
 
-def _take_over(clearing: str) -> bool:
-    """A clearer that was killed left its file: remove it and take it, once."""
-    try:
-        os.remove(clearing)
-    except OSError:
-        pass
-    return _take(clearing)
+def _take_over(clearing: str, mate: dict) -> Optional[str]:
+    """A clearer that was killed left its file: remove exactly that file and take its place."""
+    return _take(clearing) if _steal(clearing, mate) else None
 
 
 def _sweep(path: str) -> None:
-    """Remove what killed writers left of their own files (`<log>.lock.<pid>.<hex>`), when that
-    process is gone. A live writer's own file is left alone."""
+    """Remove what killed writers left of their own files (`<log>.lock.<pid>.<hex>.<tag>`, and
+    the same under .lock.clearing, .running.<id>, .tmp and .new), when the tag says they were
+    made on this host and pid namespace and that process is gone. A live writer's own file, and
+    a file made somewhere else, is left alone. (6 Dec 2026: see _own. A file named in the old
+    way, without the tag, says nothing of where it was made and is left alone too; it is never
+    read and can be deleted by hand. Files left by a killed init, `<log>.new.*`, were not swept.)"""
     folder, base = os.path.split(os.path.abspath(path))
-    for prefix in (base + ".lock.", base + ".lock.clearing.", base + ".running.", base + ".tmp."):
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            return
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    tag = _tag()
+    for prefix in (base + ".lock.", base + ".lock.clearing.", base + ".running.", base + ".tmp.", base + ".new."):
         for name in names:
             rest = name[len(prefix):].split(".") if name.startswith(prefix) else []
             if prefix.endswith(".running."):
@@ -305,8 +533,9 @@ def _sweep(path: str) -> None:
                         except OSError:
                             pass
                     continue
-                rest = rest[1:]  # <log>.running.<id>.<pid>.<hex>: a marker's own file
-            if len(rest) == 2 and rest[0].isdigit() and len(rest[1]) == 8 and not _pid_alive(int(rest[0])):
+                rest = rest[1:]  # <log>.running.<id>.<pid>.<hex>.<tag>: a marker's own file
+            if (len(rest) == 3 and rest[0].isascii() and rest[0].isdigit() and len(rest[1]) == 8 and rest[2] == tag
+                    and not _pid_alive(int(rest[0]))):
                 try:
                     os.remove(os.path.join(folder, name))
                 except OSError:
@@ -347,15 +576,18 @@ def audit(path: str, rules) -> dict:
 
 
 def _gate(call):
+    # (6 Dec 2026: only a ValueError was turned into a KeeperError. Data with two keys that
+    # differ only in a lone surrogate came out of the hash brick as a bare TypeError.)
     try:
         return call()
-    except ValueError as err:
-        raise KeeperError(str(err))
+    except (ValueError, TypeError, RecursionError, OverflowError) as err:
+        raise KeeperError(str(err) or type(err).__name__)
 
 
 # ---- writing ----
 def request(path: str, rules, who: str, what: str, rule: str, data: Any = None, at: Optional[str] = None) -> str:
     """Record a request and return its id."""
+    _keep(data)
     log = update(path, lambda log: _gate(lambda: gate.request(rules, log, who, what, rule, now(log, at), data)))
     return _chain.head(log)
 
@@ -387,7 +619,10 @@ def run_command(command: str, cwd: Optional[str] = None, timeout: float = 60.0) 
     import hashlib
     import subprocess
     try:
-        r = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        # (6 Dec 2026: output that was not UTF-8 raised UnicodeDecodeError and nothing was recorded.
+        # A byte that is no text is now read as U+FFFD.)
+        r = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         code, out = r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired:
         code, out = -1, f"no answer within {timeout:g} s"
@@ -402,6 +637,7 @@ def check(path: str, rules, prefix: str, who: str, run: Callable[[dict], Tuple[b
     q = find(path, rules, prefix)
     passed, evidence = run(q)
     passed = passed is True
+    _keep(evidence)
 
     def change(log):
         when = now(log, at)
@@ -434,7 +670,7 @@ def _whole_tries(attempts: Any) -> int:
 
 
 def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Optional[str] = None,
-        attempts: int = 1, wait_ms: float = 0) -> dict:
+        attempts: int = 1, wait_ms: float = 0, outcome_wait: float = 60.0) -> dict:
     """Carry out an allowed request, at most once.
 
     With attempts above 1 the effect is tried again when it fails, up to that many times, inside
@@ -446,13 +682,18 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
     "start" is saved to the file before effect runs. effect gets the request and returns the
     result, or raises to report a failure. The outcome is then saved as done or failed.
     Returns {ok, result} or {ok, reason}. A request found started, with no outcome, is not run:
-    a person has to find out what happened and call resolve."""
+    a person has to find out what happened and call resolve.
+
+    When the outcome cannot be saved because another writer holds the lock, act keeps trying for
+    outcome_wait seconds. If it still cannot be saved, act raises a KeeperError that says the
+    effect ran and its outcome is not recorded, and the request stays started: resolve it."""
+    path = _real(path)
     # The marker says, while the effect runs, which process is carrying it out (see running). It is
     # made inside the update, before "start" is saved, so nobody can see the request started with no
     # marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
     # that no live process was running, and stuck() called a person (found by a toolbox test that
     # failed once when the machine was busy).
-    taken = []
+    taken = {}
 
     def begin(log):
         q = _find_in(rules, log, prefix)
@@ -463,30 +704,19 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
         if not taken:
             marker = _running_file(path, q["id"])
             try:
-                if _take(marker):
-                    taken.append(marker)
+                token = _take(marker)
+                if token:
+                    taken[marker] = token
             except OSError:
                 pass
         return _gate(lambda: gate.start(rules, log, q["id"], now(log, at)))
 
     try:
         q = _find_in(rules, update(path, begin), prefix)
-    except BaseException:
-        for marker in taken:
-            try:
-                os.remove(marker)
-            except OSError:
-                pass
-        raise
-    marker = taken[0] if taken else None
-    try:
-        return _act_started(path, rules, q, effect, at, attempts, wait_ms)
+        return _act_started(path, rules, q, effect, at, attempts, wait_ms, outcome_wait)
     finally:
-        if marker:
-            try:
-                os.remove(marker)
-            except OSError:
-                pass
+        for marker, token in taken.items():
+            _release(marker, token)
 
 
 def _running_file(path: str, rid: str) -> str:
@@ -500,7 +730,7 @@ def running(path: str, prefix: str, rules=None) -> Optional[bool]:
     cannot tell. A request left started with running False needs a person; with True it is only
     busy. Added 29 Nov 2026: until then a call another live program was running looked exactly
     like one left by a dead program (found by the fourth outside user)."""
-    rid = prefix
+    path, rid = _real(path), prefix
     if rules is not None:
         rid = find(path, rules, prefix)["id"]
     marker = _running_file(path, rid)
@@ -516,7 +746,28 @@ def running(path: str, prefix: str, rules=None) -> Optional[bool]:
     return owner["alive"]
 
 
-def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms) -> dict:
+def _record_outcome(path: str, change, outcome_wait: float) -> None:
+    """Save the outcome of an effect that has run. (6 Dec 2026: one wait of 5 seconds for the
+    lock, and when another writer held it longer the request stayed started with this process
+    alive, against "only a death leaves a request started". Now the save is tried again for
+    outcome_wait seconds, and when it still fails the error says so in plain words.)"""
+    deadline = time.monotonic() + max(outcome_wait, 0.0)
+    while True:
+        try:
+            update(path, change, wait=max(0.0, min(5.0, deadline - time.monotonic())))
+            return
+        except KeeperError as err:
+            if getattr(err, "locked", False) and time.monotonic() < deadline:
+                time.sleep(0.05)
+                continue
+            reason = str(err)
+            if reason.startswith("keeper: "):
+                reason = reason[len("keeper: "):]
+            raise KeeperError(f"keeper: the effect ran and its outcome is not recorded: {reason}. "
+                              f"The request stays started: resolve it") from None
+
+
+def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outcome_wait: float = 60.0) -> dict:
     tries, made = _whole_tries(attempts), 0
     while True:
         made += 1
@@ -536,16 +787,21 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms) -> di
             reason = (str(err) or type(err).__name__)[:300]
             if made > 1:
                 reason = f"{reason[:270]} (after {made} attempts)"
-            update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)))
+            _record_outcome(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)), outcome_wait)
             return {"ok": False, "reason": reason} if tries == 1 else {"ok": False, "reason": reason, "attempts": made}
     # The effect ran. If what it gave cannot be written to the log, the log still says done,
     # with a note in place of the result: "started" is kept for a process that died.
+    # (6 Dec 2026: the same for a result no log may hold, a NaN or a number too large: see _unkept.)
     recorded = result
     try:
+        unkept = _unkept(result)
         gate._record._hash.hash_value(result)
     except Exception:
         recorded = {"result_not_recorded": f"a {type(result).__name__} is not plain data"}
-    update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)))
+    else:
+        if unkept:
+            recorded = {"result_not_recorded": unkept}
+    _record_outcome(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)), outcome_wait)
     return {"ok": True, "result": result} if tries == 1 else {"ok": True, "result": result, "attempts": made}
 
 
@@ -555,6 +811,7 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
     be given without its name, and resolve(..., "failed") then recorded the request as done."""
     if (done is None) == (failed is None):
         raise KeeperError("keeper: say how it ended: done (what you found) or failed (why)")
+    _keep(done)
 
     def change(log):
         q = _find_in(rules, log, prefix)
@@ -584,18 +841,33 @@ def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Opt
     for key in ("who", "what", "rule"):
         if not isinstance(slip[key], str) or not slip[key]:
             raise KeeperError(f"keeper: a slip needs {key}")
+    _keep(data)
     try:
         sid = _slip_id(slip)
+        text = _json_text(slip, indent=1, sort_keys=True) + "\n"
     except Exception:
         raise KeeperError("keeper: the data of a slip must be plain data")
-    os.makedirs(inbox, exist_ok=True)
+    if len(text.encode("utf-8", "surrogatepass")) > MAX_SLIP_BYTES:
+        raise KeeperError("keeper: " + TOO_LARGE)
     target = os.path.join(inbox, sid[:16] + ".json")
-    _write_new(target, _json_text(slip, indent=1, sort_keys=True) + "\n")  # not through a link (29 Nov 2026)
+    try:
+        os.makedirs(inbox, exist_ok=True)
+        _write_new(target, text)  # not through a link (29 Nov 2026)
+    except OSError as err:
+        raise KeeperError(f"keeper: cannot write a slip into {inbox}: {err.strerror or err}")
     return sid
 
 
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
 def slips(inbox: str) -> list:
-    """The slips waiting in the inbox, in name order: [{id, file, slip}] or [{file, problem}]."""
+    """The slips waiting in the inbox, in name order: [{id, file, slip}] or [{file, problem}].
+    (6 Dec 2026: a slip holding NaN, or a whole number beyond 2^53 - 1, was taken in by Python
+    and made the log unreadable for TypeScript and Go; one nested deeper than Python reads was
+    taken in by those two. A slip of any size was read and taken. Now the three refuse the same
+    slips with the same words: see _unkept and MAX_SLIP_BYTES.)"""
     out = []
     if not os.path.isdir(inbox):
         return out
@@ -603,29 +875,48 @@ def slips(inbox: str) -> list:
         path = os.path.join(inbox, name)
         if not name.endswith(".json") or name.endswith(".refused.json") or os.path.islink(path) or not os.path.isfile(path):
             continue  # a link is not read (see _write_new)
+        problem, sid, slip = "not a slip", "", None
         try:
-            with open(path, encoding="utf-8") as fh:
-                slip = json.load(fh)
-            ok = isinstance(slip, dict) and sorted(slip) == ["asked_at", "data", "rule", "what", "who"]
-            sid = _slip_id(slip) if ok else ""
+            if os.path.getsize(path) > MAX_SLIP_BYTES:
+                problem = TOO_LARGE
+            else:
+                with open(path, encoding="utf-8") as fh:
+                    slip = json.load(fh, parse_constant=_no_constant)
+                if isinstance(slip, dict) and sorted(slip) == ["asked_at", "data", "rule", "what", "who"]:
+                    problem = _unkept(slip["data"])
+                    if problem is None:
+                        sid = _slip_id(slip)
+                        if sid[:16] + ".json" != name:
+                            problem = "the name does not match the content: the slip was edited"
+        except RecursionError:
+            problem = TOO_DEEP
         except Exception:
-            ok, sid, slip = False, "", None
-        if not ok:
-            out.append({"file": path, "problem": "not a slip"})
-        elif sid[:16] + ".json" != name:
-            out.append({"file": path, "problem": "the name does not match the content: the slip was edited"})
+            problem = "not a slip"
+        if problem is not None:
+            out.append({"file": path, "problem": problem})
         else:
             out.append({"id": sid, "file": path, "slip": slip})
     return out
 
 
 def _write_new(target: str, text: str) -> None:
-    """Write text to target without following what stands at its name. Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip."""
+    """Write text to target without following what stands at its name. Until 29 Nov 2026 the refused note was written through whatever stood at its name: an inbox writer (an agent) who put a link there, to a file of the keeper's owner, had that file overwritten. Now it is written to a new file of its own and renamed into place, which replaces a link instead of following it; and a link in the inbox is not read as a slip.
+    (6 Dec 2026: when the rename failed, because a folder stood at the name, the new file was left behind on every run; and neither the file nor the folder was synced.)"""
     tmp = f"{target}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.replace(tmp, target)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    _sync_dir(os.path.dirname(target))
 
 
 def _remove(file: str) -> None:
@@ -637,8 +928,38 @@ def _remove(file: str) -> None:
 
 
 def _has_slip(log, sid: str) -> bool:
-    return any(link["entry"]["detail"].get("kind") == "request" and isinstance(link["entry"]["detail"].get("data"), dict)
-               and link["entry"]["detail"]["data"].get("slip") == sid for link in log)
+    """Whether the log holds the request ingest made of this slip: a request whose data is
+    {slip, asked_at, payload} and which, put back together as a slip, has this very id.
+    (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a
+    request could make somebody else's slip vanish as "known" before it was ever taken.)"""
+    for link in log:
+        entry = link["entry"]
+        detail = entry["detail"]
+        data = detail.get("data")
+        if detail.get("kind") != "request" or not isinstance(data, dict) or data.get("slip") != sid:
+            continue
+        if sorted(data) != ["asked_at", "payload", "slip"]:
+            continue
+        try:
+            if _slip_id({"who": entry["who"], "what": entry["what"], "rule": entry["rule"],
+                         "data": data["payload"], "asked_at": data["asked_at"]}) == sid:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _verdict(answer: Any) -> Optional[str]:
+    """What accept said: a text that is not empty is the reason to refuse the slip; False refuses
+    it with no reason of its own; nothing (None) or an empty text takes it. Anything else is a
+    mistake in accept. (6 Dec 2026: Python refused on "" and TypeScript took the slip on false.)"""
+    if answer is None or (isinstance(answer, str) and answer == ""):
+        return None
+    if answer is False:
+        return "refused by accept"
+    if isinstance(answer, str):
+        return answer
+    raise KeeperError("keeper: accept gives a reason (a text) to refuse a slip, or nothing to take it")
 
 
 def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optional[str]]] = None, at: Optional[str] = None) -> dict:
@@ -647,7 +968,9 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
 
     The request's data is {slip, asked_at, payload}. A slip already in the log is not taken twice.
     accept(slip) may return a reason to refuse one. A refused slip is renamed <name>.refused.json
-    with the reason inside. Returns {taken: [{slip, id}], refused: [{file, reason}], known: n}."""
+    with the reason inside. Returns {taken: [{slip, id}], refused: [{file, reason}], known: n},
+    and skipped: [{file, reason}] when a slip had to be left where it is (its note could not
+    be written)."""
     report = {"taken": [], "refused": [], "known": 0}
     for item in slips(inbox):
         reason = item.get("problem")
@@ -656,34 +979,51 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
             _remove(item["file"])
             continue
         if reason is None and accept is not None:
-            reason = accept(item["slip"])
+            reason = _verdict(accept(item["slip"]))
         if reason is None:
             slip, sid = item["slip"], item["id"]
 
-            took = []
+            took, refusal = [], []
 
-            def change(log, slip=slip, sid=sid, took=took):
+            def change(log, slip=slip, sid=sid, took=took, refusal=refusal):
                 # Asked again inside the lock: another keeper may have taken it in the meantime.
                 if _has_slip(log, sid):
-                    return None
+                    return log
                 took.append(True)
                 data = {"slip": sid, "asked_at": slip["asked_at"], "payload": slip["data"]}
-                return _gate(lambda: gate.request(rules, log, slip["who"], slip["what"], slip["rule"], now(log, at), data))
+                try:
+                    return _gate(lambda: gate.request(rules, log, slip["who"], slip["what"], slip["rule"], now(log, at), data))
+                except KeeperError as err:
+                    refusal.append(str(err))  # the gate refuses this slip: that is the slip's reason
+                    raise
 
             try:
-                log = update(path, lambda log: change(log) or log)
+                log = update(path, change)
+            except KeeperError:
+                # (6 Dec 2026: every error but three known sentences was taken as a reason to refuse
+                # the slip, so a full disk, or a lock that could not be made, refused a good slip
+                # for good. Now only what the gate says of the slip refuses it; anything else
+                # leaves the slip where it is and is raised.)
+                if not refusal:
+                    raise
+                reason = refusal[0]
+            else:
                 if not took:
                     report["known"] += 1
                 else:
                     report["taken"].append({"slip": sid, "id": _chain.head(log)})
                 _remove(item["file"])
                 continue
-            except KeeperError as err:
-                if "locked by another writer" in str(err) or "cannot read a log" in str(err) or "was cut" in str(err):
-                    raise
-                reason = str(err)
         refused = item["file"][:-len(".json")] + ".refused.json"
-        _write_new(refused, _json_text({"reason": reason, "slip": item.get("slip")}, indent=1, sort_keys=True) + "\n")
+        try:
+            _write_new(refused, _json_text({"reason": reason, "slip": item.get("slip")}, indent=1, sort_keys=True) + "\n")
+        except OSError as err:
+            # (6 Dec 2026: a folder at the note's name stopped the whole ingest with a bare
+            # IsADirectoryError, on every run, before the good slips after it were taken.)
+            report.setdefault("skipped", []).append({"file": item["file"], "reason": (
+                f"the note {refused} could not be written ({err.strerror or err}), so the slip was left in place; "
+                f"it is refused because: {reason}")})
+            continue
         _remove(item["file"])
         report["refused"].append({"file": refused, "reason": reason})
     return report
@@ -712,6 +1052,17 @@ def read_key(keyfile: str) -> str:
 
 
 # ---- the command ----
+def _say(text: str) -> None:
+    """Print, with what the output cannot show written as an escape. (6 Dec 2026: `pending`
+    stopped with a UnicodeEncodeError at the first request whose text held a lone surrogate.)"""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except UnicodeError:
+        text = text.encode(encoding, "backslashreplace").decode(encoding, "replace")
+    print(text)
+
+
 def _flag(argv, name):
     if name not in argv:
         return None
@@ -736,7 +1087,7 @@ def main(argv) -> int:
     argv = list(argv)
     try:
         if len(argv) == 2 and argv[0] == "keygen":
-            print(f"secret key written to {argv[1]} (keep it private)\npublic key: {keygen(argv[1])}")
+            _say(f"secret key written to {argv[1]} (keep it private)\npublic key: {keygen(argv[1])}")
             return 0
         if len(argv) < 3:
             print(__doc__)
@@ -744,7 +1095,7 @@ def main(argv) -> int:
         path, cmd, rest = argv[0], argv[2], argv[3:]
         if cmd == "init":
             init(path)
-            print(f"empty log at {path}")
+            _say(f"empty log at {path}")
             return 0
         try:
             with open(argv[1], encoding="utf-8") as fh:
@@ -757,59 +1108,59 @@ def main(argv) -> int:
             if not (who and what and rule):
                 raise KeeperError('keeper: request --as <who> --what "<text>" --rule <rule>')
             rid = request(path, rules, who, what, rule, data)
-            print(f"{rid[:12]} {find(path, rules, rid)['status']}")
+            _say(f"{rid[:12]} {find(path, rules, rid)['status']}")
         elif cmd == "submit" and len(rest) >= 1:
             what, rule, data = _flag(rest, "--what"), _flag(rest, "--rule"), _json(_flag(rest, "--data"))
             if not (who and what and rule and len(rest) == 1):
                 raise KeeperError('keeper: submit <inbox folder> --as <who> --what "<text>" --rule <rule>')
-            print(f"slip {submit(rest[0], who, what, rule, data)[:16]} written to {rest[0]}")
+            _say(f"slip {submit(rest[0], who, what, rule, data)[:16]} written to {rest[0]}")
         elif cmd == "ingest" and len(rest) == 1:
             report = ingest(path, rules, rest[0])
             for t in report["taken"]:
-                print(f"taken: slip {t['slip'][:16]} is request {t['id'][:12]}")
+                _say(f"taken: slip {t['slip'][:16]} is request {t['id'][:12]}")
             for r in report["refused"]:
-                print(f"refused: {os.path.basename(r['file'])}: {r['reason']}")
-            print(f"{len(report['taken'])} taken, {len(report['refused'])} refused, {report['known']} already in the log")
+                _say(f"refused: {os.path.basename(r['file'])}: {r['reason']}")
+            _say(f"{len(report['taken'])} taken, {len(report['refused'])} refused, {report['known']} already in the log")
         elif cmd in ("pending", "requests"):
             rows = pending(path, rules) if cmd == "pending" else requests(path, rules)
             for q in rows:
-                print(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {q['what'][:70]}  ({q['who']}"
+                _say(f"{q['id'][:12]}  {q['status']:8}  {q['rule']}: {q['what'][:70]}  ({q['who']}"
                       + (f", approved by {', '.join(q['approvals'])}" if q["approvals"] else "") + ")")
-            print(f"{len(rows)} request(s)")
+            _say(f"{len(rows)} request(s)")
         elif cmd == "check" and len(rest) >= 1 and who:
             command = _flag(rest, "--command")
             if not command:
                 raise KeeperError('keeper: check <request id> --as <who> --command "<shell command>"')
             q = check(path, rules, rest[0], who, lambda _q: run_command(command), read_key(key) if key else None)
-            print(f"{q['id'][:12]} check {'passed' if q['checked'] else 'FAILED'}, {q['status']}")
+            _say(f"{q['id'][:12]} check {'passed' if q['checked'] else 'FAILED'}, {q['status']}")
         elif cmd in ("approve", "deny") and len(rest) == 1 and who:
             q = answer(path, rules, cmd, rest[0], who, read_key(key) if key else None)
-            print(f"{q['id'][:12]} {q['status']}")
+            _say(f"{q['id'][:12]} {q['status']}")
         elif cmd == "start" and len(rest) == 1:
             q = find(path, rules, rest[0])
             update(path, lambda log: _gate(lambda: gate.start(rules, log, q["id"], now(log))))
-            print(f"{q['id'][:12]} started")
+            _say(f"{q['id'][:12]} started")
         elif cmd == "done" and len(rest) >= 1:
             result = _flag(rest, "--result")
             q = find(path, rules, rest[0])
             update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log), _json(result)) if result is not None
                                            else gate.done(rules, log, q["id"], now(log))))
-            print(f"{q['id'][:12]} done")
+            _say(f"{q['id'][:12]} done")
         elif cmd == "fail" and len(rest) >= 1:
             reason = _flag(rest, "--reason")
             q = find(path, rules, rest[0])
             update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log), reason or "no reason given")))
-            print(f"{q['id'][:12]} failed")
+            _say(f"{q['id'][:12]} failed")
         elif cmd == "audit":
             verdict = audit(path, rules)
-            print(f"ok: {len(load(path))} record(s)" if verdict["ok"] else f"FAIL record {verdict['at']}: {verdict['reason']}")
+            _say(f"ok: {len(load(path))} record(s)" if verdict["ok"] else f"FAIL record {verdict['at']}: {verdict['reason']}")
             return 0 if verdict["ok"] else 1
         else:
             print(__doc__)
             return 2
         return 0
     except (KeeperError, ValueError) as err:
-        print(f"refused: {err}")
+        _say(f"refused: {err}")
         return 1
 
 

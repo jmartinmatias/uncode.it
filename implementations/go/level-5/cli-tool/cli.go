@@ -205,13 +205,16 @@ func (c *CLI) AfterAll(fn func(ctx *Context, err error)) {
 	c.afterAll = fn
 }
 
-// Run parses argv and executes the matched command.
+// RunOS runs the process's own command line: Run(os.Args[1:]).
+func (c *CLI) RunOS() (int, error) {
+	return c.Run(os.Args[1:])
+}
+
+// Run parses argv and executes the matched command. It never reads the process's own arguments;
+// RunOS does. (Until 29 Nov 2026 an empty list read them, and until 6 Dec 2026 a nil list still
+// did. A nil list is what a caller holds after appending nothing to a new slice, so a caller that
+// meant "no arguments" ran the program's own command line.)
 func (c *CLI) Run(argv []string) (int, error) {
-	// nil reads the process's own arguments. Until 29 Nov 2026 an empty list did too, so a
-	// caller that meant "no arguments" ran the program's own command line.
-	if argv == nil {
-		argv = os.Args[1:]
-	}
 
 	usage := func(err error) (int, error) {
 		fmt.Fprintf(c.Stderr, "Error: %v\n", err)

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,6 +93,31 @@ func WithCacheTTL(ms int) Option {
 	return func(g *Gateway) { g.cacheTTLMs = ms }
 }
 
+// WithMaxBodyBytes sets the largest request body a handler can read (10 MB without it); a
+// negative number takes the limit away. Reading past it fails and the client is told 413.
+func WithMaxBodyBytes(n int64) Option {
+	return func(g *Gateway) { g.maxBody = n }
+}
+
+// WithTimeouts sets how long a client has to send its whole request and how long the answer may
+// take (60 s and 2 min without it). Zero keeps the usual one.
+func WithTimeouts(read, write time.Duration) Option {
+	return func(g *Gateway) { g.readTimeout, g.writeTimeout = read, write }
+}
+
+// WithCacheVaryHeaders narrows which request headers tell one caller's cached answer from
+// another's. Without it every header counts: whatever header carries the credential, two callers
+// never share an answer. With it, only the named headers do (Authorization and Cookie always among
+// them), for more cache hits when the host knows where its credentials travel. Added 6 Dec 2026.
+func WithCacheVaryHeaders(names ...string) Option {
+	return func(g *Gateway) {
+		g.cacheVary = map[string]bool{"Authorization": true, "Cookie": true}
+		for _, n := range names {
+			g.cacheVary[http.CanonicalHeaderKey(n)] = true
+		}
+	}
+}
+
 // Status holds gateway runtime statistics.
 type Status struct {
 	Uptime            time.Duration
@@ -103,13 +129,16 @@ type Status struct {
 
 // Gateway is an HTTP gateway with routing, middleware, rate limiting, and caching.
 type Gateway struct {
-	mu         sync.RWMutex
-	port       int
-	routes     []route
-	middleware []MiddlewareFunc
-	rateLimit  RateLimitConfig
-	cors       CORSConfig
-	cacheTTLMs int
+	mu                        sync.RWMutex
+	port                      int
+	routes                    []route
+	middleware                []MiddlewareFunc
+	rateLimit                 RateLimitConfig
+	cors                      CORSConfig
+	cacheTTLMs                int
+	cacheVary                 map[string]bool // nil: every request header tells callers apart
+	maxBody                   int64           // 0: maxBodyBytes; below 0: no limit
+	readTimeout, writeTimeout time.Duration   // 0: the package's
 
 	server    *http.Server
 	listener  net.Listener
@@ -144,6 +173,27 @@ type cachedResponse struct {
 	StatusCode int
 	Headers    http.Header
 	Body       []byte
+}
+
+// callerKey is the request headers that tell callers apart, names and values in order.
+func (g *Gateway) callerKey(r *http.Request) string {
+	names := make([]string, 0, len(r.Header))
+	for k := range r.Header {
+		if g.cacheVary == nil || g.cacheVary[k] {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, k := range names {
+		b.WriteString(k)
+		for _, v := range r.Header[k] {
+			b.WriteString("\x01")
+			b.WriteString(v)
+		}
+		b.WriteString("\x02")
+	}
+	return b.String()
 }
 
 // WithClock sets the clock (added 29 Nov 2026).
@@ -279,11 +329,35 @@ func (g *Gateway) Status() Status {
 // so that tests can make it short.
 var readHeaderTimeout = 10 * time.Second
 
+// readTimeout is how long a client has to send its whole request, body included, and writeTimeout
+// how long the answer may take. Until 6 Dec 2026 only the headers had a limit: a client that sent
+// its headers and then stalled the body held a handler for ever. Variables so that tests can make
+// them short; WithTimeouts sets them for one gateway.
+var (
+	readTimeout  = 60 * time.Second
+	writeTimeout = 2 * time.Minute
+)
+
+// maxBodyBytes is the largest request body a handler can read, unless WithMaxBodyBytes says
+// otherwise. Until 6 Dec 2026 there was no limit: a 100 MB body was read whole.
+const maxBodyBytes = 10 << 20
+
+// maxCachedBody is the largest answer kept in the response cache; a larger one is served and not
+// stored, and is not copied into memory.
+const maxCachedBody = 1 << 20
+
 // Start begins listening for HTTP requests. It blocks until the server is ready.
 func (g *Gateway) Start(ctx context.Context) error {
 	g.sm.Send(EventStart)
 
-	g.server = &http.Server{Handler: g, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: 2 * time.Minute}
+	rt, wt := readTimeout, writeTimeout
+	if g.readTimeout > 0 {
+		rt = g.readTimeout
+	}
+	if g.writeTimeout > 0 {
+		wt = g.writeTimeout
+	}
+	g.server = &http.Server{Handler: g, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: rt, WriteTimeout: wt, IdleTimeout: 2 * time.Minute}
 
 	var err error
 	g.listener, err = net.Listen("tcp", fmt.Sprintf(":%d", g.port))
@@ -355,6 +429,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	// The path is put in one form before anyone looks at it: until 6 Dec 2026 a route matched
+	// "//admin/panel" as "/admin/panel" while a middleware testing the prefix "/admin" did not see it.
+	if clean := "/" + strings.Join(splitPath(r.URL.Path), "/"); clean != r.URL.Path {
+		u := *r.URL
+		u.Path, u.RawPath = clean, ""
+		r2 := *r
+		r2.URL = &u
+		r = &r2
+	}
+	if limit := g.maxBody; limit >= 0 {
+		if limit == 0 {
+			limit = maxBodyBytes
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
 	if r.URL.Path == "/health" {
 		status := g.Status()
 		w.Header().Set("Content-Type", "application/json")
@@ -381,14 +470,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	g.applyMiddleware(http.HandlerFunc(g.handleRequest)).ServeHTTP(w, r)
-}
-
-func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
-	start := g.now()
-
-	// Rate limiting, per client host: until 29 Nov 2026 it was per RemoteAddr, host and port, so
-	// each new connection was a new client and the limit never held.
+	// Rate limiting, per client host (until 29 Nov 2026 per host and port, so each new connection was
+	// a new client). It comes before the middleware, where credentials are checked, and a request
+	// the middleware then refuses has counted in its client's window (decided 6 Dec 2026, Lean:
+	// gateway_refused_logins_are_limited): until then a client could try credentials at any rate.
 	if g.rateLimit.Max > 0 {
 		clientIP := r.RemoteAddr
 		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -400,16 +485,24 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	g.applyMiddleware(http.HandlerFunc(g.handleRequest)).ServeHTTP(w, r)
+}
 
-	// Response cache for GET: the key is the method, the full URL and the credentials, so one
-	// user's answer never goes to another (until 29 Nov 2026 the credentials were not in it: Bob
-	// got Alice's page).
-	cacheKey := strings.Join([]string{r.Method, r.URL.String(), r.Header.Get("Authorization"), r.Header.Get("Cookie")}, "\x00")
+func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
+	start := g.now()
+
+	// Response cache for GET: the key is the method, the full URL and whatever identifies the caller,
+	// so one user's answer never goes to another. Until 29 Nov 2026 the credentials were not in it;
+	// until 6 Dec 2026 only the Authorization and Cookie headers were, so a caller identified by an
+	// X-API-Key header was served the first caller's answer.
+	cacheKey := strings.Join([]string{r.Method, r.URL.String(), g.callerKey(r)}, "\x00")
 	if r.Method == http.MethodGet && g.cacheTTLMs > 0 {
 		if cached, ok := g.respCache.Get(cacheKey); ok {
 			for k, vs := range cached.Headers {
-				for _, v := range vs {
-					w.Header().Add(k, v)
+				// The answer's own headers replace nothing this request already set (its CORS
+				// headers above): until 6 Dec 2026 the first asker's origin was added to this one's.
+				if _, set := w.Header()[k]; !set {
+					w.Header()[k] = append([]string(nil), vs...)
 				}
 			}
 			w.Header().Set("X-Cache", "HIT")
@@ -431,7 +524,7 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if params, ok := matchPattern(rt.pattern, r.URL.Path); ok {
-			recorder := &responseRecorder{ResponseWriter: w, statusCode: http.StatusOK}
+			recorder := &responseRecorder{ResponseWriter: w, statusCode: http.StatusOK, keep: r.Method == http.MethodGet && g.cacheTTLMs > 0}
 			panicked := false
 
 			func() {
@@ -448,10 +541,20 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 			// Only a 2xx answer of a handler that did not panic is cached (until 29 Nov 2026 a
 			// panic left an empty 200 in the cache, served to everyone after).
-			if r.Method == http.MethodGet && g.cacheTTLMs > 0 && !panicked && recorder.statusCode >= 200 && recorder.statusCode < 300 {
+			// An answer that sets a cookie is one caller's own and is never stored; and the CORS
+			// headers, which belong to the request and not to the answer, are not stored with it
+			// (6 Dec 2026).
+			if r.Method == http.MethodGet && g.cacheTTLMs > 0 && !panicked && recorder.statusCode >= 200 && recorder.statusCode < 300 &&
+				len(recorder.Header().Values("Set-Cookie")) == 0 && !recorder.tooBig {
+				stored := recorder.Header().Clone()
+				for k := range stored {
+					if strings.HasPrefix(k, "Access-Control-") || k == "Vary" {
+						delete(stored, k)
+					}
+				}
 				g.respCache.Set(cacheKey, cachedResponse{
 					StatusCode: recorder.statusCode,
-					Headers:    recorder.Header().Clone(),
+					Headers:    stored,
 					Body:       recorder.body,
 				})
 			}
@@ -534,6 +637,10 @@ type responseRecorder struct {
 	statusCode  int
 	body        []byte
 	wroteHeader bool
+	// keep says the answer may go to the cache; without it, and past maxCachedBody, nothing is
+	// copied (until 6 Dec 2026 every answer was copied into memory, cached or not).
+	keep   bool
+	tooBig bool
 }
 
 func (r *responseRecorder) WriteHeader(code int) {
@@ -548,6 +655,12 @@ func (r *responseRecorder) Write(b []byte) (int, error) {
 	if !r.wroteHeader {
 		r.wroteHeader = true
 	}
-	r.body = append(r.body, b...)
+	if r.keep && !r.tooBig {
+		if len(r.body)+len(b) > maxCachedBody {
+			r.tooBig, r.body = true, nil
+		} else {
+			r.body = append(r.body, b...)
+		}
+	}
 	return r.ResponseWriter.Write(b)
 }

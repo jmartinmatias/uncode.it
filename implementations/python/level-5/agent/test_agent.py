@@ -449,3 +449,37 @@ async def test_the_limits_are_per_run():
     await a.run('t')
     await a.run('t')
     assert calls == [1, 2, 1, 2]
+
+
+# ─── 6 Dec 2026 ───
+
+@pytest.mark.asyncio
+async def test_a_failing_tool_is_called_once_unless_retries_are_asked_for():
+    # the default was 3 tries more in Python, 1 in TypeScript, 0 in Go, and every try is billed:
+    # one failing tool was called, and paid for, 4 times
+    assert SafetyConfig().max_retries == 0
+    calls = []
+
+    def bad(x):
+        calls.append(x)
+        raise RuntimeError('fail')
+    a = agent_factory(AgentConfig(name='a', tools=[SimpleTool(name='bad', _fn=bad, cost=2)]))
+    r = await a.run('t')
+    assert _err(r) and len(calls) == 1 and a.status().total_cost == 2
+    calls.clear()
+    b = agent_factory(AgentConfig(name='b', tools=[SimpleTool(name='bad', _fn=bad, cost=2)], safety=SafetyConfig(max_retries=2)))
+    await b.run('t')
+    assert len(calls) == 3 and b.status().total_cost == 6
+
+
+@pytest.mark.asyncio
+async def test_a_refused_call_is_returned_as_an_err_not_raised():
+    # the notes said run raises SafetyError; it returns Err holding one, and this keeps it so
+    a = _planned([SimpleTool(name='paid', _fn=lambda x: x, cost=4)], ['paid'], max_cost=3)
+    r = await a.run('t')
+    assert _err(r) and isinstance(r.error, _mod.SafetyError) and r.error.reason == 'cost' and r.error.tool == 'paid'
+    d = agent_factory(AgentConfig(name='d', tools=[SimpleTool(name='no', _fn=lambda x: x)],
+                                  planner=PlannerConfig(planner_fn=lambda task: [PlanStep(name='s', tool='no', input_data='x')]),
+                                  safety=SafetyConfig(tool_denylist={'no'})))
+    r = await d.run('t')
+    assert _err(r) and isinstance(r.error, _mod.SafetyError) and r.error.reason == 'denied'

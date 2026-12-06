@@ -74,7 +74,11 @@ exactly the cooldown (6).
 ### Choices made where this spec was silent (29 Nov 2026)
 - **A failure sends only the `error` event,** not a reading event; it is kept in the history with its error.
 - **Events of one reading come in threshold order:** the reading, then each threshold's alert or recovery.
-- **A check that throws counts as not breached, and its error is emitted.**
+- **A check that throws changes nothing for its threshold, and its error is emitted.** The threshold
+  stays as it was, breached or not: no alert, no recovery, and the status does not move. The
+  thresholds after it are still checked. (Changed 6 Dec 2026. The choice of 29 Nov was "counts as not
+  breached", so when the check of a threshold that was already breached began to throw, the monitor
+  sent `recovery` and the status improved: it reported a recovery because its own check had broken.)
 - **`start()` takes the first reading at once.**
 - **A threshold breached again within the cooldown is breached (it counts for the status) but sends no alert;** its recovery is still sent.
 - Added 29 Nov 2026, not counted as faults: a clock option in Python (`now`, in ms) and Go (`Now`), as TypeScript had; TypeScript's severity type now also takes the spec's `'info'` and `'warn'`.

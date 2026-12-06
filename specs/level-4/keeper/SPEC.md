@@ -45,8 +45,9 @@ Where:
   one, never half of each.
 - `update` takes a lock file beside the log (`<path>.lock`). A second writer waits, by default up
   to 5 seconds, then gives up with a message that names the lock. A lock left by a dead process is
-  reported, never broken automatically. The lock file says who took it (`{"pid", "host", "at"}`, the
-  same in the three languages). A lock whose owner was a process on this machine that is no
+  reported, never broken automatically. The lock file says who took it (`{"pid", "host", "at", "ns",
+  "token"}`, the same in the three languages; `ns` and `token` since 6 Dec 2026, see the section of
+  that day). A lock whose owner was a process on this machine that is no
   longer running is reported at once, without the wait, and `clear_dead_lock(path)` removes exactly
   such a lock and no other: the program, or a person, decides to call it. The log is safe either
   way: a writer that died before its save changed nothing.
@@ -75,7 +76,9 @@ Where:
   round again after a merge is not reported as a refusal. A slip is refused, renamed `<name>.refused.json` with the reason
   inside, when it is not a slip, when its name no longer matches its content (it was edited),
   when the gate refuses it (unknown rule), or when `accept` returns a reason. `ingest` stops
-  without touching the inbox when the log itself cannot be read or was cut.
+  without touching the inbox when the log itself cannot be read or was cut, and (6 Dec 2026) when
+  the lock cannot be taken or the log cannot be saved: a slip is refused only for what is wrong
+  with the slip.
 - `check` runs `run` outside the lock, then records what it returned as a gate check by `who`.
   Python also has `run_command(command, cwd?, timeout?)`: it runs a shell command and returns
   (exit code is 0, evidence), the evidence being the command, the exit code, the SHA-256 of all it
@@ -88,7 +91,7 @@ Where:
 - **`act` raises when it refuses.** `{ ok: false, reason }` means the effect itself failed and that was recorded. A request that is waiting, denied, already started, done or failed makes `act` raise (Python and TypeScript) or return an error (Go).
 - **Tries belong to the keeper, never around `act`.** A recorded failure is final: the gate never starts that request again, so a second `act` is refused. Ask `act` for several tries instead (below).
 - **`act` blocks** while it holds the lock, saves and runs the effect. Under asyncio, run it in a thread.
-- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number.
+- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number. Since 6 Dec 2026 also `skipped`: a list of `{file, reason}`, there only when a slip had to be left where it is because the note of its refusal could not be written.
 - **`audit`'s `at`** is the position in the log of the first entry that should not be there, or −1 when the log is sound.
 - **A slip's id is not the request's id.** The request made from a slip carries it as `data.slip`.
 - **Two identical slips in the same second are one slip**, because the name comes from the content and the content holds the time to the second. To ask for the same thing twice, make `data` differ.
@@ -191,6 +194,7 @@ Proved in Lean (`keeper_*` in `proofs/lean/Uncode/Level4.lean`) on small models,
 - **A request already started is not run again.** If the process dies while the effect runs, the request stays started and only a person's `resolve` moves it.
 - **A request that is started, done or failed had its effect run exactly once;** one still allowed has not been run.
 - **Only a death leaves a request started.** An `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed. So "started" always means the process died in the middle. (The fault this covers: a result that could not be written down left the request started.)
+  In the code there is one other way, since 6 Dec 2026 a loud one: the effect ran and its outcome could not be saved, because another writer held the lock for the whole minute `act` keeps trying, or the log could not be written. `act` then does not come back with an outcome: it raises (Go: returns) an error that says "the effect ran and its outcome is not recorded", removes its running marker, and the request stays started for a person to resolve. The model has no lock and no disk, so the theorem stands as it is.
 
 **Several tries** (the level 1 retry inside one start)
 - **The effect is attempted at most `L` times in all,** whatever is called and however often the process dies, when no call asks for more than `L`. With `L` = 1 this is "at most once".
@@ -292,3 +296,103 @@ inbox is not read as a slip. Python, TypeScript and Go alike; each has a test th
 The save of the log was the same (row 461): it went through a fixed `<log>.tmp`. Each save now writes
 a new file of its own, `<log>.tmp.<pid>.<random>`, created exclusively, and renames it into place;
 one left by a writer that died is swept by `clear_dead_lock` with the other leftovers.
+
+### Faults found by a review and fixed (6 Dec 2026)
+A reviewer reproduced each of these with a probe before it was fixed. Python, TypeScript and Go
+behave alike afterwards, and each has tests that fail on the code of 0.1.0. What changed for a caller:
+
+**What a log may hold.** Before anything is written, the three keepers refuse, with the same words:
+a number that is NaN or infinite; a whole number beyond ±9007199254740991 (2^53 − 1), whether it
+is given as an integer or as a float such as 1e300 (a number with a fraction is never that large);
+and data nested more than 100 levels deep. This holds for the data of `request`, the evidence of
+`check`, what `resolve` found, and the data of `submit`; a change handed to `update`, or a log
+handed to `save`, that adds such a value is refused too. The result of an effect in `act` is the
+one exception to "refuse": the effect has run, so the request is recorded done with
+`{result_not_recorded: <the reason>}` in place of the result. A slip that holds such a value is
+refused with the reason in its note (a slip with NaN is "not a slip": NaN is not JSON). Until then
+Python wrote NaN, Infinity and large integers that TypeScript and Go could not read back, and
+TypeScript and Go wrote nesting Python could not read: one such request made the log unreadable
+for the others. `load` of a log that already holds such a value says so
+("record N: a whole number beyond ...") and nothing writes to that log; before, the other
+languages called it cut, or Python stopped with a RecursionError. A stored record may be up to
+110 levels deep, because it wraps the caller's 100 in a few levels of its own.
+
+**Who holds a lock.** The owner record is now `{"pid", "host", "at", "ns", "token"}`. `ns` is the
+pid namespace of the holder, where the system names it (Linux: the link `/proc/self/ns/pid`), else
+empty. `token` is a random word of this holder for this one taking. Three rules follow.
+- An owner in another pid namespace is treated like an owner on another host: `alive` is unknown
+  and its lock is never cleared automatically. Before, two containers that shared a folder and had
+  the same host name each took the other's live lock for a dead one. An owner record with no `ns`
+  (written by 0.1.0, or on a system without namespaces) is judged by host name and pid, as before.
+- A process is a zombie only when none of its threads is alive (`/proc/<pid>/task/*/stat`). Before,
+  only the first thread's state was read, and a live process whose first thread had ended lost its lock.
+- The holder reads the lock again just before it renames the new log into place. When the token is
+  not its own (the lock was cleared or deleted while the writer was alive) it saves nothing and
+  `update` fails with "the lock ... was taken from this writer before it saved". A release, of a
+  lock, a clearer's file or a running marker, removes the file only when the token is its own.
+
+**Clearing.** `clear_dead_lock` removes a dead clearer's file, and the dead lock itself, by renaming
+it to a name of its own and looking at it again there: only the very file that was judged dead is
+removed, and one found in its place is put back. Two clearers can no longer both pass "one clearer
+at a time" over a dead clearer's file.
+
+**A writer's own files.** They are now named `<log>.tmp.<pid>.<8 hex>.<tag>`, and the same under
+`.lock.`, `.lock.clearing.`, `.running.<id>.` and `.new.`. The tag is the first 8 hex characters of
+the SHA-256 of host name, a newline, and `ns`. The sweep in `clear_dead_lock` removes such a file
+only when the tag is this keeper's own and the pid is gone; before, it judged by the pid alone and
+deleted the temporary file of a live writer on another machine. `<log>.new.*` files left by a
+killed `init` are swept like the others. A file named in the old way, without a tag, says nothing
+of where it was made: it is left alone, is never read, and can be deleted by hand. Go only: a
+stray file `<log>.running.<x>` no longer makes `ClearDeadLock` panic.
+
+**Saving.** A save keeps the mode of the log (a log made 0600 stays 0600). A log path that is a
+symbolic link is followed: the real file is locked and written, and the link stays a link. The
+folder is synced after the rename, and slips and refused notes are synced when written. A disk
+error during a save is a KeeperError ("cannot save ..."), the temporary file is removed and the
+old log stays. TypeScript only: the save now writes every byte and checks the count; before, on a
+full disk or at a file size limit, a cut-off file was renamed over the good log and the write was
+acknowledged. Go only: `Load` refuses `"LOG"` and `"HEAD"` in the wrong case, as the others do.
+
+**Acting.** When the outcome of an effect cannot be saved because another writer holds the lock,
+`act` keeps trying for 60 seconds (Python `outcome_wait=60.0`, TypeScript `{ outcomeWaitMs }` in
+the tries, Go `OutcomeWait`), then fails as described under "Only a death leaves a request started"
+above. TypeScript only: for an effect that hands back a promise, saving the outcome stood inside
+the handling of the effect's own failure, so a failed save ran the effect a second time or
+recorded a success as failed; running the effect and recording its outcome are now apart.
+
+**Slips.**
+- Only a request that `ingest` itself made of a slip makes that slip "known": its data is exactly
+  `{slip, asked_at, payload}` and, put back together with the request's who, what and rule, it has
+  that very id. Before, any request whose data said `{"slip": <id>}` made that slip vanish.
+- A slip file larger than 1 MB (1,048,576 bytes) is refused with a note, and `submit` refuses to
+  write one.
+- **What `accept` may answer**, the same rule in the three: a text that is not empty refuses the
+  slip, with that text as the reason; `False`/`false` refuses it with the reason "refused by
+  accept"; nothing (`None`, `null`, `undefined`) or an empty text takes it; any other answer is an
+  error, and `ingest` stops. In Go `accept` gives a text, so only the first and third apply. Before,
+  Python refused on an empty text and TypeScript took the slip on `false`.
+- When the note of a refusal cannot be written (a folder stands at `<name>.refused.json`), the slip
+  is left in place, listed under `skipped` with the reason, no temporary file is left, and `ingest`
+  goes on to the next slip. Before, Python and TypeScript stopped with a raw error on every run and
+  Go deleted the slip without a note.
+- Go only: "taken" or "known" is decided inside the lock, as the section of 25 Nov says of all three.
+  It was not: Go compared lengths with a copy read before the lock.
+
+**Text that is not valid Unicode** (Python). The record brick now refuses such text when a record
+is made; the keeper passes that refusal on as a KeeperError in the three languages, as it does a
+TypeError from the bricks below (Python used to let that one through bare). The Python command
+prints text its output cannot show as an escape instead of stopping, and `run_command` reads
+output that is not UTF-8 with U+FFFD in place of each bad byte.
+
+Three existing tests were changed. Python
+`test_a_lock_never_appears_without_its_owner_and_leftovers_of_the_dead_are_swept` and
+`test_a_save_does_not_write_through_a_link_and_a_dead_writers_file_is_swept`, and Go
+`TestALockNeverAppearsWithoutItsOwnerAndLeftoversOfTheDeadAreSwept`, asserted that a leftover named
+in the old way is swept by its pid alone, which was the fault; they now use the new names. Python
+`test_a_lone_surrogate_is_kept_and_checks_out` asserted that such text is kept; the record brick now
+refuses it, and the test (renamed) asserts the KeeperError.
+
+What is still open: a lock from 0.1.0 (no `ns`) is judged by host name and pid; between the
+holder's last look at the lock and its rename there is still an instant in which a lock can be
+taken away, which no lock file can close; and the lock is still not meant for a folder shared over
+a network (see "Slips against the definition itself").

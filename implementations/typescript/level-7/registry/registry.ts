@@ -80,8 +80,13 @@ function entryKey(name: string, lang: string): string {
   return `${lang}:${name}`
 }
 
+/** The words of a text, in lower case: runs of letters and digits (with the marks that belong to a
+ * letter, such as an accent written apart), cut at every other character. (6 Dec 2026: the cut was
+ * at white space and `- _ , . : ;` only, so "email" was not a word of "(email, url)" nor "key" of
+ * "Key/value"; Go cut at the space character alone, so the three disagreed on a description with a
+ * newline or a tab in it.) */
 function tokenize(text: string): string[] {
-  return text.toLowerCase().split(/[\s\-_,.:;]+/).filter(t => t.length > 0)
+  return text.toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).filter(t => t.length > 0)
 }
 
 /** How many of the query's words are words of the primitive (until 29 Nov 2026 a query word

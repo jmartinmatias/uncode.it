@@ -84,7 +84,10 @@ class Tool(Protocol):
 
 
 class SafetyError(Exception):
-    """A call the guardrails refused before it ran. `reason` is 'denied', 'cost' or 'steps'."""
+    """A call the guardrails refused before it ran. `reason` is 'denied', 'cost' or 'steps'.
+
+    `Agent.run` does not raise it: the run ends there and `run` returns `Err(error)` with the
+    SafetyError as its `error`. (6 Dec 2026: the notes said `run` raises it. It never did.)"""
 
     def __init__(self, reason: str, tool: str, message: str):
         super().__init__(message)
@@ -131,7 +134,10 @@ class SafetyConfig:
     max_steps: int = 100
     tool_allowlist: Optional[Set[str]] = None   # None = all allowed
     tool_denylist: Set[str] = field(default_factory=set)
-    max_retries: int = 3
+    # Tries after the first failed call of a tool: 0 unless asked for, as in TypeScript and Go.
+    # (6 Dec 2026: the default was 3 here, 1 in TypeScript and 0 in Go, and every try is billed,
+    # so one failing tool was called, and paid for, 4, 2 or 1 times.)
+    max_retries: int = 0
     validate_output: Optional[Callable] = None  # (output) -> bool
 
 
@@ -225,7 +231,10 @@ class Agent:
     async def run(self, task: str) -> Any:
         """
         Execute a task: plan -> execute steps -> return result.
-        Returns Ok(output) or Err(error) (duck-typed).
+        Returns Ok(output) or Err(error) (duck-typed). A call the guardrails refuse (a tool that
+        is not allowed, the step limit, the cost limit) ends the run with Err(SafetyError): it is
+        returned, not raised; so is a tool's own failure. The one thing `run` raises is
+        RuntimeError, for an agent that was stopped.
         """
         if self._status.state == 'stopped':
             raise RuntimeError('Agent is stopped')

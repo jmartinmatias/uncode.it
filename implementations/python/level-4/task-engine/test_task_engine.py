@@ -399,3 +399,32 @@ class TestFixed29Nov2026:
         e.define('w', [Step('a', boom), Step('b', lambda x: ran.append('b'))])
         await e.run('w', 1)
         assert ran == []
+
+
+class TestFixed6Dec2026:
+    """Options below their range: retries below zero count as none, a concurrency below 1 as 1."""
+
+    @pytest.mark.asyncio
+    async def test_retries_below_zero_count_as_none(self):
+        # before: -1 made no try at all, and the step failed without having run
+        for cfg, own in ((TaskEngineConfig(retries=-1), None), (TaskEngineConfig(retries=2), -1),
+                         (TaskEngineConfig(retries=-5), -3)):
+            tries = []
+            e = task_engine(cfg)
+            e.define('w', [Step('s', lambda x: tries.append(x) or 'done', retries=own)])
+            r = await e.run('w', 1)
+            assert is_ok(r) and len(tries) == 1
+            failing = []
+            def boom(x):
+                failing.append(x)
+                raise RuntimeError('no')
+            e.define('f', [Step('s', boom, retries=own)])
+            assert not is_ok(await e.run('f', 1)) and len(failing) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_concurrency_below_one_counts_as_one(self):
+        # before: 0 made the first step wait for ever
+        for n in (0, -3):
+            e = task_engine(TaskEngineConfig(concurrency=n))
+            e.define('w', [Step('a', lambda x: 1), Step('b', lambda x: 2)])
+            assert is_ok(await asyncio.wait_for(e.run('w', 1), 2))

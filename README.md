@@ -7,8 +7,8 @@ Universal behavioral primitives that produce optimized implementations in any pr
 ## Where it stands (24 Nov 2026)
 
 - **What you can use today:** 97 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
-- **What is proved:** the rules of 89 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, all 11 at level 3, all 8 at level 4 (keeper, task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline, bug-detector) and all 5 at level 5 (toolbox, kept-machine, agent, cli-tool, web-service) and all 3 at level 6 (council, factory, evolver), and all 3 at level 7 (registry, federation, genesis), and 2 of 3 at level 8 (the observer, and the governor's cascade check). 997 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
-- **What the review found:** 502 faults listed in `BUGS.md`: 227 failed the spec as it stood, 229 were choices where the spec was silent, 22 were wrong statements in the specs, 24 were missing parts. The owner's decisions of 30 Nov 2026 are applied (rows 491 to 502); what still waits is listed in `CHANGELOG.md`. `scripts/check_readme_counts.py` holds this line to `BUGS.md`.
+- **What is proved:** the rules of 89 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, all 11 at level 3, all 8 at level 4 (keeper, task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline, bug-detector) and all 5 at level 5 (toolbox, kept-machine, agent, cli-tool, web-service) and all 3 at level 6 (council, factory, evolver), and all 3 at level 7 (registry, federation, genesis), and 2 of 3 at level 8 (the observer, and the governor's cascade check). 1000 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
+- **What the review found:** 532 faults listed in `BUGS.md`: 249 failed the spec as it stood, 235 were choices where the spec was silent, 23 were wrong statements in the specs, 25 were missing parts. The owner's decisions of 30 Nov 2026 are applied (rows 491 to 502), and so are the fixes from the deeper review of 6 Dec 2026 (rows 503 to 532, release 0.1.1); what still waits is listed in `CHANGELOG.md`. `scripts/check_readme_counts.py` holds this line to `BUGS.md`.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
 
 ## What Is This?
@@ -51,7 +51,7 @@ Level 1: Molecules (23; 22 proved)     if-then, pipe, guard, select, loop, retry
 Level 2: Proteins (16; 16 proved) option, result, list, iterator, validator, transformer, matcher,
                                    fetcher, stream, emitter, circuit-breaker, scheduler, pool, lens, batch, record
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
-Level 3: Cells (11; 4 proved)     api-client, cache, middleware, monitor, pipeline, queue, router,
+Level 3: Cells (11; 11 proved)     api-client, cache, middleware, monitor, pipeline, queue, router,
                                    state-machine, store, worker, gate
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 4: Organs (8; 8 proved)     api-gateway, auth-system, bug-detector, data-pipeline, event-bus,
@@ -110,7 +110,7 @@ Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in 
 
 Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
 
-- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 999 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 1000 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases. For the gate, the keeper's acting, the state machine, the kept machine, the queue as a machine, the worker, the cache, the store's history, the middleware, the pipeline, the router, the monitor, the api-client, the task engine, the event bus, the auth system, the api gateway, the notification system, the data pipeline, the bug detector, the agent's guardrails, the cli-tool's command line, the web service's lifecycle, the council's scoring, the factory's build loop, the evolver's decisions, the toolbox's whole call, and the keeper's clock and slips from other machines it goes one step further: their Lean definitions themselves are run on random cases beside the Python, TypeScript and Go code, and all three languages agree with them on every event (`scripts/gate_diff.py`, `keeper_diff.py`, `machine_diff.py`, `toolbox_diff.py`, `slips_diff.py`, `clock_diff.py`, `queue_diff.py`, `worker_diff.py`, `cache_diff.py`, `store_diff.py`, `middleware_diff.py`, `pipeline_diff.py`, `router_diff.py`, `monitor_diff.py`, `api_client_diff.py`, `task_engine_diff.py`, `event_bus_diff.py`, `auth_diff.py`, `gateway_diff.py`, `notification_diff.py`, `data_pipeline_diff.py`, `bug_detector_diff.py`, `agent_diff.py`, `cli_diff.py`, `web_service_diff.py`, `council_diff.py`, `factory_diff.py`, `evolver_diff.py`, in the test suite).
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
@@ -209,7 +209,7 @@ Levels 0 and 1 build into one package, `@uncode/core`, with one entry per brick:
 python3 scripts/build_packages.py --verify
 ```
 
-This writes `packages/typescript/core/uncode-core-0.1.0.tgz`, installs it in an empty folder and runs the 42 bricks' own tests against the installed copy. It is not on npm yet; until it is, install the file: `npm install ./uncode-core-0.1.0.tgz`.
+This writes `packages/typescript/core/uncode-core-0.1.1.tgz`, installs it in an empty folder and runs the 42 bricks' own tests against the installed copy. It is not on npm yet; until it is, install the file: `npm install ./uncode-core-0.1.1.tgz`.
 
 ```ts
 import { compose } from '@uncode/core/compose';
@@ -228,7 +228,7 @@ Levels 0 to 5 build into one package, `uncode`, with one module per brick:
 
 ```bash
 python3 scripts/build_python_package.py --verify
-pip install packages/python/uncode-0.1.0-py3-none-any.whl
+pip install packages/python/uncode-0.1.1-py3-none-any.whl
 ```
 
 ```python

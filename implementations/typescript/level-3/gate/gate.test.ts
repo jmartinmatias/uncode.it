@@ -195,5 +195,11 @@ test('two approvers: needs that is not a whole number above one means one', () =
   return status(r, approve(r, l, 'person:p', head(l), '2026-11-22T10:00:01Z'), head(l)) === 'allowed';
 }));
 
+// 6 Dec 2026: approval given as 1 or "true" meant no approval was needed
+test('a rule that cannot be read is refused, not guessed at', () => [1, 'true', 'yes', 0, null].every((odd) => {
+  const refused = (r: unknown) => { try { request(r as Rules, [], 'agent:a', 'w', 'x', '2026-11-22T10:00:00Z'); return false; } catch (e) { return String(e).includes('rule is not well formed'); } };
+  return refused({ x: { approval: odd, approvers: ['person:ana'] } }) && refused({ x: { approval: false, check: odd } });
+}));
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

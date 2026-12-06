@@ -51,12 +51,14 @@ pub fn step(c: &Cfg, st: &mut State, r: Req) -> Out {
     if r.path == 0 {
         return Out::Health;
     }
-    let Some(u) = r.user else { return Out::Unauthorized };
+    // The window comes before the user is looked at, and a request with no user counts in it
+    // (Lean gStep as of 6 Dec 2026: gateway_refused_logins_are_limited).
     if c.max <= in_window(c, st, r.client, r.t) {
         return Out::Limited;
     }
-    let fresh = st.cache.iter().any(|(k, at)| *k == (r.path, u) && r.t < at + c.ttl);
     st.admitted.push((r.client, r.t));
+    let Some(u) = r.user else { return Out::Unauthorized };
+    let fresh = st.cache.iter().any(|(k, at)| *k == (r.path, u) && r.t < at + c.ttl);
     if r.get && fresh {
         Out::Cached
     } else if !routed(r.path) {
@@ -90,8 +92,13 @@ mod tests {
                 let r = req(seed, i);
                 let out = step(&c, &mut st, r);
                 match out {
-                    // gateway_auth_comes_first
-                    Out::Unauthorized => assert_eq!(st, before),
+                    // gateway_auth_comes_first, gateway_refused_logins_are_limited: no answer is
+                    // looked up or stored, and the request counts in the window
+                    Out::Unauthorized => {
+                        assert_eq!(st.cache, before.cache);
+                        assert_eq!(st.admitted.len(), before.admitted.len() + 1);
+                        assert!(in_window(&c, &st, r.client, r.t) <= c.max);
+                    }
                     // gateway_window_holds
                     Out::Limited => assert_eq!(st, before),
                     // gateway_cache_is_per_identity

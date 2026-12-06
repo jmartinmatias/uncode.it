@@ -6,6 +6,7 @@ package record
 import (
 	"errors"
 	"regexp"
+	"unicode/utf8"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
@@ -27,12 +28,15 @@ type Check struct {
 	Reason string
 }
 
-// Receipt is what to hand to a third party. From and To are empty for an empty log.
+// Receipt is what to hand to a third party. From and To are empty for an empty log. Count is every
+// entry; Records is how many of them are records (6 Dec 2026: the receipt gave no sign that a log
+// held entries that are not records).
 type Receipt struct {
-	Count int
-	Head  string
-	From  string
-	To    string
+	Count   int
+	Head    string
+	From    string
+	To      string
+	Records int
 }
 
 var (
@@ -40,16 +44,53 @@ var (
 	ErrNotARecord = errors.New("record: not a record")
 	// ErrBackwards is returned for a record dated before the last one in the log.
 	ErrBackwards = errors.New("record: time goes backwards")
-	errMake      = errors.New("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
-	whenShape    = regexp.MustCompile(`\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z`)
+	// ErrNotUnicode is returned by Make for text that is not valid UTF-8.
+	ErrNotUnicode = errors.New("record: text that is not valid Unicode (not valid UTF-8) cannot be recorded")
+	errMake       = errors.New("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
+	whenShape     = regexp.MustCompile(`\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z`)
 )
 
 // IsWhen reports whether s is UTC time in the one fixed shape, so that text order is time order.
 func IsWhen(s string) bool { return whenShape.MatchString(s) }
 
-// Valid reports whether the record is well formed.
-func (r Record) Valid() bool {
+// validUnicode is false when v is, or holds anywhere inside it (a list item, an object's key or
+// value), text that is not valid UTF-8. (6 Dec 2026: such text was let in. Level 0 hash reads every
+// byte that is not UTF-8 as U+FFFD, so two different texts sealed alike and one could be swapped
+// for the other unseen, and Go's JSON writer rewrites it, so one log got two verdicts. hash keeps
+// that rule to go on checking old logs; a new record may not hold such text.)
+func validUnicode(v any, depth int) bool {
+	if depth > 1000 { // a value that holds itself: hash is the one to refuse it
+		return true
+	}
+	switch x := v.(type) {
+	case string:
+		return utf8.ValidString(x)
+	case []any:
+		for _, item := range x {
+			if !validUnicode(item, depth+1) {
+				return false
+			}
+		}
+	case map[string]any:
+		for k, item := range x {
+			if !utf8.ValidString(k) || !validUnicode(item, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// hasShape reports whether the four texts are there and the time has its one shape.
+func (r Record) hasShape() bool {
 	return r.Who != "" && r.What != "" && r.Rule != "" && IsWhen(r.When)
+}
+
+// Valid reports whether the record is well formed: the four texts are there, the time has its one
+// shape, and no text in it, Detail included, is anything but valid UTF-8.
+func (r Record) Valid() bool {
+	return r.hasShape() && utf8.ValidString(r.Who) && utf8.ValidString(r.What) && utf8.ValidString(r.Rule) &&
+		validUnicode(r.Detail, 0)
 }
 
 // Value is the record as plain data: the form that is hashed and stored in the chain.
@@ -60,8 +101,11 @@ func (r Record) Value() map[string]any {
 // Make builds a record or says why not.
 func Make(who, what, rule, when string, detail any) (Record, error) {
 	r := Record{who, what, rule, when, detail}
-	if !r.Valid() {
+	if !r.hasShape() {
 		return Record{}, errMake
+	}
+	if !r.Valid() {
+		return Record{}, ErrNotUnicode
 	}
 	return r, nil
 }
@@ -95,7 +139,9 @@ func records(log []chain.Link) []Record {
 	return out
 }
 
-// lastWhen is the time of the last record in the log, "" when it has none.
+// lastWhen is the time of the last record in the log, "" when it has none. It walks back from the
+// end and stops at the first record, so Add does not read the whole log (6 Dec 2026: Python and
+// TypeScript did read it all on every add, and building a log there took quadratic time).
 func lastWhen(log []chain.Link) string {
 	for i := len(log) - 1; i >= 0; i-- {
 		if r, ok := FromValue(log[i].Entry); ok {
@@ -163,20 +209,27 @@ func By(log []chain.Link, field string, value any) []Record {
 	return out
 }
 
-// ReceiptOf sums the log up: how many records, from when to when, and the head.
+// ReceiptOf sums the log up: how many entries, how many of them records, from when to when, and the head.
 func ReceiptOf(log []chain.Link) Receipt {
 	rc := Receipt{Count: len(log), Head: chain.Head(log)}
-	if rs := records(log); len(rs) > 0 {
+	rs := records(log)
+	rc.Records = len(rs)
+	if len(rs) > 0 {
 		rc.From, rc.To = rs[0].When, rs[len(rs)-1].When
 	}
 	return rc
 }
 
-// Value is the receipt as plain data; From and To are nil for an empty log.
+// Value is the receipt as plain data; From and To are nil for an empty log. "records" is there only
+// when the log holds entries that are not records, so the receipt of a log of records only is the
+// same data, with the same hash, as before 6 Dec 2026.
 func (rc Receipt) Value() map[string]any {
 	m := map[string]any{"count": rc.Count, "head": rc.Head, "from": nil, "to": nil}
 	if rc.From != "" { // a record's time is never "": From is "" only when the log has no record
 		m["from"], m["to"] = rc.From, rc.To
+	}
+	if rc.Records != rc.Count {
+		m["records"] = rc.Records
 	}
 	return m
 }

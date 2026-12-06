@@ -141,7 +141,9 @@ class TaskEngine:
         self._runs: Dict[str, WorkflowStatus] = {}
         self._inject_futures: Dict[str, asyncio.Future] = {}  # key: f"{run_id}:{step_name}"
         self._run_tasks: Dict[str, List[asyncio.Task]] = {}  # run_id -> active tasks
-        self._semaphore = asyncio.Semaphore(config.concurrency)
+        # A concurrency below 1 counts as 1 (6 Dec 2026: 0 made a semaphore nobody could take, so
+        # the first step waited for ever; Go already counted it as 1).
+        self._semaphore = asyncio.Semaphore(max(1, config.concurrency))
 
     def define(self, name: str, steps: List[Step]) -> None:
         """Register a workflow template. Refuses two steps with one name, a dependency on a step
@@ -446,7 +448,9 @@ class TaskEngine:
                 self._inject_futures.pop(key, None)
 
         # Auto step
-        max_attempts = (self._config.retries if step.retries is None else step.retries) + 1
+        # Retries below zero count as none, the engine's and a step's own alike (6 Dec 2026: -1
+        # made no try at all, and the step "failed" with no error and without having run).
+        max_attempts = max(0, self._config.retries if step.retries is None else step.retries) + 1
         last_error = None
         # A step holds its place among the `concurrency` running ones for all its tries, and looks
         # for a failure once it has that place.

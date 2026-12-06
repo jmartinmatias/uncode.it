@@ -465,6 +465,22 @@ async function run() {
     return all.length === 2 && only.length === 1 && only[0].name === 'ok-wf'
   })
 
+  // 6 Dec 2026: retries of -1 made no try at all, and the workflow failed with "Error: undefined"
+  // without having run its step.
+  await test('retries below zero count as none, and a concurrency below 1 as 1', async () => {
+    let ok = true
+    for (const cfg of [{ retries: -1 }, { retries: -5, concurrency: 0 }, { concurrency: -2 }, { retries: NaN, concurrency: NaN }]) {
+      let good = 0, bad = 0
+      const e = taskEngine(cfg)
+      e.define('w', [{ name: 'a', fn: () => { good++; return 'done' } }, { name: 'b', fn: () => 2 }])
+      e.define('f', [{ name: 'a', fn: () => { bad++; throw new Error('no') } }])
+      const r = await Promise.race([e.run('w', {}), new Promise<{ kind: string }>((res) => setTimeout(() => res({ kind: 'hung' }), 1000))])
+      const f = await e.run('f', {})
+      ok = ok && r.kind === 'ok' && good === 1 && f.kind === 'err' && bad === 1
+    }
+    return ok
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

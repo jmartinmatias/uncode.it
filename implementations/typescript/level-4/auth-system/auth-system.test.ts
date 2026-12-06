@@ -524,6 +524,63 @@ async function run() {
     return performance.now() - t0 < 3000
   })
 
+  // ---- Found by an independent security review, 6 Dec 2026 ----
+
+  await test('refresh uses the stored session, not the one handed in', async () => {
+    const auth = makeAuth()
+    const s1 = (await auth.authenticate({ provider: 'jwt', username: 'bob', password: 'pass456' }) as any).value
+    const forged = { ...s1, roles: ['admin'], userId: 'root' }
+    const r = await auth.refresh(forged) as any
+    return r.kind === 'ok' && r.value.userId === 'u-bob' && r.value.roles.join() === 'user' &&
+      auth.authorize(r.value, 'admin-api').kind === 'err'
+  })
+
+  await test('a revoked session cannot be refreshed, under any id', async () => {
+    const auth = makeAuth()
+    const s1 = (await auth.authenticate({ provider: 'jwt', username: 'bob', password: 'pass456' }) as any).value
+    const other = (await auth.authenticate({ provider: 'jwt', username: 'alice', password: 'pass123' }) as any).value
+    auth.revoke(s1.id)
+    const asProto = await auth.refresh({ ...s1, id: '__proto__' })
+    const asOther = await auth.refresh({ ...s1, id: other.id })
+    return (await auth.refresh(s1)).kind === 'err' && asProto.kind === 'err' && asOther.kind === 'err'
+  })
+
+  await test('a refresh token is not a way to sign in', async () => {
+    const auth = makeAuth()
+    const s1 = (await auth.authenticate({ provider: 'jwt', username: 'bob', password: 'pass456' }) as any).value
+    return (await auth.authenticate({ provider: 'jwt', token: s1.refreshToken })).kind === 'err'
+  })
+
+  await test('only a password login clears a lockout count', async () => {
+    const auth = makeAuth({ maxFailedAttempts: 5 } as any)
+    let locked = 0
+    for (let i = 0; i < 40; i++) {
+      const r = await auth.authenticate({ provider: 'jwt', username: 'alice', password: 'wrong' }) as any
+      if (r.kind === 'err' && r.error.code === 'RATE_LIMITED') locked++
+      if (i % 4 === 3) await auth.authenticate({ provider: 'apikey', apiKey: 'key-abc-123', username: 'alice', password: 'x' } as any)
+    }
+    return locked >= 30
+  })
+
+  await test('guesses sent at once are not all tried', async () => {
+    let tested = 0
+    const auth = authSystem({
+      providers: { jwt: { type: 'jwt', secret: 'test-secret-key-12345', ttlMs: 60000,
+        validateCredentials: async (_u: string, p: string) => { tested++; await new Promise((r) => setTimeout(r, 5)); return p === 'right' ? { userId: 'u', roles: [] } : null } } },
+      maxFailedAttempts: 5,
+    } as any)
+    const all = await Promise.all(Array.from({ length: 100 }, (_, i) =>
+      auth.authenticate({ provider: 'jwt', username: 'victim', password: i === 60 ? 'right' : `guess-${i}` })))
+    return tested === 5 && all.every((r) => r.kind === 'err')
+  })
+
+  await test('authorize refuses, and does not throw, for odd role and session names', async () => {
+    const auth = makeAuth()
+    const s1 = (await auth.authenticate({ provider: 'jwt', username: 'bob', password: 'pass456' }) as any).value
+    return auth.authorize({ ...s1, id: '__proto__' }, 'read').kind === 'err' &&
+      auth.authorize({ ...s1, id: 'constructor' }, 'read').kind === 'err'
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

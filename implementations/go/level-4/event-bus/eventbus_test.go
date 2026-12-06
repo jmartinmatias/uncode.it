@@ -325,3 +325,28 @@ func TestFixed29Nov2026(t *testing.T) {
 		}
 	})
 }
+
+// 6 Dec 2026: the matcher tried every way of sharing a topic's parts out among the "**"s, so a
+// pattern of many "**" against a long topic that did not match took seconds.
+func TestAPatternOfManyDoubleStarsIsMatchedWithoutTryingEverySplit(t *testing.T) {
+	pattern := strings.Repeat("**.", 12) + "x"
+	long := strings.Repeat("a.", 29) + "a"
+	start := time.Now()
+	if matchTopic(pattern, long) || !matchTopic(pattern, long+".x") {
+		t.Fatal("wrong answer for the long topic")
+	}
+	if took := time.Since(start); took > 300*time.Millisecond {
+		t.Fatalf("matching took %v", took)
+	}
+	for _, c := range []struct {
+		p, topic string
+		want     bool
+	}{{"user.*", "user.created", true}, {"user.*", "user.a.b", false}, {"user.*", "user.", false},
+		{"user.**", "user.a.b", true}, {"user.**", "user", false}, {"user.**", "user..b", false},
+		{"**", "a", true}, {"*", "a.b", false}, {"a.**.z", "a.z", false}, {"a.**.z", "a.b.c.z", true},
+		{"**.z", "a.b.z", true}, {"**.**", "a", false}, {"**.**", "a.b", true}, {"", "", true}, {"a", "", false}} {
+		if got := matchTopic(c.p, c.topic); got != c.want {
+			t.Errorf("matchTopic(%q, %q) = %v", c.p, c.topic, got)
+		}
+	}
+}

@@ -69,8 +69,47 @@ test('a log with entries that are not records uses its records only', () => {
   const log = append(append(append(append([], junk), R1), R2), 'free text');
   const lone = receipt(append([], junk));
   return same(by(log, 'who', 'agent:support-1'), [R1]) &&
-    same(receipt(log), { count: 4, head: head(log), from: T0, to: '2026-11-22T10:05:00Z' }) &&
+    // (6 Dec 2026: the receipt of such a log now also says how many of its entries are records)
+    same(receipt(log), { count: 4, records: 2, head: head(log), from: T0, to: '2026-11-22T10:05:00Z' }) &&
     refused(() => add(log, make('a', 'x', 'r', T0)), 'time goes backwards') && lone.from === null && lone.to === null;
+});
+
+// 6 Dec 2026: a receipt gave no sign that the log held entries that are not records. It now has `records`
+// for such a log; a log of records only has no such field, so the shared vector stands.
+test('the receipt counts the records only when some entries are not records', () =>
+  !('records' in receipt(DEMO)) && !('records' in receipt([])) && receipt(append(DEMO, 'free text')).records === 3 &&
+  same(receipt(append([], 'free text')), { count: 1, records: 0, head: head(append([], 'free text')), from: null, to: null }));
+test('the last record is found behind entries that are not records', () => {
+  const log = append(append(append(DEMO, 'free text'), { who: 'a' }), null);
+  return refused(() => add(log, make('a', 'x', 'r', T0)), 'time goes backwards') && add(log, make('a', 'x', 'r', T5)).length === 7 &&
+    add(append([], 'free text'), make('a', 'x', 'r', T0)).length === 2;
+});
+// 6 Dec 2026: since 29 Nov every add put the whole log through isRecord to find the time of the last
+// record, so 8000 adds took 14 seconds. The chain itself copies the log on every append, so the measure is
+// a ratio against the chain: 20,000 adds may take no more than 3 times as long as 20,000 plain appends of
+// the same records (before: more than 20 times).
+test('building a long log does not take quadratic time', () => {
+  const rec = make('a', 'x', 'r', T0);
+  const clock = (step: (log: Chain) => Chain): number => {
+    let log: Chain = []; const t0 = performance.now();
+    for (let i = 0; i < 20000; i++) log = step(log);
+    return log.length === 20000 ? performance.now() - t0 : Infinity;
+  };
+  const plain = Math.min(clock((log) => append(log, { ...rec })), clock((log) => append(log, { ...rec })));
+  return clock((log) => add(log, rec)) < 3 * plain;
+});
+// 6 Dec 2026: hash reads every lone surrogate as U+FFFD, so 'pay \ud800' and 'pay \udc00' sealed alike and
+// one could replace the other in a log without check noticing.
+const LONE = '\ud800';
+test('text that is not valid Unicode is refused', () =>
+  ([['a' + LONE, 'x', 'r', T0], ['a', 'pay ' + LONE, 'r', T0], ['a', 'x', '\udfff', T0], ['a', 'x', 'r', T0, 'note ' + LONE],
+    ['a', 'x', 'r', T0, { k: ['deep', { n: LONE }] }], ['a', 'x', 'r', T0, { ['key' + LONE]: 1 }], ['a', 'x', 'r', T0, '\udc00\ud800']] as unknown[][])
+    .every((a) => refused(() => (make as (...x: unknown[]) => unknown)(...a), 'not valid Unicode')));
+test('a value with text that is not valid Unicode is not a record', () => {
+  const bad = { ...R1, what: 'pay ' + LONE }, deep = { ...R1, detail: { amount: 12.5, note: [LONE] } };
+  return !isRecord(bad) && !isRecord(deep) && isRecord({ ...R1, what: 'pay \u{1F600} \ufffd' }) &&
+    [bad, deep].every((x) => refused(() => add(DEMO, x), 'not a record') && same(check(append(DEMO, x)), { ok: false, at: 3, reason: 'not a record' })) &&
+    receipt(append(DEMO, bad)).records === 3;
 });
 
 console.log(`\n${passed}/${passed + failed} tests passed`);

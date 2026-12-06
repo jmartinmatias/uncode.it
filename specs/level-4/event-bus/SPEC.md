@@ -89,3 +89,17 @@ Run against TypeScript: S1-S5 and S7-S12 pass. S6 does not, in any language as w
 called with `(payload, reply)` and answers with `reply("pong")`. The three languages answer a request
 three ways. Python: the handler's return value is the reply. TypeScript and Go: the handler gets
 `{ payload, replyTopic }` and publishes the answer to `replyTopic`. **Decided 30 Nov 2026: the reply topic, in all three.** Python's request now carries `reply_topic` and has `bus.reply(event, answer)`; its older way, the handler's return value when it is not None, still works. S6 is rewritten to it.
+
+**A reply always wins over a return value (6 Dec 2026, Python).** Since 30 Nov a request could be
+answered two ways at once: the return value of any subscriber, when not None, became the answer at
+once, ahead of the handler that called `bus.reply`. A logger subscribed to `**` whose lambda returned
+a number answered every request. Now a return value is kept aside until every matching handler has
+run and the plain deliveries published so far, the reply among them, have settled; it is the answer
+only if no reply came. Among return values, the first from a handler subscribed to exactly the
+request's topic is taken; if there is none, the first from a handler subscribed to a pattern that
+matches it.
+
+**The topic matcher's work is the pattern's parts times the topic's parts (6 Dec 2026, all three).**
+It tried every way of sharing the topic's parts out among the `**`s, one after another: in Python a
+pattern of ten `**` against a topic of 26 parts that did not match took 2.4 seconds. The answers are
+unchanged.

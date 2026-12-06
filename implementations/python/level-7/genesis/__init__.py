@@ -17,6 +17,7 @@ import logging
 import importlib.util
 import os
 import re
+import unicodedata
 import sys
 import time
 from dataclasses import dataclass, field
@@ -107,8 +108,16 @@ def _extract_domain_name(spec: str) -> str:
     return re.sub(r'[^a-zA-Z0-9\s\-_]', '', first)[:50]
 
 
+def _has_word(section: str) -> bool:
+    """Does the sentence hold a word: at least one letter or digit?"""
+    return any(unicodedata.category(c)[0] in 'LN' for c in section)
+
+
 def _decompose_spec(spec: str, known: Set[str]) -> List[Subsystem]:
-    sections = [s.strip() for s in re.split(r'[.\n]+', spec) if len(s.strip()) > 3]
+    # A sentence is a subsystem when it holds a word, however short. (6 Dec 2026: a sentence of
+    # three characters or fewer was dropped, so the specs "CRM", "API" and "CRM.\nETL." were
+    # refused as having no subsystem, and a longer sentence of signs only, "----", was one.)
+    sections = [s.strip() for s in re.split(r'[.\n]+', spec) if _has_word(s)]
     subsystems = []
 
     for section in sections:

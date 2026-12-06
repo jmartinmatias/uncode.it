@@ -215,6 +215,25 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
   // Permission map
   const permissions = config.permissions ?? {}
 
+  // A session by its id, or nothing. Only the object's own entries count: until 6 Dec 2026 the id
+  // "__proto__" found Object.prototype, which passed as an open session with no expiry, and a role
+  // named "constructor" found a function where a list of actions was expected.
+  const own = <T>(table: Record<string, T>, key: unknown): T | undefined =>
+    typeof key === 'string' && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined
+  const storedSession = (id: unknown): Session | undefined => own(sessionStore.get(), id)
+
+  // Sessions opened by a token issued elsewhere (it names no session of ours). The session's id is
+  // made from the token, so the same token is the same session however often it is shown, and it
+  // ends when the token does. Until 6 Dec 2026 every showing opened a new session, a token with no
+  // expiry never ended, and revoking the session did not stop the token opening another.
+  const outsideRevoked = new Map<string, number>() // session id -> when its token expires
+  const outsideId = (token: string): string => 'ext-' + crypto.createHash('sha256').update(token).digest('hex').slice(0, 32)
+
+  // Passwords being checked right now, per user: they count against the limit with the failures
+  // already seen, so that guesses sent at once are not all tried (6 Dec 2026: 200 at once against
+  // a limit of 5 were all tested, the right one among them).
+  const inFlight = new Map<string, number>()
+
   // ---- Provider: JWT ----
   async function authenticateJwt(
     providerName: string,
@@ -228,17 +247,30 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
         return err({ code: 'INVALID_TOKEN', message: decoded.error })
       }
       const payload = decoded.value
+      // A refresh token is not a way in (until 6 Dec 2026 it was accepted here like an access token).
+      if (payload.type === 'refresh') {
+        return err({ code: 'INVALID_TOKEN', message: 'A refresh token cannot be used to sign in' })
+      }
       // A token this system issued names its session: it is good only while that session is open
       // (until 29 Nov 2026 the token of a revoked or refreshed session opened a new session).
       if (typeof payload.sid === 'string') {
-        const stored = sessionStore.get()[payload.sid]
+        const stored = storedSession(payload.sid)
         if (!stored || clock() > stored.expiresAt) {
           return err({ code: 'INVALID_TOKEN', message: 'Session revoked, refreshed or expired' })
         }
         return ok(stored)
       }
+      if (typeof payload.exp !== 'number') {
+        return err({ code: 'INVALID_TOKEN', message: 'A token issued elsewhere must say when it expires' })
+      }
+      const id = outsideId(credentials.token)
+      if (outsideRevoked.has(id)) {
+        return err({ code: 'INVALID_TOKEN', message: 'Session revoked' })
+      }
+      const open = storedSession(id)
+      if (open) return ok(open)
       const session: Session = {
-        id: generateId(),
+        id,
         userId: payload.sub as string,
         roles: payload.roles as string[] ?? [],
         token: credentials.token,
@@ -340,11 +372,24 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
     return ok(session)
   }
 
+  // Token -> session id, so that an unknown token costs one lookup (until 6 Dec 2026 every session
+  // was scanned for it).
+  const tokenIndex = new Map<string, string>()
+  let sessionsStored = 0
+
   // ---- Store/cache a session ----
   function storeSession(session: Session): void {
     // Changed in place (29 Nov 2026): a copy of every session on each login made logging in slower
     // the more sessions there were (10,000 logins took 15 s; 2,500 took 0.8 s).
     sessionStore.update(state => { state[session.id] = session; return state })
+    tokenIndex.set(session.token, session.id)
+    // Every 256 sessions stored, the expired ones are dropped: until 6 Dec 2026 a session went only
+    // when that same session was asked for again, so the table grew with every login for ever.
+    if (++sessionsStored % 256 === 0) {
+      const now = clock()
+      for (const s of Object.values(sessionStore.get())) if (now > s.expiresAt) removeSession(s.id)
+      for (const [id, until] of outsideRevoked) if (now > until) outsideRevoked.delete(id)
+    }
     sessionCache.set(session.token, session)
     if (session.refreshToken) {
       refreshTokenMap.set(session.refreshToken, session.id)
@@ -353,9 +398,10 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
 
   // ---- Remove a session ----
   function removeSession(sessionId: string): void {
-    const state = sessionStore.get()
-    const session = state[sessionId]
+    const session = storedSession(sessionId)
     if (session) {
+      if (sessionId.startsWith('ext-') && clock() <= session.expiresAt) outsideRevoked.set(sessionId, session.expiresAt)
+      tokenIndex.delete(session.token)
       sessionCache.delete(session.token)
       if (session.refreshToken) {
         refreshTokenMap.delete(session.refreshToken)
@@ -378,17 +424,15 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
     }
 
     // Fall back to store
-    const state = sessionStore.get()
-    for (const session of Object.values(state)) {
-      if (session.token === token) {
-        if (clock() > session.expiresAt) {
-          removeSession(session.id)
-          return null
-        }
-        // Re-cache
-        sessionCache.set(token, session)
-        return session
+    const session = storedSession(tokenIndex.get(token))
+    if (session && session.token === token) {
+      if (clock() > session.expiresAt) {
+        removeSession(session.id)
+        return null
       }
+      // Re-cache
+      sessionCache.set(token, session)
+      return session
     }
 
     return null
@@ -408,6 +452,21 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
         return err({ code: 'RATE_LIMITED', message: 'Too many failed authentication attempts' })
       }
 
+      // Only a password login counts towards a lockout or clears one. Until 6 Dec 2026 any successful
+      // call that also carried a username and a password field cleared that user's count: someone
+      // with a valid key of their own could keep a victim's count at zero and guess for ever.
+      const passwordLogin = providerConfig.type === 'jwt' && !credentials.token &&
+        user !== undefined && credentials.password !== undefined
+      if (passwordLogin) {
+        const now = clock()
+        const counted = now - (lastFailure.get(user!) ?? now) >= lockoutMs ? 0 : (failedLogins.get(user!) ?? 0)
+        if (counted + (inFlight.get(user!) ?? 0) >= maxFailed) {
+          events.emit('auth-failure', { provider: credentials.provider, reason: 'Too many attempts at once' })
+          return err({ code: 'RATE_LIMITED', message: 'Too many failed authentication attempts' })
+        }
+        inFlight.set(user!, (inFlight.get(user!) ?? 0) + 1)
+      }
+
       let result: Result<Session, AuthError>
       try {
         if (providerConfig.type === 'jwt') {
@@ -420,9 +479,14 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       } catch (e: unknown) {
         events.emit('auth-failure', { provider: credentials.provider, reason: String(e) })
         return err({ code: 'PROVIDER_ERROR', message: String(e) })
+      } finally {
+        if (passwordLogin) {
+          const left = (inFlight.get(user!) ?? 1) - 1
+          if (left > 0) inFlight.set(user!, left); else inFlight.delete(user!)
+        }
       }
 
-      if (user !== undefined && credentials.password !== undefined) {
+      if (passwordLogin && user !== undefined) {
         if (result.kind === 'ok') {
           failedLogins.delete(user)
           lastFailure.delete(user)
@@ -457,7 +521,7 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       // The session is looked up by its id: a revoked or refreshed one is refused, and the roles
       // are the ones the system gave it. Until 29 Nov 2026 a revoked session was let through on
       // purpose ("we allow stateless tokens through"), and the roles were the caller's.
-      const stored = sessionStore.get()[session.id]
+      const stored = storedSession(session.id)
       if (!stored) {
         events.emit('authorize', { userId: session.userId, action, allowed: false })
         return err({ code: 'INVALID_TOKEN', message: 'Session not found or revoked' })
@@ -470,8 +534,8 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       // Check role-based permissions
       const allowedActions = new Set<string>()
       for (const role of stored.roles) {
-        const roleActions = permissions[role]
-        if (roleActions) {
+        const roleActions = own(permissions, role)
+        if (Array.isArray(roleActions)) {
           for (const a of roleActions) {
             allowedActions.add(a)
           }
@@ -491,32 +555,39 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
     async refresh(session: Session): Promise<Result<Session, AuthError>> {
       // Only an open session can be refreshed, once (until 29 Nov 2026 a revoked one could, and
       // the same old session again and again: the refresh token alone was checked).
-      const stored = sessionStore.get()[session.id]
+      // Everything about the session is taken from what the system stored under its id, never from
+      // the object handed in: until 6 Dec 2026 the caller's user, roles and refresh token were
+      // believed, so a holder of any open session could refresh into one with any roles, and the
+      // refresh token of a revoked session, shown with another open session's id, still worked.
+      const stored = storedSession(session.id)
       if (!stored || clock() > stored.expiresAt) {
         return err({ code: 'INVALID_TOKEN', message: 'Session not found, revoked or expired' })
       }
-      if (!session.refreshToken) {
+      if (!stored.refreshToken) {
         return err({ code: 'INVALID_TOKEN', message: 'No refresh token available' })
       }
+      if (session.refreshToken !== undefined && session.refreshToken !== stored.refreshToken) {
+        return err({ code: 'INVALID_TOKEN', message: 'The refresh token is not this session\'s' })
+      }
 
-      const providerConfig = config.providers[session.provider]
+      const providerConfig = config.providers[stored.provider]
       if (!providerConfig || providerConfig.type !== 'jwt') {
         return err({ code: 'PROVIDER_ERROR', message: 'Refresh only supported for JWT provider' })
       }
 
       // Validate refresh token
-      const decoded = jwtDecode(session.refreshToken, providerConfig.secret, clock())
+      const decoded = jwtDecode(stored.refreshToken, providerConfig.secret, clock())
       if (decoded.kind === 'err') {
         return err({ code: 'INVALID_TOKEN', message: `Invalid refresh token: ${decoded.error}` })
       }
 
       const payload = decoded.value
-      if (payload.type !== 'refresh') {
-        return err({ code: 'INVALID_TOKEN', message: 'Not a refresh token' })
+      if (payload.type !== 'refresh' || payload.sid !== stored.id) {
+        return err({ code: 'INVALID_TOKEN', message: 'Not this session\'s refresh token' })
       }
 
       // Remove old session
-      removeSession(session.id)
+      removeSession(stored.id)
 
       // Create new session with extended expiry
       const now = clock()
@@ -524,13 +595,13 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       const newSessionId = generateId()
 
       const tokenPayload: Record<string, unknown> = {
-        sub: session.userId,
-        roles: session.roles,
+        sub: stored.userId,
+        roles: stored.roles,
         exp: newExpiresAt,
         iat: now,
         sid: newSessionId,
       }
-      if (session.metadata) tokenPayload.metadata = session.metadata
+      if (stored.metadata) tokenPayload.metadata = stored.metadata
 
       const newToken = jwtEncode(tokenPayload, providerConfig.secret)
 
@@ -538,7 +609,7 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
       let newRefreshToken: string | undefined
       if (providerConfig.refreshTtlMs) {
         const refreshPayload: Record<string, unknown> = {
-          sub: session.userId,
+          sub: stored.userId,
           sid: newSessionId,
           type: 'refresh',
           exp: now + providerConfig.refreshTtlMs,
@@ -549,14 +620,14 @@ export function authSystem(config: AuthSystemConfig): AuthSystem {
 
       const newSession: Session = {
         id: newSessionId,
-        userId: session.userId,
-        roles: session.roles,
+        userId: stored.userId,
+        roles: stored.roles,
         token: newToken,
         refreshToken: newRefreshToken,
         expiresAt: newExpiresAt,
         createdAt: now,
-        provider: session.provider,
-        metadata: session.metadata,
+        provider: stored.provider,
+        metadata: stored.metadata,
       }
 
       storeSession(newSession)

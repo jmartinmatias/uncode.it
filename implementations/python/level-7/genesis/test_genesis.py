@@ -207,3 +207,22 @@ async def test_a_spec_of_spaces_is_refused():
         await Genesis().spawn('   \n ')
     with pytest.raises(ValueError):
         Genesis().analyze('   ')
+
+
+@pytest.mark.asyncio
+async def test_a_short_sentence_is_a_subsystem_and_a_sentence_with_no_word_is_not():
+    # 6 Dec 2026: a sentence of three characters or fewer was dropped, so 'CRM', 'API' and
+    # 'CRM.\nETL.' were refused as having no subsystem, and '----' counted as one
+    for spec, n in (('CRM', 1), ('API', 1), ('CRM.\nETL.', 2), ('a b', 1), ('x', 1), ('7', 1), ('\u00e9t\u00e9', 1),
+                    ('DB. A ledger of accounts', 2)):
+        g = Genesis()
+        assert [s.description for s in g.analyze(spec).subsystems] == [p.strip() for p in spec.replace('\n', '.').split('.') if p.strip()]
+        sf = await g.spawn(spec)
+        assert len(sf.analysis.subsystems) == n, spec
+    for spec in ('...', '----', '-- . ?? . (!)', '. \n ,,,,'):
+        g = Genesis()
+        assert g.analyze(spec).subsystems == []
+        with pytest.raises(ValueError, match='no subsystem'):
+            await g.spawn(spec)
+    assert [s.description for s in Genesis().analyze('----. CRM. !!!!. ok').subsystems] == ['CRM', 'ok']
+    assert Genesis(GenesisConfig(known_primitives=['db'])).analyze('DB').subsystems[0].mapped_primitives == ['db']

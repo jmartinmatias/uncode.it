@@ -288,15 +288,18 @@ func (m *Monitor[T]) probeSafely() (val T, err error) {
 	return m.probe()
 }
 
-// breaches runs a check; one that panics counts as not breached, and the error is emitted.
-func (m *Monitor[T]) breaches(th ThresholdConfig[T], val T) (b bool) {
+// breaches runs a check. One that panics says nothing about the value: ok is false, the error is
+// emitted, and the caller leaves that threshold exactly as it was. (6 Dec 2026: since 29 Nov a
+// panic counted as not breached, so a threshold that was breached "recovered" and the status
+// improved, because the check itself had broken.)
+func (m *Monitor[T]) breaches(th ThresholdConfig[T], val T) (b, ok bool) {
 	defer func() {
 		if p := recover(); p != nil {
-			b = false
+			b, ok = false, false
 			m.emitError(fmt.Errorf("%w: threshold %q: %v", ErrPanicked, th.Name, p))
 		}
 	}()
-	return th.Check(val)
+	return th.Check(val), true
 }
 
 type event[T any] struct {
@@ -312,14 +315,16 @@ type event[T any] struct {
 // before all recoveries. Events now come in threshold order.
 func (m *Monitor[T]) evaluate(val T, now time.Time) {
 	breached := make([]bool, len(m.thresholds))
+	known := make([]bool, len(m.thresholds))
 	for i, th := range m.thresholds {
-		breached[i] = m.breaches(th, val)
+		breached[i], known[i] = m.breaches(th, val)
 	}
 	m.mu.Lock()
 	var evs []event[T]
 	for i, th := range m.thresholds {
 		was := m.breached[th.Name]
 		switch {
+		case !known[i]: // the check panicked: this threshold stays as it was
 		case breached[i] && !was:
 			m.breached[th.Name] = true
 			last, has := m.lastAlert[th.Name]

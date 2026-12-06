@@ -51,9 +51,23 @@ def check_message(request_id: str, who: str, when: str, passed: bool, evidence: 
     return ["uncode-gate", "check", request_id, who, when, passed, evidence]
 
 
+def _whole(n: Any) -> bool:
+    return not isinstance(n, bool) and isinstance(n, (int, float)) and n == n and n not in (float("inf"), float("-inf")) and n == int(n)
+
+
 def _count(rules: Rules, rule: str) -> int:
     n = rules.get(rule, {}).get("needs", 1)
-    return n if isinstance(n, int) and not isinstance(n, bool) and n > 1 else 1
+    return int(n) if _whole(n) and n > 1 else 1
+
+
+def _well_formed(rule: Any) -> bool:
+    """A rule whose `approval` and `check`, when given, are true or false. Until 6 Dec 2026 anything
+    else was read as "no": `approval: 1`, `"true"` or `"yes"` meant no approval was needed. Such a
+    rule is now refused, not guessed at. (`needs` keeps its rule: anything that is not a whole
+    number above one means one; 2.0, which a JSON reader may give for 2, is 2, as in TypeScript.)"""
+    if not isinstance(rule, dict):
+        return False
+    return all(isinstance(rule[flag], bool) for flag in ("approval", "check") if flag in rule)
 
 
 def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
@@ -63,6 +77,8 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
     if kind == "request":
         if r["rule"] not in rules:
             return "unknown rule"
+        if not _well_formed(rules[r["rule"]]):
+            return "rule is not well formed"
         listed = rules[r["rule"]].get("approvers") or []
         if _needs(rules, r["rule"]) and listed and _count(rules, r["rule"]) > len(set(listed) - {r["who"]}):
             return "rule asks for more approvers than it lists"

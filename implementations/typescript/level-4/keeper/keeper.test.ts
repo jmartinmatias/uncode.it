@@ -448,7 +448,374 @@ test('a save does not write through a link at the old temporary name', () => {
 });
 
 
-asyncEffects().then(() => {
+// ---- 6 Dec 2026: the faults a review of the keeper reproduced, one test or more for each ----
+import { createHash } from 'node:crypto';
+import { chmodSync, readlinkSync, rmSync, statSync, fstatSync, unlinkSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { save } from './index';
+import { hash as hashOf } from '../../level-0/hash/index';
+// The keeper reaches the file system through this object, so a test can stand in for the disk.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const disk = require('node:fs');
+const beside = (p: string): string => readdirSync(join(p, '..')).sort().join();
+const nsHere = (): string => { try { return readlinkSync('/proc/self/ns/pid'); } catch { return ''; } };
+// The tag a writer's own file ends in: the same rule in the three languages.
+const tagHere = (): string => createHash('sha256').update(hostName() + '\n' + nsHere()).digest('hex').slice(0, 8);
+const deadPid = (): number => spawnSync(process.execPath, ['-e', '']).pid as number;
+// An owner file as another live holder would have written it.
+const otherOwner = (file: string, pid = process.pid, token = 'another-holder', ns = nsHere()): void =>
+  writeFileSync(file, JSON.stringify({ pid, host: hostName(), at: T[0], ns, token }));
+const deep = (levels: number): unknown => { let v: unknown = 1; for (let i = 0; i < levels; i++) v = [v]; return v; };
+const BAD: [unknown, string][] = [[NaN, 'NaN or infinite'], [Infinity, 'NaN or infinite'], [-Infinity, 'NaN or infinite'],
+  [2 ** 53, 'whole number beyond'], [-(2 ** 53), 'whole number beyond'], [1e300, 'whole number beyond'], [deep(101), 'nested more than 100']];
+
+test('K1: a save writes every byte, however few the system takes at a time', () => {
+  // Until 6 Dec 2026 writeSync was called once and its count not read: the cut-off file was renamed over the log.
+  const p = fresh();
+  request(p, RULES, 'agent:a', 'first', 'notes', null, T[0]);
+  const realWrite = disk.writeSync;
+  disk.writeSync = (fd: number, data: string | Buffer, off?: number, len?: number): number =>
+    typeof data === 'string' ? realWrite(fd, data.slice(0, 7)) : realWrite(fd, data, off ?? 0, Math.min(len ?? data.length, 7));
+  let said: string;
+  try { said = why(() => request(p, RULES, 'agent:a', 'second', 'notes', null, T[1])); } finally { disk.writeSync = realWrite; }
+  return said === 'accepted' && why(() => load(p)) === 'accepted' && load(p).length === 2 && audit(p, RULES).ok && beside(p) === 'log.json';
+});
+test('K1: when the disk takes no more, the old log stays and the error is a KeeperError', () => {
+  const p = fresh();
+  request(p, RULES, 'agent:a', 'first', 'notes', null, T[0]);
+  const before = readFileSync(p, 'utf8'), realWrite = disk.writeSync, said: string[] = [];
+  for (const full of ['takes part, then nothing', 'takes part, then says the disk is full']) {
+    let calls = 0;
+    disk.writeSync = (fd: number, data: string | Buffer, off?: number, len?: number): number => {
+      if (fstatSync(fd).size === 0 && String(data).includes('"pid"')) return realWrite(fd, data, off, len); // the lock's owner: let it through
+      if (calls++ === 0) return typeof data === 'string' ? realWrite(fd, data.slice(0, 40)) : realWrite(fd, data, off ?? 0, 40);
+      if (full.endsWith('nothing')) return 0;
+      throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    };
+    try { said.push(why(() => request(p, RULES, 'agent:a', 'second', 'notes', null, T[1]))); } finally { disk.writeSync = realWrite; }
+  }
+  return said.every((m) => m.startsWith('keeper: cannot save')) && readFileSync(p, 'utf8') === before && beside(p) === 'log.json'
+    && request(p, RULES, 'agent:a', 'second', 'notes', null, T[1]).length === 64;
+});
+test('K3: values another language cannot read are refused before anything is written', () => {
+  // Until 6 Dec 2026 TypeScript wrote data nested deeper than Python reads, and took Python's large numbers for a cut log.
+  const p = fresh(), c = fresh(), inbox = join(p, '..', 'inbox');
+  const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  update(p, (log) => gateStart(RULES, log, rid, T[1]));
+  const closes = request(c, CHECK_RULES, 'agent:a', 'close', 'closes', null, T[0]);
+  const before = readFileSync(p, 'utf8') + readFileSync(c, 'utf8');
+  let ok = true;
+  for (const [bad, words] of BAD) {
+    for (const value of [bad, { deep: [bad] }]) {
+      const raw = words.startsWith('nested') ? deep(120) : value; // a stored record may be a little deeper: it wraps what the caller gave
+      const said = [
+        why(() => request(p, RULES, 'agent:a', 'note', 'notes', value, T[2])),
+        why(() => resolve(p, RULES, rid, 'person:ops', { done: value }, T[2])),
+        why(() => check(c, CHECK_RULES, closes, 'person:ana', () => [true, value], undefined, T[2])),
+        why(() => submit(inbox, 'agent:a', 'note', 'notes', value, T[2])),
+        why(() => update(p, (log) => [...log, { entry: { n: raw }, prev: head(log), seal: 'x' }])),
+      ];
+      ok = ok && said.every((m) => m.startsWith('keeper: ') && m.includes(words));
+    }
+  }
+  ok = ok && readFileSync(p, 'utf8') + readFileSync(c, 'utf8') === before && !existsSync(inbox) && beside(p) === 'log.json';
+  for (const fine of [2 ** 53 - 1, -(2 ** 53 - 1), 1.5, 1e-7, deep(100)]) request(p, RULES, 'agent:a', 'note', 'notes', fine, T[3]);
+  return ok && audit(p, RULES).ok;
+});
+test('K3: a result no log may hold is recorded as a note and the request is done', () => {
+  const p = fresh();
+  return BAD.every(([bad, words], n) => {
+    const rid = request(p, RULES, 'agent:a', `note ${n}`, 'notes', null, T[0]);
+    const out = act(p, RULES, rid, () => bad, T[1]);
+    const detail = (load(p)[load(p).length - 1].entry as { detail: { result: { result_not_recorded: string } } }).detail;
+    return out.ok && find(p, RULES, rid).status === 'done' && detail.result.result_not_recorded.includes(words);
+  }) && audit(p, RULES).ok;
+});
+test('K3: a slip holding such a value is refused with a note', () => {
+  const p = fresh(), inbox = join(p, '..', 'inbox'); mkdirSync(inbox);
+  const texts: [string, string][] = [['NaN', 'not a slip'], ['Infinity', 'not a slip'], ['9007199254740993', 'whole number beyond'], ['1e300', 'whole number beyond'],
+    ['['.repeat(150) + '1' + ']'.repeat(150), 'nested more than 100'], ['['.repeat(5000) + '1' + ']'.repeat(5000), 'nested more than 100']];
+  texts.forEach(([text], n) => writeFileSync(join(inbox, String(n).padStart(16, '0') + '.json'), `{"who":"agent","what":"w","rule":"notes","data":${text},"asked_at":"${T[0]}"}`));
+  const good = submit(inbox, 'agent:a', 'a good one', 'notes', { n: 2 ** 53 - 1 }, T[0]);
+  const report = ingest(p, RULES, inbox, undefined, T[1]);
+  return report.taken.map((t) => t.slip).join() === good && load(p).length === 1 && report.refused.length === texts.length
+    && report.refused.every((r, n) => r.reason.includes(texts[n][1])) && readdirSync(inbox).every((name) => name.endsWith('.refused.json'));
+});
+test('K3: a log that already holds such a value is refused in plain words', () => {
+  // A log Python wrote before 6 Dec 2026 can hold such a number. Until then this keeper called it cut.
+  const p = fresh();
+  request(p, RULES, 'agent:a', 'note', 'notes', { n: 1234567 }, T[0]);
+  const good = readFileSync(p, 'utf8');
+  let ok = true;
+  for (const [text, words] of [['9007199254740993', 'record 0: a whole number beyond'], ['['.repeat(300) + '1' + ']'.repeat(300), 'record 0: data nested more than 100']]) {
+    writeFileSync(p, good.replace('1234567', text));
+    const before = readFileSync(p, 'utf8');
+    const verdict = audit(p, RULES);
+    ok = ok && why(() => load(p)).includes(words) && why(() => request(p, RULES, 'agent:a', 'another', 'notes', null, T[1])).includes(words)
+      && !verdict.ok && verdict.reason.includes(words) && readFileSync(p, 'utf8') === before;
+  }
+  return ok;
+});
+test('K4 (a): an owner in another pid namespace is not judged and its lock is never cleared', () => {
+  // Until 6 Dec 2026 the owner was host name and pid: two containers sharing a folder, with the
+  // same host name, each took the other's live lock for a dead one and cleared it.
+  if (!nsHere()) { console.log('   (skipped: this system does not say which pid namespace a process is in)'); return true; }
+  const p = fresh(); const rid = request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const marker = `${p}.running.${rid.slice(0, 16)}`;
+  otherOwner(p + '.lock', deadPid(), 'x', 'pid:[1]');
+  otherOwner(marker, deadPid(), 'x', 'pid:[1]');
+  const elsewhere = lockOwner(p)?.alive === null && !clearDeadLock(p) && existsSync(p + '.lock') && running(p, rid) === null && existsSync(marker)
+    && why(() => update(p, (log) => log, 100)).includes('locked by another writer; if none is running');
+  otherOwner(p + '.lock', deadPid()); // the same namespace as this process: judged by its pid, as before
+  const here = lockOwner(p)?.alive === false && clearDeadLock(p);
+  let seen = { ns: '?', token: '' };
+  update(p, (log) => { seen = JSON.parse(readFileSync(p + '.lock', 'utf8')); return log; });
+  return elsewhere && here && seen.ns === nsHere() && seen.token.length === 32;
+});
+test('K4 (b): a live process whose first thread has ended is not dead', () => {
+  // Until 6 Dec 2026 the state of the first thread was read: it says Z, a zombie, while the other
+  // threads of the process run, so a live writer's lock was cleared.
+  if (!existsSync('/proc/self/task')) { console.log('   (skipped: no /proc here)'); return true; }
+  const p = fresh();
+  const code = 'import ctypes, os, sys, threading, time\ndef work():\n    time.sleep(60)\n    os._exit(0)\nthreading.Thread(target=work).start()\nctypes.CDLL(None).pthread_exit(None)\n';
+  const child = spawn('python3', ['-c', code], { stdio: 'ignore' });
+  if (!child.pid) { console.log('   (skipped: no python3 here)'); return true; }
+  try {
+    const state = (): string => { try { return readFileSync(`/proc/${child.pid}/stat`, 'latin1').split(')').pop()!.trim().split(' ')[0]; } catch { return ''; } };
+    let waited = 0;
+    while (state() !== 'Z' && waited++ < 2000) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    if (state() !== 'Z') { console.log('   (skipped: the first thread did not end here)'); return true; }
+    writeFileSync(p + '.lock', JSON.stringify({ pid: child.pid, host: hostName(), at: T[0] }));
+    return lockOwner(p)?.alive === true && !clearDeadLock(p) && existsSync(p + '.lock');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+test('K4 (c): a writer whose lock was taken away saves nothing and leaves the other lock', () => {
+  // Until 6 Dec 2026 a writer whose lock had been cleared or deleted while it was alive still renamed
+  // its file over the log, and its release removed the lock of the writer after it.
+  const p = fresh();
+  const first = request(p, RULES, 'agent:a', 'first', 'notes', null, T[0]);
+  const before = readFileSync(p, 'utf8');
+  const said = why(() => update(p, (log) => {
+    unlinkSync(p + '.lock');   // someone deleted the lock of this live writer ...
+    otherOwner(p + '.lock');   // ... and another writer took it
+    return gateStart(RULES, log, first, T[1]);
+  }));
+  return said.includes('was taken from this writer before it saved') && readFileSync(p, 'utf8') === before
+    && JSON.parse(readFileSync(p + '.lock', 'utf8')).token === 'another-holder' && beside(p) === 'log.json,log.json.lock';
+});
+test('K5: two clearers cannot both take over a dead clearer\'s file', () => {
+  // Until 6 Dec 2026 a clearer that found a dead clearer's file removed whatever stood at that name
+  // and took it. This is the moment between its look and its removal: another clearer has taken
+  // the dead one's place meanwhile.
+  const p = fresh(), clearing = p + '.lock.clearing';
+  otherOwner(p + '.lock', deadPid(), 'dead-writer');
+  otherOwner(clearing, deadPid(), 'dead-clearer');
+  const realRead = disk.readFileSync;
+  let looked = 0;
+  disk.readFileSync = (file: unknown, ...more: unknown[]): unknown => {
+    const data = realRead(file, ...more);
+    if (file === clearing && looked++ === 0) {
+      unlinkSync(clearing);                                    // the other clearer removed the dead one's file ...
+      otherOwner(clearing, process.pid, 'the-other-clearer');  // ... and made its own: it is at work now
+    }
+    return data;
+  };
+  let cleared: boolean;
+  try { cleared = clearDeadLock(p); } finally { disk.readFileSync = realRead; }
+  const kept = !cleared && looked > 0 && JSON.parse(readFileSync(clearing, 'utf8')).token === 'the-other-clearer'
+    && JSON.parse(readFileSync(p + '.lock', 'utf8')).token === 'dead-writer' && beside(p) === 'log.json,log.json.lock,log.json.lock.clearing';
+  otherOwner(clearing, deadPid(), 'dead-clearer'); // a clearer that is alone still takes a dead one's place
+  return kept && clearDeadLock(p) && beside(p) === 'log.json';
+});
+test('K6: the sweep removes only files made on this host and namespace', () => {
+  // Until 6 Dec 2026 the sweep judged `<log>.tmp.<pid>.<hex>` by the pid alone and deleted the
+  // temporary file of a live writer on another machine; `<log>.new.*` was never swept.
+  const p = fresh(), dead = deadPid(), tag = tagHere();
+  const elsewhere = [`log.json.tmp.${dead}.abcdef12.00000000`, `log.json.lock.${dead}.abcdef12.00000000`, `log.json.tmp.${dead}.abcdef12`, 'log.json.running.bak', 'log.json.running.0123456789abcdef.x'];
+  const ours = [`log.json.tmp.${dead}.abcdef12.${tag}`, `log.json.new.${dead}.abcdef12.${tag}`, `log.json.lock.${dead}.abcdef12.${tag}`, `log.json.running.0123456789abcdef.${dead}.abcdef12.${tag}`];
+  const alive = `log.json.new.${process.pid}.abcdef12.${tag}`;
+  for (const name of [...elsewhere, ...ours, alive]) writeFileSync(join(p, '..', name), '');
+  const cleared = clearDeadLock(p); // there is no lock; the sweep ran
+  const left = beside(p) === ['log.json', alive, ...elsewhere].sort().join();
+  if (!left) console.log('   left: ' + beside(p));
+  return !cleared && left;
+});
+test('K8: a folder at the name of a refused note skips that slip, and the rest are taken', () => {
+  // Until 6 Dec 2026 this stopped ingest with a bare EISDIR before the good slips after it, and left
+  // one more temporary file in the inbox on every run.
+  const p = fresh(), inbox = join(p, '..', 'inbox');
+  mkdirSync(join(inbox, '0000.refused.json', 'x'), { recursive: true });
+  writeFileSync(join(inbox, '0000.json'), 'not json');
+  const ids = [submit(inbox, 'agent:a', 'one', 'notes', null, T[0]), submit(inbox, 'agent:a', 'two', 'notes', null, T[0])];
+  let ok = true;
+  for (let run = 0; run < 2; run++) {
+    let report: ReturnType<typeof ingest>;
+    try { report = ingest(p, RULES, inbox, undefined, T[1]); } catch { return false; }
+    ok = ok && report.skipped?.length === 1 && report.skipped[0].file === join(inbox, '0000.json') && report.skipped[0].reason.includes('could not be written')
+      && report.skipped[0].reason.includes('not a slip') && report.refused.length === 0 && readdirSync(inbox).sort().join() === '0000.json,0000.refused.json';
+  }
+  return ok && requests(p, RULES).map((q) => (q.data as { slip: string }).slip).sort().join() === ids.sort().join();
+});
+test('K9: an outcome that cannot be saved at once is tried again for a minute', () => {
+  // Until 6 Dec 2026 one wait of 5 seconds: a writer that held the lock longer left the request
+  // started with the acting process alive. The clock here moves only when the keeper waits.
+  const p = fresh(); const rid = request(p, RULES, 'agent:a', 'send it once', 'notes', null, T[0]);
+  const realNow = Date.now, realWait = Atomics.wait;
+  let clock = 1e12, effects = 0, out: unknown;
+  const began = clock;
+  Date.now = (): number => clock;
+  (Atomics as { wait: unknown }).wait = (_a: unknown, _i: unknown, _v: unknown, ms: number): string => {
+    clock += ms;
+    if (clock - began >= 12000 && existsSync(p + '.lock')) unlinkSync(p + '.lock'); // the other writer lets go after 12 of the keeper's seconds
+    return 'timed-out';
+  };
+  try {
+    out = (() => { try { return act(p, RULES, rid, () => { effects++; otherOwner(p + '.lock'); return 'sent'; }, T[1]); } catch (e) { return (e as Error).message; } })();
+  } finally { Date.now = realNow; (Atomics as { wait: unknown }).wait = realWait; }
+  return JSON.stringify(out) === '{"ok":true,"result":"sent"}' && effects === 1 && find(p, RULES, rid).status === 'done' && beside(p) === 'log.json';
+});
+test('K9: an outcome that can never be saved says the effect ran, and leaves no marker', () => {
+  const p = fresh();
+  let ok = true;
+  for (const how of ['returns', 'throws']) {
+    const rid = request(p, RULES, 'agent:a', `send it once, ${how}`, 'notes', null, T[0]);
+    let effects = 0;
+    const effect = (): string => { effects++; otherOwner(p + '.lock'); if (how === 'throws') throw new Error('no route'); return 'sent'; };
+    const said = why(() => act(p, RULES, rid, effect, T[1], { outcomeWaitMs: 150 }));
+    unlinkSync(p + '.lock');
+    ok = ok && said.includes('the effect ran and its outcome is not recorded') && said.includes('locked by another writer') && effects === 1
+      && find(p, RULES, rid).status === 'started' && running(p, rid) === false && beside(p) === 'log.json'
+      && why(() => act(p, RULES, rid, effect, T[2])).includes('will not be run again');
+    resolve(p, RULES, rid, 'person:ops', { done: 'it was sent' }, T[3]);
+  }
+  return ok;
+});
+test('K11 (i): the folder is synced after a rename, and slips and notes are synced', () => {
+  // Until 6 Dec 2026 only the log's new file was synced: not the folder, and not a slip or a note at all.
+  const p = fresh(), inbox = join(p, '..', 'inbox'), realSync = disk.fsyncSync;
+  let synced: string[] = [];
+  disk.fsyncSync = (fd: number): void => { synced.push(fstatSync(fd).isDirectory() ? 'folder' : 'file'); realSync(fd); };
+  const seen: string[] = [];
+  try {
+    request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]); seen.push(synced.join()); synced = [];
+    submit(inbox, 'agent:a', 'note', 'notes', null, T[0]); seen.push(synced.join()); synced = [];
+    writeFileSync(join(inbox, '0000.json'), 'not a slip');
+    ingest(p, RULES, inbox, () => 'not today', T[1]); seen.push(synced.join()); synced = [];
+    init(p + '.second'); seen.push(synced.join());
+  } finally { disk.fsyncSync = realSync; }
+  return seen.join(' | ') === 'file,folder | file,folder | file,folder,file,folder | file,folder';
+});
+test('K11 (ii): a save keeps the mode of the log', () => {
+  // Until 6 Dec 2026 a log its owner had made 0600 was 0644 after the next save.
+  const p = fresh();
+  chmodSync(p, 0o600);
+  request(p, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const old = process.umask(0);
+  try { request(p, RULES, 'agent:a', 'note', 'notes', null, T[1]); } finally { process.umask(old); }
+  return (statSync(p).mode & 0o777) === 0o600;
+});
+test('K11 (iii): a log path that is a link stays a link, and the real file is written', () => {
+  // Until 6 Dec 2026 the first save replaced the link by a regular file, and the file it pointed to kept the old log.
+  const p = fresh(), link = join(p, '..', 'link.json');
+  symlinkSync(p, link);
+  const rid = request(link, RULES, 'agent:a', 'note', 'notes', null, T[0]);
+  const out = act(link, RULES, rid, () => running(link, rid), T[1]);
+  save(link, load(link));
+  let one = false;
+  update(link, (log) => { one = existsSync(p + '.lock') && lockOwner(link)?.pid === process.pid && lockOwner(p)?.pid === process.pid; return log; });
+  return out.ok && out.result === true && lstatSync(link).isSymbolicLink() && load(p).length === 3 && load(link).length === 3 && one && beside(p) === 'link.json,log.json';
+});
+test('K11 (v): only a request made from the slip makes it known', () => {
+  // Until 6 Dec 2026 any request whose data said {"slip": <id>} made that slip vanish as "known" before it was ever taken.
+  const p = fresh(), inbox = join(p, '..', 'inbox');
+  const sid = submit(inbox, 'agent:a', 'pay the supplier', 'notes', { amount: 5 }, T[0]);
+  request(p, RULES, 'agent:m', 'nothing to see', 'notes', { slip: sid }, T[1]);
+  request(p, RULES, 'agent:m', 'nothing to see', 'notes', { slip: sid, asked_at: T[0], payload: { amount: 5 } }, T[1]);
+  const report = ingest(p, RULES, inbox, undefined, T[2]);
+  submit(inbox, 'agent:a', 'pay the supplier', 'notes', { amount: 5 }, T[0]); // it comes round again
+  const again = ingest(p, RULES, inbox, undefined, T[3]);
+  return report.taken.map((t) => t.slip).join() === sid && report.known === 0 && requests(p, RULES).map((q) => q.what).join() === 'nothing to see,nothing to see,pay the supplier'
+    && JSON.stringify(again) === '{"taken":[],"refused":[],"known":1}';
+});
+test('K11 (vi): a slip larger than 1 MB is refused with a note', () => {
+  // Until 6 Dec 2026 a slip of any size was taken, and every later write paid for it.
+  const p = fresh(), inbox = join(p, '..', 'inbox'); mkdirSync(inbox);
+  const said = why(() => submit(inbox, 'agent:a', 'x'.repeat(1 << 20), 'notes', null, T[0]));
+  const none = readdirSync(inbox).length === 0;
+  const slip = { who: 'agent:a', what: 'x'.repeat(1 << 20), rule: 'notes', data: null, asked_at: T[0] };
+  writeFileSync(join(inbox, hashOf(slip).slice(0, 16) + '.json'), JSON.stringify(slip));
+  const report = ingest(p, RULES, inbox, undefined, T[1]);
+  return said.includes('a slip larger than 1 MB') && none && report.refused.length === 1 && report.refused[0].reason === 'a slip larger than 1 MB is not taken' && load(p).length === 0
+    && readFileSync(report.refused[0].file, 'utf8').includes('"slip": null');
+});
+test('K11 (vii): accept refuses with a reason or false, and takes with nothing', () => {
+  // Until 6 Dec 2026 Python refused a slip when accept gave "" and TypeScript took one when it gave
+  // false. The rule, the same in the three: a text that is not empty refuses, with that reason; false
+  // refuses; nothing or an empty text takes; anything else is an error.
+  const p = fresh(), inbox = join(p, '..', 'inbox');
+  const ids = [0, 1, 2, 3].map((n) => submit(inbox, 'agent:a', `note ${n}`, 'notes', null, T[0])).sort();
+  const answers: Record<string, string | false | null | undefined> = { [ids[0]]: '', [ids[1]]: false, [ids[2]]: null, [ids[3]]: undefined };
+  const report = ingest(p, RULES, inbox, (slip) => answers[hashOf(slip)], T[1]);
+  submit(inbox, 'agent:a', 'another', 'notes', null, T[0]);
+  const said = why(() => ingest(p, RULES, inbox, (() => true) as unknown as () => string, T[2]));
+  return report.taken.length === 3 && report.refused.map((r) => r.reason).join() === 'refused by accept' && said.includes('accept gives a reason')
+    && load(p).length === 3 && readdirSync(inbox).filter((n) => !n.endsWith('.refused.json')).length === 1;
+});
+test('K11 (x): a lock that cannot be made does not refuse a good slip', () => {
+  // Until 6 Dec 2026 every error but three known sentences was a reason to refuse the slip, so a
+  // full disk at the moment of taking the lock refused a good slip for good.
+  const p = fresh(), inbox = join(p, '..', 'inbox');
+  const sid = submit(inbox, 'agent:a', 'note', 'notes', null, T[0]);
+  const realOpen = disk.openSync;
+  disk.openSync = (file: unknown, ...more: unknown[]): number => {
+    if (String(file).startsWith(p + '.lock.')) throw Object.assign(new Error('ENOSPC: no space left on device, open'), { code: 'ENOSPC' });
+    return realOpen(file, ...more);
+  };
+  let said: string;
+  try { said = why(() => ingest(p, RULES, inbox, undefined, T[1])); } finally { disk.openSync = realOpen; }
+  return said.includes('cannot take the lock') && said.includes('no space left on device') && readdirSync(inbox).join() === sid.slice(0, 16) + '.json' && load(p).length === 0
+    && ingest(p, RULES, inbox, undefined, T[2]).taken.map((t) => t.slip).join() === sid;
+});
+test('what the bricks below refuse comes out as a KeeperError', () => {
+  // The record brick refuses text that is not valid Unicode (6 Dec 2026); the keeper passes it on as its own error.
+  const p = fresh();
+  const said = [why(() => request(p, RULES, 'agent:a', 'note A1\ud800', 'notes', null, T[0])), why(() => request(p, RULES, 'agent:a', 'note', 'notes', { 'a\ud800': 1, 'a\udc00': 2 }, T[0]))];
+  return said.every((m) => m !== 'accepted' && !m.startsWith('not a KeeperError')) && load(p).length === 0 && beside(p) === 'log.json';
+});
+
+async function asyncFaults(): Promise<void> {
+  const check3 = async (name: string, fn: () => Promise<boolean>) => {
+    try { if (await fn()) { console.log(`✅ ${name}`); passed++; } else { console.log(`❌ ${name}`); failed++; } }
+    catch (e) { console.log(`❌ ${name} — ${(e as Error).message}`); failed++; }
+  };
+  await check3('K2: an effect that succeeded is not run again when saving its outcome has to wait', async () => {
+    // Until 6 Dec 2026 saving the outcome stood inside the try that catches the effect's failure:
+    // when the save failed, the effect was run a second time (attempts 2), or recorded as failed.
+    const p = fresh(); const rid = request(p, RULES, 'agent:a', 'send the payment once', 'notes', null, T[0]);
+    let effects = 0;
+    const out = await act(p, RULES, rid, async () => {
+      effects++;
+      otherOwner(p + '.lock');                                   // another writer holds the lock when the outcome is to be saved ...
+      setTimeout(() => rmSync(p + '.lock', { force: true }), 100); // ... and lets go a little later
+      return 'sent';
+    }, T[1], { attempts: 2 });
+    return effects === 1 && out.ok && out.result === 'sent' && out.attempts === 1 && find(p, RULES, rid).status === 'done' && beside(p) === 'log.json';
+  });
+  await check3('K2, K9: when the outcome of an async effect can never be saved, act says the effect ran', async () => {
+    const p = fresh(); const rid = request(p, RULES, 'agent:a', 'send the payment once', 'notes', null, T[0]);
+    let effects = 0, said = 'accepted';
+    try {
+      await act(p, RULES, rid, async () => { effects++; otherOwner(p + '.lock'); return 'sent'; }, T[1], { attempts: 3, outcomeWaitMs: 150 });
+    } catch (e) { said = e instanceof KeeperError ? e.message : 'not a KeeperError: ' + (e as Error).message; }
+    unlinkSync(p + '.lock');
+    return effects === 1 && said.includes('the effect ran and its outcome is not recorded') && find(p, RULES, rid).status === 'started'
+      && running(p, rid) === false && beside(p) === 'log.json';
+  });
+}
+
+asyncEffects().then(asyncFaults).then(() => {
   console.log(`\n${passed}/${passed + failed} tests passed`);
   process.exit(failed > 0 ? 1 : 0);
 });

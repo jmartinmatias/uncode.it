@@ -361,3 +361,59 @@ async def test_a_request_is_answered_on_its_reply_topic():
     with pytest.raises(TimeoutError):
         bus.subscribe('silent', lambda e: None)
         await bus.request('silent', 1, timeout=0.05)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_wins_over_a_return_value():
+    """6 Dec 2026: any handler's return value became the answer at once, ahead of the handler that
+    called reply, so a logger subscribed to `**` whose lambda returned a number answered requests."""
+    bus = event_bus()
+    log = []
+    bus.subscribe('**', lambda e: log.append(e.topic) or len(log))   # a logger that returns a number
+    bus.subscribe('q', lambda e: bus.reply(e, 'real answer'))
+    assert await bus.request('q', 1, timeout=1.0) == 'real answer'
+    assert log[0] == 'q'
+
+    # the same with the replier first, and with one that both replies and returns something else
+    bus2 = event_bus()
+    bus2.subscribe('q', lambda e: bus2.reply(e, 'replied') or 'returned')
+    bus2.subscribe('q', lambda e: 'another')
+    assert await bus2.request('q', 1, timeout=1.0) == 'replied'
+
+
+@pytest.mark.asyncio
+async def test_a_return_value_answers_only_when_nobody_replies():
+    """The older way still works: with no reply, the first return value that is not None, taking a
+    handler subscribed to exactly the topic before one subscribed to a pattern (6 Dec 2026)."""
+    bus = event_bus()
+    bus.subscribe('**', lambda e: 'from the logger')
+    bus.subscribe('q', lambda e: None)
+    bus.subscribe('q', lambda e: 'by return')
+    bus.subscribe('q', lambda e: 'second')
+    assert await bus.request('q', 1, timeout=1.0) == 'by return'
+    wild = event_bus()
+    wild.subscribe('q.*', lambda e: e.payload * 2)
+    assert await wild.request('q.double', 21, timeout=1.0) == 42
+
+    async def slow(e):
+        await asyncio.sleep(0.01)
+        return 'async return'
+    late = event_bus()
+    late.subscribe('q', slow)
+    assert await late.request('q', 1, timeout=1.0) == 'async return'
+
+
+def test_a_pattern_of_many_double_stars_is_matched_without_trying_every_split():
+    """6 Dec 2026: ten `**` against a topic of 26 parts that did not match took 2.4 seconds."""
+    import time
+    bus = event_bus()
+    pattern, topic = '.'.join(['**'] * 10) + '.x', '.'.join(['a'] * 26)
+    t0 = time.perf_counter()
+    assert bus._matches(pattern, topic) is False and bus._matches(pattern, topic + '.x') is True
+    assert time.perf_counter() - t0 < 0.5
+    cases = [('user.*', 'user.created', True), ('user.*', 'user.a.b', False), ('user.*', 'user.', False),
+             ('user.**', 'user.a.b', True), ('user.**', 'user', False), ('user.**', 'user..b', False),
+             ('**', 'a', True), ('*', 'a.b', False), ('a.**.z', 'a.z', False), ('a.**.z', 'a.b.c.z', True),
+             ('**.z', 'a.b.z', True), ('**.**', 'a', False), ('**.**', 'a.b', True), ('', '', True), ('a', '', False)]
+    for p, t, want in cases:
+        assert bus._matches(p, t) is want, (p, t)

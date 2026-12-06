@@ -288,3 +288,54 @@ async def test_a_request_cannot_choose_its_own_rate_limit_bucket():
         assert codes == [200, 200, 429, 429]   # a new header each time is still one caller
         named = (await gw.handle(Request(method='GET', path='/t', client_id='10.0.0.7'))).status
         assert named == 200                    # a caller the host names has its own bucket
+
+
+@pytest.mark.asyncio
+async def test_the_cache_never_gives_one_callers_answer_to_another():
+    """6 Dec 2026: only the Authorization and Cookie headers told callers apart, so a caller named by
+    an X-API-Key header (or by AUTHORIZATION) was served the first caller's answer and its cookie."""
+    gw = api_gateway(GatewayConfig(cache_ttl_ms=60_000))
+    gw.route('GET', '/me', lambda req, params: {'who': req.headers.get('X-API-Key') or req.headers.get('AUTHORIZATION')})
+    gw.route('GET', '/login', lambda req, params: Response(status=200, body='in', headers={'Set-Cookie': 'sid=' + req.headers['X-API-Key']}))
+    gw.route('GET', '/q', lambda req, params: dict(req.query))
+    async with gw:
+        async def get(path, headers=None, query=None):
+            return await gw.handle(Request(method='GET', path=path, headers=headers or {}, query=query or {}))
+        assert (await get('/me', {'X-API-Key': 'alice'})).body == {'who': 'alice'}
+        assert (await get('/me', {'X-API-Key': 'bob'})).body == {'who': 'bob'}
+        assert (await get('/me', {'AUTHORIZATION': 'carol'})).body == {'who': 'carol'}
+        assert (await get('/me', {'AUTHORIZATION': 'dave'})).body == {'who': 'dave'}
+        assert (await get('/me', {'x-api-key': 'alice'})).headers.get('X-Cache') == 'HIT'   # the same caller, any spelling
+        await get('/login', {'X-API-Key': 'alice'})
+        again = await get('/login', {'X-API-Key': 'alice'})
+        assert again.headers.get('X-Cache') != 'HIT'              # an answer that sets a cookie is not stored
+        assert (await get('/q', query={'a': '1&b=2'})).body == {'a': '1&b=2'}
+        assert (await get('/q', query={'a': '1', 'b': '2'})).body == {'a': '1', 'b': '2'}
+
+
+@pytest.mark.asyncio
+async def test_cache_vary_headers_narrows_what_tells_callers_apart():
+    gw = api_gateway(GatewayConfig(cache_ttl_ms=60_000, cache_vary_headers=['X-API-Key']))
+    gw.route('GET', '/me', lambda req, params: req.headers.get('X-API-Key'))
+    async with gw:
+        a = await gw.handle(Request(method='GET', path='/me', headers={'X-API-Key': 'alice', 'User-Agent': 'one'}))
+        b = await gw.handle(Request(method='GET', path='/me', headers={'X-API-Key': 'alice', 'User-Agent': 'two'}))
+        c = await gw.handle(Request(method='GET', path='/me', headers={'X-API-Key': 'bob', 'User-Agent': 'one'}))
+        assert a.body == 'alice' and b.headers.get('X-Cache') == 'HIT' and c.body == 'bob'
+
+
+@pytest.mark.asyncio
+async def test_refused_credentials_are_rate_limited():
+    """6 Dec 2026 (Lean: gateway_refused_logins_are_limited): the rate limit came after the middleware
+    that checks credentials, so a client could try credentials at any rate."""
+    tried = []
+
+    async def auth(req, next_fn):
+        tried.append(req.headers.get('Authorization'))
+        return Response(status=401, body='no')
+    gw = api_gateway(GatewayConfig(rate_limit_max=3, rate_limit_window_ms=60000))
+    gw.use(auth)
+    gw.route('GET', '/t', lambda req, params: 'ok')
+    async with gw:
+        codes = [(await gw.handle(Request(method='GET', path='/t', headers={'Authorization': 'guess-%d' % i}, client_id='c1'))).status for i in range(8)]
+    assert codes == [401, 401, 401, 429, 429, 429, 429, 429] and len(tried) == 3

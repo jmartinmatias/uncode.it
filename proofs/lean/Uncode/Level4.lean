@@ -1072,11 +1072,13 @@ theorem auth_counts_while_tried (c : ACfg) (st : ASt) (u t : Nat)
 
 end auth
 
-/-! ## api-gateway: refused while stopped, auth first, a sliding window per client, a cache per identity
+/-! ## api-gateway: refused while stopped, a sliding window per client, auth before any answer, a cache per identity
 
 A request comes at a time from a client, with a user or none, for a GET or not, on a path. The
-gateway answers in this order: not running, 503; `/health` (path 0), its status; no user, 401; the
-client's sliding window full (`max` requests already let through in the last `window`), 429; a GET
+gateway answers in this order: not running, 503; `/health` (path 0), its status; the client's
+sliding window full (`max` requests already let through in the last `window`), 429; no user, 401
+(and the request counts in the window: decided 6 Dec 2026, so that credentials cannot be tried at
+any rate); a GET
 with a fresh cached answer for the same method, path and user, that answer; no route, 404; else the
 handler runs: a failure is a 500 with a fixed message, a success is the answer, and a GET success is
 cached for `ttl`. Which paths have routes and which handlers fail is given.
@@ -1127,11 +1129,10 @@ def gServe (c : GCfg) (st : GSt) (r : GReq) (u : Nat) : GOut × Bool :=
 def gStep (c : GCfg) (st : GSt) (r : GReq) : GOut × GSt :=
   if !st.running then (.unavailable, st)
   else if r.path = 0 then (.health, st)
+  else if c.max ≤ gInWindow c st r.client r.t then (.limited, st)
   else match r.user with
-    | none => (.unauthorized, st)
+    | none => (.unauthorized, { st with admitted := st.admitted ++ [(r.client, r.t)] })
     | some u =>
-      if c.max ≤ gInWindow c st r.client r.t then (.limited, st)
-      else
         let s := gServe c st r u
         (s.1, { st with admitted := st.admitted ++ [(r.client, r.t)],
                         cache := if s.2 then st.cache ++ [((true, r.path, u), r.t)] else st.cache })
@@ -1141,27 +1142,51 @@ theorem gateway_stopped_refuses (c : GCfg) (st : GSt) (r : GReq) (h : st.running
     gStep c st r = (.unavailable, st) := by
   simp [gStep, h]
 
-/-- A request with no user is refused before anything else is looked at: no cached answer, no
-handler, and it costs the client nothing in the window. -/
+/-- A request with no user never reaches a cached answer or a handler: it is refused, as
+unauthorized or, when its client's window is full, as limited, and the cache is as it was. -/
 theorem gateway_auth_comes_first (c : GCfg) (st : GSt) (r : GReq) (hr : st.running = true)
-    (hp : r.path ≠ 0) (hu : r.user = none) : gStep c st r = (.unauthorized, st) := by
-  simp [gStep, hr, hp, hu]
+    (hp : r.path ≠ 0) (hu : r.user = none) :
+    ((gStep c st r).1 = .unauthorized ∨ (gStep c st r).1 = .limited) ∧ (gStep c st r).2.cache = st.cache := by
+  by_cases hl : c.max ≤ gInWindow c st r.client r.t
+  · simp [gStep, hr, hp, hl]
+  · simp [gStep, hr, hp, hu, hl]
 
-/-- The window: a request is let through only while fewer than `max` of the same client's were let
-through in the window, so after it there are at most `max`; a refused one changes nothing. -/
-theorem gateway_window_holds (c : GCfg) (st : GSt) (r : GReq) (u : Nat) (hr : st.running = true)
-    (hp : r.path ≠ 0) (hu : r.user = some u) :
+/-- Refused logins are limited too (decided 6 Dec 2026): a request with no user counts in its
+client's window like any other, so once the window is full the next one is refused as limited
+before any credential is looked at. Until then a client could try credentials at any rate. -/
+theorem gateway_refused_logins_are_limited (c : GCfg) (st : GSt) (r : GReq) (hr : st.running = true)
+    (hp : r.path ≠ 0) (hu : r.user = none) :
+    (c.max ≤ gInWindow c st r.client r.t → gStep c st r = (.limited, st)) ∧
+    (gInWindow c st r.client r.t < c.max →
+      (gStep c st r).1 = .unauthorized ∧ (gStep c st r).2.admitted = st.admitted ++ [(r.client, r.t)]) := by
+  constructor
+  · intro hl; simp [gStep, hr, hp, hl]
+  · intro hl
+    have : ¬ c.max ≤ gInWindow c st r.client r.t := by omega
+    simp [gStep, hr, hp, hu, this]
+
+/-- The window: a request, with a user or without, is let through only while fewer than `max` of
+the same client's were let through in the window, so after it there are at most `max`; a refused
+one changes nothing. -/
+theorem gateway_window_holds (c : GCfg) (st : GSt) (r : GReq) (hr : st.running = true)
+    (hp : r.path ≠ 0) :
     ((gStep c st r).1 = .limited ∧ (gStep c st r).2 = st) ∨
       (gInWindow c st r.client r.t < c.max ∧ gInWindow c (gStep c st r).2 r.client r.t ≤ c.max) := by
   by_cases hl : c.max ≤ gInWindow c st r.client r.t
-  · left; simp [gStep, hr, hp, hu, hl]
+  · left; simp [gStep, hr, hp, hl]
   · right
     refine ⟨by omega, ?_⟩
-    simp only [gStep, hr, hp, hu, hl, Bool.not_true, Bool.false_eq_true, if_false]
-    simp only [gInWindow, List.filter_append, List.length_append] at hl ⊢
-    have : ([(r.client, r.t)].filter fun p => p.1 = r.client && r.t < p.2 + c.window).length ≤ 1 := by
+    have one : ([(r.client, r.t)].filter fun p => p.1 = r.client && r.t < p.2 + c.window).length ≤ 1 := by
       simp only [List.filter_cons, List.filter_nil]; split <;> simp
-    omega
+    cases hu : r.user with
+    | none =>
+      simp only [gStep, hr, hp, hu, hl, Bool.not_true, Bool.false_eq_true, if_false]
+      simp only [gInWindow, List.filter_append, List.length_append] at hl ⊢
+      omega
+    | some u =>
+      simp only [gStep, hr, hp, hu, hl, Bool.not_true, Bool.false_eq_true, if_false]
+      simp only [gInWindow, List.filter_append, List.length_append] at hl ⊢
+      omega
 
 theorem gStep_serve (c : GCfg) (st : GSt) (r : GReq) (out : GOut) (h : (gStep c st r).1 = out)
     (hn : out ≠ .unavailable) (hh : out ≠ .health) (ha : out ≠ .unauthorized) (hl : out ≠ .limited) :
@@ -1171,13 +1196,13 @@ theorem gStep_serve (c : GCfg) (st : GSt) (r : GReq) (out : GOut) (h : (gStep c 
   · simp [gStep, h1] at h; exact absurd h.symm hn
   by_cases h2 : r.path = 0
   · simp [gStep, h1, h2] at h; exact absurd h.symm hh
+  by_cases h3 : c.max ≤ gInWindow c st r.client r.t
+  · simp [gStep, h1, h2, h3] at h; exact absurd h.symm hl
   cases hu : r.user with
-  | none => simp [gStep, h1, h2, hu] at h; exact absurd h.symm ha
+  | none => simp [gStep, h1, h2, h3, hu] at h; exact absurd h.symm ha
   | some u =>
-    by_cases h3 : c.max ≤ gInWindow c st r.client r.t
-    · simp [gStep, h1, h2, hu, h3] at h; exact absurd h.symm hl
-    · simp only [gStep, h1, h2, hu, h3, Bool.not_true, Bool.false_eq_true, if_false] at h ⊢
-      exact ⟨u, rfl, h, rfl⟩
+    simp only [gStep, h1, h2, hu, h3, Bool.not_true, Bool.false_eq_true, if_false] at h ⊢
+    exact ⟨u, rfl, h, rfl⟩
 
 /-- A cached answer goes only to a GET for the same path from the same user: one stored for
 another user, another path, or another method is never given. -/

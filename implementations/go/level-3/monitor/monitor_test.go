@@ -409,3 +409,36 @@ func TestFixed29Nov2026(t *testing.T) {
 		}
 	})
 }
+
+// 6 Dec 2026: a check that panicked counted as not breached, so a breached threshold sent a
+// recovery and the status went back to healthy because the check itself had broken.
+func TestACheckThatStartsPanickingWhileBreachedLeavesTheThresholdAsItWas(t *testing.T) {
+	v := 95
+	high := ThresholdConfig[int]{Name: "high", Severity: Critical, Check: func(x int) bool {
+		if x < 0 {
+			panic("not a reading")
+		}
+		return x > 90
+	}}
+	low := ThresholdConfig[int]{Name: "low", Severity: Warn, Check: func(x int) bool { return x < 0 }}
+	m := New(func() (int, error) { return v, nil }, Options[int]{Thresholds: []ThresholdConfig[int]{high, low}})
+	var seen []string
+	m.OnAlert(func(c ThresholdConfig[int], _ int) { seen = append(seen, "alert "+c.Name) })
+	m.OnRecovery(func(c ThresholdConfig[int], _ int) { seen = append(seen, "recovery "+c.Name) })
+	m.OnError(func(error) { seen = append(seen, "error") })
+	m.Check()
+	if strings.Join(seen, ",") != "alert high" || m.Status() != CriticalStatus {
+		t.Fatalf("first reading: %v, status %v", seen, m.Status())
+	}
+	v = -1
+	m.Check()
+	// the error is told, "high" neither recovers nor alerts again, and the next threshold still runs
+	if strings.Join(seen, ",") != "alert high,error,alert low" || m.Status() != CriticalStatus {
+		t.Fatalf("while the check panics: %v, status %v", seen, m.Status())
+	}
+	v = 50
+	m.Check()
+	if strings.Join(seen[3:], ",") != "recovery high,recovery low" || m.Status() != Healthy {
+		t.Fatalf("after: %v, status %v", seen, m.Status())
+	}
+}

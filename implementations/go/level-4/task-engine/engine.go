@@ -88,7 +88,14 @@ func WithConcurrency(n int) Option {
 
 // WithRetries sets the per-step retry count.
 func WithRetries(n int) Option {
-	return func(e *TaskEngine) { e.retries = n }
+	// Below zero counts as none (6 Dec 2026: -1 made no try at all, so the step never ran and Run
+	// reported no error).
+	return func(e *TaskEngine) {
+		if n < 0 {
+			n = 0
+		}
+		e.retries = n
+	}
 }
 
 // TaskEngine orchestrates multi-step DAG workflows.
