@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // --- Types ---
@@ -115,22 +116,15 @@ func entryKey(name, lang string) string {
 	return lang + ":" + name
 }
 
+// tokenize gives the words of a text, in lower case: runs of letters and digits (with the marks
+// that belong to a letter, such as an accent written apart), cut at every other character.
+// (6 Dec 2026: Go cut at the space character and - _ , . : ; only, Python and TypeScript at any
+// white space and those, so "email" was not a word of "(email, url)" nor "key" of "Key/value", and
+// the three disagreed on a description with a newline or a tab in it.)
 func tokenize(text string) []string {
-	lower := strings.ToLower(text)
-	fields := strings.FieldsFunc(lower, func(r rune) bool {
-		switch r {
-		case ' ', '-', '_', ',', '.', ':', ';':
-			return true
-		}
-		return false
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r)
 	})
-	result := make([]string, 0, len(fields))
-	for _, f := range fields {
-		if len(f) > 0 {
-			result = append(result, f)
-		}
-	}
-	return result
 }
 
 // matchScore counts the query's words that are words of the primitive (until 29 Nov 2026 a query

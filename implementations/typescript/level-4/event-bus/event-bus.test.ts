@@ -331,6 +331,24 @@ async function run() {
     return performance.now() - t0 < 2000 && bus.history('t', 50000).length === 40000
   })
 
+  // 6 Dec 2026: the matcher tried every way of sharing a topic's parts out among the `**`s, so a
+  // pattern of many `**` against a long topic that did not match took seconds.
+  await test('a pattern of many double stars is matched without trying every split', async () => {
+    const bus = eventBus()
+    const got: string[] = []
+    const pattern = Array(12).fill('**').join('.') + '.x'
+    bus.subscribe(pattern, (_p: unknown, e: BusEvent) => { got.push(e.topic) })
+    bus.subscribe('a.**.z', (_p: unknown, e: BusEvent) => { got.push('az:' + e.topic) })
+    bus.subscribe('**.**', (_p: unknown, e: BusEvent) => { got.push('2:' + e.topic) })
+    const long = Array(30).fill('a').join('.')
+    const t0 = performance.now()
+    bus.publish(long, null); bus.publish(long + '.x', null)
+    const took = performance.now() - t0
+    for (const t of ['a.z', 'a.b.c.z', 'a', 'a..z']) bus.publish(t, null)
+    await bus.flush()
+    return took < 300 && got.sort().join() === [`2:${long}`, `${long}.x`, `2:${long}.x`, '2:a.z', 'az:a.b.c.z', '2:a.b.c.z'].sort().join()
+  })
+
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)
 }

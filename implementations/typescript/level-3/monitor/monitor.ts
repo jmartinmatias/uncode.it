@@ -163,10 +163,15 @@ export function monitor(
     events.emit('reading', reading)
 
     for (const [name, threshold] of thresholdEntries) {
-      // A check that throws counts as not breached, and the error is emitted (until 29 Nov 2026 it
-      // ended the check, and the thresholds after it were not looked at).
+      // A check that throws says nothing about the value: its error is emitted and this threshold
+      // stays exactly as it was, with no alert and no recovery; the thresholds after it are still
+      // looked at. (6 Dec 2026: since 29 Nov it counted as not breached, so a threshold that was
+      // breached "recovered" and the status improved, because the check itself had broken.)
       let breached = false
-      try { breached = threshold.check(value) === true } catch (e) { events.emit('error', e instanceof Error ? e : new Error(String(e))) }
+      try { breached = threshold.check(value) === true } catch (e) {
+        events.emit('error', e instanceof Error ? e : new Error(String(e)))
+        continue
+      }
       const wasBreached = activeAlerts.get(name) ?? false
 
       if (breached && !wasBreached) {

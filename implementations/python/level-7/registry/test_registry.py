@@ -249,3 +249,22 @@ def test_the_search_cache_is_emptied_past_1000_searches():
 def test_a_name_of_spaces_is_refused():
     with pytest.raises(ValueError):
         Registry().publish(_prim('   '))
+
+
+def test_words_are_cut_at_every_character_that_is_not_a_letter_or_a_digit():
+    # 6 Dec 2026: the cut was at white space and - _ , . : ; only, so "email" was not a word of
+    # "(email, url)" nor "key" of "Key/value"; Go cut at the space alone, so a description with a
+    # newline or a tab was read differently there
+    r = Registry()
+    r.publish(_prim('validator', description='Validates input (email, url) against a schema.'))
+    r.publish(_prim('cache', description='Key/value store with TTL; evicts least-recently-used entries.'))
+    r.publish(_prim('api-client', description='HTTP\nclient with\tretries "quoted" caf\u00e9+na\u00efve 3x/day [v2]'))
+    names = lambda q: [e.primitive.name for e in r.find(q)]
+    for q in ('email', 'url', 'EMAIL', '(email)'):
+        assert names(q) == ['validator'], q
+    for q in ('key', 'value', 'ttl', 'Recently'):
+        assert names(q) == ['cache'], q
+    for q in ('http', 'client', 'retries', 'quoted', 'caf\u00e9', 'na\u00efve', '3x', 'day', 'v2', 'api'):
+        assert names(q) == ['api-client'], q
+    assert names('with') == ['cache', 'api-client']
+    assert names('caf') == [] and names('/') == [] and names('()') == []

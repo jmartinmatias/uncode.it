@@ -24,13 +24,16 @@ pub struct Check {
     pub reason: &'static str,
 }
 
-/// What to hand to a third party. `from` and `to` are None for an empty log.
+/// What to hand to a third party. `from` and `to` are None for an empty log. `count` is every entry;
+/// `records` is how many of them are records (6 Dec 2026: the receipt gave no sign that a log held
+/// entries that are not records).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Receipt {
     pub count: usize,
     pub head: String,
     pub from: Option<String>,
     pub to: Option<String>,
+    pub records: usize,
 }
 
 /// UTC time as text in one fixed shape, 2026-11-22T10:00:00Z, so that text order is time order.
@@ -89,7 +92,8 @@ pub fn make(who: &str, what: &str, rule: &str, when: &str, detail: Value) -> Res
 /// The time of the last record in the log, "" when it has none. A log made only with `add` holds
 /// nothing but records; one put together through the chain directly may (29 Nov 2026: this took the
 /// last entry only, so a non-record at the end hid every time; the five languages now all take the
-/// records).
+/// records). It walks back from the end and stops at the first record, so `add` does not read the
+/// whole log (6 Dec 2026: Python and TypeScript did, and building a log there took quadratic time).
 fn last_when(log: &[Link]) -> String {
     log.iter().rev().find_map(|l| Record::from_value(&l.entry)).map(|r| r.when).unwrap_or_default()
 }
@@ -141,15 +145,17 @@ pub fn by(log: &[Link], field: &str, value: &Value) -> Vec<Record> {
         .collect()
 }
 
-/// Sum the log up: how many records, from when to when, and the head.
+/// Sum the log up: how many entries, how many of them records, from when to when, and the head.
 pub fn receipt(log: &[Link]) -> Receipt {
     let first = log.iter().find_map(|l| Record::from_value(&l.entry)).map(|r| r.when);
     let to = first.as_ref().map(|_| last_when(log));
-    Receipt { count: log.len(), head: chain::head(log), from: first, to }
+    let records = log.iter().filter(|l| Record::from_value(&l.entry).is_some()).count();
+    Receipt { count: log.len(), head: chain::head(log), from: first, to, records }
 }
 
 impl Receipt {
-    /// The receipt as plain data.
+    /// The receipt as plain data. "records" is there only when the log holds entries that are not
+    /// records, so the receipt of a log of records only hashes as it did before 6 Dec 2026.
     pub fn value(&self) -> Value {
         let opt = |o: &Option<String>| o.clone().map(Value::Str).unwrap_or(Value::Nothing);
         let mut m = BTreeMap::new();
@@ -157,6 +163,9 @@ impl Receipt {
         m.insert("head".to_string(), Value::Str(self.head.clone()));
         m.insert("from".to_string(), opt(&self.from));
         m.insert("to".to_string(), opt(&self.to));
+        if self.records != self.count {
+            m.insert("records".to_string(), Value::Number(self.records as f64));
+        }
         Value::Object(m)
     }
 }
@@ -197,8 +206,8 @@ mod tests {
         let (log, _) = demo();
         assert_eq!(check(&log), Check { ok: true, at: None, reason: "" });
         assert!(check(&chain::empty()).ok);
-        assert_eq!(receipt(&log), Receipt { count: 3, head: chain::head(&log), from: Some(T0.into()), to: Some(T5.into()) });
-        assert_eq!(receipt(&chain::empty()), Receipt { count: 0, head: chain::genesis(), from: None, to: None });
+        assert_eq!(receipt(&log), Receipt { count: 3, head: chain::head(&log), from: Some(T0.into()), to: Some(T5.into()), records: 3 });
+        assert_eq!(receipt(&chain::empty()), Receipt { count: 0, head: chain::genesis(), from: None, to: None, records: 0 });
     }
 
     #[test]
@@ -268,9 +277,56 @@ mod tests {
         }
         let found = by(&log, "who", &s("agent:support-1"));
         assert!(found.len() == 1 && found[0].what == rs[0].what);
-        assert_eq!(receipt(&log), Receipt { count: 4, head: chain::head(&log), from: Some(T0.into()), to: Some(T5.into()) });
+        assert_eq!(receipt(&log), Receipt { count: 4, head: chain::head(&log), from: Some(T0.into()), to: Some(T5.into()), records: 2 });
         assert!(add(&log, &make("a", "x", "r", T0, Value::Nothing).unwrap()).is_err());
         let lone = chain::append(&chain::empty(), junk).unwrap();
         assert_eq!((receipt(&lone).from, receipt(&lone).to), (None, None));
+    }
+
+    #[test]
+    fn the_receipt_counts_the_records_only_when_some_entries_are_not_records() {
+        // 6 Dec 2026: a receipt gave no sign that the log held entries that are not records. As plain
+        // data "records" is there only for such a log, so the shared vector stands.
+        let (log, _) = demo();
+        let has = |r: &Receipt| matches!(r.value(), Value::Object(m) if m.contains_key("records"));
+        assert!(receipt(&log).records == 3 && !has(&receipt(&log)) && !has(&receipt(&chain::empty())));
+        let mixed = chain::append(&log, s("free text")).unwrap();
+        let rc = receipt(&mixed);
+        assert!(rc.count == 4 && rc.records == 3 && has(&rc));
+        let Value::Object(m) = rc.value() else { unreachable!() };
+        assert!(matches!(m.get("records"), Some(Value::Number(n)) if *n == 3.0));
+        let lone = receipt(&chain::append(&chain::empty(), s("free text")).unwrap());
+        assert!(lone.count == 1 && lone.records == 0 && has(&lone));
+    }
+
+    #[test]
+    fn the_last_record_is_found_behind_entries_that_are_not_records() {
+        let (mut log, _) = demo();
+        for e in [s("free text"), Value::Nothing, Value::Number(1.0)] {
+            log = chain::append(&log, e).unwrap();
+        }
+        let early = make("a", "x", "r", T0, Value::Nothing).unwrap();
+        assert_eq!(add(&log, &early).unwrap_err(), "record: time goes backwards");
+        assert_eq!(add(&log, &make("a", "x", "r", T5, Value::Nothing).unwrap()).unwrap().len(), 7);
+    }
+
+    #[test]
+    fn building_a_long_log_does_not_take_quadratic_time() {
+        // 6 Dec 2026: in Python and TypeScript every add read the whole log to find the time of the
+        // last record. Rust already walked back from the end; this keeps it so. The chain copies the
+        // log on every append, so the measure is a ratio against the chain: 2,000 adds may take no
+        // more than 3 times as long as 2,000 plain appends of the same records.
+        let r = make("a", "x", "r", T0, Value::Nothing).unwrap();
+        let clock = |step: &dyn Fn(&[Link]) -> Vec<Link>| {
+            let (mut log, start) = (chain::empty(), std::time::Instant::now());
+            for _ in 0..2000 {
+                log = step(&log);
+            }
+            assert_eq!(log.len(), 2000);
+            start.elapsed()
+        };
+        let plain = clock(&|log| chain::append(log, r.value()).unwrap()).min(clock(&|log| chain::append(log, r.value()).unwrap()));
+        let adds = clock(&|log| add(log, &r).unwrap());
+        assert!(adds < plain * 3, "2,000 adds took {adds:?}, 2,000 plain appends {plain:?}");
     }
 }

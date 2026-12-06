@@ -123,7 +123,9 @@ func WithClock(now func() time.Time) Option {
 }
 
 // WithRecoveryReadings sets how many clean readings in a row bring the health back to healthy
-// (added 29 Nov 2026; default 1).
+// (added 29 Nov 2026 with a default of 1; the default is 3 since 6 Dec 2026, in all three
+// languages: the spec says "for N consecutive readings", and one clean reading after a breach is
+// not yet a recovery).
 func WithRecoveryReadings(n int) Option {
 	return func(b *BugDetector) { b.recoveryReadings = n }
 }
@@ -205,7 +207,7 @@ func New(target string, probeFn func(context.Context) ProbeResult, rules []Detec
 		lastAlertTime:    make(map[string]time.Time),
 		active:           make(map[string]bool),
 		now:              time.Now,
-		recoveryReadings: 1,
+		recoveryReadings: 3,
 		listeners:        make(map[string][]listenerEntry),
 	}
 	for _, o := range opts {
@@ -477,15 +479,17 @@ func (b *BugDetector) setState(to HealthState) {
 	}
 }
 
-// safeCheck runs a rule's check; one that panics sees no anomaly (until 29 Nov 2026 the panic
-// took the detector down).
-func safeCheck(rule DetectionRule, result ProbeResult) (anomaly bool) {
+// safeCheck runs a rule's check. One that panics says nothing about the reading: ok is false and
+// err says what happened, and the caller leaves the rule exactly as it was. (Until 29 Nov 2026 the
+// panic took the detector down; until 6 Dec 2026 it counted as "no anomaly", so an active rule
+// recovered and the health improved because the check itself had broken.)
+func safeCheck(rule DetectionRule, result ProbeResult) (anomaly, ok bool, err error) {
 	defer func() {
-		if recover() != nil {
-			anomaly = false
+		if p := recover(); p != nil {
+			anomaly, ok, err = false, false, fmt.Errorf("bug-detector: the check of rule %q panicked: %v", rule.Name, p)
 		}
 	}()
-	return rule.Check(result)
+	return rule.Check(result), true, nil
 }
 
 // evaluate runs every rule on one reading, then sets the health: the rules proved in Lean
@@ -496,8 +500,15 @@ func (b *BugDetector) evaluate(result ProbeResult, t time.Time) {
 	historyCopy := make([]ProbeResult, len(b.history))
 	copy(historyCopy, b.history)
 	var alerts, recoveries []DetectionRule
+	var failed []error
+	unknown := false // a warning or critical rule could not be checked on this reading
 	for _, rule := range b.rules {
-		anomaly := safeCheck(rule, result)
+		anomaly, ok, err := safeCheck(rule, result)
+		if !ok { // the rule stays as it was: active or not, its streak, its window, its cooldown
+			unknown = unknown || rule.Severity == SeverityCritical || rule.Severity == SeverityWarn
+			failed = append(failed, err)
+			continue
+		}
 		if anomaly {
 			b.consecutiveMap[rule.Name]++
 		} else {
@@ -541,13 +552,18 @@ func (b *BugDetector) evaluate(result ProbeResult, t time.Time) {
 			warn = warn || rule.Severity == SeverityWarn
 		}
 	}
+	// A reading on which a warning or critical rule could not be checked is not known to be clean:
+	// it does not count towards the recovery, and does not undo the count either.
 	if critical || warn {
 		b.clean = 0
-	} else {
+	} else if !unknown {
 		b.clean++
 	}
 	clean := b.clean
 	b.mu.Unlock()
+	for _, err := range failed {
+		b.emit("error", err)
+	}
 
 	switch {
 	case critical:

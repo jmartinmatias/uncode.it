@@ -38,15 +38,44 @@ def is_when(x: Any) -> bool:
     return isinstance(x, str) and _WHEN.fullmatch(x) is not None
 
 
+def _valid_unicode(x: Any, seen: Any = None) -> bool:
+    """False when x is, or holds anywhere inside it (a list item, an object's key or value), text with
+    a lone surrogate: half of a pair, which is not a character. (6 Dec 2026: such text was let in.
+    Level 0 hash reads every lone surrogate as U+FFFD, so two different texts sealed alike and one
+    could be swapped for the other unseen, and Go's JSON reader rewrites it, so one log got two
+    verdicts. hash keeps that rule to go on checking old logs; a new record may not hold such text.)"""
+    if isinstance(x, str):
+        try:
+            x.encode("utf-8")  # strict UTF-8 refuses exactly the lone surrogates
+        except UnicodeEncodeError:
+            return False
+        return True
+    if isinstance(x, (dict, list, tuple)):
+        seen = set() if seen is None else seen
+        if id(x) in seen:  # a value that holds itself: hash refuses it later, there is no new text in it
+            return True
+        seen.add(id(x))
+        if isinstance(x, dict):
+            return all(_valid_unicode(k, seen) and _valid_unicode(v, seen) for k, v in x.items())
+        return all(_valid_unicode(v, seen) for v in x)
+    return True
+
+
+def _has_shape(x: Any) -> bool:
+    return (isinstance(x, dict) and all(isinstance(k, str) for k in x) and tuple(sorted(x)) == FIELDS
+            and _is_text(x["who"]) and _is_text(x["what"]) and _is_text(x["rule"]) and is_when(x["when"]))
+
+
 def is_record(x: Any) -> bool:
-    return (isinstance(x, dict) and tuple(sorted(x)) == FIELDS and _is_text(x["who"])
-            and _is_text(x["what"]) and _is_text(x["rule"]) and is_when(x["when"]))
+    return _has_shape(x) and _valid_unicode(x)
 
 
 def make(who: str, what: str, rule: str, when: str, detail: Any = None) -> dict:
     r = {"who": who, "what": what, "rule": rule, "when": when, "detail": detail}
-    if not is_record(r):
+    if not _has_shape(r):
         raise ValueError("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
+    if not _valid_unicode(r):
+        raise ValueError("record: text that is not valid Unicode (a lone surrogate) cannot be recorded")
     return r
 
 
@@ -58,9 +87,16 @@ def _records(log) -> List[dict]:
 
 
 def _last_when(log) -> str:
-    """The time of the last record in the log, "" when it has none: a record is never dated before it."""
-    rs = _records(log)
-    return rs[-1]["when"] if rs else ""
+    """The time of the last record in the log, "" when it has none: a record is never dated before it.
+    Found by walking back from the end and stopping at the first record. (6 Dec 2026: since 29 Nov
+    every add put the whole log through is_record to find it, so building a log took time that grew
+    with the square of its length: 4000 adds took 7 seconds.)"""
+    for i in range(len(log) - 1, -1, -1):
+        link = log[i]
+        entry = link.get("entry") if isinstance(link, dict) else None
+        if is_record(entry):
+            return entry["when"]
+    return ""
 
 
 def add(log, r: Any):
@@ -99,7 +135,12 @@ def by(log, field: str, value: Any) -> List[dict]:
 
 
 def receipt(log) -> dict:
-    """What to hand to a third party: how many records, from when to when, and the head."""
+    """What to hand to a third party: how many entries, from when to when, and the head. When the log
+    holds entries that are not records, `records` says how many are (6 Dec 2026: the receipt gave
+    no sign of them; a log of records only has no such field, so its receipt hashes as before)."""
     rs = _records(log)
-    return {"count": len(log), "head": _chain.head(log),
-            "from": rs[0]["when"] if rs else None, "to": rs[-1]["when"] if rs else None}
+    out = {"count": len(log), "head": _chain.head(log),
+           "from": rs[0]["when"] if rs else None, "to": rs[-1]["when"] if rs else None}
+    if len(rs) != len(log):
+        out["records"] = len(rs)
+    return out

@@ -17,7 +17,7 @@ import logging
 import copy
 import importlib.util
 import os
-import re
+import unicodedata
 import sys
 import time
 from dataclasses import dataclass, field
@@ -88,8 +88,26 @@ def _entry_key(name: str, lang: str) -> str:
     return f'{lang}:{name}'
 
 
+def _is_word_char(c: str) -> bool:
+    return unicodedata.category(c)[0] in 'LMN'
+
+
 def _tokenize(text: str) -> List[str]:
-    return [t for t in re.split(r'[\s\-_,.:;]+', text.lower()) if len(t) > 0]
+    """The words of a text, in lower case: runs of letters and digits (with the marks that belong to
+    a letter, such as an accent written apart), cut at every other character. (6 Dec 2026: the cut
+    was at white space and `- _ , . : ;` only, so "email" was not a word of "(email, url)" nor "key"
+    of "Key/value"; Go cut at the space character alone, so the three disagreed on a description
+    with a newline or a tab in it.)"""
+    words, word = [], []
+    for c in text.lower():
+        if _is_word_char(c):
+            word.append(c)
+        elif word:
+            words.append(''.join(word))
+            word = []
+    if word:
+        words.append(''.join(word))
+    return words
 
 
 def _words(meta: PrimitiveMetadata) -> Set[str]:

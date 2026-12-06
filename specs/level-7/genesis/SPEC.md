@@ -94,6 +94,13 @@ primitive is its first word of letters that is not one of the common words (the 
 had), in small letters; a spec that is not empty as text but gives no subsystem (only dots) is
 refused like an empty one.
 
+**What a subsystem is (6 Dec 2026).** A sentence (the text between dots or line ends) is a
+subsystem when it holds a word: at least one letter or digit. Its length does not matter. Before, a
+sentence had to be longer than 3 characters, so the specs "CRM", "API" and "CRM.\nETL." were refused
+as having no subsystem, and a longer sentence of signs only ("----") was a subsystem and a gap. A
+spec is refused only when none of its sentences holds a word. This is the model's own rule ("a
+section with no word is not a subsystem"; the model does not count letters).
+
 ### The code against the definition itself (29 Nov 2026)
 `scripts/genesis_diff.py` runs the definition, through Lean's interpreter (`proofs/lean/diff/GenesisDiff.lean`),
 beside the genesis in Python, TypeScript and Go, on random specs written as text (words in capitals

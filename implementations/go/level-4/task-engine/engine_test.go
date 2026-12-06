@@ -477,3 +477,20 @@ func TestFixed29Nov2026(t *testing.T) {
 		}
 	})
 }
+
+// 6 Dec 2026: WithRetries(-1) made no try at all, so the step never ran and Run reported no error.
+func TestRetriesBelowZeroCountAsNone(t *testing.T) {
+	for _, n := range []int{-1, -7} {
+		var good, bad atomic.Int32
+		e := New(WithRetries(n))
+		e.Define("w", []Step{{Name: "a", Fn: func(context.Context, map[string]any) (any, error) { good.Add(1); return "done", nil }}})
+		res, err := e.Run(context.Background(), "w", nil)
+		if err != nil || good.Load() != 1 || res["a"] == nil || res["a"].Output != "done" {
+			t.Errorf("WithRetries(%d): err %v, %d runs, result %+v", n, err, good.Load(), res["a"])
+		}
+		e.Define("f", []Step{{Name: "a", Fn: func(context.Context, map[string]any) (any, error) { bad.Add(1); return nil, fmt.Errorf("no") }}})
+		if _, err := e.Run(context.Background(), "f", nil); err == nil || bad.Load() != 1 {
+			t.Errorf("WithRetries(%d): a failing step gave err %v after %d tries", n, err, bad.Load())
+		}
+	}
+}

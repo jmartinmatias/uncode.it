@@ -209,13 +209,15 @@ class Monitor:
     def _evaluate_thresholds(self, value: Any, reading: Reading, now: float) -> None:
         """Check all thresholds and emit alert/recovery events as needed."""
         for name, threshold in self._thresholds.items():
-            # A check that raises counts as not breached, and the error is emitted (until
-            # 29 Nov 2026 it was dropped without a word).
+            # A check that raises says nothing about the value: its error is emitted and this
+            # threshold stays exactly as it was, with no alert and no recovery. (6 Dec 2026: since
+            # 29 Nov it counted as not breached, so a threshold that was breached "recovered" and
+            # the status improved, because the check itself had broken.)
             try:
                 breached = threshold.check(value) is True
             except Exception as e:
-                breached = False
                 self._emitter.emit('error', e)
+                continue
 
             was_breached = self._active_alerts.get(name, False)
 

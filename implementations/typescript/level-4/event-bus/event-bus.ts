@@ -82,16 +82,27 @@ function buildTopicMatcher(pattern: string): (topic: string) => boolean {
   // Part by part between dots: `*` is exactly one part, `**` one part or more, a part a star
   // stands for is never empty, any other text is literal; as Python and Go now do (until
   // 29 Nov 2026 `**` here was a regex `.+`, which also took empty parts).
+  // Worked out from the ends backwards, one row of answers per pattern part, so the work is the
+  // two lengths multiplied. (6 Dec 2026: this tried every way of sharing the parts out among the
+  // `**`s, one after another, so a pattern of many `**` against a long topic that did not match
+  // took seconds. The answers are the same.)
   const ps = pattern.split('.')
-  const go = (i: number, ts: string[], j: number): boolean => {
-    if (i === ps.length) return j === ts.length
-    if (j === ts.length) return false
-    const p = ps[i]; const x = ts[j]
-    if (p === '**') return x !== '' && (go(i + 1, ts, j + 1) || go(i, ts, j + 1))
-    if (p === '*') return x !== '' && go(i + 1, ts, j + 1)
-    return p === x && go(i + 1, ts, j + 1)
+  return (topic: string) => {
+    const ts = topic.split('.'); const m = ts.length
+    // row[j]: do the pattern parts from here on match the topic parts from j on?
+    let row: boolean[] = new Array(m + 1).fill(false); row[m] = true
+    for (let i = ps.length - 1; i >= 0; i--) {
+      const p = ps[i]; const above = row
+      row = new Array(m + 1).fill(false)
+      for (let j = m - 1; j >= 0; j--) {
+        const x = ts[j]
+        if (p === '**') row[j] = x !== '' && (above[j + 1] || row[j + 1])
+        else if (p === '*') row[j] = x !== '' && above[j + 1]
+        else row[j] = p === x && above[j + 1]
+      }
+    }
+    return row[0]
   }
-  return (topic: string) => go(0, topic.split('.'), 0)
 }
 
 // ── Event store state ────────────────────────────────────────────────────────

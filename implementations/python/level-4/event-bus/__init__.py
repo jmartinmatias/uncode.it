@@ -79,16 +79,24 @@ class EventBusOptions:
 # ─── Subscription ─────────────────────────────────────────────────────────────
 
 def _match_parts(ps: List[str], ts: List[str]) -> bool:
-    if not ps:
-        return not ts
-    if not ts:
-        return False
-    p, x = ps[0], ts[0]
-    if p == '**':
-        return x != '' and (_match_parts(ps[1:], ts[1:]) or _match_parts(ps, ts[1:]))
-    if p == '*':
-        return x != '' and _match_parts(ps[1:], ts[1:])
-    return p == x and _match_parts(ps[1:], ts[1:])
+    """Do the pattern's parts match the topic's parts? Worked out from the ends backwards, one row of
+    answers per pattern part, so the work is the two lengths multiplied. (6 Dec 2026: this tried
+    every way of sharing the parts out among the `**`s, one after another: ten `**` against a
+    topic of 26 parts that did not match took 2.4 seconds. The answers are the same.)"""
+    m = len(ts)
+    # row[j]: do the pattern parts from here on match the topic parts from j on?
+    row = [False] * m + [True]
+    for p in reversed(ps):
+        above, row = row, [False] * (m + 1)
+        for j in range(m - 1, -1, -1):
+            x = ts[j]
+            if p == '**':
+                row[j] = x != '' and (above[j + 1] or row[j + 1])
+            elif p == '*':
+                row[j] = x != '' and above[j + 1]
+            else:
+                row[j] = p == x and above[j + 1]
+    return row[0]
 
 
 @dataclass
@@ -280,8 +288,14 @@ class EventBus:
         loop = asyncio.get_event_loop()
         fut: asyncio.Future = loop.create_future()
         # One way to answer in every language (decided 30 Nov 2026): publish the answer to the
-        # request's reply topic, `bus.reply(event, answer)`. Python's older way still works: a
-        # handler's return value, when it is not None, is the answer.
+        # request's reply topic, `bus.reply(event, answer)`. That answer always wins. Python's older
+        # way still works when nobody replies: a handler's return value, when it is not None.
+        # (6 Dec 2026: any return value became the answer at once, ahead of the handler that called
+        # reply, so a logger subscribed to `**` whose lambda returned a number answered every
+        # request. A return value is now kept aside until every matching handler has run and the
+        # plain deliveries, the reply among them, have settled; it is used only if no reply came.
+        # Among return values, that of a handler subscribed to exactly this topic comes first.)
+        deadline = loop.time() + timeout
         reply_topic = f'__reply__.{uuid.uuid4()}'
         event = Event(topic=topic, payload=payload, reply_topic=reply_topic)
 
@@ -296,24 +310,36 @@ class EventBus:
         self._reply_handlers[event.id] = fut
         self._emitter.emit('publish', event)
 
-        # Deliver to subscribers
-        for sub in list(self._subscriptions):
-            if self._matches(sub.topic_pattern, topic):
-                try:
-                    result = sub.handler(event)
-                    if asyncio.iscoroutine(result):
-                        result = await result
-                    if result is not None and not fut.done():
-                        fut.set_result(result)
-                    self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
-                except Exception as e:
-                    self._handle_delivery_failure(sub, event, e)
-
-                if sub.once and sub in self._subscriptions:
-                    self._subscriptions.remove(sub)
-
+        returned: List[Any] = []        # return values of handlers subscribed to exactly this topic
+        returned_wild: List[Any] = []   # and of handlers subscribed to a pattern that matches it
         try:
-            return await asyncio.wait_for(fut, timeout=timeout)
+            # Deliver to subscribers
+            for sub in list(self._subscriptions):
+                if self._matches(sub.topic_pattern, topic):
+                    try:
+                        result = sub.handler(event)
+                        if asyncio.iscoroutine(result):
+                            result = await result
+                        if result is not None:
+                            (returned if sub.topic_pattern == topic else returned_wild).append(result)
+                        self._emitter.emit('deliver', {'event': event, 'subscription': sub.id})
+                    except Exception as e:
+                        self._handle_delivery_failure(sub, event, e)
+
+                    if sub.once and sub in self._subscriptions:
+                        self._subscriptions.remove(sub)
+
+            # Let the plain deliveries published so far reach their handlers: a reply is one of them.
+            me = asyncio.current_task()
+            while not fut.done():
+                waiting = [t for t in self._plain_tasks if t is not me]
+                left = deadline - loop.time()
+                if not waiting or left <= 0:
+                    break
+                await asyncio.wait(waiting, timeout=left)
+            if not fut.done() and (returned or returned_wild):
+                fut.set_result((returned or returned_wild)[0])
+            return await asyncio.wait_for(fut, timeout=max(0.0, deadline - loop.time()))
         except asyncio.TimeoutError:
             self._reply_handlers.pop(event.id, None)
             raise TimeoutError(f'Request to {topic} timed out after {timeout}s')

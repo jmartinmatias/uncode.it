@@ -62,7 +62,14 @@ tested against these rules.
 - **A tool that is not allowed never runs,** whoever made the plan, and asking for one ends the run.
 - **The budget holds before every call:** a run never spends more than the cost limit, nor makes more calls than the step limit.
 - **What is spent is what the calls cost,** the failed tries included.
-- **A step is tried at most `maxRetries + 1` times.**
+- **A step is tried at most `maxRetries + 1` times.** `maxRetries` is 0 unless set, in all three
+  languages (6 Dec 2026: the default was 3 in Python, 1 in TypeScript and 0 in Go; with every try
+  billed, one failing tool was called, and paid for, 4, 2 or 1 times by default).
+- **How a refusal comes back.** Python: `run` returns `Err(error)` whose `error` is a `SafetyError`
+  (`reason` 'denied', 'cost' or 'steps', and `tool`); it does not raise it, and the only thing `run`
+  raises is `RuntimeError` for a stopped agent. TypeScript: the result is not ok and its error is a
+  `SafetyError`. Go: `Run` returns a `*SafetyError` as its error. (6 Dec 2026: the notes of 29 Nov
+  said Python's `run` raises `SafetyError`. The code never did; the words are corrected, not the code.)
 
 ### The code against the definition itself (29 Nov 2026)
 `scripts/agent_diff.py` runs the definition, through Lean's interpreter

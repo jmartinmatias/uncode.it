@@ -211,6 +211,26 @@ async function run() {
     return n === 1
   })
 
+  // 6 Dec 2026: a sentence of three characters or fewer was dropped, so 'CRM', 'API' and
+  // 'CRM.\nETL.' were refused as having no subsystem, and '----' counted as one.
+  await test('a short sentence is a subsystem and a sentence with no word is not', async () => {
+    let ok = true
+    for (const [spec, n] of [['CRM', 1], ['API', 1], ['CRM.\nETL.', 2], ['a b', 1], ['x', 1], ['7', 1], ['\u00e9t\u00e9', 1], ['DB. A ledger of accounts', 2]] as [string, number][]) {
+      const gen = genesis()
+      const spawned = await gen.spawn(spec)
+      ok = ok && gen.analyze(spec).subsystems.length === n && spawned.analysis.subsystems.length === n
+    }
+    for (const spec of ['...', '----', '-- . ?? . (!)', '. \n ,,,,']) {
+      const gen = genesis()
+      let refused = false
+      try { await gen.spawn(spec) } catch (e) { refused = /no subsystem/i.test((e as Error).message) }
+      ok = ok && refused && gen.analyze(spec).subsystems.length === 0
+    }
+    const mixed = genesis().analyze('----. CRM. !!!!. ok').subsystems.map((s) => s.description).join()
+    const known = genesis({ knownPrimitives: ['db'] }).analyze('DB').subsystems[0].mappedPrimitives.join()
+    return ok && mixed === 'CRM,ok' && known === 'db'
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

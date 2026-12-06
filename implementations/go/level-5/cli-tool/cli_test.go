@@ -635,3 +635,32 @@ func TestAnEmptyLineIsNotTheProcessLine(t *testing.T) {
 		t.Fatalf("code %d", code)
 	}
 }
+
+// 6 Dec 2026: Run(nil) read the process's own arguments, and a list built with append to which
+// nothing was appended is nil.
+func TestANilLineIsNotTheProcessLine(t *testing.T) {
+	var seen []*Context
+	saved := os.Args
+	os.Args = []string{"prog", "a"} // the process's own line names a command
+	defer func() { os.Args = saved }()
+	var built []string
+	for _, word := range []string{} {
+		built = append(built, word)
+	}
+	if code, _ := treeCLI(&seen).Run(built); code != ExitUsageError || len(seen) != 0 {
+		t.Fatalf("a nil list built with append: code %d, %d commands ran", code, len(seen))
+	}
+	if code, _ := treeCLI(&seen).Run(nil); code != ExitUsageError || len(seen) != 0 {
+		t.Fatalf("nil: code %d, %d commands ran", code, len(seen))
+	}
+}
+
+func TestRunOSRunsTheProcessLine(t *testing.T) {
+	var seen []*Context
+	saved := os.Args
+	os.Args = []string{"prog", "a"}
+	defer func() { os.Args = saved }()
+	if code, err := treeCLI(&seen).RunOS(); code != ExitSuccess || err != nil || len(seen) != 1 {
+		t.Fatalf("code %d, err %v, %d commands ran", code, err, len(seen))
+	}
+}

@@ -220,11 +220,12 @@ function createWorkflowMachine(): Machine<Context> {
 
 /** Create a DAG workflow engine with dependencies, parallel execution, and human-in-the-loop. */
 export function taskEngine(config: WorkflowConfig = {}): TaskEngine {
-  const {
-    concurrency = 4,
-    retries = 0,
-    persistence = false,
-  } = config
+  const { persistence = false } = config
+  // A concurrency below 1 counts as 1 and retries below zero count as none, as in Go and Python
+  // (6 Dec 2026: retries of -1 made no try at all, and the workflow failed with "Error: undefined"
+  // without having run its step).
+  const concurrency = (config.concurrency ?? 4) >= 1 ? Math.floor(config.concurrency ?? 4) : 1
+  const retries = (config.retries ?? 0) > 0 ? (config.retries ?? 0) : 0
 
   // Instance-level ID counter
   let _idCounter = 0

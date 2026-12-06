@@ -406,6 +406,20 @@ async function run() {
     return r.ok === true && a.status().totalCost === 6 && a.status().stepsCompleted === 2
   })
 
+  // 6 Dec 2026: the default was 1 try more here, 3 in Python, 0 in Go, and every try is billed: one
+  // failing tool was called, and paid for, twice.
+  await test('a failing tool is called once unless retries are asked for', async () => {
+    let n = 0
+    const bad = { name: 'bad', description: '', cost: 2, execute: () => { n++; throw new Error('fail') } }
+    const a = planned([bad], ['bad'], {})
+    const r = await a.run('t')
+    const once = r.ok === false && n === 1 && a.status().totalCost === 2
+    n = 0
+    const b = planned([bad], ['bad'], { maxRetries: 2 })
+    await b.run('t')
+    return once && n === 3 && b.status().totalCost === 6
+  })
+
   // ---- Summary ----
   // Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
   // twice changes nothing more. Until this day one function subscribed twice lost both subscriptions

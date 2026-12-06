@@ -734,3 +734,22 @@ func TestAFailedCallIsTriedAgain(t *testing.T) {
 		t.Fatalf("calls %d, err %v", n, err)
 	}
 }
+
+// 6 Dec 2026: the default number of tries after a failed call was 0 in Go, 1 in TypeScript and 3 in
+// Python, and every try is billed. It is 0 in all three; this keeps Go there.
+func TestAFailingToolIsCalledOnceUnlessRetriesAreAskedFor(t *testing.T) {
+	n := 0
+	bad := &ToolFunc{ToolName: "bad", Fn: func(ctx context.Context, in map[string]any) (any, error) {
+		n++
+		return nil, fmt.Errorf("fail")
+	}}
+	a := New(Config{Name: "a", Tools: []Tool{bad}, Planner: &testPlanner{steps: chain("bad")}})
+	if _, err := a.Run(context.Background(), "t"); err == nil || n != 1 {
+		t.Fatalf("default: calls %d, err %v", n, err)
+	}
+	n = 0
+	b := New(Config{Name: "b", Tools: []Tool{bad}, Planner: &testPlanner{steps: chain("bad")}, Safety: SafetyConfig{MaxRetries: 2}})
+	if _, err := b.Run(context.Background(), "t"); err == nil || n != 3 {
+		t.Fatalf("two retries: calls %d, err %v", n, err)
+	}
+}

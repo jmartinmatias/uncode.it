@@ -443,21 +443,30 @@ func matchTopic(pattern, topic string) bool {
 	return matchParts(strings.Split(pattern, "."), strings.Split(topic, "."))
 }
 
+// matchParts works the answer out from the ends backwards, one row of answers per pattern part, so
+// the work is the two lengths multiplied. (6 Dec 2026: it tried every way of sharing the parts out
+// among the "**"s, one after another, so a pattern of many "**" against a long topic that did not
+// match took seconds. The answers are the same.)
 func matchParts(ps, ts []string) bool {
-	if len(ps) == 0 {
-		return len(ts) == 0
+	m := len(ts)
+	// row[j]: do the pattern parts from here on match the topic parts from j on?
+	row := make([]bool, m+1)
+	row[m] = true
+	for i := len(ps) - 1; i >= 0; i-- {
+		above := row
+		row = make([]bool, m+1)
+		for j := m - 1; j >= 0; j-- {
+			switch ps[i] {
+			case "**":
+				row[j] = ts[j] != "" && (above[j+1] || row[j+1])
+			case "*":
+				row[j] = ts[j] != "" && above[j+1]
+			default:
+				row[j] = ps[i] == ts[j] && above[j+1]
+			}
+		}
 	}
-	if len(ts) == 0 {
-		return false
-	}
-	switch ps[0] {
-	case "**":
-		return ts[0] != "" && (matchParts(ps[1:], ts[1:]) || matchParts(ps, ts[1:]))
-	case "*":
-		return ts[0] != "" && matchParts(ps[1:], ts[1:])
-	default:
-		return ps[0] == ts[0] && matchParts(ps[1:], ts[1:])
-	}
+	return row[0]
 }
 
 func generateEventID() string {

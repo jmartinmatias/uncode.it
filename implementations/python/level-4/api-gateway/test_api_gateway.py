@@ -306,7 +306,8 @@ async def test_the_cache_never_gives_one_callers_answer_to_another():
         assert (await get('/me', {'AUTHORIZATION': 'carol'})).body == {'who': 'carol'}
         assert (await get('/me', {'AUTHORIZATION': 'dave'})).body == {'who': 'dave'}
         assert (await get('/me', {'x-api-key': 'alice'})).headers.get('X-Cache') == 'HIT'   # the same caller, any spelling
-        first, again = await get('/login', {'X-API-Key': 'alice'}), await get('/login', {'X-API-Key': 'alice'})
+        await get('/login', {'X-API-Key': 'alice'})
+        again = await get('/login', {'X-API-Key': 'alice'})
         assert again.headers.get('X-Cache') != 'HIT'              # an answer that sets a cookie is not stored
         assert (await get('/q', query={'a': '1&b=2'})).body == {'a': '1&b=2'}
         assert (await get('/q', query={'a': '1', 'b': '2'})).body == {'a': '1', 'b': '2'}

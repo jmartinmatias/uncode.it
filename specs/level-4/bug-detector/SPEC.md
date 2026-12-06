@@ -195,6 +195,25 @@ Choices made where the spec was silent or the three languages differed (29 Nov 2
 cooldown holds across recoveries; a check that fails to run sees no anomaly; a manual `check`
 follows the same rules as the loop; a windowed rule takes precedence over `consecutive`.
 
+Changed 6 Dec 2026:
+- **A check that fails to run changes nothing for its rule, and its error is emitted** (`error`
+  event). The rule stays as it was, active or not, with its streak, its window and its cooldown: no
+  alert and no recovery from it; the rules after it are still checked. A reading on which a warning
+  or critical rule could not be checked is not known to be clean, so it neither counts towards
+  `recoveryReadings` nor sets the count back. (The choice of 29 Nov was "sees no anomaly", so when
+  the check of an active rule began to throw, the rule recovered and the health improved because
+  the check itself had broken, and nothing was said.)
+- **`recoveryReadings` is 3 by default in all three languages.** On 30 Nov it had been set to 1
+  everywhere (TypeScript had 3, fixed); "all rules pass for N consecutive readings" above is the
+  rule, and one clean reading after a breach is not yet a recovery. Pass 1 to get the old default.
+- **Not changed, and still to decide: a manual `check` while the circuit is open.** It follows the
+  loop's rule and probes nothing until the reset time (300 s by default), so an operator's own
+  check cannot find out that the target is back. Making it the half-open trial (probe once; a
+  success revives, a failure restarts the wait) was tried on 6 Dec 2026 and taken out again:
+  `scripts/bug_detector_diff.py` drives the detector through manual checks and the Lean definition
+  (`Uncode.L4.bStep`) says nothing is probed while the circuit is open, so 210 of 800 cases
+  disagreed. The definition has to tell a manual check from a tick of the loop first.
+
 ### The code against the definition itself (29 Nov 2026)
 `scripts/bug_detector_diff.py` runs the definition, through Lean's interpreter
 (`proofs/lean/diff/BugDetectorDiff.lean`), beside the bug detector in Python, TypeScript and Go, on

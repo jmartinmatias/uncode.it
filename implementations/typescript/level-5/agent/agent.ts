@@ -66,7 +66,9 @@ export interface SafetyConfig {
   allowedTools?: string[]
   /** Tool denylist (added 29 Nov 2026). These tools are never called. */
   deniedTools?: string[]
-  /** Tries after the first failed call of a tool (added 29 Nov 2026). Default 1. */
+  /** Tries after the first failed call of a tool (added 29 Nov 2026). Default 0, as in Python and
+   * Go (6 Dec 2026: it was 1 here, 3 in Python and 0 in Go, and every try is billed, so one
+   * failing tool was called, and paid for, 2, 4 or 1 times). */
   maxRetries?: number
 }
 
@@ -199,7 +201,7 @@ export function agent(config: AgentConfig): Agent {
   const maxTimeMs = safetyConfig?.maxTimeMs ?? 60000
   const allowedTools = safetyConfig?.allowedTools
   const deniedTools = safetyConfig?.deniedTools ?? []
-  const maxRetries = safetyConfig?.maxRetries ?? 1
+  const maxRetries = safetyConfig?.maxRetries ?? 0
   const maxMemory = memoryConfig?.maxEntries ?? 1000
   const memoryTtl = memoryConfig?.ttlMs
 

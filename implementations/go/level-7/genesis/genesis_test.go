@@ -302,3 +302,34 @@ func TestSpawnFromAndDestroy(t *testing.T) {
 		t.Fatalf("domain %q", d)
 	}
 }
+
+// 6 Dec 2026: a sentence of three bytes or fewer was dropped, so "CRM", "API" and "CRM.\nETL." were
+// refused as having no subsystem, and "----" counted as one.
+func TestAShortSentenceIsASubsystemAndASentenceWithNoWordIsNot(t *testing.T) {
+	for spec, n := range map[string]int{"CRM": 1, "API": 1, "CRM.\nETL.": 2, "a b": 1, "x": 1, "7": 1, "\u00e9t\u00e9": 1, "DB. A ledger of accounts": 2} {
+		g := New(Config{})
+		if got := len(g.Analyze(spec).Subsystems); got != n {
+			t.Errorf("Analyze(%q): %d subsystems, want %d", spec, got, n)
+		}
+		sf, err := g.Spawn(context.Background(), spec)
+		if err != nil || len(sf.Analysis.Subsystems) != n {
+			t.Errorf("Spawn(%q): %v", spec, err)
+		}
+	}
+	for _, spec := range []string{"...", "----", "-- . ?? . (!)", ". \n ,,,,"} {
+		g := New(Config{})
+		if got := len(g.Analyze(spec).Subsystems); got != 0 {
+			t.Errorf("Analyze(%q): %d subsystems, want none", spec, got)
+		}
+		if _, err := g.Spawn(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "no subsystem") {
+			t.Errorf("Spawn(%q) was not refused: %v", spec, err)
+		}
+	}
+	got := []string{}
+	for _, s := range New(Config{}).Analyze("----. CRM. !!!!. ok").Subsystems {
+		got = append(got, s.Description)
+	}
+	if strings.Join(got, ",") != "CRM,ok" {
+		t.Errorf("mixed spec gave %v", got)
+	}
+}

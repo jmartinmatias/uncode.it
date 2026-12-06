@@ -13,11 +13,12 @@ is_when(x)                            → boolean
 add(log, record)                      → log               (a new log; error when refused)
 check(log)                            → { ok, at, reason }
 by(log, field, value)                 → list of records
-receipt(log)                          → { count, head, from, to }
+receipt(log)                          → { count, head, from, to }   (and `records` when some entries are not records)
 
 Where:
   record: { who, what, rule, when, detail }   exactly these five fields
   who, what, rule: text, not empty            (who acted, what they did, the id of the rule that allowed it)
+  every text in a record, the keys and texts inside detail included, is valid Unicode
   when: UTC time as text, "2026-11-22T10:00:00Z"   (20 characters, this shape only)
   detail: any value level 0 hash accepts; nothing when not given
   log: a level 1 chain whose entries are records
@@ -41,6 +42,28 @@ Where:
   spec was silent: on such a log Python crashed, TypeScript read a time out of whatever was there,
   Go and Rust took the first or last entry only and so lost every time behind one non-record, and
   lunna stopped with an error. `scripts/record_diff.py` found it; it runs the three on random logs.)
+
+- **`receipt` says how many entries are records** when some are not: such a log's receipt has one
+  more field, `records`. `count` stays every entry. A log of records only has no `records` field, so
+  its receipt, and the hash of its receipt, are what they were. (6 Dec 2026: the receipt of a log
+  with entries slipped in through the chain looked like any other. In Go and Rust, where the receipt
+  is a struct, the field is always there and is left out of the plain data when it equals `count`.)
+- **`add` finds "the last record" by walking back from the end of the log** and stopping at the
+  first record. (6 Dec 2026: since 29 Nov, Python and TypeScript put the whole log through
+  `is_record` on every `add`, so building a log took time that grew with the square of its length:
+  4000 adds took 7 seconds in Python. Go and Rust already walked back. lunna reads a list from the
+  front only and cannot. `receipt` and `by` read the whole log, as they must. The level 1 chain
+  still copies the log on every append; that cost is the chain's.)
+- **Text that is not valid Unicode is refused when a record is made.** In Python, TypeScript and
+  lunna that is a lone surrogate (half of a pair) anywhere in `who`, `what`, `rule`, `when`, or in
+  any text or key inside `detail`, however deep; in Go, a string that is not valid UTF-8 (a Rust
+  string is always valid). `make` gives an error that starts "record:" and says the text is not
+  valid Unicode; `is_record` says false for such a value, so `add` refuses it ("record: not a
+  record") and `check` reports it ("not a record"). (Chosen 6 Dec 2026. Level 0 hash reads such
+  text as U+FFFD, a rule of 29 Nov that it keeps so that old logs still verify. Under that rule two
+  different texts seal alike, so one could be put in place of the other and `check` said ok; and
+  Go's JSON reader rewrites such text, so one log got two verdicts.) A log written before this rule
+  that holds such a record now fails `check` at that entry with "not a record".
 
 ## What it does not do
 - **It does not read the clock.** The caller passes `when`, taken from the level −1 clock. This

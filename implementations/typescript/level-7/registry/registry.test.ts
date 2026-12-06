@@ -288,6 +288,21 @@ async function run() {
     return n === 1
   })
 
+  // 6 Dec 2026: the cut was at white space and - _ , . : ; only, so "email" was not a word of
+  // "(email, url)" nor "key" of "Key/value"; Go cut at the space alone, so a description with a
+  // newline or a tab was read differently there.
+  await test('words are cut at every character that is not a letter or a digit', async () => {
+    const reg = registry()
+    reg.publish(makePrimitive('validator', { description: 'Validates input (email, url) against a schema.' }))
+    reg.publish(makePrimitive('cache', { description: 'Key/value store with TTL; evicts least-recently-used entries.' }))
+    reg.publish(makePrimitive('api-client', { description: 'HTTP\nclient with\tretries "quoted" caf\u00e9+na\u00efve 3x/day [v2]' }))
+    const names = (q: string): string => reg.find(q).map((e) => e.primitive.name).join()
+    return ['email', 'url', 'EMAIL', '(email)'].every((q) => names(q) === 'validator') &&
+      ['key', 'value', 'ttl', 'Recently'].every((q) => names(q) === 'cache') &&
+      ['http', 'client', 'retries', 'quoted', 'caf\u00e9', 'na\u00efve', '3x', 'day', 'v2', 'api'].every((q) => names(q) === 'api-client') &&
+      names('with') === 'cache,api-client' && names('caf') === '' && names('/') === '' && names('()') === ''
+  })
+
   console.log(`\n  ${passed} passed, ${failed} failed\n`)
   if (failed > 0) process.exit(1)
 }

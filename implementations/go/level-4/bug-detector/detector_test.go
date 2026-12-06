@@ -3,6 +3,7 @@ package bugdetector
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -246,6 +247,12 @@ func TestBugDetectorStateTransitions(t *testing.T) {
 	mu2.Lock()
 	returnErr = false
 	mu2.Unlock()
+	// (6 Dec 2026: healthy after three clean readings in a row, the default, where this test took one)
+	bd.Check(ctx)
+	bd.Check(ctx)
+	if bd.State() != StateCritical {
+		t.Errorf("expected critical after two clean readings, got %s", bd.State())
+	}
 	bd.Check(ctx)
 	if bd.State() != StateHealthy {
 		t.Errorf("expected healthy after recovery, got %s", bd.State())
@@ -494,4 +501,65 @@ func TestARecoveredRuleKeepsItsCooldown(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("%d alerts inside the cooldown", n)
 	}
+}
+
+// 6 Dec 2026: the default was 1 in Go and Python, and TypeScript's 3 had been brought down to 1;
+// the spec says "for N consecutive readings".
+func TestThreeCleanReadingsBringTheHealthBackByDefault(t *testing.T) {
+	f := &fake{}
+	rules := []DetectionRule{{Name: "r", Severity: SeverityCritical, Check: func(p ProbeResult) bool { return p.Value == "bad" }}}
+	d := New("x", f.probe, rules, nil, WithCooldown(0))
+	got := []string{}
+	for _, v := range []string{"bad", "ok", "ok", "bad", "ok", "ok", "ok", "ok"} {
+		f.cur = v
+		d.Check(context.Background())
+		got = append(got, string(d.State()))
+	}
+	want := "critical,critical,critical,critical,critical,critical,healthy,healthy"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("states %v", got)
+	}
+	one := New("x", f.probe, rules, nil, WithRecoveryReadings(1))
+	for _, v := range []string{"bad", "ok"} {
+		f.cur = v
+		one.Check(context.Background())
+	}
+	if one.State() != StateHealthy {
+		t.Fatalf("with one clean reading asked for: %s", one.State())
+	}
+}
+
+// 6 Dec 2026: a rule whose check panicked counted as "no anomaly": an active rule recovered and the
+// health improved because the check itself had broken, and nothing was said.
+func TestACheckThatStartsPanickingLeavesItsRuleAsItWas(t *testing.T) {
+	f := &fake{}
+	rules := []DetectionRule{
+		{Name: "hot", Severity: SeverityCritical, Check: func(p ProbeResult) bool {
+			if p.Value == "broken" {
+				panic("cannot read the value")
+			}
+			return p.Value == "bad"
+		}},
+		{Name: "other", Severity: SeverityInfo, Check: func(p ProbeResult) bool { return p.Value == "broken" }},
+	}
+	var seen, alerts []string
+	d := New("x", f.probe, rules, func(a Alert) { alerts = append(alerts, a.Rule) }, WithCooldown(0), WithRecoveryReadings(2))
+	d.On("recovery", func(v any) { seen = append(seen, "recovery "+v.(Alert).Rule) })
+	d.On("error", func(any) { seen = append(seen, "error") })
+	step := func(v string, wantState HealthState, wantSeen, wantAlerts string) {
+		t.Helper()
+		f.cur = v
+		d.Check(context.Background())
+		if d.State() != wantState || strings.Join(seen, ",") != wantSeen || strings.Join(alerts, ",") != wantAlerts {
+			t.Fatalf("after %q: state %s, seen %v, alerts %v", v, d.State(), seen, alerts)
+		}
+	}
+	step("bad", StateCritical, "", "hot")
+	// the error is told; "hot" neither recovers nor alerts again; the rule after it is still checked
+	step("broken", StateCritical, "error", "hot,other")
+	step("ok", StateCritical, "error,recovery hot,recovery other", "hot,other")
+	// not known to be clean: it neither counts towards the recovery nor undoes it
+	step("broken", StateCritical, "error,recovery hot,recovery other,error", "hot,other,other")
+	step("ok", StateHealthy, "error,recovery hot,recovery other,error,recovery other", "hot,other,other")
+	step("broken", StateHealthy, "error,recovery hot,recovery other,error,recovery other,error", "hot,other,other,other")
 }

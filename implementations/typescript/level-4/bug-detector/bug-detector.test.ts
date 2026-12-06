@@ -606,6 +606,41 @@ async function run() {
     return d.state() === 'degraded' && recovered === 0
   })
 
+  // -- 6 Dec 2026 --
+
+  // The default had been brought down from 3 to 1 on 30 Nov; the spec says "for N consecutive readings".
+  await test('three clean readings bring the health back by default', async () => {
+    const { d, at } = clocked([{ name: 'r', severity: 'critical', check: (r: any) => r.value === 'bad' }], { cooldownMs: 0 })
+    const states: string[] = []
+    for (const [t, v] of ['bad', 'ok', 'ok', 'bad', 'ok', 'ok', 'ok', 'ok'].entries()) { await at(t, v); states.push(d.state()) }
+    const one = clocked([{ name: 'r', severity: 'warn', check: (r: any) => r.value === 'bad' }], { recoveryReadings: 1 })
+    await one.at(0, 'bad'); await one.at(1, 'ok')
+    return states.join() === [...Array(6).fill('critical'), 'healthy', 'healthy'].join() && one.d.state() === 'healthy'
+  })
+
+  // A rule whose check threw counted as "no anomaly": an active rule recovered and the health
+  // improved because the check itself had broken, and nothing was said.
+  await test('a check that starts throwing leaves its rule as it was', async () => {
+    const hot = (r: any): boolean => { if (r.value === 'broken') throw new TypeError('cannot read the value'); return r.value === 'bad' }
+    const { d, alerts, at } = clocked([
+      { name: 'hot', severity: 'critical', check: hot },
+      { name: 'other', severity: 'info', check: (r: any) => r.value === 'broken' },
+    ], { cooldownMs: 0, recoveryReadings: 2 })
+    const seen: string[] = []
+    d.on('recovery', (e: any) => { seen.push('recovery ' + e.rule) })
+    d.on('error', () => { seen.push('error') })
+    await at(0, 'bad')
+    const first = d.state() === 'critical' && alerts.map((a) => a.rule).join() === 'hot'
+    await at(1, 'broken')
+    const held = seen.join() === 'error' && d.state() === 'critical' && alerts.map((a) => a.rule).join() === 'hot,other'
+    await at(2, 'ok')
+    const recovered = seen.join() === 'error,recovery hot,recovery other' && d.state() === 'critical'
+    await at(3, 'broken'); const waiting = d.state() === 'critical'
+    await at(4, 'ok'); const healthy = d.state() === 'healthy'
+    await at(5, 'broken')
+    return first && held && recovered && waiting && healthy && d.state() === 'healthy' && seen.filter((x) => x === 'error').length === 3
+  })
+
   // -- Summary --
   console.log(`\n${passed} passed, ${failed} failed, ${passed + failed} total`)
   if (failed > 0) process.exit(1)

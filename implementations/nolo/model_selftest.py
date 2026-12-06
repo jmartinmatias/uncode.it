@@ -29,9 +29,9 @@ BAD = [
     ('{"tool": ["double"], "args": [3]}', "must name a tool"),
     ('{"answer": ' + DEEP + '}', "at most 100 levels"),
     ('{"tool": "double", "args": ' + DEEP + '}', "at most 100 levels"),
-    # a lone surrogate (29 Nov 2026): the lock file was opened for writing first and then could not be
-    # written, so it was left cut in the middle
-    ('{"tool": "double", "args": ["A1\\ud800"]}', "failed"),
+    # a lone surrogate: on 29 Nov 2026 it cut the lock file in the middle; since 6 Dec 2026 a reply
+    # holding one goes back to the model, because such text cannot be sealed in a record
+    ('{"tool": "double", "args": ["A1\\ud800"]}', "not valid Unicode"),
 ]
 GOOD = ['{"tool": "double", "args": [3]}', '{"answer": 6}']
 tmp = tempfile.mkdtemp()

@@ -84,3 +84,9 @@ check had a required option on a command with a subcommand).
 - **TypeScript: an unknown option ran the command; `--name=value` was not understood; any command's option was taken by every command.**
 - **TypeScript: no command was exit 0.** One existing test changed.
 - **Go: `--` was an error; a global option after the command, or a parent's option after the subcommand, was refused; an empty value was missing; an empty list ran the process's own command line.**
+
+### Changed 6 Dec 2026
+- **Go: `Run(args)` never reads the process's own arguments; `RunOS()` does** (it is
+  `Run(os.Args[1:])`). The rule of 29 Nov was "only nil reads the process's arguments", but nil is
+  what Go code holds after `append` with nothing appended, so a caller that filtered its arguments
+  down to none ran the program's own command line. A nil list is now an empty line: a usage error.

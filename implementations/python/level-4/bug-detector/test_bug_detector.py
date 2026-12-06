@@ -182,7 +182,13 @@ async def test_recovery():
     await detector.check()  # error -> alert, state=degraded
     assert detector.state() == 'degraded'
 
-    await detector.check()  # ok -> recovery, state=healthy
+    # (6 Dec 2026: the rule recovers on the first clean reading; the health is healthy again after
+    # three clean readings in a row, the default, where this test took one)
+    await detector.check()  # ok -> the rule recovers
+    assert len(recoveries) == 1 and detector.state() == 'degraded'
+    await detector.check()
+    assert detector.state() == 'degraded'
+    await detector.check()  # the third clean reading
     assert detector.state() == 'healthy'
     assert len(recoveries) == 1
 
@@ -361,7 +367,8 @@ async def test_state_change_events():
         target={'type': 'function', 'fn': probe},
         rules=[DetectionRule(name='r', check=lambda r: r.value == 'bad', severity='warn')],
         alert_fn=lambda a: None,
-        options=BugDetectorOptions(cooldown_ms=0),
+        # one clean reading is asked for here: this test is about the events (the default is 3 since 6 Dec 2026)
+        options=BugDetectorOptions(cooldown_ms=0, recovery_readings=1),
     )
     detector.on('state_change', lambda e: changes.append(e))
 
@@ -452,3 +459,51 @@ async def test_an_alert_names_the_function_it_watches():
                             alert_fn=alerts.append)
     await detector.check()
     assert alerts and alerts[0].process == 'checkout_probe'
+
+
+# ─── 6 Dec 2026 ───
+
+@pytest.mark.asyncio
+async def test_three_clean_readings_bring_the_health_back_by_default():
+    # the default was 1 in Python and Go, and TypeScript's 3 had been brought down to 1; the spec
+    # says "for N consecutive readings"
+    assert BugDetectorOptions().recovery_readings == 3
+    d, alerts, at = _clocked([DetectionRule(name='r', check=lambda r: r.value == 'bad', severity='critical')], None, cooldown_ms=0)
+    states = []
+    for t, v in enumerate(['bad', 'ok', 'ok', 'bad', 'ok', 'ok', 'ok', 'ok']):
+        await at(t, v)
+        states.append(d.state())
+    assert states == ['critical'] * 6 + ['healthy'] * 2
+    one, _, at1 = _clocked([DetectionRule(name='r', check=lambda r: r.value == 'bad', severity='warn')], None, recovery_readings=1)
+    await at1(0, 'bad')
+    await at1(1, 'ok')
+    assert one.state() == 'healthy'
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_starts_raising_leaves_its_rule_as_it_was():
+    # a rule whose check raised counted as "no anomaly": an active rule recovered and the health
+    # improved because the check itself had broken, and nothing was said
+    def hot(r):
+        if r.value == 'broken':
+            raise TypeError('cannot read the value')
+        return r.value == 'bad'
+    d, alerts, at = _clocked([DetectionRule(name='hot', check=hot, severity='critical'),
+                              DetectionRule(name='other', check=lambda r: r.value == 'broken', severity='info')],
+                             None, cooldown_ms=0, recovery_readings=2)
+    seen = []
+    d.on('recovery', lambda e: seen.append('recovery ' + e['rule']))
+    d.on('error', lambda e: seen.append('error'))
+    await at(0, 'bad')
+    assert d.state() == 'critical' and [a.rule for a in alerts] == ['hot']
+    await at(1, 'broken')
+    # the error is told; 'hot' neither recovers nor alerts again; the rule after it is still checked
+    assert seen == ['error'] and d.state() == 'critical' and [a.rule for a in alerts] == ['hot', 'other']
+    await at(2, 'ok')
+    assert seen == ['error', 'recovery hot', 'recovery other'] and d.state() == 'critical'
+    await at(3, 'broken')   # not known to be clean: it neither counts towards the recovery nor undoes it
+    assert d.state() == 'critical'
+    await at(4, 'ok')       # the second clean reading
+    assert d.state() == 'healthy'
+    await at(5, 'broken')   # a rule that was not active stays not active
+    assert d.state() == 'healthy' and seen.count('error') == 3

@@ -101,7 +101,10 @@ class BugDetectorOptions:
     # Added 29 Nov 2026: the clock in ms (time.time() * 1000 when None), how many clean readings
     # in a row bring the health back to healthy, and the two callbacks the spec lists.
     now: Optional[Callable[[], float]] = None
-    recovery_readings: int = 1
+    # 3 by default (6 Dec 2026: it was 1 here and in Go since 29 Nov, and TypeScript, which had 3,
+    # was brought down to 1; the spec says "for N consecutive readings", and one clean reading
+    # after a breach is not yet a recovery).
+    recovery_readings: int = 3
     on_state_change: Optional[Callable[[str, str], None]] = None
     on_recovery: Optional[Callable[[Any], None]] = None
 
@@ -265,11 +268,18 @@ class BugDetector:
         carried the state from before the reading.
         """
         alerts, recoveries = [], []
+        unknown = False  # a warning or critical rule could not be checked on this reading
         for rule in list(self._rules):
+            # A check that raises says nothing about the reading: its error is emitted and the
+            # rule stays exactly as it was, active or not, with its streak, its window and its
+            # cooldown. (6 Dec 2026: it counted as "no anomaly", so an active rule recovered and
+            # the health improved because the check itself had broken.)
             try:
                 is_anomaly = bool(rule.check(reading))
-            except Exception:
-                is_anomaly = False
+            except Exception as e:
+                unknown = unknown or rule.severity in ('critical', 'warn')
+                self._emitter.emit('error', e)
+                continue
             streak = self._consecutive_counts.get(rule.name, 0) + 1 if is_anomaly else 0
             self._consecutive_counts[rule.name] = streak
             if rule.window is not None:
@@ -293,7 +303,9 @@ class BugDetector:
         active = [r for r in self._rules if self._active_rules.get(r.name, False)]
         critical = any(r.severity == 'critical' for r in active)
         warn = any(r.severity == 'warn' for r in active)
-        self._clean = 0 if critical or warn else self._clean + 1
+        # A reading on which a warning or critical rule could not be checked is not known to be
+        # clean: it does not count towards the recovery, and does not undo the count either.
+        self._clean = 0 if critical or warn else self._clean + (0 if unknown else 1)
         self._sm.state()
         if critical:
             self._set_state('critical')

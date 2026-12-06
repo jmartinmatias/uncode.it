@@ -251,6 +251,26 @@ async function run() {
     return r.kind === 'ok' && other === 1 && errors.length === 1 && m.status() === 'healthy'
   })
 
+  // 6 Dec 2026: a check that threw counted as not breached, so a breached threshold sent 'recovery'
+  // and the status went back to healthy because the check itself had broken.
+  await test('a check that starts throwing while breached leaves the threshold as it was', async () => {
+    let value: unknown = 95; const seen: string[] = []
+    const high = (v: unknown): boolean => { if (typeof v !== 'number') throw new TypeError('not a number'); return v > 90 }
+    const m = monitor(() => value, { cooldownMs: 0, thresholds: {
+      high: { check: high, severity: 'critical' },
+      low: { check: (v) => v === 'oops', severity: 'warning' },
+    } })
+    m.on('alert', (a) => { seen.push('alert ' + a.name) })
+    m.on('recovery', (a) => { seen.push('recovery ' + a.name) })
+    m.on('error', () => { seen.push('error') })
+    await m.check()
+    const first = seen.join() === 'alert high' && m.status() === 'critical'
+    value = 'oops'; await m.check()
+    const held = seen.join() === 'alert high,error,alert low' && m.status() === 'critical'
+    value = 50; await m.check()
+    return first && held && seen.slice(3).join() === 'recovery high,recovery low' && m.status() === 'healthy'
+  })
+
   await test('start takes the first reading at once', async () => {
     let n = 0
     const m = monitor(() => { n++; return 1 }, { intervalMs: 10_000 })

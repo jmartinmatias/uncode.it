@@ -95,15 +95,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a changed amount in the stored log fails the audit", code == 1 and "broken link" in out, out)
 
 with tempfile.TemporaryDirectory() as tmp:
-    # 29 Nov 2026: a message holding a lone surrogate (a JSON escape such as \ud800 gives one) could
-    # not be handed to the command, whose input was written as UTF-8 text
+    # 6 Dec 2026: text with a lone surrogate (a JSON escape such as \ud800 gives one) cannot be sealed in
+    # a record, because it hashes like another text. A reply holding it goes back to the model as a
+    # mistake: nothing is sent, and the run goes on. (From 29 Nov to then such a message was sent.)
     w = World(tmp)
     odd = "We are sorry A1\ud800"
-    code, out = w.live([call("order", "A17"), call("send_message", "A17", odd), '{"answer": "told"}', call("order", "B80"),
-                        '{"answer": "not refunded"}'], "--allow-effects")
-    check("a message with a lone surrogate is sent once, as written", len(w.sent()) == 1 and w.sent()[0]["payload"]["text"] == odd, ascii(out))
+    code, out = w.live([call("order", "A17"), call("send_message", "A17", odd), call("send_message", "A17", APOLOGY), '{"answer": "told"}',
+                        call("order", "B80"), '{"answer": "not refunded"}'], "--allow-effects")
+    check("a message with a lone surrogate is not sent; the next, good one is", len(w.sent()) == 1 and w.sent()[0]["payload"]["text"] == APOLOGY, ascii(out))
     code, out = w.nolo("audit", w.f)
-    check("and the log holding it passes the audit", code == 0, ascii(out))
+    check("and the log passes the audit", code == 0, ascii(out))
 
 with tempfile.TemporaryDirectory() as tmp:
     w = World(tmp, lambda t: t.replace('runs "python3 effects/outbox.py" timeout 20', 'runs "python3 effects/outbox.py --fail" timeout 20', 1))

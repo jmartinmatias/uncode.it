@@ -5,17 +5,28 @@ let fields = ["detail", "rule", "what", "when", "who"]
 fn is_text(x) = type(x) == "string" && len(x) > 0
 fn char_ok(i, c) = if i == 4 || i == 7 then c == 45 else if i == 10 then c == 84 else if i == 13 || i == 16 then c == 58 else if i == 19 then c == 90 else c >= 48 && c <= 57
 fn is_when(x) = type(x) == "string" && len(x) == 20 && fold(codepoints(x), {i: 0, ok: true}, (s, c) => {i: s.i + 1, ok: s.ok && char_ok(s.i, c)}).ok
-fn is_record(x) = type(x) == "object" && keys(x) == fields && is_text(x.who) && is_text(x.what) && is_text(x.rule) && is_when(x.when)
-fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if is_record(r) then r else fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z")
+# Text with a lone surrogate (half of a pair, not a character) anywhere in a value: in a list item, in the
+# key or the value of an object. A record may not hold any (6 Dec 2026: it could. hash reads every lone
+# surrogate as U+FFFD, so two different texts sealed alike and one could be swapped for the other unseen,
+# and Go's JSON reader rewrites it, so one log got two verdicts. hash keeps its rule, to check old logs).
+fn lone(c) = c >= 55296 && c <= 57343
+fn valid_unicode(x) = let t = type(x) in if t == "string" then all(codepoints(x), c => !lone(c)) else if t == "list" then all(x, valid_unicode) else if t == "pair" then valid_unicode(first(x)) && valid_unicode(second(x)) else if t == "object" then all(keys(x), k => valid_unicode(k) && valid_unicode(get(x, k, nothing))) else true
+fn has_shape(x) = type(x) == "object" && keys(x) == fields && is_text(x.who) && is_text(x.what) && is_text(x.rule) && is_when(x.when)
+fn is_record(x) = has_shape(x) && valid_unicode(x)
+fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if !has_shape(r) then fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z") else if !valid_unicode(r) then fail("record: text that is not valid Unicode (a lone surrogate) cannot be recorded") else r
 # The records of a log. A log made only with add holds nothing else; one put together through the chain
 # directly may, and then the times and by use its records only, as in every language (29 Nov 2026).
 fn records(log) = filter(entries(log), is_record)
-fn last_when(log) = fold(records(log), "", (acc, r) => r.when)
+# The time of the last record. lunna reads a list from the front only, so this cannot walk back from the
+# end as the other languages do; it keeps one time as it goes and builds no second list (6 Dec 2026).
+fn last_when(log) = fold(log, "", (acc, link) => if is_record(link.entry) then link.entry.when else acc)
 fn add(log, r) = if !is_record(r) then fail("record: not a record") else if compare(r.when, last_when(log)) < 0 then fail("record: time goes backwards") else append(log, r)
 fn scan(log) = fold(log, {at: 0, last: "", reason: ""}, (s, link) => if s.reason != "" then s else if !is_record(link.entry) then {at: s.at, last: s.last, reason: "not a record"} else if compare(link.entry.when, s.last) < 0 then {at: s.at, last: s.last, reason: "time goes backwards"} else {at: s.at + 1, last: link.entry.when, reason: ""})
 fn check(log) = let b = first_broken(log) in let s = scan(log) in if b >= 0 && (s.reason == "" || b <= s.at) then {at: b, ok: false, reason: "broken link"} else if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
 fn by(log, field, value) = filter(records(log), r => get(r, field, nothing) == value)
-fn receipt(log) = let rs = records(log) in {count: len(log), from: if len(rs) == 0 then nothing else first_when(log), head: head(log), to: if len(rs) == 0 then nothing else last_when(log)}
+# When the log holds entries that are not records, the receipt says how many are records (6 Dec 2026: it
+# gave no sign of them). A log of records only has no such field, so its receipt hashes as before.
+fn receipt(log) = let rs = records(log) in let f = if len(rs) == 0 then nothing else first_when(log) in let t = if len(rs) == 0 then nothing else last_when(log) in if len(rs) == len(log) then {count: len(log), from: f, head: head(log), to: t} else {count: len(log), from: f, head: head(log), records: len(rs), to: t}
 fn first_when(log) = fold(records(log), "", (acc, r) => if acc == "" then r.when else acc)
 # For the tests: three records of one refund.
 let r1 = make("agent:support-1", "refund order 1042", "refunds-under-50", "2026-11-22T10:00:00Z", {amount: 12.5})
@@ -44,4 +55,11 @@ law add_keeps_the_past(d: Any) = let l = add(demo, make("a", "x", "r", "2026-11-
 law anything_else_is_refused(x: Any) = is_record(x) || try(() => add(demo, x), m => m) == "record: not a record" proved "record_add_refuses"
 # Found by scripts/record_diff.py (29 Nov 2026): the languages disagreed on a log with entries that are not records.
 let mixed = append(append(append(append([], {who: "agent:support-1"}), r1), r2), "free text")
-test "a log with entries that are not records uses its records only" = by(mixed, "who", "agent:support-1") == [r1] && receipt(mixed) == {count: 4, from: "2026-11-22T10:00:00Z", head: head(mixed), to: "2026-11-22T10:05:00Z"} && try(() => add(mixed, make("a", "x", "r", "2026-11-22T10:00:00Z", nothing)), m => m) == "record: time goes backwards" && receipt(append([], "free text")).from == nothing
+test "a log with entries that are not records uses its records only" = by(mixed, "who", "agent:support-1") == [r1] && receipt(mixed) == {count: 4, from: "2026-11-22T10:00:00Z", head: head(mixed), records: 2, to: "2026-11-22T10:05:00Z"} && try(() => add(mixed, make("a", "x", "r", "2026-11-22T10:00:00Z", nothing)), m => m) == "record: time goes backwards" && receipt(append([], "free text")).from == nothing
+# 6 Dec 2026: the receipt of a log with entries that are not records says how many are records; the last
+# record is found behind any number of them; text with a lone surrogate is refused.
+test "the receipt counts the records only when some entries are not records" = !has(receipt(demo), "records") && !has(receipt([]), "records") && receipt(append(demo, "free text")).records == 3 && receipt(append([], "free text")) == {count: 1, from: nothing, head: head(append([], "free text")), records: 0, to: nothing}
+test "the last record is found behind entries that are not records" = let log = append(append(append(demo, "free text"), {who: "a"}), nothing) in try(() => add(log, make("a", "x", "r", "2026-11-22T10:00:00Z", nothing)), m => m) == "record: time goes backwards" && len(add(log, make("a", "x", "r", "2026-11-22T10:05:00Z", nothing))) == 7
+# A lone surrogate cannot be written in this file (the formatter cannot save one), so the refusal itself
+# is tested from implementations/python/level-2/record/test_record.py, which runs this file; here, the rule.
+test "a lone surrogate is a code point from D800 to DFFF, and text without one is valid Unicode" = lone(55296) && lone(56320) && lone(57343) && !lone(55295) && !lone(57344) && valid_unicode({k: ["pay 😀 �", pair(1, "x")]}) && is_record(make("a", "pay 😀 �", "r", "2026-11-22T10:00:00Z", {note: ["x"]}))
