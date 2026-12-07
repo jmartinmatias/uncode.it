@@ -24,17 +24,21 @@ from diff_common import lean_rows, run_json
 ROOT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
 STRICT = [(0, 1), (1, 10), (1, 4), (3, 10), (1, 3), (1, 2), (2, 3), (1, 1)]
 KINDS = ["builds-on", "builds-on", "builds-on", "enables", "constrains"]
+# few words, so that they are shared often; the first and last letters and digits are inside them,
+# so that a word cut at one of them is seen
+WORDS = {1: "heat", 2: "k9s", 3: "fuzzy", 4: "x0y", 5: "quick7x", 9: "jumbo"}
 
 
 def word(rng, t):
-    return rng.choice(["t%d", "t%d", "T%d"]) % t
+    """The word of a number, with a capital here and there."""
+    return "".join(ch.upper() if rng.random() < 0.15 else ch for ch in WORDS[t])
 
 
 def some_case(rng):
     nc = rng.choice([0, 1, 2, 3, 4, 5, 5, 6, 7, 8])
     concepts = []
     for k in range(1, nc + 1):
-        extra = [rng.randrange(1, 7) for _ in range(rng.choice([0, 1, 1, 2, 3]))]
+        extra = [rng.choice(list(WORDS)) for _ in range(rng.choice([0, 1, 1, 2, 3]))]
         text = "c%d" % k + "".join(rng.choice("-_ ./") + word(rng, t) for t in extra)
         concepts.append({"k": k, "id": text, "toks": [1000 + k] + extra})
     ordered = rng.random() < 0.55   # no circle: a concept builds only on those before it
@@ -48,7 +52,7 @@ def some_case(rng):
         rels.append({"a": a, "b": b, "kind": rng.choice(KINDS)})
     prims, ops, live = {}, [], []
     for n in range(1, rng.choice([0, 1, 2, 3, 4, 5]) + 1):
-        in_name = [rng.randrange(1, 7) for _ in range(rng.choice([0, 0, 1, 2]))]
+        in_name = [rng.choice(list(WORDS)) for _ in range(rng.choice([0, 0, 1, 2]))]
         tags, toks = [], [2000 + n] + in_name
         for _ in range(rng.choice([0, 1, 2, 3])):
             if nc and rng.random() < 0.25:
@@ -56,7 +60,7 @@ def some_case(rng):
                 tags.append(rng.choice(["c%d", "C%d"]) % k)
                 toks.append(1000 + k)
             else:
-                ts = [rng.randrange(1, 7) for _ in range(rng.choice([1, 1, 2]))]
+                ts = [rng.choice(list(WORDS)) for _ in range(rng.choice([1, 1, 2]))]
                 tags.append(" ".join(word(rng, t) for t in ts))
                 toks += ts
         prims[n] = {"n": n, "name": "p%d" % n + "".join("-" + word(rng, t) for t in in_name),
@@ -64,8 +68,12 @@ def some_case(rng):
         ops.append(["a", n])
         live.append(n)
         r = rng.random()
-        if r < 0.15:
-            ops.append(["a", n])            # a second time: refused
+        if r < 0.15 and live:
+            # a name that is there, a second time and with other words: refused, nothing changes
+            twin = rng.choice(live)
+            prims[100 + twin] = {"n": twin, "name": prims[twin]["name"], "level": prims[twin]["level"] + 1,
+                                 "tags": [" ".join(WORDS.values())], "toks": []}
+            ops.append(["a", 100 + twin])
         elif r < 0.3:
             victim = rng.choice(live)
             ops.append(["r", victim])
@@ -163,14 +171,14 @@ def main():
     if shutil.which("go"):
         langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "transcender_diff_go"), payload)
     bad = 0
-    layered = sum(len(c["concepts"]) for c in cases)
+    concepts = sum(len(c["concepts"]) for c in cases)
     left = sum(0 if row.split(" ; ")[1] == "U -" else row.split(" ; ")[1].count(".") + 1 for row in lean)
     maps = sum(row.split(" ; ")[4].count(">") for row in lean)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
         print("%-10s %d of %d cases agree with the Lean definition (%d concepts, %d of them with no layer, %d mappings)"
-              % (lang, n - len(diffs), n, layered, left, maps))
+              % (lang, n - len(diffs), n, concepts, left, maps))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

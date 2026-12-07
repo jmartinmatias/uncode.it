@@ -251,6 +251,13 @@ def test_a_name_inside_another_is_no_match():
     assert out.unmapped == ('roadmap',)
 
 
+def test_a_similarity_is_never_above_1():
+    t = Transcender(TranscenderConfig(mapping_strictness=0))
+    t.add_primitive(KnownPrimitive('process', 1, ('process',)))
+    found = t.map_to_primitives(t.analyze(domain('d', ['process'])))
+    assert [m.similarity for m in found] == [1.0]
+
+
 def test_the_most_similar_primitive_and_the_first_among_equals():
     t = Transcender(TranscenderConfig(mapping_strictness=0.2))
     t.add_primitive(KnownPrimitive('reducer', 3, ('stock', 'liquid')))

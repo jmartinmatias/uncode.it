@@ -344,6 +344,13 @@ func TestANameInsideAnotherIsNoMatch(t *testing.T) {
 	eq(t, out.Unmapped, []string{"roadmap"}, "unmapped")
 }
 
+func TestASimilarityIsNeverAbove1(t *testing.T) {
+	tr := New(WithMappingStrictness(0))
+	_ = tr.AddPrimitive(Primitive{Name: "process", Level: 1, Tags: []string{"process"}})
+	found := tr.MapToPrimitives(mustAnalyze(t, tr, domain("d", []string{"process"}, nil)))
+	eq(t, found, []Mapping{{Concept: "process", Primitive: "process", PrimitiveLevel: 1, Similarity: 1}}, "mappings")
+}
+
 func TestTheMostSimilarPrimitiveAndTheFirstAmongEquals(t *testing.T) {
 	tr := New(WithMappingStrictness(0.2))
 	for _, p := range []Primitive{
