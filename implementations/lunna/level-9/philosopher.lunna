@@ -1,0 +1,65 @@
+# philosopher: what rests on a primitive (a removal follows the dependents step by step, for at
+# most a given number of steps), what a merge or a move to another level would touch, the heaviest
+# questions first up to a budget, and a proposal as bad as its worst change. This is the model the
+# Lean proofs use (philosopher section of Level9.lean): names are numbers, and an impact is 0
+# (none) to 4 (critical).
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn flat(xss) = fold(xss, [], (a, xs) => a + xs)
+fn step(sys, seen, fr) = map(filter(sys, p => in_list(seen, p.name) == false && any(p.deps, d => in_list(fr, d))), p => p.name)
+fn layers(sys, d, seen, fr) = if d == 0 then [] else let nx = step(sys, seen, fr) in if len(nx) == 0 then [] else [nx] + layers(sys, d - 1, seen + nx, nx)
+fn cascade(sys, d, t) = flat(layers(sys, d, [t], [t]))
+fn depth(sys, d, t) = len(layers(sys, d, [t], [t]))
+fn impact(a, n) = if a == 0 then 0 else if 10 * a < n then 1 else if 10 * a < 3 * n then 2 else if 10 * a < 6 * n then 3 else 4
+fn deps_of(sys, a) = fold(sys, {deps: [], found: false}, (acc, p) => if acc.found == false && p.name == a then {deps: p.deps, found: true} else acc).deps
+fn level_of(sys, a) = fold(sys, {found: false, level: 0}, (acc, p) => if acc.found == false && p.name == a then {found: true, level: p.level} else acc).level
+fn merge_deps(sys, a, b) = filter(dedup(deps_of(sys, a) + deps_of(sys, b)), d => d != a && d != b)
+fn merge_affected(sys, a, b) = map(filter(sys, p => p.name != a && p.name != b && (in_list(p.deps, a) || in_list(p.deps, b))), p => p.name)
+fn merge_eliminated(sys, a, b) = (if in_list(deps_of(sys, a), b) then 1 else 0) + (if in_list(deps_of(sys, b), a) then 1 else 0)
+fn violations(sys, t, lvl) = map(filter(sys, p => p.name != t && (in_list(deps_of(sys, t), p.name) && lvl <= p.level || in_list(p.deps, t) && p.level <= lvl)), p => p.name)
+fn move_impact(sys, t, lvl) = if len(violations(sys, t, lvl)) > 0 then 3 else if level_of(sys, t) == lvl then 0 else 1
+fn reach(sys, d, n) = len(cascade(sys, d, n))
+fn unused(sys, n) = all(sys, q => q.name == n || in_list(q.deps, n) == false)
+fn known(sys, n) = any(sys, p => p.name == n)
+fn shared(p, q) = len(filter(dedup(p.deps), d => in_list(q.deps, d)))
+fn pairs(sys) = flat(map(range(len(sys)), i => map(filter(range(len(sys)), j => i < j), j => {p: nth(sys, i), q: nth(sys, j)})))
+fn candidates(sys, rules, d) = map(filter(sys, p => reach(sys, d, p.name) >= 1), p => {kind: "foundation", other: 0, target: p.name, weight: reach(sys, d, p.name)}) + map(filter(sys, p => p.essential == false && unused(sys, p.name)), p => {kind: "necessity", other: 0, target: p.name, weight: 1}) + map(filter(pairs(sys), x => x.p.level == x.q.level && shared(x.p, x.q) >= 2), x => {kind: "redundancy", other: x.q.name, target: x.p.name, weight: shared(x.p, x.q)}) + flat(map(sys, p => map(filter(dedup(p.deps), x => known(sys, x) == false), x => {kind: "missing", other: x, target: p.name, weight: 1 + reach(sys, d, p.name)}))) + flat(map(rules, r => map(filter(dedup(r.applies), x => known(sys, x) == false), x => {kind: "coherence", other: x, target: r.name, weight: 1})))
+fn insert(x, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && x.weight > y.weight then {out: a.out + [x, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [x]
+fn sorted(qs) = fold(qs, [], (acc, x) => insert(x, acc))
+fn rank(budget, qs) = let s = sorted(qs) in map(filter(range(len(s)), i => i < budget), i => nth(s, i))
+fn worst(xs) = fold(xs, 0, (m, x) => if x > m then x else m)
+fn recommend(w) = if w <= 1 then "proceed" else if w == 2 then "defer" else "reject"
+fn nat(n) = if n < 0 then 0 - n else n
+fn prim(y, k, n) = {deps: map(range((y - y % 11) / 11 % 4), j => ((y - y % 13) / 13 + j * 7) % (n + 1) + 1), essential: y % 5 == 0, level: (y - y % 23) / 23 % 4, name: k + 1}
+fn system(seed) = let x = nat(seed) * 2654435761 in map(range(x % 7), k => prim(x + k * 40503, k, x % 7))
+fn rules(seed) = [{applies: [1, nat(seed) % 9 + 1, 8], name: 1}]
+fn some_depth(k) = nth([1, 2, 5], nat(k) % 3)
+fn rests(got, t, q) = any(q.deps, y => y == t || in_list(got, y))
+fn impacts(seed, k) = let s = system(seed) in map(s, p => impact(reach(s, some_depth(k), p.name), len(s))) + map(s, p => move_impact(s, p.name, nat(k) % 4))
+
+test "the case of the tests of every language" = let p = (n, l, ds) => {deps: ds, essential: n == 1, level: l, name: n} in let s = [p(1, 0, []), p(2, 0, []), p(3, 1, [1, 2]), p(4, 1, [1, 2]), p(5, 1, [1]), p(6, 2, [3]), p(7, 2, [4]), p(8, 3, [])] in layers(s, 5, [1], [1]) == [[3, 4, 5], [6, 7]] && impact(reach(s, 5, 1), len(s)) == 4 && cascade(s, 5, 8) == [] && merge_affected(s, 3, 4) == [6, 7] && merge_deps(s, 3, 4) == [1, 2] && merge_eliminated(s, 3, 4) == 0 && violations(s, 6, 1) == [3] && violations(s, 3, 0) == [1, 2] && violations(s, 3, 2) == [6] && move_impact(s, 8, 0) == 1 && move_impact(s, 8, 3) == 0 && move_impact(s, 6, 0) == 3 && map(rank(4, candidates(s, [{applies: [40], name: 2}], 5)), q => [q.kind, q.target, q.weight]) == [["foundation", 1, 5], ["foundation", 2, 4], ["redundancy", 3, 2], ["foundation", 3, 1]]
+law cascade_depth_bounded(seed: Int, k: Int) = let s = system(seed) in all(s, p => depth(s, some_depth(k), p.name) <= some_depth(k)) proved "philosopher_cascade_depth_bounded"
+law cascade_without_target(seed: Int, k: Int) = let s = system(seed) in all(s, p => in_list(cascade(s, some_depth(k), p.name), p.name) == false) proved "philosopher_cascade_without_target"
+law cascade_sound(seed: Int, k: Int) = let s = system(seed) in all(s, p => let got = cascade(s, some_depth(k), p.name) in all(got, x => any(s, q => q.name == x && rests(got, p.name, q)))) proved "philosopher_cascade_sound"
+law cascade_direct(seed: Int, k: Int) = let s = system(seed) in all(s, p => let got = cascade(s, some_depth(k), p.name) in all(s, q => q.name == p.name || in_list(q.deps, p.name) == false || in_list(got, q.name))) proved "philosopher_cascade_direct"
+law cascade_complete(seed: Int, k: Int) = let s = system(seed) in let d = some_depth(k) in all(s, p => let got = cascade(s, d, p.name) in depth(s, d, p.name) >= d || all(s, q => rests(got, p.name, q) == false || q.name == p.name || in_list(got, q.name))) proved "philosopher_cascade_complete"
+law leaf_removal(seed: Int, k: Int) = let s = system(seed) in all(s, p => unused(s, p.name) == false || cascade(s, some_depth(k), p.name) == []) proved "philosopher_leaf_removal"
+law impact_none_iff(a: Int, n: Int) = impact(nat(a), nat(n)) == 0 == (nat(a) == 0) proved "philosopher_impact_none_iff"
+law impact_monotone(a: Int, b: Int, n: Int) = impact(nat(a), nat(n)) <= impact(nat(a) + nat(b), nat(n)) && impact(nat(a), nat(n)) <= 4 proved "philosopher_impact_monotone"
+law merge_deps_exact(seed: Int, i: Int, j: Int) = let s = system(seed) in let a = nat(i) % 8 + 1 in let b = nat(j) % 8 + 1 in all(range(10), x => in_list(merge_deps(s, a, b), x) == (x != a && x != b && (in_list(deps_of(s, a), x) || in_list(deps_of(s, b), x)))) proved "philosopher_merge_deps_exact"
+law merge_affected_exact(seed: Int, i: Int, j: Int) = let s = system(seed) in let a = nat(i) % 8 + 1 in let b = nat(j) % 8 + 1 in all(s, q => in_list(merge_affected(s, a, b), q.name) == (q.name != a && q.name != b && (in_list(q.deps, a) || in_list(q.deps, b)))) proved "philosopher_merge_affected_exact"
+law merge_symmetric(seed: Int, i: Int, j: Int) = let s = system(seed) in let a = nat(i) % 8 + 1 in let b = nat(j) % 8 + 1 in merge_affected(s, a, b) == merge_affected(s, b, a) && merge_eliminated(s, a, b) == merge_eliminated(s, b, a) && sort(merge_deps(s, a, b), compare) == sort(merge_deps(s, b, a), compare) proved "philosopher_merge_symmetric"
+law restructure_exact(seed: Int, k: Int) = let s = system(seed) in let lvl = nat(k) % 4 in all(s, p => all(s, q => in_list(violations(s, p.name, lvl), q.name) == (q.name != p.name && (in_list(p.deps, q.name) && lvl <= q.level || in_list(q.deps, p.name) && q.level <= lvl)))) proved "philosopher_restructure_exact"
+law restructure_clean(seed: Int, k: Int) = let s = system(seed) in let lvl = nat(k) % 4 in all(s, p => violations(s, p.name, lvl) == [] == all(s, q => q.name == p.name || (in_list(p.deps, q.name) == false || q.level < lvl) && (in_list(q.deps, p.name) == false || lvl < q.level))) proved "philosopher_restructure_clean"
+law restructure_impact(seed: Int, k: Int) = let s = system(seed) in let lvl = nat(k) % 4 in all(s, p => move_impact(s, p.name, lvl) == 3 == (violations(s, p.name, lvl) != []) && move_impact(s, p.name, lvl) == 0 == (violations(s, p.name, lvl) == [] && p.level == lvl)) proved "philosopher_restructure_impact"
+law questions_count(seed: Int, k: Int, b: Int) = let c = candidates(system(seed), rules(seed), some_depth(k)) in let budget = nat(b) % 12 in len(rank(budget, c)) == (if budget < len(c) then budget else len(c)) proved "philosopher_questions_count"
+law questions_ranked(seed: Int, k: Int, b: Int) = let asked = rank(nat(b) % 12, candidates(system(seed), rules(seed), some_depth(k))) in all(range(len(asked)), i => i == 0 || nth(asked, i - 1).weight >= nth(asked, i).weight) proved "philosopher_questions_ranked"
+law questions_are_candidates(seed: Int, k: Int, b: Int) = let c = candidates(system(seed), rules(seed), some_depth(k)) in all(rank(nat(b) % 12, c), q => in_list(c, q)) proved "philosopher_questions_are_candidates"
+law questions_keep_heaviest(seed: Int, k: Int, b: Int) = let c = candidates(system(seed), rules(seed), some_depth(k)) in let asked = rank(nat(b) % 12, c) in all(c, x => in_list(asked, x) || all(asked, q => x.weight <= q.weight)) proved "philosopher_questions_keep_heaviest"
+law candidates_weigh(seed: Int, k: Int) = let s = system(seed) in all(candidates(s, rules(seed), some_depth(k)), q => q.weight >= 1 && (q.kind != "foundation" || q.weight == len(cascade(s, some_depth(k), q.target)))) proved "philosopher_candidates_weigh"
+law necessity_exact(seed: Int, k: Int) = let s = system(seed) in let c = candidates(s, rules(seed), some_depth(k)) in all(s, p => any(c, q => q.kind == "necessity" && q.target == p.name) == (p.essential == false && unused(s, p.name))) proved "philosopher_necessity_exact"
+law worst_is_upper(seed: Int, k: Int) = let xs = impacts(seed, k) in all(xs, x => x <= worst(xs)) && (xs == [] || in_list(xs, worst(xs))) proved "philosopher_worst_is_upper"
+law proceed_iff(seed: Int, k: Int) = let xs = impacts(seed, k) in recommend(worst(xs)) == "proceed" == all(xs, x => x <= 1) proved "philosopher_proceed_iff"
+law reject_iff(seed: Int, k: Int) = let xs = impacts(seed, k) in recommend(worst(xs)) == "reject" == any(xs, x => x >= 3) proved "philosopher_reject_iff"
+law more_changes_never_better(seed: Int, k: Int, other: Int) = worst(impacts(seed, k)) <= worst(impacts(seed, k) + impacts(other, k)) proved "philosopher_more_changes_never_better"
