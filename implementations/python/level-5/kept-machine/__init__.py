@@ -18,6 +18,7 @@ The context must be plain data: it is written to the log after every accepted ev
 import copy
 import importlib.util
 import os
+import threading
 from typing import Any, Callable, Dict, List, Optional
 
 __all__ = ["KeptMachineError", "KeptMachine", "kept_machine", "keeper"]
@@ -40,6 +41,111 @@ class KeptMachineError(Exception):
     """A use of a kept machine that is refused, with the reason."""
 
 
+# ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
+# A keeper's log may go on in a new file. The newest file starts with a carry record, which holds
+# of a finished request its id, its rule and how it ended, and a step of a machine is a finished
+# request: the carry record does not hold where a machine is. So a machine is found by walking
+# back, the newest file first, to the first file that holds a step of it; how many steps it made
+# and under which keys is read from every file. The older files never change, so what was read
+# of one is kept here and each is read once for each process.
+_OLD: Dict[tuple, dict] = {}  # (the log, the last stamp of an older file) -> what was read of that file
+_OLD_LOCK = threading.Lock()
+
+
+def _steps(links) -> dict:
+    """What the records of one file say of kept machines, a machine being (who, name):
+      moves   {machine: [(request id, whether it was done in this file), ...]}: the steps asked for here, in order
+      last    {machine: the record of the last of those that was done here}
+      late    {request id: its record}: steps asked for in an older file and done here (a keeper wrote them one by one)
+      count   {machine: how many steps were done here}
+      keys    {(machine, key): (event, payload)}: the first step done here under each key"""
+    asked: Dict[str, tuple] = {}
+    before = _gate.carried(links)
+    carried = {}
+    for row in (before["open"] if before else ()):
+        if isinstance(row.get("data"), dict) and isinstance(row["data"].get("machine"), str):
+            carried[row["id"]] = ((row["who"], row["data"]["machine"]), row["data"], row["when"])
+    out: dict = {"moves": {}, "last": {}, "late": {}, "count": {}, "keys": {}}
+    done: Dict[str, Any] = {}
+    for link in links:
+        entry = link.get("entry") if isinstance(link, dict) else None
+        detail = entry.get("detail") if isinstance(entry, dict) else None
+        if not isinstance(detail, dict):
+            continue
+        if detail.get("kind") == "request":
+            data = detail.get("data")
+            if isinstance(data, dict) and isinstance(data.get("machine"), str):
+                asked[link["seal"]] = ((entry.get("who"), data["machine"]), data, entry.get("when"))
+        elif detail.get("kind") == "done" and (detail.get("ref") in asked or detail.get("ref") in carried):
+            done[detail["ref"]] = detail.get("result")
+
+    def record(rid, data, when):
+        snap = done[rid] or {}
+        return {"id": rid, "n": data.get("n"), "event": data.get("event"), "payload": data.get("payload"),
+                "key": data.get("key"), "when": when, "state": snap.get("state"), "context": snap.get("context")}
+
+    for rid, (machine, data, when) in list(carried.items()) + list(asked.items()):
+        here = rid in asked
+        if here:
+            out["moves"].setdefault(machine, []).append((rid, rid in done))
+        if rid not in done:
+            continue
+        out["count"][machine] = out["count"].get(machine, 0) + 1
+        if isinstance(data.get("key"), str):
+            out["keys"].setdefault((machine, data["key"]), (data.get("event"), data.get("payload")))
+        if here:
+            out["last"][machine] = record(rid, data, when)
+        else:
+            out["late"][rid] = record(rid, data, when)
+    return out
+
+
+def _older_file(real: str, number: int, stamp: str) -> tuple:
+    """The older file with this number, which must end at this stamp. While a roll-over is under
+    way (inside the keeper's update, or after a kill half way through one) the file before the
+    new one still stands at the name of the log, and `<log>.<number>` is not there yet or holds
+    an earlier length: then the file at the name of the log is the one."""
+    name = f"{real}.{number}"
+    for file in (name, real):
+        if not os.path.lexists(file):
+            continue
+        try:
+            part = keeper.load(file, rolled=True)
+        except keeper.KeeperError:
+            if file == name:
+                continue
+            raise
+        if _chain.head(part) == stamp:
+            earlier = _gate.carried(part)
+            if (earlier["file"] if earlier else 0) != number - 1:
+                raise keeper.KeeperError(f"keeper: {file} is not file {number} of the log")
+            return part
+    if not os.path.lexists(name):
+        raise keeper.KeeperError(f"keeper: {name} is missing: the log goes on from it")
+    raise keeper.KeeperError(f"keeper: {name} does not end at the stamp the file after it names: it was changed, cut or replaced")
+
+
+def _files(path: str, log):
+    """What the files of the log say of kept machines (see _steps), newest first, one at a time:
+    the newest file `log`, then each older file, read only when the caller goes that far back,
+    and only once for each process."""
+    yield _steps(log)
+    real = keeper._real(path)
+    before = _gate.carried(log)
+    while before is not None:
+        mark = (real, before["from"])
+        with _OLD_LOCK:
+            old = _OLD.get(mark)
+        if old is None:
+            part = _older_file(real, before["file"], before["from"])
+            earlier = _gate.carried(part)
+            old = {"steps": _steps(part), "before": {"file": earlier["file"], "from": earlier["from"]} if earlier else None}
+            with _OLD_LOCK:
+                _OLD[mark] = old
+        yield old["steps"]
+        before = old["before"]
+
+
 class KeptMachine:
     def __init__(self, path: str, rules: Dict[str, Any], who: str, name: str, initial: str, states: Dict[str, Any],
                  context: Optional[dict] = None, rule: str = "free"):
@@ -57,34 +163,50 @@ class KeptMachine:
             raise KeptMachineError(f"kept-machine: {err}")
 
     # ---- reading ----
-    def _records(self, log) -> List[dict]:
-        """This machine's recorded events, oldest first, from the log's requests."""
+    def _records(self, files) -> List[dict]:
+        """This machine's recorded events, oldest first, from the requests of every file of the log."""
+        rows: Dict[str, dict] = {}
+        results = {}
+        for log in files:
+            for q in _gate.requests(self._rules, log):
+                rows[q["id"]] = q  # a request carried on is told again by each file, as it stood at that file's end
+            for link in log:
+                detail = link["entry"].get("detail") if isinstance(link["entry"], dict) else None
+                if isinstance(detail, dict) and detail.get("kind") == "done":
+                    results[detail.get("ref")] = detail.get("result")
         out = []
-        for q in _gate.requests(self._rules, log):
+        for q in rows.values():
             d = q.get("data")
             if q["who"] == self._who and isinstance(d, dict) and d.get("machine") == self._name and q["status"] == "done":
+                snap = results.get(q["id"]) or {}
                 out.append({"id": q["id"], "n": d.get("n"), "event": d.get("event"), "payload": d.get("payload"),
-                            "key": d.get("key"), "when": q["when"]})
-        results = {}
-        for link in log:
-            detail = link["entry"].get("detail") if isinstance(link["entry"], dict) else None
-            if isinstance(detail, dict) and detail.get("kind") == "done":
-                results[detail.get("ref")] = detail.get("result")
-        for r in out:
-            snap = results.get(r["id"]) or {}
-            r["state"], r["context"] = snap.get("state"), snap.get("context")
+                            "key": d.get("key"), "when": q["when"], "state": snap.get("state"), "context": snap.get("context")})
         return out
 
-    def _machine(self, records: List[dict]):
+    def _last(self, log) -> Optional[dict]:
+        """The last recorded event of this machine, or None: found by walking back from the newest
+        file `log`, and no further than the first file that holds one."""
+        _gate.requests(self._rules, log)  # the file must check out before anything is read from it
+        me, late = (self._who, self._name), {}
+        for steps in _files(self._path, log):
+            for rid, done in reversed(steps["moves"].get(me, ())):
+                if done:
+                    return steps["last"][me]
+                if rid in late:
+                    return late[rid]
+            late.update(steps["late"])
+        return None
+
+    def _machine(self, last: Optional[dict]):
         """The machine as the log says it is: at the last recorded event, or at the start."""
-        saved = {"state": records[-1]["state"], "context": records[-1]["context"]} if records else None
+        saved = {"state": last["state"], "context": last["context"]} if last else None
         try:
             return _sm.state_machine(self._initial, self._states, copy.deepcopy(self._context), saved)
         except Exception as err:
             raise KeptMachineError(f"kept-machine: the log holds a state this table does not have: {err}")
 
     def _now(self):
-        return self._machine(self._records(self._guard(lambda: keeper.load(self._path))))
+        return self._machine(self._guard(lambda: self._last(keeper.load(self._path, rolled=True))))
 
     def state(self) -> str:
         return self._now().state()
@@ -105,7 +227,7 @@ class KeptMachine:
 
     def events(self) -> List[dict]:
         """Every accepted event, oldest first: {id, n, event, payload, key, when, state, context}."""
-        return self._records(self._guard(lambda: keeper.load(self._path)))
+        return self._guard(lambda: self._records(keeper.parts(self._path)))  # every file: this is the whole history
 
     # ---- sending ----
     def send(self, event: str, payload: Any = None, key: Optional[str] = None, at: Optional[str] = None):
@@ -117,12 +239,14 @@ class KeptMachine:
         out: List[Any] = []
 
         def change(log):
-            records = self._records(log)
-            machine = self._machine(records)
+            machine = self._machine(self._last(log))
+            me = (self._who, self._name)
+            files = list(_files(self._path, log))  # every file: a key is new, and a step has its number, only by all of them
             if key is not None:
-                for r in records:
-                    if r["key"] == key:
-                        if r["event"] != event or r["payload"] != payload:
+                for steps in reversed(files):  # oldest first
+                    if (me, key) in steps["keys"]:
+                        was_event, was_payload = steps["keys"][(me, key)]
+                        if was_event != event or was_payload != payload:
                             raise KeptMachineError(f"kept-machine: the key {key!r} was already used for a different event")
                         out.append(_ok(machine.state()))
                         return log
@@ -130,7 +254,7 @@ class KeptMachine:
             if not result:
                 out.append(result)
                 return log
-            data = {"machine": self._name, "n": len(records), "event": event, "payload": payload, "key": key}
+            data = {"machine": self._name, "n": sum(steps["count"].get(me, 0) for steps in files), "event": event, "payload": payload, "key": key}
             snapshot = {"state": machine.state(), "context": machine.context()}
             try:
                 when = keeper.now(log, at)
@@ -143,7 +267,7 @@ class KeptMachine:
             out.append(result)
             return log
 
-        self._guard(lambda: keeper.update(self._path, change))
+        self._guard(lambda: keeper.update(self._path, change, rules=self._rules))
         return out[0]
 
     def send_outcome(self, story: dict, events: Dict[str, str], payload: Any = None, at: Optional[str] = None):

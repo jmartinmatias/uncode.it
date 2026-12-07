@@ -14,6 +14,14 @@ Not a proof that the code is right: a check that the code and the definition agr
 
     python3 scripts/machine_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
+A log in several files (7 Dec 2026). A third as many event lists again are run by the kept
+machine on a log that goes on in a new file after 2 to 6 records, with another writer's records
+between the events, so that the machine's last step is often one or more files back.
+`kept_roll_step_is_the_step_on_the_whole_log` (Level5.lean) says a step on a rolled log is the
+step on the whole log, so the answers wanted are the same; the log must also check out and must
+have rolled. Only Python is compared here: the TypeScript and Go kept machines refuse a rolled
+log. To switch one on, give it a runner of these cases and add it to ROLLERS.
+
 Go runs the entry step of the starting state when a machine is made; TypeScript and Python do not
 (SPEC: "still different between languages"). So Go is compared with the definition started after
 that step (n = 3, not 1); everything after it must agree all the same.
@@ -85,6 +93,36 @@ def run_python(cases, work):
             out.append("%s:%s:%d:%d" % ("y" if ok else "n", k.state(), k.context()["n"], len(k.events())))
         kept.append(out)
     return plain, kept
+
+
+def run_python_roll(cases, limits, work):
+    """The kept machine on a log that rolls over. Before every event another writer adds a finished
+    request (three records), and the machine is made again from the files, as after a restart."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("km_for_roll_diff", os.path.join(ROOT, "implementations", "python", "level-5", "kept-machine", "__init__.py"))
+    km = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(km)
+    rules = {"free": {"approval": False}}
+    kept = []
+    for i, c in enumerate(cases):
+        path = os.path.join(work, "py-roll-%d.json" % i)
+        km.keeper.init(path, limit=limits[i])
+        out = []
+        for j, e in enumerate(c):
+            if j % 2:
+                rid = km.keeper.request(path, rules, "agent:b", "note", "free")
+                km.keeper.act(path, rules, rid, lambda q: None)
+            k = km.kept_machine(path, rules, "agent:a", "m", "idle", python_states(), {"n": 1})
+            ok = bool(k.send(e, key="e%d" % j if j % 3 == 0 else None))
+            if j % 3 == 0:  # the same event again under its key: not sent twice
+                k.send(e, key="e%d" % j)
+            out.append("%s:%s:%d:%d" % ("y" if ok else "n", k.state(), k.context()["n"], len(k.events())))
+        out.append("|%s/%d" % ("ok" if km.keeper.audit(path, rules)["ok"] else "BAD", len(km.keeper.parts(path)) - 1))
+        kept.append(out)
+    return kept
+
+
+ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
 
 
 LUNNA_TABLE = """{arrows: [
@@ -174,6 +212,30 @@ def main():
                 print("   events:", " ".join(cases[i]))
                 print("   lean:  ", " ".join(expect[i]))
                 print("   %s:" % lang, " ".join(answers[i]))
+    # ---- a log in several files ----
+    m = max(n // 3, 1)
+    rolls = [[rng.choice(EVENTS) for _ in range(rng.randint(1, 12))] for _ in range(m)]
+    limits = [rng.randint(2, 6) for _ in range(m)]
+    rows = run_lean(rolls, 1)
+    want = [[a + ":%d" % sum(x.startswith("y") for x in row[:j + 1]) for j, a in enumerate(row)] for row in rows]
+    work = tempfile.mkdtemp(prefix="machine-diff-roll-")
+    try:
+        for lang, runner in ROLLERS.items():
+            got = runner(rolls, limits, work)
+            tails = [row[-1] for row in got]
+            diffs = [i for i in range(m) if got[i][:-1] != want[i] or not tails[i].startswith("|ok/")]
+            bad += len(diffs)
+            files = sum(int(t.split("/")[1]) for t in tails)
+            if not files:
+                bad += 1
+            print("%-14s %-13s %d of %d cases on a log in several files agree with the Lean definition (%d events, %d roll-overs)"
+                  % (lang, "kept machine", m - len(diffs), m, sum(len(c) for c in rolls), files))
+            for i in diffs[:4]:
+                print("   events:", " ".join(rolls[i]), "limit", limits[i])
+                print("   lean:  ", " ".join(want[i]))
+                print("   %s:" % lang, " ".join(got[i]))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     sys.exit(1 if bad else 0)
 
 

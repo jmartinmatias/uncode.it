@@ -21,6 +21,14 @@ KeyboardInterrupt, which nothing catches; TypeScript, the call runs in a child p
 ends the process with process.exit; Go, the call runs in its own goroutine and the tool ends it with
 runtime.Goexit. In each case the process (or thread) is gone and what it wrote stays. What a dying
 call tried is not compared: it is not in the log.
+
+A log in several files (7 Dec 2026). A third as many cases again are run on a log that goes on
+in a new file after 2 to 5 records, with another asker's finished call written between the events, so that
+nearly every event of a case is in another file than the one before it. `toolbox_roll_call_answers_as_on_the_whole_history` (Level5.lean) says the
+definition answers a rolled log as it answers one file, so the answers wanted are the same
+`tStep` gives; the log must also check out, and must have rolled. Only Python is compared here:
+the TypeScript and Go toolboxes refuse a rolled log. To switch one on, give it a runner of these
+cases (a case then has a "limit") and add it to ROLLERS.
 """
 import json
 import os
@@ -113,7 +121,7 @@ def run_models(cases):
     return out
 
 
-def run_python(cases, work):
+def run_python(cases, work, rolled=False):
     import importlib.util
     spec = importlib.util.spec_from_file_location("toolbox_for_diff", os.path.join(ROOT, "implementations", "python", "level-5", "toolbox", "__init__.py"))
     tb = importlib.util.module_from_spec(spec)
@@ -121,11 +129,13 @@ def run_python(cases, work):
     k = tb.keeper
     answers = []
     for n, c in enumerate(cases):
-        path = os.path.join(work, "py-%d.json" % n)
-        k.init(path)
+        path = os.path.join(work, "py-%s%d.json" % ("roll-" if rolled else "", n))
+        k.init(path, limit=c["limit"]) if rolled else k.init(path)
         out = []
-        for e in c["events"]:
+        for at, e in enumerate(c["events"]):
             made = [0]
+            if rolled:  # another asker's finished call between the events: three more records, the first under the same key
+                tb.toolbox(path, RULES, "agent:b", {"t": {"fn": lambda a: a, "rule": "free"}}).call("t", at, key="k" if at == 0 else "f%d" % at)
             stories = [s for s in tb.history(path, RULES, "agent:a") if s["key"] == "k"]
             newest = stories[-1]["id"] if stories else None
             try:
@@ -159,8 +169,17 @@ def run_python(cases, work):
                 pass
             stories = [s["status"] for s in tb.history(path, RULES, "agent:a") if s["key"] == "k"]
             out.append("%s/%s" % (",".join(stories) or "-", "?" if e[0] == "k" else made[0]))
+        if rolled:  # the log checks out, file by file; and how many times it rolled over
+            out.append("|%s/%d" % ("ok" if k.audit(path, RULES)["ok"] else "BAD", len(k.parts(path)) - 1))
         answers.append(out)
     return answers
+
+
+def run_python_roll(cases, work):
+    return run_python(cases, work, rolled=True)
+
+
+ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
 
 
 def run_other(cases, cmd, cwd, work):
@@ -201,6 +220,28 @@ def main():
             print("   case:", lean_line(cases[i]))
             print("   lean:", " ".join(want[i]))
             print("   %s:" % lang, " ".join(got[i]))
+    # ---- a log in several files ----
+    m = max(n // 3, 1)
+    rolls = [dict(some_case(rng), limit=rng.randint(2, 5)) for _ in range(m)]
+    want = [blind_deaths(c, r) for c, r in zip(rolls, run_lean(rolls))]
+    work = tempfile.mkdtemp(prefix="toolbox-diff-roll-")
+    try:
+        for lang, runner in ROLLERS.items():
+            got = runner(rolls, work)
+            tails = [row[-1] for row in got]
+            diffs = [i for i in range(m) if got[i][:-1] != want[i] or not tails[i].startswith("|ok/")]
+            bad += len(diffs)
+            files = sum(int(t.split("/")[1]) for t in tails)
+            if not files:
+                bad += 1
+            print("%-14s %d of %d cases on a log in several files agree with the Lean definition (%d events, %d roll-overs)"
+                  % (lang, m - len(diffs), m, sum(len(c["events"]) for c in rolls), files))
+            for i in diffs[:5]:
+                print("   case:", lean_line(rolls[i]), "limit", rolls[i]["limit"])
+                print("   lean:", " ".join(want[i]))
+                print("   %s:" % lang, " ".join(got[i]))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     sys.exit(1 if bad else 0)
 
 

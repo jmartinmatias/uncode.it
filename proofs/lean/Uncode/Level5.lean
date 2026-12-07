@@ -382,6 +382,204 @@ theorem toolbox_call_waiting_tries_nothing (t : TTool) (now : Bool) (limit : Nat
   simp only [hne, ↓reduceIte, hw]
   unfold tRun; simp [hw]
 
+/-! ### On a log in several files (7 Dec 2026)
+
+A keeper's log may go on in a new file (Level 4, `keeper_roll_*`). The new file starts from a
+carry record, which holds every open request in full and of a finished one only its id, its
+rule and how it ended: not the key it was asked under. So a toolbox that read the newest file
+alone would not find a finished call of the same key, and would ask and run it a second time.
+
+What the toolbox reads, on this model: the requests asked under a key are found in the request
+records themselves, in whichever file each was written (`xIds`, file by file); where each one
+stands is read from the newest file, which the carry record makes enough (`xStatus`). The key
+of a request is part of the request and so of its id: `tag` is that reading. The gate's records
+and state are those of Level 4 (`RRec`, `RState`). The model has no tools, no arguments, no
+results and no disk. -/
+
+/-- The requests asked under the key `k` in these records, oldest first. -/
+def xIds (tag : Nat → Nat) (k : Nat) (recs : List RRec) : List Nat :=
+  recs.filterMap fun r => match r with
+    | .ask id _ _ => if tag id = k then some id else none
+    | _ => none
+
+/-- Where a request stands, as a state of the gate says it. -/
+def xStatus (s : RState) (id : Nat) : Option RStatus := (s id).map (·.status)
+
+/-- The state the gate reads at the end of the newest file: each file is read from what the
+carry record holds of the state before it, never further back. -/
+def xNewest : RState → List (List RRec) → Except RNo RState
+  | s, [] => .ok s
+  | s, f :: rest =>
+    match rReplay (rForget s) f with
+    | .error e => .error e
+    | .ok t => xNewest t rest
+
+/-- What a toolbox reads for a key from a log in one file: its requests, oldest first, and
+where each stands. -/
+def xReadWhole (tag : Nat → Nat) (k : Nat) (h : List RRec) (S : RState) : List (Option RStatus) :=
+  (xIds tag k h).map (xStatus S)
+
+/-- What it reads from a log in several files: the requests of the key from the request records
+of every file, and where each stands from the newest file alone. -/
+def xReadRolled (tag : Nat → Nat) (k : Nat) (files : List (List RRec)) (t : RState) : List (Option RStatus) :=
+  (files.flatMap (xIds tag k)).map (xStatus t)
+
+theorem xIds_files (tag : Nat → Nat) (k : Nat) (files : List (List RRec)) :
+    files.flatMap (xIds tag k) = xIds tag k files.flatten := by
+  induction files with
+  | nil => rfl
+  | cons f rest ih => simp [xIds, List.flatMap_cons, List.filterMap_append] at ih ⊢; rw [ih]
+
+theorem xStatus_forget (s : RState) (id : Nat) : xStatus (rForget s) id = xStatus s id := by
+  simp only [xStatus, rForget]
+  cases s id with
+  | none => rfl
+  | some q => simp only [Option.map, rForgetReq]; split <;> rfl
+
+theorem xStatus_alike (s t : RState) (h : rForget s = rForget t) (id : Nat) : xStatus s id = xStatus t id := by
+  rw [← xStatus_forget s, ← xStatus_forget t, h]
+
+theorem xNewest_seen (files : List (List RRec)) : ∀ (s S : RState), rForget s = rForget S →
+    rSeen (xNewest s files) = rSeen (rReplay S files.flatten) := by
+  induction files with
+  | nil => intro s S h; simp [xNewest, rReplay, rSeen, h]
+  | cons f rest ih =>
+    intro s S h
+    have a := rReplay_alike f (rForget s) S (by rw [rForget_idem, h])
+    simp only [xNewest, List.flatten_cons]
+    rw [rReplay_append]
+    cases ht : rReplay (rForget s) f with
+    | error e =>
+      cases hT : rReplay S f with
+      | error e' => rw [ht, hT] at a; simpa [rSeen] using a
+      | ok T => rw [ht, hT] at a; simp [rSeen] at a
+    | ok t =>
+      cases hT : rReplay S f with
+      | error e' => rw [ht, hT] at a; simp [rSeen] at a
+      | ok T =>
+        rw [ht, hT] at a
+        simp only [rSeen, Except.ok.injEq] at a
+        exact ih t T a
+
+/-- What a toolbox reads for a key from a log in several files is what it reads from the whole
+history in one file: the same requests in the same order, each standing where it stands. -/
+theorem toolbox_roll_reads_as_the_whole_history (tag : Nat → Nat) (k : Nat) (files : List (List RRec))
+    (t : RState) (h : xNewest rEmpty files = .ok t) :
+    ∃ T, rReplay rEmpty files.flatten = .ok T ∧
+      xReadRolled tag k files t = xReadWhole tag k files.flatten T := by
+  have a := xNewest_seen files rEmpty rEmpty rfl
+  rw [h] at a
+  cases hT : rReplay rEmpty files.flatten with
+  | error e => rw [hT] at a; simp [rSeen] at a
+  | ok T =>
+    rw [hT] at a
+    simp only [rSeen, Except.ok.injEq] at a
+    refine ⟨T, rfl, ?_⟩
+    simp only [xReadRolled, xReadWhole, xIds_files]
+    exact List.map_congr_left (fun id _ => xStatus_alike t T a id)
+
+/-- A status of the gate as the toolbox's whole-call definition names it. -/
+def xSt : RStatus → TSt
+  | .waiting => .waiting | .allowed => .allowed | .denied => .denied
+  | .started => .started | .done => .done | .failed => .failed
+
+/-- The requests of a key as `tStep` takes them. -/
+def xRs (read : List (Option RStatus)) : List TSt := read.filterMap (·.map xSt)
+
+/-- A call, an approval, a denial, a resolve or a retry gives the same answer on a log in
+several files as on the whole history in one file. -/
+theorem toolbox_roll_call_answers_as_on_the_whole_history (tool : TTool) (tag : Nat → Nat) (k : Nat)
+    (files : List (List RRec)) (t : RState) (h : xNewest rEmpty files = .ok t) (n : Nat) (ev : TEv) :
+    ∃ T, rReplay rEmpty files.flatten = .ok T ∧
+      tStep tool (xRs (xReadRolled tag k files t), n) ev = tStep tool (xRs (xReadWhole tag k files.flatten T), n) ev := by
+  obtain ⟨T, hT, hr⟩ := toolbox_roll_reads_as_the_whole_history tag k files t h
+  exact ⟨T, hT, by rw [hr]⟩
+
+/-- A finished request stays as it ended, whatever is recorded after it. -/
+theorem xStep_final (s t : RState) (r : RRec) (id : Nat) (q : RReq) (hq : s id = some q)
+    (hf : rFinal q.status = true) (h : rStep s r = .ok t) : t id = some q := by
+  have ev : ∀ r : RRec, rEvent s r = .ok t → t id = some q := by
+    intro r h
+    simp only [rEvent] at h
+    cases hr : s (rId r) with
+    | none => rw [hr] at h; cases h
+    | some q0 =>
+      rw [hr] at h
+      dsimp only at h
+      cases ho : rOn q0 r with
+      | error e => rw [ho] at h; cases h
+      | ok q1 =>
+        rw [ho] at h
+        cases h
+        by_cases hid : rId r = id
+        · rw [hid, hq] at hr
+          cases hr
+          obtain ⟨e, h1, _⟩ := rOn_final q r hf
+          rw [h1] at ho
+          cases ho
+        · simp [rPut, Ne.symm hid, hq]
+  cases r with
+  | ask j who needs =>
+    simp only [rStep] at h
+    cases hj : s j with
+    | some _ => rw [hj] at h; cases h
+    | none =>
+      rw [hj] at h
+      cases h
+      have : id ≠ j := by intro e; rw [e, hj] at hq; cases hq
+      simp [rPut, this, hq]
+  | approve j a => exact ev _ h
+  | deny j a => exact ev _ h
+  | start j a => exact ev _ h
+  | done j a => exact ev _ h
+  | fail j a => exact ev _ h
+
+theorem xReplay_final (rs : List RRec) : ∀ (s t : RState) (id : Nat) (q : RReq), s id = some q →
+    rFinal q.status = true → rReplay s rs = .ok t → t id = some q := by
+  induction rs with
+  | nil => intro s t id q hq _ h; simp only [rReplay, Except.ok.injEq] at h; rw [← h]; exact hq
+  | cons r rs ih =>
+    intro s t id q hq hf h
+    simp only [rReplay] at h
+    cases hs : rStep s r with
+    | error e => rw [hs] at h; cases h
+    | ok s1 =>
+      rw [hs] at h
+      exact ih s1 t id q (xStep_final s s1 r id q hq hf hs) hf h
+
+/-- A call finished before a roll-over is not run again after it. `old` is the history up to
+the roll-over, in which the request `id` ended as done; `new` is the file after it, accepted
+from what the carry record holds. Then the newest file still says done, and holds no start of
+that request. -/
+theorem toolbox_roll_finished_call_is_not_run_again (old new : List RRec) (s t : RState) (id : Nat) (q : RReq)
+    (_h : rReplay rEmpty old = .ok s) (hq : s id = some q) (hd : q.status = .done)
+    (hn : rReplay (rForget s) new = .ok t) :
+    xStatus t id = some .done ∧ rStarts id new = 0 := by
+  have hc : (rForget s) id = some (rForgetReq q) := by simp [rForget, hq]
+  have hs : (rForgetReq q).status = .done := by simp [rForgetReq, hd, rFinal]
+  refine ⟨?_, rReplay_no_restart new (rForget s) t id (rForgetReq q) hc (by rw [hs]; rfl) hn⟩
+  have := xReplay_final new (rForget s) t id (rForgetReq q) hc (by rw [hs]; rfl) hn
+  simp [xStatus, this, hs]
+
+/-- And the toolbox, reading a key whose newest request is finished, asks nothing and tries
+nothing: the call gives back the requests as they were and the count of attempts unchanged. -/
+theorem toolbox_call_on_a_finished_key_runs_nothing (tool : TTool) (now : Bool) (limit : Nat)
+    (outs : Nat → Except Unit Unit) (dies : Bool) (rs : List TSt) (n : Nat)
+    (h : rs.getLast? = some .done ∨ rs.getLast? = some .failed ∨ rs.getLast? = some .denied) :
+    tCall tool now limit outs dies rs n = (rs, n) := by
+  have hne : rs ≠ [] := by
+    intro e
+    rw [e] at h
+    simp at h
+  rcases h with h | h | h <;> simp [tCall, tAskKey, tAfterAsk, tRun, hne, h]
+
+/-- The older files are needed: read from the newest file alone, a key whose call is in an older
+file has no request, and a call with that key would file a second one. -/
+theorem toolbox_roll_needs_the_older_files (tool : TTool) :
+    ∃ (old new : List RRec) (k : Nat), xIds id k (old ++ new) ≠ [] ∧ xIds id k new = [] ∧
+      tAskKey tool ((xIds id k new).map (fun _ => TSt.done)) = [tFresh tool] :=
+  ⟨[.ask 0 0 0], [], 0, by decide, rfl, rfl⟩
+
 end toolbox
 
 /-! ## kept-machine: a state machine that is where it was after a restart
@@ -457,6 +655,59 @@ theorem kept_stopped_and_resumed_is_the_same_log (t : Table σ ε κ) (m : σ ×
 theorem kept_key_twice_is_once (log : List Nat) (key : Nat) :
     tAsk (tAsk log key) key = tAsk log key :=
   toolbox_ask_twice_is_once log key
+
+/-! On a log in several files (7 Dec 2026). The records of a machine may be in any of the
+files, and a carry record does not hold them. The machine is found by walking back: the newest
+file first, then the one before it, and no further than the first file that holds a record of
+this machine. -/
+
+/-- Where the machine is, read from the files newest first: the last record of the first file
+that has one, or the start when no file has any. -/
+def kmWalk (m : σ × κ) : List (List (σ × κ)) → σ × κ
+  | [] => m
+  | f :: older =>
+    match f.getLast? with
+    | some r => r
+    | none => kmWalk m older
+
+theorem kmWalk_newest_first (m : σ × κ) : ∀ (files : List (List (σ × κ))),
+    kmWalk m files = files.reverse.flatten.getLastD m := by
+  intro files
+  induction files with
+  | nil => rfl
+  | cons f older ih =>
+    simp only [kmWalk, List.reverse_cons, List.flatten_append, List.flatten_cons, List.flatten_nil,
+      List.append_nil, List.getLastD_eq_getLast?, List.getLast?_append]
+    cases f.getLast? with
+    | none => simpa [List.getLastD_eq_getLast?] using ih
+    | some r => rfl
+
+/-- Walking back through the files finds the last record of the whole log. -/
+theorem kept_roll_walk_back_finds_the_last_record (m : σ × κ) (files : List (List (σ × κ))) :
+    kmWalk m files.reverse = files.flatten.getLastD m := by
+  rw [kmWalk_newest_first, List.reverse_reverse]
+
+/-- A step of the machine on a log in several files is the step on the whole log in one file:
+the same event is accepted or refused, and leads to the same state and context. -/
+theorem kept_roll_step_is_the_step_on_the_whole_log (t : Table σ ε κ) (m : σ × κ) (es : List ε)
+    (files : List (List (σ × κ))) (h : files.flatten = kmLog t m es) (e : ε) :
+    mSend t (kmWalk m files.reverse) e = mSend t (mRun t m es) e := by
+  rw [kept_roll_walk_back_finds_the_last_record, h, kept_last_record_is_where_the_machine_is]
+
+/-- The walk reads no further back than the first file that holds a record of the machine. -/
+theorem kept_roll_walk_stops_at_the_first_record (m : σ × κ) (f : List (σ × κ)) (r : σ × κ)
+    (h : f.getLast? = some r) (older older' : List (List (σ × κ))) :
+    kmWalk m (f :: older) = r ∧ kmWalk m (f :: older) = kmWalk m (f :: older') := by
+  simp [kmWalk, h]
+
+/-- An event recorded under a key in any file, however old, is not recorded again. -/
+theorem kept_roll_key_in_an_older_file_is_once (files : List (List Nat)) (key : Nat)
+    (h : ∃ f ∈ files, key ∈ f) : tAsk files.flatten key = files.flatten := by
+  refine kIngest_known [key] files.flatten ?_
+  intro s hs
+  simp only [List.mem_singleton] at hs
+  subst hs
+  exact List.mem_flatten.mpr h
 
 end keptMachine
 
