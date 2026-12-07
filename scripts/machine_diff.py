@@ -19,7 +19,11 @@ machine on a log that goes on in a new file after 2 to 6 records, with another w
 between the events, so that the machine's last step is often one or more files back.
 `kept_roll_step_is_the_step_on_the_whole_log` (Level5.lean) says a step on a rolled log is the
 step on the whole log, so the answers wanted are the same; the log must also check out and must
-have rolled. Only Python is compared here: the TypeScript and Go kept machines refuse a rolled
+have rolled. At the end of each case the carry record is looked at too (7 Dec 2026): the steps
+it counts for the machine, with the steps done in the newest file, must be the steps the
+definition accepted; its last step must be a step done in the file it names; and a kept machine
+loaded afresh, which knows nothing but the files, must stand in the same state with the same
+context. Only Python is compared here: the TypeScript and Go kept machines refuse a rolled
 log. To switch one on, give it a runner of these cases and add it to ROLLERS.
 
 Go runs the entry step of the starting state when a machine is made; TypeScript and Python do not
@@ -95,6 +99,30 @@ def run_python(cases, work):
     return plain, kept
 
 
+def carry_holds(km, path, rules, state, context, steps):
+    """Whether the carry record of the newest file counts the steps of the machine m of agent:a
+    rightly and names a last step that is done in the file it names; and whether a kept machine
+    loaded afresh stands where this one stands."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("km_cold_for_roll_diff", km.__file__)
+    cold = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cold)
+    again = cold.kept_machine(path, rules, "agent:a", "m", "idle", python_states(), {"n": 1})
+    if (again.state(), again.context()) != (state, context):
+        return False
+    gate, parts = km.keeper.gate, km.keeper.parts(path)
+
+    def done(log):
+        return [q["id"] for q in gate.requests(rules, log)
+                if q["who"] == "agent:a" and q["status"] == "done" and isinstance(q["data"], dict) and q["data"].get("machine") == "m"]
+    carry = gate.carried(parts[-1]) or {"machines": {}}
+    m = carry["machines"].get("agent:a", {}).get("m")
+    if m is None:
+        return len(done(parts[-1])) == steps and not any(done(log) for log in parts[:-1])
+    return m["steps"] + len(done(parts[-1])) == steps and m["last"] in done(parts[m["file"] - 1]) \
+        and not any(done(log) for log in parts[m["file"]:-1])
+
+
 def run_python_roll(cases, limits, work):
     """The kept machine on a log that rolls over. Before every event another writer adds a finished
     request (three records), and the machine is made again from the files, as after a restart."""
@@ -117,7 +145,8 @@ def run_python_roll(cases, limits, work):
             if j % 3 == 0:  # the same event again under its key: not sent twice
                 k.send(e, key="e%d" % j)
             out.append("%s:%s:%d:%d" % ("y" if ok else "n", k.state(), k.context()["n"], len(k.events())))
-        out.append("|%s/%d" % ("ok" if km.keeper.audit(path, rules)["ok"] else "BAD", len(km.keeper.parts(path)) - 1))
+        good = km.keeper.audit(path, rules)["ok"] and carry_holds(km, path, rules, k.state(), k.context(), len(k.events()))
+        out.append("|%s/%d" % ("ok" if good else "BAD", len(km.keeper.parts(path)) - 1))
         kept.append(out)
     return kept
 

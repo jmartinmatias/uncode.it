@@ -143,7 +143,19 @@ def go_rolled():
         ("a slip claimed as taken", lambda d: d["slips"].append("a" * 64), "does not hold the slips"),
         ("the count of records changed", lambda d: d.update(records=d["records"] + 1), "does not count the records"),
         ("another stamp named for the file before", lambda d: d.update({"from": "c" * 64}), "does not end at the stamp"),
-        ("the second file skipped", lambda d: d.update(file=1), "does not end at the stamp"),
+        # the number of the file before made 1: the machine's last step is then said to be in a file after
+        # the one the record goes on from, which no carry record holds; with that put right too, the link fails
+        ("the second file skipped", lambda d: d.update(file=1), "does not hold a log"),
+        ("the second file skipped, and the machine's file with it", lambda d: (d.update(file=1), d["machines"]["agent:a"]["run"].update(file=1)), "does not end at the stamp"),
+        # the keys and the machines of the carry record (7 Dec 2026)
+        ("a call of a key moved to another file", lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2), "names another file than the one a request ended in"),
+        ("a key dropped", lambda d: d["keys"].clear(), "leaves out a request asked with a key"),
+        ("a call added under a key", lambda d: d["keys"]["agent:a"]["k"].append(["f" * 64, 2]), "names under a key a request the files before it do not show"),
+        ("the steps of a machine counted wrongly", lambda d: d["machines"]["agent:a"]["run"].update(steps=2), "does not count the steps of a machine rightly"),
+        ("another request named as the last step of a machine", lambda d: d["machines"]["agent:a"]["run"].update(last=d["keys"]["agent:a"]["k"][0][0]), "names a last step of a machine that is not its last"),
+        ("the last step of a machine put in another file", lambda d: d["machines"]["agent:a"]["run"].update(file=1), "names another file than the one the last step of a machine is in"),
+        ("a machine dropped", lambda d: d["machines"].clear(), "leaves out a machine of the files before it"),
+        ("the carry record in its first form, without keys and machines", lambda d: (d.pop("keys"), d.pop("machines")), "carry record of the first form"),
     ]
     for at in range(-1, len(forgeries) + 2):
         with tempfile.TemporaryDirectory() as tmp:
@@ -152,9 +164,11 @@ def go_rolled():
                 json.dump(rules, fh)
             keeper.init(log, limit=4)
             keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
+            # two finished requests, each in a file of its own: a tool call asked with a key, and a step of a machine
+            asked = [{"tool": "t", "args": 0, "key": "k"}, {"machine": "run", "event": "GO", "payload": None, "key": None}]
             for n in range(2):
-                rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", at="2026-12-07T10:00:0%dZ" % n)
-                keeper.act(log, rules, rid, lambda q: "written", at="2026-12-07T10:00:0%dZ" % n)
+                rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", asked[n], at="2026-12-07T10:00:0%dZ" % n)
+                keeper.act(log, rules, rid, lambda q: {"state": "gone", "context": {}}, at="2026-12-07T10:00:0%dZ" % n)
             # the newest file: the carry record and one request that refers to nothing, so that a
             # forger can rewrite the carry record and seal the file again
             keeper.request(log, rules, "agent:a", "last", "notes", at="2026-12-07T10:00:09Z")

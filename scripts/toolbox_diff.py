@@ -26,7 +26,11 @@ A log in several files (7 Dec 2026). A third as many cases again are run on a lo
 in a new file after 2 to 5 records, with another asker's finished call written between the events, so that
 nearly every event of a case is in another file than the one before it. `toolbox_roll_call_answers_as_on_the_whole_history` (Level5.lean) says the
 definition answers a rolled log as it answers one file, so the answers wanted are the same
-`tStep` gives; the log must also check out, and must have rolled. Only Python is compared here:
+`tStep` gives; the log must also check out, and must have rolled. At the end of each case the
+keys of the carry record are looked at too (7 Dec 2026): under the asker and the key it must name
+exactly the calls of that key that ended in the files before the newest, each with a file the
+call's last record is in, and a toolbox loaded afresh, which knows nothing but the files, must
+tell the same calls with the same endings. Only Python is compared here:
 the TypeScript and Go toolboxes refuse a rolled log. To switch one on, give it a runner of these
 cases (a case then has a "limit") and add it to ROLLERS.
 """
@@ -169,10 +173,36 @@ def run_python(cases, work, rolled=False):
                 pass
             stories = [s["status"] for s in tb.history(path, RULES, "agent:a") if s["key"] == "k"]
             out.append("%s/%s" % (",".join(stories) or "-", "?" if e[0] == "k" else made[0]))
-        if rolled:  # the log checks out, file by file; and how many times it rolled over
-            out.append("|%s/%d" % ("ok" if k.audit(path, RULES)["ok"] else "BAD", len(k.parts(path)) - 1))
+        if rolled:  # the log checks out, file by file; the carry record names the calls of the key; and how many times it rolled over
+            good = k.audit(path, RULES)["ok"] and keys_hold(tb, path)
+            out.append("|%s/%d" % ("ok" if good else "BAD", len(k.parts(path)) - 1))
         answers.append(out)
     return answers
+
+
+def keys_hold(tb, path):
+    """Whether the carry record of the newest file names, under agent:a and the key k, exactly the
+    calls of that key that ended before the newest file, each with a file its last record is in;
+    and whether a toolbox loaded afresh tells the same calls as this one."""
+    import importlib.util
+    k = tb.keeper
+    ended = ("done", "failed", "denied")
+    told = [(s["id"], s["status"]) for s in tb.history(path, RULES, "agent:a") if s["key"] == "k"]
+    spec = importlib.util.spec_from_file_location("toolbox_cold_for_diff", tb.__file__)
+    cold = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cold)
+    if [(s["id"], s["status"]) for s in cold.history(path, RULES, "agent:a") if s["key"] == "k"] != told:
+        return False
+    parts = k.parts(path)
+    carry = k.gate.carried(parts[-1]) or {"keys": {}}
+    named = [tuple(pair) for pair in carry["keys"].get("agent:a", {}).get("k", [])]
+    here = {q["id"] for q in k.gate.requests(RULES, parts[-1]) if q["status"] in ended}
+    if {rid for rid, _ in named} != {rid for rid, status in told if status in ended} - here:
+        return False
+    for rid, number in named:  # the file named holds the record that ended the call
+        if not any(q["id"] == rid and q["status"] in ended for q in k.gate.requests(RULES, parts[number - 1])):
+            return False
+    return True
 
 
 def run_python_roll(cases, work):

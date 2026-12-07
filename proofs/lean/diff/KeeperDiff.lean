@@ -20,7 +20,10 @@ a record is `a<id>:<who>:<needs>` (a request is asked; needs is how many approva
 wants), `p<id>:<who>` (approve), `n<id>:<who>` (deny), `s<id>:<who>` (start), `d<id>:<who>`
 (done) or `f<id>:<who>` (fail). Out: for each record `<answer>/<older files>/<records in the
 newest file>`, the answer being `ok` or the reason of the refusal; then `|` and where each of the
-requests 0, 1, ... up to the number of `a` records stands at the end.
+requests 0, 1, ... up to the number of `a` records stands at the end; then `|` and what the last
+carry record names (`Uncode.L4.rFacts rKeyStep` over the files before the newest): `<id>:<file>`
+for each request that ended in one of them, by id; then `|` and, for each asker 1, 2, 3 with a
+request done in those files, `<who>:<file of the last one done>:<how many are done>`.
 -/
 
 open Uncode.L4
@@ -65,22 +68,44 @@ def rRecOf (w : String) : Option RRec :=
   | _ => none
 
 def runRoll (limit : Nat) (words : List String) : String :=
-  let (k, out) := words.foldl (fun (acc : RKeeper × List String) w =>
-    let (k, out) := acc
+  let (k, out, files) := words.foldl (fun (acc : RKeeper × List String × List (List RRec)) w =>
+    let (k, out, files) := acc
     match rRecOf w with
-    | none => (k, out ++ ["bad"])
+    | none => (k, out ++ ["bad"], files)
     | some r =>
-      let answer := match rAnswer (rRolled limit k).state r with
+      let refused := rAnswer (rRolled limit k).state r
+      let answer := match refused with
         | none => "ok"
         | some e => rNoName e
       let k' := rWrite limit k r
-      (k', out ++ [answer ++ "/" ++ toString k'.older ++ "/" ++ toString k'.count])) (⟨0, 0, rEmpty⟩, [])
+      -- the records of each file, as the keeper wrote them: a record that is refused is in none
+      let files' := if refused.isSome then files
+        else if k'.older > k.older then files ++ [[r]]
+        else files.dropLast ++ [files.getLast?.getD [] ++ [r]]
+      (k', out ++ [answer ++ "/" ++ toString k'.older ++ "/" ++ toString k'.count], files')) (⟨0, 0, rEmpty⟩, [], [[]])
   let asked := (words.filter (fun w => w.toList.head? == some 'a')).length
   let ends := (List.range asked).map fun id =>
     match k.state id with
     | none => "none"
     | some q => rStatusName q.status
-  " ".intercalate (out ++ ["|"] ++ ends)
+  let before := files.dropLast
+  let facts := rFacts rKeyStep [] 1 before
+  let keys := (List.range asked).filterMap fun id =>
+    (facts.find? (fun p => p.1 == id)).map fun p => toString id ++ ":" ++ toString p.2
+  -- who asked a request: read from the records, because the state forgets it once the request is finished
+  let asker := fun (id : Nat) => files.flatten.findSome? fun r =>
+    match r with
+    | .ask j who _ => if j == id then some who else none
+    | _ => none
+  let machines := [1, 2, 3].filterMap fun w =>
+    let done := (List.range before.length).flatMap fun i =>
+      (before[i]?.getD []).filterMap fun r =>
+        match r with
+        | .done id _ => if asker id == some w then some (i + 1) else none
+        | _ => none
+    if done.isEmpty then none
+    else some (toString w ++ ":" ++ toString (done.getLast?.getD 0) ++ ":" ++ toString done.length)
+  " ".intercalate (out ++ ["|"] ++ ends ++ ["|"] ++ keys ++ ["|"] ++ machines)
 
 def runCase (line : String) : String :=
   if line.startsWith "roll " then
