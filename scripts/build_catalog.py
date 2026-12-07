@@ -35,6 +35,16 @@ PY_NAMES = {"select": "select-pattern"}
 # Sections of the Lean library whose title is not the brick's name.
 SECTION_NAMES = {"memoize": "memo", "Signatures": "signature"}
 
+# The catalog is built on the library it describes (7 Dec 2026). The register of numbers is a
+# level 1 chain, so a number given to a brick cannot change or be reused without the chain
+# failing its check; the two files written by hand are checked with level 2 validators.
+sys.path.insert(0, os.path.join(ROOT, "implementations", "python"))
+from bricks import brick  # noqa: E402
+
+chain = brick(1, "chain")
+validator = brick(2, "validator")
+REGISTER = "data/register.json"
+
 
 def read(path):
     with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
@@ -43,6 +53,61 @@ def read(path):
 
 def exists(path):
     return os.path.exists(os.path.join(ROOT, path))
+
+
+def problems(value, *checks):
+    """The messages of the checks a value fails; none when it passes them all."""
+    return [res.error for res in (check(value) for check in checks) if not res]
+
+
+def check_inputs(families, introduced):
+    """families.json and introduced.json are written by hand; say what is wrong with them, all at once."""
+    is_day = re.compile(r"\d{4}-\d{2}-\d{2}$")
+    names = [n for group in families.values() for n in group] if isinstance(families, dict) else []
+    twice = sorted({n for n in names if names.count(n) > 1})
+    bad = problems(families,
+                   validator.validator(lambda f: isinstance(f, dict) and all(isinstance(v, list) and v for v in f.values()),
+                                       "families.json must be {family: [brick names]}, no family empty"),
+                   validator.validator(lambda f: not twice, "families.json names a brick in two families: " + ", ".join(twice)))
+    bad += problems(introduced,
+                    validator.validator(lambda d: isinstance(d, dict) and all(re.match(r"level-\d+/[a-z0-9-]+$", k) for k in d),
+                                        "introduced.json must be {\"level-N/name\": day}"),
+                    validator.validator(lambda d: isinstance(d, dict) and all(isinstance(v, str) and is_day.match(v) for v in d.values()),
+                                        "introduced.json: every day must be written YYYY-MM-DD"))
+    if bad:
+        sys.exit("catalog/data: " + "; ".join(bad))
+
+
+def register(all_bricks, introduced):
+    """The register of numbers, as a chain: one entry per brick, in the order the numbers were given.
+    A brick not yet in it is added at the end, so a number once given never changes. Returns the chain."""
+    path = os.path.join(OUT, REGISTER)
+    if not os.path.isfile(path) and os.path.isfile(os.path.join(OUT, "index.md")) and "--new-register" not in sys.argv:
+        sys.exit(f"catalog/{REGISTER} is missing while the catalog exists. Restore it from git; "
+                 "a register made anew can number the bricks differently (to do that on purpose: --new-register).")
+    log = tuple(json.load(open(path, encoding="utf-8"))["log"]) if os.path.isfile(path) else chain.empty()
+    if not chain.verify(log):
+        sys.exit(f"catalog/{REGISTER}: entry {chain.first_broken(log) + 1} does not check out; the register was edited by hand. "
+                 "Restore it from git: numbers are given once.")
+    entries = chain.entries(log)
+    is_entry = validator.validator(lambda e: isinstance(e, dict) and set(e) == {"number", "level", "name", "introduced"},
+                                   "an entry is {number, level, name, introduced}")
+    bad = [f"entry {i + 1}: {m}" for i, e in enumerate(entries) for m in problems(e, is_entry)]
+    bad += [f"entry {i + 1} has number {e['number']}" for i, e in enumerate(entries) if not problems(e, is_entry) and e["number"] != i + 1]
+    if bad:
+        sys.exit(f"catalog/{REGISTER}: " + "; ".join(bad))
+    have = {(e["level"], e["name"]) for e in entries}
+    gone = [f"{e['number']:03d} {e['name']}" for e in entries if (e["level"], e["name"]) not in set(all_bricks)]
+    if gone:
+        sys.exit(f"catalog/{REGISTER} holds bricks that have no spec any more: {', '.join(gone)}. "
+                 "A number is not given again; decide by hand what a withdrawn brick's sheet says.")
+    moved = [f"{e['name']} ({e['introduced']} in the register, {introduced[key]} in introduced.json)" for e in entries
+             for key in [f"level-{e['level']}/{e['name']}"] if introduced[key] != e["introduced"]]
+    if moved:
+        sys.exit("catalog/data: the day of introduction differs for " + ", ".join(moved))
+    for level, name in sorted(set(all_bricks) - have, key=lambda b: (introduced[f"level-{b[0]}/{b[1]}"], b[0], b[1])):
+        log = chain.append(log, {"number": len(log) + 1, "level": level, "name": name, "introduced": introduced[f"level-{level}/{name}"]})
+    return log
 
 
 def bricks():
@@ -186,6 +251,7 @@ def build():
     data = os.path.join(OUT, "data")
     families = json.load(open(os.path.join(data, "families.json"), encoding="utf-8"))
     introduced = json.load(open(os.path.join(data, "introduced.json"), encoding="utf-8"))
+    check_inputs(families, introduced)
     family_of = {name: fam for fam, names in families.items() for name in names}
     library = json.load(open(os.path.join(ROOT, "proofs", "lean", "library.json"), encoding="utf-8"))
     all_bricks = bricks()
@@ -194,8 +260,9 @@ def build():
     if missing:
         sys.exit("catalog/data has no family or no day of introduction for: " + ", ".join(missing))
     rules, compared, found, open_lines = proved(library), comparisons(), faults(), still_open()
-    # numbered in the order of introduction, then by level and name: a number never changes when a brick is added later
-    order = sorted(all_bricks, key=lambda b: (introduced[f"level-{b[0]}/{b[1]}"], b[0], b[1]))
+    # Numbers come from the register, a chain: a brick is numbered when it is first seen and keeps its number.
+    log = register(all_bricks, introduced)
+    order = [(e["level"], e["name"]) for e in chain.entries(log)]
     number = {b: i + 1 for i, b in enumerate(order)}
     builds = {b: imports(b[0], b[1], known) for b in all_bricks}
     used = {b: sorted(o for o in all_bricks if b in builds[o]) for b in all_bricks}
@@ -204,7 +271,7 @@ def build():
         prefix = "" if here == "bricks" else "bricks/"
         return f"[{b[1]}]({prefix}{number[b]:03d}-{b[1]}.md)"
 
-    files = {}
+    files = {REGISTER: json.dumps({"log": list(log), "head": chain.head(log)}, indent=1, ensure_ascii=False) + "\n"}
     table = []
     for b in order:
         level, name = b
@@ -264,7 +331,9 @@ def build():
 
     # the index of every sheet
     idx = ["# Every brick", "",
-           "One line for each brick, in the order of its number. The number is the order of introduction and does not change. "
+           "One line for each brick, in the order of its number. A number is given when a brick is first catalogued and does not change: "
+           "the numbers are kept in `data/register.json`, a chain of the library's own (level 1), and the build fails when it does not check out. "
+           f"Its last seal is `{chain.head(log)}`. "
            "Written by `scripts/build_catalog.py`; do not edit by hand.", "",
            "| No. | Brick | Level | Family | Introduced | Theorems | Languages | Compared with Lean | Fault rows |", "|---|---|---|---|---|---|---|---|---|"]
     for b, purpose, n, langs, cmp_, nf in table:
@@ -342,7 +411,7 @@ def main():
                   + (f"; {len(extra)} sheets have no brick ({', '.join(extra[:5])})" if extra else "")
                   + ". Run: python3 scripts/build_catalog.py")
             sys.exit(1)
-        print(f"catalog ok: {sum(1 for f in files if f.startswith('bricks/'))} sheets and {sum(1 for f in files if not f.startswith('bricks/'))} indexes")
+        print(f"catalog ok: {sum(1 for f in files if f.startswith('bricks/'))} sheets and {sum(1 for f in files if f.endswith('.md') and not f.startswith('bricks/'))} indexes")
         return
     os.makedirs(os.path.join(OUT, "bricks"), exist_ok=True)
     for f in os.listdir(os.path.join(OUT, "bricks")):
@@ -351,7 +420,7 @@ def main():
     for rel, text in files.items():
         with open(os.path.join(OUT, rel), "w", encoding="utf-8") as fh:
             fh.write(text)
-    print(f"wrote catalog/: {sum(1 for f in files if f.startswith('bricks/'))} sheets and {sum(1 for f in files if not f.startswith('bricks/'))} indexes")
+    print(f"wrote catalog/: {sum(1 for f in files if f.startswith('bricks/'))} sheets and {sum(1 for f in files if f.endswith('.md') and not f.startswith('bricks/'))} indexes")
 
 
 if __name__ == "__main__":

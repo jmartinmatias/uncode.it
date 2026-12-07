@@ -47,6 +47,29 @@ Each file in [bricks/](bricks/) has the same parts, in the same order:
 
 A brick missing from either stops the build, so a new brick must be given a family and a day.
 
+## Built on the library it describes
+
+The generator uses the Python bricks, loaded from the checkout as [using.md](using.md) says.
+
+| Brick | What it does here | What that buys |
+|---|---|---|
+| [chain](bricks/091-chain.md), and [hash](bricks/090-hash.md) under it | `data/register.json` is a chain with one entry per brick: number, level, name, day. A brick is added at the end when it is first catalogued. | A number, once given, cannot change or be given again. Swap two entries, edit one, or delete the file, and the build stops and says which entry. A new brick with an early day gets the next number, not an old one. |
+| [validator](bricks/052-validator.md), with [result](bricks/049-result.md) | Checks the shape of the two tables kept by hand, and of every entry of the register. | A brick named in two families, or a day not written as a date, is reported by name. Before, the second family silently won. |
+
+The last seal of the register is printed at the top of [index.md](index.md). It guards against a
+renumbering by mistake. It does not guard against someone who rewrites the register and the index
+together; for that the seal would have to be kept outside the repository, as the chain's own sheet says.
+
+**What using it found.** Trying the register's check on damaged files showed that Python's
+`chain.verify` raised an error on a file holding nothing, where TypeScript answers false. It is
+row 661 of `BUGS.md`, fixed the same day.
+
+**What is not used, and why.** pipe, map, filter and reduce were tried for the lists and tables.
+Python's own comprehensions say the same in less, and the bricks added nothing a rule could
+check. record was not used for the register: a record is a decision (who, what, under which rule,
+when), and a catalogue entry is not one. The sheets themselves are not sealed: they change with
+every fault row, and git already keeps their history.
+
 ## Keeping it true
 
 ```bash

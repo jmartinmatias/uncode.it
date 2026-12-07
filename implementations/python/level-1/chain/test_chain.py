@@ -89,3 +89,11 @@ def test_order_matters_and_heads_differ():
 def test_a_function_cannot_be_logged():
     with pytest.raises(Exception):
         c.append(c.empty(), lambda x: x)
+
+
+def test_what_is_not_a_list_does_not_verify():
+    # Found on 7 Dec 2026 when the catalog's register was put on a chain: None and a number raised
+    # TypeError here, where TypeScript answers false and position 0.
+    for not_a_chain in (None, 5, 1.5, True, "x", {"a": 1}):
+        assert c.verify(not_a_chain) is False
+        assert c.first_broken(not_a_chain) == 0

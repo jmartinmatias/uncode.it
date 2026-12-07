@@ -57,6 +57,8 @@ def entries(chain: Chain) -> List[Any]:
 
 def first_broken(chain: Any) -> int:
     """The position of the first link that does not check out, or -1 when every link does."""
+    if not isinstance(chain, (list, tuple)):
+        return 0  # not a list at all: nothing in it checks out (row 661)
     prev = GENESIS
     for i, link in enumerate(chain):
         try:

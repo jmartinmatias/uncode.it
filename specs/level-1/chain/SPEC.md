@@ -26,6 +26,7 @@ Where:
 ## Behavior
 - A link is good when its `prev` equals the seal before it and its `seal` equals `hash([prev, entry])`.
 - `verify` is true when every link is good; the empty chain verifies.
+- A value that is not a list of links does not verify, and `first_broken` gives position 0 for it. Neither raises an error. (Go takes only a list of links, by its types.)
 - A chain made with `append` or `build` always verifies, and `entries` gives back what was put in.
 - Change one entry and leave the rest: `verify` is false and `first_broken` is that position.
 - Change one entry and recompute its seal: the next link's `prev` no longer matches, so that link breaks.

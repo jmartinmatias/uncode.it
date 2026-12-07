@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-128 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 41 behaviours chosen where the spec was silent,
+129 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
 20 parts added, 9 spec statements corrected.
 
 ### Not in this release
@@ -48,6 +48,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **valid-text, record**
 - fixed (Go): Go's check of a value looked 1000 lists and objects down and accepted what lay below, so invalid text under 1001 lists was recorded; TypeScript refused it. [655]
+
+### Level 1
+
+**chain**
+- chosen (Python): `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. [661]
 
 ### Level 2
 

@@ -56,6 +56,8 @@ test('a forged seal is detected at the next link', () => {
 });
 test('malformed links do not verify', () =>
   !verify([1]) && !verify([{ entry: 1 }]) && !verify([{ entry: 1, prev: GENESIS, seal: 5 }]) && !verify('x') && !verify([null]));
+test('what is not a list does not verify, and nothing throws (row 661)', () =>
+  [null, undefined, 5, true, 'x', { a: 1 }].every((v) => verify(v as any) === false && firstBroken(v as any) === 0));
 test('order matters and heads differ', () =>
   new Set([['a', 'b'], ['b', 'a'], ['a'], ['a', 'b', 'b'], []].map((x) => head(build(x)))).size === 5);
 test('a function cannot be logged', () => { try { append(empty(), (x: number) => x); return false; } catch { return true; } });

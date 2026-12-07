@@ -78,7 +78,8 @@ of case).
 4. Write the comparison script and plant faults in the code to see that it catches them. Say in
    the pull request which faults you planted.
 5. Give the brick a family in `catalog/data/families.json` and a date in
-   `catalog/data/introduced.json`. Its catalog number follows from the date and never changes.
+   `catalog/data/introduced.json`. The build then gives it the next catalog number
+   and writes it to `catalog/data/register.json`, a chain; commit that file. The number never changes.
 6. Update the counts (`README.md`, `proofs/lean/README.md`), and run the builders:
 
 ```bash

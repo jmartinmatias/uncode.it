@@ -1,6 +1,6 @@
 # Every brick
 
-One line for each brick, in the order of its number. The number is the order of introduction and does not change. Written by `scripts/build_catalog.py`; do not edit by hand.
+One line for each brick, in the order of its number. A number is given when a brick is first catalogued and does not change: the numbers are kept in `data/register.json`, a chain of the library's own (level 1), and the build fails when it does not check out. Its last seal is `4ca0100af6bbc1411f8f537e0baef49b168598df4f5da7bdf5efed14b2ece70d`. Written by `scripts/build_catalog.py`; do not edit by hand.
 
 | No. | Brick | Level | Family | Introduced | Theorems | Languages | Compared with Lean | Fault rows |
 |---|---|---|---|---|---|---|---|---|
@@ -94,7 +94,7 @@ One line for each brick, in the order of its number. The number is the order of 
 | 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 21 |
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | no | 0 |
 | 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 6 |
-| 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 0 |
+| 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 1 |
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 1 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 10 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 22 | 6 | yes | 2 |

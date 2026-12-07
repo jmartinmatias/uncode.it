@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-165 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+166 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -172,3 +172,4 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 653 | keeper, nolo | Python, TypeScript, Go, nolo | With the rule of row 649, a folder that can be written and not read (so it cannot be opened to be synced) now makes a save fail, where it used to pass in silence. Chosen: outside Windows a permission error is a failure, because the save's promise cannot be kept there. | Spec silent; the choice is in `specs/level-neg2/STORAGE.md`. |
 | 654 | keeper, nolo | Python, nolo | Key generation now needs a file system with hard links, and when the folder sync fails it removes the new key file and makes no key. A keygen killed between its steps can leave a temporary file, mode 0600, that holds the secret; nothing sweeps it. | Spec silent; stated in the keeper's SPEC. |
 | 658 | hash, record, valid-text | Python, TypeScript, Go, Rust, lunna | Chosen with the limit: hash refuses a value nested deeper than 200 in every language, not only in Go where the crash was, so one log cannot get two verdicts; record's limit on detail is 198, because a record is sealed as a list holding an object holding the detail; a value that holds itself counts as too deep. Three existing tests changed: Python `test_a_value_that_holds_itself_is_looked_into_once` and TypeScript `S4: a value that holds itself is looked into once` now assert too deep, and Go `TestValidValueLooksMaxDepthDown`, which asserted the hole of row 655, is replaced. The keeper already refuses data nested more than 100 deep, so nothing it takes is refused. | Spec silent on depth; the limit is in the specs of valid-text, hash and record, and proved exact within it (`valid_text_value_checked_exact_within`, `valid_text_wrapped_twice_fits`). |
+| 661 | chain | Python | `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. A program that reads a log from a file and checks it would stop with a bare error on a file holding `null`. Python now answers as TypeScript does. | Spec silent on a value that is not a list; the rule is now in the spec. Go takes only a list of links, by its types. |
