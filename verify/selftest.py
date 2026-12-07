@@ -8,6 +8,8 @@ import copy
 import importlib.util
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,6 +100,85 @@ run("the same log against a rule that wanted approval", GOOD, stricter, False)
 cut = resealed(ENTRIES[:4])
 run("the newest record cut off and resealed: accepted without a pinned head (the known limit)", cut, RULES, True)
 run("the same cut log with the head pinned: refused", cut, RULES, False, head=GOOD["head"])
+
+
+# ---- a log in several files (7 Dec 2026) ----
+# verify.sh wants every checker to agree, and not every checker reads a log in several files yet.
+# So these cases call the checkers that do, one by one, beside the Python one: each must accept
+# the good log with the same records, files and last stamp, and refuse each forgery with the
+# reason the Python checker gives. To add a checker, add its command here.
+ROLLED_CHECKERS = {
+    "typescript": (["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT, lambda: shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))),
+}
+
+
+def rolled_cases():
+    keeper = brick(4, "keeper")
+    rules = {"notes": {"approval": False}, "wires": RULES["wires"]}
+
+    def make(tmp):
+        log = os.path.join(tmp, "log.json")
+        keeper.init(log, limit=4)
+        keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
+        for n in range(1, 5):
+            rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", {"n": n}, at="2026-12-07T10:00:0%dZ" % n)
+            keeper.act(log, rules, rid, lambda q: q["data"]["n"], at="2026-12-07T10:00:0%dZ" % n)
+        with open(os.path.join(tmp, "rules.json"), "w") as fh:
+            json.dump(rules, fh)
+        return log
+
+    def forged(log, change):
+        with open(log) as fh:
+            stored = json.load(fh)
+        entries = [link["entry"] for link in stored["rolled"]]
+        change(entries[0]["detail"])
+        links = chain.build(entries)
+        with open(log, "w") as fh:
+            json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
+
+    def old_file_changed(log):
+        with open(log + ".1") as fh:
+            stored = json.load(fh)
+        stored["log"][0]["entry"]["detail"]["data"]["amount"] = 9
+        with open(log + ".1", "w") as fh:
+            json.dump(stored, fh)
+
+    def count_respelled(log):
+        with open(log) as fh:
+            text = fh.read()
+        with open(log, "w") as fh:
+            fh.write(re.sub(r'"records": ([0-9]+)', r'"records": \1.0', text, count=1))
+
+    cases = [
+        ("a log in several files is accepted", lambda log: None, True),
+        ("the count of a carry record written 8.0, which seals as 8", count_respelled, False),
+        ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False),
+        ("an open request dropped from a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"].clear()), False),
+        ("the amount of an open request changed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"][0]["data"].update(amount=9)), False),
+        ("an older file removed", lambda log: os.remove(log + ".2"), False),
+        ("an amount changed in an older file", old_file_changed, False),
+    ]
+    for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items():
+        if not there():
+            print(f"skip several files, {lang}: it cannot run here")
+            continue
+        for name, change, expect_ok in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                log = make(tmp)
+                change(log)
+                got = []
+                for one in ([sys.executable, os.path.join(ROOT, "verify", "verify.py")], cmd):
+                    r = subprocess.run(one + [log, os.path.join(tmp, "rules.json")], cwd=cwd, capture_output=True, text=True)
+                    lines = [l for l in r.stdout.splitlines() if l.startswith("{")]
+                    got.append(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]})
+            py, other = got
+            agree = all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at"))
+            good = agree and py["ok"] is expect_ok and (not expect_ok or py.get("files", 0) >= 3)
+            results.append(good)
+            print(("ok   " if good else "FAIL ") + f"several files: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
+
+
+rolled_cases()
 
 print(f"{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
