@@ -144,9 +144,10 @@ def test_a_call_that_waits_reads_the_newest_file_once(tmp_path, monkeypatch):
     assert len(checks) == 4, checks
 
 
-def test_the_gate_checks_the_file_nine_times_for_a_call_that_asks_starts_and_ends(tmp_path, monkeypatch):
-    """Twelve before. What is left is the gate's own: `request`, `start` and `done` each check
-    the log they are handed (start and done twice), and the toolbox cannot do that for them."""
+def test_the_gate_checks_the_file_seven_times_for_a_call_that_asks_starts_and_ends(tmp_path, monkeypatch):
+    """Twelve before, then nine while the gate checked the log twice for a start and an outcome
+    (changed 7 Dec 2026 with the gate). What is left is the gate's own: each of its calls checks
+    the log it is handed, and the toolbox cannot do that for them."""
     path = str(tmp_path / "one.json")
     k.init(path)
     box = box_with(path, [])
@@ -157,7 +158,7 @@ def test_the_gate_checks_the_file_nine_times_for_a_call_that_asks_starts_and_end
     del read[:], checks[:]
     assert box.call("note", 0, key="a", at=when(2))["status"] == "done"
     monkeypatch.undo()
-    assert new == (["one.json"] * 3, 9)
+    assert new == (["one.json"] * 3, 7)
     assert (read, len(checks)) == (["one.json"], 1)
 
 

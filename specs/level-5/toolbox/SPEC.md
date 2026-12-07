@@ -206,7 +206,7 @@ most once (`specs/level-4/keeper/SPEC.md`, "What one call reads", has the rule, 
 the measurements). So: a call with a new key that asks, starts and ends reads the newest file
 3 times (6 before); a call with a key whose call has ended reads it once, and the older file
 it ended in once (3 and 2 before); `run_allowed` of n requests reads it 2n + 2 times (4n + 1).
-The gate checks the newest file 9 times for a call that asks, starts and ends (12 before),
+The gate checks the newest file 7 times for a call that asks, starts and ends (12 before; 9 until the gate stopped checking twice for a start and an outcome),
 once for each file read for a call that has ended. Counted in `test_toolbox_reads.py`, at every position in a
 file and across roll-overs.
 
@@ -259,7 +259,7 @@ the stamp the carry record names).
   7 Dec 2026 a call reads each file once for each locked operation ("What one call reads"):
   measured again in one sitting, a key whose call has ended costs 79 to 131 ms (111 to 146 before the fields, 158 to 218 with them), and a new key 317 to 389 ms (192 to 244 before the fields, 420 to 484 with them)
   (the keeper's spec, "What one call reads", has the table, the reason and what would help:
-  the nine checks left are the gate's own).
+  the seven checks left are the gate's own).
 - **A key with n finished requests in n files reads n older files** at the first call of a
   process (above).
 - **The order of the requests of a key is the order they ended in**, file by file. It is the

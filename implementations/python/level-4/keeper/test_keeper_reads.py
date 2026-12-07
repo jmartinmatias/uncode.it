@@ -106,6 +106,7 @@ def test_the_effect_is_handed_the_request_as_the_log_holds_it_and_the_log_is_not
         assert k.gate._record._hash.hash_value(handed) == k.gate._record._hash.hash_value(found)
         assert read == [name] * 2
         if limit is None:
-            # the request found, "start" added (the gate checks the log twice for it), the outcome
-            # added (twice again): five checks, where there were six
-            assert len(checks) == 5, checks
+            # the request found, "start" added, the outcome added, the gate checking the log once
+            # for each: three checks. There were six, then five while the gate checked twice for
+            # a start and an outcome (changed 7 Dec 2026 with the gate).
+            assert len(checks) == 3, checks

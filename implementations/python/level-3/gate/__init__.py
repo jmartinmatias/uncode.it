@@ -253,8 +253,10 @@ def _state(rules: Rules, log) -> dict:
     return _replay(rules, log)[0]
 
 
-def _put(rules: Rules, log, r: dict):
-    reason = _step(rules, _state(rules, log), r, "")
+def _put(rules: Rules, log, r: dict, state: Optional[dict] = None):
+    # `state` is the state of this same log, checked a moment ago by the caller in this same call:
+    # the log is then not checked a second time (7 Dec 2026, a check hashes every record).
+    reason = _step(rules, _state(rules, log) if state is None else state, r, "")
     if reason:
         raise ValueError("gate: " + reason)
     return _record.add(log, r)
@@ -266,14 +268,15 @@ def request(rules: Rules, log, who: str, what: str, rule: str, when: str, data: 
 
 
 def _answer(rules: Rules, log, who: str, request_id: str, when: str, kind: str, sig: Optional[str]):
-    q = _state(rules, log).get(request_id)
+    state = _state(rules, log)
+    q = state.get(request_id)
     if q is None:
         raise ValueError("gate: no such request")
     what = "approve" if kind == "approval" else "deny"
     detail = {"kind": kind, "ref": request_id}
     if sig is not None:
         detail["sig"] = sig
-    return _put(rules, log, _record.make(who, what, q[1], when, detail))
+    return _put(rules, log, _record.make(who, what, q[1], when, detail), state)
 
 
 def checked(rules: Rules, log, who: str, request_id: str, when: str, passed: bool, evidence: Any = None, sig: Optional[str] = None):
@@ -301,14 +304,15 @@ _NO_RESULT = object()
 
 
 def _own(rules: Rules, log, request_id: str, when: str, what: str, detail: dict):
-    q = _state(rules, log).get(request_id)
+    state = _state(rules, log)
+    q = state.get(request_id)
     if q is None:
         raise ValueError("gate: no such request")
     if q[0] is None:
         # A request that finished in an older file: the carry record holds its rule and how it
         # ended, not who asked. It is refused as it would be with the whole history in one file.
         raise ValueError("gate: " + ("not started" if detail["kind"] == "failure" else "not allowed"))
-    return _put(rules, log, _record.make(q[0], what, q[1], when, detail))
+    return _put(rules, log, _record.make(q[0], what, q[1], when, detail), state)
 
 
 def start(rules: Rules, log, request_id: str, when: str):
