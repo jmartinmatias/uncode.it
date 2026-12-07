@@ -127,9 +127,7 @@ def _json_text(value, **kw) -> str:
     surrogate (a JSON escape such as "\\ud800" gives one), which has no UTF-8 form: until 29 Nov 2026
     such a value made the write fail. Read back, it is the same value either way."""
     text = json.dumps(value, ensure_ascii=False, **kw)
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
+    if not gate._record._valid_text.valid(text):  # the level 0 brick valid-text (7 Dec 2026)
         text = json.dumps(value, ensure_ascii=True, **kw)
     return text
 
