@@ -1,32 +1,38 @@
 /**
  * synthesizer --- Level 9 Primitive
  *
- * Trans-domain creation engine. Accepts multiple knowledge domains, discovers
- * structural isomorphisms between them, identifies conceptual gaps, and
- * generates novel hybrid abstractions that blend insights from disparate
- * fields.
+ * Takes domains, each a set of primitives with properties and the
+ * relationships between them. For every two domains it maps primitives of the
+ * first to primitives of the second, one to one, by how alike they are. A
+ * primitive left without a partner is a gap. Each mapped pair gives a fusion
+ * or a bridge, each gap a transposition into the other domain; of those that
+ * are novel enough the most novel are kept, up to a cap.
+ *
+ * The rules are proved in Lean on a small model
+ * (proofs/lean/Uncode/Level9.lean, synthesizer_*), and this code is compared
+ * with those definitions by scripts/synthesizer_diff.py.
  *
  * Composes from:
- *   - Level-8 observer            (pattern detection across ecosystems)
- *   - Level-8 discoverer          (gap analysis and proposal generation)
+ *   - Level-8 observer            (what is alike across ecosystems)
+ *   - Level-8 discoverer          (gaps)
  *   - Level-2 emitter pattern     (event emission)
  */
 
 // ---- Types ----------------------------------------------------------------
 
-/** A concept (primitive) within a domain. */
+/** A concept (primitive) within a domain. Its properties are a set: one listed twice counts once. */
 export interface DomainPrimitive {
   readonly name: string
-  readonly description: string
+  readonly description?: string
   readonly properties: readonly string[]
 }
 
-/** A relationship between two primitives within a domain. */
+/** A relationship between two primitives within a domain. `strength` is not used. */
 export interface DomainRelationship {
   readonly from: string
   readonly to: string
-  readonly type: 'composes' | 'transforms' | 'depends' | 'produces' | 'constrains'
-  readonly strength: number
+  readonly type: string
+  readonly strength?: number
 }
 
 /** A knowledge domain with its own primitives and relationships. */
@@ -37,12 +43,19 @@ export interface Domain {
   readonly relationships: readonly DomainRelationship[]
 }
 
-/** A structural isomorphism between two domains. */
+/**
+ * The mapping between two domains. `preserved` is how many relationships of
+ * the first domain the mapping carries onto relationships of the second.
+ * `exact` is true when no primitive of either domain is left out and every
+ * relationship of each is one of the other.
+ */
 export interface Isomorphism {
   readonly domainA: string
   readonly domainB: string
   readonly mappings: readonly IsomorphismMapping[]
   readonly confidence: number
+  readonly preserved: number
+  readonly exact: boolean
 }
 
 /** A single mapping within an isomorphism. */
@@ -53,7 +66,7 @@ export interface IsomorphismMapping {
   readonly structuralSimilarity: number
 }
 
-/** A gap identified in a domain -- something that exists in another domain but is missing here. */
+/** A primitive of the source domain that the mapping to the target domain leaves out. */
 export interface SynthesisGap {
   readonly targetDomain: string
   readonly sourceDomain: string
@@ -116,16 +129,18 @@ export interface SynthesisSnapshot {
   readonly abstractions: readonly HybridAbstraction[]
 }
 
-/** Status summary of the synthesizer. */
+/** The counts: the domains held, what the last calls found, the snapshots kept. */
 export interface SynthesizerStatus {
   readonly domains: number
-  readonly totalIsomorphisms: number
-  readonly totalGaps: number
-  readonly totalAbstractions: number
+  readonly isomorphisms: number
+  readonly gaps: number
+  readonly abstractions: number
   readonly snapshots: number
 }
 
 export interface SynthesizerEventMap {
+  'domain:added': { id: string }
+  'domain:removed': { id: string }
   'isomorphism:found': { isomorphism: Isomorphism }
   'gap:identified': { gap: SynthesisGap }
   'abstraction:generated': { abstraction: HybridAbstraction }
@@ -136,289 +151,302 @@ type SynthesizerEventName = keyof SynthesizerEventMap
 type Unsubscribe = () => void
 
 export interface Synthesizer {
-  /** Add a knowledge domain. */
+  /** Take a domain. One of the same id is replaced, and keeps its place in the order. */
   addDomain(domain: Domain): void
-  /** Remove a domain by id. */
+  /** Remove a domain by id. True exactly when it was there. */
   removeDomain(id: string): boolean
-  /** Find structural isomorphisms between all domain pairs. */
+  /** The mapping of every two domains that has at least one pair. */
   findIsomorphisms(): readonly Isomorphism[]
-  /** Identify gaps across domains. */
+  /** For every two domains, the primitives of each that the mapping leaves out. */
   identifyGaps(): readonly SynthesisGap[]
-  /** Generate hybrid abstractions from isomorphisms and gaps. */
+  /** The abstractions novel enough, most novel first, no more than maxAbstractions. */
   generateAbstractions(): readonly HybridAbstraction[]
-  /** Run full synthesis pipeline: isomorphisms -> gaps -> abstractions. */
+  /** The three steps at once, kept as a snapshot. */
   synthesize(): SynthesisSnapshot
-  /** Get all snapshots collected so far. */
+  /** What the last findIsomorphisms() or synthesize() found. */
+  isomorphisms(): readonly Isomorphism[]
+  /** What the last identifyGaps() or synthesize() found. */
+  gaps(): readonly SynthesisGap[]
+  /** What the last generateAbstractions() or synthesize() kept. */
+  abstractions(): readonly HybridAbstraction[]
+  /** The snapshots kept, oldest first: the newest maxSnapshots. */
   snapshots(): readonly SynthesisSnapshot[]
   /** Current status. */
   status(): SynthesizerStatus
   /** Subscribe to events. */
   on<E extends SynthesizerEventName>(event: E, fn: (data: SynthesizerEventMap[E]) => void): Unsubscribe
-  /** Tear down -- clears all state. */
+  /** Forget the domains, what was found, the snapshots and the listeners. */
   destroy(): void
 }
 
+/** A value that makes no sense counts as the default. */
 export interface SynthesizerConfig {
-  /** Minimum structural similarity to consider an isomorphism. Default 0.3. */
+  /** The least similarity, 0 to 1, for two primitives to be mapped. Default 0.3. */
   readonly similarityThreshold?: number
+  /** The least novelty, 0 to 1, for an abstraction to be kept. Default 0.2. */
+  readonly noveltyThreshold?: number
+  /** The most abstractions kept by one call. Default 20. */
+  readonly maxAbstractions?: number
   /** Maximum snapshots to retain. Default 50. */
   readonly maxSnapshots?: number
-  /** Minimum novelty score to include an abstraction. Default 0.2. */
-  readonly noveltyThreshold?: number
 }
 
-// ---- Pure helpers ---------------------------------------------------------
+// ---- The model (Level9.lean) ------------------------------------------------
+// Scores are whole thousandths in here, so that the three languages agree to the last digit.
 
-/**
- * Compute property overlap ratio between two primitives.
- */
-const propertyOverlap = (a: readonly string[], b: readonly string[]): readonly string[] => {
-  const setB = new Set(b)
-  return a.filter(p => setB.has(p))
+/** syScore: six tenths of s/u plus four tenths of m/M, in thousandths, a half going up. */
+const score = (s: number, u: number, m: number, M: number): number => {
+  const u1 = Math.max(u, 1)
+  const m1 = Math.max(M, 1)
+  const num = 6 * s * m1 + 4 * m * u1
+  const den = 10 * u1 * m1
+  return Math.floor((2000 * num + den) / (2 * den))
 }
 
-/**
- * Compute structural similarity between two domain primitives
- * based on shared properties.
- */
-const structuralSimilarity = (a: DomainPrimitive, b: DomainPrimitive): number => {
-  const shared = propertyOverlap(a.properties, b.properties)
-  const totalUnique = new Set([...a.properties, ...b.properties]).size
-  if (totalUnique === 0) return 0
-  return shared.length / totalUnique
-}
+type Signature = Map<string, number>
 
-/**
- * Build a connectivity signature for a primitive within its domain.
- * Returns counts of each relationship type (in and out).
- */
-const connectivitySignature = (
-  primName: string,
-  relationships: readonly DomainRelationship[],
-): Map<string, number> => {
-  const sig = new Map<string, number>()
-  for (const rel of relationships) {
-    if (rel.from === primName) {
-      const key = `out:${rel.type}`
-      sig.set(key, (sig.get(key) ?? 0) + 1)
-    }
-    if (rel.to === primName) {
-      const key = `in:${rel.type}`
-      sig.set(key, (sig.get(key) ?? 0) + 1)
-    }
+/** For each primitive, how many relationships of each type leave it and arrive at it. */
+const signatures = (domain: Domain): Map<string, Signature> => {
+  const sig = new Map<string, Signature>()
+  for (const p of domain.primitives) sig.set(p.name, new Map())
+  const bump = (name: string, key: string): void => {
+    const s = sig.get(name)!
+    s.set(key, (s.get(key) ?? 0) + 1)
+  }
+  for (const r of domain.relationships) {
+    bump(r.from, JSON.stringify(['out', r.type]))
+    bump(r.to, JSON.stringify(['in', r.type]))
   }
   return sig
 }
 
-/**
- * Compute connectivity similarity between two primitives in their domains.
- */
-const connectivitySimilarity = (
-  primA: string,
-  relsA: readonly DomainRelationship[],
-  primB: string,
-  relsB: readonly DomainRelationship[],
-): number => {
-  const sigA = connectivitySignature(primA, relsA)
-  const sigB = connectivitySignature(primB, relsB)
-  const allKeys = new Set([...sigA.keys(), ...sigB.keys()])
-  if (allKeys.size === 0) return 0
-
-  let matchScore = 0
-  for (const key of allKeys) {
+/** sySim: the similarity of two primitives, in thousandths. */
+const similarity = (pa: DomainPrimitive, pb: DomainPrimitive, sigA: Signature, sigB: Signature): number => {
+  const propsB = new Set(pb.properties)
+  const shared = pa.properties.filter(x => propsB.has(x)).length
+  const union = pa.properties.length + pb.properties.length - shared
+  let low = 0
+  let high = 0
+  for (const key of new Set([...sigA.keys(), ...sigB.keys()])) {
     const vA = sigA.get(key) ?? 0
     const vB = sigB.get(key) ?? 0
-    if (vA > 0 && vB > 0) {
-      matchScore += Math.min(vA, vB) / Math.max(vA, vB)
-    }
+    low += Math.min(vA, vB)
+    high += Math.max(vA, vB)
   }
-  return matchScore / allKeys.size
+  return score(shared, union, low, high)
 }
 
-/**
- * Find structural isomorphisms between two domains.
- */
-const findDomainIsomorphisms = (
-  domA: Domain,
-  domB: Domain,
-  threshold: number,
-): Isomorphism | null => {
-  const mappings: IsomorphismMapping[] = []
+type Pair = { readonly a: DomainPrimitive; readonly b: DomainPrimitive; readonly k: number }
 
-  for (const pA of domA.primitives) {
-    let bestMatch: IsomorphismMapping | null = null
-    let bestScore = 0
-
-    for (const pB of domB.primitives) {
-      const propSim = structuralSimilarity(pA, pB)
-      const connSim = connectivitySimilarity(
-        pA.name, domA.relationships,
-        pB.name, domB.relationships,
-      )
-      const combined = propSim * 0.6 + connSim * 0.4
-      const shared = propertyOverlap(pA.properties, pB.properties)
-
-      if (combined > bestScore && combined >= threshold) {
-        bestScore = combined
-        bestMatch = {
-          primitiveA: pA.name,
-          primitiveB: pB.name,
-          sharedProperties: shared,
-          structuralSimilarity: Math.round(combined * 1000) / 1000,
-        }
+/** syMap: each primitive of `a` in turn takes the best of `b` that is still free. */
+const mapDomains = (a: Domain, b: Domain, threshold: number): Pair[] => {
+  const sigA = signatures(a)
+  const sigB = signatures(b)
+  const used = new Set<string>()
+  const pairs: Pair[] = []
+  for (const pa of a.primitives) {
+    let best: DomainPrimitive | null = null
+    let bestK = 0
+    for (const pb of b.primitives) {
+      if (used.has(pb.name)) continue
+      const k = similarity(pa, pb, sigA.get(pa.name)!, sigB.get(pb.name)!)
+      if (k > bestK && k / 1000 >= threshold) {
+        best = pb
+        bestK = k
       }
     }
-
-    if (bestMatch) {
-      mappings.push(bestMatch)
+    if (best) {
+      used.add(best.name)
+      pairs.push({ a: pa, b: best, k: bestK })
     }
   }
+  return pairs
+}
 
-  if (mappings.length === 0) return null
+const relKey = (from: string, to: string, type: string): string => JSON.stringify([from, to, type])
 
-  const avgConfidence = mappings.reduce((s, m) => s + m.structuralSimilarity, 0) / mappings.length
-
+const isomorphismOf = (a: Domain, b: Domain, pairs: readonly Pair[]): Isomorphism => {
+  const toB = new Map(pairs.map(p => [p.a.name, p.b.name]))
+  const toA = new Map(pairs.map(p => [p.b.name, p.a.name]))
+  const relsA = new Set(a.relationships.map(r => relKey(r.from, r.to, r.type)))
+  const relsB = new Set(b.relationships.map(r => relKey(r.from, r.to, r.type)))
+  const carried = a.relationships.filter(r =>
+    toB.has(r.from) && toB.has(r.to) && relsB.has(relKey(toB.get(r.from)!, toB.get(r.to)!, r.type))).length
+  const back = b.relationships.filter(r =>
+    toA.has(r.from) && toA.has(r.to) && relsA.has(relKey(toA.get(r.from)!, toA.get(r.to)!, r.type))).length
+  const total = pairs.reduce((s, p) => s + p.k, 0)
   return {
-    domainA: domA.id,
-    domainB: domB.id,
-    mappings,
-    confidence: Math.round(avgConfidence * 1000) / 1000,
+    domainA: a.id,
+    domainB: b.id,
+    mappings: pairs.map(p => {
+      const propsB = new Set(p.b.properties)
+      return {
+        primitiveA: p.a.name,
+        primitiveB: p.b.name,
+        sharedProperties: p.a.properties.filter(x => propsB.has(x)),
+        structuralSimilarity: p.k / 1000,
+      }
+    }),
+    confidence: Math.floor((2 * total + pairs.length) / (2 * pairs.length)) / 1000,
+    preserved: carried,
+    exact: pairs.length === a.primitives.length && pairs.length === b.primitives.length &&
+      carried === a.relationships.length && back === b.relationships.length,
   }
 }
 
+const gapOf = (source: Domain, target: Domain, name: string): SynthesisGap => ({
+  targetDomain: target.id,
+  sourceDomain: source.id,
+  missingConcept: `${name}-in-${target.id}`,
+  analogousConcept: name,
+  reason: `Concept '${name}' from '${source.id}' has no partner in '${target.id}'`,
+})
+
+type Candidate = { readonly novelty: number; readonly abstraction: HybridAbstraction }
+
+/** syOfPair: a fusion from a score of 500, a bridge above 200, else nothing. */
+const ofPair = (a: Domain, b: Domain, pa: string, pb: string, k: number): Candidate[] => {
+  if (k >= 500) {
+    const novelty = 1000 - Math.floor(k / 2)
+    return [{
+      novelty,
+      abstraction: {
+        kind: 'fusion',
+        name: `${pa}-${pb}-fusion`,
+        description: `Fusion of '${pa}' (${a.id}) and '${pb}' (${b.id}) leveraging shared structure`,
+        sourceDomains: [a.id, b.id],
+        sourceConcepts: [pa, pb],
+        novelty: novelty / 1000,
+        utility: k / 1000,
+        feasibility: Math.floor((k + 1001) / 2) / 1000,
+      },
+    }]
+  }
+  if (k > 200) {
+    return [{
+      novelty: 1200 - k,
+      abstraction: {
+        kind: 'bridge',
+        name: `${pa}-to-${pb}-bridge`,
+        description: `Bridge connecting '${pa}' (${a.id}) to '${pb}' (${b.id})`,
+        fromDomain: a.id,
+        toDomain: b.id,
+        fromConcept: pa,
+        toConcept: pb,
+        novelty: (1200 - k) / 1000,
+        utility: (500 + Math.floor((3 * k + 5) / 10)) / 1000,
+        feasibility: (k + 300) / 1000,
+      },
+    }]
+  }
+  return []
+}
+
+const ofGap = (gap: SynthesisGap): Candidate => ({
+  novelty: 800,
+  abstraction: {
+    kind: 'transpose',
+    name: `${gap.analogousConcept}-transposed-to-${gap.targetDomain}`,
+    description: `Transposition of '${gap.analogousConcept}' from '${gap.sourceDomain}' into '${gap.targetDomain}'`,
+    originalDomain: gap.sourceDomain,
+    targetDomain: gap.targetDomain,
+    originalConcept: gap.analogousConcept,
+    novelty: 0.8,
+    utility: 0.6,
+    feasibility: 0.5,
+  },
+})
+
+export interface Analysis {
+  readonly isomorphisms: Isomorphism[]
+  readonly gaps: SynthesisGap[]
+  readonly abstractions: HybridAbstraction[]
+}
+
 /**
- * Identify gaps: concepts in one domain that have no match in another.
+ * The isomorphisms, the gaps and the abstractions of a list of domains, every
+ * two of them in the order of the list (Level9.lean: syMap, syGapsA, syGapsB,
+ * syCands, syKeep). The domains are taken as addDomain leaves them: no two
+ * primitives of one name, no property or relationship twice.
  */
-const findGaps = (
+export const analyze = (
   domains: readonly Domain[],
-  threshold: number,
-): SynthesisGap[] => {
+  similarityThreshold = 0.3,
+  noveltyThreshold = 0.2,
+  maxAbstractions = 20,
+): Analysis => {
+  const isomorphisms: Isomorphism[] = []
   const gaps: SynthesisGap[] = []
-
+  const fromPairs: Candidate[] = []
   for (let i = 0; i < domains.length; i++) {
-    for (let j = 0; j < domains.length; j++) {
-      if (i === j) continue
-      const source = domains[i]
-      const target = domains[j]
-
-      for (const prim of source.primitives) {
-        const hasMatch = target.primitives.some(tp => {
-          const sim = structuralSimilarity(prim, tp)
-          return sim >= threshold
-        })
-
-        if (!hasMatch) {
-          gaps.push({
-            targetDomain: target.id,
-            sourceDomain: source.id,
-            missingConcept: `${prim.name}-in-${target.id}`,
-            analogousConcept: prim.name,
-            reason: `Concept '${prim.name}' from '${source.id}' has no structural analog in '${target.id}'`,
-          })
-        }
-      }
+    for (let j = i + 1; j < domains.length; j++) {
+      const a = domains[i]
+      const b = domains[j]
+      const pairs = mapDomains(a, b, similarityThreshold)
+      if (pairs.length > 0) isomorphisms.push(isomorphismOf(a, b, pairs))
+      for (const p of pairs) fromPairs.push(...ofPair(a, b, p.a.name, p.b.name, p.k))
+      const mappedA = new Set(pairs.map(p => p.a.name))
+      const mappedB = new Set(pairs.map(p => p.b.name))
+      for (const p of a.primitives) if (!mappedA.has(p.name)) gaps.push(gapOf(a, b, p.name))
+      for (const p of b.primitives) if (!mappedB.has(p.name)) gaps.push(gapOf(b, a, p.name))
     }
   }
-
-  return gaps
+  const novel = [...fromPairs, ...gaps.map(ofGap)].filter(c => c.novelty / 1000 >= noveltyThreshold)
+  novel.sort((x, y) => y.novelty - x.novelty) // stable: those of the same novelty stay in their order
+  return { isomorphisms, gaps, abstractions: novel.slice(0, maxAbstractions).map(c => c.abstraction) }
 }
 
-/**
- * Generate hybrid abstractions from isomorphisms and gaps.
- */
-const generateHybridAbstractions = (
-  isomorphisms: readonly Isomorphism[],
-  gaps: readonly SynthesisGap[],
-  noveltyThreshold: number,
-): HybridAbstraction[] => {
-  const abstractions: HybridAbstraction[] = []
+const isText = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 
-  // Fusions from strong isomorphism mappings
-  for (const iso of isomorphisms) {
-    for (const mapping of iso.mappings) {
-      if (mapping.structuralSimilarity >= 0.5) {
-        const novelty = 1 - mapping.structuralSimilarity * 0.5
-        const utility = mapping.structuralSimilarity
-        const feasibility = (mapping.structuralSimilarity + 1) / 2
-        if (novelty >= noveltyThreshold) {
-          abstractions.push({
-            kind: 'fusion',
-            name: `${mapping.primitiveA}-${mapping.primitiveB}-fusion`,
-            description: `Fusion of '${mapping.primitiveA}' (${iso.domainA}) and '${mapping.primitiveB}' (${iso.domainB}) leveraging shared structure`,
-            sourceDomains: [iso.domainA, iso.domainB],
-            sourceConcepts: [mapping.primitiveA, mapping.primitiveB],
-            novelty: Math.round(novelty * 1000) / 1000,
-            utility: Math.round(utility * 1000) / 1000,
-            feasibility: Math.round(feasibility * 1000) / 1000,
-          })
-        }
-      }
-    }
+/** The domain as it is kept: its own copy, each property once, each relationship once. Throws when it cannot be taken. */
+const normal = (domain: Domain): Domain => {
+  if (domain === null || domain === undefined || typeof domain !== 'object') {
+    throw new Error('Domain must not be null or undefined')
   }
-
-  // Bridges from weaker isomorphism mappings
-  for (const iso of isomorphisms) {
-    for (const mapping of iso.mappings) {
-      if (mapping.structuralSimilarity > 0.2 && mapping.structuralSimilarity < 0.5) {
-        const novelty = 0.7 + (0.5 - mapping.structuralSimilarity)
-        const utility = 0.5 + mapping.structuralSimilarity * 0.3
-        const feasibility = mapping.structuralSimilarity + 0.3
-        if (novelty >= noveltyThreshold) {
-          abstractions.push({
-            kind: 'bridge',
-            name: `${mapping.primitiveA}-to-${mapping.primitiveB}-bridge`,
-            description: `Bridge connecting '${mapping.primitiveA}' (${iso.domainA}) to '${mapping.primitiveB}' (${iso.domainB})`,
-            fromDomain: iso.domainA,
-            toDomain: iso.domainB,
-            fromConcept: mapping.primitiveA,
-            toConcept: mapping.primitiveB,
-            novelty: Math.round(novelty * 1000) / 1000,
-            utility: Math.round(utility * 1000) / 1000,
-            feasibility: Math.round(feasibility * 1000) / 1000,
-          })
-        }
-      }
-    }
+  if (!isText(domain.id)) throw new Error('Domain id must be a non-empty string')
+  if (!isText(domain.name)) throw new Error('Domain name must be a non-empty string')
+  const names = new Set<string>()
+  const primitives: DomainPrimitive[] = []
+  for (const p of domain.primitives ?? []) {
+    if (!p || !isText(p.name)) throw new Error(`Domain '${domain.id}': a primitive name must be a non-empty string`)
+    if (names.has(p.name)) throw new Error(`Domain '${domain.id}': two primitives are named '${p.name}'`)
+    names.add(p.name)
+    primitives.push({ name: p.name, description: p.description ?? '', properties: [...new Set(p.properties ?? [])] })
   }
-
-  // Transposes from gaps
-  for (const gap of gaps) {
-    const novelty = 0.8
-    const utility = 0.6
-    const feasibility = 0.5
-    if (novelty >= noveltyThreshold) {
-      abstractions.push({
-        kind: 'transpose',
-        name: `${gap.analogousConcept}-transposed-to-${gap.targetDomain}`,
-        description: `Transposition of '${gap.analogousConcept}' from '${gap.sourceDomain}' into '${gap.targetDomain}'`,
-        originalDomain: gap.sourceDomain,
-        targetDomain: gap.targetDomain,
-        originalConcept: gap.analogousConcept,
-        novelty,
-        utility,
-        feasibility,
-      })
+  const seen = new Set<string>()
+  const relationships: DomainRelationship[] = []
+  for (const r of domain.relationships ?? []) {
+    for (const end of [r?.from, r?.to]) {
+      if (!names.has(end)) throw new Error(`Domain '${domain.id}': relationship end '${end}' is not one of its primitives`)
     }
+    const key = relKey(r.from, r.to, r.type)
+    if (seen.has(key)) continue
+    seen.add(key)
+    relationships.push({ ...r })
   }
-
-  return abstractions
+  return { id: domain.id, name: domain.name, primitives, relationships }
 }
+
+const fraction = (x: unknown, fallback: number): number =>
+  typeof x === 'number' && x >= 0 && x <= 1 ? x : fallback
+
+const count = (x: unknown, fallback: number): number =>
+  typeof x === 'number' && Number.isInteger(x) && x >= 1 ? x : fallback
 
 // ---- Implementation -------------------------------------------------------
 
 /** Create a synthesizer for trans-domain creation. */
 export const createSynthesizer = (config: SynthesizerConfig = {}): Synthesizer => {
-  const {
-    similarityThreshold = 0.3,
-    maxSnapshots = 50,
-    noveltyThreshold = 0.2,
-  } = config
+  const similarityThreshold = fraction(config?.similarityThreshold, 0.3)
+  const noveltyThreshold = fraction(config?.noveltyThreshold, 0.2)
+  const maxAbstractions = count(config?.maxAbstractions, 20)
+  const maxSnapshots = count(config?.maxSnapshots, 50)
 
   const domains = new Map<string, Domain>()
   const collectedSnapshots: SynthesisSnapshot[] = []
-  const allIsomorphisms: Isomorphism[] = []
-  const allGaps: SynthesisGap[] = []
-  const allAbstractions: HybridAbstraction[] = []
+  let lastIsomorphisms: Isomorphism[] = []
+  let lastGaps: SynthesisGap[] = []
+  let lastAbstractions: HybridAbstraction[] = []
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
 
   const emit = <E extends SynthesizerEventName>(event: E, data: SynthesizerEventMap[E]): void => {
@@ -433,69 +461,52 @@ export const createSynthesizer = (config: SynthesizerConfig = {}): Synthesizer =
     }
   }
 
+  const run = (): Analysis =>
+    analyze(Array.from(domains.values()), similarityThreshold, noveltyThreshold, maxAbstractions)
+
   const instance: Synthesizer = {
     addDomain(domain: Domain): void {
-      if (!domain.id || domain.id.length === 0) {
-        throw new Error('Domain id must be a non-empty string')
-      }
-      if (domains.has(domain.id)) {
-        throw new Error(`Domain '${domain.id}' already registered`)
-      }
-      domains.set(domain.id, domain)
+      const kept = normal(domain)
+      domains.set(kept.id, kept) // a Map keeps the place of a key that is set again
+      emit('domain:added', { id: kept.id })
     },
 
     removeDomain(id: string): boolean {
-      return domains.delete(id)
+      const had = domains.delete(id)
+      if (had) emit('domain:removed', { id })
+      return had
     },
 
     findIsomorphisms(): readonly Isomorphism[] {
-      const domainList = Array.from(domains.values())
-      const found: Isomorphism[] = []
-
-      for (let i = 0; i < domainList.length; i++) {
-        for (let j = i + 1; j < domainList.length; j++) {
-          const iso = findDomainIsomorphisms(domainList[i], domainList[j], similarityThreshold)
-          if (iso) {
-            found.push(iso)
-            allIsomorphisms.push(iso)
-            emit('isomorphism:found', { isomorphism: iso })
-          }
-        }
-      }
-
-      return found
+      lastIsomorphisms = run().isomorphisms
+      for (const iso of lastIsomorphisms) emit('isomorphism:found', { isomorphism: iso })
+      return [...lastIsomorphisms]
     },
 
     identifyGaps(): readonly SynthesisGap[] {
-      const domainList = Array.from(domains.values())
-      const gaps = findGaps(domainList, similarityThreshold)
-      for (const gap of gaps) {
-        allGaps.push(gap)
-        emit('gap:identified', { gap })
-      }
-      return gaps
+      lastGaps = run().gaps
+      for (const gap of lastGaps) emit('gap:identified', { gap })
+      return [...lastGaps]
     },
 
     generateAbstractions(): readonly HybridAbstraction[] {
-      const abstractions = generateHybridAbstractions(allIsomorphisms, allGaps, noveltyThreshold)
-      for (const abs of abstractions) {
-        allAbstractions.push(abs)
-        emit('abstraction:generated', { abstraction: abs })
-      }
-      return abstractions
+      lastAbstractions = run().abstractions
+      for (const abs of lastAbstractions) emit('abstraction:generated', { abstraction: abs })
+      return [...lastAbstractions]
     },
 
     synthesize(): SynthesisSnapshot {
-      const isomorphisms = instance.findIsomorphisms()
-      const gaps = instance.identifyGaps()
-      const abstractions = instance.generateAbstractions()
+      const found = run()
+      lastIsomorphisms = found.isomorphisms
+      lastGaps = found.gaps
+      lastAbstractions = found.abstractions
 
       const snapshot: SynthesisSnapshot = {
         timestamp: Date.now(),
         domainsAnalyzed: domains.size,
-        isomorphisms,
-        gaps,
-        abstractions,
+        isomorphisms: [...found.isomorphisms],
+        gaps: [...found.gaps],
+        abstractions: [...found.abstractions],
       }
 
       collectedSnapshots.push(snapshot)
@@ -503,8 +514,23 @@ export const createSynthesizer = (config: SynthesizerConfig = {}): Synthesizer =
         collectedSnapshots.shift()
       }
 
+      for (const iso of found.isomorphisms) emit('isomorphism:found', { isomorphism: iso })
+      for (const gap of found.gaps) emit('gap:identified', { gap })
+      for (const abs of found.abstractions) emit('abstraction:generated', { abstraction: abs })
       emit('synthesis:complete', { snapshot })
       return snapshot
+    },
+
+    isomorphisms(): readonly Isomorphism[] {
+      return [...lastIsomorphisms]
+    },
+
+    gaps(): readonly SynthesisGap[] {
+      return [...lastGaps]
+    },
+
+    abstractions(): readonly HybridAbstraction[] {
+      return [...lastAbstractions]
     },
 
     snapshots(): readonly SynthesisSnapshot[] {
@@ -514,9 +540,9 @@ export const createSynthesizer = (config: SynthesizerConfig = {}): Synthesizer =
     status(): SynthesizerStatus {
       return {
         domains: domains.size,
-        totalIsomorphisms: allIsomorphisms.length,
-        totalGaps: allGaps.length,
-        totalAbstractions: allAbstractions.length,
+        isomorphisms: lastIsomorphisms.length,
+        gaps: lastGaps.length,
+        abstractions: lastAbstractions.length,
         snapshots: collectedSnapshots.length,
       }
     },
@@ -538,9 +564,9 @@ export const createSynthesizer = (config: SynthesizerConfig = {}): Synthesizer =
     destroy(): void {
       domains.clear()
       collectedSnapshots.length = 0
-      allIsomorphisms.length = 0
-      allGaps.length = 0
-      allAbstractions.length = 0
+      lastIsomorphisms = []
+      lastGaps = []
+      lastAbstractions = []
       eventHandlers.clear()
     },
   }

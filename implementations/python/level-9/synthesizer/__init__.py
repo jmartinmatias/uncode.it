@@ -1,61 +1,50 @@
 """
 synthesizer -- Level 9 Primitive
 
-Trans-domain creation engine. Takes domains (each with primitives and
-relationships), finds structural isomorphisms between domain pairs,
-identifies gaps, and generates novel hybrid abstractions with
-novelty/utility/feasibility scores.
+Takes domains, each a set of primitives with properties and the relationships
+between them. For every two domains it maps primitives of the first to
+primitives of the second, one to one, by how alike they are. A primitive left
+without a partner is a gap. Each mapped pair gives a fusion or a bridge, each
+gap a transposition into the other domain; of those that are novel enough the
+most novel are kept, up to a cap.
 
-Composes from L8: observer (cross-ecosystem analysis),
-                  discoverer (gap detection)
-Composes from L6: evolver (abstraction evolution)
-Composes from L4: event-bus (synthesis events)
-Composes from L2: matcher (structural matching)
+The rules are proved in Lean on a small model (proofs/lean/Uncode/Level9.lean,
+synthesizer_*), and this code is compared with those definitions by
+scripts/synthesizer_diff.py.
+
+Until 7 Dec 2026 the three languages held three designs under this name. The
+TypeScript one was the nearest to the spec's purpose and shared its shape with
+this file, so it is now the design in every language. What this file had of
+its own is gone: tags, the exact/partial/analogical classes (an isomorphism
+now says how many relationships it carries and whether it is exact), the
+structural-asymmetry gaps and the quality tiers.
+
+Composes from L8: observer (what is alike across ecosystems),
+                  discoverer (gaps)
 """
 
 from __future__ import annotations
 
 import logging
+import math
+import time
 from dataclasses import dataclass
-from enum import Enum
-from functools import reduce
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 # -- Types -------------------------------------------------------------------
 
-class IsomorphismKind(Enum):
-    """Classification of structural isomorphism."""
-    EXACT = 'exact'
-    PARTIAL = 'partial'
-    ANALOGICAL = 'analogical'
-
-
-class GapKind(Enum):
-    """Classification of a synthesis gap."""
-    MISSING_PRIMITIVE = 'missing-primitive'
-    MISSING_RELATIONSHIP = 'missing-relationship'
-    STRUCTURAL_ASYMMETRY = 'structural-asymmetry'
-
-
-class AbstractionQuality(Enum):
-    """Quality tier of a generated abstraction."""
-    HIGH = 'high'
-    MEDIUM = 'medium'
-    LOW = 'low'
-
-
 @dataclass(frozen=True, slots=True)
 class Primitive:
-    """A primitive within a domain."""
+    """A primitive of a domain. Its properties are a set: one listed twice counts once."""
     name: str
-    tags: Tuple[str, ...] = ()
     properties: Tuple[str, ...] = ()
+    description: str = ''
 
 
 @dataclass(frozen=True, slots=True)
 class Relationship:
-    """A relationship between two primitives in a domain."""
+    """A relationship from one primitive of a domain to another, of a kind."""
     source: str
     target: str
     kind: str = 'composes'
@@ -63,7 +52,8 @@ class Relationship:
 
 @dataclass(frozen=True, slots=True)
 class Domain:
-    """A domain containing primitives and relationships."""
+    """A domain: its id, its name, its primitives and the relationships between them."""
+    id: str
     name: str
     primitives: Tuple[Primitive, ...] = ()
     relationships: Tuple[Relationship, ...] = ()
@@ -71,140 +61,317 @@ class Domain:
 
 @dataclass(frozen=True, slots=True)
 class PrimitiveMapping:
-    """A mapping between primitives in two domains."""
-    source_domain: str
-    target_domain: str
-    source_primitive: str
-    target_primitive: str
-    similarity: float = 0.0
+    """One mapped pair: a primitive of the first domain and its partner in the second."""
+    primitive_a: str
+    primitive_b: str
+    shared_properties: Tuple[str, ...] = ()
+    structural_similarity: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
 class Isomorphism:
-    """A structural isomorphism between two domains."""
-    kind: IsomorphismKind
+    """The mapping between two domains. `preserved` is how many relationships of the first
+    domain the mapping carries onto relationships of the second. `exact` is true when no
+    primitive of either domain is left out and every relationship of each is one of the other."""
     domain_a: str
     domain_b: str
     mappings: Tuple[PrimitiveMapping, ...] = ()
-    strength: float = 0.0
-    description: str = ''
+    confidence: float = 0.0
+    preserved: int = 0
+    exact: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class SynthesisGap:
-    """A gap discovered during cross-domain analysis."""
-    kind: GapKind
-    domain: str
-    description: str
-    related_primitives: Tuple[str, ...] = ()
+    """A primitive of the source domain that the mapping to the target domain leaves out."""
+    target_domain: str
+    source_domain: str
+    missing_concept: str
+    analogous_concept: str
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
 class HybridAbstraction:
-    """A novel hybrid abstraction generated from cross-domain synthesis."""
+    """An abstraction: a 'fusion' or a 'bridge' of two mapped concepts, or the 'transpose' of
+    one concept into the other domain. `source_domains` is (first, second) for a fusion or a
+    bridge and (from, into) for a transpose; `source_concepts` holds two names or one."""
+    kind: str
     name: str
-    source_domains: Tuple[str, ...]
-    source_primitives: Tuple[str, ...]
     description: str
+    source_domains: Tuple[str, ...]
+    source_concepts: Tuple[str, ...]
     novelty: float = 0.0
     utility: float = 0.0
     feasibility: float = 0.0
-    quality: AbstractionQuality = AbstractionQuality.MEDIUM
+
+
+@dataclass(frozen=True, slots=True)
+class SynthesisSnapshot:
+    """What one synthesize() found."""
+    timestamp: float
+    domains_analyzed: int
+    isomorphisms: Tuple[Isomorphism, ...] = ()
+    gaps: Tuple[SynthesisGap, ...] = ()
+    abstractions: Tuple[HybridAbstraction, ...] = ()
 
 
 @dataclass
 class SynthesizerStatus:
-    """Current status of the synthesizer."""
-    domains_loaded: int = 0
-    isomorphisms_found: int = 0
-    gaps_detected: int = 0
-    abstractions_generated: int = 0
+    """The counts: the domains held, what the last calls found, the snapshots kept."""
+    domains: int = 0
+    isomorphisms: int = 0
+    gaps: int = 0
+    abstractions: int = 0
+    snapshots: int = 0
 
 
 @dataclass
 class SynthesizerConfig:
-    """Configuration for the synthesizer."""
-    min_similarity: float = 0.3
-    min_novelty: float = 0.2
-    min_utility: float = 0.2
-    min_feasibility: float = 0.2
-    high_quality_threshold: float = 0.7
-    low_quality_threshold: float = 0.4
+    """Configuration. A value that makes no sense counts as the default."""
+    similarity_threshold: float = 0.3
+    novelty_threshold: float = 0.2
+    max_abstractions: int = 20
+    max_snapshots: int = 50
 
 
-# -- Helpers -----------------------------------------------------------------
+# -- The model (Level9.lean) --------------------------------------------------
+# Scores are whole thousandths in here, so that the three languages agree to the last digit.
 
-def _tag_similarity(a: Tuple[str, ...], b: Tuple[str, ...]) -> float:
-    """Compute Jaccard similarity between two tag tuples."""
-    set_a = frozenset(a)
-    set_b = frozenset(b)
-    if not set_a and not set_b:
-        return 1.0
-    union = set_a | set_b
-    if not union:
-        return 0.0
-    return len(set_a & set_b) / len(union)
+def _unique(items: Any) -> Tuple[Any, ...]:
+    return tuple(dict.fromkeys(items))
 
 
-def _relationship_set(domain: Domain) -> FrozenSet[Tuple[str, str, str]]:
-    """Extract relationship triples from a domain."""
-    return frozenset(
-        (r.source, r.target, r.kind) for r in domain.relationships
+def _score(s: int, u: int, m: int, big_m: int) -> int:
+    """syScore: six tenths of s/u plus four tenths of m/M, in thousandths, a half going up."""
+    u1 = max(u, 1)
+    m1 = max(big_m, 1)
+    num = 6 * s * m1 + 4 * m * u1
+    den = 10 * u1 * m1
+    return (2000 * num + den) // (2 * den)
+
+
+def _signatures(domain: Domain) -> Dict[str, Dict[Tuple[str, str], int]]:
+    """For each primitive, how many relationships of each kind leave it and arrive at it."""
+    sig: Dict[str, Dict[Tuple[str, str], int]] = {p.name: {} for p in domain.primitives}
+    for r in domain.relationships:
+        out = sig.setdefault(r.source, {})
+        out[('out', r.kind)] = out.get(('out', r.kind), 0) + 1
+        into = sig.setdefault(r.target, {})
+        into[('in', r.kind)] = into.get(('in', r.kind), 0) + 1
+    return sig
+
+
+def _similarity(pa: Primitive, pb: Primitive, sig_a: Dict[Tuple[str, str], int],
+                sig_b: Dict[Tuple[str, str], int]) -> int:
+    """sySim: the similarity of two primitives, in thousandths."""
+    props_b = set(pb.properties)
+    shared = sum(1 for x in pa.properties if x in props_b)
+    union = len(pa.properties) + len(pb.properties) - shared
+    low = high = 0
+    for key in set(sig_a) | set(sig_b):
+        va, vb = sig_a.get(key, 0), sig_b.get(key, 0)
+        low += min(va, vb)
+        high += max(va, vb)
+    return _score(shared, union, low, high)
+
+
+def _passes(k: int, threshold: float) -> bool:
+    return k > 0 and k / 1000 >= threshold
+
+
+def _map(a: Domain, b: Domain, threshold: float) -> List[Tuple[Primitive, Primitive, int]]:
+    """syMap: each primitive of `a` in turn takes the best of `b` that is still free."""
+    sig_a, sig_b = _signatures(a), _signatures(b)
+    used: set = set()
+    pairs: List[Tuple[Primitive, Primitive, int]] = []
+    for pa in a.primitives:
+        best: Optional[Primitive] = None
+        best_k = 0
+        for pb in b.primitives:
+            if pb.name in used:
+                continue
+            k = _similarity(pa, pb, sig_a[pa.name], sig_b[pb.name])
+            if k > best_k and _passes(k, threshold):
+                best, best_k = pb, k
+        if best is not None:
+            used.add(best.name)
+            pairs.append((pa, best, best_k))
+    return pairs
+
+
+def _isomorphism(a: Domain, b: Domain, pairs: List[Tuple[Primitive, Primitive, int]]) -> Isomorphism:
+    to_b = {pa.name: pb.name for pa, pb, _ in pairs}
+    to_a = {pb.name: pa.name for pa, pb, _ in pairs}
+    rels_a = {(r.source, r.target, r.kind) for r in a.relationships}
+    rels_b = {(r.source, r.target, r.kind) for r in b.relationships}
+    carried = sum(1 for (s, t, k) in rels_a if s in to_b and t in to_b and (to_b[s], to_b[t], k) in rels_b)
+    back = sum(1 for (s, t, k) in rels_b if s in to_a and t in to_a and (to_a[s], to_a[t], k) in rels_a)
+    exact = (len(pairs) == len(a.primitives) == len(b.primitives)
+             and carried == len(rels_a) and back == len(rels_b))
+    total = sum(k for _, _, k in pairs)
+    confidence = (2 * total + len(pairs)) // (2 * len(pairs))
+    return Isomorphism(
+        domain_a=a.id,
+        domain_b=b.id,
+        mappings=tuple(
+            PrimitiveMapping(
+                primitive_a=pa.name,
+                primitive_b=pb.name,
+                shared_properties=tuple(x for x in pa.properties if x in set(pb.properties)),
+                structural_similarity=k / 1000,
+            ) for pa, pb, k in pairs),
+        confidence=confidence / 1000,
+        preserved=carried,
+        exact=exact,
     )
 
 
-def _adjacency(domain: Domain) -> Dict[str, Set[str]]:
-    """Build adjacency set: primitive -> set of connected primitives."""
-    adj: Dict[str, Set[str]] = {}
-    for p in domain.primitives:
-        adj.setdefault(p.name, set())
-    for r in domain.relationships:
-        adj.setdefault(r.source, set()).add(r.target)
-        adj.setdefault(r.target, set()).add(r.source)
-    return adj
+def _gap(source: Domain, target: Domain, name: str) -> SynthesisGap:
+    return SynthesisGap(
+        target_domain=target.id,
+        source_domain=source.id,
+        missing_concept=f'{name}-in-{target.id}',
+        analogous_concept=name,
+        reason=f"Concept '{name}' from '{source.id}' has no partner in '{target.id}'",
+    )
 
 
-def _classify_quality(
-    score: float,
-    config: SynthesizerConfig,
-) -> AbstractionQuality:
-    """Classify an abstraction's quality tier from its composite score."""
-    if score >= config.high_quality_threshold:
-        return AbstractionQuality.HIGH
-    if score >= config.low_quality_threshold:
-        return AbstractionQuality.MEDIUM
-    return AbstractionQuality.LOW
+def _of_pair(a: Domain, b: Domain, pa: str, pb: str, k: int) -> List[Tuple[int, HybridAbstraction]]:
+    """syOfPair: a fusion from a score of 500, a bridge above 200, else nothing."""
+    if k >= 500:
+        return [(1000 - k // 2, HybridAbstraction(
+            kind='fusion',
+            name=f'{pa}-{pb}-fusion',
+            description=f"Fusion of '{pa}' ({a.id}) and '{pb}' ({b.id}) leveraging shared structure",
+            source_domains=(a.id, b.id),
+            source_concepts=(pa, pb),
+            novelty=(1000 - k // 2) / 1000,
+            utility=k / 1000,
+            feasibility=((k + 1001) // 2) / 1000,
+        ))]
+    if k > 200:
+        return [(1200 - k, HybridAbstraction(
+            kind='bridge',
+            name=f'{pa}-to-{pb}-bridge',
+            description=f"Bridge connecting '{pa}' ({a.id}) to '{pb}' ({b.id})",
+            source_domains=(a.id, b.id),
+            source_concepts=(pa, pb),
+            novelty=(1200 - k) / 1000,
+            utility=(500 + (3 * k + 5) // 10) / 1000,
+            feasibility=(k + 300) / 1000,
+        ))]
+    return []
+
+
+def _of_gap(gap: SynthesisGap) -> Tuple[int, HybridAbstraction]:
+    return (800, HybridAbstraction(
+        kind='transpose',
+        name=f'{gap.analogous_concept}-transposed-to-{gap.target_domain}',
+        description=(f"Transposition of '{gap.analogous_concept}' from "
+                     f"'{gap.source_domain}' into '{gap.target_domain}'"),
+        source_domains=(gap.source_domain, gap.target_domain),
+        source_concepts=(gap.analogous_concept,),
+        novelty=0.8,
+        utility=0.6,
+        feasibility=0.5,
+    ))
+
+
+def analyze(
+    domains: List[Domain],
+    similarity_threshold: float = 0.3,
+    novelty_threshold: float = 0.2,
+    max_abstractions: int = 20,
+) -> Tuple[List[Isomorphism], List[SynthesisGap], List[HybridAbstraction]]:
+    """The isomorphisms, the gaps and the abstractions of a list of domains, every two of them
+    in the order of the list (Level9.lean: syMap, syGapsA, syGapsB, syCands, syKeep). The domains
+    are taken as add_domain leaves them: no two primitives of one name, no relationship twice."""
+    isos: List[Isomorphism] = []
+    gaps: List[SynthesisGap] = []
+    from_pairs: List[Tuple[int, HybridAbstraction]] = []
+    for i, a in enumerate(domains):
+        for b in domains[i + 1:]:
+            pairs = _map(a, b, similarity_threshold)
+            if pairs:
+                isos.append(_isomorphism(a, b, pairs))
+            for pa, pb, k in pairs:
+                from_pairs.extend(_of_pair(a, b, pa.name, pb.name, k))
+            mapped_a = {pa.name for pa, _, _ in pairs}
+            mapped_b = {pb.name for _, pb, _ in pairs}
+            gaps.extend(_gap(a, b, p.name) for p in a.primitives if p.name not in mapped_a)
+            gaps.extend(_gap(b, a, p.name) for p in b.primitives if p.name not in mapped_b)
+    candidates = from_pairs + [_of_gap(g) for g in gaps]
+    novel = [c for c in candidates if c[0] / 1000 >= novelty_threshold]
+    novel.sort(key=lambda c: -c[0])   # stable: those of the same novelty stay in their order
+    return isos, gaps, [c[1] for c in novel[:max_abstractions]]
+
+
+def _normal(domain: Domain) -> Domain:
+    """The domain as it is kept: tuples, each property once, each relationship once.
+    Raises ValueError when the domain cannot be taken."""
+    if domain is None:
+        raise ValueError('Domain must not be None')
+    if not isinstance(getattr(domain, 'id', None), str) or not domain.id:
+        raise ValueError('Domain id must be a non-empty string')
+    if not isinstance(getattr(domain, 'name', None), str) or not domain.name:
+        raise ValueError('Domain name must be a non-empty string')
+    prims: List[Primitive] = []
+    names: set = set()
+    for p in domain.primitives or ():
+        if not isinstance(p.name, str) or not p.name:
+            raise ValueError(f"Domain '{domain.id}': a primitive name must be a non-empty string")
+        if p.name in names:
+            raise ValueError(f"Domain '{domain.id}': two primitives are named '{p.name}'")
+        names.add(p.name)
+        prims.append(Primitive(name=p.name, properties=_unique(p.properties or ()), description=p.description))
+    for r in domain.relationships or ():
+        for end in (r.source, r.target):
+            if end not in names:
+                raise ValueError(f"Domain '{domain.id}': relationship end '{end}' is not one of its primitives")
+    rels = _unique(Relationship(r.source, r.target, r.kind) for r in domain.relationships or ())
+    return Domain(id=domain.id, name=domain.name, primitives=tuple(prims), relationships=rels)
+
+
+def _fraction(value: Any, default: float) -> float:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool) and not math.isnan(value) and 0 <= value <= 1
+    return float(value) if ok else default
+
+
+def _count(value: Any, default: int) -> int:
+    ok = isinstance(value, int) and not isinstance(value, bool) and value >= 1
+    return value if ok else default
 
 
 # -- Synthesizer -------------------------------------------------------------
 
 class Synthesizer:
-    """Level 9 trans-domain creation engine.
-
-    Takes domains, finds structural isomorphisms, identifies gaps, and
-    generates novel hybrid abstractions with quality scores.
+    """Level 9 trans-domain creation.
 
     Usage::
 
         syn = Synthesizer()
         syn.add_domain(domain_a)
         syn.add_domain(domain_b)
-        isos = syn.find_isomorphisms()
-        gaps = syn.identify_gaps()
-        abstractions = syn.generate_abstractions()
+        snapshot = syn.synthesize()
     """
 
     __slots__ = (
-        '_config', '_domains', '_isomorphisms', '_gaps',
-        '_abstractions', '_handlers',
+        '_similarity', '_novelty', '_max_abstractions', '_max_snapshots', '_domains',
+        '_isomorphisms', '_gaps', '_abstractions', '_snapshots', '_handlers',
     )
 
     def __init__(self, config: Optional[SynthesizerConfig] = None) -> None:
-        self._config: SynthesizerConfig = config or SynthesizerConfig()
+        config = config or SynthesizerConfig()
+        self._similarity: float = _fraction(config.similarity_threshold, 0.3)
+        self._novelty: float = _fraction(config.novelty_threshold, 0.2)
+        self._max_abstractions: int = _count(config.max_abstractions, 20)
+        self._max_snapshots: int = _count(config.max_snapshots, 50)
         self._domains: Dict[str, Domain] = {}
         self._isomorphisms: List[Isomorphism] = []
         self._gaps: List[SynthesisGap] = []
         self._abstractions: List[HybridAbstraction] = []
+        self._snapshots: List[SynthesisSnapshot] = []
         self._handlers: Dict[str, List[Callable[..., Any]]] = {}
 
     # -- Event emission ------------------------------------------------------
@@ -220,411 +387,121 @@ class Synthesizer:
             except Exception as exc:
                 logging.getLogger(__name__).warning("Error in event listener for '%s': %s", event, exc)
 
-    # -- Domain management ---------------------------------------------------
+    # -- Domains -------------------------------------------------------------
 
     def add_domain(self, domain: Domain) -> Domain:
-        """Register a domain for synthesis.
+        """Take a domain. One of the same id is replaced, and keeps its place in the order.
 
-        Args:
-            domain: The domain to add.
-
-        Returns:
-            The registered domain.
-
-        Raises:
-            ValueError: If domain name is empty.
+        Returns the domain as it is kept. Raises ValueError when the id or the name is empty, when
+        two primitives have one name, or when a relationship has an end that is not a primitive
+        of the domain; nothing is changed then.
         """
-        if not domain.name or not domain.name.strip():
-            raise ValueError('Domain name must not be empty')
+        kept = _normal(domain)
+        self._domains[kept.id] = kept
+        self._emit('domain:added', {'id': kept.id})
+        return kept
 
-        self._domains[domain.name] = domain
-        self._emit('domain:added', {
-            'name': domain.name,
-            'primitives': len(domain.primitives),
-            'relationships': len(domain.relationships),
-        })
-        return domain
-
-    def remove_domain(self, name: str) -> bool:
-        """Remove a domain from synthesis.
-
-        Args:
-            name: Domain identifier.
-
-        Returns:
-            True if removed, False if not found.
-        """
-        if name in self._domains:
-            del self._domains[name]
-            self._emit('domain:removed', {'name': name})
+    def remove_domain(self, domain_id: str) -> bool:
+        """Remove a domain. True exactly when a domain of that id was there."""
+        if domain_id in self._domains:
+            del self._domains[domain_id]
+            self._emit('domain:removed', {'id': domain_id})
             return True
         return False
 
-    def domain_names(self) -> List[str]:
-        """Return names of all registered domains."""
+    def domain_ids(self) -> List[str]:
+        """The ids of the domains, in the order they were first added."""
         return list(self._domains.keys())
 
-    # -- Isomorphism detection -----------------------------------------------
+    # -- The three steps, each on the domains as they are now ------------------
+
+    def _analyze(self) -> Tuple[List[Isomorphism], List[SynthesisGap], List[HybridAbstraction]]:
+        return analyze(list(self._domains.values()), self._similarity, self._novelty, self._max_abstractions)
 
     def find_isomorphisms(self) -> List[Isomorphism]:
-        """Find structural isomorphisms between all domain pairs.
-
-        Compares primitive tags and relationship structures to detect
-        exact, partial, and analogical isomorphisms.
-
-        Returns:
-            List of detected isomorphisms.
-        """
-        isos: List[Isomorphism] = []
-        names = sorted(self._domains.keys())
-
-        for i, name_a in enumerate(names):
-            for name_b in names[i + 1:]:
-                domain_a = self._domains[name_a]
-                domain_b = self._domains[name_b]
-                iso = self._compare_domains(domain_a, domain_b)
-                if iso is not None:
-                    isos.append(iso)
-                    self._emit('isomorphism:found', {
-                        'domain_a': name_a,
-                        'domain_b': name_b,
-                        'kind': iso.kind.value,
-                        'strength': iso.strength,
-                    })
-
-        isos.sort(key=lambda x: x.strength, reverse=True)
+        """The mapping of every two domains that has at least one pair."""
+        isos = self._analyze()[0]
         self._isomorphisms = isos
+        for iso in isos:
+            self._emit('isomorphism:found', {'isomorphism': iso})
         return list(isos)
 
-    def _compare_domains(
-        self,
-        domain_a: Domain,
-        domain_b: Domain,
-    ) -> Optional[Isomorphism]:
-        """Compare two domains and return an isomorphism if found."""
-        mappings = self._find_primitive_mappings(domain_a, domain_b)
-        if not mappings:
-            return None
-
-        avg_sim = reduce(
-            lambda acc, m: acc + m.similarity, mappings, 0.0,
-        ) / len(mappings)
-
-        if avg_sim < self._config.min_similarity:
-            return None
-
-        # Classify the isomorphism
-        rel_a = _relationship_set(domain_a)
-        rel_b = _relationship_set(domain_b)
-        mapping_dict = {m.source_primitive: m.target_primitive for m in mappings}
-
-        mapped_rels = 0
-        for src, tgt, kind in rel_a:
-            if src in mapping_dict and tgt in mapping_dict:
-                mapped_src = mapping_dict[src]
-                mapped_tgt = mapping_dict[tgt]
-                if (mapped_src, mapped_tgt, kind) in rel_b:
-                    mapped_rels += 1
-
-        total_rels = max(len(rel_a), 1)
-        rel_ratio = mapped_rels / total_rels
-
-        if rel_ratio >= 0.8 and avg_sim >= 0.8:
-            kind = IsomorphismKind.EXACT
-        elif rel_ratio >= 0.4 or avg_sim >= 0.5:
-            kind = IsomorphismKind.PARTIAL
-        else:
-            kind = IsomorphismKind.ANALOGICAL
-
-        strength = (avg_sim + rel_ratio) / 2.0
-
-        return Isomorphism(
-            kind=kind,
-            domain_a=domain_a.name,
-            domain_b=domain_b.name,
-            mappings=tuple(mappings),
-            strength=round(strength, 3),
-            description=(
-                f'{kind.value} isomorphism between '
-                f'{domain_a.name} and {domain_b.name} '
-                f'(strength={strength:.2f})'
-            ),
-        )
-
-    def _find_primitive_mappings(
-        self,
-        domain_a: Domain,
-        domain_b: Domain,
-    ) -> List[PrimitiveMapping]:
-        """Find best-match primitive mappings between two domains."""
-        mappings: List[PrimitiveMapping] = []
-        used_b: Set[str] = set()
-
-        adj_a = _adjacency(domain_a)
-        adj_b = _adjacency(domain_b)
-
-        for prim_a in domain_a.primitives:
-            best_sim = 0.0
-            best_prim: Optional[Primitive] = None
-
-            for prim_b in domain_b.primitives:
-                if prim_b.name in used_b:
-                    continue
-                tag_sim = _tag_similarity(prim_a.tags, prim_b.tags)
-                prop_sim = _tag_similarity(prim_a.properties, prim_b.properties)
-                deg_a = len(adj_a.get(prim_a.name, set()))
-                deg_b = len(adj_b.get(prim_b.name, set()))
-                deg_sim = 1.0 - abs(deg_a - deg_b) / max(deg_a + deg_b, 1)
-                sim = (tag_sim * 0.4 + prop_sim * 0.3 + deg_sim * 0.3)
-
-                if sim > best_sim:
-                    best_sim = sim
-                    best_prim = prim_b
-
-            if best_prim is not None and best_sim >= self._config.min_similarity:
-                used_b.add(best_prim.name)
-                mappings.append(PrimitiveMapping(
-                    source_domain=domain_a.name,
-                    target_domain=domain_b.name,
-                    source_primitive=prim_a.name,
-                    target_primitive=best_prim.name,
-                    similarity=round(best_sim, 3),
-                ))
-
-        return mappings
-
-    # -- Gap identification --------------------------------------------------
-
     def identify_gaps(self) -> List[SynthesisGap]:
-        """Identify gaps by comparing domain structures.
-
-        Finds primitives without cross-domain mappings, missing
-        relationships, and structural asymmetries.
-
-        Returns:
-            List of detected gaps.
-        """
-        gaps: List[SynthesisGap] = []
-
-        # Collect all mapped primitives
-        mapped_sources: Set[str] = set()
-        mapped_targets: Set[str] = set()
-        for iso in self._isomorphisms:
-            for m in iso.mappings:
-                mapped_sources.add(f'{m.source_domain}:{m.source_primitive}')
-                mapped_targets.add(f'{m.target_domain}:{m.target_primitive}')
-        all_mapped = mapped_sources | mapped_targets
-
-        for domain in self._domains.values():
-            for prim in domain.primitives:
-                key = f'{domain.name}:{prim.name}'
-                if key not in all_mapped and len(self._domains) > 1:
-                    gaps.append(SynthesisGap(
-                        kind=GapKind.MISSING_PRIMITIVE,
-                        domain=domain.name,
-                        description=(
-                            f'{prim.name} in {domain.name} has no '
-                            f'cross-domain counterpart'
-                        ),
-                        related_primitives=(prim.name,),
-                    ))
-
-            # Check for relationship asymmetries
-            adj = _adjacency(domain)
-            for prim in domain.primitives:
-                neighbors = adj.get(prim.name, set())
-                for neighbor in neighbors:
-                    key_prim = f'{domain.name}:{prim.name}'
-                    key_neighbor = f'{domain.name}:{neighbor}'
-                    if key_prim in all_mapped and key_neighbor not in all_mapped:
-                        gaps.append(SynthesisGap(
-                            kind=GapKind.STRUCTURAL_ASYMMETRY,
-                            domain=domain.name,
-                            description=(
-                                f'{prim.name} is mapped but its neighbor '
-                                f'{neighbor} is not'
-                            ),
-                            related_primitives=(prim.name, neighbor),
-                        ))
-
-        for gap in gaps:
-            self._emit('gap:detected', {
-                'kind': gap.kind.value,
-                'domain': gap.domain,
-                'description': gap.description,
-            })
-
+        """For every two domains, the primitives of each that the mapping leaves out."""
+        gaps = self._analyze()[1]
         self._gaps = gaps
+        for gap in gaps:
+            self._emit('gap:identified', {'gap': gap})
         return list(gaps)
 
-    # -- Abstraction generation ----------------------------------------------
-
     def generate_abstractions(self) -> List[HybridAbstraction]:
-        """Generate novel hybrid abstractions from isomorphisms and gaps.
-
-        Combines primitives from different domains to create new
-        abstractions with novelty, utility, and feasibility scores.
-
-        Returns:
-            List of generated hybrid abstractions.
-        """
-        abstractions: List[HybridAbstraction] = []
-
-        # Generate from isomorphisms
-        for iso in self._isomorphisms:
-            for mapping in iso.mappings:
-                abstraction = self._abstraction_from_mapping(mapping, iso)
-                if abstraction is not None:
-                    abstractions.append(abstraction)
-
-        # Generate from gaps
-        for gap in self._gaps:
-            abstraction = self._abstraction_from_gap(gap)
-            if abstraction is not None:
-                abstractions.append(abstraction)
-
+        """The abstractions novel enough, most novel first, no more than max_abstractions."""
+        abstractions = self._analyze()[2]
+        self._abstractions = abstractions
         for ab in abstractions:
-            self._emit('abstraction:generated', {
-                'name': ab.name,
-                'novelty': ab.novelty,
-                'utility': ab.utility,
-                'feasibility': ab.feasibility,
-                'quality': ab.quality.value,
-            })
-
-        self._abstractions.extend(abstractions)
+            self._emit('abstraction:generated', {'abstraction': ab})
         return list(abstractions)
 
-    def _abstraction_from_mapping(
-        self,
-        mapping: PrimitiveMapping,
-        iso: Isomorphism,
-    ) -> Optional[HybridAbstraction]:
-        """Create a hybrid abstraction from a primitive mapping."""
-        novelty = 1.0 - mapping.similarity
-        utility = iso.strength
-        feasibility = mapping.similarity
-
-        composite = (novelty + utility + feasibility) / 3.0
-        quality = _classify_quality(composite, self._config)
-
-        if (novelty < self._config.min_novelty
-                or utility < self._config.min_utility
-                or feasibility < self._config.min_feasibility):
-            return None
-
-        name = f'{mapping.source_primitive}-{mapping.target_primitive}-hybrid'
-        return HybridAbstraction(
-            name=name,
-            source_domains=(mapping.source_domain, mapping.target_domain),
-            source_primitives=(
-                mapping.source_primitive,
-                mapping.target_primitive,
-            ),
-            description=(
-                f'Hybrid of {mapping.source_primitive} '
-                f'({mapping.source_domain}) and '
-                f'{mapping.target_primitive} '
-                f'({mapping.target_domain})'
-            ),
-            novelty=round(novelty, 3),
-            utility=round(utility, 3),
-            feasibility=round(feasibility, 3),
-            quality=quality,
+    def synthesize(self) -> SynthesisSnapshot:
+        """The three steps at once, kept as a snapshot."""
+        isos, gaps, abstractions = self._analyze()
+        self._isomorphisms, self._gaps, self._abstractions = isos, gaps, abstractions
+        snapshot = SynthesisSnapshot(
+            timestamp=time.time(),
+            domains_analyzed=len(self._domains),
+            isomorphisms=tuple(isos),
+            gaps=tuple(gaps),
+            abstractions=tuple(abstractions),
         )
-
-    def _abstraction_from_gap(
-        self,
-        gap: SynthesisGap,
-    ) -> Optional[HybridAbstraction]:
-        """Create a hybrid abstraction to fill a gap."""
-        if not gap.related_primitives:
-            return None
-
-        # Gaps suggest high novelty
-        novelty = 0.8
-        utility = 0.6
-        feasibility = 0.5
-
-        composite = (novelty + utility + feasibility) / 3.0
-        quality = _classify_quality(composite, self._config)
-
-        base_name = gap.related_primitives[0]
-        name = f'{base_name}-gap-fill'
-
-        return HybridAbstraction(
-            name=name,
-            source_domains=(gap.domain,),
-            source_primitives=gap.related_primitives,
-            description=f'Gap-filling abstraction for: {gap.description}',
-            novelty=novelty,
-            utility=utility,
-            feasibility=feasibility,
-            quality=quality,
-        )
+        self._snapshots.append(snapshot)
+        if len(self._snapshots) > self._max_snapshots:
+            del self._snapshots[0]
+        for iso in isos:
+            self._emit('isomorphism:found', {'isomorphism': iso})
+        for gap in gaps:
+            self._emit('gap:identified', {'gap': gap})
+        for ab in abstractions:
+            self._emit('abstraction:generated', {'abstraction': ab})
+        self._emit('synthesis:complete', {'snapshot': snapshot})
+        return snapshot
 
     # -- Queries -------------------------------------------------------------
 
     def isomorphisms(self) -> List[Isomorphism]:
-        """Return all detected isomorphisms."""
+        """What the last find_isomorphisms() or synthesize() found."""
         return list(self._isomorphisms)
 
     def gaps(self) -> List[SynthesisGap]:
-        """Return all detected gaps."""
+        """What the last identify_gaps() or synthesize() found."""
         return list(self._gaps)
 
-    def abstractions(
-        self,
-        min_quality: Optional[AbstractionQuality] = None,
-    ) -> List[HybridAbstraction]:
-        """Return generated abstractions, optionally filtered by quality.
+    def abstractions(self) -> List[HybridAbstraction]:
+        """What the last generate_abstractions() or synthesize() kept."""
+        return list(self._abstractions)
 
-        Args:
-            min_quality: If provided, only return abstractions at or above
-                this quality tier (HIGH > MEDIUM > LOW).
-
-        Returns:
-            List of matching abstractions.
-        """
-        if min_quality is None:
-            return list(self._abstractions)
-
-        quality_order = {
-            AbstractionQuality.LOW: 0,
-            AbstractionQuality.MEDIUM: 1,
-            AbstractionQuality.HIGH: 2,
-        }
-        min_rank = quality_order[min_quality]
-        return [
-            a for a in self._abstractions
-            if quality_order[a.quality] >= min_rank
-        ]
+    def snapshots(self) -> List[SynthesisSnapshot]:
+        """The snapshots kept, oldest first: the newest max_snapshots."""
+        return list(self._snapshots)
 
     def status(self) -> SynthesizerStatus:
-        """Return current synthesizer status."""
+        """The counts."""
         return SynthesizerStatus(
-            domains_loaded=len(self._domains),
-            isomorphisms_found=len(self._isomorphisms),
-            gaps_detected=len(self._gaps),
-            abstractions_generated=len(self._abstractions),
+            domains=len(self._domains),
+            isomorphisms=len(self._isomorphisms),
+            gaps=len(self._gaps),
+            abstractions=len(self._abstractions),
+            snapshots=len(self._snapshots),
         )
 
     # -- Events --------------------------------------------------------------
 
     def on(self, event: str, fn: Callable[..., Any]) -> Callable[[], None]:
-        """Subscribe to a synthesizer event.
-
-        Args:
-            event: Event name (e.g. 'isomorphism:found', 'gap:detected').
-            fn: Callback function.
-
-        Returns:
-            Unsubscribe function.
-        """
+        """Subscribe to an event: 'domain:added', 'domain:removed', 'isomorphism:found',
+        'gap:identified', 'abstraction:generated' or 'synthesis:complete'. Returns the unsubscribe."""
         if event not in self._handlers:
             self._handlers[event] = []
         # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
-        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)  # noqa: E731
         self._handlers[event].append(entry)
 
         def unsubscribe() -> None:
@@ -633,6 +510,15 @@ class Synthesizer:
             except (ValueError, KeyError):
                 pass
         return unsubscribe
+
+    def destroy(self) -> None:
+        """Forget the domains, what was found, the snapshots and the listeners."""
+        self._domains = {}
+        self._isomorphisms = []
+        self._gaps = []
+        self._abstractions = []
+        self._snapshots = []
+        self._handlers = {}
 
 
 # -- Factory function --------------------------------------------------------
@@ -644,6 +530,7 @@ def synthesizer(config: Optional[SynthesizerConfig] = None) -> Synthesizer:
 
 __all__ = [
     'synthesizer',
+    'analyze',
     'Synthesizer',
     'SynthesizerConfig',
     'SynthesizerStatus',
@@ -652,9 +539,7 @@ __all__ = [
     'Relationship',
     'PrimitiveMapping',
     'Isomorphism',
-    'IsomorphismKind',
     'SynthesisGap',
-    'GapKind',
     'HybridAbstraction',
-    'AbstractionQuality',
+    'SynthesisSnapshot',
 ]
