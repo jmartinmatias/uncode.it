@@ -804,6 +804,7 @@ From here on each brick's findings are written down in three classes at the time
 | 642 | narrative | 10 | Python | In the new code a whole-number time too large for a float raised OverflowError. It is taken as a time. | different | B | Spec silent. | RC539 | by an independent worker probing the new code on 7 Dec 2026; then a test named `test_a_whole_number_too_large_for_a_float_is_a_time`. |
 | 643 | narrative | 10 | Python, Go | Python (chapters opened by hand, turning points, tension by the clock) and Go (episodes from sources, themes, one arc for each domain) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 27 tests replaced by 70 and Go's 25 by 31. | different | C | Decision 11. | RC540 | by an independent worker reading the three implementations on 7 Dec 2026, to write the brick's rules. |
 | 644 | narrative | 10 | spec | SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. It and the scenarios are rewritten to the code, with what was asked for and is not here listed at its end. | n/a | L | Decision 11. | RC541 | by an independent worker reading the three implementations on 7 Dec 2026, to write the brick's rules. |
+| 645 | record | 2 | lunna | `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. The search now needs the record to have the field. | different | A | The Lean definition: a record matches when it has the field with that value. | RC542 | by the comparison with the Lean definition when lunna was first run in it, 7 Dec 2026 (72 of 400 random cases); then a lunna test named `by a field no record has finds nothing, also when the value asked for is nothing`. |
 
 ## What kind of fault the reading-found ones are (24 Nov 2026)
 
@@ -852,4 +853,4 @@ Also fixed and not counted as errors, 29 Nov 2026 (a fault of the checking tools
 
 A test fixed and not counted as an error, 29 Nov 2026: the Go evolver test `TestRunExperiment_WithFlakey` raced under `-race` (its strategy counted its calls in a plain variable while the trials ran in parallel). The count is now atomic. Nothing but the test changed.
 
-Running figures, every section counted: 644 items; A 304, B 270, C 39, L 31; 541 distinct root causes.
+Running figures, every section counted: 645 items; A 305, B 270, C 39, L 31; 542 distinct root causes.

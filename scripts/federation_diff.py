@@ -9,9 +9,11 @@ to the chosen factory only; a health check makes the factories that fail degrade
 healthy) are about `Uncode.L7`'s `fdAdd`, `fdRemove`, `fdSelect`, `fdRoute` and `fdBroadcast`.
 This runs those definitions, through Lean's interpreter (proofs/lean/diff/FederationDiff.lean),
 beside the federation in Python, TypeScript and Go, on random series of operations, and compares
-every answer. Not a proof that the code is right: a check that they agree.
+every answer. The Rust and lunna federations are models of the pool (pure functions; names,
+languages, levels and domains are numbers, as in the Lean model; no factory is called): they answer
+every operation of every case. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/federation_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/federation_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
 import importlib.util
@@ -20,7 +22,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -148,6 +150,54 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def run_models(cases):
+    """The Rust and lunna federations are models of the pool: no factory builds and none is asked
+    for its status, the names that fail a health check are given. Health 0 is healthy, 1 degraded,
+    2 offline; an update that is no health check changes nothing in the model."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level7", "federation_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_federation", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-7", "federation.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    applied = lambda pool, fails: ",".join("%d:%d" % (f["name"], int(f["name"] not in fails)) for f in pool) or "-"
+    rows = []
+    for c in cases:
+        s, pool, said = c["strategy"], (), []
+        for op in c["ops"]:
+            if op[0] == "a":
+                f = {"name": op[1], "langs": tuple(op[2]), "levels": tuple(op[3]), "domain": op[4], "health": 0, "builds": 0}
+                said.append("ok" if fn("valid", c["max"], pool, f) is True else "bad")
+                pool = fn("add", c["max"], pool, f)
+            elif op[0] == "d":
+                d = fn("remove", pool, op[1])
+                pool = d["pool"]
+                said.append("true" if d["found"] is True else "false")
+            elif op[0] == "r":
+                r = {"lang": op[1], "level": op[2], "domain": op[3]}
+                chosen = fn("select", s, r, pool)
+                said.append(str(chosen["name"]) if chosen is not None else "-")
+                pool = fn("route", s, r, pool)
+            elif op[0] == "h":
+                pool = fn("check", pool, tuple(op[1]))
+                said.append(applied(pool, op[1]))
+            elif op[0] == "u":
+                said.append(applied(pool, []))
+            elif op[0] == "s":
+                said.append("%d %d %d %d %d" % (len(pool), *(sum(f["health"] == h for f in pool) for h in (0, 1, 2)), fn("total", pool)))
+            else:
+                said.append(",".join(str(f["name"]) for f in pool) or "-")
+        rows.append(" ; ".join(said))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
@@ -158,12 +208,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "federation_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "federation_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     ops = sum(len(c["ops"]) for c in cases)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
+        print("%-14s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

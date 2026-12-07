@@ -6,10 +6,11 @@ matching event in the order published (the first only when it is for one event),
 tried up to maxRetries + 1 times before the dead letter) are about `Uncode.L4.bRun`. This runs that
 definition, through Lean's interpreter (proofs/lean/diff/EventBusDiff.lean), beside the bus in
 Python, TypeScript and Go, and compares what each subscription received, in order, how many tries
-each took and whether it was delivered or dead-lettered. Not a proof that the code is right: a
-check that they agree.
+each took and whether it was delivered or dead-lettered. The models of the rules in Rust and lunna
+answer the same cases (they call no handlers: they are told how often each one fails). Not a proof
+that the code is right: a check that they agree.
 
-    python3 scripts/event_bus_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/event_bus_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 Request-reply, replay windows and history are outside the model.
 """
@@ -18,7 +19,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -82,6 +83,43 @@ def run_python(cases, bm=None):
     return [one(c) for c in cases]
 
 
+def lunna_model(level, name):
+    """The lunna interpreter and a way to call the functions of one lunna model by name."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
+
+    def fn(f):
+        def go(*args):
+            lunna.STEPS[0] = 0
+            return lunna.call(lunna.lookup(env, f, 0), list(args))
+        return go
+    return fn
+
+
+def run_models(cases):
+    """The Rust and lunna buses are the model of the rules: told how often each handler fails."""
+    out = {}
+    if shutil.which("cargo"):
+        out["rust (model)"] = rust_example("uncode-level4", "event_bus_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
+    fn = lunna_model("level-4", "event_bus")
+    expect, try_ = fn("expect"), fn("try_")
+    rows = []
+    for c in cases:
+        topics = tuple(tuple(t.split(".")) for t in c["topics"])
+        log = []
+        for j, s in enumerate(c["subs"]):
+            got = expect(tuple(s.rstrip("!").split(".")), s.endswith("!"), topics)
+            tries = [try_(c["retries"], fails(c, j, i)) for i in got]
+            log.append([(i, x["tries"], x["ok"]) for i, x in zip(got, tries)])
+        rows.append(said(c, log))
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -96,12 +134,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "event_bus_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "event_bus_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     deliveries = sum(r.count(":") for r in lean)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d deliveries)" % (lang, n - len(diffs), n, deliveries))
+        print("%-14s %d of %d cases agree with the Lean definition (%d deliveries)" % (lang, n - len(diffs), n, deliveries))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

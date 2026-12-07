@@ -50,10 +50,15 @@ pub fn live(st: &State, id: usize, t: u64) -> bool {
     st.sess.get(id).is_some_and(|s| s.open && t <= s.ends)
 }
 
+/// Is this user locked out at `t`? A login then changes nothing (Lean `t < st.lockedUntil user`).
+pub fn locked(st: &State, u: u32, t: u64) -> bool {
+    t < *st.locked_until.get(&u).unwrap_or(&0)
+}
+
 pub fn step(c: &Cfg, st: &mut State, op: &Op) {
     match *op {
         Op::Login(u, good, t) => {
-            if t < *st.locked_until.get(&u).unwrap_or(&0) {
+            if locked(st, u, t) {
                 return;
             }
             if good {
@@ -167,6 +172,9 @@ mod tests {
             let mut soon = q.clone();
             step(&three, &mut soon, &Op::Login(5, false, 109));
             assert_eq!(soon.locked_until.get(&5), Some(&116));
+            // locked: from the wrong password that reaches `max` until the lockout ends, not after
+            assert!(locked(&soon, 5, 109) && locked(&soon, 5, 115) && !locked(&soon, 5, 116) && !locked(&soon, 6, 109));
+            assert!(!locked(&q, 5, 103));
         }
     }
 }

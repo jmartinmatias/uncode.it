@@ -9,9 +9,14 @@ enough, and the mappings come most similar first) are about `Uncode.L9.trKeep`, 
 Lean's interpreter (proofs/lean/diff/TranscenderDiff.lean), beside the transcender in Python,
 TypeScript and Go, on random domains (with circles, relationships of other kinds, relationships to
 concepts that are not there, words in capitals, primitives added twice and removed) and compares
-every answer. Not a proof that the code is right: a check that they agree.
+every answer. The Rust and lunna transcenders are models (pure functions; concepts, words and
+primitives are numbers, as in the Lean model): they answer every part of every case, given what
+Lean is given, the words of each concept and the primitives registered at the end, in order. How a
+text is cut into words, and the registering itself (a name added twice, one removed and put back),
+are not theirs to answer, nor are they Lean's: this script works them out for both. Not a proof
+that the code is right: a check that they agree.
 
-    python3 scripts/transcender_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/transcender_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -19,7 +24,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
 STRICT = [(0, 1), (1, 10), (1, 4), (3, 10), (1, 3), (1, 2), (2, 3), (1, 1)]
@@ -159,6 +164,51 @@ def run_python(cases, tm=None):
     return out
 
 
+def run_models(cases):
+    """The Rust and lunna transcenders are models: they are given the case as Lean is (the words as
+    numbers, the primitives registered at the end) and answer the seven parts of the row."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level9", "transcender_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_transcender", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-9", "transcender.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    dots = lambda xs: ".".join(map(str, xs)) or "-"  # noqa: E731
+    rows = []
+    for c in cases:
+        sn, sd = c["sn"], c["sd"]
+        cs = tuple({"id": x["k"], "toks": tuple(x["toks"])} for x in c["concepts"])
+        ids = tuple(x["id"] for x in cs)
+        every = tuple({"a": r["a"], "b": r["b"]} for r in c["rels"])
+        builds = fn("keep", ids, tuple({"a": r["a"], "b": r["b"]} for r in c["rels"] if r["kind"] == "builds-on"))
+        prims = tuple({"name": n, "level": c["prims"][n]["level"], "toks": tuple(c["prims"][n]["toks"])} for n in c["live"])
+        layers = fn("layers", builds, ids)
+        maps = fn("mappings", sn, sd, prims, cs)
+        deps = {k: fn("deps", builds, k) for k in ids}
+        map_of = {m["concept"]: str(m["prim"]["name"]) for m in reversed(maps)}
+
+        def millionths(m):
+            s = fn("msim", m)
+            return (2 * s["n"] * 1000000 + s["d"]) // (2 * s["d"])
+        rows.append(" ; ".join([
+            "L " + ("|".join(dots(l) for l in layers) or "-"),
+            "U " + dots(fn("unlayered", builds, ids)),
+            "D %d" % (len(every) - len(fn("keep", ids, every))),
+            "B " + (",".join("%d=%s" % (k, dots(deps[k])) for k in ids) or "-"),
+            "M " + (",".join("%d>%d:%d" % (m["concept"], m["prim"]["name"], millionths(m)) for m in maps) or "-"),
+            "N " + dots(fn("unmapped", sn, sd, prims, cs)),
+            "I " + (",".join("%d@%d<%s>%s" % (k, i, dots(deps[k]), map_of.get(k, "-")) for i, l in enumerate(layers) for k in l) or "-"),
+        ]))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
@@ -170,6 +220,7 @@ def main():
         langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "transcender_diff_ts.ts")], ROOT, payload)
     if shutil.which("go"):
         langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "transcender_diff_go"), payload)
+    langs.update(run_models(cases))
     bad = 0
     concepts = sum(len(c["concepts"]) for c in cases)
     left = sum(0 if row.split(" ; ")[1] == "U -" else row.split(" ; ")[1].count(".") + 1 for row in lean)
@@ -177,8 +228,9 @@ def main():
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d concepts, %d of them with no layer, %d mappings)"
-              % (lang, n - len(diffs), n, concepts, left, maps))
+        note = "; given the words and the primitives registered, as Lean is" if lang.endswith("(model)") else ""
+        print("%-14s %d of %d cases agree with the Lean definition (%d concepts, %d of them with no layer, %d mappings%s)"
+              % (lang, n - len(diffs), n, concepts, left, maps, note))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

@@ -8,9 +8,11 @@ detector is dead; while open and before the reset nothing is probed; a failed re
 are about `Uncode.L4.bStep`. This runs that definition, through Lean's interpreter
 (proofs/lean/diff/BugDetectorDiff.lean), beside the bug detector in Python, TypeScript and Go, on
 one clock, through manual checks, and compares on every probe which rules alerted, which
-recovered and the health. Not a proof that the code is right: a check that they agree.
+recovered and the health. The models of the rules in Rust and lunna answer the same probes (they
+probe nothing: each reading and its time is passed in). Not a proof that the code is right: a check
+that they agree.
 
-    python3 scripts/bug_detector_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/bug_detector_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
 import os
@@ -18,7 +20,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -93,6 +95,51 @@ def run_python(cases, bm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
+def lunna_model(level, name):
+    """The lunna interpreter and a way to call the functions of one lunna model by name."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
+
+    def fn(f):
+        def go(*args):
+            lunna.STEPS[0] = 0
+            return lunna.call(lunna.lookup(env, f, 0), list(args))
+        return go
+    return fn
+
+
+def run_models(cases):
+    """The Rust and lunna bug detectors are the model of the rules: each reading and its time passed in."""
+    out = {}
+    if shutil.which("cargo"):
+        out["rust (model)"] = rust_example("uncode-level4", "bug_detector_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
+    fn = lunna_model("level-4", "bug_detector")
+    start, step = fn("start"), fn("step")
+
+    def rule(r):
+        m = mode_of(r)
+        w = m.get("window", {})
+        return {"sev": SEV[r[0]], "mode": "consec" if "consecutive" in m else "window" if w else "plain",
+                "n": m.get("consecutive", 0), "size": w.get("size", 0), "thr": w.get("threshold", 0)}
+    rows = []
+    for c in cases:
+        cfg = {"cooldown": c["cooldown"], "threshold": c["threshold"], "reset": c["reset"], "recover": c["recover"],
+               "rules": tuple(rule(r) for r in c["rules"])}
+        st, row = start(cfg), []
+        for p in c["probes"]:
+            t, r = p.split(":")
+            s = step(cfg, st, int(t), None if r == "e" else tuple(b == "1" for b in r))
+            st, o = s["st"], s["out"]
+            row.append("%s/%s/%s" % (",".join(map(str, o["alerts"])), ",".join(map(str, o["recovered"])), st["health"]) if o["probed"] else "-")
+        rows.append(" ".join(row))
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -107,12 +154,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "bug_detector_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "bug_detector_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     alerts = sum(len(s.split("/")[0].split(",")) for r in lean for s in r.split() if s != "-" and s.split("/")[0])
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d alerts)" % (lang, n - len(diffs), n, alerts))
+        print("%-14s %d of %d cases agree with the Lean definition (%d alerts)" % (lang, n - len(diffs), n, alerts))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

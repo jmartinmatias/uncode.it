@@ -234,6 +234,14 @@ pub fn remove(doms: &[Dom], id: u32) -> Vec<Dom> {
     doms.iter().filter(|x| x.id != id).cloned().collect()
 }
 
+/// Whether a domain is taken: no two primitives of one name, and every relationship between two of
+/// its primitives.
+pub fn valid(d: &Dom) -> bool {
+    let has = |n: u32| d.prims.iter().any(|p| p.name == n);
+    let once = d.prims.iter().enumerate().all(|(i, p)| !d.prims[..i].iter().any(|q| q.name == p.name));
+    once && d.rels.iter().all(|r| has(r.src) && has(r.tgt))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +275,19 @@ mod tests {
         let right = Dom { id: 4, prims: vec![prim(4, &[1, 2]), prim(5, &[3, 4, 5])], rels: vec![] };
         let all = keep(200, 20, &cands(300, &[left, right]));
         assert_eq!(all.iter().map(|q| (q.kind, q.novelty)).collect::<Vec<_>>(), vec![(Kind::Bridge, 800), (Kind::Transpose, 800), (Kind::Fusion, 700)]);
+    }
+
+    #[test]
+    fn a_domain_is_taken_or_not() {
+        let d = Dom { id: 1, prims: vec![prim(1, &[1]), prim(2, &[])], rels: vec![rel(1, 2, 1), rel(2, 2, 1)] };
+        assert!(valid(&d) && valid(&Dom { id: 2, prims: vec![], rels: vec![] }));
+        // two primitives of one name; an end that is no primitive, on either side
+        assert!(!valid(&Dom { prims: vec![prim(1, &[1]), prim(2, &[]), prim(1, &[3])], ..d.clone() }));
+        assert!(!valid(&Dom { rels: vec![rel(1, 9, 1)], ..d.clone() }));
+        assert!(!valid(&Dom { rels: vec![rel(9, 1, 1)], ..d.clone() }));
+        assert!(!valid(&Dom { id: 3, prims: vec![], rels: vec![rel(1, 1, 1)] }));
+        // every domain the many-domains test builds is one the synthesizer takes
+        assert!((0..500).all(|seed| some_doms(seed).iter().all(valid)));
     }
 
     fn some_doms(seed: u64) -> Vec<Dom> {

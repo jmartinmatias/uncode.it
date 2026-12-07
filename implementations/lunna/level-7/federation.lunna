@@ -9,6 +9,7 @@ fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i ==
 fn in_list(xs, v) = any(xs, x => x == v)
 fn valid(max, pool, f) = f.name != 0 && any(pool, g => g.name == f.name) == false && len(f.langs) > 0 && len(pool) < max
 fn add(max, pool, f) = if valid(max, pool, f) then pool + [{builds: 0, domain: f.domain, health: 0, langs: f.langs, levels: f.levels, name: f.name}] else pool
+fn remove(pool, n) = {found: any(pool, f => f.name == n), pool: filter(pool, f => f.name != n)}
 fn eligible(r, f) = f.health != 2 && in_list(f.langs, r.lang)
 fn score(s, r, f) = 10 + (if in_list(f.levels, r.level) then 10 else 0) + (if r.domain != 0 && f.domain == r.domain then if s == 2 then 40 else 20 else 0) - (if f.health == 1 then 5 else 0) - (if s == 1 then f.builds else 0)
 fn select(s, r, pool) = fold(pool, nothing, (b, f) => if eligible(r, f) && (b == nothing || score(s, r, f) > score(s, r, b)) then f else b)
@@ -30,4 +31,5 @@ law route_best(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in
 law ties_to_first(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 in let c = select(s, r, p) in c == nothing || fold(p, {before: true, ok: true}, (a, g) => if a.before == false then a else if g.name == c.name then {before: false, ok: a.ok} else {before: true, ok: a.ok && (eligible(r, g) == false || score(s, r, g) < score(s, r, c))}).ok proved "federation_route_ties_to_first"
 law domain_match_wins(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 * 2 % 3 in let c = select(s, r, p) in s == 1 || r.domain == 0 || any(p, g => eligible(r, g) && g.domain == r.domain) == false || c.domain == r.domain proved "federation_domain_match_wins"
 law route_counts(seed: Int, x: Int) = let p = pool(seed) in let r = req(nat(x)) in let s = nat(x) % 3 in total(route(s, r, p)) == total(p) + (if select(s, r, p) == nothing then 0 else 1) proved "federation_route_counts"
+law remove(seed: Int, k: Int) = let p = pool(seed) in let n = nat(k) % 6 in let d = remove(p, n) in d.found == any(p, f => f.name == n) && all(d.pool, f => f.name != n) && d.pool == filter(p, f => f.name != n) && len(d.pool) + len(filter(p, f => f.name == n)) == len(p) proved "federation_remove"
 law broadcast(seed: Int, k: Int) = let p = check(pool(seed), [nat(k) % 6]) in all(p, f => f.health == (if f.name == nat(k) % 6 then 1 else 0)) proved "federation_broadcast"

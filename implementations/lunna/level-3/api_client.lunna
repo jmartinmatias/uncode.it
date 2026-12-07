@@ -7,6 +7,15 @@ fn first(xs) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == 
 fn rest(xs) = filter(map(range(len(xs)), i => if i == 0 then nothing else nth(xs, i)), x => x != nothing)
 fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
 fn call(k, left, f, outs) = if k > 0 && k <= f then {f: f, outs: outs, result: "refused", tries: 0} else if len(outs) == 0 then {f: 0, outs: [], result: "ok", tries: 1} else let o = first(outs) in if o == "ok" then {f: 0, outs: rest(outs), result: "ok", tries: 1} else if o == "c4" then {f: 0, outs: rest(outs), result: "client", tries: 1} else if left == 0 then {f: f + 1, outs: rest(outs), result: o, tries: 1} else let r = call(k, left - 1, f + 1, rest(outs)) in {f: r.f, outs: r.outs, result: r.result, tries: r.tries + 1}
+# Joining a base URL and a path: the base's trailing slashes and the path's leading ones are dropped
+# and one slash put between them. lunna cannot cut a text, so a text is the list of its code points
+# here, as the Lean definition (aJoin) has a list of characters. 47 is "/". (Added 7 Dec 2026 for
+# scripts/api_client_diff.py: the model had the call only.)
+fn drop_slashes(xs) = fold(xs, {out: [], started: false}, (a, c) => if a.started || c != 47 then {out: a.out + [c], started: true} else a).out
+fn reversed(xs) = fold(xs, [], (a, x) => [x] + a)
+fn a_join(base, path) = reversed(drop_slashes(reversed(base))) + [47] + drop_slashes(path)
+fn slashes(n) = map(range(nat(n) % 4), i => 47)
+fn some_text(seed) = map(range(nat(seed) % 6), i => nth([97, 47, 98, 58, 47], (nat(seed) * 3 + i * 2) % 5))
 fn nat(n) = if n < 0 then 0 - n else n
 fn some_outs(seed, size) = map(range(nat(size) % 8), i => nth(["ok", "c4", "s5", "net", "tmo", "s5"], (nat(seed) * 5 + i * 3) % 6))
 
@@ -17,3 +26,6 @@ law tries_bounded(seed: Int, size: Int, k: Int, left: Int, f: Int) = call(nat(k)
 law open_refuses(seed: Int, size: Int, k: Int, left: Int) = let kk = nat(k) % 3 + 1 in call(kk, nat(left) % 4, kk, some_outs(seed, size)) == {f: kk, outs: some_outs(seed, size), result: "refused", tries: 0} proved "api_open_refuses"
 law retry_until_success(n: Int, left: Int) = let bad = map(range(nat(n) % 4), i => nth(["s5", "net", "tmo"], i % 3)) in call(0, len(bad) + nat(left) % 3, 0, bad + ["ok"]) == {f: 0, outs: [], result: "ok", tries: len(bad) + 1} proved "api_retry_until_success"
 law failure_counts_every_try(seed: Int, size: Int, k: Int, left: Int, f: Int) = let r = call(nat(k) % 4, nat(left) % 4, nat(f) % 3, some_outs(seed, size)) in transient(r.result) == false || r.f == nat(f) % 3 + r.tries proved "api_failure_counts_every_try"
+test "a base and a path are joined with exactly one slash" = a_join(codepoints("http://svc//"), codepoints("//x/y")) == codepoints("http://svc/x/y") && a_join(codepoints("http://svc"), codepoints("x/")) == codepoints("http://svc/x/") && a_join(codepoints("http://svc/api/"), []) == codepoints("http://svc/api/")
+law join_one_slash(a: Int, b: Int, i: Int, j: Int) = a_join(some_text(a) + slashes(i), slashes(j) + some_text(b)) == a_join(some_text(a), some_text(b)) proved "api_join_one_slash"
+law join_keeps_the_path(a: Int, b: Int) = let path = [120] + some_text(b) in a_join(some_text(a), path) == reversed(drop_slashes(reversed(some_text(a)))) + [47] + path proved "api_join_keeps_the_path"

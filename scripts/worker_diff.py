@@ -6,9 +6,11 @@ a kill for good) are about `Uncode.L3.wStep`. This runs that definition, through
 (proofs/lean/diff/WorkerDiff.lean), beside the worker in Python, TypeScript and Go, with tasks the
 test ends by hand (oldest running first), and checks after every event the status, how many wait,
 how many run, and how many completed, failed and were turned away.
+The worker models in Rust and lunna (the same machine as pure functions) are given the same events,
+with `begin` after each as the Lean driver does. Left out for them: the real tasks and their futures.
 Not a proof that the code is right: a check that they agree on every case tried.
 
-    python3 scripts/worker_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/worker_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 The code begins tasks by itself while there is room, so the model is given `begin` after every
 event until nothing more can begin. A killed worker reports itself as stopped in the code; the
@@ -21,7 +23,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -104,6 +106,35 @@ def run_python(cases):
     return [asyncio.run(one(c)) for c in cases]
 
 
+def run_models(cases):
+    """The worker as a machine in Rust and lunna: no task is run, an event says how one ends."""
+    out = {}
+    if shutil.which("cargo"):
+        printed = rust_example("uncode-level3", "worker_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = [l.split(" ") for l in printed.split("\n")[:len(cases)]]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_wd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "worker.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    fixed = {"start": {"kind": "start"}, "stop": {"kind": "stop"}, "kill": {"kind": "kill"},
+             "ok": {"kind": "finish", "ok": True}, "fail": {"kind": "finish", "ok": False}}
+    rows = []
+    for c in cases:
+        w, row = fn("w_new")(), []
+        for e in c["events"]:
+            lunna.STEPS[0] = 0
+            w = fn("step")(c["limit"], w, fixed.get(e) or {"kind": "submit", "task": int(e[1:])})
+            for _ in range(c["limit"] + 1):
+                w = fn("step")(c["limit"], w, {"kind": "begin"})
+            status = "stopped" if w["status"] == "killed" else w["status"]  # as the code reports it
+            row.append("%s/%d/%d/%d/%d/%d" % (status, len(w["queue"]), w["active"], w["completed"], w["failed"], w["rejected"]))
+        rows.append(row)
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -118,12 +149,14 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "worker_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "worker_diff_go"), cases)
+    models = run_models(cases)
+    langs.update(models)
     events = sum(len(c["events"]) for c in cases)
     bad = 0
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d events)" % (lang, n - len(diffs), n, events))
+        print("%-14s %d of %d cases agree with the Lean definition (%d events%s)" % (lang, n - len(diffs), n, events, "; no task is run" if lang in models else ""))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", " ".join(lean[i]))

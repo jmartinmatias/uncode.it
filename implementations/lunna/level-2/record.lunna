@@ -23,7 +23,7 @@ fn last_when(log) = fold(log, "", (acc, link) => if is_record(link.entry) then l
 fn add(log, r) = if !is_record(r) then fail("record: not a record") else if compare(r.when, last_when(log)) < 0 then fail("record: time goes backwards") else append(log, r)
 fn scan(log) = fold(log, {at: 0, last: "", reason: ""}, (s, link) => if s.reason != "" then s else if !is_record(link.entry) then {at: s.at, last: s.last, reason: "not a record"} else if compare(link.entry.when, s.last) < 0 then {at: s.at, last: s.last, reason: "time goes backwards"} else {at: s.at + 1, last: link.entry.when, reason: ""})
 fn check(log) = let b = first_broken(log) in let s = scan(log) in if b >= 0 && (s.reason == "" || b <= s.at) then {at: b, ok: false, reason: "broken link"} else if s.reason != "" then {at: s.at, ok: false, reason: s.reason} else {at: -1, ok: true, reason: ""}
-fn by(log, field, value) = filter(records(log), r => get(r, field, nothing) == value)
+fn by(log, field, value) = filter(records(log), r => has(r, field) && get(r, field, nothing) == value)
 # When the log holds entries that are not records, the receipt says how many are records (6 Dec 2026: it
 # gave no sign of them). A log of records only has no such field, so its receipt hashes as before.
 fn receipt(log) = let rs = records(log) in let f = if len(rs) == 0 then nothing else first_when(log) in let t = if len(rs) == 0 then nothing else last_when(log) in if len(rs) == len(log) then {count: len(log), from: f, head: head(log), to: t} else {count: len(log), from: f, head: head(log), records: len(rs), to: t}
@@ -63,3 +63,6 @@ test "the last record is found behind entries that are not records" = let log = 
 # A lone surrogate cannot be written in this file (the formatter cannot save one), so the refusal itself
 # is tested from implementations/python/level-2/record/test_record.py, which runs this file; here, the rule.
 test "a lone surrogate is a code point from D800 to DFFF, and text without one is valid Unicode" = lone(55296) && lone(56320) && lone(57343) && !lone(55295) && !lone(57344) && valid_unicode({k: ["pay 😀 �", pair(1, "x")]}) && is_record(make("a", "pay 😀 �", "r", "2026-11-22T10:00:00Z", {note: ["x"]}))
+# Found by scripts/record_diff.py (7 Dec 2026): by read a field that is not there as nothing, so asking for nothing
+# in a field no record has gave back every record; the other four languages give none.
+test "by a field no record has finds nothing, also when the value asked for is nothing" = by(demo, "extra", nothing) == [] && by(demo, "0", nothing) == [] && by(demo, "detail", nothing) == [r2]

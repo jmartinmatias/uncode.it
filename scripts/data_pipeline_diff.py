@@ -7,9 +7,11 @@ exactly the failed records; with deduplication no record goes in twice; a loaded
 of the stages; a record a stage drops is not loaded) are about `Uncode.L4.dStep`. This runs that
 definition, through Lean's interpreter (proofs/lean/diff/DataPipelineDiff.lean), beside the data
 pipeline in Python, TypeScript and Go, and compares what was loaded and in what order, the dead
-letter, and the counts. Not a proof that the code is right: a check that they agree.
+letter, and the counts. The models of the rules in Rust and lunna answer the same cases (their
+stages and their load are the three kinds of the Lean definition, as values, not functions passed
+in). Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/data_pipeline_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/data_pipeline_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
 import os
@@ -17,7 +19,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -86,6 +88,40 @@ def run_python(cases, dm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
+def lunna_model(level, name):
+    """The lunna interpreter and a way to call the functions of one lunna model by name."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
+
+    def fn(f):
+        def go(*args):
+            lunna.STEPS[0] = 0
+            return lunna.call(lunna.lookup(env, f, 0), list(args))
+        return go
+    return fn
+
+
+def run_models(cases):
+    """The Rust and lunna data pipelines are the model of the rules: stages and the load as values."""
+    out = {}
+    if shutil.which("cargo"):
+        out["rust (model)"] = rust_example("uncode-level4", "data_pipeline_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
+    run = lunna_model("level-4", "data_pipeline")("run")
+    kinds = {"a": "add", "k": "keep", "f": "fail"}
+    rows = []
+    for c in cases:
+        cfg = {"dedup": c["dedup"], "load_mod": c["loadMod"], "policy": c["policy"],
+               "stages": tuple({"kind": kinds[s[0]], "n": int(s[1:])} for s in c["stages"])}
+        st = run(cfg, tuple(c["records"]))
+        rows.append(said(st["loaded"], st["dead"], st["processed"], st["failed"], st["skipped"]))
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -100,6 +136,7 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "data_pipeline_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "data_pipeline_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     failures = sum(int(r.split("|")[2].split()[1]) for r in lean)
     for lang, got in langs.items():
@@ -107,7 +144,7 @@ def main():
         cut = (lambda r: r.rsplit(" ", 1)[0]) if lang == "typescript" else (lambda r: r)
         diffs = [i for i in range(n) if got[i] != cut(lean[i])]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d failed records)" % (lang, n - len(diffs), n, failures))
+        print("%-14s %d of %d cases agree with the Lean definition (%d failed records)" % (lang, n - len(diffs), n, failures))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

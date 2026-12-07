@@ -49,6 +49,104 @@ pub fn run_if(now: bool, at: (State, u32), call: &Try) -> (State, u32) {
     if now { step_try(at, call) } else { at }
 }
 
+/// Where one request of a key stands, as the toolbox's history shows it: the keeper's states, and
+/// `Denied` for a request a person refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Waiting,
+    Allowed,
+    Denied,
+    Started,
+    Done,
+    Failed,
+}
+
+impl From<State> for Status {
+    fn from(s: State) -> Status {
+        match s {
+            State::Waiting => Status::Waiting,
+            State::Allowed => Status::Allowed,
+            State::Started => Status::Started,
+            State::Done => Status::Done,
+            State::Failed => Status::Failed,
+        }
+    }
+}
+
+/// A tool: whether it may be asked again under its key, and whether its rule needs an approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tool {
+    pub rep: bool,
+    pub gated: bool,
+}
+
+/// What can happen to one key: a call (whether the tool's `only_if` says yes now, the tool's tries
+/// and how each would go, whether the process dies while it runs), a person approving, denying or
+/// resolving the newest request, or asking once more after a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ev {
+    Call { now: bool, limit: i64, outs: Vec<bool>, dies: bool },
+    Approve,
+    Deny,
+    Resolve { ok: bool },
+    Retry,
+}
+
+/// A new request: waiting for an approval, or allowed at once.
+pub fn fresh(t: Tool) -> Status {
+    if t.gated { Status::Waiting } else { Status::Allowed }
+}
+
+fn set_last(mut rs: Vec<Status>, s: Status) -> Vec<Status> {
+    rs.pop();
+    rs.push(s);
+    rs
+}
+
+/// Run the newest request if it is allowed and the tool may be used now: the keeper's act with tries.
+fn run_newest(now: bool, call: &Try, rs: Vec<Status>, n: u32) -> (Vec<Status>, u32) {
+    if rs.last() == Some(&Status::Allowed) && now {
+        let (state, n) = run_if(now, (State::Allowed, n), call);
+        (set_last(rs, state.into()), n)
+    } else {
+        (rs, n)
+    }
+}
+
+/// One whole call or answer on one key, as the code does it (Lean `tStep`): the requests filed
+/// under the key, oldest first, and how often the tool was attempted. A call asks (a request is
+/// filed only if the key has none), asks again if the tool is repeatable and the newest was left
+/// started (writing nothing when the tool may not be used now), then runs the newest if allowed.
+pub fn step(t: Tool, (rs, n): (Vec<Status>, u32), e: &Ev) -> (Vec<Status>, u32) {
+    let newest = rs.last().copied();
+    match e {
+        Ev::Call { now, limit, outs, dies } => {
+            let call = Try::Act { limit: *limit, outs: outs.clone(), dies: *dies };
+            let rs = if rs.is_empty() { vec![fresh(t)] } else { rs };
+            if t.rep && rs.last() == Some(&Status::Started) {
+                if *now {
+                    let mut again = set_last(rs, Status::Failed);
+                    again.push(fresh(t));
+                    run_newest(*now, &call, again, n)
+                } else {
+                    (rs, n)
+                }
+            } else {
+                run_newest(*now, &call, rs, n)
+            }
+        }
+        Ev::Approve if newest == Some(Status::Waiting) => (set_last(rs, Status::Allowed), n),
+        Ev::Deny if newest == Some(Status::Waiting) => (set_last(rs, Status::Denied), n),
+        Ev::Resolve { ok } if newest == Some(Status::Started) => (set_last(rs, if *ok { Status::Done } else { Status::Failed }), n),
+        Ev::Retry if t.rep && newest == Some(Status::Failed) => {
+            let mut rs = rs;
+            rs.push(fresh(t));
+            (rs, n)
+        }
+        _ => (rs, n),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +237,60 @@ mod tests {
             // toolbox_refused_now_runs_nothing: still allowed, tries unused, however often it is called
             assert_eq!((0..5).fold((State::Allowed, 2), |s, _| run_if(false, s, &call)), (State::Allowed, 2));
         }
+    }
+
+    #[test]
+    fn a_whole_call_keeps_one_request_open_and_tries_nothing_while_refused_or_waiting() {
+        let call = |now, limit, dies| Ev::Call { now, limit, outs: vec![false, true], dies };
+        let kinds = [
+            call(true, 2, false),
+            call(true, 1, false),
+            call(true, 2, true),
+            call(false, 2, false),
+            Ev::Approve,
+            Ev::Deny,
+            Ev::Resolve { ok: true },
+            Ev::Resolve { ok: false },
+            Ev::Retry,
+        ];
+        for (rep, gated) in [(false, false), (false, true), (true, false), (true, true)] {
+            let t = Tool { rep, gated };
+            for code in 0..9usize.pow(5) {
+                let mut s = (vec![], 0u32);
+                for i in 0..5 {
+                    let e = &kinds[code / 9usize.pow(i) % 9];
+                    let before = s.clone();
+                    s = step(t, s, e);
+                    // toolbox_call_keeps_one_open: every request but the newest is closed as failed
+                    assert!(s.0[..s.0.len().saturating_sub(1)].iter().all(|x| *x == Status::Failed));
+                    // toolbox_call_one_request_per_key
+                    assert!(rep || s.0.len() <= 1);
+                    match e {
+                        // toolbox_call_refused_now_tries_nothing, toolbox_call_waiting_tries_nothing
+                        Ev::Call { now, .. } => {
+                            if !now || before.0.last() == Some(&Status::Waiting) {
+                                assert_eq!(s.1, before.1);
+                            }
+                        }
+                        // toolbox_retry_only_after_a_failure
+                        Ev::Retry => {
+                            let mut want = before.clone();
+                            if rep && before.0.last() == Some(&Status::Failed) {
+                                want.0.push(fresh(t));
+                            }
+                            assert_eq!(s, want);
+                        }
+                        _ => assert_eq!(s.1, before.1),
+                    }
+                }
+            }
+        }
+        // a call left started by a death is closed and asked again, and the new request runs
+        let t = Tool { rep: true, gated: false };
+        let died = step(t, (vec![], 0), &call(true, 2, true));
+        assert_eq!(died, (vec![Status::Started], 2));
+        assert_eq!(step(t, died.clone(), &call(false, 2, false)), died);
+        assert_eq!(step(t, died, &call(true, 2, false)), (vec![Status::Failed, Status::Done], 4));
     }
 
     #[test]
