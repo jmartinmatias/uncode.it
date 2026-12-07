@@ -222,7 +222,7 @@ five gaps that matter most to a user, from [catalog/improving.md](catalog/improv
 1. It cannot be installed from a registry.
 2. 13 bricks have no comparison with their Lean definition, and no proof reads the code of any.
 3. A keeper log is one file that grows without end.
-4. The first measurement (`reports/measurements/`) was made on a busy machine and is to be run again; it shows a keeper request growing with the length of the log.
+4. Measured on one machine (`reports/measurements/`): a keeper request takes about 0.2 to 0.4 s at 10 000 records and 2 to 5 s at 100 000, because every call loads, checks and rewrites the whole log. Nothing is measured on a second machine or beyond 100 000 records.
 5. Levels 6 to 10 have no user outside this repository.
 
 ## Contributing

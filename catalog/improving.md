@@ -72,20 +72,21 @@ entries costs time that grows with n squared. Nothing rolls the log over.
 `verify/` follow the link from one file to the next, and the cost of an append is measured and
 stated. The design is chosen (decision 2 in `CHANGELOG.md`) and not started.
 
-## 6. The first measurement is not one to trust yet
+## 6. Measured on one machine only
 
-Item 5 says the log gets slow. How slow? That is a question with a number for an answer, and the
-number is not yet one to trust.
+Item 5 says the log gets slow. How slow? That is a question with a number for an answer, and since
+7 Dec 2026 there is one, from one machine.
 
 **Today.** `scripts/measure.py` times chain, gate, keeper, toolbox and `verify/` by log length in
-Python, TypeScript and Go. Its first run, `reports/measurements/2026-12-07.md`, was made on a busy
-machine and is to be run again, at lengths up to 100 000. It shows every keeper call loading,
-checking and rewriting the whole log, so a request grows with the length of the log. No sheet
-states a speed yet.
+Python, TypeScript and Go. `reports/measurements/2026-12-07.md` was made on a quiet machine, at lengths up to
+100 000. Every keeper call loads, checks and rewrites the whole log, so a request grows in step
+with the length of the log: about 0.2 to 0.4 s at 10 000 records and 1.8 s (TypeScript), 2.4 s
+(Go) and 4.8 s (Python) at 100 000. A toolbox call at 100 000 records took 17 s in TypeScript and
+42 s in Python. No sheet states a speed yet.
 
 **Done when.** One script measures, per language, the cost of a gate request, a keeper save and a
-toolbox call, at log lengths of 100, 10 000 and 1 000 000, on a quiet machine, and the numbers are written to the
-sheets with the machine and the date.
+toolbox call, at log lengths of 100, 10 000 and 1 000 000, on more than one machine, and the numbers are written
+to the sheets with the machine and the date. The first two lengths are done; 1 000 000 is not.
 
 ## 7. The gate proves who approved, not who asked
 
