@@ -1,0 +1,126 @@
+# Use cases for agentic systems
+
+What the bricks are good for today when a program acts on its own: an agent that calls tools, a
+bot that ships a release, a worker that runs jobs. Ordered by value for the effort, with the
+order to adopt them in at the end. Each case says what you get, what is proved, what is only
+tested, and where it stops.
+
+The strongest part of the library is one column of nine bricks, the audit trail: hash, valid-text,
+chain, signature, record, gate, keeper, toolbox, kept-machine. Cases 1 to 3 are that column. It is
+the part with outside users, the most review, and the most rules.
+
+## 1. Every tool call goes through a gate
+
+**The problem.** An agent decides to run a tool. Nothing between the decision and the effect checks
+whether it was allowed, whether someone approved it, or whether it already ran.
+
+**What you use.** [toolbox](bricks/097-toolbox.md) on a [keeper](bricks/095-keeper.md) log, which
+holds a [gate](bricks/094-gate.md).
+
+**What you get.**
+- A tool runs only when its rule allows it. A rule can demand an approval from someone other than the asker.
+- A tool runs at most once for a request, across crashes and restarts, and across several processes on one log.
+- Every request, approval, denial and outcome is a record in a log that shows any later edit.
+
+**Proved, on a model.** The gate's rules (an action is allowed only by its rule, an approval is real,
+an action completes once) and the toolbox's whole call (one request for a key, a retry only after a
+failure, nothing tried while refused or waiting). See the sheets for the theorem names.
+
+**Tested, not proved.** The code in each language, against those rules, and compared with the Lean
+definitions on random cases in five languages.
+
+**Start from.** `examples/agent-harness/`: a supervised agent written against the installed Python
+package by an outside user, with a list of what it still had to write itself.
+
+**Where it stops.** One writer at a time on a log, held by a lock file. The log is one file on one
+machine or a shared folder; there is no server. A request is not signed, so with keys the log proves
+who approved, not who asked.
+
+## 2. A workflow that is where it was after a restart
+
+**The problem.** A multi-step job dies halfway. On restart it either repeats a step that already had
+an effect, or loses its place.
+
+**What you use.** [kept-machine](bricks/096-kept-machine.md), with the toolbox for the steps that
+act on the outside world.
+
+**What you get.** A state machine whose only state is the log. A new process that opens the same log
+finds the machine where the last one left it. Tools can be bound to a stage, and a tool's outcome
+moves the workflow exactly once.
+
+**Start from.** `examples/release-bot/`: a bot that ships a version, with a publish that needs a
+signed approval. Its test kills it at random moments and runs two bots on one log.
+
+**Where it stops.** The log grows without bound; a keeper that continues in a new file once its log
+is long is decided and not built.
+
+## 3. A log someone else can check without trusting you
+
+**The problem.** You say your agent only did what it was allowed to. The other side has no way to
+check that except by trusting your program.
+
+**What you use.** [record](bricks/093-record.md) on [chain](bricks/091-chain.md) with
+[signature](bricks/092-signature.md), and `verify/verify.sh`.
+
+**What you get.** `verify/verify.sh <log.json> <rules.json> --head <stamp>` checks a gate log again
+with three separate programs (Python, TypeScript, Go) that must agree. It needs no access to the machine that wrote the log, no secret key, and none of that machine's code. Whoever holds the head of a
+log holds its whole history: a changed entry, a removed entry or a reordered one shows.
+
+**Where it stops.** The proofs assume the hash does not collide. Signature is checked against the
+official test vectors; it is not proved. `verify/README.md` says exactly what "verified" means.
+
+## 4. Calls to models and tools that fail in known ways
+
+**The problem.** A call to a model or an API times out, fails, or is rate limited, and each caller
+handles that by hand, each a little differently.
+
+**What you use.** [retry](bricks/032-retry.md), [timeout](bricks/037-timeout.md),
+[fallback](bricks/020-fallback.md), [circuit-breaker](bricks/040-circuit-breaker.md),
+[throttle](bricks/036-throttle.md), and [fetcher](bricks/042-fetcher.md) or
+[api-client](bricks/054-api-client.md), which combine them.
+
+**What you get.** Small functions with stated edge behaviour: how many attempts are made, which error
+comes out, how long is waited in total. The same behaviour in TypeScript, Python and Go.
+
+**Where it stops.** In the proofs time is a number, not a clock. The Rust and lunna versions of the
+timing bricks are that model, not a working timer.
+
+**Why it is here.** It is the cheapest case to adopt: one import, no log, no keys.
+
+## 5. The same ideas as prompts
+
+**What you use.** `implementations/reasoning/level-N/<name>/pattern.md`: each brick written as a
+pattern for a person or a model to think with. `examples/system-prompt/` shows a set of them as a
+system prompt.
+
+**Where it stops.** This is prose. Nothing checks that a model follows it. Two of the level 10
+pattern files still describe an earlier design.
+
+## 6. Agents written in a language where a tool call cannot skip the gate
+
+**What you use.** nolo, `implementations/nolo/`, described in `specs/nolo/`. Every tool call of a
+nolo program goes through the gate; there is no other way to call one.
+
+**Where it stops.** A language of its own, with one runner, written in Python.
+
+## The order to adopt them in
+
+| Step | Case | Cost | What it gives |
+|---|---|---|---|
+| 1 | 4, failure handling | an import | fewer hand-written retry loops; a first look at how the bricks read |
+| 2 | 1, the gate under one tool | a log file and a rule table | the riskiest tool is approved, logged and run once |
+| 3 | 1, every tool | the toolbox | one place where the agent's actions are decided |
+| 4 | 2, the workflow | the kept-machine | restarts repeat nothing |
+| 5 | 3, the outside check | keys and `verify.sh` | someone else can check the log |
+
+Each step leaves the earlier ones as they are. Stop where the value stops for you.
+
+## What does not scale yet
+
+- **Throughput.** The keeper lets one writer in at a time and rewrites the log file on a save. It is
+  built for approvals and effects, not for request traffic. Its speed has not been measured for this page.
+- **Size.** One log, one file. See case 2.
+- **Reach.** Nothing is on npm, PyPI or a Go proxy. You start from a checkout or a built package file.
+- **Levels 6 to 10.** They have code, specs, proved rules and tests, and no user. Their scores and
+  similarity measures are heuristics, and their specs say so. Treat them as designs to try, not as
+  parts to depend on.

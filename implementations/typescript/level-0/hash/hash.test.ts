@@ -75,5 +75,30 @@ test('two keys that become the same text are refused', () => {
   try { hash({ '\ud800': 1, '\udfff': 2 }); return false; } catch (e) { return e instanceof TypeError; }
 });
 
+// 7 Dec 2026: a value nested deeper than 200 lists and objects is refused (the vectors are the same
+// in Python and Go). There was no limit: a few thousand levels down the stack overflowed.
+const nested = (depth: number, leaf: unknown = 'a', obj = false): unknown => {
+  let v = leaf;
+  for (let i = 0; i < depth; i++) v = obj ? { k: v } : [v];
+  return v;
+};
+const tooDeep = (v: unknown): boolean => {
+  try { hash(v); return false; } catch (e) { return e instanceof TypeError && e.message.includes('hash: a value nested deeper than 200 lists and objects'); }
+};
+test('a value nested up to the limit has a hash; the shared vectors', () =>
+  hash(nested(200)) === 'b2ed7a62a3d47f48570ff6dc5c5d731f1f9dbd31aa0956ba53b8da680e167e1b' &&
+  hash(nested(200, 'a', true)) === 'ee41e890d3f3595955b6183ae04b06d5c96dfb43a0174de07b6d7e3c086da22d' &&
+  hash(nested(199, [])) === '691dcd5da5ba0394ba9cd31027d61e7d1d78ff280457c6b10a87b1233ceae73e');
+test('a value nested deeper than the limit is refused', () =>
+  [201, 202, 480, 600, 1001, 100_000].every((depth) =>
+    [nested(depth), nested(depth, 'a', true), nested(depth, null), nested(depth - 1, [])].every(tooDeep)));
+test('a value that holds itself is refused', () => {
+  const loop: unknown[] = ['a'];
+  loop.push(loop);
+  const o: Record<string, unknown> = { a: 1 };
+  o.self = o;
+  return tooDeep(loop) && tooDeep(o);
+});
+
 console.log(`\n${passed}/${passed + failed} tests passed`);
 process.exit(failed > 0 ? 1 : 0);

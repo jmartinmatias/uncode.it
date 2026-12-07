@@ -2,7 +2,7 @@
  * valid-text — the scenarios of specs/level-0/valid-text/SCENARIOS.md and the rules proved in
  * proofs/lean/Uncode/Level0.lean (valid_text_*), on many generated texts.
  */
-import { valid, repaired, validValue } from './index';
+import { MAX_DEPTH, valid, repaired, tooDeep, validValue } from './index';
 
 let passed = 0;
 let failed = 0;
@@ -112,14 +112,14 @@ test('S4: a value is valid when every text in it is', () =>
   [null, undefined, 1.5, true, 'a', [], { k: ['a', ['b', { c: '😀' }]], n: 1 }, () => '\ud800', 10n].every((v) => validValue(v)));
 test('S4: text that is not valid is found in an item, a key and a value', () =>
   ['\ud800', ['a', ['\ud800']], { k: { 'x\ud800': 1 } }, { k: { x: '\ud800' } }, [{ a: [LO] }]].every((v) => !validValue(v)));
-test('S4: a value that holds itself is looked into once', () => {
+// Until 7 Dec 2026 such a value was looked into once and was valid when its other items were. It never
+// ends, so hash cannot take it: now it is too deep, and so not valid.
+test('S4: a value that holds itself is too deep', () => {
   const loop: unknown[] = ['a'];
   loop.push(loop);
   const o: Record<string, unknown> = { a: 1 };
   o.self = o;
-  if (!validValue(loop) || !validValue(o)) return false;
-  loop.push('\ud800');
-  return !validValue(loop);
+  return tooDeep(loop) && !validValue(loop) && tooDeep(o) && !validValue(o);
 });
 test('S4: a value used twice is not valid when its text is not', () => {
   const shared = ['\ud800'];
@@ -130,6 +130,36 @@ test('S4: a deep value is looked into all the way', () => {
   let v: unknown = '\ud800';
   for (let i = 0; i < 2000; i++) v = [v];
   return !validValue(v);
+});
+
+// S7: how deep
+const nested = (depth: number, leaf: unknown = 'a', obj = false): unknown => {
+  let v = leaf;
+  for (let i = 0; i < depth; i++) v = obj ? { k: v } : [v];
+  return v;
+};
+test('S7: within the limit the check is exact', () => // valid_text_value_checked_exact_within
+  [false, true].every((obj) => [0, 1, MAX_DEPTH - 1, MAX_DEPTH].every((depth) =>
+    !tooDeep(nested(depth, 'a', obj)) && validValue(nested(depth, 'a', obj)) && validValue(nested(depth, 1, obj)) &&
+    !validValue(nested(depth, '\ud800', obj)))) && !validValue(nested(MAX_DEPTH - 1, { 'k\udfff': 1 })));
+test('S7: beyond the limit the value is refused', () => // valid_text_value_too_deep_refused, valid_text_value_checked_cannot_miss
+  MAX_DEPTH === 200 && [false, true].every((obj) => [MAX_DEPTH + 1, MAX_DEPTH + 2, 1001, 100_000].every((depth) =>
+    (['a', '\ud800', 1, null] as unknown[]).every((leaf) => tooDeep(nested(depth, leaf, obj)) && !validValue(nested(depth, leaf, obj))))) &&
+  tooDeep(nested(MAX_DEPTH, [])) && !tooDeep(nested(MAX_DEPTH - 1, [])) && // an empty list counts
+  tooDeep(['\ud800', nested(MAX_DEPTH + 1)]) && tooDeep([nested(MAX_DEPTH + 1), '\ud800']));
+test('S7: the limit can be given', () =>
+  !tooDeep('a', 0) && tooDeep([], 0) && !tooDeep([[]], 2) && tooDeep([[[]]], 2) &&
+  !tooDeep([1, [2, [3]], { k: [4] }], 3) && tooDeep([1, [2, [3]], { k: [[4]] }], 3) &&
+  validValue([['a']], 2) && !validValue([[['a']]], 2));
+test('S7: a value that is wide or shared does not take long', () => {
+  let v: unknown = ['a'], bad: unknown = ['\ud800'], deep: unknown = 'a';
+  for (let i = 0; i < 60; i++) { v = [v, v]; bad = [bad, bad]; } // 2 ** 60 paths to the bottom, and 61 lists
+  for (let i = 0; i < MAX_DEPTH + 1; i++) deep = [deep, deep];
+  const shared = nested(MAX_DEPTH - 3); // reached first near the top and then deeper down: counted at its deepest
+  const wide: unknown[] = Array.from({ length: 200_000 }, (_, i) => i);
+  return !tooDeep(v) && validValue(v) && !validValue(bad) && tooDeep(deep) && !validValue(deep) &&
+    !tooDeep([shared, [[shared]]]) && tooDeep([shared, [[[[shared]]]]]) && tooDeep([[[[[shared]]]], shared]) &&
+    validValue(wide) && !validValue([...wide, '\udc00']);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -1,6 +1,7 @@
 package hash
 
 import (
+	"errors"
 	"math"
 	"regexp"
 	"testing"
@@ -111,5 +112,58 @@ func TestTwoKeysThatBecomeTheSameTextAreRefused(t *testing.T) {
 	}
 	if _, err := Hash(map[string]any{"a\xff": 1, "a\ufffd": 2}); err == nil {
 		t.Fatal("a key equal to another once stored must be refused")
+	}
+}
+
+func nested(depth int, leaf any, objects bool) any {
+	v := leaf
+	for i := 0; i < depth; i++ {
+		if objects {
+			v = map[string]any{"k": v}
+		} else {
+			v = []any{v}
+		}
+	}
+	return v
+}
+
+// 7 Dec 2026: a value nested deeper than 200 lists and objects is refused. There was no limit, and
+// a value that holds itself ended the process with a stack overflow.
+func TestAValueNestedUpToTheLimitHasAHash(t *testing.T) {
+	// shared vectors: the same in Python and TypeScript
+	for _, c := range []struct {
+		v    any
+		want string
+	}{{nested(200, "a", false), "b2ed7a62a3d47f48570ff6dc5c5d731f1f9dbd31aa0956ba53b8da680e167e1b"},
+		{nested(200, "a", true), "ee41e890d3f3595955b6183ae04b06d5c96dfb43a0174de07b6d7e3c086da22d"},
+		{nested(199, []any{}, false), "691dcd5da5ba0394ba9cd31027d61e7d1d78ff280457c6b10a87b1233ceae73e"}} {
+		if got, err := Hash(c.v); err != nil || got != c.want {
+			t.Errorf("got %s, %v", got, err)
+		}
+	}
+}
+
+func TestAValueNestedDeeperThanTheLimitIsRefused(t *testing.T) {
+	for _, depth := range []int{201, 202, 480, 600, 1001, 100_000} {
+		for _, v := range []any{nested(depth, "a", false), nested(depth, "a", true), nested(depth, nil, false), nested(depth-1, []any{}, false)} {
+			if _, err := Hash(v); !errors.Is(err, ErrTooDeep) {
+				t.Errorf("depth %d: %v", depth, err)
+			}
+		}
+	}
+	if ErrTooDeep.Error() != "hash: a value nested deeper than 200 lists and objects has no canonical encoding" {
+		t.Error(ErrTooDeep)
+	}
+}
+
+func TestAValueThatHoldsItselfIsRefused(t *testing.T) {
+	loop := []any{"a", nil}
+	loop[1] = loop
+	held := map[string]any{"a": 1}
+	held["self"] = held
+	for _, v := range []any{loop, held} {
+		if _, err := Hash(v); !errors.Is(err, ErrTooDeep) {
+			t.Errorf("%v", err)
+		}
 	}
 }

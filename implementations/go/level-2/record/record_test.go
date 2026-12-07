@@ -259,3 +259,88 @@ func TestTextThatIsNotValidUnicodeIsRefused(t *testing.T) {
 		t.Fatalf("valid text was refused: %v", err)
 	}
 }
+
+func nested(depth int, leaf any, objects bool) any {
+	v := leaf
+	for i := 0; i < depth; i++ {
+		if objects {
+			v = map[string]any{"k": v}
+		} else {
+			v = []any{v}
+		}
+	}
+	return v
+}
+
+// 7 Dec 2026: how deep the detail may be.
+func TestDetailUpToTheLimitIsRecordedAndChecksOut(t *testing.T) {
+	if MaxDetailDepth != 198 {
+		t.Fatalf("MaxDetailDepth is %d", MaxDetailDepth)
+	}
+	for _, objects := range []bool{false, true} {
+		for _, depth := range []int{MaxDetailDepth - 1, MaxDetailDepth} {
+			r := mk(t, "a", "x", "r", t5, nested(depth, "a", objects))
+			log, _ := demo(t)
+			log, err := Add(log, r)
+			if err != nil || !r.Valid() || Verify(log) != (Check{true, -1, ""}) || len(By(log, "detail", nested(depth, "a", objects))) != 1 {
+				t.Errorf("detail %d deep: %v, %+v", depth, err, Verify(log))
+			}
+			if _, err := Make("a", "x", "r", t5, nested(depth, "\xff", objects)); !errors.Is(err, ErrNotUnicode) {
+				t.Errorf("text that is not valid %d levels down: %v", depth, err)
+			}
+			if (Record{"a", "x", "r", t5, nested(depth, "\xff", objects)}).Valid() {
+				t.Errorf("text that is not valid %d levels down is a record", depth)
+			}
+		}
+	}
+	// shared vector: the same in Python and TypeScript
+	log, err := Add(chain.Empty(), mk(t, "a", "x", "r", t0, nested(MaxDetailDepth, "a", false)))
+	if err != nil || chain.Head(log) != "ec4769db9ef80c12d7b6f5a9cc9c9b8fe2db5c0dcf5e1a8eb683cf2cf58532d7" {
+		t.Errorf("shared vector: %v, %s", err, chain.Head(log))
+	}
+}
+
+// Text that is not valid was taken when it lay more than 1000 levels down, and Python stopped with a
+// bare RecursionError on valid detail about 490 levels deep.
+func TestDetailDeeperThanTheLimitIsRefused(t *testing.T) {
+	if ErrTooDeep.Error() != "record: detail nested deeper than 198 lists and objects cannot be recorded" {
+		t.Error(ErrTooDeep)
+	}
+	for _, depth := range []int{199, 200, 201, 480, 600, 1001, 100_000} {
+		for _, objects := range []bool{false, true} {
+			for _, leaf := range []any{"a", "\xff", 1} {
+				detail := nested(depth, leaf, objects)
+				if _, err := Make("a", "x", "r", t5, detail); !errors.Is(err, ErrTooDeep) {
+					t.Errorf("depth %d: Make gave %v", depth, err)
+				}
+				x := Record{"a", "x", "r", t5, detail}
+				log, _ := demo(t)
+				if _, err := Add(log, x); x.Valid() || !errors.Is(err, ErrNotARecord) {
+					t.Errorf("depth %d: Add gave %v", depth, err)
+				}
+				if _, err := chain.Append(log, x.Value()); err == nil {
+					t.Errorf("depth %d: the chain sealed it", depth)
+				}
+				slipped := append(log[:len(log):len(log)], chain.Link{Entry: x.Value(), Prev: chain.Head(log), Seal: "0"})
+				if c := Verify(slipped); c.Ok || c.At != 3 {
+					t.Errorf("depth %d: Verify gave %+v", depth, c)
+				}
+				if rc := ReceiptOf(slipped); rc.Records != 3 || len(By(slipped, "who", "a")) != 0 {
+					t.Errorf("depth %d: receipt %+v", depth, rc)
+				}
+			}
+		}
+	}
+}
+
+// Detail that holds itself passed Make, and Add then ended the process with a stack overflow.
+func TestDetailThatHoldsItselfIsRefused(t *testing.T) {
+	loop := []any{"a", nil}
+	loop[1] = loop
+	if _, err := Make("a", "x", "r", t5, loop); !errors.Is(err, ErrTooDeep) {
+		t.Errorf("Make gave %v", err)
+	}
+	if _, err := Add(chain.Empty(), Record{"a", "x", "r", t5, loop}); !errors.Is(err, ErrNotARecord) {
+		t.Errorf("Add gave %v", err)
+	}
+}

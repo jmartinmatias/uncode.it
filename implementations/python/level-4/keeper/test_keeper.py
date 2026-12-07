@@ -1263,7 +1263,7 @@ def test_the_folder_is_synced_after_a_rename_and_slips_and_notes_are_synced(path
     del synced[:]
     inbox = tmp_path / "inbox"
     k.submit(str(inbox), "agent:a", "note", "notes", at=T[0])
-    assert synced == ["file", "folder"]
+    assert synced == ["folder", "file", "folder"]  # 8 Dec 2026: the inbox is new, so the folder above it is synced first
     (inbox / "0000.json").write_text("not a slip")
     del synced[:]
     k.ingest(path, RULES, str(inbox), accept=lambda slip: "not today", at=T[1])

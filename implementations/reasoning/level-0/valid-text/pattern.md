@@ -33,6 +33,7 @@ A registry receives names typed on old terminals. Some arrive with a character t
 - Mending in pieces: half of a pair mended here and the other half there gives a different result from mending the whole
 - Forgetting that mending merges: treating two inputs as different when, once mended, they are the same
 - Checking only the surface: the broken part sits inside a list inside a list
+- Looking only so far down and taking the rest on trust: what is too deep to check is refused, not passed
 
 ## Composes With
 - **hash**: the fingerprint is taken of the repaired form, so a text and its repair have one fingerprint

@@ -90,12 +90,14 @@ The model is any command that reads a prompt on stdin and prints its answer (for
 `claude -p`), given with --model-cmd or the NOLO_MODEL_CMD variable. Zero dependencies.
 """
 import datetime
+import errno
 import hashlib
 import importlib.util
 import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -126,6 +128,80 @@ EXTRA = {
 }
 for _n, (_f, _a) in EXTRA.items():
     lunna.BUILTINS[_n] = lunna.Builtin(_f, _a, _n)
+
+
+# ---------------------------------------------------------------- what nolo puts on disk
+# The storage contract is specs/level-neg2/STORAGE.md: write a new file, sync it, rename it to the
+# name, sync the folder.
+
+# What the sync of a folder answers on a system that cannot sync a folder at all.
+NO_FOLDER_SYNC = {errno.EINVAL, errno.EBADF, errno.ENOTSUP, errno.EOPNOTSUPP}
+
+
+def sync_dir(folder):
+    """Put a folder's names on disk. (8 Dec 2026: every failure was dropped, so a save whose
+    folder could not be put on disk returned as done. Now a failure is raised, as an OSError,
+    and nothing is done only where the system cannot sync a folder at all, which is exactly: on
+    Windows, the folder cannot be opened for reading (a permission error); on any system, the
+    sync itself answers EINVAL, EBADF, ENOTSUP or EOPNOTSUPP. The keeper has the same rule.)"""
+    try:
+        fd = os.open(folder or ".", os.O_RDONLY)
+    except PermissionError:
+        if os.name == "nt":
+            return
+        raise
+    try:
+        os.fsync(fd)
+    except OSError as err:
+        if err.errno not in NO_FOLDER_SYNC:
+            raise
+    finally:
+        os.close(fd)
+
+
+def write_file(path, text):
+    """Put text at path in the four steps of a save: a new file beside it, synced, renamed to the
+    name, the folder synced. (8 Dec 2026: `format` and `edit` wrote over the source file itself,
+    so a crash while they wrote could leave it cut.) The new file gets the mode of the old one.
+    A path that is a link is followed, as before: the file it points to is the one replaced."""
+    real = os.path.realpath(path) if os.path.islink(path) else path
+    try:
+        mode = stat.S_IMODE(os.stat(real).st_mode)
+    except OSError:
+        mode = None
+    tmp = f"{real}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+    try:
+        with open(tmp, "x", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            if mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    settle(real)
+
+
+def in_place(message):
+    """An error that says a file was written and is not known to be on disk: it is in place, a
+    reader sees it, and a power cut may still take it back."""
+    err = LunnaError(message)
+    err.in_place = True
+    return err
+
+
+def settle(path):
+    """Sync the folder of path after path was put into it; when that fails, say so."""
+    try:
+        sync_dir(os.path.dirname(os.path.abspath(path)))
+    except OSError as err:
+        raise in_place(f"{path} is in place, but its folder could not be synced ({err.strerror or err}): "
+                       "it is not known to survive a power cut") from None
 
 
 class Model:
@@ -298,14 +374,7 @@ class Source:
             fh.flush()
             os.fsync(fh.fileno())  # on the disk, not only handed to it: "started" must survive a power cut
         os.replace(tmp, self.lock_path)
-        try:  # and the new name with it, where the system allows a folder to be synced
-            fd = os.open(os.path.dirname(os.path.abspath(self.lock_path)), os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        except OSError:
-            pass
+        settle(self.lock_path)  # and the new name with it (8 Dec 2026: a failure here was dropped)
 
     def compose(self, bodies):
         tests = [f'test "example {i}: {e.replace(chr(34), chr(39))}" = {e}' for i, e in enumerate(self.examples, 1)]
@@ -581,9 +650,35 @@ def cmd_keygen(path, who):
     if os.path.exists(path):
         raise LunnaError(f"{path} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(secret + "\n")
+    # (8 Dec 2026: the key was written straight into the key file and not synced, so a power cut
+    # could leave a key file that was empty or cut. Now the four steps of a save: a new file,
+    # readable by its owner only from the moment it is made, synced, then linked to the name,
+    # which fails when the name is taken and so never replaces a key, then the folder synced.)
+    mine = f"{path}.new.{os.getpid()}.{os.urandom(4).hex()}"
+    try:
+        fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(secret + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(mine, path)
+    except FileExistsError:
+        raise LunnaError(f"{path} exists; a key file is never overwritten") from None
+    finally:
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
+    try:
+        sync_dir(os.path.dirname(os.path.abspath(path)))
+    except OSError as err:
+        # Nobody has seen the public key yet: the key is taken back, so nothing is left half made.
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise LunnaError(f"cannot make a key at {path}: its folder could not be synced ({err.strerror or err}); "
+                         "the key file was removed") from None
     public = gate._signature.public_key(secret)
     return {"ok": True, "keyfile": path, "public_key": public, "declare": f'key {quote(who or "person:<name>")} = "{public}"'}
 
@@ -804,7 +899,15 @@ def make_agent(src, a, model, live, used, runs):
                         raise stop("stopped", "is allowed and would now act on the outside world. Run again with --live --allow-effects")
                     glog = gate.start(src.rules, glog, rid, when())
                     src.lock["agents"][key] = entry("started", waiting={"id": rid, "what": shown, "rule": rule})
-                    src.save()  # on disk before the command runs: a crash from here on cannot lead to a second run
+                    try:
+                        src.save()  # on disk before the command runs: a crash from here on cannot lead to a second run
+                    except LunnaError as err:
+                        if not getattr(err, "in_place", False):
+                            raise
+                        # (8 Dec 2026) "started" is written and not known to be on disk: the command
+                        # must not run, or a power cut could let it run a second time.
+                        raise in_place(f"agent {a['name']}: {shown} was not run: {err}. The lock file says it was started: "
+                                       f"nolo resolve <file> {rid[:12]} --as <who> --failed 'not run'") from None
                     outcome = run_effect(src, name, payload, rid)
                     if outcome["ok"]:
                         glog = gate.done(src.rules, glog, rid, when(), outcome["result"])
@@ -813,7 +916,12 @@ def make_agent(src, a, model, live, used, runs):
                         glog = gate.fail(src.rules, glog, rid, when(), outcome["reason"])
                         log.append(f"{shown} failed: {outcome['reason']}")
                     src.lock["agents"][key] = entry("stopped", waiting={"id": rid, "what": shown, "rule": rule})
-                    src.save()
+                    try:
+                        src.save()
+                    except LunnaError as err:
+                        if not getattr(err, "in_place", False):
+                            raise
+                        raise in_place(f"agent {a['name']}: {shown} ran and its outcome is in the lock file; {err}") from None
                     continue
                 try:
                     result = lunna.call(lunna.lookup(env, name, 0), targs)
@@ -1179,8 +1287,7 @@ def cmd_format(paths, check):
         if out != text:
             changed.append(os.path.relpath(f))
             if not check:
-                with open(f, "w", encoding="utf-8") as fh:
-                    fh.write(out)
+                write_file(f, out)
     return files, changed
 
 
@@ -1359,15 +1466,13 @@ def cmd_edit(path, ops_text, verify, model):
     _, items = formatted(before, path)
     done = apply_ops(items, ops)
     after, _ = formatted(render(items), path)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(after)
+    write_file(path, after)
     out = {"ok": True, "file": os.path.relpath(path), "changes": done, "verified": False}
     if verify:
         result = cmd_test(Source(path), model, False)
         out["verified"] = True
         if result["failures"]:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(before)
+            write_file(path, before)
             out.update(ok=False, reverted=True, failures=[lunna.describe(f) for f in result["failures"]])
     return out
 

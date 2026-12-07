@@ -27,9 +27,8 @@ Texts are written as code points in hex. `D83D DE00` is the pair that stands for
 ## S4: a value
 - validValue of nothing, 1.5, true, "a", an empty list, and {k: ["a", ["b", {c: "😀"}]], n: 1} is true
 - validValue is false for a text that is not valid on its own, as an item two lists down, as a key of an object inside an object, and as a value there
-- a list that holds itself is valid when its other items are, and not valid when one of them is not
 - a list used twice in one value is judged both times alike
-- Go: text 1000 levels down is looked at; text 1001 levels down is not
+- a list used twice at each of 60 levels is judged at once
 
 ## S5: bytes (Go; Rust for a second opinion)
 - valid of `ff`, `61 80`, `c0 80`, `e2 82`, `ed a0 80`, `f4 90 80 80` is false
@@ -41,3 +40,14 @@ Texts are written as code points in hex. `D83D DE00` is the pair that stands for
 
 ## S6: the same in every language
 - `scripts/valid_text_diff.py` gives the same three answers (valid, the code points of the repair, its bytes) from the Lean definitions, Python, lunna, TypeScript, Go and Rust on 3000 random texts, and from Go, Rust and a reference on 3000 random byte texts
+- it gives the same two answers (too deep, accepted) from the Lean definitions, Python, TypeScript, Go and Rust on values 0, 1, 198, 199, 200, 201, 202, 1001 and 20000 deep, of lists, of objects and of both, with a valid text, a text that is not valid, a number, an empty list or a key that is not valid at the bottom, and on 3000 random values with limits from 0 to 8; lunna answers those up to 12 deep
+
+## S7: how deep (the limit is 200)
+- tooDeep is false and validValue is true for a valid text under 0, 1, 199 and 200 lists, and under as many objects
+- validValue is false for a text that is not valid under 0, 1, 199 and 200 lists or objects, and for a key that is not valid at the bottom of 199 lists
+- tooDeep is true and validValue is false for anything under 201, 202, 1001 and 100000 lists or objects: a valid text, a text that is not valid, a number, nothing
+- an empty list under 199 lists is not too deep; under 200 lists it is
+- a value is too deep when one branch of it is, whatever lies beside that branch and on whichever side
+- a list that holds itself is too deep and not valid; so is an object that holds itself
+- with a limit of 2: a list in a list is not too deep, a list in a list in a list is
+- a list reached first near the top of a value and again deeper down is counted at its deepest

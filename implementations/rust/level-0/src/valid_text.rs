@@ -92,6 +92,114 @@ pub fn repaired_bytes(bytes: &[u8]) -> String {
     }
 }
 
+/// How many lists and objects may lie one inside the other in a value. A value nested deeper is
+/// refused, by valid-text and by hash, in every language (7 Dec 2026).
+pub const MAX_DEPTH: usize = 200;
+
+/// True when the value holds more than `limit` lists, pairs and objects one inside the other.
+/// The walk keeps its own count and its own list of what is left to look at. (A Rust value cannot
+/// hold itself, and its text is always valid, so this is all of `validValue` that Rust needs.)
+pub fn too_deep(v: &crate::is_type::Value, limit: usize) -> bool {
+    use crate::is_type::Value;
+    let mut todo = vec![(v, 0usize)];
+    while let Some((v, depth)) = todo.pop() {
+        if !matches!(v, Value::List(_) | Value::Pair(..) | Value::Object(_)) {
+            continue;
+        }
+        if depth >= limit {
+            return true;
+        }
+        match v {
+            Value::List(items) => todo.extend(items.iter().map(|item| (item, depth + 1))),
+            Value::Pair(a, b) => todo.extend([(&**a, depth + 1), (&**b, depth + 1)]),
+            Value::Object(m) => todo.extend(m.values().map(|item| (item, depth + 1))),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The Lean `VtValue`: a JSON-like value as far as text goes, with texts as code points so that a
+/// text that is not valid can be written down. An object is its keys and its values.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tree {
+    Text(Vec<u32>),
+    Other,
+    List(Vec<Tree>),
+    Object(Vec<Vec<u32>>, Vec<Tree>),
+}
+
+impl Tree {
+    fn items(&self) -> &[Tree] {
+        match self {
+            Tree::List(items) | Tree::Object(_, items) => items,
+            _ => &[],
+        }
+    }
+}
+
+/// The Lean `vtDepth`: how many lists and objects lie one inside the other.
+pub fn depth(v: &Tree) -> usize {
+    let mut deepest = 0;
+    let mut todo = vec![(v, 0usize)];
+    while let Some((v, above)) = todo.pop() {
+        if matches!(v, Tree::List(_) | Tree::Object(..)) {
+            deepest = deepest.max(above + 1);
+            todo.extend(v.items().iter().map(|item| (item, above + 1)));
+        }
+    }
+    deepest
+}
+
+/// The Lean `vtFits`: the walk with the room that is left. A list or an object met when no room
+/// is left does not fit.
+pub fn fits(limit: usize, v: &Tree) -> bool {
+    let mut todo = vec![(v, limit)];
+    while let Some((v, room)) = todo.pop() {
+        if matches!(v, Tree::List(_) | Tree::Object(..)) {
+            if room == 0 {
+                return false;
+            }
+            todo.extend(v.items().iter().map(|item| (item, room - 1)));
+        }
+    }
+    true
+}
+
+/// The Lean `vtValueValid`: every text of the value, keys included, is valid.
+pub fn value_valid(v: &Tree) -> bool {
+    let mut todo = vec![v];
+    while let Some(v) = todo.pop() {
+        match v {
+            Tree::Text(t) if !valid(t) => return false,
+            Tree::Object(keys, _) if !keys.iter().all(|k| valid(k)) => return false,
+            _ => todo.extend(v.items()),
+        }
+    }
+    true
+}
+
+/// The Lean `vtValueChecked`: what `validValue` answers with a limit. The value fits, and every
+/// text in it is valid.
+pub fn value_checked(limit: usize, v: &Tree) -> bool {
+    fits(limit, v) && value_valid(v)
+}
+
+/// A tree is freed without recursion, so that one nested very deep does not overflow the stack.
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let mut todo = match self {
+            Tree::List(items) | Tree::Object(_, items) => std::mem::take(items),
+            _ => return,
+        };
+        while let Some(mut v) = todo.pop() {
+            if let Tree::List(items) | Tree::Object(_, items) = &mut v {
+                todo.append(items);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +352,92 @@ mod tests {
             }
         }
         assert!(invalid > 1500, "{invalid} of 6000 are not valid: the generator is off");
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    use crate::is_type::Value;
+
+    fn nested(depth: usize, leaf: Tree, objects: bool) -> Tree {
+        (0..depth).fold(leaf, |v, _| if objects { Tree::Object(vec![vec![0x6B]], vec![v]) } else { Tree::List(vec![v]) })
+    }
+
+    fn good() -> Tree {
+        Tree::Text(vec![0x61])
+    }
+
+    fn bad() -> Tree {
+        Tree::Text(vec![0xD800])
+    }
+
+    #[test]
+    fn a_value_is_valid_when_every_text_in_it_is() {
+        // valid_text_value_valid_iff
+        assert!(value_valid(&Tree::Other) && value_valid(&good()) && value_valid(&Tree::List(vec![])));
+        assert!(value_valid(&Tree::Object(vec![vec![0x6B]], vec![Tree::List(vec![good(), Tree::Other])])));
+        assert!(!value_valid(&bad()) && !value_valid(&Tree::List(vec![good(), Tree::List(vec![bad()])])));
+        assert!(!value_valid(&Tree::Object(vec![vec![0x6B, 0xDFFF]], vec![Tree::Other])));
+    }
+
+    #[test]
+    fn the_count_the_walk_keeps_is_the_depth() {
+        // valid_text_fits_iff_depth
+        assert_eq!((depth(&good()), depth(&Tree::List(vec![])), depth(&nested(7, good(), true))), (0, 1, 7));
+        let uneven = Tree::List(vec![nested(2, good(), false), Tree::Other, nested(4, bad(), true)]);
+        assert_eq!(depth(&uneven), 5);
+        for limit in 0..9 {
+            for n in 0..9 {
+                for objects in [false, true] {
+                    assert_eq!(fits(limit, &nested(n, good(), objects)), n <= limit);
+                    assert_eq!(fits(limit, &nested(n, good(), objects)), depth(&nested(n, good(), objects)) <= limit);
+                }
+            }
+            assert_eq!(fits(limit, &uneven), 5 <= limit);
+        }
+    }
+
+    #[test]
+    fn within_the_limit_the_check_is_exact() {
+        // valid_text_value_checked_exact_within
+        for objects in [false, true] {
+            for n in [0, 1, MAX_DEPTH - 1, MAX_DEPTH] {
+                assert!(value_checked(MAX_DEPTH, &nested(n, good(), objects)) && value_checked(MAX_DEPTH, &nested(n, Tree::Other, objects)));
+                assert!(!value_checked(MAX_DEPTH, &nested(n, bad(), objects)));
+            }
+        }
+    }
+
+    #[test]
+    fn beyond_the_limit_the_value_is_refused() {
+        // valid_text_value_too_deep_refused, valid_text_value_checked_cannot_miss
+        for objects in [false, true] {
+            for n in [MAX_DEPTH + 1, MAX_DEPTH + 2, 1001, 100_000] {
+                for leaf in [good(), bad(), Tree::Other] {
+                    assert!(!value_checked(MAX_DEPTH, &nested(n, leaf, objects)));
+                }
+            }
+        }
+        assert!(!value_checked(MAX_DEPTH, &nested(MAX_DEPTH, Tree::List(vec![]), false)));
+        // valid_text_value_checked_closes_the_hole: limit 1, a lone surrogate two lists down
+        assert!(!value_checked(1, &nested(2, bad(), false)));
+    }
+
+    #[test]
+    fn a_plain_value_is_too_deep_beyond_the_limit() {
+        let nested = |n: usize, leaf: Value| (0..n).fold(leaf, |v, i| match i % 3 {
+            0 => Value::List(vec![v]),
+            1 => Value::Object([("k".to_string(), v)].into()),
+            _ => Value::Pair(Box::new(Value::Nothing), Box::new(v)),
+        });
+        for n in [0, 1, MAX_DEPTH - 1, MAX_DEPTH] {
+            assert!(!too_deep(&nested(n, Value::Str("a".into())), MAX_DEPTH));
+        }
+        for n in [MAX_DEPTH + 1, MAX_DEPTH + 2, 1001] {
+            assert!(too_deep(&nested(n, Value::Nothing), MAX_DEPTH));
+        }
+        assert!(too_deep(&nested(MAX_DEPTH, Value::List(vec![])), MAX_DEPTH) && !too_deep(&nested(MAX_DEPTH - 1, Value::List(vec![])), MAX_DEPTH));
+        assert!(!too_deep(&Value::Nothing, 0) && too_deep(&Value::List(vec![]), 0) && !too_deep(&nested(2, Value::Nothing), 2) && too_deep(&nested(3, Value::Nothing), 2));
     }
 }

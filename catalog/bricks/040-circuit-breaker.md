@@ -1,0 +1,52 @@
+# 040 · circuit-breaker
+
+Level 2 (Compounds) · family: Failure handling · introduced 2026-03-03
+
+## What it is
+
+(the spec gives no purpose)
+
+## Built from
+
+Imports no other brick.
+
+## Used by
+
+[api-client](054-api-client.md) (level 3).
+
+## Rules proved
+
+12 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+
+- `breaker_closed_lets_calls_through`: A closed breaker lets the call through.
+- `breaker_open_refuses_without_calling`: An open breaker whose wait is not over refuses the call: the work is not run and nothing changes.
+- `breaker_tries_again_after_the_wait`: Once the wait is over, the next call is let through as a trial.
+- `breaker_success_resets_the_count`: A success while closed wipes the count of failures: only failures in a row count.
+- `breaker_failure_below_the_limit_stays_closed`: A failure that does not reach the limit leaves the breaker closed, with one more counted.
+- `breaker_opens_at_the_limit`: The failure that reaches the limit opens the breaker, at the time of that failure.
+- `breaker_failed_trial_reopens`: One failed trial reopens the breaker and the wait starts again.
+- `breaker_enough_good_trials_close`: Enough successful trials close the breaker, with nothing counted.
+- `breaker_too_few_good_trials_stay_half_open`: Too few successful trials leave it half-open, with one more counted.
+- `breaker_reset_closes`: Reset closes the breaker from any state, with nothing counted.
+- `breaker_enough_failures_in_a_row_open_it`: The promise of the brick: from a closed breaker, enough failures in a row always open it, whenever they happen.
+
+## How the code is held to the rules
+
+| Language | Where |
+|---|---|
+| TypeScript | `implementations/typescript/level-2/circuit-breaker` |
+| Python | `implementations/python/level-2/circuit-breaker` |
+| Go | `implementations/go/level-2/circuit-breaker` |
+| Rust | `implementations/rust/level-2/src/circuit_breaker.rs` |
+| lunna | `implementations/lunna/level-2/circuit_breaker.lunna` |
+| Reasoning pattern | `implementations/reasoning/level-2/circuit-breaker` |
+
+No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+
+## Faults found
+
+7 rows in `BUGS.md`: 4 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 82 to 88.
+
+## Spec
+
+`specs/level-2/circuit-breaker/SPEC.md`, `specs/level-2/circuit-breaker/SCENARIOS.md`

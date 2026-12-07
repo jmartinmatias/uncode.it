@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 103,
-  "theorems": 1388,
-  "definitions": 853,
-  "links_between_bricks": 70
+  "bricks": 105,
+  "theorems": 1406,
+  "definitions": 863,
+  "links_between_bricks": 75
  },
  "bricks": [
   {
@@ -891,6 +891,8 @@
     "L-2/The save, phase by phase",
     "L-2/The two properties the keeper relies on",
     "L-2/Each step is needed",
+    "L-2/A sync of the folder that fails",
+    "L-2/A folder made a moment ago",
     "L-2/Leftover temporary files"
    ]
   },
@@ -963,7 +965,8 @@
    ],
    "used_by": [
     "L-2/The save, phase by phase",
-    "L-2/The two properties the keeper relies on"
+    "L-2/The two properties the keeper relies on",
+    "L-2/A sync of the folder that fails"
    ]
   },
   {
@@ -1108,7 +1111,8 @@
     "L-2/What a crash leaves"
    ],
    "used_by": [
-    "L-2/The two properties the keeper relies on"
+    "L-2/The two properties the keeper relies on",
+    "L-2/A sync of the folder that fails"
    ]
   },
   {
@@ -1211,7 +1215,8 @@
     "L-2/The save, phase by phase"
    ],
    "used_by": [
-    "L-2/Each step is needed"
+    "L-2/Each step is needed",
+    "L-2/A folder made a moment ago"
    ]
   },
   {
@@ -1333,6 +1338,197 @@
       "Uncode.LNeg2.stRead",
       "Uncode.LNeg2.storage_crash_old_or_new",
       "Uncode.LNeg2.storage_mid_prefix"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage",
+    "L-2/The two properties the keeper relies on"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L-2/A sync of the folder that fails",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "A sync of the folder that fails",
+   "plain": "8 Dec 2026",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "storage_done_inv_prefix",
+     "full": "Uncode.LNeg2.storage_done_inv_prefix",
+     "says": "A program that has run the first steps of a save and stopped is in the phase of the steps still to run.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stStep",
+      "Uncode.LNeg2.stSyncDir",
+      "Uncode.LNeg2.storage_inv_flush",
+      "Uncode.LNeg2.storage_inv_step"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_unsynced_renamed",
+     "full": "Uncode.LNeg2.storage_unsynced_renamed",
+     "says": "After the write, the sync of the temporary file and the rename, with the sync of the folder not done: the save is in its last phase.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StInv",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.StTemp",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.storage_done_inv_prefix"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_failed_sync_dir_in_place",
+     "full": "Uncode.LNeg2.storage_failed_sync_dir_in_place",
+     "says": "A save whose sync of the folder failed is in place and not known to survive: a reader sees the new content, and a crash leaves the old content or the new.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.storage_crash_restores",
+      "Uncode.LNeg2.storage_holds_reads",
+      "Uncode.LNeg2.storage_unsynced_renamed"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_later_sync_dir_completes",
+     "full": "Uncode.LNeg2.storage_later_sync_dir_completes",
+     "says": "A later sync of the same folder that succeeds completes the save: the new content then holds as after a save that returned.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.StRenamed",
+      "Uncode.LNeg2.stSyncDir",
+      "Uncode.LNeg2.storage_unsynced_renamed"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage",
+    "L-2/What a crash leaves",
+    "L-2/The save, phase by phase"
+   ],
+   "used_by": []
+  },
+  {
+   "id": "L-2/A folder made a moment ago",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "A folder made a moment ago",
+   "plain": "8 Dec 2026",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "StNew",
+     "full": "Uncode.LNeg2.StNew",
+     "says": "A folder made a moment ago: the disk inside it, and whether the folder above it holds its name on disk.",
+     "uses": [
+      "Uncode.LNeg2.StDisk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stSyncAbove",
+     "full": "Uncode.LNeg2.stSyncAbove",
+     "says": "Sync the folder above: the disk now holds the name of the new folder.",
+     "uses": [
+      "Uncode.LNeg2.StNew"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stCrashNew",
+     "full": "Uncode.LNeg2.stCrashNew",
+     "says": "A crash and the restart after it.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StNew",
+      "Uncode.LNeg2.stCrash"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "stReadNew",
+     "full": "Uncode.LNeg2.stReadNew",
+     "says": "What a program reads at the name inside the new folder after the restart: nothing when the folder is gone.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.stRead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_new_folder_needs_sync_above",
+     "full": "Uncode.LNeg2.storage_new_folder_needs_sync_above",
+     "says": "Without the sync of the folder above: a save into the new folder returns, with all four of its steps, and a crash leaves nothing at the name, neither the old content nor the new.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StNew",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stClean",
+      "Uncode.LNeg2.stCrashNew",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stReadNew",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.stStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_new_folder_synced_above",
+     "full": "Uncode.LNeg2.storage_new_folder_synced_above",
+     "says": "With the folder above synced, a crash leaves in the new folder what the model of one folder says: every theorem above holds inside it.",
+     "uses": [
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StNew",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stCrashNew",
+      "Uncode.LNeg2.stSyncAbove"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_new_folder_saved_survives",
+     "full": "Uncode.LNeg2.storage_new_folder_saved_survives",
+     "says": "So a save into a new folder that has returned survives, once the folder above was synced.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StNew",
+      "Uncode.LNeg2.stCrashNew",
+      "Uncode.LNeg2.stReadNew",
+      "Uncode.LNeg2.stSave",
+      "Uncode.LNeg2.stSyncAbove",
+      "Uncode.LNeg2.storage_saved_survives"
      ]
     }
    ],
@@ -3396,6 +3592,223 @@
       "Uncode.L0.vtSur",
       "Uncode.L0.vtValueValid",
       "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtDepth",
+     "full": "Uncode.L0.vtDepth",
+     "says": "How many lists and objects lie one inside the other in the value.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllDepth"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtAllDepth",
+     "full": "Uncode.L0.vtAllDepth",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtDepth"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtFits",
+     "full": "Uncode.L0.vtFits",
+     "says": "The walk the code does, with the room that is left: a list or an object met when no room is left does not fit.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllFit"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtAllFit",
+     "full": "Uncode.L0.vtAllFit",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtFits"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "vtMaxDepth",
+     "full": "Uncode.L0.vtMaxDepth",
+     "says": "The limit of every language: 200 lists and objects one inside the other.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "vtValueChecked",
+     "full": "Uncode.L0.vtValueChecked",
+     "says": "What `validValue` answers with a limit: the value fits, and every text in it is valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_fits_iff_depth",
+     "full": "Uncode.L0.valid_text_fits_iff_depth",
+     "says": "The count the code keeps is the depth: a value fits a limit exactly when it is no deeper.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllDepth",
+      "Uncode.L0.vtAllFit",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtAllFit_iff_depth",
+     "full": "Uncode.L0.vtAllFit_iff_depth",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllDepth",
+      "Uncode.L0.vtAllFit",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_checked_cannot_miss",
+     "full": "Uncode.L0.valid_text_value_checked_cannot_miss",
+     "says": "The check with the rule cannot miss: a value it accepts holds no text that is not valid, at any depth and with any limit.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.valid_text_value_valid_iff",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtTexts",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueChecked",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_checked_exact_within",
+     "full": "Uncode.L0.valid_text_value_checked_exact_within",
+     "says": "Within the limit the check is exact: the value is accepted exactly when every text in it is valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.valid_text_fits_iff_depth",
+      "Uncode.L0.valid_text_value_valid_iff",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtTexts",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueChecked",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_too_deep_refused",
+     "full": "Uncode.L0.valid_text_value_too_deep_refused",
+     "says": "Beyond the limit the value is refused, whatever its texts are.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.valid_text_fits_iff_depth",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtValueChecked",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_accepted_fits_and_is_valid",
+     "full": "Uncode.L0.valid_text_value_accepted_fits_and_is_valid",
+     "says": "With the limit of every language: a value that is accepted is no deeper than 200 and holds no text that is not valid.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.valid_text_fits_iff_depth",
+      "Uncode.L0.valid_text_value_checked_cannot_miss",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtMaxDepth",
+      "Uncode.L0.vtTexts",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueChecked",
+      "Uncode.L0.vtValueValid"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_checked_closes_the_hole",
+     "full": "Uncode.L0.valid_text_value_checked_closes_the_hole",
+     "says": "The value the old check let through (limit 1, a lone surrogate two lists down) is refused.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtValueChecked",
+      "Uncode.L0.vtValueValid",
+      "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_value_limit_exact_within",
+     "full": "Uncode.L0.valid_text_value_limit_exact_within",
+     "says": "Within its limit the old check was exact too: it missed only below it.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllFit",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtAllValidTo",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtValid",
+      "Uncode.L0.vtValueValid",
+      "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "vtAllValidTo_exact_within",
+     "full": "Uncode.L0.vtAllValidTo_exact_within",
+     "says": "",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.vtAllFit",
+      "Uncode.L0.vtAllValid",
+      "Uncode.L0.vtAllValidTo",
+      "Uncode.L0.vtFits",
+      "Uncode.L0.vtValueValid",
+      "Uncode.L0.vtValueValidTo"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_fits_greater_limit",
+     "full": "Uncode.L0.valid_text_fits_greater_limit",
+     "says": "A value that fits a limit fits every greater one: what `record` takes with its smaller limit, `hash` takes with the whole one.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.valid_text_fits_iff_depth",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "valid_text_wrapped_twice_fits",
+     "full": "Uncode.L0.valid_text_wrapped_twice_fits",
+     "says": "A value put into a list, or into an object, is one level deeper and no more.",
+     "uses": [
+      "Uncode.L0.VtValue",
+      "Uncode.L0.valid_text_fits_iff_depth",
+      "Uncode.L0.vtAllDepth",
+      "Uncode.L0.vtDepth",
+      "Uncode.L0.vtFits"
      ]
     }
    ],

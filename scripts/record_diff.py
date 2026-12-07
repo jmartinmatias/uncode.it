@@ -7,6 +7,11 @@ record; the answers must be the same. Until 29 Nov 2026 levels 0 to 2 were check
 
 Rust and lunna have the whole brick (record and chain touch no file), so they answer every part.
 
+After the random logs come logs whose records hold detail nested 197, 198 (the limit), 199, 200,
+201, 600 and 1001 lists or objects deep (7 Dec 2026): as the record to add, as an entry replaced
+without resealing, and, up to the limit, as an entry sealed in the chain. lunna is run inside this
+script, where it cannot go that deep, so it does not answer these; its own tests hold the limit.
+
     python3 scripts/record_diff.py [cases] [seed]        node, go and cargo when present
 """
 import importlib.util
@@ -73,6 +78,31 @@ def case(rng):
             "add": {"who": "agent:z", "what": "note", "rule": "free", "when": late, "detail": None}}
 
 
+def nested(depth, objects):
+    v = "a"
+    for _ in range(depth):
+        v = {"k": v} if objects else [v]
+    return v
+
+
+def deep_cases():
+    """Logs whose records hold detail nested around the limit of 198 and far beyond it."""
+    rec = lambda t, detail: {"who": "agent:a", "what": "note", "rule": "free", "when": stamp(t), "detail": detail}
+    plain = [rec(10, None), rec(20, {"k": "v"}), rec(30, [1, 2])]
+    queries = [["who", "agent:a"], ["detail", None], ["rule", "free"]]
+    out = []
+    for depth in (197, 198, 199, 200, 201, 600, 1001):
+        for objects in (False, True):
+            deep = rec(40, nested(depth, objects))
+            out.append({"entries": plain, "tamper": None, "queries": queries, "add": deep, "deep": True})
+            out.append({"entries": plain, "tamper": [1, deep], "queries": queries, "add": rec(50, None), "deep": True})
+            out.append({"entries": plain, "tamper": [2, dict(deep, when=stamp(5))], "queries": queries, "add": rec(50, None), "deep": True})
+            if depth <= 198:
+                out.append({"entries": plain + [deep], "tamper": None, "queries": [["detail", nested(depth, objects)]] + queries[:2],
+                            "add": rec(60, nested(depth - 1, not objects)), "deep": True})
+    return out
+
+
 def add(record, log, r):
     """The head after adding r, or the reason it was refused."""
     try:
@@ -107,18 +137,26 @@ def run_other(cmd, cwd, cases):
 
 
 def tokens(v):
-    """A JSON value in the prefix tokens the Rust drivers read (see the level 0 hash driver)."""
-    if v is None:
-        return ["n"]
-    if isinstance(v, bool):
-        return ["t" if v else "f"]
-    if isinstance(v, (int, float)):
-        return ["d" + struct.pack(">d", float(v)).hex()]
-    if isinstance(v, str):
-        return ["s" + v.encode("utf-8").hex()]
-    if isinstance(v, list):
-        return ["l%d" % len(v)] + [t for x in v for t in tokens(x)]
-    return ["o%d" % len(v)] + [t for k, x in v.items() for t in tokens(k) + tokens(x)]
+    """A JSON value in the prefix tokens the Rust drivers read (see the level 0 hash driver). Written
+    without recursion: some values here are nested deeper than Python goes."""
+    out, todo = [], [v]
+    while todo:
+        v = todo.pop()
+        if v is None:
+            out.append("n")
+        elif isinstance(v, bool):
+            out.append("t" if v else "f")
+        elif isinstance(v, (int, float)):
+            out.append("d" + struct.pack(">d", float(v)).hex())
+        elif isinstance(v, str):
+            out.append("s" + v.encode("utf-8").hex())
+        elif isinstance(v, list):
+            out.append("l%d" % len(v))
+            todo.extend(reversed(v))
+        else:
+            out.append("o%d" % len(v))
+            todo.extend(reversed([x for pair in v.items() for x in pair]))
+    return out
 
 
 def untoken(ts):
@@ -162,6 +200,9 @@ def run_lunna(cases):
     back = lambda x: [back(v) for v in x] if isinstance(x, tuple) else {k: back(v) for k, v in x.items()} if isinstance(x, dict) else x
     out = []
     for c in cases:
+        if c.get("deep"):  # lunna cannot go that deep inside this script
+            out.append(None)
+            continue
         lunna.STEPS[0] = 0
         built = fn("build")(into(c["entries"]))
         log = built
@@ -184,7 +225,8 @@ def canon(x):
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
-    cases = [case(rng) for _ in range(n)]
+    cases = [case(rng) for _ in range(n)] + deep_cases()
+    n = len(cases)
     langs = {"python": run_python(cases)}
     if shutil.which("node"):
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "record_diff_ts.ts")], ROOT, cases)
@@ -196,13 +238,17 @@ def main():
     names = list(langs)
     bad = 0
     for part in ("check", "receipt", "by", "add"):
-        diffs = [i for i in range(n) if len({canon(langs[l][i][part]) for l in names}) > 1]
+        diffs = [i for i in range(n) if len({canon(langs[l][i][part]) for l in names if langs[l][i] is not None}) > 1]
         bad += len(diffs)
         print("%-8s %d of %d cases give the same answer in %s" % (part, n - len(diffs), n, ", ".join(names)))
         for i in diffs[:3]:
             print("   case:", canon(cases[i])[:300])
             for l in names:
-                print("   %-10s %s" % (l, canon(langs[l][i][part])[:300]))
+                if langs[l][i] is not None:
+                    print("   %-10s %s" % (l, canon(langs[l][i][part])[:300]))
+    deep = [i for i, c in enumerate(cases) if c.get("deep")]
+    print("%d of the cases hold detail nested 197 to 1001 deep (lunna does not answer these): %d adds taken, %d refused" % (
+        len(deep), sum(len(langs["python"][i]["add"]) == 64 for i in deep), sum(len(langs["python"][i]["add"]) != 64 for i in deep)))
     sys.exit(1 if bad else 0)
 
 

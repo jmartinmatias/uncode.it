@@ -14,8 +14,12 @@ fn is_when(x) = type(x) == "string" && len(x) == 20 && fold(codepoints(x), {i: 0
 fn lone(c) = surrogate(c)
 fn valid_unicode(x) = valid_value(x)
 fn has_shape(x) = type(x) == "object" && keys(x) == fields && is_text(x.who) && is_text(x.what) && is_text(x.rule) && is_when(x.when)
-fn is_record(x) = has_shape(x) && valid_unicode(x)
-fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if !has_shape(r) then fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z") else if !valid_unicode(r) then fail("record: text that is not valid Unicode (a lone surrogate) cannot be recorded") else r
+# How deep the detail may be: a record is sealed as [the seal before it, the record], and the record
+# holds its detail, two levels around it, and hash takes max_depth in all in the other languages
+# (7 Dec 2026: there was no such rule).
+let max_detail_depth = max_depth - 2
+fn is_record(x) = has_shape(x) && valid_value_within(x, max_detail_depth + 1)
+fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if !has_shape(r) then fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z") else if too_deep_within(detail, max_detail_depth) then fail("record: detail nested deeper than 198 lists and objects cannot be recorded") else if !valid_unicode(r) then fail("record: text that is not valid Unicode (a lone surrogate) cannot be recorded") else r
 # The records of a log. A log made only with add holds nothing else; one put together through the chain
 # directly may, and then the times and by use its records only, as in every language (29 Nov 2026).
 fn records(log) = filter(entries(log), is_record)
@@ -36,6 +40,10 @@ let r2 = make("person:ana", "approve refund 1042", "four-eyes", "2026-11-22T10:0
 let r3 = make("agent:support-1", "send refund 1042", "approved-refunds", "2026-11-22T10:05:00Z", {amount: 12.5})
 let demo = add(add(add([], r1), r2), r3)
 
+fn nested_detail(n) = fold(range(n), "a", (v, i) => if i % 2 == 0 then [v] else {k: v})
+test "detail up to 198 deep is recorded and checks out" = max_detail_depth == 198 && is_record(make("a", "x", "r", "2026-11-22T10:05:00Z", nested_detail(198))) && check(add(demo, make("a", "x", "r", "2026-11-22T10:05:00Z", nested_detail(198)))).ok
+test "shared vector: the head of a log with detail 198 lists deep" = head(add([], make("a", "x", "r", "2026-11-22T10:00:00Z", fold(range(198), "a", (v, i) => [v])))) == "ec4769db9ef80c12d7b6f5a9cc9c9b8fe2db5c0dcf5e1a8eb683cf2cf58532d7"
+test "detail deeper than 198 is refused" = try(() => make("a", "x", "r", "2026-11-22T10:05:00Z", nested_detail(199)), e => e) == "record: detail nested deeper than 198 lists and objects cannot be recorded" && try(() => make("a", "x", "r", "2026-11-22T10:05:00Z", nested_detail(1001)), e => e) == "record: detail nested deeper than 198 lists and objects cannot be recorded" && !is_record({detail: nested_detail(199), rule: "r", what: "x", when: "2026-11-22T10:05:00Z", who: "a"}) && try(() => add(demo, {detail: nested_detail(199), rule: "r", what: "x", when: "2026-11-22T10:05:00Z", who: "a"}), e => e) == "record: not a record"
 test "a record has exactly five fields" = keys(r1) == fields && is_record(r1)
 test "shared vector: the hash of one record" = hash(r1) == "4f8a66b2be788b97984439f4e17f0005c296cd207e19fb93e353914d2edd5193"
 test "shared vector: the head of the three-record log" = head(demo) == "8daa09edd8120bdd7e668ad95b054e7928b0d8521c0f8d278567f5326a346d34"

@@ -1,0 +1,54 @@
+# 044 · lens
+
+Level 2 (Compounds) · family: Collections · introduced 2026-03-03
+
+## What it is
+
+(the spec gives no purpose)
+
+## Built from
+
+Imports no other brick.
+
+## Used by
+
+[store](062-store.md) (level 3).
+
+## Rules proved
+
+13 theorems in `proofs/lean/Uncode/Level2.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+
+- `lens_modify_reads_back`: Modifying reads back as the function applied to what was there.
+- `lens_modify_identity`: Modifying with "do nothing" changes nothing.
+- `lens_modify_twice`: Two modifications in a row are one with both steps (holdout 4).
+- `lens_set_is_modify_with_a_constant`: Setting is modifying with a function that ignores what was there.
+- `lens_compose_keeps_the_laws`: Composing two well-behaved lenses gives a well-behaved lens: nesting keeps the laws (holdouts 2, 5).
+- `lens_compose_reads_through`: A composed lens reads the inner part of the outer part.
+- `lens_compose_is_associative`: Composition is associative: three lenses nest the same way however they are grouped.
+- `lens_whole_is_neutral`: The lens that sees the whole is well-behaved and composing with it changes nothing.
+- `lens_field_is_lawful`: A field lens is well-behaved.
+- `lens_field_leaves_the_others`: Setting one field leaves every other field as it was.
+- `lens_position_inside_the_list`: Inside the list, a position lens gives back what was set, keeps the length and leaves every other position as it was.
+- `lens_position_outside_the_list`: Outside the list a set changes nothing, so the value set does not read back: the first lens law fails there, and no choice of `set` that keeps the list a list can mend it.
+- `lens_scenario_custom_lens_breaks_a_law`: The custom lens in the scenarios (read the number of items, write a separate count) is not well-behaved: what is set does not read back.
+
+## How the code is held to the rules
+
+| Language | Where |
+|---|---|
+| TypeScript | `implementations/typescript/level-2/lens` |
+| Python | `implementations/python/level-2/lens` |
+| Go | `implementations/go/level-2/lens` |
+| Rust | `implementations/rust/level-2/src/lens.rs` |
+| lunna | `implementations/lunna/level-2/lens.lunna` |
+| Reasoning pattern | `implementations/reasoning/level-2/lens` |
+
+No comparison with the Lean definitions runs for this brick; it is held by its tests alone.
+
+## Faults found
+
+5 rows in `BUGS.md`: 0 failed the spec as it stood, 3 were choices where the spec was silent, 0 were missing parts, 2 were wrong statements in the spec. Rows 141 to 145.
+
+## Spec
+
+`specs/level-2/lens/SPEC.md`, `specs/level-2/lens/SCENARIOS.md`

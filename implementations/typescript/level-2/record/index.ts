@@ -6,7 +6,7 @@
  * (specs/level-2/record/SPEC.md; proofs in proofs/lean/Uncode/Level2.lean).
  */
 import { hash } from '../../level-0/hash/index';
-import { validValue } from '../../level-0/valid-text/index';
+import { MAX_DEPTH, tooDeep, validValue } from '../../level-0/valid-text/index';
 import { Chain, GENESIS, append, entries, firstBroken, head } from '../../level-1/chain/index';
 
 export interface DecisionRecord {
@@ -33,7 +33,15 @@ export const isWhen = (x: unknown): x is string => typeof x === 'string' && WHEN
  * the other unseen, and Go's JSON reader rewrites it, so one log got two verdicts. hash keeps that rule to
  * go on checking old logs; a new record may not hold such text. 7 Dec 2026: the check is the level 0 brick
  * valid-text.) */
-const validUnicode: (x: unknown) => boolean = validValue;
+const validUnicode: (x: unknown, limit?: number) => boolean = validValue;
+
+/** How many lists and objects may lie one inside the other in the detail of a record. A record is sealed as
+ * [the seal before it, the record], and the record holds its detail: two levels around it, and level 0 hash
+ * takes MAX_DEPTH in all. (7 Dec 2026: there was no such rule. Go looked 1000 levels down and let text that
+ * is not valid through below that; Python stopped with a bare RecursionError on detail about 490 levels
+ * deep; Go's process died on detail that holds itself.) */
+export const MAX_DETAIL_DEPTH = MAX_DEPTH - 2;
+export const TOO_DEEP = `record: detail nested deeper than ${MAX_DETAIL_DEPTH} lists and objects cannot be recorded`;
 
 function hasShape(x: unknown): x is DecisionRecord {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) return false;
@@ -42,12 +50,14 @@ function hasShape(x: unknown): x is DecisionRecord {
 }
 
 export function isRecord(x: unknown): x is DecisionRecord {
-  return hasShape(x) && validUnicode(x);
+  // the record is one object around its detail, so the detail gets MAX_DETAIL_DEPTH
+  return hasShape(x) && validUnicode(x, MAX_DETAIL_DEPTH + 1);
 }
 
 export function make(who: string, what: string, rule: string, when: string, detail: unknown = null): DecisionRecord {
   const r = { who, what, rule, when, detail };
   if (!hasShape(r)) throw new Error('record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z');
+  if (tooDeep(detail, MAX_DETAIL_DEPTH)) throw new Error(TOO_DEEP);
   if (!validUnicode(r)) throw new Error('record: text that is not valid Unicode (a lone surrogate) cannot be recorded');
   return r;
 }
@@ -109,4 +119,4 @@ export const receipt = (log: Chain): Receipt => {
   return out;
 };
 
-export default { FIELDS, isWhen, isRecord, make, add, check, by, receipt };
+export default { FIELDS, MAX_DETAIL_DEPTH, isWhen, isRecord, make, add, check, by, receipt };

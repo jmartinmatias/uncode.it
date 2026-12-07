@@ -3,6 +3,7 @@
 It checks that an effect needs permission to run, runs once, is never run by a replay, reports
 failure and timeout, and is not run again after a crash between "start" and the outcome.
 Run: python3 implementations/nolo/effects_selftest.py"""
+import errno
 import json
 import os
 import re
@@ -25,6 +26,25 @@ def call(tool, *args):
     return json.dumps({"tool": tool, "args": list(args)})
 
 
+# nolo started with a disk whose folder syncs answer an error (8 Dec 2026): argv is the error
+# number, which folder syncs get it ("all", or their numbers from 1, with commas), then nolo's own.
+FAULTY = r"""
+import os, runpy, stat, sys
+code, which, real, seen = int(sys.argv[1]), sys.argv[2], os.fsync, [0]
+
+def fsync(fd):
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+        seen[0] += 1
+        if which == "all" or str(seen[0]) in which.split(","):
+            raise OSError(code, os.strerror(code))
+    return real(fd)
+
+os.fsync = fsync
+sys.argv = sys.argv[3:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 class World:
     """One copy of the example in a fresh folder, with its own key and outbox."""
 
@@ -44,10 +64,14 @@ class World:
         r = subprocess.run(NOLO + list(args), capture_output=True, text=True, env=self.env)
         return r.returncode, r.stdout + r.stderr
 
-    def live(self, replies, *flags):
+    def live(self, replies, *flags, fault=None):
         with open(self.script, "w") as fh:
             json.dump(replies, fh)
-        return self.nolo("test", self.f, "--live", "--model-script", self.script, *flags)
+        args = ["test", self.f, "--live", "--model-script", self.script, *flags]
+        if fault is None:
+            return self.nolo(*args)
+        r = subprocess.run([sys.executable, "-c", FAULTY, str(fault[0]), fault[1]] + NOLO[1:] + args, capture_output=True, text=True, env=self.env)
+        return r.returncode, r.stdout + r.stderr
 
     def sent(self):
         if not os.path.exists(self.outbox):
@@ -172,6 +196,32 @@ with tempfile.TemporaryDirectory() as tmp:
     w = World(tmp, lambda t: t.replace("needs effects\n", ""))
     code, out = w.nolo("test", w.f)
     check("a file with an effect must say: needs effects", code == 1 and "needs effects" in out, out)
+
+# 8 Dec 2026: a sync of the lock file's folder that fails is an error (specs/level-neg2/STORAGE.md).
+# Until then it was dropped, and the command ran with "started" not known to be on disk.
+TOLD = [call("send_message", "A17", APOLOGY), '{"answer": "told"}', call("order", "B80"), '{"answer": "not refunded"}']
+with tempfile.TemporaryDirectory() as tmp:
+    w = World(tmp)
+    code, out = w.live(TOLD, "--allow-effects", fault=(errno.EIO, "1"))
+    check("with \"started\" not known to be on disk, the command is not run",
+          code == 1 and "was not run" in out and "is in place" in out and "not known to survive" in out and w.sent() == [] and "Traceback" not in out, out)
+    check("the lock file says started", w.kinds("apologise") == ["request", "start"], w.kinds("apologise"))
+    code, out = w.live(TOLD, "--allow-effects")
+    check("and the next run does not run it either: a person resolves it", "will not be run again" in out and w.sent() == [], out)
+
+with tempfile.TemporaryDirectory() as tmp:
+    w = World(tmp)
+    code, out = w.live(TOLD, "--allow-effects", fault=(errno.EIO, "2"))
+    check("an outcome not known to be on disk is said so, and the message went out once",
+          code == 1 and "ran and its outcome is in the lock file" in out and "not known to survive" in out and len(w.sent()) == 1 and "Traceback" not in out, out)
+    check("the lock file holds the outcome", w.kinds("apologise") == ["request", "start", "done"], w.kinds("apologise"))
+    code, out = w.live(TOLD[1:], "--allow-effects")
+    check("and the next run goes on from it, still one message", len(w.sent()) == 1 and "will not be run again" not in out, out)
+
+with tempfile.TemporaryDirectory() as tmp:
+    w = World(tmp)
+    code, out = w.live(TOLD, "--allow-effects", fault=(errno.EINVAL, "all"))
+    check("a system that cannot sync a folder is passed in silence", len(w.sent()) == 1 and "not known to survive" not in out and w.kinds("apologise") == ["request", "start", "done"], out)
 
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)

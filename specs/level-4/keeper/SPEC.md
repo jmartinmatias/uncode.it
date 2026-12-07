@@ -42,7 +42,8 @@ Where:
 - `load` refuses a file that is not a log, and one whose head does not match its links ("the log
   was cut or its head changed"). No function writes to such a file.
 - `save` writes a new file and renames it over the old one, so the file is the old log or the new
-  one, never half of each.
+  one, never half of each. The four steps, and what they give, are the storage contract
+  (`specs/level-neg2/STORAGE.md`).
 - `update` takes a lock file beside the log (`<path>.lock`). A second writer waits, by default up
   to 5 seconds, then gives up with a message that names the lock. A lock left by a dead process is
   reported, never broken automatically. The lock file says who took it (`{"pid", "host", "at", "ns",
@@ -396,3 +397,61 @@ What is still open: a lock from 0.1.0 (no `ns`) is judged by host name and pid; 
 holder's last look at the lock and its rename there is still an instant in which a lock can be
 taken away, which no lock file can close; and the lock is still not meant for a folder shared over
 a network (see "Slips against the definition itself").
+
+### The save against the storage contract (8 Dec 2026)
+
+The storage contract (`specs/level-neg2/STORAGE.md`) was written on 7 Dec 2026, and four places
+near the save did not keep it. The owner decided to fix the four. Each fix has a test, in each
+language it touches, that fails on the code before it.
+
+**A folder sync that fails is an error.** After the rename the keeper syncs the folder. Until this
+day every failure of that sync was dropped, and the save returned as done. Now:
+
+- A failure is a KeeperError, "<what> is in place, but its folder could not be synced (<reason>):
+  it is not known to survive a power cut". The file is at its name and readers see it.
+- Only a system that cannot sync a folder at all is passed in silence. That is exactly: on
+  Windows, the folder cannot be opened for reading or its sync is refused, with a permission error
+  (Python `PermissionError` on the open; TypeScript `EPERM`, `EACCES` or `EISDIR` on the open and
+  `EPERM` on the sync; Go an error that is `fs.ErrPermission`); on any system, the sync itself
+  answers `EINVAL`, `EBADF`, `ENOTSUP` or `EOPNOTSUPP`. Everything else is a failure, also a
+  folder that may be written and not read outside Windows. The Windows part was not run.
+- `update` and what is built on it raise the error; the record is in the log and the lock is
+  given back.
+- `act` does not run the effect when the save of "start" ends in this error: the request stays
+  started and a person resolves it. When the save of the outcome ends in it, the error says the
+  effect ran and its outcome is in the log.
+- `ingest` leaves the slip's file where it is: the next `ingest` finds the slip in the log, counts
+  it as known and removes the file. A refused slip whose note ends in this error is listed under
+  `skipped` and its note is written again by the next `ingest`.
+- `submit`, `init` and `open_log` raise the error; the slip, or the empty log, is at its name.
+
+A choice made here, where the decision was silent: a folder that its user may write and not read
+(mode 0300, or an inbox made 0733 so that askers cannot list it) cannot be opened, so it cannot be
+synced. Outside Windows that is a failure, not silence: every save into such a folder now ends in
+the error above, with the file in place.
+
+**`keygen` writes the key file in the four steps** (Python; the TypeScript and Go keepers have no
+`keygen`). The secret went straight into the key file and was not synced, so a power cut could
+leave a key file that was empty or cut, and since a key file is never overwritten it stayed so.
+Now the secret is written to a new file beside it (`<key file>.new.<pid>.<random>.<tag>`, made
+0600), synced, linked to the name, and the folder is synced. The link fails when the name is
+taken, so a key file that exists is never replaced, as before; the mode is 0600, as before. When
+the folder sync fails (under the rule above) the new key file is removed and `keygen` raises
+"cannot make a key at ...": nobody had seen the public key, so nothing is left half made.
+Two things this changes: the folder of the key file must allow hard links, as the folder of a log
+already must; and a `keygen` killed before it removed its own file leaves that file, holding the
+secret with mode 0600, beside the key file or with no key file made.
+
+**A new inbox is put on disk.** `submit` makes the inbox when it is missing. It synced the inbox
+after writing the slip and not the folder above the inbox, so a power cut could take the first
+slip together with its inbox after `submit` had returned. Now the folder above each folder that
+`submit` made is synced before the slip is written, under the rule above. When that sync fails
+`submit` raises the error ("the new folder ... is in place, but ...") and writes no slip; the
+empty inbox stays.
+
+Three existing tests were changed, one in each language, for this fix alone: Python
+`test_the_folder_is_synced_after_a_rename_and_slips_and_notes_are_synced`, TypeScript "K11 (i): the
+folder is synced after a rename, and slips and notes are synced" and Go
+`TestTheFolderIsSyncedAfterARenameAndSlipsAndNotesAreSynced`. Each counts the syncs of a `submit`
+into an inbox that does not exist yet and expected "file, folder". It now expects "folder, file,
+folder": the folder above the new inbox, the slip, the inbox.

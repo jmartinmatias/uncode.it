@@ -1,0 +1,134 @@
+{
+ "Functions": [
+  "identity",
+  "constant",
+  "compose",
+  "apply",
+  "partial",
+  "flip",
+  "curry",
+  "converge",
+  "noop"
+ ],
+ "Logic and comparison": [
+  "not",
+  "and",
+  "or",
+  "equals",
+  "compare",
+  "is-type"
+ ],
+ "Values": [
+  "clone",
+  "pair",
+  "nothing",
+  "option",
+  "result"
+ ],
+ "Control flow": [
+  "if-then",
+  "select",
+  "guard",
+  "loop",
+  "pipe"
+ ],
+ "Failure handling": [
+  "retry",
+  "timeout",
+  "fallback",
+  "try-catch",
+  "race",
+  "circuit-breaker"
+ ],
+ "Collections": [
+  "map",
+  "filter",
+  "reduce",
+  "merge",
+  "split",
+  "join",
+  "list",
+  "iterator",
+  "stream",
+  "batch",
+  "lens"
+ ],
+ "Time": [
+  "debounce",
+  "throttle",
+  "defer",
+  "scheduler"
+ ],
+ "Observation": [
+  "tap",
+  "memo",
+  "emitter",
+  "monitor"
+ ],
+ "Text and shape": [
+  "matcher",
+  "validator",
+  "transformer"
+ ],
+ "State": [
+  "store",
+  "state-machine",
+  "cache"
+ ],
+ "Flow of work": [
+  "pipeline",
+  "middleware",
+  "router",
+  "queue",
+  "worker",
+  "pool"
+ ],
+ "Outside world": [
+  "fetcher",
+  "api-client"
+ ],
+ "Audit trail": [
+  "hash",
+  "valid-text",
+  "chain",
+  "signature",
+  "record",
+  "gate",
+  "keeper",
+  "toolbox",
+  "kept-machine"
+ ],
+ "Systems": [
+  "api-gateway",
+  "auth-system",
+  "event-bus",
+  "notification-system",
+  "data-pipeline",
+  "task-engine",
+  "bug-detector"
+ ],
+ "Programs": [
+  "agent",
+  "cli-tool",
+  "web-service"
+ ],
+ "Self-building": [
+  "council",
+  "factory",
+  "evolver",
+  "registry",
+  "federation",
+  "genesis"
+ ],
+ "Reflection": [
+  "observer",
+  "discoverer",
+  "governor",
+  "philosopher",
+  "synthesizer",
+  "transcender",
+  "mirror",
+  "empathy",
+  "narrative"
+ ]
+}

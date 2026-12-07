@@ -44,3 +44,12 @@
 | empty object | `o0:` | `6ca6486412ffd97e14bd93d83faa44cc5b39ddf8a945875c3dc9192193db2bad` |
 | object | `o2:s1:al1:ts1:bdi1` | `b723bf4f504f78728c9554c8de65acfd4a207e1245f04cde0f5ae5efa11dfec2` |
 | nested | `o2:s1:kl2:o1:s1:xdx3fe0000000000000l0:s4:...` | `ae58d9582bfd88f9e0ebe68460b55a9db4a4511a39534f25986e6b627dae4d66` |
+
+## S7: A value nested too deep (the limit is 200)
+| Value | Hash |
+|---|---|
+| the text `a` under 200 lists | `b2ed7a62a3d47f48570ff6dc5c5d731f1f9dbd31aa0956ba53b8da680e167e1b` |
+| the text `a` under 200 objects, each with the one key `k` | `ee41e890d3f3595955b6183ae04b06d5c96dfb43a0174de07b6d7e3c086da22d` |
+| an empty list under 199 lists | `691dcd5da5ba0394ba9cd31027d61e7d1d78ff280457c6b10a87b1233ceae73e` |
+- anything under 201, 202, 480, 600, 1001 or 100000 lists or objects, and an empty list under 200 lists, is refused with an error that names the limit
+- a list or an object that holds itself is refused the same way

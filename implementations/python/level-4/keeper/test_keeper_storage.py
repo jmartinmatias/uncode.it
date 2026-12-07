@@ -12,13 +12,17 @@ disk is the contract's assumption, not something a test on a running machine can
 scripts/mixed_writers.py kills writers of three languages on one log and checks the acknowledged
 requests at the end; it does not look at the file after each kill, and not between the steps.
 """
+import errno
 import importlib.util
 import os
 import random
 import signal
+import stat
 import subprocess
 import sys
 import time
+
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("keeper_storage", os.path.join(HERE, "__init__.py"))
@@ -121,3 +125,272 @@ def test_a_writer_killed_at_a_moment_nobody_chose_leaves_the_old_log_or_the_new(
         out = first + child.communicate(timeout=60)[0]
         assert child.returncode == -signal.SIGKILL
         held = _after_kill(log, held, out)
+
+
+# ---- a folder sync that fails (8 Dec 2026) ----
+# The rule (specs/level-neg2/STORAGE.md, "A folder sync that fails"): a failure of the sync of a
+# folder is an error, and the save does not return as done; only a system that cannot sync a
+# folder at all (the sync answers EINVAL, EBADF, ENOTSUP or EOPNOTSUPP) is passed in silence.
+GATED = {"notes": {"approval": False}, "wire": {"approval": True, "approvers": ["person:ana"]}}
+CANNOT = (errno.EINVAL, errno.EBADF, errno.ENOTSUP, errno.EOPNOTSUPP)
+FAILS = (errno.EIO, errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES)
+
+
+def _folder_sync_answers(monkeypatch, code, only=None):
+    """From now on the sync of a folder answers `code` (only the calls whose number, from 0, is
+    in `only`, when given). The sync of a file is the real one."""
+    real, calls = os.fsync, []
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            calls.append(code)
+            if only is None or len(calls) - 1 in only:
+                raise OSError(code, os.strerror(code))
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    return calls
+
+
+def _in_place(err):
+    return getattr(err.value, "in_place", False) and "is in place" in str(err.value) and "not known to survive" in str(err.value)
+
+
+@pytest.mark.parametrize("code", FAILS)
+def test_a_folder_sync_that_fails_is_an_error_and_the_save_is_in_place(tmp_path, monkeypatch, code):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    os.mkdir(inbox)
+    k.init(log)
+    k.request(log, RULES, "agent:a", "save-0", "notes")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, code)
+        with pytest.raises(k.KeeperError) as err:
+            k.request(log, RULES, "agent:a", "save-1", "notes")
+        assert _in_place(err) and os.strerror(code) in str(err.value)
+        # in place: a reader sees the new log, whole; the lock is given back; nothing is left over
+        assert [q["what"] for q in k.requests(log, RULES)] == ["save-0", "save-1"] and k.audit(log, RULES)["ok"]
+        assert sorted(os.listdir(tmp_path)) == ["inbox", "log.json"]
+        with pytest.raises(k.KeeperError) as err:
+            k.init(log + ".second")
+        assert _in_place(err) and k.load(log + ".second") == ()
+        with pytest.raises(k.KeeperError) as err:
+            k.submit(inbox, "agent:a", "note", "notes")
+        assert _in_place(err) and len(k.slips(inbox)) == 1 and len(os.listdir(inbox)) == 1
+    k.request(log, RULES, "agent:a", "save-2", "notes")  # and the log goes on
+    assert len(k.requests(log, RULES)) == 3
+
+
+@pytest.mark.parametrize("code", CANNOT)
+def test_a_system_that_cannot_sync_a_folder_is_passed_in_silence(tmp_path, monkeypatch, code):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    os.mkdir(inbox)
+    calls = _folder_sync_answers(monkeypatch, code)
+    k.init(log)
+    k.request(log, RULES, "agent:a", "save-0", "notes")
+    k.submit(inbox, "agent:a", "note", "notes")
+    assert k.ingest(log, RULES, inbox)["taken"] and len(k.requests(log, RULES)) == 2
+    assert len(calls) == 4  # the sync was asked for each time, and its answer was passed
+
+
+def test_a_slip_is_not_removed_when_the_save_that_took_it_is_not_known_to_survive(tmp_path, monkeypatch):
+    """The slip's file is what the asker is answered with: it goes only after the save returned."""
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log)
+    sid = k.submit(inbox, "agent:a", "note", "notes")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.ingest(log, RULES, inbox)
+        assert _in_place(err) and [s["id"] for s in k.slips(inbox)] == [sid]
+    assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 1}  # it is in the log, once
+    assert k.slips(inbox) == [] and len(k.requests(log, RULES)) == 1
+
+
+def test_a_refused_slip_stays_when_its_note_is_not_known_to_survive(tmp_path, monkeypatch):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log)
+    k.submit(inbox, "agent:a", "note", "notes")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        report = k.ingest(log, RULES, inbox, accept=lambda slip: "not today")
+        assert report["refused"] == [] and len(report["skipped"]) == 1 and len(k.slips(inbox)) == 1
+        assert "is in place" in report["skipped"][0]["reason"] and "not today" in report["skipped"][0]["reason"]
+    report = k.ingest(log, RULES, inbox, accept=lambda slip: "not today")
+    assert len(report["refused"]) == 1 and "skipped" not in report and k.slips(inbox) == []
+
+
+def test_an_effect_is_not_run_when_its_start_is_not_known_to_survive(tmp_path, monkeypatch):
+    """At most once: with "start" not known to be on disk, a power cut could bring "allowed"
+    back, and the effect would run a second time."""
+    log, ran = str(tmp_path / "log.json"), []
+    k.init(log)
+    rid = k.request(log, GATED, "agent:a", "pay", "wire")
+    k.answer(log, GATED, "approve", rid, "person:ana")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.act(log, GATED, rid, lambda q: ran.append(1))
+        assert _in_place(err) and "The effect was not run" in str(err.value)
+    assert ran == [] and k.find(log, GATED, rid)["status"] == "started"
+    assert os.listdir(tmp_path) == ["log.json"]  # the marker of the run is gone
+    with pytest.raises(k.KeeperError, match="will not be run again"):
+        k.act(log, GATED, rid, lambda q: ran.append(1))
+    assert ran == []
+
+
+def test_an_outcome_that_is_not_known_to_survive_is_said_so(tmp_path, monkeypatch):
+    log, ran = str(tmp_path / "log.json"), []
+    k.init(log)
+    rid = k.request(log, GATED, "agent:a", "pay", "wire")
+    k.answer(log, GATED, "approve", rid, "person:ana")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO, only={1})  # the save of "start" holds, the save of the outcome does not
+        with pytest.raises(k.KeeperError) as err:
+            k.act(log, GATED, rid, lambda q: ran.append(1) or "sent")
+        assert _in_place(err) and "the effect ran and its outcome is in the log" in str(err.value)
+        assert "not recorded" not in str(err.value)
+    assert ran == [1] and k.find(log, GATED, rid)["status"] == "done"
+
+
+# ---- the key file is written in the four steps (8 Dec 2026) ----
+# No check here compares or shows the key: each looks at lengths, modes and names, and hands
+# pytest a plain True or False, so a failure prints no key material.
+def _key_shape(keyfile):
+    """True when the key file holds 64 hex characters and a newline, and nothing else."""
+    with open(keyfile, "rb") as fh:
+        raw = fh.read()
+    return len(raw) == 65 and raw.endswith(b"\n") and all(c in b"0123456789abcdef" for c in raw[:64])
+
+
+def test_keygen_writes_the_key_to_a_new_file_syncs_it_and_links_it_to_the_name(tmp_path, monkeypatch):
+    """Until 8 Dec 2026 the secret went straight into the key file, with no sync."""
+    keyfile, seen, real = str(tmp_path / "ana.key"), [], os.fsync
+
+    def fsync(fd):
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            seen.append(("folder", os.path.exists(keyfile), sorted(os.listdir(tmp_path)) == ["ana.key"]))
+        else:
+            names = os.listdir(tmp_path)
+            mine = len(names) == 1 and names[0].startswith("ana.key.new.") and os.stat(tmp_path / names[0]).st_ino == st.st_ino
+            seen.append(("file", os.path.exists(keyfile), mine, stat.S_IMODE(st.st_mode) == 0o600, st.st_size == 65))
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    public = k.keygen(keyfile)
+    # the file synced was a new one of 0600 holding the whole key, with no key file yet; then the
+    # folder, with the key file there and the new file gone
+    assert seen == [("file", False, True, True, True), ("folder", True, True)]
+    assert len(public) == 64 and _key_shape(keyfile) and stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
+    assert os.stat(keyfile).st_nlink == 1
+    same = k.gate._signature.public_key(k.read_key(keyfile)) == public
+    assert same
+
+
+def test_keygen_never_replaces_a_key_file_also_one_that_appears_while_it_writes(tmp_path, monkeypatch):
+    keyfile, real = str(tmp_path / "ana.key"), os.link
+
+    def link(src, dst):
+        with open(dst, "w") as fh:  # another keygen got there first
+            fh.write("theirs\n")
+        return real(src, dst)
+
+    with monkeypatch.context() as m:
+        m.setattr(k.os, "link", link)
+        with pytest.raises(FileExistsError):
+            k.keygen(keyfile)
+    with open(keyfile) as fh:
+        theirs = fh.read() == "theirs\n"
+    assert theirs and os.listdir(tmp_path) == ["ana.key"]
+    with pytest.raises(k.KeeperError, match="never overwritten"):
+        k.keygen(keyfile)
+    with open(keyfile) as fh:
+        theirs = fh.read() == "theirs\n"
+    assert theirs and os.listdir(tmp_path) == ["ana.key"]
+
+
+def test_keygen_makes_no_key_when_the_folder_sync_fails(tmp_path, monkeypatch):
+    keyfile = str(tmp_path / "ana.key")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError, match="cannot make a key at .*could not be synced .*the key file was removed"):
+            k.keygen(keyfile)
+        assert os.listdir(tmp_path) == []  # nobody saw the public key: nothing is left half made
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EINVAL)  # a system that cannot sync a folder: silence
+        made = len(k.keygen(keyfile)) == 64
+    assert made and _key_shape(keyfile) and os.listdir(tmp_path) == ["ana.key"]
+
+
+def test_keygen_killed_at_any_step_leaves_a_whole_key_file_or_none(tmp_path):
+    """A real child runs keygen and kills itself: before the new file is synced, after it, after
+    the link (before the folder is synced), after the folder is synced. The key file is then
+    missing or whole, never empty and never cut."""
+    child = r"""
+import importlib.util, os, signal, stat, sys
+spec = importlib.util.spec_from_file_location("keeper_child", sys.argv[1])
+k = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k)
+moment, real = int(sys.argv[3]), os.fsync
+
+def fsync(fd):
+    at = 2 if stat.S_ISDIR(os.fstat(fd).st_mode) else 0
+    if moment == at:
+        os.kill(os.getpid(), signal.SIGKILL)
+    real(fd)
+    if moment == at + 1:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+k.os.fsync = fsync
+k.keygen(sys.argv[2])
+"""
+    for moment in (0, 1, 2, 3):
+        folder = tmp_path / str(moment)
+        folder.mkdir()
+        keyfile = str(folder / "ana.key")
+        done = subprocess.run([sys.executable, "-B", "-c", child, os.path.join(HERE, "__init__.py"), keyfile, str(moment)],
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == -signal.SIGKILL and done.stdout == "" and done.stderr == ""
+        there = os.path.exists(keyfile)
+        assert there == (moment >= 2)
+        if there:
+            assert _key_shape(keyfile) and stat.S_IMODE(os.stat(keyfile).st_mode) == 0o600
+        left = [n for n in os.listdir(folder) if n != "ana.key"]
+        # a keygen killed before it removed its own file leaves it, 0600; it is never the key file
+        assert len(left) <= 1 and all(n.startswith("ana.key.new.") and stat.S_IMODE(os.stat(folder / n).st_mode) == 0o600 for n in left)
+
+
+# ---- a new inbox (8 Dec 2026) ----
+def test_submit_syncs_the_folder_above_each_folder_it_makes_before_it_writes_the_slip(tmp_path, monkeypatch):
+    """Until 8 Dec 2026 submit made a missing inbox and did not sync the folder above it: a
+    power cut could take a first slip together with its inbox."""
+    inbox, synced, real = tmp_path / "a" / "b" / "inbox", [], os.fsync
+    folders = [tmp_path, tmp_path / "a", tmp_path / "a" / "b", inbox]
+
+    def fsync(fd):
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            synced.extend(str(f)[len(str(tmp_path)):] or "." for f in folders if f.exists() and f.stat().st_ino == st.st_ino)
+        else:
+            synced.append("file %d" % len(os.listdir(inbox)))  # how many names the inbox holds when the slip is synced
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    k.submit(str(inbox), "agent:a", "note", "notes")
+    assert synced == [".", "/a", "/a/b", "file 1", "/a/b/inbox"]
+    del synced[:]
+    k.submit(str(inbox), "agent:a", "another", "notes")  # the inbox is there: nothing above it is synced
+    assert synced == ["file 2", "/a/b/inbox"] and len(k.slips(str(inbox))) == 2
+
+
+def test_when_the_folder_above_a_new_inbox_cannot_be_synced_submit_says_so_and_writes_no_slip(tmp_path, monkeypatch):
+    inbox = str(tmp_path / "inbox")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.submit(inbox, "agent:a", "note", "notes")
+        assert _in_place(err) and "the new folder" in str(err.value) and os.listdir(inbox) == []
+    os.rmdir(inbox)
+    calls = _folder_sync_answers(monkeypatch, errno.EINVAL)  # a system that cannot sync a folder: silence
+    k.submit(inbox, "agent:a", "note", "notes")
+    assert len(calls) == 2 and len(k.slips(inbox)) == 1

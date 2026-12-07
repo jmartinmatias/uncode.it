@@ -21,3 +21,6 @@ Mending the parts one by one is not mending the whole.
 
 ## S6: Look all the way in
 An input is well formed only when everything inside it is.
+
+## S7: Too deep to check is a no
+An input nested deeper than you are able to look is refused, never passed unread.

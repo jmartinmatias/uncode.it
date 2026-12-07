@@ -8,13 +8,14 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-116 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 56 faults fixed, 37 behaviours chosen where the spec was silent,
-15 parts added, 8 spec statements corrected.
+129 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
+20 parts added, 9 spec statements corrected.
 
 ### Not in this release
 
-- Storage (level −2, `specs/level-neg2/STORAGE.md`), found on 7 Dec 2026 and not changed, waiting for the owner: a failed folder sync is ignored by the keeper (three languages) and by nolo, so a save can return without the promise that it survives a crash; key generation (Python keeper, nolo) writes the key file in place with no sync; `nolo format` and `nolo edit` rewrite the source file in place; a first `submit` makes the inbox and does not sync the folder above it.
-- Record, found on 7 Dec 2026 when the three checks of invalid text were put on one brick, and not changed: Go's record looks 1000 levels down, so invalid text nested deeper is accepted (TypeScript refuses it); Python's record stops with a bare RecursionError on a valid value nested about 600 deep; a surrogate pair held as two code points in a Python string is one character to hash and invalid to record.
+- Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret; the Python command line of the keeper does not print the slips `ingest` skipped.
+- Depth of values, after rows 655 to 660: Python's hash still recurses, so a caller that is itself some 580 frames deep gets a RecursionError at the limit; Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
+- Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 - The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
 - Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.
@@ -24,20 +25,61 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
 - Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
+- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`), not changed, waiting for the owner: `publish` takes levels 0 to 7 only, so the registry cannot hold the 9 bricks of levels 8 to 10 (the limit is a proved rule and the Lean definition must change first); every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family.
 - Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
+
+### Level 0
+
+**hash**
+- added (scripts): No comparison with the Lean definition carried a deeply nested value for hash, so a planted fault (Python's limit off by one) passed every check. [659]
+
+### Level 0, 2
+
+**hash, record, valid-text**
+- chosen (Python, TypeScript, Go, Rust, lunna): Chosen with the limit: hash refuses a value nested deeper than 200 in every language, not only in Go where the crash was, so one log cannot get two verdicts; record's limit on detail is 198, because a record is sealed as a list holding an object holding the ... [658]
+
+### Level 0
+
+**valid-text**
+- spec corrected (spec): The valid-text SPEC said Python stops near its recursion limit, about 500 levels of lists, and that Python and TypeScript have no limit. [660]
+
+### Level 0, 2
+
+**valid-text, record**
+- fixed (Go): Go's check of a value looked 1000 lists and objects down and accepted what lay below, so invalid text under 1001 lists was recorded; TypeScript refused it. [655]
+
+### Level 1
+
+**chain**
+- chosen (Python): `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. [661]
 
 ### Level 2
 
 **record**
 - fixed (lunna): `by(log, field, value)` read a field a record does not have as nothing, so a search for nothing in a field no record has returned every record; Python, TypeScript, Go and Rust return none. [645]
+- fixed (Python): Making a record from a valid value nested 494 lists deep ended in a bare RecursionError. [656]
+
+### Level 2, 0
+
+**record, hash**
+- added (Go): A value that holds itself (`loop[1] = loop`) was accepted by `record.Make`, and `Add` and `hash.Hash` then ended the process. [657]
 
 ### Level 4
 
 **auth-system**
 - chosen (Go): A failed read of the random source was not looked at when a session id was made, so the id was then sixteen zero bytes, the same for every session, and anyone could name it. [646]
 - chosen (Python): A session id was `uuid4`: 122 random bits, random in CPython today but not promised to come from the secure source. [647]
+
+**keeper**
+- added (Python, TypeScript, Go): `submit` made a missing inbox and did not sync the folder above it, so a power cut could take a first slip together with its inbox after `submit` had returned. [652]
+
+**keeper, nolo**
+- chosen (Python, TypeScript, Go, nolo): Every failure of the folder sync after a rename was dropped, so a save could return as done without the promise that it survives a power cut. [649]
+- added (Python, nolo): Key generation wrote the secret straight into the key file with no sync, so a power cut could leave a key file that was empty or cut, and a key file is never overwritten. [650]
+- chosen (Python, TypeScript, Go, nolo): With the rule of row 649, a folder that can be written and not read (so it cannot be opened to be synced) now makes a save fail, where it used to pass in silence. [653]
+- chosen (Python, nolo): Key generation now needs a file system with hard links, and when the folder sync fails it removes the new key file and makes no key. [654]
 
 ### Level 8
 
@@ -174,6 +216,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - spec corrected (spec): SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. [644]
 
 ### N/a
+
+**nolo**
+- added (nolo): `nolo format` and `nolo edit` wrote over the source file itself, so a crash while they wrote could leave it cut. [651]
 
 **package**
 - added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]

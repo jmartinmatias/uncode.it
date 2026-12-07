@@ -13,9 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +126,17 @@ func isLocked(err error) bool {
 	return errors.As(err, &le)
 }
 
+// inPlaceError says a save was made and is not known to be on disk: the file is in place, a reader
+// sees it, and a power cut may still take it back.
+type inPlaceError struct{ msg string }
+
+func (e *inPlaceError) Error() string { return e.msg }
+
+func isInPlace(err error) bool {
+	var ie *inPlaceError
+	return errors.As(err, &ie)
+}
+
 // These stand between the keeper and the system, so that a test can watch what is put on disk and
 // can move the clock itself.
 var (
@@ -180,15 +193,40 @@ func own(prefix string) string {
 }
 
 // syncDir asks the system to put a rename on disk. (6 Dec 2026: only the file was synced, so after
-// a power cut the new name could be missing.) Where a folder cannot be synced, nothing is done.
-func syncDir(dir string) {
+// a power cut the new name could be missing.)
+// (8 Dec 2026: every failure was dropped, so a save whose folder could not be put on disk returned
+// as done. Now a failure is returned, and nothing is done only where the system cannot sync a
+// folder at all, which is exactly: on Windows, the folder cannot be opened, or its sync is
+// refused, with a permission error; on any system, the sync itself answers EINVAL, EBADF, ENOTSUP
+// or EOPNOTSUPP. See specs/level-neg2/STORAGE.md.)
+func syncDir(dir string) error {
 	if dir == "" {
 		dir = "."
 	}
-	if d, err := os.Open(dir); err == nil {
-		_ = syncFile(d)
-		d.Close()
+	windows := runtime.GOOS == "windows"
+	d, err := os.Open(dir)
+	if err != nil {
+		if windows && errors.Is(err, fs.ErrPermission) {
+			return nil
+		}
+		return err
 	}
+	defer d.Close()
+	err = syncFile(d)
+	if err == nil || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EBADF) || errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP) || (windows && errors.Is(err, fs.ErrPermission)) {
+		return nil
+	}
+	return err
+}
+
+// settle syncs the folder after what was put into it; when that fails, it says that what is in
+// place and not known to survive.
+func settle(what, dir string) error {
+	if err := syncDir(dir); err != nil {
+		return &inPlaceError{fmt.Sprintf("keeper: %s is in place, but its folder could not be synced (%v): it is not known to survive a power cut", what, err)}
+	}
+	return nil
 }
 
 type stored struct {
@@ -262,8 +300,9 @@ func write(path string, log []chain.Link, lock, token string) error {
 		}
 		return fmt.Errorf("keeper: cannot save %s: %v", path, err)
 	}
-	syncDir(filepath.Dir(path))
-	return nil
+	// (8 Dec 2026) From here the new log is at the name. A folder sync that fails is an error: the
+	// caller is told the save is in place and not known to survive.
+	return settle("the save of "+path, filepath.Dir(path))
 }
 
 // create puts an empty log at path only if nothing is there; true when this call made it. The
@@ -282,8 +321,7 @@ func create(path string) (bool, error) {
 		}
 		return false, fmt.Errorf("keeper: cannot create a log at %s: %v", path, err)
 	}
-	syncDir(filepath.Dir(path))
-	return true, nil
+	return true, settle("the new log "+path, filepath.Dir(path))
 }
 
 // Init creates an empty log. Refused when the file exists: a log is never started over.
@@ -301,7 +339,7 @@ func Init(path string) error {
 func OpenLog(path string) (bool, error) {
 	made, err := create(path)
 	if err != nil {
-		return false, err
+		return made, err
 	}
 	_, err = Load(path)
 	return made, err
@@ -944,6 +982,9 @@ func recordOutcome(path string, change func([]chain.Link) ([]chain.Link, error))
 			sleep(50 * time.Millisecond)
 			continue
 		}
+		if isInPlace(err) { // (8 Dec 2026) the outcome is in the log
+			return &inPlaceError{"keeper: the effect ran and its outcome is in the log; " + strings.TrimPrefix(err.Error(), "keeper: ")}
+		}
 		return fmt.Errorf("keeper: the effect ran and its outcome is not recorded: %s. The request stays started: resolve it", strings.TrimPrefix(err.Error(), "keeper: "))
 	}
 }
@@ -982,6 +1023,11 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	})
 	if marked != "" {
 		defer release(marker, marked)
+	}
+	if isInPlace(err) {
+		// (8 Dec 2026) "start" is in the log and not known to be on disk: the effect must not run,
+		// or a power cut could let it run a second time.
+		return Outcome{}, &inPlaceError{err.Error() + ". The effect was not run and the request stays started: resolve it"}
 	}
 	if err != nil {
 		return Outcome{}, err
@@ -1124,14 +1170,45 @@ func Submit(inbox, who, what, rule string, data any, at ...string) (string, erro
 		return "", errors.New("keeper: " + tooLarge)
 	}
 	target := filepath.Join(inbox, id[:16]+".json")
-	err = os.MkdirAll(inbox, 0o755)
+	err = makeDirs(inbox)
 	if err == nil {
 		err = writeNew(target, append(body, '\n')) // not through a link (29 Nov 2026)
+	}
+	if isInPlace(err) {
+		return "", err
 	}
 	if err != nil {
 		return "", fmt.Errorf("keeper: cannot write a slip into %s: %v", inbox, err)
 	}
 	return id, nil
+}
+
+// makeDirs makes dir, and the folders above it that are missing. (8 Dec 2026: a new inbox was not
+// put on disk: the folder above it was not synced, so a power cut could take a first slip together
+// with its inbox. Now the folder above each folder made here is synced, under the rule of syncDir,
+// before anything is written into the new one.)
+func makeDirs(dir string) error {
+	var made []string
+	for at := dir; at != ""; {
+		if _, err := os.Lstat(at); err == nil {
+			break
+		}
+		made = append(made, at)
+		above := filepath.Dir(at)
+		if above == at {
+			break
+		}
+		at = above
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for i := len(made) - 1; i >= 0; i-- {
+		if err := settle("the new folder "+made[i], filepath.Dir(made[i])); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Slips lists the slips waiting in the inbox, in name order.
@@ -1306,7 +1383,13 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 		// error was dropped: the slip was deleted with no note, and reported as refused to a file
 		// that did not exist. The slip is now left in place and reported as skipped.)
 		if err := writeNew(refused, append(body, '\n')); err != nil {
-			report.Skipped = append(report.Skipped, Refusal{item.File, fmt.Sprintf("the note %s could not be written (%v), so the slip was left in place; it is refused because: %s", refused, err, reason)})
+			trouble := fmt.Sprintf("the note %s could not be written (%v)", refused, err)
+			if isInPlace(err) {
+				// (8 Dec 2026) The note is written and not known to be on disk: the slip stays as
+				// well, so the next Ingest writes the note again.
+				trouble = strings.TrimPrefix(err.Error(), "keeper: ")
+			}
+			report.Skipped = append(report.Skipped, Refusal{item.File, fmt.Sprintf("%s, so the slip was left in place; it is refused because: %s", trouble, reason)})
 			continue
 		}
 		os.Remove(item.File)
@@ -1350,6 +1433,5 @@ func writeNew(target string, data []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	syncDir(filepath.Dir(target))
-	return nil
+	return settle("the file "+target, filepath.Dir(target))
 }

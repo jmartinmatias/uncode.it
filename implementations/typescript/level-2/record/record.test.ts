@@ -1,7 +1,7 @@
 /**
  * record — Holdout Scenario Tests
  */
-import { make, add, check, by, receipt, isWhen, isRecord } from './index';
+import { make, add, check, by, receipt, isWhen, isRecord, MAX_DETAIL_DEPTH } from './index';
 import { append, head, GENESIS, Chain } from '../../level-1/chain/index';
 import { hash } from '../../level-0/hash/index';
 
@@ -110,6 +110,36 @@ test('a value with text that is not valid Unicode is not a record', () => {
   return !isRecord(bad) && !isRecord(deep) && isRecord({ ...R1, what: 'pay \u{1F600} \ufffd' }) &&
     [bad, deep].every((x) => refused(() => add(DEMO, x), 'not a record') && same(check(append(DEMO, x)), { ok: false, at: 3, reason: 'not a record' })) &&
     receipt(append(DEMO, bad)).records === 3;
+});
+
+// 7 Dec 2026: how deep the detail may be. Python stopped with a bare RecursionError on valid detail
+// about 490 levels deep, and Go took text that is not valid when it lay more than 1000 levels down.
+const nested = (depth: number, leaf: unknown = 'a', obj = false): unknown => {
+  let v = leaf;
+  for (let i = 0; i < depth; i++) v = obj ? { k: v } : [v];
+  return v;
+};
+test('detail up to the limit is recorded and checks out; the shared vector', () =>
+  MAX_DETAIL_DEPTH === 198 && [false, true].every((obj) => [MAX_DETAIL_DEPTH - 1, MAX_DETAIL_DEPTH].every((depth) => {
+    const rec = make('a', 'x', 'r', T5, nested(depth, 'a', obj));
+    const log = add(DEMO, rec);
+    return isRecord(rec) && check(log).ok && by(log, 'detail', nested(depth, 'a', obj)).length === 1 &&
+      refused(() => make('a', 'x', 'r', T5, nested(depth, LONE, obj)), 'not valid Unicode') &&
+      !isRecord({ ...rec, detail: nested(depth, LONE, obj) });
+  })) && head(add([], make('a', 'x', 'r', T0, nested(MAX_DETAIL_DEPTH)))) === 'ec4769db9ef80c12d7b6f5a9cc9c9b8fe2db5c0dcf5e1a8eb683cf2cf58532d7');
+test('detail deeper than the limit is refused', () =>
+  [199, 200, 201, 480, 600, 1001, 100_000].every((depth) => [false, true].every((obj) => (['a', LONE, 1] as unknown[]).every((leaf) => {
+    const x = { who: 'a', what: 'x', rule: 'r', when: T5, detail: nested(depth, leaf, obj) };
+    const log = [...DEMO, { entry: x, prev: head(DEMO), seal: '0'.repeat(64) }] as Chain;
+    return refused(() => make('a', 'x', 'r', T5, x.detail), 'record: detail nested deeper than 198 lists and objects') &&
+      !isRecord(x) && refused(() => add(DEMO, x), 'not a record') && !check(log).ok && check(log).at === 3 &&
+      receipt(log).records === 3 && by(log, 'who', 'a').length === 0;
+  }))));
+test('detail that holds itself is refused', () => {
+  const loop: unknown[] = ['a'];
+  loop.push(loop);
+  return refused(() => make('a', 'x', 'r', T5, loop), 'nested deeper than 198') &&
+    !isRecord({ who: 'a', what: 'x', rule: 'r', when: T5, detail: loop });
 });
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
