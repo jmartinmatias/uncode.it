@@ -396,6 +396,30 @@ theorem storage_later_sync_dir_completes {a b : α} {s t : StDisk α} (h0 : StHo
   obtain ⟨_, j, hn, ht, hj, _, _⟩ := storage_unsynced_renamed h0 h
   exact ⟨j, hn, hn, hj, ht⟩
 
+/-! ## Reading is not knowing it is on disk (7 Dec 2026, after the rule above)
+
+After a sync of the folder that failed, the error is raised once. A program that reads the file
+later sees the new content, with nothing to say whether the disk holds it. `ingest` read the log,
+found the request of a slip in it, and removed the slip: the one other copy of the request. The
+rule now: before it acts on what it read, the reader syncs the folder. -/
+
+/-- What a reader sees at the name is on disk once the reader has synced the folder, when the
+file there is whole on disk. The reader needs to know nothing of how the file came to the name,
+and the system may write the folder on its own before or after. -/
+theorem storage_seen_then_sync_dir_kept {x : α} {s : StDisk α} {i : Nat}
+    (hn : s.dir.named = some i) (hf : s.files[i]? = some ⟨.whole x, .whole x⟩) :
+    StKept x (stSyncDir s) :=
+  ⟨i, _, hn, hf, rfl⟩
+
+/-- A request that is dropped only after a sync of the folder that succeeded is not lost: after
+a save whose own sync of the folder failed, a reader that syncs the folder and then drops its
+copy leaves a disk where a crash finds the new content. Without that sync the old content can
+come back (`storage_needs_sync_dir`), and the dropped copy is then the only one there was. -/
+theorem storage_drop_after_sync_dir_survives {a b : α} {s t : StDisk α} (h0 : StHolds a s)
+    (h : StDone s [.write b, .syncTemp, .rename] t) :
+    stRead (stCrash (stSyncDir t)) = some (.whole b) :=
+  storage_holds_reads (storage_crash_keeps (storage_later_sync_dir_completes h0 h))
+
 /-! ## A folder made a moment ago (8 Dec 2026)
 
 The model above has one folder, and that folder is on the disk. A folder that was just made is

@@ -3,7 +3,7 @@
  */
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { init, load, update, now, requests, pending, find, audit, request, answer, check, act, resolve, submit, slips, ingest, running, KeeperError, Rules } from './index';
 import { hostname } from 'node:os';
 import { cpSync, readdirSync } from 'node:fs';
@@ -795,6 +795,39 @@ test('storage: a slip is not removed when the save that took it is not known to 
   });
   const after = ingest(p, RULES, inbox, undefined, T[1]); // it is in the log, once
   return inPlaceSaid(said) && there === id && JSON.stringify(after) === '{"taken":[],"refused":[],"known":1}'
+    && slips(inbox).length === 0 && requests(p, RULES).length === 1;
+});
+test('storage: a slip found in the log is removed only after the folder of the log was synced', () => {
+  // Until 7 Dec 2026 the error of a failed folder sync was thrown once: the next ingest found the
+  // slip in the log, counted it as known and removed it, and nothing had ever synced the folder.
+  const p = fresh(), inbox = join(p, '..', 'inbox'), store = statSync(dirname(p)).ino;
+  const id = submit(inbox, 'agent:a', 'note', 'notes', null, T[0]);
+  const file = (slips(inbox)[0] as { file: string }).file;
+  let said = '', held = true;
+  folderSyncAnswers('EIO', () => {
+    said = why(() => ingest(p, RULES, inbox, undefined, T[1]));
+    for (let round = 0; round < 2; round++) { // the request is in the log; while its folder cannot be synced the slip stays
+      const r = ingest(p, RULES, inbox, undefined, T[1]), reason = r.skipped?.[0]?.reason ?? '';
+      held = held && r.taken.length === 0 && r.refused.length === 0 && r.known === 0 && r.skipped?.length === 1 && r.skipped[0].file === file
+        && reason.includes('is in the log') && reason.includes('could not be synced') && reason.includes('EIO')
+        && reason.includes('not known to survive a power cut') && reason.includes('left in place')
+        && slips(inbox).map((x) => ('id' in x ? x.id : '')).join() === id;
+    }
+  });
+  const one = requests(p, RULES).length === 1, realSync = disk.fsyncSync, synced: string[] = [];
+  disk.fsyncSync = (fd: number): void => {
+    const st = fstatSync(fd);
+    if (st.isDirectory()) synced.push(`${st.ino === store ? 'store' : 'other'} ${existsSync(file)}`);
+    realSync(fd);
+  };
+  let after = '';
+  try { after = JSON.stringify(ingest(p, RULES, inbox, undefined, T[1])); } finally { disk.fsyncSync = realSync; }
+  const gone = slips(inbox).length === 0;
+  const again = submit(inbox, 'agent:a', 'note', 'notes', null, T[0]) === id; // it comes round again
+  let silent = '';
+  const calls = folderSyncAnswers('EINVAL', () => { silent = JSON.stringify(ingest(p, RULES, inbox, undefined, T[1])); }); // a system that cannot sync a folder: silence
+  const known = '{"taken":[],"refused":[],"known":1}';
+  return inPlaceSaid(said) && held && one && after === known && synced.join() === 'store true' && gone && again && silent === known && calls === 1
     && slips(inbox).length === 0 && requests(p, RULES).length === 1;
 });
 test('storage: a refused slip stays when its note is not known to survive', () => {

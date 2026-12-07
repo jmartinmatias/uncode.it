@@ -92,7 +92,7 @@ Where:
 - **`act` raises when it refuses.** `{ ok: false, reason }` means the effect itself failed and that was recorded. A request that is waiting, denied, already started, done or failed makes `act` raise (Python and TypeScript) or return an error (Go).
 - **Tries belong to the keeper, never around `act`.** A recorded failure is final: the gate never starts that request again, so a second `act` is refused. Ask `act` for several tries instead (below).
 - **`act` blocks** while it holds the lock, saves and runs the effect. Under asyncio, run it in a thread.
-- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number. Since 6 Dec 2026 also `skipped`: a list of `{file, reason}`, there only when a slip had to be left where it is because the note of its refusal could not be written.
+- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number. Since 6 Dec 2026 also `skipped`: a list of `{file, reason}`, there only when a slip had to be left where it is: because the note of its refusal could not be written, or (7 Dec 2026) because the slip is in the log and the folder of the log could not be synced.
 - **`audit`'s `at`** is the position in the log of the first entry that should not be there, or −1 when the log is sound.
 - **A slip's id is not the request's id.** The request made from a slip carries it as `data.slip`.
 - **Two identical slips in the same second are one slip**, because the name comes from the content and the content holds the time to the second. To ask for the same thing twice, make `data` differ.
@@ -422,9 +422,10 @@ day every failure of that sync was dropped, and the save returned as done. Now:
 - `act` does not run the effect when the save of "start" ends in this error: the request stays
   started and a person resolves it. When the save of the outcome ends in it, the error says the
   effect ran and its outcome is in the log.
-- `ingest` leaves the slip's file where it is: the next `ingest` finds the slip in the log, counts
-  it as known and removes the file. A refused slip whose note ends in this error is listed under
-  `skipped` and its note is written again by the next `ingest`.
+- `ingest` leaves the slip's file where it is. The next `ingest` finds the slip in the log; since
+  7 Dec 2026 it syncs the folder of the log before it counts the slip as known and removes the
+  file (see "What is read is not what is on disk" below). A refused slip whose note ends in this
+  error is listed under `skipped` and its note is written again by the next `ingest`.
 - `submit`, `init` and `open_log` raise the error; the slip, or the empty log, is at its name.
 
 A choice made here, where the decision was silent: a folder that its user may write and not read
@@ -442,7 +443,8 @@ the folder sync fails (under the rule above) the new key file is removed and `ke
 "cannot make a key at ...": nobody had seen the public key, so nothing is left half made.
 Two things this changes: the folder of the key file must allow hard links, as the folder of a log
 already must; and a `keygen` killed before it removed its own file leaves that file, holding the
-secret with mode 0600, beside the key file or with no key file made.
+secret with mode 0600, beside the key file or with no key file made. Since 7 Dec 2026 the next
+`keygen` in that folder removes it (see "What a killed `keygen` leaves" below).
 
 **A new inbox is put on disk.** `submit` makes the inbox when it is missing. It synced the inbox
 after writing the slip and not the folder above the inbox, so a power cut could take the first
@@ -457,3 +459,46 @@ folder is synced after a rename, and slips and notes are synced" and Go
 `TestTheFolderIsSyncedAfterARenameAndSlipsAndNotesAreSynced`. Each counts the syncs of a `submit`
 into an inbox that does not exist yet and expected "file, folder". It now expects "folder, file,
 folder": the folder above the new inbox, the slip, the inbox.
+
+### After the storage contract: two more (7 Dec 2026)
+
+Both were found by the work of 8 Dec above and left open there. Each fix has a test, in each
+language it touches, that fails on the code before it. No existing test was changed.
+
+**What is read is not what is on disk** (Python, TypeScript, Go). After a save whose folder sync
+failed, the error is raised once. The next `ingest` read the log, found the request of the slip in
+it, counted the slip as known and removed its file, and nothing had ever synced the folder: a
+power cut could take the request with the slip, its one other copy, already gone. Now, before
+`ingest` removes a slip because its request is already in the log, it syncs the folder of the log,
+after it read the log. When that sync fails, under the rule above, the slip stays and is listed
+under `skipped` with the reason "the slip is in the log, but the folder of the log could not be
+synced (<reason>): its request is not known to survive a power cut, so the slip was left in
+place"; it is not counted under `known`, and `ingest` goes on to the next slip. On a system that
+cannot sync a folder at all the slip is removed, as before. The model states the rule
+(`storage_seen_then_sync_dir_kept`, `storage_drop_after_sync_dir_survives` in `LevelNeg2.lean`,
+proved in Lean on a model). One sync of a folder is added for each slip that is already in the
+log.
+
+The other places that take "it is in the log" as a fact were read on the same day
+(`specs/level-neg2/STORAGE.md` has the table). `act` holds: a request found started is not run,
+and a request found allowed is run only after "start" was saved with a folder sync that
+succeeded, which covers the approval too. The slip that another keeper took, found inside the
+lock, holds: the `update` that found it saved and synced. One place is open and is not fixed
+here: `submit` into an inbox that exists does not sync the folder above the inbox, so an inbox
+left by a `submit` whose sync of the folder above failed is used by the next `submit` as if its
+name were on disk.
+
+**What a killed `keygen` leaves** (Python). The file of its own is named
+`<key file>.new.<pid>.<8 hex>.<tag>`, 0600, as before. What an operator finds after a kill: before
+the link, that file and no key file; after the link and before the file was removed, the key file
+(whole) and that file, which is the same file under a second name; later, the key file alone. In
+no case was the public key shown. Every `keygen` now begins, also when it then refuses because
+the key file exists, by removing from the folder of its key file each regular file named
+`<any name>.new.<pid>.<8 hex>.<tag>` whose tag is this host and pid namespace and whose process is
+gone, by the rule of "Who holds a lock" (a pid that no process has, or a process of which no
+thread is alive). nolo's `keygen` uses the same name and the same rule, so each removes what the
+other left. No file is opened or read for this. Left alone: the file of a `keygen` that is
+running, a file with another tag, a file whose pid is in use again by a live process, a file
+nolo made before this day (no tag), and a folder or a link with such a name. What a killed `init`
+left in that folder (`<log>.new.*`) has the same form and is removed too. The TypeScript and Go
+keepers have no `keygen` and remove nothing.

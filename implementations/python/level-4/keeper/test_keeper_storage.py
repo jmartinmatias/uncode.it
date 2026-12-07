@@ -206,6 +206,51 @@ def test_a_slip_is_not_removed_when_the_save_that_took_it_is_not_known_to_surviv
     assert k.slips(inbox) == [] and len(k.requests(log, RULES)) == 1
 
 
+def test_a_slip_found_in_the_log_is_removed_only_after_the_folder_of_the_log_was_synced(tmp_path, monkeypatch):
+    """Until 7 Dec 2026 the error of a failed folder sync was raised once: the next ingest found the
+    slip in the log, counted it as known and removed it, and nothing had ever synced the folder.
+    A power cut could then take the request, with the slip, its one other copy, already gone."""
+    store, inbox = tmp_path / "store", str(tmp_path / "inbox")
+    store.mkdir()
+    log = str(store / "log.json")
+    k.init(log)
+    sid = k.submit(inbox, "agent:a", "note", "notes")
+    file = k.slips(inbox)[0]["file"]
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.ingest(log, RULES, inbox)
+        assert _in_place(err)
+        for _ in range(2):  # the request is in the log; while its folder cannot be synced the slip stays
+            report = k.ingest(log, RULES, inbox)
+            assert report["taken"] == [] and report["refused"] == [] and report["known"] == 0
+            assert [s["file"] for s in report["skipped"]] == [file] and [s["id"] for s in k.slips(inbox)] == [sid]
+            reason = report["skipped"][0]["reason"]
+            assert "is in the log" in reason and "could not be synced" in reason and os.strerror(errno.EIO) in reason
+            assert "not known to survive a power cut" in reason and "left in place" in reason
+    assert len(k.requests(log, RULES)) == 1
+    synced, real = [], os.fsync
+
+    def fsync(fd):
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            synced.append(("store" if st.st_ino == store.stat().st_ino else "other", os.path.exists(file)))
+        return real(fd)
+
+    with monkeypatch.context() as m:
+        m.setattr(k.os, "fsync", fsync)
+        assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 1}
+    assert synced == [("store", True)]  # the folder of the log, and the slip was still there
+    assert k.slips(inbox) == [] and len(k.requests(log, RULES)) == 1
+    asked = k.requests(log, RULES)[0]["data"]["asked_at"]
+    assert k.submit(inbox, "agent:a", "note", "notes", at=asked) == sid  # it comes round again
+    with monkeypatch.context() as m:
+        calls = _folder_sync_answers(m, errno.EINVAL)  # a system that cannot sync a folder: silence
+        assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 1}
+        assert len(calls) == 1
+    assert k.slips(inbox) == []
+
+
 def test_a_refused_slip_stays_when_its_note_is_not_known_to_survive(tmp_path, monkeypatch):
     log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
     k.init(log)
@@ -358,6 +403,77 @@ k.keygen(sys.argv[2])
         left = [n for n in os.listdir(folder) if n != "ana.key"]
         # a keygen killed before it removed its own file leaves it, 0600; it is never the key file
         assert len(left) <= 1 and all(n.startswith("ana.key.new.") and stat.S_IMODE(os.stat(folder / n).st_mode) == 0o600 for n in left)
+
+
+def test_keygen_removes_what_a_killed_keygen_left_and_nothing_else(tmp_path):
+    """Until 7 Dec 2026 nothing removed the file a killed keygen left: mode 0600, holding the
+    secret. The next keygen in that folder now removes it, by the rule of the keeper's sweep: the
+    name says it was made on this host and pid namespace by a process that is gone."""
+    child = r"""
+import importlib.util, os, signal, stat, sys
+spec = importlib.util.spec_from_file_location("keeper_child", sys.argv[1])
+k = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k)
+moment, real_sync, real_link = int(sys.argv[3]), os.fsync, os.link
+
+def fsync(fd):
+    if moment == 0:
+        os.kill(os.getpid(), signal.SIGKILL)
+    real_sync(fd)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+def link(src, dst):
+    real_link(src, dst)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+if moment == 2:
+    k.os.link = link
+else:
+    k.os.fsync = fsync
+k.keygen(sys.argv[2])
+"""
+    names = {"ana.key": (0, 1), "eve.key": (2,)}  # killed before the sync, after it, and after the link
+    for key, moments in names.items():
+        for moment in moments:  # each in a folder of its own, or the next one would remove what this one leaves
+            apart = tmp_path / f"apart-{moment}"
+            apart.mkdir()
+            done = subprocess.run([sys.executable, "-B", "-c", child, os.path.join(HERE, "__init__.py"), str(apart / key), str(moment)],
+                                  capture_output=True, text=True, timeout=60)
+            assert done.returncode == -signal.SIGKILL and done.stdout == "" and done.stderr == ""
+            for name in os.listdir(apart):
+                os.rename(apart / name, tmp_path / name)
+            apart.rmdir()
+    left = sorted(n for n in os.listdir(tmp_path) if ".new." in n)
+    assert len(left) == 3 and [n.split(".new.")[0] for n in left] == ["ana.key", "ana.key", "eve.key"]
+    assert all(stat.S_IMODE(os.stat(tmp_path / n).st_mode) == 0o600 and n.endswith("." + k._tag()) for n in left)
+    assert [os.stat(tmp_path / n).st_size for n in left] == [65, 65, 65]
+    assert os.path.exists(tmp_path / "eve.key") and not os.path.exists(tmp_path / "ana.key")  # eve's key was linked
+    dead = left[0].split(".")[-3]
+    assert not k._pid_alive(int(dead))
+    other = "0" * 8 if k._tag() != "0" * 8 else "1" * 8
+    kept = {
+        f"bob.key.new.{os.getpid()}.abcdef12.{k._tag()}": "of a keygen that is running (this process)",
+        f"ana.key.new.{dead}.abcdef12.{other}": "made on another host or pid namespace",
+        f"ana.key.new.{dead}.abcdef12": "named in the old way, with no tag",
+        f"ana.key.new.{'9' * 30}.abcdef12.{k._tag()}": "no pid of this system",
+        "notes.new.txt": "not a keygen's file",
+    }
+    for name in kept:
+        with open(tmp_path / name, "w") as fh:
+            fh.write("not a key\n")
+    folder = f"dir.new.{dead}.abcdef12.{k._tag()}"
+    os.mkdir(tmp_path / folder)  # a folder with such a name is not a keygen's file
+    made = len(k.keygen(str(tmp_path / "bob.key"))) == 64
+    assert made and _key_shape(str(tmp_path / "bob.key"))
+    assert sorted(os.listdir(tmp_path)) == sorted(["bob.key", "eve.key", folder] + list(kept))
+    assert _key_shape(str(tmp_path / "eve.key")) and os.stat(tmp_path / "eve.key").st_nlink == 1
+    # a keygen that is refused, because the key file exists, removes the leftovers all the same
+    stale = f"eve.key.new.{dead}.12345678.{k._tag()}"
+    os.link(tmp_path / "eve.key", tmp_path / stale)
+    with pytest.raises(k.KeeperError, match="never overwritten"):
+        k.keygen(str(tmp_path / "eve.key"))
+    assert not os.path.exists(tmp_path / stale) and _key_shape(str(tmp_path / "eve.key"))
+    assert os.stat(tmp_path / "eve.key").st_nlink == 1
 
 
 # ---- a new inbox (8 Dec 2026) ----

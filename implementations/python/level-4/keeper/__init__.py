@@ -1028,11 +1028,23 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
     accept(slip) may return a reason to refuse one. A refused slip is renamed <name>.refused.json
     with the reason inside. Returns {taken: [{slip, id}], refused: [{file, reason}], known: n},
     and skipped: [{file, reason}] when a slip had to be left where it is (its note could not
-    be written)."""
+    be written, or it is in the log and the folder of the log could not be synced)."""
     report = {"taken": [], "refused": [], "known": 0}
     for item in slips(inbox):
         reason = item.get("problem")
         if reason is None and _has_slip(load(path), item["id"]):  # it came round again: drop it quietly, before judging it
+            # (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder
+            # sync failed, the error was raised once; the next ingest found the slip here and
+            # removed it, and nothing had ever synced the folder: a power cut could take the
+            # request with its slip already gone. Now the folder of the log is synced after the
+            # log was read and before the slip goes; when that fails the slip stays.)
+            try:
+                _sync_dir(os.path.dirname(_real(path)))
+            except OSError as err:
+                report.setdefault("skipped", []).append({"file": item["file"], "reason": (
+                    f"the slip is in the log, but the folder of the log could not be synced ({err.strerror or err}): "
+                    f"its request is not known to survive a power cut, so the slip was left in place")})
+                continue
             report["known"] += 1
             _remove(item["file"])
             continue
@@ -1096,8 +1108,37 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
 
 
 # ---- keys ----
+def _sweep_keys(folder: str) -> None:
+    """Remove what killed keygens left in folder: files named `<key file>.new.<pid>.<8 hex>.<tag>`,
+    when the tag says they were made on this host and pid namespace and that process is gone
+    (the rule of _sweep). Such a file holds a secret key, or part of one. A file of a keygen that
+    is still running, one made somewhere else, one named without a tag, and anything that is not
+    a regular file is left alone. No file is opened or read here. (7 Dec 2026: nothing removed
+    them. The same name is used by a new log, so what a killed init left in this folder goes too.)"""
+    try:
+        names = os.listdir(folder or ".")
+    except OSError:
+        return
+    tag = _tag()
+    for name in names:
+        head, found, rest = name.rpartition(".new.")
+        parts = rest.split(".")
+        if not (found and head and len(parts) == 3 and parts[0].isascii() and parts[0].isdigit() and len(parts[0]) <= 10
+                and len(parts[1]) == 8 and parts[2] == tag):
+            continue
+        file = os.path.join(folder, name)
+        try:
+            if not stat.S_ISREG(os.lstat(file).st_mode) or int(parts[0]) > 2 ** 31 - 1 or _pid_alive(int(parts[0])):
+                continue
+            os.remove(file)
+        except OSError:
+            pass
+
+
 def keygen(keyfile: str) -> str:
-    """Make a signing key. The secret goes into the file, readable by its owner only; the public key is returned."""
+    """Make a signing key. The secret goes into the file, readable by its owner only; the public key is returned.
+    Before anything else it removes what a killed keygen left in the folder (see _sweep_keys)."""
+    _sweep_keys(os.path.dirname(keyfile))
     if os.path.exists(keyfile):
         raise KeeperError(f"keeper: {keyfile} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()

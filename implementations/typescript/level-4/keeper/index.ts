@@ -914,6 +914,17 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
   const report: IngestReport = { taken: [], refused: [], known: 0 };
   for (const item of slips(inbox)) {
     if ('slip' in item && hasSlip(load(path), item.id)) { // it came round again: drop it quietly, before judging it
+      // (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder sync
+      // failed, the error was thrown once; the next ingest found the slip here and removed it,
+      // and nothing had ever synced the folder: a power cut could take the request with its slip
+      // already gone. Now the folder of the log is synced after the log was read and before the
+      // slip goes; when that fails the slip stays.)
+      try {
+        syncDir(dirname(real(path)));
+      } catch (e) {
+        (report.skipped ??= []).push({ file: item.file, reason: `the slip is in the log, but the folder of the log could not be synced (${(e as Error).message}): its request is not known to survive a power cut, so the slip was left in place` });
+        continue;
+      }
       report.known++;
       remove(item.file);
       continue;
