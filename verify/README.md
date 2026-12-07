@@ -13,6 +13,45 @@ verify/verify.sh <log.json> <rules.json> --head <the last stamp you expect>
 
 It needs no access to the machine that wrote the log, no secret key, and none of that machine's code.
 
+## A log in several files (7 Dec 2026, the Python checker only)
+
+A keeper whose log was given a limit goes on in a new file when the log is long
+(`specs/level-4/keeper/SPEC.md`, "A log in several files"). What a checker is given then:
+
+- `<log>` is the newest file: `{"rolled": [...], "head": "..."}`. The list is a chain of its own, as
+  under `log`, and its first record is a carry record. A file may also name a `limit`; no checker reads it.
+- `<log>.1`, `<log>.2`, ... stand beside it, oldest first. `<log>.1` is `{"log": [...], "head"}`; the
+  others are `{"rolled": [...], "head"}`. Copy them all together; you name only `<log>`.
+- A carry record is a record by `keeper`, what `carry`, rule `carry`, with in its detail
+  `{kind: "carry", file, from, records, open, finished, slips}`: the number of the file before, that
+  file's last stamp, how many records came before, every open request in full, every finished
+  request by its id under its rule and its ending, and the ids of the slips taken.
+- `--head` is the last stamp of the newest file. It stands for all the files, because each first
+  stamp seals a carry record that holds the last stamp of the file before.
+
+The Python checker checks every file as a log of its own, by the seven points below, and between
+the files it believes nothing. It refuses:
+
+| What is wrong | The reason it gives |
+|---|---|
+| an older file is missing | `<log>.<n> is missing: the log goes on from it` |
+| an older file cannot be read, or does not end at its own head | `cannot read a log from <log>.<n>`, or the keeper's reason for that file |
+| a file does not end at the stamp the carry record after it names | `<log>.<n> does not end at the stamp the file after it names: it was changed, cut or replaced` |
+| the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
+| the count of records before is wrong | `the carry record does not count the records before it rightly` |
+| the carry record is not the one the file before gives, with the rules | `the carry record ...`: claims a finished request the file before does not show, leaves one out, drops an open request, alters one, holds one nobody asked, names slips that were not taken |
+| a carry record that is not first in its file | `not a gate record` |
+| anything inside any file | as for a log in one file, with the file named |
+
+Its verdict counts the records of all files in `records` and adds `files`.
+
+**The TypeScript and Go checkers do not read a log in several files yet.** They refuse the newest
+file whole ("cannot read a log"), so `verify.sh` answers "refused by typescript, go" for such a log
+and never "verified". Until they are changed, a log in several files has one checker,
+`python3 verify/verify.py <log> <rules>`, and that is the same code that wrote the log: it is
+weaker than the three-way check, and `verify.sh` says so by refusing. A log that names a limit and
+has not rolled over yet is checked by all three as before.
+
 ## Why three checkers
 
 | Checker | Hashing | Signatures |

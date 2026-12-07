@@ -92,6 +92,42 @@ A rule's `approval` and `check`, when given, must be true or false. Anything els
 rules are typed and cannot hold such a value). `needs` keeps its rule, that anything which is not
 a whole number above one means one; Python now reads `2.0` as 2, as TypeScript does.
 
+### A log that starts with a carry record (7 Dec 2026, Python only so far)
+The keeper (level 4) may go on in a new file once its log is long
+(`specs/level-4/keeper/SPEC.md`, "A log in several files"). The first record of such a file is a
+carry record: what the gate had read from all the files before it. The gate was changed for this,
+because the gate alone replays a log and so the gate alone can start from a state that is given.
+
+- A carry record is a level 2 record with who `keeper`, what `carry`, rule `carry` and, in detail,
+  `{ kind: "carry", open, finished, ... }`. The keeper adds fields of its own, which the gate does
+  not read.
+- `open` is a list of the requests that are waiting, allowed or started, oldest first, each
+  exactly as `requests` gives it: `{ id, who, what, rule, when, data, status, approvals, checked }`.
+- `finished` holds every other request by its id alone: `{ <rule>: { "done" | "failed" | "denied":
+  [ids in text order] } }`, with no empty list and no empty rule. Of a finished request the gate
+  reads only its rule and that it is finished.
+- When the first record of a log is a carry record, the replay takes its state from it and then
+  goes on record by record as before. A carry record that is not of this shape, names an id
+  twice, or gives an open request a status that is not open, is refused: "carry record is not
+  well formed". A carry record anywhere but first is "not a gate record".
+- `requests` gives the open requests of the carry record first, then the requests of the log
+  itself. A request that finished in an older file is not in the list.
+- A record that names a finished request from the carry record is refused with the reason it
+  would get with the whole history in one log: an approval or a denial with "no approval needed"
+  or "already decided", a check with "no check needed" or "already decided", a start or a done
+  with "not allowed", a failure with "not started". Each of these reasons is decided by the rule
+  and the status alone, before the gate asks who wrote the record, which is why the id, the rule
+  and the status are enough.
+- `carry_state(rules, log)` gives `{ open, finished }` for a carry record written after `log`. It
+  is a function of the rules and the log alone, so a checker computes it again and compares.
+- The gate believes the carry record it is given. Whether it is the one the file before it
+  gives is the keeper's `audit` to check, which reads that file.
+
+The rules are proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`):
+with who asked and who approved forgotten for every finished request, every record is answered as
+before, with the same reason. The model has no checks, no signatures and no lists of approvers.
+TypeScript, Go, Rust and lunna do not know a carry record yet: to them it is "not a gate record".
+
 ## What it does not do
 - **It does not run the action.** `start`, `done` and `fail` record what the requester says. The
   caller must call the gate before acting; nolo does that for every tool and effect.

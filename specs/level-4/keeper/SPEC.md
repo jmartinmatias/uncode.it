@@ -7,13 +7,15 @@ the clock and the key, and carries the pattern for acting on the outside world a
 
 ## Interface (pseudocode)
 ```
-init(path)                                             creates an empty log; refused when the file exists
-open_log(path)                     → created?          makes sure a log is there: creates an empty one if missing, never replaces one
+init(path, limit?)                                     creates an empty log; refused when the file exists
+open_log(path, limit?)             → created?          makes sure a log is there: creates an empty one if missing, never replaces one
+set_limit(path, limit)                                 after how many records the log goes on in a new file (Python; see "A log in several files")
+parts(path)                        → list of logs      every file of the log, oldest first (Python)
 lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
 clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
-update(path, change)               → log               load, change, save, one writer at a time
+update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?)       → request id
@@ -33,6 +35,7 @@ audit(path, rules)                 → { ok, at, reason }
 
 Where:
   the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
+  it may name a limit, and a file that goes on from another has "rolled" where this has "log": see "A log in several files"
   rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys" } }
 ```
 
@@ -114,8 +117,12 @@ Where:
 ## The Python names
 ```python
 from uncode import keeper                       # raises keeper.KeeperError, always with a sentence
-keeper.open_log(path) -> bool                   # call once at start; True when this call created the log
-keeper.init(path)                               # as open_log, but refuses a path that exists
+keeper.open_log(path, limit=None) -> bool       # call once at start; True when this call created the log
+keeper.init(path, limit=None)                   # as open_log, but refuses a path that exists
+keeper.set_limit(path, limit)                   # a whole number of at least 2, 0 for never, None to take it away
+keeper.parts(path) -> [log, ...]                # every file of a log in several files, oldest first
+keeper.load(path, rolled=False) -> log          # rolled=True: also the newest file of a log in several files
+keeper.update(path, change, wait=5.0, rules=None) -> log   # with rules: may be handed the newest file alone, and may roll over
 keeper.request(path, rules, who, what, rule, data=None, at=None) -> str
 keeper.answer(path, rules, kind, prefix, who, secret=None, at=None) -> dict       # kind: "approve" | "deny"
 keeper.act(path, rules, prefix, effect, at=None, attempts=1, wait_ms=0) -> dict   # {"ok": True, "result"} | {"ok": False, "reason"}
@@ -149,7 +156,9 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
   supported: one of them must become an asker.
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
   approval) is signed at the keeper's end.
-- **It is not built for a long log.** Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+- **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
+  several files" below; Python only so far, and not for a log a toolbox or a kept machine uses).
+  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:
 
@@ -173,6 +182,240 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
 - **No proof of the file system.** Its own rules are proved on models (see "Rules proved" below). Atomic rename and file locks are promises of the operating system, not
   theorems. What the keeper adds to the gate is tested, including four writers at once and a log
   passed between three languages. The rule it relies on, at most one start, is proved at level 3.
+
+## A log in several files (7 Dec 2026, phase 1: Python and its checker)
+
+Every call loads, checks and rewrites the whole file, so a call costs time that grows with the
+log (`reports/measurements/2026-12-07.md`: 0.38 s for one request at 10 000 records in Python).
+The owner decided on 7 Dec 2026 that a keeper goes on in a new file once its log is long. This
+section is that design. It is in the Python keeper, the Python gate and the Python checker.
+TypeScript, Go and their checkers do not have it yet and refuse such a log (see "A keeper from
+before this change").
+
+### The limit, and where it is kept
+A log rolls over when its file names a limit and holds that many records. The limit is a third
+name in the file of the log, beside `log` and `head`: `{"log": [...], "head": "...", "limit": 1000}`.
+
+- `init(path, limit)` and `open_log(path, limit)` give it to a log they create; `set_limit(path, limit)`
+  sets it on a log that exists (`None` takes it away). The command: `init --limit <records>`.
+- A limit is a whole number of at least 2, or 0 for "never". Any other value is refused, and a
+  file that names one is not read ("cannot read a log from ...").
+- Every save of this keeper keeps the limit, and a roll-over gives it to the new file.
+- Why there: it is the one place that every keeper and every checker already reads, it travels
+  with the log when the log is copied, and it needs no second file to keep in step. The rules file
+  was not used because its names are the names of rules. The first record was not used because a
+  log would then start with a record no older keeper knows.
+- The limit is outside the stamps. It says when a writer rolls over and nothing else: a checker
+  does not read it, and files of any length check out. Whoever can change it can change the log.
+- A TypeScript or Go keeper that saves the log writes `log` and `head` and drops the limit. The log
+  then stops rolling over until the limit is set again; nothing else follows.
+
+**The default is not switched on.** The owner's default is 1 000 records. In this phase a log
+whose file names no limit never rolls over (`DEFAULT_LIMIT = None` in the Python keeper), for one
+reason found while reading the code: the toolbox and the kept machine of level 5 read the whole
+history from the one file (`keeper.load`, and the log handed to the change of `keeper.update`).
+The toolbox finds an earlier call with the same key that way, and the kept machine every move
+it made. After a roll-over those are in an older file, and a toolbox would run a finished call
+of the same key a second time. So, until level 5 reads a log in several files: a log rolls over
+only where someone set a limit, and the plain `load` and `update` refuse a rolled log (below), so
+that the toolbox and the kept machine stop with an error on such a log and do not misread it.
+Do not set a limit on a log that a toolbox or a kept machine uses.
+
+### The files
+The newest file has the name of the log. The older files stand beside it: `<log>.1` is the
+first, `<log>.2` the second, and so on. An older file is never written again and never removed.
+
+- The first file is what it always was: `{"log": [...], "head"}`.
+- A file that goes on from another is `{"rolled": [...], "head"}`: the same list of links under
+  another name, because of older keepers (see below). Its first record is a carry record.
+- Each file is a whole chain of its own: its first link starts from the fixed starting value,
+  and its `head` is its last stamp. Each is saved whole, by the four steps of every save.
+
+### The carry record
+The first record of a file that goes on from another. It is a level 2 record: who `keeper`,
+what `carry`, rule `carry`, and the time of the last record of the file before it, so time does
+not run backwards across files. Its detail:
+
+```
+{ "kind": "carry",
+  "file": 2,                      the number of the file before this one: <log>.2
+  "from": "<64 hex>",             the last stamp of that file: the link
+  "records": 2000,                how many records the files before this one hold, carry records included
+  "open": [ { id, who, what, rule, when, data, status, approvals, checked }, ... ],
+  "finished": { "<rule>": { "done": [ids], "failed": [ids], "denied": [ids] } },
+  "slips": [ids] }
+```
+
+What it holds was settled by listing everything a call reads from the log:
+
+| What a call reads from the log | Who reads it | In the carry record |
+|---|---|---|
+| of each request: who asked, its rule, its status, who approved, the last check | the gate, for every record it judges | `open`, in full, for a request that is waiting, allowed or started |
+| of each request: what, when, data | `find`, `requests`, `pending`; the request handed to the effect of `act` and to the check of `check` | `open`, in full |
+| of a finished request (done, failed, denied): that it exists, its rule, how it ended | the gate, to refuse a record that names it, with the reason | `finished`: the id, under its rule and its ending, ids in text order |
+| the time of the last record | `now`, and the record brick ("time goes backwards") | the time of the carry record |
+| the last stamp | every new stamp; the id of a request | `from`, sealed into the first stamp of the new file |
+| which slips were taken | `ingest`, so that a slip that comes round again is not taken twice | `slips`: the ids of the slips whose requests are finished, in text order; a slip whose request is open is in `open` |
+| how many records there are | the `audit` command | `records` |
+| every finished call with its key and its result; every move of a machine | the toolbox and the kept machine of level 5 | not carried: see "The default is not switched on" |
+
+The carry record is a function of the rules and of the file before it, and of nothing else: the
+same file and rules give the same carry record, to the stamp. That is what lets a checker
+compute it again.
+
+**A request that is asked again.** What the code gives today for a call on a finished request
+is a refusal, not the recorded outcome: `act` raises "that request is done, not allowed" (or
+failed, or denied), `resolve` "that request is done; only a started one ...", an approval "no
+approval needed" or "already decided". None of them reads the result. So a finished request is
+carried by its id, its rule and its ending, which is exactly what those refusals are made of,
+and they are word for word what a log in one file gives. `find` gives the whole request as
+before: for one that finished in an older file it goes back through the older files until it
+finds it. The outcome itself stays in the older file, where `requests` and a reader of the files
+find it.
+
+### When the log rolls over
+Inside `update`, under the lock, when the file names a limit and holds at least that many
+records:
+
+1. The carry record is computed from the file, and the change is tried on a new file that holds
+   the carry record alone.
+2. When the change is refused, or adds nothing, nothing is rolled: the files stay as they were,
+   to the byte. So the last stamp changes only when a record is written, as before.
+3. When the change adds a record: the old file gets its name `<log>.<n>` and that name is put on
+   disk; then the new file, the carry record and the new record, is saved under the name of the
+   log by the four steps of every save.
+
+The order of these steps, what a kill at each moment leaves, and why, is in
+`specs/level-neg2/STORAGE.md`, "A log that goes on in a new file". In short: until the last
+rename the log is not rolled and not one byte of it has changed; from that rename on it is rolled
+and the old file is whole beside it.
+
+A file may hold more records than its limit: when the limit was set after it grew, or a keeper
+that does not roll wrote to it. It rolls over at the next record all the same.
+
+### The stamp a user keeps
+The head of a log in several files is the last stamp of its newest file, the file at the name of
+the log. That is the stamp `request` returns and the one to keep. It stands for every file: the
+first stamp of each file seals the carry record, the carry record holds the last stamp of the
+file before it, and so on down to the first file. `verify.sh <log> <rules> --head <stamp>` takes
+the newest file, finds the older ones beside it, and compares the stamp with the last stamp of
+the newest, as before. A stamp kept earlier, of a record that is no longer the last, is refused
+as before ("records are missing or added"): a kept stamp says "the log ended here", in one file
+or in several.
+
+### Reading
+- `pending` reads the newest file alone: every open request is in it.
+- `requests` reads every file and gives every request, oldest first, each as it stands at the end.
+- `find` reads the newest file, and the older ones only for a request that finished in one of them.
+- `audit` reads every file (see "Checking").
+- `parts(path)` gives every file, oldest first, each as `load` gives a log.
+- `load(path)` gives a log that is whole in one file, as it always did. It refuses a file that
+  goes on from another ("goes on from an older file ... read every file with parts, or this one
+  with load(path, rolled=True)"). `update(path, change)` refuses it too, and never rolls a log
+  over, however long. A caller that knows a log may be in several files says so by giving the
+  rules: `update(path, change, rules=rules)`. Its change may then be handed the newest file
+  alone, with its carry record first, and may only add records to it.
+- `save(path, log, limit?)` writes one file, and names a limit only when one is given.
+
+### A keeper from before this change
+A file that goes on from another has no `log`. The keeper of 0.1 and the TypeScript and Go
+keepers ask the file for `log` and `head`, find no `log`, and refuse the file whole: "cannot read
+a log from ...". They write nothing and take no slip. This is why the name is `rolled`: with the
+links under `log`, an older keeper would have read the file, taken the carry record for a record
+that is not the gate's, and its `ingest` would have refused every good slip for it, with a note.
+The older files, and a log that names a limit and has not rolled over yet, are read by every
+keeper as before. Tested from Python by handing a rolled log to the TypeScript and Go keepers as
+they are.
+
+### Checking
+`audit`, and the Python checker in `verify/`, which calls it, for a log in several files:
+
+- read every file, oldest first, and check each as a log of its own: every stamp, every record,
+  every rule, every signature;
+- refuse when a file is missing, when a file does not end at the stamp the carry record after
+  it names, when the files are not numbered in their order;
+- compute the carry record again from the file before, with the rules, and refuse when the one
+  in the file is not that one, saying which: it claims a finished request the file before does
+  not show, leaves one out, drops an open request, alters one, holds one nobody asked, names
+  slips that were not taken, or counts the records wrongly.
+
+The carry record is never believed: it is compared with what the file before it gives. A writer
+does believe it, as a writer believes the file it loads once its stamps hold: checking the older
+files at every call would bring back the cost this design removes.
+
+### What it costs (Python, measured 7 Dec 2026 on the machine of the measurements)
+One request on a log of 10 000 records, by the method of `scripts/measure.py` (the file copied
+back before each timed call, 2 warm-ups, the median of 7, smallest and largest in brackets). The
+log holds 3 333 finished tool calls of three records each.
+
+| The log | The file a request reads and writes | One request |
+|---|---|---|
+| in one file | 10 000 records, 4.3 MB | 456 ms (400 to 552) |
+| limit 1 000, just after a roll-over | 10 records, 0.26 MB, of which the carry record 0.23 MB | 13 ms (12 to 31) |
+| limit 1 000, the file nearly full | 999 records, 0.66 MB | 55 ms (53 to 66) |
+| limit 1 000, the request that rolls the full file over | reads 1 000, writes 2 | 179 ms (166 to 209), 5 runs |
+
+The one-file figure was 379 ms in `reports/measurements/2026-12-07.md`; it was 456 ms on the day
+of this measurement, on the same machine, with the same method. So with the limit a request at
+10 000 records costs between a thirty-fifth and an eighth of what it costs in one file, and one
+request in a thousand, the one that rolls, costs about four tenths. Writing all 10 000 records
+through the keeper with the limit took 41 ms a record on average. `audit` reads every file and
+computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for the one file.
+
+### What it does not do
+- **It is not on by default** (above).
+- **The carry record grows with the finished requests.** It holds 64 characters for each, so
+  the cost of a call still grows with the history, about a twentieth as fast as before
+  (measured: 68 bytes in the carry record for each finished call, where a log in one file holds about 1 300 bytes for its three records; at 100 000 records the carry record would be about 2.3 MB). A carry record that held only the ids
+  of the file before it, with a walk back through the older files for an id it does not know,
+  would not grow; it was not built, because every refusal of an unknown id would then read every
+  file.
+- **TypeScript, Go and their checkers refuse a rolled log.** `verify.sh` runs three checkers and
+  wants them to agree, so for a rolled log it answers "refused by typescript, go" until they are
+  changed. The Python checker alone accepts it: `python3 verify/verify.py <log> <rules>`.
+- **The older files are trusted by a writer** once the newest file holds; only `audit` reads them.
+  A missing older file is found by `requests`, `find` (for a request in it) and `audit`, not by a write.
+- **Nothing removes or packs older files.** They are needed to check the log.
+- **One limit per log**, counted in records, not bytes.
+
+### Rules proved (7 Dec 2026)
+Proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`); the code is
+tested against these rules, not proved. The model: requests are numbers; the gate keeps for each
+who asked, how many approvals its rule wants, its status and who approved; a carry record is
+that state with who asked and who approved forgotten for each finished request. The model has no
+checks, no signatures, no lists of approvers, no slips and no disk.
+
+- **What is read from a carry record and the file after it is what is read from the whole
+  history**: the same refusal at the same record with the same reason, or the same state, as far
+  as any call reads it (`keeper_roll_carry_reads_as_the_whole_history`).
+- **At most once across files**: the old history and the new file together hold at most one
+  start of any request (`keeper_roll_starts_at_most_once`).
+- **Checking file by file is checking the whole history.** Reading each file from its own carry
+  record, with each carry record the one the file before gives, accepts exactly the files that
+  tell one true history: each carry record what the whole history up to there gives, and the
+  whole history accepted from nothing (`keeper_roll_files_check_iff_the_history_is_true`,
+  `keeper_roll_checked_files_are_one_accepted_history`).
+- **Rolling changes no answer.** Whatever the limit, a keeper that rolls answers every call of a
+  run as a keeper with the whole history in one file: written, or refused with the same reason
+  (`keeper_roll_changes_no_answer`).
+- **A refused call rolls nothing** (`keeper_roll_refused_call_changes_no_file`), and with a
+  limit of at least 2 **a file stays within its limit** (`keeper_roll_file_stays_within_the_limit`).
+- **The finished ids are needed for the answers**: without them a call on a finished request
+  would be told "no such request" where it is told "not allowed" (`keeper_roll_needs_the_finished_keys`).
+
+`scripts/keeper_diff.py` runs the definition these are about (`Uncode.L4.rWrite`, through
+`proofs/lean/diff/KeeperDiff.lean`) beside the Python keeper on real logs with limits of 2 to 7
+records: 200 cases in the test suite, 4 278 records, 635 roll-overs, every answer, every count of
+files and records and every final status the same. To see that the tests and the comparison can fail, 17 faults were planted one at a time in the
+Python keeper, its checking and the Python gate, and taken out again: the carry record without
+the finished ids, without who approved, without the slips; a roll-over one record late; the old
+file not kept, or its name not put on disk; a file in the way replaced whatever it holds; plain
+`load` handing out a rolled file; the carry record believed; the link between two files, a
+missing file, or the older files' rules not checked; the gate not taking the finished ids, or
+not refusing a start on one. 14 were caught at once, 6 of them by the comparison with the Lean
+definition as well as by a test. Three went through every test: a change that adds nothing
+rolled a full file over, the numbers of the files were not compared, and the gate took a carry
+record that names a request twice. A test was added for each, and each is caught now.
 
 ## Why It Exists
 The first real use of the gate needed about 250 lines to store the log, find a request and handle

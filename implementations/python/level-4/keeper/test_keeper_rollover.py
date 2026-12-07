@@ -1,0 +1,759 @@
+"""A log in several files (specs/level-4/keeper/SPEC.md, "A log in several files"; the rules are
+proved in Lean on a model, `keeper_roll_*` in proofs/lean/Uncode/Level4.lean). Added 7 Dec 2026.
+
+A log whose file names a limit goes on in a new file once a file holds that many records. These
+tests use small limits. They show: the log rolls over and every file checks out; a call reads one
+file however long the history is; nothing is done twice across files; what was pending goes on;
+a keeper that rolls answers every call as a keeper with one file; a real kill at each moment of a
+roll-over leaves a log that is not rolled or is rolled, never between; a log with no limit is
+written as it always was; and the checker refuses every forged carry record.
+"""
+import copy
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
+_spec = importlib.util.spec_from_file_location("keeper_rollover", os.path.join(HERE, "__init__.py"))
+k = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(k)
+chain, gate = k._chain, k.gate
+
+# RFC 8032 test key 1: a published test key, not a secret.
+SK, PK = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+RULES = {"notes": {"approval": False},
+         "wires": {"approval": True, "approvers": ["person:ana"], "keys": {"person:ana": PK}},
+         "two": {"approval": True, "approvers": ["person:ana", "person:bo", "person:cy"], "needs": 2}}
+
+
+def when(n):
+    return "2026-12-07T%02d:%02d:%02dZ" % (10 + n // 3600, n // 60 % 60, n % 60)
+
+
+def _bytes(file):
+    with open(file, "rb") as fh:
+        return fh.read()
+
+
+def _stored(file):
+    with open(file, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _names(tmp_path):
+    return sorted(os.listdir(tmp_path))
+
+
+def _note(log, n):
+    """One finished note: request, start, done. Three records."""
+    rid = k.request(log, RULES, "agent:a", "note-%d" % n, "notes", {"n": n}, at=when(n))
+    assert k.act(log, RULES, rid, lambda q: q["data"]["n"], at=when(n)) == {"ok": True, "result": n}
+    return rid
+
+
+# ---- rolling over ----
+def test_a_log_that_passes_its_limit_goes_on_in_a_new_file(tmp_path):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=6)
+    assert _stored(log) == {"log": [], "head": "0" * 64, "limit": 6}
+    first = [_note(log, n) for n in range(2)]  # six records: the file is full
+    assert _names(tmp_path) == ["log.json"] and len(_stored(log)["log"]) == 6
+    full, head = _bytes(log), _stored(log)["head"]
+    third = k.request(log, RULES, "agent:a", "note-2", "notes", at=when(2))  # the seventh record does not fit
+    assert _names(tmp_path) == ["log.json", "log.json.1"]
+    assert _bytes(log + ".1") == full  # the old file is the log as it stood, to the byte
+    new = _stored(log)
+    assert sorted(new) == ["head", "limit", "rolled"] and new["limit"] == 6 and len(new["rolled"]) == 2
+    carry = new["rolled"][0]["entry"]
+    assert (carry["who"], carry["what"], carry["rule"], carry["when"]) == ("keeper", "carry", "carry", when(1))
+    assert carry["detail"] == {"kind": "carry", "file": 1, "from": head, "records": 6, "open": [], "slips": [],
+                               "finished": {"notes": {"done": sorted(first)}}}
+    assert new["rolled"][0]["prev"] == chain.GENESIS and new["rolled"][1]["seal"] == third == new["head"]
+    assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
+    assert [q["what"] for q in k.requests(log, RULES)] == ["note-0", "note-1", "note-2"]
+    assert [q["status"] for q in k.requests(log, RULES)] == ["done", "done", "allowed"]
+    for n in range(3, 9):  # and on, through more files
+        _note(log, n)
+    assert _names(tmp_path) == ["log.json", "log.json.1", "log.json.2", "log.json.3", "log.json.4"]
+    assert k.audit(log, RULES)["ok"] and [len(part) for part in k.parts(log)] == [6, 6, 6, 6, 5]
+    assert [q["what"] for q in k.requests(log, RULES)] == ["note-%d" % n for n in range(9)]
+
+
+def test_a_request_in_a_rolled_log_reads_one_file_however_long_the_history(tmp_path, monkeypatch):
+    """The cost of a call is the records it reads. With the log in several files a request reads
+    the newest file once, whether two files came before it or twenty."""
+    read, real = [], k._read_file
+
+    def counting(path):
+        links, limit = real(path)
+        read.append(len(links))
+        return links, limit
+
+    seen = {}
+    for name, notes in (("short", 7), ("long", 67)):
+        log = str(tmp_path / (name + ".json"))
+        k.init(log, limit=10)
+        for n in range(notes):
+            _note(log, n)
+        monkeypatch.setattr(k, "_read_file", counting)
+        read.clear()
+        k.request(log, RULES, "agent:a", "one more", "notes", at=when(100))
+        monkeypatch.setattr(k, "_read_file", real)
+        seen[name] = list(read)
+        assert len(read) == 1 and read[0] <= 10
+    assert len(k.parts(str(tmp_path / "short.json"))) == 3 and len(k.parts(str(tmp_path / "long.json"))) == 23
+    assert seen["short"] == seen["long"]  # both newest files stood at the same place: the history made no difference
+
+
+def test_a_request_finished_in_the_first_file_is_not_done_twice_in_the_third(tmp_path):
+    log, twin = str(tmp_path / "log.json"), str(tmp_path / "twin.json")
+    k.init(log, limit=4)
+    k.init(twin)
+    ran = []
+    ids = {}
+    for path in (log, twin):
+        ids[path] = k.request(path, RULES, "agent:a", "pay once", "notes", at=when(0))
+        assert k.act(path, RULES, ids[path], lambda q: ran.append(q["what"]) or "paid", at=when(1))["ok"]
+        failed = k.request(path, RULES, "agent:a", "fails", "notes", at=when(2))
+        assert not k.act(path, RULES, failed, lambda q: 1 / 0, at=when(3))["ok"]
+        ids[path + "failed"] = failed
+        for n in range(4, 9):
+            _note(path, n)
+    assert len(k.parts(log)) >= 3 and len(k.parts(twin)) == 1 and ran == ["pay once", "pay once"]
+    newest = k.load(log, rolled=True)
+    assert not any(link["entry"]["detail"].get("ref") == ids[log] or link["seal"] == ids[log] for link in newest[1:])
+    told = {}
+    for path in (log, twin):
+        for name, call in (
+                ("act", lambda p: k.act(p, RULES, ids[p], lambda q: ran.append("again"))),
+                ("act failed", lambda p: k.act(p, RULES, ids[p + "failed"], lambda q: ran.append("again"))),
+                ("resolve", lambda p: k.resolve(p, RULES, ids[p], "person:ops", done="seen")),
+                ("approve", lambda p: k.answer(p, RULES, "approve", ids[p], "person:ana")),
+                ("start", lambda p: k.update(p, lambda l: gate.start(RULES, l, ids[p], when(99)), rules=RULES)),
+                ("done", lambda p: k.update(p, lambda l: gate.done(RULES, l, ids[p], when(99)), rules=RULES)),
+                ("fail", lambda p: k.update(p, lambda l: gate.fail(RULES, l, ids[p], when(99), "x"), rules=RULES))):
+            with pytest.raises((k.KeeperError, ValueError)) as err:
+                call(path)
+            told[path, name] = str(err.value)
+    assert ran == ["pay once", "pay once"]  # nothing ran again
+    for name in ("act", "act failed", "resolve", "approve", "start", "done", "fail"):
+        assert told[log, name] == told[twin, name], name  # and each refusal says what one file would say
+    assert told[log, "act"] == "keeper: that request is done, not allowed"
+    assert told[log, "act failed"] == "keeper: that request is failed, not allowed"
+    assert told[log, "approve"] == "gate: no approval needed" and told[log, "fail"] == "gate: not started"
+    # the request is still found, whole, from the older file
+    found = k.find(log, RULES, ids[log][:8])
+    assert (found["what"], found["status"], found["who"], found["when"]) == ("pay once", "done", "agent:a", when(0))
+    assert found == dict(k.find(twin, RULES, ids[twin]), id=ids[log])
+
+
+def test_an_approval_pending_across_a_roll_over_still_works(tmp_path):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=5)
+    wire = k.request(log, RULES, "agent:a", "wire 100", "wires", {"amount": 100}, at=when(0))
+    pair = k.request(log, RULES, "agent:a", "needs two", "two", at=when(1))
+    k.answer(log, RULES, "approve", pair, "person:bo", at=when(2))  # one of two, before the roll-over
+    stuck = k.request(log, RULES, "agent:a", "left started", "notes", at=when(3))
+    with pytest.raises(KeyboardInterrupt):
+        k.act(log, RULES, stuck, lambda q: (_ for _ in ()).throw(KeyboardInterrupt()), at=when(4))  # the process dies
+    assert len(k.load(log)) == 5
+    _note(log, 5)  # rolls over
+    assert _names(tmp_path) == ["log.json", "log.json.1"]
+    carry = k.load(log, rolled=True)[0]["entry"]["detail"]
+    assert [(row["id"], row["status"], row["approvals"]) for row in carry["open"]] == [
+        (wire, "waiting", []), (pair, "waiting", ["person:bo"]), (stuck, "started", [])]
+    assert carry["open"][0]["data"] == {"amount": 100} and carry["finished"] == {}
+    assert [q["id"] for q in k.pending(log, RULES)] == [wire, pair, stuck]
+    # the same person may not approve twice, across the files
+    with pytest.raises(k.KeeperError, match="already approved by this person"):
+        k.answer(log, RULES, "approve", pair, "person:bo", at=when(6))
+    with pytest.raises(k.KeeperError, match="self approval"):
+        k.answer(log, RULES, "approve", wire, "agent:a", SK, at=when(6))
+    with pytest.raises(k.KeeperError, match="not allowed"):
+        k.act(log, RULES, wire, lambda q: "sent", at=when(6))
+    with pytest.raises(k.KeeperError, match="it will not be run again"):
+        k.act(log, RULES, stuck, lambda q: "again", at=when(6))
+    assert k.answer(log, RULES, "approve", wire, "person:ana", SK, at=when(7))["status"] == "allowed"
+    _note(log, 8)  # rolls over again: the wire is allowed, in a third file
+    assert len(k.parts(log)) == 3
+    assert k.act(log, RULES, wire, lambda q: q["data"]["amount"], at=when(9)) == {"ok": True, "result": 100}
+    assert k.answer(log, RULES, "approve", pair, "person:cy", at=when(10))["approvals"] == ["person:bo", "person:cy"]
+    assert k.resolve(log, RULES, stuck, "person:ops", failed="nothing was sent", at=when(11))["status"] == "failed"
+    assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
+    by_id = {q["id"]: q for q in k.requests(log, RULES)}
+    assert (by_id[wire]["status"], by_id[wire]["approvals"]) == ("done", ["person:ana"])
+    assert (by_id[pair]["status"], by_id[stuck]["status"]) == ("allowed", "failed")
+
+
+def test_a_slip_taken_in_an_old_file_is_not_taken_twice(tmp_path):
+    log, inbox, copy_of = str(tmp_path / "log.json"), str(tmp_path / "inbox"), str(tmp_path / "copy")
+    k.init(log, limit=4)
+    done_slip = k.submit(inbox, "agent:far", "from afar", "notes", {"n": 1}, at=when(0))
+    open_slip = k.submit(inbox, "agent:far", "wire from afar", "wires", {"n": 2}, at=when(0))
+    shutil.copytree(inbox, copy_of)  # the same slips come round again later, as after a merge
+    taken = k.ingest(log, RULES, inbox, at=when(1))["taken"]
+    by_slip = {t["slip"]: t["id"] for t in taken}
+    assert sorted(by_slip) == sorted([done_slip, open_slip])
+    assert k.act(log, RULES, by_slip[done_slip], lambda q: "ok", at=when(2))["ok"]
+    for n in range(3, 8):
+        _note(log, n)
+    assert len(k.parts(log)) >= 3
+    carry = k.load(log, rolled=True)[0]["entry"]["detail"]
+    assert carry["slips"] == [done_slip] and [row["data"]["slip"] for row in carry["open"]] == [open_slip]
+    size = k._count(k.load(log, rolled=True))
+    assert k.ingest(log, RULES, copy_of, at=when(9)) == {"taken": [], "refused": [], "known": 2}
+    assert k._count(k.load(log, rolled=True)) == size and os.listdir(copy_of) == []
+    assert k.audit(log, RULES)["ok"]
+
+
+def test_a_keeper_that_rolls_answers_every_call_as_a_keeper_with_one_file(tmp_path):
+    """keeper_roll_changes_no_answer, on real files: the same calls at the same times on a log
+    that rolls every 3 records and on one that never rolls. Every answer, every refusal and every
+    list of requests must be the same, request for request (the ids differ: an id is a stamp)."""
+    paths = {"rolls": str(tmp_path / "rolls.json"), "one": str(tmp_path / "one.json")}
+    k.init(paths["rolls"], limit=3)
+    k.init(paths["one"])
+    ids = {"rolls": [], "one": []}
+    steps = [("ask", "notes"), ("ask", "wires"), ("ask", "two"), ("act", 0), ("approve", 1, "person:ana"), ("approve", 2, "person:bo"),
+             ("act", 0), ("act", 2), ("ask", "notes"), ("approve", 2, "person:bo"), ("approve", 2, "agent:a"), ("deny", 2, "person:cy"),
+             ("act", 1), ("approve", 2, "person:ana"), ("ask", "wires"), ("fail-act", 3), ("resolve", 3), ("deny", 4, "person:ana"),
+             ("act", 4), ("approve", 4, "person:ana"), ("ask", "notes"), ("die", 5), ("act", 5), ("ask", "nothing"), ("resolve", 5),
+             ("act", 1), ("approve", 1, "person:ana"), ("ask", "notes"), ("act", 6), ("resolve", 0), ("act", 9)]
+
+    def one(name, step, n):
+        path, mine = paths[name], ids[name]
+        rid = mine[step[1]] if step[0] != "ask" and step[1] < len(mine) else "f" * 64
+        if step[0] == "ask":
+            mine.append(k.request(path, RULES, "agent:a", "step %d" % n, step[1], {"n": n}, at=when(n)))
+            return "asked"
+        if step[0] in ("approve", "deny"):
+            q = k.answer(path, RULES, step[0], rid, step[2], SK if step[2] == "person:ana" else None, at=when(n))
+            return q["status"], q["approvals"]
+        if step[0] == "act":
+            return k.act(path, RULES, rid, lambda q: q["data"], at=when(n))
+        if step[0] == "fail-act":
+            return k.act(path, RULES, rid, lambda q: 1 / 0, at=when(n))
+        if step[0] == "die":
+            try:
+                k.act(path, RULES, rid, lambda q: (_ for _ in ()).throw(KeyboardInterrupt()), at=when(n))
+            except KeyboardInterrupt:
+                return "died"
+        if step[0] == "resolve":
+            return k.resolve(path, RULES, rid, "person:ops", done="seen", at=when(n))["status"]
+
+    def rows(name):
+        return [{key: q[key] for key in q if key != "id"} for q in k.requests(paths[name], RULES)]
+
+    for n, step in enumerate(steps):
+        got = {}
+        for name in ("rolls", "one"):
+            try:
+                got[name] = one(name, step, n)
+            except k.KeeperError as err:
+                got[name] = "refused: " + str(err)
+        assert got["rolls"] == got["one"], (n, step)
+        assert rows("rolls") == rows("one"), (n, step)
+        assert [ids["rolls"].index(q["id"]) for q in k.pending(paths["rolls"], RULES)] == \
+            [ids["one"].index(q["id"]) for q in k.pending(paths["one"], RULES)]
+    assert len(k.parts(paths["rolls"])) >= 5 and len(k.parts(paths["one"])) == 1
+    assert k.audit(paths["rolls"], RULES)["ok"] and k.audit(paths["one"], RULES)["ok"]
+    for a, b in zip(ids["rolls"], ids["one"]):
+        assert {**k.find(paths["rolls"], RULES, a), "id": b} == k.find(paths["one"], RULES, b)
+
+
+def test_a_call_that_is_refused_rolls_nothing(tmp_path):
+    """keeper_roll_refused_call_changes_no_file: the stamp a user kept stays the last stamp."""
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log, limit=3)
+    rid = _note(log, 0)
+    full = _bytes(log)
+    with pytest.raises(k.KeeperError, match="unknown rule"):
+        k.request(log, RULES, "agent:a", "no such rule", "nothing", at=when(1))
+    with pytest.raises(k.KeeperError, match="done, not allowed"):
+        k.act(log, RULES, rid, lambda q: 1, at=when(1))
+    assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 0}
+    assert _bytes(log) == full and _names(tmp_path) == ["log.json"]
+
+
+# ---- the plain functions ----
+def test_load_and_update_without_the_rules_refuse_a_log_in_several_files(tmp_path):
+    """A program that reads the whole history from the one file (the toolbox and the kept machine
+    do) must be refused, not handed the newest file as if it were everything."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=3)
+    _note(log, 0)
+    k.update(log, lambda links: gate.request(RULES, links, "agent:a", "plain", "notes", when(1)))  # full, and not rolled
+    assert _names(tmp_path) == ["log.json"] and len(k.load(log)) == 4
+    k.request(log, RULES, "agent:a", "rolls", "notes", at=when(2))
+    assert _names(tmp_path) == ["log.json", "log.json.1"]
+    with pytest.raises(k.KeeperError, match="goes on from an older file"):
+        k.load(log)
+    before = _bytes(log)
+    with pytest.raises(k.KeeperError, match="goes on from an older file"):
+        k.update(log, lambda links: gate.request(RULES, links, "agent:a", "plain", "notes", when(3)))
+    assert _bytes(log) == before and not os.path.exists(log + ".lock")
+    assert len(k.load(log, rolled=True)) == 2 and gate.carried(k.load(log, rolled=True))["file"] == 1
+    assert len(k.load(log + ".1")) == 4  # the old file is a whole log of its own
+
+
+def test_the_limit_is_kept_in_the_file_and_only_a_good_one_is_taken(tmp_path):
+    log = str(tmp_path / "log.json")
+    for bad in (1, -3, 2.0, "5", True, 2 ** 53):
+        with pytest.raises(k.KeeperError, match="a limit is a whole number"):
+            k.init(log, limit=bad)
+    assert _names(tmp_path) == []
+    assert k.open_log(log, limit=4) is True and k.open_log(log, limit=9) is False
+    assert _stored(log)["limit"] == 4
+    k.request(log, RULES, "agent:a", "kept", "notes", at=when(0))
+    assert _stored(log)["limit"] == 4 and list(_stored(log)) == ["log", "head", "limit"]
+    k.set_limit(log, 0)  # never
+    for n in range(1, 4):
+        _note(log, n)
+    assert _names(tmp_path) == ["log.json"] and _stored(log)["limit"] == 0 and len(k.load(log)) == 10
+    k.set_limit(log, None)
+    assert list(_stored(log)) == ["log", "head"]
+    with pytest.raises(k.KeeperError, match="a limit is a whole number"):
+        k.set_limit(log, 1)
+    stored = _stored(log)
+    for bad in (1, "4", 2.5, True):
+        with open(log, "w", encoding="utf-8") as fh:
+            json.dump(dict(stored, limit=bad), fh)
+        with pytest.raises(k.KeeperError, match="cannot read a log"):
+            k.requests(log, RULES)
+
+
+def test_a_log_with_no_limit_is_written_as_it_always_was(tmp_path):
+    """A log from before this change names no limit. It never rolls over, and every byte the
+    keeper writes into it is what the keeper of before wrote: the two keys, in their order."""
+    fixture = os.path.join(ROOT, "specs", "level-4", "keeper", "fixture-log.json")
+    rules = _stored(os.path.join(ROOT, "specs", "level-4", "keeper", "fixture-rules.json"))
+    log = str(tmp_path / "log.json")
+    shutil.copy(fixture, log)
+    links = k.load(log)
+    assert k.audit(log, rules)["ok"]
+    k.update(log, lambda old: old, rules=rules)  # a save that adds nothing
+    expected = json.dumps({"log": list(links), "head": chain.head(links)}, indent=1, ensure_ascii=False) + "\n"
+    assert _bytes(log) == expected.encode("utf-8")
+    plain = str(tmp_path / "plain.json")
+    k.init(plain)
+    assert _bytes(plain) == b'{\n "log": [],\n "head": "' + b"0" * 64 + b'"\n}\n'
+    for n in range(12):
+        _note(plain, n)
+    assert sorted(os.listdir(tmp_path)) == ["log.json", "plain.json"] and len(k.load(plain)) == 36
+    assert list(_stored(plain)) == ["log", "head"]
+    rebuilt = ()
+    for link in k.load(plain):
+        rebuilt = chain.append(rebuilt, link["entry"])
+    assert rebuilt == k.load(plain)  # every stamp is the stamp of a plain chain from the start
+
+
+# ---- a keeper from before this change ----
+def test_a_keeper_from_before_this_change_cannot_read_a_file_that_goes_on_from_another(tmp_path):
+    """What the keeper of 0.1 and the TypeScript and Go keepers do today: they ask the file for
+    "log" and "head". A file that goes on from another has no "log", so they refuse it whole,
+    before any record is read as something it is not."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=3)
+    for n in range(2):
+        _note(log, n)
+    stored = _stored(log)
+    assert "log" not in stored and isinstance(stored["rolled"], list) and isinstance(stored["head"], str)
+    assert "rolled" not in _stored(log + ".1")
+    # the same links under the old key would be read, and the carry record taken for a bad record
+    with open(str(tmp_path / "as-log.json"), "w", encoding="utf-8") as fh:
+        json.dump({"log": stored["rolled"], "head": stored["head"]}, fh)
+    with pytest.raises(k.KeeperError, match="does not hold a log"):
+        k.load(str(tmp_path / "as-log.json"), rolled=True)
+
+
+def _other(name):
+    if name == "typescript":
+        if not (shutil.which("npx") and os.path.isdir(os.path.join(ROOT, "node_modules"))):
+            return None
+        return ["npx", "tsx", os.path.join(ROOT, "verify", "verify.ts")], ROOT
+    if not shutil.which("go"):
+        return None
+    return ["go", "run", "."], os.path.join(ROOT, "verify", "go")
+
+
+@pytest.mark.parametrize("language", ["typescript", "go"])
+def test_the_keepers_not_yet_changed_refuse_a_rolled_log(tmp_path, language):
+    """Fed to the TypeScript and Go keepers as they are (through their checkers, which call the
+    keeper's audit): the rolled file is refused as no log at all, the old file is read as before."""
+    cmd = _other(language)
+    if cmd is None:
+        pytest.skip(language + " is not installed here")
+    log, rules = str(tmp_path / "log.json"), str(tmp_path / "rules.json")
+    k.init(log, limit=3)
+    for n in range(2):
+        _note(log, n)
+    with open(rules, "w", encoding="utf-8") as fh:
+        json.dump(RULES, fh)
+    out = subprocess.run(cmd[0] + [log, rules], cwd=cmd[1], capture_output=True, text=True, timeout=300)
+    verdict = json.loads(out.stdout.strip().splitlines()[-1])
+    assert out.returncode == 1 and verdict["ok"] is False and "cannot read a log from" in verdict["reason"], out.stdout + out.stderr
+    old = subprocess.run(cmd[0] + [log + ".1", rules], cwd=cmd[1], capture_output=True, text=True, timeout=300)
+    assert old.returncode == 0 and json.loads(old.stdout.strip().splitlines()[-1])["records"] == 3, old.stdout + old.stderr
+
+
+# ---- real kills at each moment of a roll-over ----
+# The child files requests named save-<n>, says TRY <n> before each and ACK <n> after. While it
+# files number `die`, which is the one that rolls the log over, it kills itself at `moment`:
+#   0 before the old file gets its second name      4 after the new file's temporary file is synced
+#   1 after that name is made, under a name of its own   5 after the new file is renamed over the log
+#   2 after it is renamed to <log>.<n>               6 after the folder is synced the second time
+#   3 after the folder is synced
+CHILD = r"""
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("keeper_child", sys.argv[1])
+k = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(k)
+log, first, count, die, moment = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
+now, syncs = [first], [0]
+link, replace, fsync = os.link, os.replace, os.fsync
+
+def stop(at):
+    if now[0] == die and moment == at:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+def my_link(src, dst, **kw):
+    if src == log:
+        stop(0)
+    link(src, dst, **kw)
+    if src == log:
+        stop(1)
+
+def my_replace(src, dst):
+    replace(src, dst)
+    if dst.startswith(log + ".") and dst[len(log) + 1:].isdigit():
+        stop(2)
+    if dst == log:
+        stop(5)
+
+def my_fsync(fd):
+    fsync(fd)
+    if now[0] == die:
+        syncs[0] += 1
+        stop({1: 3, 2: 4, 3: 6}.get(syncs[0], -1))
+
+k.os.link, k.os.replace, k.os.fsync = my_link, my_replace, my_fsync
+for n in range(first, first + count):
+    now[0] = n
+    print("TRY", n, flush=True)
+    k.request(log, {"notes": {"approval": False}}, "agent:a", "save-%d" % n, "notes")
+    print("ACK", n, flush=True)
+"""
+NOTES = {"notes": {"approval": False}}
+
+
+def _child(log, first, count, die=-1, moment=-1):
+    return subprocess.Popen([sys.executable, "-B", "-c", CHILD, os.path.join(HERE, "__init__.py"), log,
+                             str(first), str(count), str(die), str(moment)], stdout=subprocess.PIPE, text=True)
+
+
+@pytest.mark.parametrize("moment", range(7))
+def test_a_writer_killed_at_each_moment_of_a_roll_over_leaves_a_log_that_is_rolled_or_is_not(tmp_path, moment):
+    """The table of kill points in specs/level-neg2/STORAGE.md, "A log that goes on in a new
+    file". Up to the rename of the new file the log is not rolled; from it on it is rolled and
+    the old file is whole. In neither case is anything lost, and the next writer goes on."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=4)
+    for n in range(4):
+        k.request(log, NOTES, "agent:a", "save-%d" % n, "notes")
+    full = _bytes(log)
+    child = _child(log, 4, 1, 4, moment)
+    out = child.communicate(timeout=60)[0]
+    assert child.returncode == -signal.SIGKILL and out.split() == ["TRY", "4"]
+    rolled = moment >= 5
+    if not rolled:
+        assert _bytes(log) == full  # not one byte of the log changed
+    k.clear_dead_lock(log)  # the dead writer's lock, and the files of its own
+    names = _names(tmp_path)
+    if moment < 2:
+        assert names == ["log.json"]
+    else:
+        assert names == ["log.json", "log.json.1"] and _bytes(log + ".1") == full
+    if 2 <= moment < 5:
+        assert os.path.samefile(log, log + ".1") and "rolled" not in _stored(log)  # a second name, which nothing reads
+    assert k.audit(log, NOTES) == {"ok": True, "at": -1, "reason": ""}
+    assert [q["what"] for q in k.requests(log, NOTES)] == ["save-%d" % n for n in range(5 if rolled else 4)]
+    assert len(k.parts(log)) == (2 if rolled else 1)
+    # the next writer goes on: it rolls the log over if the dead one had not
+    k.request(log, NOTES, "agent:a", "save-next", "notes")
+    assert _names(tmp_path) == ["log.json", "log.json.1"] and _bytes(log + ".1") == full
+    assert not os.path.samefile(log, log + ".1")
+    assert k.audit(log, NOTES)["ok"] and len(k.parts(log)) == 2
+    assert [q["what"] for q in k.requests(log, NOTES)][-1] == "save-next"
+    assert len(k.requests(log, NOTES)) == (6 if rolled else 5)
+
+
+def test_writers_killed_at_moments_nobody_chose_while_the_log_rolls_over_again_and_again(tmp_path):
+    """Every save is a roll-over or next to one (a limit of 2), and the kill comes from outside."""
+    import random
+    import time
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=2)
+    held, rng = [], random.Random(20261207)
+    for _ in range(10):
+        child = _child(log, len(held), 400)
+        first = child.stdout.readline()
+        time.sleep(rng.uniform(0.0, 0.05))
+        child.kill()
+        out = first + child.communicate(timeout=60)[0]
+        assert child.returncode == -signal.SIGKILL
+        tried = [int(line.split()[1]) for line in out.splitlines() if line.startswith("TRY ")]
+        acked = [int(line.split()[1]) for line in out.splitlines() if line.startswith("ACK ")]
+        k.clear_dead_lock(log)
+        assert k.audit(log, NOTES) == {"ok": True, "at": -1, "reason": ""}
+        got = [int(q["what"].split("-")[1]) for q in k.requests(log, NOTES)]
+        assert got in (held + acked, held + tried), "neither the old content nor the new"
+        held = got
+        files = len(k.parts(log))
+        allowed = {"log.json"} | {"log.json.%d" % n for n in range(1, files + 1)}  # one name ahead may be left
+        assert set(_names(tmp_path)) <= allowed and {"log.json.%d" % n for n in range(1, files)} <= set(_names(tmp_path))
+    assert len(held) > 10
+
+
+def test_a_roll_over_whose_folder_sync_fails_writes_nothing(tmp_path, monkeypatch):
+    """The old file's new name must be on disk before the new file takes the name of the log: or a
+    power cut could leave the new file with no file before it. So a failed sync there stops the call."""
+    import errno
+    import stat as stat_
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=3)
+    _note(log, 0)
+    full, real = _bytes(log), os.fsync
+
+    def failing(fd):
+        if stat_.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, "Input/output error")
+        real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", failing)
+    with pytest.raises(k.KeeperError, match="could not be put on disk .*nothing was written") as err:
+        k.request(log, RULES, "agent:a", "not written", "notes", at=when(1))
+    assert not getattr(err.value, "in_place", False)
+    monkeypatch.setattr(k.os, "fsync", real)
+    assert _bytes(log) == full and _names(tmp_path) == ["log.json", "log.json.1"] and os.path.samefile(log, log + ".1")
+    assert [q["what"] for q in k.requests(log, RULES)] == ["note-0"]
+    k.request(log, RULES, "agent:a", "written", "notes", at=when(1))
+    assert k.audit(log, RULES)["ok"] and len(k.parts(log)) == 2 and _bytes(log + ".1") == full
+
+
+def test_a_file_in_the_way_of_the_old_file_is_replaced_only_when_it_is_this_log(tmp_path):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=3)
+    _note(log, 0)
+    full = _bytes(log)
+    with open(log + ".1", "w", encoding="utf-8") as fh:
+        fh.write("somebody's notes\n")
+    with pytest.raises(k.KeeperError, match="is in the way"):
+        k.request(log, RULES, "agent:a", "stopped", "notes", at=when(1))
+    assert _bytes(log) == full and _bytes(log + ".1") == b"somebody's notes\n"
+    # an earlier length of this very log: what a killed roll-over leaves when a keeper that does not roll wrote since
+    links = k.load(log)
+    k.save(log + ".1", links[:2])
+    k.request(log, RULES, "agent:a", "goes on", "notes", at=when(1))
+    assert _bytes(log + ".1") == full and k.audit(log, RULES)["ok"] and len(k.parts(log)) == 2
+
+
+# ---- the checker: no carry record is believed ----
+def _rolled(tmp_path):
+    """A log in three files whose newest holds the carry record and one request that nothing
+    refers to, so that a forger can rewrite the carry and seal the file again."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=5)
+    wire = k.request(log, RULES, "agent:a", "wire 100", "wires", {"amount": 100}, at=when(0))
+    _note(log, 1)
+    k.request(log, RULES, "agent:a", "pad", "notes", at=when(2))  # five records: full
+    _note(log, 3)
+    k.request(log, RULES, "agent:a", "pad 2", "notes", at=when(4))  # the carry record and four: full
+    k.request(log, RULES, "agent:a", "last", "notes", at=when(5))
+    assert [len(part) for part in k.parts(log)] == [5, 5, 2] and k.audit(log, RULES)["ok"]
+    rules = str(tmp_path / "rules.json")
+    with open(rules, "w", encoding="utf-8") as fh:
+        json.dump(RULES, fh)
+    return log, rules, wire
+
+
+def _forge(log, change):
+    """Rewrite the carry record of the newest file and seal the whole file again, as a tamperer
+    who can compute every stamp would."""
+    stored = _stored(log)
+    entries = [copy.deepcopy(link["entry"]) for link in stored["rolled"]]
+    change(entries[0]["detail"])
+    links = chain.build(entries)
+    with open(log, "w", encoding="utf-8") as fh:
+        json.dump({"rolled": list(links), "head": chain.head(links), "limit": stored["limit"]}, fh)
+
+
+def _checker(log, rules):
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "verify", "verify.py"), log, rules], capture_output=True, text=True, timeout=120)
+    return out.returncode, json.loads(out.stdout)
+
+
+def test_the_checker_accepts_a_log_in_several_files_and_reports_its_last_stamp(tmp_path):
+    log, rules, _ = _rolled(tmp_path)
+    code, verdict = _checker(log, rules)
+    assert code == 0 and verdict == {"checker": "python", "ok": True, "reason": "", "records": 12, "head": _stored(log)["head"], "files": 3}
+    assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
+    # the old files are logs of their own, and check out alone
+    code, verdict = _checker(log + ".1", rules)
+    assert code == 0 and verdict["records"] == 5 and "files" not in verdict
+
+
+FORGERIES = [
+    ("a finished key the old file does not hold",
+     lambda d, wire: d["finished"]["notes"]["done"].append("f" * 64),
+     "claims a finished request the file before it does not show"),
+    ("an open request moved to finished: the wire called done",
+     lambda d, wire: (d["open"].clear(), d["finished"].setdefault("wires", {}).setdefault("done", []).append(wire)),
+     "claims a finished request the file before it does not show"),
+    ("a finished key left out",
+     lambda d, wire: d["finished"]["notes"]["done"].pop(0),
+     "leaves out a finished request of the file before it"),
+    ("a finished request filed under another ending",
+     lambda d, wire: d["finished"]["notes"].update(failed=[d["finished"]["notes"]["done"].pop(0)]),
+     "claims a finished request the file before it does not show"),
+    ("an open request dropped",
+     lambda d, wire: d["open"].clear(),
+     "drops an open request of the file before it"),
+    ("an open request altered: the amount",
+     lambda d, wire: d["open"][0]["data"].update(amount=9),
+     "alters an open request of the file before it"),
+    ("an open request altered: waiting made allowed",
+     lambda d, wire: d["open"][0].update(status="allowed"),
+     "alters an open request of the file before it"),
+    ("an open request altered: an approval added",
+     lambda d, wire: d["open"][0]["approvals"].append("person:ana"),
+     "alters an open request of the file before it"),
+    ("an open request altered: true where the number 1 stood",
+     lambda d, wire: d["open"][0]["data"].update(amount=True),
+     "alters an open request of the file before it"),
+    ("an open request nobody asked for",
+     lambda d, wire: d["open"].append(dict(d["open"][0], id="e" * 64, status="allowed")),
+     "holds an open request the file before it does not"),
+    ("a slip claimed as taken",
+     lambda d, wire: d["slips"].append("a" * 64),
+     "does not hold the slips the file before it took"),
+    ("the count of records changed",
+     lambda d, wire: d.update(records=d["records"] + 1),
+     "does not count the records before it rightly"),
+]
+
+
+@pytest.mark.parametrize("name,change,reason", FORGERIES, ids=[f[0] for f in FORGERIES])
+def test_the_checker_refuses_a_carry_record_that_is_not_what_the_old_file_gives(tmp_path, name, change, reason):
+    log, rules, wire = _rolled(tmp_path)
+    _forge(log, lambda d: change(d, wire))
+    assert gate.audit(RULES, k.load(log, rolled=True))["ok"]  # the forged file is a good log taken alone
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["ok"] is False and reason in verdict["reason"] and verdict["reason"].endswith(f"(in {log})")
+    assert k.audit(log, RULES)["ok"] is False
+
+
+def test_the_checker_refuses_a_missing_file(tmp_path):
+    log, rules, _ = _rolled(tmp_path)
+    os.remove(log + ".1")
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["reason"] == f"keeper: {log}.1 is missing: the log goes on from it"
+    with pytest.raises(k.KeeperError, match="is missing"):
+        k.requests(log, RULES)
+    assert [q["what"] for q in k.pending(log, RULES)] == ["wire 100", "pad", "pad 2", "last"]  # the newest file still answers what is open
+
+
+def test_the_checker_refuses_a_wrong_link(tmp_path):
+    log, rules, _ = _rolled(tmp_path)
+    good = _bytes(log + ".2")
+    # the file before, cut by one record and sealed again: a good log, with another last stamp
+    stored = _stored(log + ".2")
+    links = chain.build([link["entry"] for link in stored["rolled"][:-1]])
+    with open(log + ".2", "w", encoding="utf-8") as fh:
+        json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["reason"] == f"keeper: {log}.2 does not end at the stamp the file after it names: it was changed, cut or replaced"
+    with open(log + ".2", "wb") as fh:
+        fh.write(good)
+    assert _checker(log, rules)[0] == 0
+    # the carry record itself names another stamp
+    _forge(log, lambda d: d.update({"from": "c" * 64}))
+    code, verdict = _checker(log, rules)
+    assert code == 1 and "does not end at the stamp the file after it names" in verdict["reason"]
+
+
+def test_the_checker_refuses_files_out_of_their_order_and_a_change_inside_an_old_file(tmp_path):
+    log, rules, _ = _rolled(tmp_path)
+    _forge(log, lambda d: d.update(file=1, **{"from": _stored(log + ".1")["head"]}))  # skips the second file
+    code, verdict = _checker(log, rules)
+    assert code == 1 and "the carry record" in verdict["reason"]
+    os.makedirs(tmp_path / "again")
+    log, rules, _ = _rolled(tmp_path / "again")
+    stored = _stored(log + ".1")
+    stored["log"][0]["entry"]["what"] = "wire 999"  # seals untouched
+    with open(log + ".1", "w", encoding="utf-8") as fh:
+        json.dump(stored, fh)
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["reason"] == f"broken link (in {log}.1)" and verdict["at"] == 0
+
+
+def test_a_carry_record_anywhere_but_first_is_not_a_gate_record(tmp_path):
+    log, rules, _ = _rolled(tmp_path)
+    links = k.load(log, rolled=True)
+    twice = chain.append(links, dict(links[0]["entry"], when=links[-1]["entry"]["when"]))
+    assert gate.audit(RULES, twice) == {"ok": False, "at": 2, "reason": "not a gate record"}
+    k.set_limit(log, 2)  # the newest file, with its two records, is now full
+    with pytest.raises(k.KeeperError, match="may only add records"):
+        k.update(log, lambda fresh: (), rules=RULES)
+    bad = copy.deepcopy(links[0]["entry"])
+    bad["detail"]["open"][0]["status"] = "done"
+    assert gate.audit(RULES, chain.build([bad])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
+
+
+# ---- three gaps found by planting faults (7 Dec 2026): each fault went through every test above ----
+def test_a_change_that_adds_nothing_to_a_full_file_rolls_nothing(tmp_path):
+    """Planted: "roll whenever the file is full", also when the change added no record. No test
+    saw it, because every refused call raises. A change that returns the log as it was given it
+    must leave one file, and the stamp a user kept must stay the last stamp."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=3)
+    _note(log, 0)
+    head = _stored(log)["head"]
+    assert k.update(log, lambda fresh: fresh, rules=RULES) == k.load(log)
+    assert _names(tmp_path) == ["log.json"] and _stored(log)["head"] == head and len(k.load(log)) == 3
+    k.request(log, RULES, "agent:a", "now it rolls", "notes", at=when(1))
+    assert _names(tmp_path) == ["log.json", "log.json.1"] and [len(part) for part in k.parts(log)] == [3, 2]
+
+
+def test_a_file_that_is_not_the_one_its_number_says_is_refused(tmp_path):
+    """Planted: the numbers of the files were not compared. audit still refused, by the carry
+    record; parts, which requests and find read with, did not."""
+    log, rules, _ = _rolled(tmp_path)
+    shutil.copy(log + ".2", log + ".3")
+    _forge(log, lambda d: d.update(file=3))  # the link is right: the copy ends at the same stamp
+    with pytest.raises(k.KeeperError, match="log.json.3 is not file 3 of the log"):
+        k.parts(log)
+    with pytest.raises(k.KeeperError, match="is not file 3 of the log"):
+        k.requests(log, RULES)
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["reason"] == f"keeper: {log}.3 is not file 3 of the log"
+
+
+def test_a_carry_record_that_names_a_request_twice_is_not_well_formed(tmp_path):
+    """Planted: the gate took an open request that stands twice in a carry record. Also here: one
+    that is open and finished at once."""
+    log, _, wire = _rolled(tmp_path)
+    carry = k.load(log, rolled=True)[0]["entry"]
+    twice = copy.deepcopy(carry)
+    twice["detail"]["open"].append(copy.deepcopy(twice["detail"]["open"][0]))
+    assert gate.audit(RULES, chain.build([twice])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
+    both = copy.deepcopy(carry)
+    both["detail"]["finished"].setdefault("wires", {})["done"] = [wire]
+    assert gate.audit(RULES, chain.build([both])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
+    assert gate.audit(RULES, chain.build([carry]))["ok"]
