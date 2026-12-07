@@ -1,0 +1,131 @@
+# 095 · keeper
+
+Level 4 (Systems) · family: Audit trail · introduced 2026-11-23
+
+## What it is
+
+Keep a gate's log in a file, so that programs and people can share one gate across runs and machines. The gate (level 3) decides; the keeper remembers, lets one writer in at a time, supplies the clock and the key, and carries the pattern for acting on the outside world at most once.
+
+## Interface
+
+```
+init(path)                                             creates an empty log; refused when the file exists
+open_log(path)                     → created?          makes sure a log is there: creates an empty one if missing, never replaces one
+lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
+clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
+load(path)                         → log               checks the log against its recorded head
+save(path, log)
+update(path, change)               → log               load, change, save, one writer at a time
+now(log, at?)                      → text              UTC time for the next record, never before the last one
+
+request(path, rules, who, what, rule, data?, at?)       → request id
+answer(path, rules, kind, id, who, secret?, at?)        → request            kind: "approve" or "deny"; signed when a secret key is given
+check(path, rules, id, who, run, secret?, at?)          → request            run(request) returns (passed, evidence); recorded, signed when a key is given
+act(path, rules, id, effect, at?, tries?)               → { ok, result } or { ok, reason }       tries: { attempts, wait }, one attempt when left out
+resolve(path, rules, id, who, done: found | failed: why, at?)  → request     exactly one of the two, given by name
+
+submit(inbox, who, what, rule, data?, at?)               → slip id            writes one small file; does not touch the log
+slips(inbox)                                            → the slips waiting
+ingest(path, rules, inbox, accept?, at?)                → { taken, refused, known }   the keeper takes the slips into the log
+
+requests(path, rules)              → list of requests  (as level 3 gate `requests`)
+pending(path, rules)               → those waiting, allowed or started
+find(path, rules, id prefix)       → the one request whose id starts with it (at least 6 characters)
+audit(path, rules)                 → { ok, at, reason }
+
+Where:
+  the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
+  rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys" } }
+```
+
+## Built from
+
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [gate](094-gate.md) (level 3).
+
+## Used by
+
+[kept-machine](096-kept-machine.md) (level 5), [toolbox](097-toolbox.md) (level 5).
+
+## Rules proved
+
+29 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+
+- `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
+- `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
+- `keeper_times_never_go_back`: A clock that jumps back cannot put a record before an earlier one: the times in the log never go down, whatever the clock did.
+- `keeper_ingest_only_appends`: Taking slips in only adds to the end of the log: what was there is still there, in place.
+- `keeper_ingest_takes_every_slip`: Every slip in the inbox is in the log afterwards.
+- `keeper_ingest_adds_nothing_else`: Nothing gets into the log that was not already there or in the inbox.
+- `keeper_ingest_takes_no_slip_twice`: No slip is taken twice: a log without repeats stays without repeats, even when the same slip is in the inbox many times.
+- `keeper_ingest_again_changes_nothing`: A slip that comes round again changes nothing: taking the same inbox in a second time leaves the log as it was.
+- `keeper_ingest_in_pieces`: Slips can arrive in pieces: taking in two inboxes one after the other is taking in both together.
+- `keeper_effect_runs_at_most_once`: At most once: whatever is called, in whatever order, however often the process dies, the effect of one request runs at most one time.
+- `keeper_started_is_not_run_again`: A request already started is not run again: `act` on it changes nothing.
+- `keeper_a_death_leaves_it_started`: If the process dies while the effect runs, the request stays started, and no further `act` moves it: only a person's `resolve` does.
+- `keeper_done_means_the_effect_ran`: A request that began allowed and is now started, done or failed had its effect run exactly once; one still allowed has not been run.
+- `keeper_only_a_death_leaves_it_started`: Only a death leaves a request started: an `act` that comes back, whether the effect succeeded or failed and whatever it handed back, leaves the request done or failed.
+- `keeper_tries_stay_within_the_limit`: With tries, the effect of one request is attempted at most `L` times in all, whatever is called, in whatever order, however often the process dies, when no call asks for more than `L`.
+- `keeper_one_try_is_act`: Asking for one try is `act` as it was: the same state and the same count.
+- `keeper_first_success_ends_the_tries`: The first success ends the tries: an effect that succeeds at once is attempted once and the request is done.
+- `keeper_failed_means_every_try_failed`: A request is recorded as failed only after every try allowed was made and failed.
+- `keeper_tries_only_a_death_leaves_it_started`: The same with several tries: only a death leaves the request started.
+- `keeper_lock_loses_no_update`: With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.
+- `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
+- `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
+
+## How the code is held to the rules
+
+| Language | Where |
+|---|---|
+| TypeScript | `implementations/typescript/level-4/keeper` |
+| Python | `implementations/python/level-4/keeper` |
+| Go | `implementations/go/level-4/keeper` |
+| Rust | `implementations/rust/level-4/src/keeper.rs` |
+| lunna | `implementations/lunna/level-4/keeper.lunna` |
+| Reasoning pattern | `implementations/reasoning/level-4/keeper` |
+
+Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): `scripts/keeper_diff.py`, 600 cases; `scripts/slips_diff.py`, 300 cases; `scripts/lock_diff.py`, 500 cases; `scripts/clock_diff.py`, 300 cases.
+
+## Faults found
+
+23 rows in `BUGS.md`: 16 failed the spec as it stood, 7 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521.
+
+## Limits and open points
+
+**What it does not do**
+
+- **One keeper.** The lock orders writers on one disk, and slips let any number of others ask. But
+  the log itself is written in one place. Two keepers writing two copies of the same log is not
+  supported: one of them must become an asker.
+- **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
+  approval) is signed at the keeper's end.
+- **It is not built for a long log.** Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+  Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
+  in each language, on this machine:
+
+  | records | file | Python | TypeScript | Go |
+  |---|---|---|---|---|
+  | 1,000 | 0.4 MB | 23 ms | 32 ms | 19 ms |
+  | 5,000 | 1.9 MB | 129 ms | 91 ms | 69 ms |
+  | 20,000 | 7.5 MB | 591 ms | 290 ms | 292 ms |
+  | 50,000 | 18.7 MB | 1,573 ms | 640 ms | 755 ms |
+
+  It grows in a straight line with the log, about 30 µs (Python) or 15 µs (TypeScript, Go) per
+  record per write. A tool call is three records (request, start, done), so an agent making one
+  call a second reaches 50,000 records in under five hours, and a write then takes most of a
+  second, during which every other writer waits. Start a new log well before that: at a few
+  thousand records for a busy agent.
+- **It does not protect the file.** Whoever can write the file can cut the log and the head
+  together. Keep a copy of the head elsewhere (a git history that is pushed does this).
+- **`run_command` runs what it is given**, in a shell, with the permissions of whoever runs the
+  keeper. Read a command someone else proposed before running it.
+- **At most once, not exactly once**, as in the gate.
+- **No proof of the file system.** Its own rules are proved on models (see "Rules proved" below). Atomic rename and file locks are promises of the operating system, not
+  theorems. What the keeper adds to the gate is tested, including four writers at once and a log
+  passed between three languages. The rule it relies on, at most one start, is proved at level 3.
+
+- Still open: Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
+
+## Spec
+
+`specs/level-4/keeper/SPEC.md`, `specs/level-4/keeper/SCENARIOS.md`

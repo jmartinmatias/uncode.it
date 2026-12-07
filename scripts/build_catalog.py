@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Write the catalog: one sheet for each brick, and the indexes over them.
+
+Everything on a sheet is read from the repository: the spec (purpose, interface, limits), the Lean
+library (`proofs/lean/library.json`: the rules proved and what each says), the code (which lower
+bricks the TypeScript file imports, where each language's file is), the suite (`scripts/test_all.sh`:
+which comparison runs and on how many cases), `BUGS.md` (the faults found in the brick) and
+`scripts/build_changelog.py` (what is still open). Two small tables are kept by hand in
+`catalog/data/`: the family of each brick and the day it was introduced. A brick with no entry in
+them stops the build, so a new brick cannot be left out.
+
+The pages written by hand (`use-cases.md`, `cross-pollination.md`, `improving.md`, `contributing.md`)
+are not touched.
+
+    python3 scripts/build_catalog.py           write catalog/
+    python3 scripts/build_catalog.py --check   exit 1 if catalog/ is not what would be written
+"""
+import importlib.util
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
+OUT = os.path.join(ROOT, "catalog")
+LEVEL_NAMES = {0: "Axioms", 1: "Molecules", 2: "Compounds", 3: "Components", 4: "Systems", 5: "Organisms",
+               6: "Factory", 7: "Ecosystem", 8: "Intelligence", 9: "Wisdom", 10: "Self and others"}
+# The comparison scripts whose name is not the brick's name.
+DIFFS = {"auth": "auth-system", "gateway": "api-gateway", "event_bus": "event-bus",
+         "notification": "notification-system", "data_pipeline": "data-pipeline", "task_engine": "task-engine",
+         "bug_detector": "bug-detector", "cli": "cli-tool", "web_service": "web-service", "api_client": "api-client",
+         "valid_text": "valid-text", "lock": "keeper", "clock": "keeper", "slips": "keeper"}
+DIFFS_TWO = {"machine": ["state-machine", "kept-machine"]}
+PY_NAMES = {"select": "select-pattern"}
+# Sections of the Lean library whose title is not the brick's name.
+SECTION_NAMES = {"memoize": "memo", "Signatures": "signature"}
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def exists(path):
+    return os.path.exists(os.path.join(ROOT, path))
+
+
+def bricks():
+    out = []
+    for level in range(0, 11):
+        folder = os.path.join(ROOT, "specs", f"level-{level}")
+        for name in sorted(os.listdir(folder)):
+            if os.path.isfile(os.path.join(folder, name, "SPEC.md")):
+                out.append((level, name))
+    return out
+
+
+def sections(spec):
+    """{heading: text} of a SPEC.md, in order; the heading is the text after '## '."""
+    out, head, lines = {}, None, []
+    for line in spec.split("\n"):
+        if line.startswith("## "):
+            if head is not None:
+                out[head] = "\n".join(lines).strip()
+            head, lines = line[3:].strip(), []
+        elif head is not None:
+            lines.append(line)
+    if head is not None:
+        out[head] = "\n".join(lines).strip()
+    return out
+
+
+def first_paragraph(text):
+    para = []
+    for line in text.split("\n"):
+        if not line.strip():
+            if para:
+                break
+            continue
+        para.append(line.strip())
+    return " ".join(para)
+
+
+def places(level, name):
+    """[(language, path)] of the brick's files that exist."""
+    under = name.replace("-", "_")
+    found = []
+    for lang, options in (
+        ("TypeScript", [f"implementations/typescript/level-{level}/{name}"]),
+        ("Python", [f"implementations/python/level-{level}/{p}" for p in (PY_NAMES.get(name, name), name, under, name + "_")]),
+        ("Go", [f"implementations/go/level-{level}/{name}"]),
+        ("Rust", [f"implementations/rust/level-{level}/src/{p}.rs" for p in (under, under + "_")]),
+        ("lunna", [f"implementations/lunna/level-{level}/{p}.lunna" for p in (under, name)]),
+        ("Reasoning pattern", [f"implementations/reasoning/level-{level}/{name}"]),
+    ):
+        for path in options:
+            if exists(path):
+                found.append((lang, path))
+                break
+    return found
+
+
+def imports(level, name, known):
+    """The lower bricks the TypeScript file of this brick imports."""
+    folder = os.path.join(ROOT, "implementations", "typescript", f"level-{level}", name)
+    out = set()
+    if os.path.isdir(folder):
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".ts") and not f.endswith(".test.ts"):
+                for lv, nm in re.findall(r"from '(?:\.\./)+level-(\d+)/([a-z0-9-]+)", read(os.path.join("implementations", "typescript", f"level-{level}", name, f))):
+                    if (int(lv), nm) in known and (int(lv), nm) != (level, name):
+                        out.add((int(lv), nm))
+    return sorted(out)
+
+
+def comparisons():
+    """{brick name: [(script, cases)]} from the lean group of scripts/test_all.sh."""
+    out = {}
+    for script, cases in re.findall(r"scripts/(\w+)_diff\.py (\d+)", read("scripts/test_all.sh")):
+        for name in DIFFS_TWO.get(script, [DIFFS.get(script, script.replace("_", "-"))]):
+            entry = (f"scripts/{script}_diff.py", int(cases))
+            if entry not in out.setdefault(name, []):
+                out[name].append(entry)
+    return out
+
+
+def proved(library):
+    """{brick name: [(theorem, what it says)]}: a section of the Lean library belongs to the bricks
+    its title names."""
+    out = {}
+    for sec in library["bricks"]:
+        if sec["id"].startswith("L-"):
+            continue
+        level = sec["id"].split("/")[0][1:]
+        names = [n.strip() for n in re.split(r",| and ", sec["title"]) if n.strip()]
+        rules = [(d["name"], d["says"]) for d in sec["decls"] if d["kind"] == "theorem" and d["says"]]
+        count = sum(1 for d in sec["decls"] if d["kind"] == "theorem")
+        for n in names:
+            had = out.setdefault(SECTION_NAMES.get(n, n), {"rules": [], "count": 0, "file": sec["file"]})
+            had["rules"] += rules
+            had["count"] += count
+    # a brick with no section of its own may have its rules inside another's: they carry its name
+    every = [(d["name"], d["says"], sec["file"]) for sec in library["bricks"] for d in sec["decls"] if d["kind"] == "theorem"]
+    for _, name in bricks():
+        if name not in out:
+            mine = [(t, says, f) for t, says, f in every if t.startswith(name.replace("-", "_") + "_")]
+            if mine:
+                out[name] = {"rules": [(t, says) for t, says, _ in mine if says], "count": len(mine), "file": mine[0][2]}
+    return out
+
+
+def faults():
+    """{brick name: [(row, class)]} from the numbered rows of BUGS.md."""
+    out = {}
+    for line in read("BUGS.md").split("\n"):
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) > 8 and cells[1].isdigit():
+            for brick in re.split(r",\s*", cells[2]):
+                out.setdefault(brick.strip("` "), []).append((int(cells[1]), cells[7] if cells[7] in ("A", "B", "C", "L") else "?"))
+    return out
+
+
+def still_open():
+    spec = importlib.util.spec_from_file_location("changelog", os.path.join(ROOT, "scripts", "build_changelog.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return list(mod.STILL_OPEN)
+
+
+def row_ranges(rows):
+    rows = sorted(set(rows))
+    out, start, prev = [], None, None
+    for r in rows:
+        if start is None:
+            start = prev = r
+        elif r == prev + 1:
+            prev = r
+        else:
+            out.append(str(start) if start == prev else f"{start} to {prev}")
+            start = prev = r
+    if start is not None:
+        out.append(str(start) if start == prev else f"{start} to {prev}")
+    return ", ".join(out)
+
+
+def build():
+    data = os.path.join(OUT, "data")
+    families = json.load(open(os.path.join(data, "families.json"), encoding="utf-8"))
+    introduced = json.load(open(os.path.join(data, "introduced.json"), encoding="utf-8"))
+    family_of = {name: fam for fam, names in families.items() for name in names}
+    library = json.load(open(os.path.join(ROOT, "proofs", "lean", "library.json"), encoding="utf-8"))
+    all_bricks = bricks()
+    known = set(all_bricks)
+    missing = [f"{n} (level {lv})" for lv, n in all_bricks if n not in family_of or f"level-{lv}/{n}" not in introduced]
+    if missing:
+        sys.exit("catalog/data has no family or no day of introduction for: " + ", ".join(missing))
+    rules, compared, found, open_lines = proved(library), comparisons(), faults(), still_open()
+    # numbered in the order of introduction, then by level and name: a number never changes when a brick is added later
+    order = sorted(all_bricks, key=lambda b: (introduced[f"level-{b[0]}/{b[1]}"], b[0], b[1]))
+    number = {b: i + 1 for i, b in enumerate(order)}
+    builds = {b: imports(b[0], b[1], known) for b in all_bricks}
+    used = {b: sorted(o for o in all_bricks if b in builds[o]) for b in all_bricks}
+
+    def link(b, here="bricks"):
+        prefix = "" if here == "bricks" else "bricks/"
+        return f"[{b[1]}]({prefix}{number[b]:03d}-{b[1]}.md)"
+
+    files = {}
+    table = []
+    for b in order:
+        level, name = b
+        spec = read(f"specs/level-{level}/{name}/SPEC.md")
+        secs = sections(spec)
+        purpose = first_paragraph(secs.get("Purpose", "")) or "(the spec gives no purpose)"
+        interface = next((secs[h] for h in secs if h.startswith("Interface")), "")
+        limits = [(h, secs[h]) for h in secs if h.startswith(("Limits", "What it does not do", "Asked for by the earlier file"))]
+        mine = rules.get(name, {"rules": [], "count": 0, "file": ""})
+        where = places(level, name)
+        checks = compared.get(name, [])
+        rows = found.get(name, [])
+        by_class = {c: sum(1 for _, k in rows if k == c) for c in "ABCL"}
+        opens = [line for line in open_lines if re.search(r"(?i)(?<![\w-])" + re.escape(name) + r"(?![\w-])", line.split(":")[0] + ":")]
+        out = [f"# {number[b]:03d} · {name}", "",
+               f"Level {level} ({LEVEL_NAMES[level]}) · family: {family_of[name]} · introduced {introduced[f'level-{level}/{name}']}", "",
+               "## What it is", "", purpose, ""]
+        if interface:
+            out += ["## Interface", "", interface, ""]
+        out += ["## Built from", ""]
+        out += [("Imports, in the TypeScript code: " + ", ".join(f"{link(o)} (level {o[0]})" for o in builds[b]) + ".") if builds[b]
+                else "Imports no other brick."]
+        out += ["", "## Used by", ""]
+        out += [(", ".join(f"{link(o)} (level {o[0]})" for o in used[b]) + ".") if used[b] else "No other brick imports it."]
+        out += ["", "## Rules proved", ""]
+        if mine["count"]:
+            out += [f"{mine['count']} theorems in `proofs/lean/{mine['file']}`, proved in Lean on a small model written by hand from the spec. "
+                    "The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:", ""]
+            out += [f"- `{t}`: {says}" for t, says in mine["rules"]]
+        else:
+            out += ["No section of the Lean library carries this brick's name. Either it has no proved rule or its rules sit in a section named "
+                    "for another brick: search `proofs/lean/LIBRARY.md`."]
+        out += ["", "## How the code is held to the rules", ""]
+        out += ["| Language | Where |", "|---|---|"] + [f"| {lang} | `{path}` |" for lang, path in where]
+        out += [""]
+        if checks:
+            out += ["Compared with the Lean definitions on random cases, in Python, TypeScript, Go, Rust and lunna (Rust and lunna as models of the rules): "
+                    + "; ".join(f"`{s}`, {n} cases" for s, n in checks) + ".", ""]
+        else:
+            out += ["No comparison with the Lean definitions runs for this brick; it is held by its tests alone.", ""]
+        out += ["## Faults found", ""]
+        if rows:
+            out += [f"{len(rows)} rows in `BUGS.md`: {by_class['A']} failed the spec as it stood, {by_class['B']} were choices where the spec was "
+                    f"silent, {by_class['C']} were missing parts, {by_class['L']} were wrong statements in the spec. Rows {row_ranges(r for r, _ in rows)}.", ""]
+        else:
+            out += ["No row of `BUGS.md` names this brick.", ""]
+        if limits or opens:
+            out += ["## Limits and open points", ""]
+            for head, text in limits:
+                out += [f"**{head}**", "", text, ""]
+            out += [f"- Still open: {line}" for line in opens]
+            if opens:
+                out += [""]
+        out += ["## Spec", "", f"`specs/level-{level}/{name}/SPEC.md`" + (f", `specs/level-{level}/{name}/SCENARIOS.md`" if exists(f"specs/level-{level}/{name}/SCENARIOS.md") else ""), ""]
+        files[f"bricks/{number[b]:03d}-{name}.md"] = "\n".join(out).rstrip() + "\n"
+        table.append((b, purpose, mine["count"], len(where), bool(checks), len(rows)))
+
+    # the index of every sheet
+    idx = ["# Every brick", "",
+           "One line for each brick, in the order of its number. The number is the order of introduction and does not change. "
+           "Written by `scripts/build_catalog.py`; do not edit by hand.", "",
+           "| No. | Brick | Level | Family | Introduced | Theorems | Languages | Compared with Lean | Fault rows |", "|---|---|---|---|---|---|---|---|---|"]
+    for b, purpose, n, langs, cmp_, nf in table:
+        idx.append(f"| {number[b]:03d} | {link(b, 'top')} | {b[0]} | {family_of[b[1]]} | {introduced[f'level-{b[0]}/{b[1]}']} | {n} | {langs} | {'yes' if cmp_ else 'no'} | {nf} |")
+    files["index.md"] = "\n".join(idx) + "\n"
+
+    lev = ["# By level", "", "A brick may import only bricks of lower levels (and, in a few places, of its own). Written by `scripts/build_catalog.py`.", ""]
+    for level in range(0, 11):
+        lev += [f"## Level {level}: {LEVEL_NAMES[level]}", ""]
+        for b, purpose, *_ in sorted((t for t in table if t[0][0] == level), key=lambda t: t[0][1]):
+            lev.append(f"- {link(b, 'top')} ({number[b]:03d}): {purpose}")
+        lev.append("")
+    files["by-level.md"] = "\n".join(lev).rstrip() + "\n"
+
+    fam = ["# By family", "", "A family is the kind of job a brick does, across levels. The table is `catalog/data/families.json`. Written by `scripts/build_catalog.py`.", ""]
+    for f in families:
+        fam += [f"## {f}", ""]
+        for b, purpose, *_ in sorted((t for t in table if family_of[t[0][1]] == f), key=lambda t: (t[0][0], t[0][1])):
+            fam.append(f"- level {b[0]}, {link(b, 'top')} ({number[b]:03d}): {purpose}")
+        fam.append("")
+    files["by-family.md"] = "\n".join(fam).rstrip() + "\n"
+
+    days = {}
+    for b in order:
+        days.setdefault(introduced[f"level-{b[0]}/{b[1]}"], []).append(b)
+    tl = ["# By day of introduction", "", "The day a brick's spec entered the repository (`catalog/data/introduced.json`). Written by `scripts/build_catalog.py`.", ""]
+    for day in sorted(days):
+        tl.append(f"- **{day}** ({len(days[day])}): " + ", ".join(f"{link(b, 'top')} (L{b[0]})" for b in days[day]))
+    files["by-date.md"] = "\n".join(tl) + "\n"
+
+    lin = ["# Lineage", "", "What each brick imports and what imports it, read from the TypeScript code (the spec's own list can be older). "
+           "Most used first. Written by `scripts/build_catalog.py`.", "",
+           "| Brick | Level | Imports | Imported by |", "|---|---|---|---|"]
+    for b in sorted(all_bricks, key=lambda b: (-len(used[b]), b[0], b[1])):
+        lin.append(f"| {link(b, 'top')} | {b[0]} | {', '.join(o[1] for o in builds[b]) or 'none'} | {', '.join(o[1] for o in used[b]) or 'none'} |")
+    files["lineage.md"] = "\n".join(lin) + "\n"
+
+    # what the numbers say is missing: read by improving.md's readers
+    gaps = ["# Gaps the records show", "", "Lists worked out from the repository, for whoever looks for something to do. "
+            "The judgement about what matters is in [improving.md](improving.md). Written by `scripts/build_catalog.py`.", ""]
+    no_proof = [t[0] for t in table if t[2] == 0]
+    no_cmp = [t[0] for t in table if not t[4]]
+    few_lang = [t for t in table if t[3] < 6]
+    alone = [b for b in all_bricks if not used[b] and not builds[b]]
+    gaps += [f"## No section of proved rules under its own name ({len(no_proof)})", "",
+             ", ".join(link(b, "top") for b in no_proof) or "None.", "",
+             f"## No comparison with the Lean definitions ({len(no_cmp)})", "",
+             "These are held by tests written by hand, not by random cases against the Lean definition.", "",
+             ", ".join(f"{link(b, 'top')} (L{b[0]})" for b in no_cmp) or "None.", "",
+             f"## Not in all six forms ({len(few_lang)})", "",
+             ", ".join(f"{link(t[0], 'top')} ({t[3]} of 6)" for t in few_lang) or "None.", "",
+             f"## Imports nothing and is imported by nothing ({len(alone)})", "",
+             "Either a true leaf or a brick whose use by others is written by hand in place of an import.", "",
+             ", ".join(f"{link(b, 'top')} (L{b[0]})" for b in alone) or "None.", "",
+             "## Most faults found", "",
+             "Where review has found the most; a high number means much was looked at, not that the brick is worse.", ""]
+    gaps += [f"- {link(t[0], 'top')} (L{t[0][0]}): {t[5]} rows" for t in sorted(table, key=lambda t: -t[5])[:15]]
+    gaps += ["", "## Still open, from the changelog", ""] + [f"- {line}" for line in open_lines]
+    files["gaps.md"] = "\n".join(gaps) + "\n"
+    return files
+
+
+def main():
+    files = build()
+    if "--check" in sys.argv:
+        bad = []
+        for rel, text in files.items():
+            path = os.path.join(OUT, rel)
+            if not os.path.isfile(path) or open(path, encoding="utf-8").read() != text:
+                bad.append(rel)
+        have = {f"bricks/{f}" for f in os.listdir(os.path.join(OUT, "bricks"))} if os.path.isdir(os.path.join(OUT, "bricks")) else set()
+        extra = sorted(have - set(files))
+        if bad or extra:
+            print(f"catalog differs: {len(bad)} files would change ({', '.join(bad[:5])}{', ...' if len(bad) > 5 else ''})"
+                  + (f"; {len(extra)} sheets have no brick ({', '.join(extra[:5])})" if extra else "")
+                  + ". Run: python3 scripts/build_catalog.py")
+            sys.exit(1)
+        print(f"catalog ok: {sum(1 for f in files if f.startswith('bricks/'))} sheets and {sum(1 for f in files if not f.startswith('bricks/'))} indexes")
+        return
+    os.makedirs(os.path.join(OUT, "bricks"), exist_ok=True)
+    for f in os.listdir(os.path.join(OUT, "bricks")):
+        if f"bricks/{f}" not in files:
+            os.remove(os.path.join(OUT, "bricks", f))
+    for rel, text in files.items():
+        with open(os.path.join(OUT, rel), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    print(f"wrote catalog/: {sum(1 for f in files if f.startswith('bricks/'))} sheets and {sum(1 for f in files if not f.startswith('bricks/'))} indexes")
+
+
+if __name__ == "__main__":
+    main()
