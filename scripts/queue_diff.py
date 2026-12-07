@@ -7,9 +7,12 @@ Lean's interpreter (proofs/lean/diff/QueueDiff.lean), beside the queue in Python
 with one consumer whose every message the test ends by hand (ok or fail), and checks after every
 event how many are in line and which is first, the message out, what was consumed in order and the
 dead letters in order (the TypeScript and Go queues show only the length and front of their line).
+The queue models in Rust and lunna (the same machine as pure functions: they have no handler to
+run) are given the same events with a `take` after each, and their whole line, not only its length
+and front, must be the definition's. Left out for them: the real handler and its promise.
 Not a proof that the code is right: a check that they agree on every case tried.
 
-    python3 scripts/queue_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/queue_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 The code takes the next message as soon as it is free; the model is given a `take` after every
 event, one of the orders its theorems cover. After `clear` the model drops the message out at once;
@@ -23,7 +26,7 @@ import shutil
 import subprocess
 import sys
 
-from diff_common import run_json
+from diff_common import run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -55,7 +58,7 @@ def run_lean(cases):
     rows = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
     if out.returncode != 0 or len(rows) != len(cases):
         sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [[reduce(a) for a in r.split(" ")] for r in rows]
+    return [r.split(" ") for r in rows]
 
 
 def reduce(answer):
@@ -127,6 +130,37 @@ def run_python(cases):
     return [asyncio.run(one(c)) for c in cases]
 
 
+def run_models(cases):
+    """The queue as a machine in Rust and lunna: the whole answer of each event, line included."""
+    out = {}
+    if shutil.which("cargo"):
+        printed = rust_example("uncode-level3", "queue_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = [l.split(" ") for l in printed.split("\n")[:len(cases)]]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_qd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "queue.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    rows = []
+    for c in cases:
+        s, row = fn("qm_new")(), []
+        for e in c["events"]:
+            if e[0] == "p":
+                event = {"kind": "push", "m": int(e[1:])}
+            elif e[0] == "b":
+                event = {"kind": "batch", "ms": tuple(int(x) for x in e[1:].split(","))}
+            else:
+                event = {"kind": e}
+            lunna.STEPS[0] = 0
+            s = fn("qm_step")(c["cap"], c["retries"], fn("qm_step")(c["cap"], c["retries"], s, event), {"kind": "take"})
+            row.append("%s/%s/%s/%s" % (show(x["m"] for x in s["line"]), "-" if s["out"] is None else s["out"]["m"],
+                                        show(s["consumed"]), show(s["dead"])))
+        rows.append(row)
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -135,21 +169,25 @@ def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
+    whole = run_lean(cases)
+    lean = [[reduce(a) for a in row] for row in whole]
     langs = {"python": run_python(cases)}
     if shutil.which("node"):
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "queue_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "queue_diff_go"), cases)
+    models = run_models(cases)
+    langs.update(models)
     events = sum(len(c["events"]) for c in cases)
     bad = 0
     for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
+        want = whole if lang in models else lean  # a model shows its whole line, the code its length and front
+        diffs = [i for i in range(n) if got[i] != want[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d events)" % (lang, n - len(diffs), n, events))
+        print("%-14s %d of %d cases agree with the Lean definition (%d events%s)" % (lang, n - len(diffs), n, events, ", the whole line; no handler is run" if lang in models else ""))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
-            print("   lean:", " ".join(lean[i]))
+            print("   lean:", " ".join(want[i]))
             print("   %s:" % lang, " ".join(got[i]))
     sys.exit(1 if bad else 0)
 
