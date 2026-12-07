@@ -9,6 +9,12 @@ fn head(l) = if is_empty(l) then fail("head of an empty list") else nth(l, 0)
 fn tail(l) = if is_empty(l) then fail("tail of an empty list") else fold(l, {first: true, out: []}, (a, x) => {first: false, out: if a.first then a.out else a.out + [x]}).out
 fn append(a, b) = a + b
 fn reverse(l) = fold(l, [], (acc, x) => [x] + acc)
+# map, filter, fold and len are lunna's own; these give them the spec's names (a function named
+# `map` here would hide lunna's own, which this file uses, so three of them carry an l).
+fn lmap(l, f) = map(l, f)
+fn lfilter(l, p) = filter(l, p)
+fn lfold(l, initial, f) = fold(l, initial, f)
+fn length(l) = len(l)
 fn fold_right(l, initial, f) = fold(reverse(l), initial, (acc, x) => f(x, acc))
 # Are two lists equal, given a way to compare two elements?
 fn list_eq(eq, a, b) = len(a) == len(b) && all(range(len(a)), i => eq(nth(a, i), nth(b, i)))
@@ -23,6 +29,7 @@ test "holdout 1: the empty list" = is_empty(nil()) && len(nil()) == 0 && try(() 
 test "holdout 7: head and tail of a single element" = head([7]) == 7 && tail([7]) == []
 test "spec: append, reverse, map, filter, fold" = append([1, 2], [3, 4]) == [1, 2, 3, 4] && reverse([1, 2, 3]) == [3, 2, 1] && map([1, 2, 3], x => x * 2) == [2, 4, 6] && filter([1, 2, 3, 4], x => x > 2) == [3, 4] && fold([1, 2, 3], 0, (acc, x) => acc + x) == 6
 test "holdout 8: equals with lists inside" = list_eq((a, b) => a == b, [[1, 2], [3]], [[1, 2], [3]]) && !list_eq((a, b) => a == b, [[1, 2], [3]], [[1, 2], [4]])
+test "the spec's names for map, filter, fold and length" = lmap([1, 2, 3], x => x * 2) == [2, 4, 6] && lmap(nil(), x => fail("called")) == [] && lfilter([1, 2, 3, 4], x => x > 2) == [3, 4] && lfilter([1, 2], x => false) == [] && lfold([1, 2, 3], 10, (acc, x) => acc - x) == 4 && lfold(nil(), 7, (acc, x) => fail("called")) == 7 && length(nil()) == 0 && length(cons(1, cons(2, nil()))) == 2 && lfold(["a", "b"], "", (acc, x) => acc + x) == "ab"
 law empty_iff_length_zero(n: Int) = is_empty(seq(n, 0)) == (len(seq(n, 0)) == 0) proved "list_empty_iff_length_zero"
 law cons_head_tail_length(n: Int, x: Any) = let l = seq(n, 0) in head(cons(x, l)) == x && tail(cons(x, l)) == l && len(cons(x, l)) == len(l) + 1 proved "list_cons_head_tail_length"
 law a_list_is_its_head_then_its_tail(n: Int) = let l = seq(n, 0) in is_empty(l) || cons(head(l), tail(l)) == l proved "list_is_head_then_tail"
