@@ -253,4 +253,4 @@ council/, council-scores/     the criteria and scores of an AI review panel used
 
 ## License
 
-Apache License 2.0. The text is in [LICENSE](LICENSE).
+Apache License 2.0. The text is in [LICENSE](LICENSE). Copyright 2026 José Luis Martin Matias, stated in [NOTICE](NOTICE).
