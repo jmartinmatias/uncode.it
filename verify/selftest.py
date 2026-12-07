@@ -116,10 +116,10 @@ def go_rolled():
         out.pop("checker")
         return r.returncode, out
 
-    def both(name, log, rules_path, expect_ok):
+    def both(name, log, rules_path, expect_ok, why=None):
         py = verdict([sys.executable, os.path.join(ROOT, "verify", "verify.py")], ROOT, log, rules_path)
         go = verdict(["go", "run", "."], os.path.join(ROOT, "verify", "go"), log, rules_path)
-        good = go == py and go[1]["ok"] is expect_ok and go[0] == (0 if expect_ok else 1)
+        good = go == py and go[1]["ok"] is expect_ok and go[0] == (0 if expect_ok else 1) and (why or "") in go[1]["reason"]
         results.append(good)
         print(("ok   " if good else "FAIL ") + name + "  [go, as python]" + ("" if good else "\n     go: %s\n     python: %s" % (go, py)))
 
@@ -133,15 +133,15 @@ def go_rolled():
             json.dump({"rolled": list(links), "head": chain.head(links)}, fh)
 
     forgeries = [
-        ("a finished request the file before does not show", lambda d: d["finished"]["notes"]["done"].append("f" * 64)),
-        ("a finished request left out", lambda d: d["finished"]["notes"]["done"].pop(0)),
-        ("the waiting wire called done", lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]})),
-        ("the waiting wire made allowed", lambda d: d["open"][0].update(status="allowed")),
-        ("the amount of the waiting wire changed", lambda d: d["open"][0]["data"].update(amount=9)),
-        ("a slip claimed as taken", lambda d: d["slips"].append("a" * 64)),
-        ("the count of records changed", lambda d: d.update(records=d["records"] + 1)),
-        ("another stamp named for the file before", lambda d: d.update({"from": "c" * 64})),
-        ("the second file skipped", lambda d: d.update(file=1)),
+        ("a finished request the file before does not show", lambda d: d["finished"]["notes"]["done"].append("f" * 64), "claims a finished request"),
+        ("a finished request left out", lambda d: d["finished"]["notes"]["done"].pop(0), "leaves out a finished request"),
+        ("the waiting wire called done", lambda d: d["finished"].update(wires={"done": [d["open"].pop(0)["id"]]}), "claims a finished request"),
+        ("the waiting wire made allowed", lambda d: d["open"][0].update(status="allowed"), "alters an open request"),
+        ("the amount of the waiting wire changed", lambda d: d["open"][0]["data"].update(amount=9), "alters an open request"),
+        ("a slip claimed as taken", lambda d: d["slips"].append("a" * 64), "does not hold the slips"),
+        ("the count of records changed", lambda d: d.update(records=d["records"] + 1), "does not count the records"),
+        ("another stamp named for the file before", lambda d: d.update({"from": "c" * 64}), "does not end at the stamp"),
+        ("the second file skipped", lambda d: d.update(file=1), "does not end at the stamp"),
     ]
     for at in range(-1, len(forgeries) + 2):
         with tempfile.TemporaryDirectory() as tmp:
@@ -150,24 +150,27 @@ def go_rolled():
                 json.dump(rules, fh)
             keeper.init(log, limit=4)
             keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
-            for n in range(3):
+            for n in range(2):
                 rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", at="2026-12-07T10:00:0%dZ" % n)
                 keeper.act(log, rules, rid, lambda q: "written", at="2026-12-07T10:00:0%dZ" % n)
+            # the newest file: the carry record and one request that refers to nothing, so that a
+            # forger can rewrite the carry record and seal the file again
+            keeper.request(log, rules, "agent:a", "last", "notes", at="2026-12-07T10:00:09Z")
             if at < 0:
                 both("a log in three files is accepted, with its records and files counted", log, rules_path, True)
             elif at < len(forgeries):
                 forged(log, forgeries[at][1])
-                both("a carry record forged and sealed again: " + forgeries[at][0], log, rules_path, False)
+                both("a carry record forged and sealed again: " + forgeries[at][0], log, rules_path, False, forgeries[at][2])
             elif at == len(forgeries):
                 os.remove(log + ".1")
-                both("an older file is missing", log, rules_path, False)
+                both("an older file is missing", log, rules_path, False, "is missing")
             else:
                 with open(log + ".2") as fh:
                     stored = json.load(fh)
                 stored["rolled"][1]["entry"]["what"] = "wire 999"
                 with open(log + ".2", "w") as fh:
                     json.dump(stored, fh)
-                both("a record changed inside an older file, seals untouched", log, rules_path, False)
+                both("a record changed inside an older file, seals untouched", log, rules_path, False, "broken link")
 
 
 go_rolled()
