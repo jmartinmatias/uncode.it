@@ -4,7 +4,7 @@ Level 3 (Components) · family: Flow of work · introduced 2026-03-03
 
 ## What it is
 
-Multi-stage data processing with error handling, logging, and rollback. The "assembly line" cell — each stage transforms data, with full observability and failure recovery.
+Multi-stage data processing with error handling, logging, and rollback. The "assembly line" cell: each stage transforms data, with full observability and failure recovery.
 
 ## Interface
 

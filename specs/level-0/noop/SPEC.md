@@ -1,7 +1,7 @@
 # SPEC: noop
 
 ## Purpose
-The "do nothing" function. The identity element for side effects. Where identity preserves a value, noop preserves absence — it accepts anything and returns nothing.
+The "do nothing" function. The identity element for side effects. Where identity preserves a value, noop preserves absence: it accepts anything and returns nothing.
 
 ## Interface (pseudocode)
 ```

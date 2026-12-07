@@ -4,7 +4,7 @@ Level 1 (Molecules) · family: Time · introduced 2026-03-03
 
 ## What it is
 
-Schedule a function for later execution. The "do this next" primitive — defers work to the next tick, a specific delay, or an idle period.
+Schedule a function for later execution. The "do this next" primitive: defers work to the next tick, a specific delay, or an idle period.
 
 ## Interface
 
@@ -13,7 +13,7 @@ defer(fn, delayMs?) → { promise, cancel }
 
 Where:
   fn: () → A
-  delayMs: number (optional, default 0 — next tick)
+  delayMs: number (optional, default 0: next tick)
   promise: Promise<A> (resolves with fn's return value)
   cancel: () → void (prevents execution if not yet run)
 ```

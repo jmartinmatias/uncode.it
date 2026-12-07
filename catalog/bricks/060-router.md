@@ -4,7 +4,7 @@ Level 3 (Components) · family: Flow of work · introduced 2026-03-03
 
 ## What it is
 
-Route inputs to handlers based on patterns. The "dispatcher" cell — matches incoming requests/messages/events to the right handler with parameter extraction.
+Route inputs to handlers based on patterns. The "dispatcher" cell: matches incoming requests/messages/events to the right handler with parameter extraction.
 
 ## Interface
 

@@ -1,13 +1,13 @@
 # SPEC: middleware
 
 ## Purpose
-Composable request/response interceptor chain. The "onion" cell — each layer wraps the next, can modify input before and output after. Express/Koa-style but functional.
+Composable request/response interceptor chain. The "onion" cell: each layer wraps the next, can modify input before and output after. Express/Koa-style but functional.
 
 ## Composed From (Level 2)
-- `transformer` — input/output transformation
-- `result` — pass/fail/short-circuit
-- `validator` — request validation
-- `emitter` — middleware lifecycle events
+- `transformer`: input/output transformation
+- `result`: pass/fail/short-circuit
+- `validator`: request validation
+- `emitter`: middleware lifecycle events
 
 ## Interface (pseudocode)
 ```

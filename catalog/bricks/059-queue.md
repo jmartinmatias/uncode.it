@@ -4,7 +4,7 @@ Level 3 (Components) · family: Flow of work · introduced 2026-03-03
 
 ## What it is
 
-Persistent async message queue with consumers and dead-letter handling. The "work buffer" cell — decouples producers from consumers with guaranteed delivery.
+Persistent async message queue with consumers and dead-letter handling. The "work buffer" cell: decouples producers from consumers with guaranteed delivery.
 
 ## Interface
 
@@ -12,7 +12,7 @@ Persistent async message queue with consumers and dead-letter handling. The "wor
 queue(options?) → Queue<T>
 
 Options:
-  maxSize: number (optional — unbounded by default)
+  maxSize: number (optional: unbounded by default)
   maxRetries: number (default 3)
   retryDelayMs: number (default 1000)
 

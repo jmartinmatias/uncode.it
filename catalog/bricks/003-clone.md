@@ -4,7 +4,7 @@ Level 0 (Axioms) · family: Values · introduced 2026-03-03
 
 ## What it is
 
-Create an independent deep copy of a value. The "isolation" primitive — ensures downstream mutations cannot affect the original. Without clone, composition with impure functions is unsafe.
+Create an independent deep copy of a value. The "isolation" primitive: ensures downstream mutations cannot affect the original. Without clone, composition with impure functions is unsafe.
 
 ## Interface
 

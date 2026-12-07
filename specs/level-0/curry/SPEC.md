@@ -1,7 +1,7 @@
 # SPEC: curry
 
 ## Purpose
-Transform a multi-argument function into a chain of single-argument functions. The structural version of partial — where partial fixes specific arguments, curry transforms the entire calling convention.
+Transform a multi-argument function into a chain of single-argument functions. The structural version of partial: where partial fixes specific arguments, curry transforms the entire calling convention.
 
 ## Interface (pseudocode)
 ```
@@ -22,7 +22,7 @@ Where:
 - If fn.length is 1: returns fn as-is (already unary)
 - Curried function preserves fn.length at each step (remaining arity)
 - Does NOT mutate the original function
-- Works with any function (not just pure — but currying is most useful with pure functions)
+- Works with any function (not just pure: but currying is most useful with pure functions)
 
 ## Why It Exists
 - Enables point-free style: map(add(1)) instead of map(x => add(1, x))

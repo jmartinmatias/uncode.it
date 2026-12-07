@@ -4,7 +4,7 @@ Level 3 (Components) · family: State · introduced 2026-03-03
 
 ## What it is
 
-Immutable state container with subscriptions and computed values. The "single source of truth" cell — holds application state, notifies on changes, supports derived state.
+Immutable state container with subscriptions and computed values. The "single source of truth" cell: holds application state, notifies on changes, supports derived state.
 
 ## Interface
 

@@ -1,13 +1,13 @@
 # SPEC: notification-system
 
 ## Purpose
-Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ — sends the right message to the right person via the right channel at the right time.
+Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
 
 ## Composed From (Level 3)
-- `router` — channel selection and routing
-- `cache` — template and preference caching
-- `worker` — parallel delivery across channels
-- `store` — notification history and read status
+- `router`: channel selection and routing
+- `cache`: template and preference caching
+- `worker`: parallel delivery across channels
+- `store`: notification history and read status
 
 (Corrected 30 Nov 2026: `queue` (a delivery queue with retry) was listed here until then, and no language's code used it; the TypeScript and Python code created or loaded it and never called it.)
 

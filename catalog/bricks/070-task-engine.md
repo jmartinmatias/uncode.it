@@ -4,7 +4,7 @@ Level 4 (Systems) · family: Systems · introduced 2026-03-03
 
 ## What it is
 
-Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ — manages task graphs where steps depend on each other's outputs.
+Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ: manages task graphs where steps depend on each other's outputs.
 
 ## Interface
 
@@ -27,10 +27,10 @@ engine.list(filter?)              → WorkflowStatus[]
 engine.on(event, fn)              → unsubscribe
 
 Step types:
-  { name, fn }                    — automatic step
-  { name, fn, dependsOn: [] }    — step with dependencies
-  { name, type: 'human' }        — waits for inject()
-  { name, fn, parallel: true }   — runs concurrently with peers
+  { name, fn }                    : automatic step
+  { name, fn, dependsOn: [] }    : step with dependencies
+  { name, type: 'human' }        : waits for inject()
+  { name, fn, parallel: true }   : runs concurrently with peers
 
 Events: 'step:start', 'step:complete', 'step:error', 'workflow:complete', 'workflow:failed', 'waiting'
 ```

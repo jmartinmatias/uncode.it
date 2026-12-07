@@ -4,7 +4,7 @@ Level 4 (Systems) · family: Systems · introduced 2026-03-03
 
 ## What it is
 
-Application-wide event system with routing, persistence, and replay. The "nervous system" organ — connects all cells and organs via events, with guaranteed delivery and ordering.
+Application-wide event system with routing, persistence, and replay. The "nervous system" organ: connects all cells and organs via events, with guaranteed delivery and ordering.
 
 ## Interface
 
@@ -12,7 +12,7 @@ Application-wide event system with routing, persistence, and replay. The "nervou
 eventBus(options?) → EventBus
 
 Options:
-  persistent: boolean (default false — store events for replay)
+  persistent: boolean (default false: store events for replay)
   maxRetries: number (handler retry on failure)
   deadLetter: boolean (undeliverable events captured)
 

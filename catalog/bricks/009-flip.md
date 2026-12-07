@@ -4,7 +4,7 @@ Level 0 (Axioms) · family: Functions · introduced 2026-03-03
 
 ## What it is
 
-Reverse the argument order of a two-argument function. Tiny but essential for composability — lets you reuse functions in contexts where the argument order is wrong.
+Reverse the argument order of a two-argument function. Tiny but essential for composability: lets you reuse functions in contexts where the argument order is wrong.
 
 ## Interface
 

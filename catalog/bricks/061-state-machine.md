@@ -4,7 +4,7 @@ Level 3 (Components) · family: State · introduced 2026-03-03
 
 ## What it is
 
-Manage explicit state transitions with guards and effects. The "workflow engine" cell — ensures only valid transitions happen, with side effects on entry/exit.
+Manage explicit state transitions with guards and effects. The "workflow engine" cell: ensures only valid transitions happen, with side effects on entry/exit.
 
 ## Interface
 
@@ -20,7 +20,7 @@ Config:
       exit?: (context) → void
     }
   }
-  context?: object (extended state — mutable data alongside state)
+  context?: object (extended state: mutable data alongside state)
 
 machine.send(event, payload?)  → Result<State, Error>
 machine.state()                → string (current state name)

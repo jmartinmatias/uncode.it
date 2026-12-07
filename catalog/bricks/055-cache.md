@@ -4,7 +4,7 @@ Level 3 (Components) · family: State · introduced 2026-03-03
 
 ## What it is
 
-Key-value store with TTL, eviction, and invalidation. The "remember with expiry" cell — sits between fetcher and consumer, reducing load on external systems.
+Key-value store with TTL, eviction, and invalidation. The "remember with expiry" cell: sits between fetcher and consumer, reducing load on external systems.
 
 ## Interface
 
@@ -12,8 +12,8 @@ Key-value store with TTL, eviction, and invalidation. The "remember with expiry"
 cache(options?) → Cache<K, V>
 
 Options:
-  maxSize: number (optional — LRU eviction when exceeded)
-  defaultTTL: number (ms, optional — items expire after this)
+  maxSize: number (optional: LRU eviction when exceeded)
+  defaultTTL: number (ms, optional: items expire after this)
   onEvict: (key, value) → void (optional)
 
 cache.get(key)                → Option<V>

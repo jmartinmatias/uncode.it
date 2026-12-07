@@ -4,7 +4,7 @@ Level 2 (Compounds) · family: Outside world · introduced 2026-03-03
 
 ## What it is
 
-HTTP/data fetching with built-in retry, timeout, error handling—no try/catch needed.
+HTTP/data fetching with built-in retry, timeout, error handling: no try/catch needed.
 
 ## Built from
 

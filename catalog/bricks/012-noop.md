@@ -4,7 +4,7 @@ Level 0 (Axioms) · family: Functions · introduced 2026-03-03
 
 ## What it is
 
-The "do nothing" function. The identity element for side effects. Where identity preserves a value, noop preserves absence — it accepts anything and returns nothing.
+The "do nothing" function. The identity element for side effects. Where identity preserves a value, noop preserves absence: it accepts anything and returns nothing.
 
 ## Interface
 

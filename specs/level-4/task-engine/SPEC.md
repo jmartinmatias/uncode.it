@@ -1,14 +1,14 @@
 # SPEC: task-engine
 
 ## Purpose
-Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ — manages task graphs where steps depend on each other's outputs.
+Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ: manages task graphs where steps depend on each other's outputs.
 
 ## Composed From (Level 3)
-- `state-machine` — task lifecycle (pending → running → completed/failed/waiting)
-- `pipeline` — sequential step execution
-- `queue` — task scheduling
-- `worker` — parallel task execution
-- `store` — workflow state persistence
+- `state-machine`: task lifecycle (pending → running → completed/failed/waiting)
+- `pipeline`: sequential step execution
+- `queue`: task scheduling
+- `worker`: parallel task execution
+- `store`: workflow state persistence
 (Corrected 30 Nov 2026: `monitor` (progress tracking) was listed here until then, and no language's code used it; the TypeScript and Python code created or loaded it and never called it.)
 
 ## Interface (pseudocode)
@@ -31,10 +31,10 @@ engine.list(filter?)              → WorkflowStatus[]
 engine.on(event, fn)              → unsubscribe
 
 Step types:
-  { name, fn }                    — automatic step
-  { name, fn, dependsOn: [] }    — step with dependencies
-  { name, type: 'human' }        — waits for inject()
-  { name, fn, parallel: true }   — runs concurrently with peers
+  { name, fn }                    : automatic step
+  { name, fn, dependsOn: [] }    : step with dependencies
+  { name, type: 'human' }        : waits for inject()
+  { name, fn, parallel: true }   : runs concurrently with peers
 
 Events: 'step:start', 'step:complete', 'step:error', 'workflow:complete', 'workflow:failed', 'waiting'
 ```

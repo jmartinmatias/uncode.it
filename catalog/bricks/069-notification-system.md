@@ -4,7 +4,7 @@ Level 4 (Systems) · family: Systems · introduced 2026-03-03
 
 ## What it is
 
-Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ — sends the right message to the right person via the right channel at the right time.
+Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
 
 ## Interface
 

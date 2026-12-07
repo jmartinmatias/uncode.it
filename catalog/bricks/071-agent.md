@@ -4,7 +4,7 @@ Level 5 (Organisms) · family: Programs · introduced 2026-03-03
 
 ## What it is
 
-An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism — and the one that builds all the others in the dark factory.
+An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
 
 ## Interface
 

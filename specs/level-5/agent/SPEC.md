@@ -1,20 +1,20 @@
 # SPEC: agent
 
 ## Purpose
-An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism — and the one that builds all the others in the dark factory.
+An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
 
 ## Composed From (Level 4)
-- `task-engine` — plan execution as dependency graphs
-- `event-bus` — tool calls and observation routing
-- `data-pipeline` — input processing and context management
-- `api-gateway` — external API for receiving instructions
-- `notification-system` — result delivery
+- `task-engine`: plan execution as dependency graphs
+- `event-bus`: tool calls and observation routing
+- `data-pipeline`: input processing and context management
+- `api-gateway`: external API for receiving instructions
+- `notification-system`: result delivery
 
 ## Composed From (Level 3)
-- `state-machine` — agent lifecycle (idle → planning → executing → reporting)
-- `store` — memory and context
-- `cache` — result and tool output caching
-- `middleware` — safety checks, logging, cost tracking
+- `state-machine`: agent lifecycle (idle → planning → executing → reporting)
+- `store`: memory and context
+- `cache`: result and tool output caching
+- `middleware`: safety checks, logging, cost tracking
 
 ## Interface (pseudocode)
 ```

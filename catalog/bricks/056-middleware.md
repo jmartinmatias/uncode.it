@@ -4,7 +4,7 @@ Level 3 (Components) · family: Flow of work · introduced 2026-03-03
 
 ## What it is
 
-Composable request/response interceptor chain. The "onion" cell — each layer wraps the next, can modify input before and output after. Express/Koa-style but functional.
+Composable request/response interceptor chain. The "onion" cell: each layer wraps the next, can modify input before and output after. Express/Koa-style but functional.
 
 ## Interface
 

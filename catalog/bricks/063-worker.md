@@ -4,7 +4,7 @@ Level 3 (Components) · family: Flow of work · introduced 2026-03-03
 
 ## What it is
 
-Long-running async task processor with lifecycle management. The "background job" cell — starts, runs, reports progress, and can be stopped gracefully.
+Long-running async task processor with lifecycle management. The "background job" cell: starts, runs, reports progress, and can be stopped gracefully.
 
 ## Interface
 
@@ -18,8 +18,8 @@ Options:
   onProgress: (progress) → void
 
 worker.start()             → void
-worker.stop()              → Promise<void>  (graceful — finish current, don't start new)
-worker.kill()              → void            (immediate — abort current)
+worker.stop()              → Promise<void>  (graceful: finish current, don't start new)
+worker.kill()              → void            (immediate: abort current)
 worker.submit(task)        → Promise<Result<T, E>>
 worker.status()            → 'idle' | 'running' | 'stopping' | 'stopped'
 worker.metrics()           → { completed, failed, pending, avgDuration }

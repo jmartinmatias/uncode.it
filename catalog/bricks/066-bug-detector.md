@@ -4,7 +4,7 @@ Level 4 (Systems) · family: Systems · introduced 2026-03-03
 
 ## What it is
 
-Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism — it doesn't fix the bug, it detects it and screams.
+Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism: it doesn't fix the bug, it detects it and screams.
 
 ## Interface
 
@@ -28,7 +28,7 @@ Where:
       window?: { size: number, threshold: number } // e.g., 3 out of 5 readings fail
     }
 
-  alertFn: (alert: Alert) → void    // the "flash" — what to do when bug is found
+  alertFn: (alert: Alert) → void    // the "flash": what to do when bug is found
     Alert = {
       rule: string,                  // which rule triggered
       severity: 'info' | 'warn' | 'critical',

@@ -1,39 +1,39 @@
 # SPEC: bug-detector
 
 ## Purpose
-Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism — it doesn't fix the bug, it detects it and screams.
+Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism: it doesn't fix the bug, it detects it and screams.
 
 ## Composed From
 
 ### Level 3 (Cells)
-- `monitor` — continuous observation loop with threshold checking
-- `pipeline` — chain multiple detection strategies in sequence
-- `state-machine` — track process health states (healthy → degraded → critical → dead)
+- `monitor`: continuous observation loop with threshold checking
+- `pipeline`: chain multiple detection strategies in sequence
+- `state-machine`: track process health states (healthy → degraded → critical → dead)
 
 ### Level 2 (Proteins)
-- `result` — Ok(healthy) | Error(bug) — every check returns explicit success/failure
-- `validator` — rule engine: define what "correct behavior" looks like
-- `matcher` — pattern match on error signatures, stack traces, output shapes
-- `stream` — continuous observation feed
-- `emitter` — event bus for alerts, recoveries, state changes
-- `circuit-breaker` — stop probing a confirmed-dead process
+- `result`: Ok(healthy) | Error(bug): every check returns explicit success/failure
+- `validator`: rule engine: define what "correct behavior" looks like
+- `matcher`: pattern match on error signatures, stack traces, output shapes
+- `stream`: continuous observation feed
+- `emitter`: event bus for alerts, recoveries, state changes
+- `circuit-breaker`: stop probing a confirmed-dead process
 
 ### Level 1 (Molecules)
-- `try-catch` — safely execute the probe without crashing the detector itself
-- `tap` — observe process output without modifying it
-- `map` — transform raw output into health signals
-- `filter` — pass through only anomalous signals
-- `debounce` — suppress alert storms on flapping processes
-- `fallback` — default to "unknown" if probe itself fails
-- `reduce` — accumulate error rates over sliding window
-- `merge` — combine results from multiple detection strategies
+- `try-catch`: safely execute the probe without crashing the detector itself
+- `tap`: observe process output without modifying it
+- `map`: transform raw output into health signals
+- `filter`: pass through only anomalous signals
+- `debounce`: suppress alert storms on flapping processes
+- `fallback`: default to "unknown" if probe itself fails
+- `reduce`: accumulate error rates over sliding window
+- `merge`: combine results from multiple detection strategies
 
 ### Level 0 (Axioms)
-- `compose` — chain: probe → validate → classify → alert
-- `apply` — execute probe function against target process
-- `not` — invert health predicates (healthy → detect unhealthy)
-- `identity` — passthrough for healthy readings (no transformation)
-- `if-then` — branch on health status
+- `compose`: chain: probe → validate → classify → alert
+- `apply`: execute probe function against target process
+- `not`: invert health predicates (healthy → detect unhealthy)
+- `identity`: passthrough for healthy readings (no transformation)
+- `if-then`: branch on health status
 
 ## Interface (pseudocode)
 ```
@@ -56,7 +56,7 @@ Where:
       window?: { size: number, threshold: number } // e.g., 3 out of 5 readings fail
     }
 
-  alertFn: (alert: Alert) → void    // the "flash" — what to do when bug is found
+  alertFn: (alert: Alert) → void    // the "flash": what to do when bug is found
     Alert = {
       rule: string,                  // which rule triggered
       severity: 'info' | 'warn' | 'critical',
@@ -106,13 +106,13 @@ HealthState = 'healthy' | 'degraded' | 'critical' | 'dead'
 
 ### Observation Loop
 - Probes the target at `intervalMs` intervals
-- Each probe is wrapped in `try-catch` — detector never crashes from a bad probe
+- Each probe is wrapped in `try-catch`: detector never crashes from a bad probe
 - Probe timeout: if probe takes longer than `intervalMs * 2`, force-timeout and record as error
 - Each probe result is stored in rolling history
 
 ### Detection Pipeline
 - Every `ProbeResult` flows through ALL rules in sequence (pipeline)
-- Rules are evaluated independently — multiple rules can fire on the same reading
+- Rules are evaluated independently: multiple rules can fire on the same reading
 - `consecutive` mode: rule only fires after N consecutive anomalies (reduces false positives)
 - `window` mode: rule fires when threshold-of-N readings in window are anomalous (e.g., 3/5)
 - Default mode (no consecutive, no window): fires on every anomalous reading
@@ -125,7 +125,7 @@ degraded → critical   (any 'critical' alert while degraded)
 degraded → healthy    (all rules pass for N consecutive readings)
 critical → degraded   (critical rule recovers, warn rules still active)
 critical → healthy    (all rules pass for N consecutive readings)
-any → dead            (circuit breaker opens — too many consecutive failures)
+any → dead            (circuit breaker opens: too many consecutive failures)
 dead → healthy        (circuit breaker half-open test succeeds)
 ```
 
@@ -133,7 +133,7 @@ dead → healthy        (circuit breaker half-open test succeeds)
 1. Rule check returns `true` (anomaly detected)
 2. Check consecutive/window constraints
 3. If constraints met → create `Alert` object
-4. Check cooldown — if same rule fired within `cooldownMs`, suppress
+4. Check cooldown: if same rule fired within `cooldownMs`, suppress
 5. If not suppressed → call `alertFn(alert)` (THE FLASH)
 6. Emit 'alert' event
 7. Update state machine
@@ -146,7 +146,7 @@ dead → healthy        (circuit breaker half-open test succeeds)
 
 ### Circuit Breaker
 - If probe fails `threshold` times consecutively → state becomes 'dead'
-- Emit 'circuitOpen' — stop probing
+- Emit 'circuitOpen': stop probing
 - After `resetMs` → try one probe (half-open)
 - If succeeds → resume normal operation
 - If fails → back to dead, restart timer
@@ -170,9 +170,9 @@ Every behavior traces to Level 0:
 ## Why It Matters
 - First "real tool" composed entirely from uncode.it primitives
 - Proves the composition model works from axioms to production software
-- The `alertFn` is pluggable — Telegram, email, LED, webhook, sound, anything
-- Detection rules are data, not code — can be hot-loaded, stored, shared
-- The entire detector is itself a composable function — you can `monitor` a `bugDetector`
+- The `alertFn` is pluggable: Telegram, email, LED, webhook, sound, anything
+- Detection rules are data, not code: can be hot-loaded, stored, shared
+- The entire detector is itself a composable function: you can `monitor` a `bugDetector`
 
 ## Rules proved (29 Nov 2026)
 Proved in Lean (`bd_*` in `proofs/lean/Uncode/Level4.lean`) on a model: a reading is a failed

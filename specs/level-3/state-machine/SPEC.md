@@ -1,13 +1,13 @@
 # SPEC: state-machine
 
 ## Purpose
-Manage explicit state transitions with guards and effects. The "workflow engine" cell — ensures only valid transitions happen, with side effects on entry/exit.
+Manage explicit state transitions with guards and effects. The "workflow engine" cell: ensures only valid transitions happen, with side effects on entry/exit.
 
 ## Composed From (Level 2)
-- `matcher` — route events to transitions
-- `result` — transition success/failure
-- `emitter` — notify on state changes
-- `validator` — guard conditions on transitions
+- `matcher`: route events to transitions
+- `result`: transition success/failure
+- `emitter`: notify on state changes
+- `validator`: guard conditions on transitions
 
 ## Interface (pseudocode)
 ```
@@ -22,7 +22,7 @@ Config:
       exit?: (context) → void
     }
   }
-  context?: object (extended state — mutable data alongside state)
+  context?: object (extended state: mutable data alongside state)
 
 machine.send(event, payload?)  → Result<State, Error>
 machine.state()                → string (current state name)
@@ -34,10 +34,10 @@ machine.reset()                → void (back to initial state + context)
 ```
 
 ## Behavior
-- Only defined transitions are allowed — sending invalid events returns error
+- Only defined transitions are allowed: sending invalid events returns error
 - Guards: if guard(context, payload) returns false, transition is rejected
 - Actions: action(context, payload) runs during transition, can modify context
-- Entry/exit effects run on state change — exit old state, then enter new state
+- Entry/exit effects run on state change: exit old state, then enter new state
 - Context is mutable state that travels with the machine (counters, data, etc.)
 - Emits events: 'transition' with { from, to, event } on every state change
 - `can(event)` checks both that transition exists AND guard passes

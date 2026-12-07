@@ -1,7 +1,7 @@
 # SPEC: defer
 
 ## Purpose
-Schedule a function for later execution. The "do this next" primitive — defers work to the next tick, a specific delay, or an idle period.
+Schedule a function for later execution. The "do this next" primitive: defers work to the next tick, a specific delay, or an idle period.
 
 ## Interface (pseudocode)
 ```
@@ -9,7 +9,7 @@ defer(fn, delayMs?) → { promise, cancel }
 
 Where:
   fn: () → A
-  delayMs: number (optional, default 0 — next tick)
+  delayMs: number (optional, default 0: next tick)
   promise: Promise<A> (resolves with fn's return value)
   cancel: () → void (prevents execution if not yet run)
 ```
@@ -22,7 +22,7 @@ Where:
 - If fn throws, promise rejects with that error
 - delayMs = 0: next microtask/tick (not synchronous)
 - fn is called exactly once (or never if cancelled)
-- Multiple defers are independent — each gets its own timer
+- Multiple defers are independent: each gets its own timer
 
 ## Rules proved in Lean and checked in every language (24 Nov 2026)
 The model: one piece of work, due delayMs after the call; cancel may be called at any times, given in time order. The model is close to the definition; its worth is that every language is checked against the same one.

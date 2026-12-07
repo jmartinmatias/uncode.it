@@ -4,7 +4,7 @@ Level 1 (Molecules) · family: Failure handling · introduced 2026-03-03
 
 ## What it is
 
-Run multiple async functions concurrently — first one to complete wins. The "competitive execution" primitive. Useful for timeouts, fallbacks, and redundant calls.
+Run multiple async functions concurrently: first one to complete wins. The "competitive execution" primitive. Useful for timeouts, fallbacks, and redundant calls.
 
 ## Interface
 

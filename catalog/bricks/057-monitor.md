@@ -4,7 +4,7 @@ Level 3 (Components) · family: Observation · introduced 2026-03-03
 
 ## What it is
 
-Observe a system or value over time, detect anomalies, and trigger alerts. The "watchdog" cell — polls, compares, and acts when thresholds are breached.
+Observe a system or value over time, detect anomalies, and trigger alerts. The "watchdog" cell: polls, compares, and acts when thresholds are breached.
 
 ## Interface
 
@@ -14,8 +14,8 @@ monitor(probeFn, options?) → Monitor
 Options:
   intervalMs: number (polling interval)
   thresholds: { [name]: { check: (value) → boolean, severity: 'info' | 'warn' | 'critical' } }
-  windowSize: number (optional — rolling window for trend detection)
-  cooldownMs: number (optional — suppress duplicate alerts)
+  windowSize: number (optional: rolling window for trend detection)
+  cooldownMs: number (optional: suppress duplicate alerts)
 
 monitor.start()           → void
 monitor.stop()            → void

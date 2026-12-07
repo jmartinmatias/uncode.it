@@ -4,7 +4,7 @@ Level 0 (Axioms) · family: Functions · introduced 2026-03-03
 
 ## What it is
 
-Transform a multi-argument function into a chain of single-argument functions. The structural version of partial — where partial fixes specific arguments, curry transforms the entire calling convention.
+Transform a multi-argument function into a chain of single-argument functions. The structural version of partial: where partial fixes specific arguments, curry transforms the entire calling convention.
 
 ## Interface
 

@@ -1,13 +1,13 @@
 # SPEC: router
 
 ## Purpose
-Route inputs to handlers based on patterns. The "dispatcher" cell — matches incoming requests/messages/events to the right handler with parameter extraction.
+Route inputs to handlers based on patterns. The "dispatcher" cell: matches incoming requests/messages/events to the right handler with parameter extraction.
 
 ## Composed From (Level 2)
-- `matcher` — pattern matching
-- `result` — route match/miss outcomes
-- `validator` — parameter validation
-- `transformer` — input normalization
+- `matcher`: pattern matching
+- `result`: route match/miss outcomes
+- `validator`: parameter validation
+- `transformer`: input normalization
 
 ## Interface (pseudocode)
 ```
@@ -30,7 +30,7 @@ router.handle(input)  → Promise<Result<output, Error>>
 - Params extracted from pattern are passed to handler
 - Handler receives (input, params) and returns result
 - Immutable builder: .route() returns new router
-- Composable: routers can be nested — mount sub-router at a prefix
+- Composable: routers can be nested: mount sub-router at a prefix
 - Route validation: params can have validators (e.g., id must be numeric)
 
 ## Rules proved (29 Nov 2026)

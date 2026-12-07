@@ -1,7 +1,7 @@
-# fetcher — Resilient Async Data Fetching
+# fetcher: Resilient Async Data Fetching
 
 ## Purpose
-HTTP/data fetching with built-in retry, timeout, error handling—no try/catch needed.
+HTTP/data fetching with built-in retry, timeout, error handling: no try/catch needed.
 
 ## Core Operations
 

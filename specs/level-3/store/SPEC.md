@@ -1,13 +1,13 @@
 # SPEC: store
 
 ## Purpose
-Immutable state container with subscriptions and computed values. The "single source of truth" cell — holds application state, notifies on changes, supports derived state.
+Immutable state container with subscriptions and computed values. The "single source of truth" cell: holds application state, notifies on changes, supports derived state.
 
 ## Composed From (Level 2)
-- `lens` — targeted state updates
-- `emitter` — change notifications
-- `option` — safe state access
-- `stream` — state change stream
+- `lens`: targeted state updates
+- `emitter`: change notifications
+- `option`: safe state access
+- `stream`: state change stream
 
 ## Interface (pseudocode)
 ```

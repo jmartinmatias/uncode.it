@@ -1,14 +1,14 @@
 # SPEC: data-pipeline
 
 ## Purpose
-End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ — orchestrates multiple pipelines with monitoring and error recovery.
+End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ: orchestrates multiple pipelines with monitoring and error recovery.
 
 ## Composed From (Level 3)
-- `pipeline` — individual processing stages
-- `queue` — buffering between stages
-- `worker` — parallel stage execution
-- `monitor` — health and throughput tracking
-- `cache` — deduplication and lookup tables
+- `pipeline`: individual processing stages
+- `queue`: buffering between stages
+- `worker`: parallel stage execution
+- `monitor`: health and throughput tracking
+- `cache`: deduplication and lookup tables
 
 ## Interface (pseudocode)
 ```

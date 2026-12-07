@@ -4,7 +4,7 @@ Level 5 (Organisms) · family: Programs · introduced 2026-03-03
 
 ## What it is
 
-A complete web application. Zero new code — pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
 
 ## Interface
 

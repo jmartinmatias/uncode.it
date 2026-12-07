@@ -4,7 +4,7 @@ Level 4 (Systems) · family: Systems · introduced 2026-03-03
 
 ## What it is
 
-End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ — orchestrates multiple pipelines with monitoring and error recovery.
+End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ: orchestrates multiple pipelines with monitoring and error recovery.
 
 ## Interface
 

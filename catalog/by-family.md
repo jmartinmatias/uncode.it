@@ -8,10 +8,10 @@ A family is the kind of job a brick does, across levels. The table is `catalog/d
 - level 0, [compose](bricks/005-compose.md) (005): Function composition. The most fundamental combinator. Takes two functions and returns a new function that applies them in sequence. Everything else is built from this.
 - level 0, [constant](bricks/006-constant.md) (006): Creates a function that always returns the same value, ignoring its input. The factory of fixed values.
 - level 0, [converge](bricks/089-converge.md) (089): Give one input to two functions and combine their answers. With identity and constant, it is the third of the three combinators (I, K, S) that every other function can be built from. Added 22 Nov 2026: level 0 had I (identity) and K (constant) but not S.
-- level 0, [curry](bricks/007-curry.md) (007): Transform a multi-argument function into a chain of single-argument functions. The structural version of partial — where partial fixes specific arguments, curry transforms the entire calling convention.
-- level 0, [flip](bricks/009-flip.md) (009): Reverse the argument order of a two-argument function. Tiny but essential for composability — lets you reuse functions in contexts where the argument order is wrong.
+- level 0, [curry](bricks/007-curry.md) (007): Transform a multi-argument function into a chain of single-argument functions. The structural version of partial: where partial fixes specific arguments, curry transforms the entire calling convention.
+- level 0, [flip](bricks/009-flip.md) (009): Reverse the argument order of a two-argument function. Tiny but essential for composability: lets you reuse functions in contexts where the argument order is wrong.
 - level 0, [identity](bricks/010-identity.md) (010): The simplest possible function. Returns its input unchanged. The zero element of function composition.
-- level 0, [noop](bricks/012-noop.md) (012): The "do nothing" function. The identity element for side effects. Where identity preserves a value, noop preserves absence — it accepts anything and returns nothing.
+- level 0, [noop](bricks/012-noop.md) (012): The "do nothing" function. The identity element for side effects. Where identity preserves a value, noop preserves absence: it accepts anything and returns nothing.
 - level 0, [partial](bricks/017-partial.md) (017): Partial application. Fix some arguments of a function, return a new function that takes the rest. The mechanism that makes all curried APIs possible.
 
 ## Logic and comparison
@@ -25,7 +25,7 @@ A family is the kind of job a brick does, across levels. The table is `catalog/d
 
 ## Values
 
-- level 0, [clone](bricks/003-clone.md) (003): Create an independent deep copy of a value. The "isolation" primitive — ensures downstream mutations cannot affect the original. Without clone, composition with impure functions is unsafe.
+- level 0, [clone](bricks/003-clone.md) (003): Create an independent deep copy of a value. The "isolation" primitive: ensures downstream mutations cannot affect the original. Without clone, composition with impure functions is unsafe.
 - level 0, [nothing](bricks/014-nothing.md) (014): The absence of a value. The zero of data. Every type system needs a way to represent "there is no value here" without crashing.
 - level 0, [pair](bricks/016-pair.md) (016): The simplest possible container. Two values, together. Everything more complex (lists, maps, trees) can be built from pairs. This is the atom of data structures.
 - level 2, [option](bricks/047-option.md) (047): Eliminates null pointer exceptions by encoding "nothing" as a first-class value type.
@@ -42,7 +42,7 @@ A family is the kind of job a brick does, across levels. The table is `catalog/d
 ## Failure handling
 
 - level 1, [fallback](bricks/020-fallback.md) (020): Try the primary function; if it fails, try alternatives in order. Unlike retry (which repeats the same function), fallback tries different functions. The first one that succeeds wins.
-- level 1, [race](bricks/030-race.md) (030): Run multiple async functions concurrently — first one to complete wins. The "competitive execution" primitive. Useful for timeouts, fallbacks, and redundant calls.
+- level 1, [race](bricks/030-race.md) (030): Run multiple async functions concurrently: first one to complete wins. The "competitive execution" primitive. Useful for timeouts, fallbacks, and redundant calls.
 - level 1, [retry](bricks/032-retry.md) (032): Fault-tolerant execution primitive. Wraps an operation and retries on failure with configurable strategy.
 - level 1, [timeout](bricks/037-timeout.md) (037): Bounded execution primitive. Wraps an async operation with a time limit. If the operation doesn't complete within the limit, it fails.
 - level 1, [try-catch](bricks/038-try-catch.md) (038): Structured error capture and recovery. Wraps a function so that failures are caught and transformed rather than propagated. Unlike retry (which repeats), try-catch transforms the failure into a recoverable value or alternative path.
@@ -65,16 +65,16 @@ A family is the kind of job a brick does, across levels. The table is `catalog/d
 ## Time
 
 - level 1, [debounce](bricks/018-debounce.md) (018): Delay execution until input settles. If called again before the delay expires, reset the timer. Only the last call within a burst fires. The "wait for calm" primitive.
-- level 1, [defer](bricks/019-defer.md) (019): Schedule a function for later execution. The "do this next" primitive — defers work to the next tick, a specific delay, or an idle period.
+- level 1, [defer](bricks/019-defer.md) (019): Schedule a function for later execution. The "do this next" primitive: defers work to the next tick, a specific delay, or an idle period.
 - level 1, [throttle](bricks/036-throttle.md) (036): Limit execution frequency. Guarantees fn runs at most once per interval, no matter how often called. The "rate limiter" primitive.
 - level 2, [scheduler](bricks/050-scheduler.md) (050): (the spec gives no purpose)
 
 ## Observation
 
 - level 1, [memo](bricks/027-memo.md) (027): Cache results of expensive function calls. Given the same input, return the cached result instead of recomputing. The fundamental "remember" primitive.
-- level 1, [tap](bricks/035-tap.md) (035): Execute a side-effect function without altering the data flow. The "peek" primitive — observe, log, debug, or trigger effects while the value passes through unchanged.
+- level 1, [tap](bricks/035-tap.md) (035): Execute a side-effect function without altering the data flow. The "peek" primitive: observe, log, debug, or trigger effects while the value passes through unchanged.
 - level 2, [emitter](bricks/041-emitter.md) (041): (the spec gives no purpose)
-- level 3, [monitor](bricks/057-monitor.md) (057): Observe a system or value over time, detect anomalies, and trigger alerts. The "watchdog" cell — polls, compares, and acts when thresholds are breached.
+- level 3, [monitor](bricks/057-monitor.md) (057): Observe a system or value over time, detect anomalies, and trigger alerts. The "watchdog" cell: polls, compares, and acts when thresholds are breached.
 
 ## Text and shape
 
@@ -84,22 +84,22 @@ A family is the kind of job a brick does, across levels. The table is `catalog/d
 
 ## State
 
-- level 3, [cache](bricks/055-cache.md) (055): Key-value store with TTL, eviction, and invalidation. The "remember with expiry" cell — sits between fetcher and consumer, reducing load on external systems.
-- level 3, [state-machine](bricks/061-state-machine.md) (061): Manage explicit state transitions with guards and effects. The "workflow engine" cell — ensures only valid transitions happen, with side effects on entry/exit.
-- level 3, [store](bricks/062-store.md) (062): Immutable state container with subscriptions and computed values. The "single source of truth" cell — holds application state, notifies on changes, supports derived state.
+- level 3, [cache](bricks/055-cache.md) (055): Key-value store with TTL, eviction, and invalidation. The "remember with expiry" cell: sits between fetcher and consumer, reducing load on external systems.
+- level 3, [state-machine](bricks/061-state-machine.md) (061): Manage explicit state transitions with guards and effects. The "workflow engine" cell: ensures only valid transitions happen, with side effects on entry/exit.
+- level 3, [store](bricks/062-store.md) (062): Immutable state container with subscriptions and computed values. The "single source of truth" cell: holds application state, notifies on changes, supports derived state.
 
 ## Flow of work
 
 - level 2, [pool](bricks/048-pool.md) (048): (the spec gives no purpose)
-- level 3, [middleware](bricks/056-middleware.md) (056): Composable request/response interceptor chain. The "onion" cell — each layer wraps the next, can modify input before and output after. Express/Koa-style but functional.
-- level 3, [pipeline](bricks/058-pipeline.md) (058): Multi-stage data processing with error handling, logging, and rollback. The "assembly line" cell — each stage transforms data, with full observability and failure recovery.
-- level 3, [queue](bricks/059-queue.md) (059): Persistent async message queue with consumers and dead-letter handling. The "work buffer" cell — decouples producers from consumers with guaranteed delivery.
-- level 3, [router](bricks/060-router.md) (060): Route inputs to handlers based on patterns. The "dispatcher" cell — matches incoming requests/messages/events to the right handler with parameter extraction.
-- level 3, [worker](bricks/063-worker.md) (063): Long-running async task processor with lifecycle management. The "background job" cell — starts, runs, reports progress, and can be stopped gracefully.
+- level 3, [middleware](bricks/056-middleware.md) (056): Composable request/response interceptor chain. The "onion" cell: each layer wraps the next, can modify input before and output after. Express/Koa-style but functional.
+- level 3, [pipeline](bricks/058-pipeline.md) (058): Multi-stage data processing with error handling, logging, and rollback. The "assembly line" cell: each stage transforms data, with full observability and failure recovery.
+- level 3, [queue](bricks/059-queue.md) (059): Persistent async message queue with consumers and dead-letter handling. The "work buffer" cell: decouples producers from consumers with guaranteed delivery.
+- level 3, [router](bricks/060-router.md) (060): Route inputs to handlers based on patterns. The "dispatcher" cell: matches incoming requests/messages/events to the right handler with parameter extraction.
+- level 3, [worker](bricks/063-worker.md) (063): Long-running async task processor with lifecycle management. The "background job" cell: starts, runs, reports progress, and can be stopped gracefully.
 
 ## Outside world
 
-- level 2, [fetcher](bricks/042-fetcher.md) (042): HTTP/data fetching with built-in retry, timeout, error handling—no try/catch needed.
+- level 2, [fetcher](bricks/042-fetcher.md) (042): HTTP/data fetching with built-in retry, timeout, error handling: no try/catch needed.
 - level 3, [api-client](bricks/054-api-client.md) (054): A complete HTTP client with resilience, serialization, and auth. The "talk to external services" cell.
 
 ## Audit trail
@@ -118,17 +118,17 @@ A family is the kind of job a brick does, across levels. The table is `catalog/d
 
 - level 4, [api-gateway](bricks/064-api-gateway.md) (064): External-facing HTTP service layer. Routes requests, applies auth, rate limits, and forwards to internal handlers. The "front door" organ.
 - level 4, [auth-system](bricks/065-auth-system.md) (065): Complete authentication and authorization system. Identity verification, token management, and permission checking. Composed entirely from Level 3 cells.
-- level 4, [bug-detector](bricks/066-bug-detector.md) (066): Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism — it doesn't fix the bug, it detects it and screams.
-- level 4, [data-pipeline](bricks/067-data-pipeline.md) (067): End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ — orchestrates multiple pipelines with monitoring and error recovery.
-- level 4, [event-bus](bricks/068-event-bus.md) (068): Application-wide event system with routing, persistence, and replay. The "nervous system" organ — connects all cells and organs via events, with guaranteed delivery and ordering.
-- level 4, [notification-system](bricks/069-notification-system.md) (069): Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ — sends the right message to the right person via the right channel at the right time.
-- level 4, [task-engine](bricks/070-task-engine.md) (070): Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ — manages task graphs where steps depend on each other's outputs.
+- level 4, [bug-detector](bricks/066-bug-detector.md) (066): Observe a running process in real-time, detect anomalous behavior (bugs, crashes, degradation), and immediately flash an alert. The "immune system" of a software organism: it doesn't fix the bug, it detects it and screams.
+- level 4, [data-pipeline](bricks/067-data-pipeline.md) (067): End-to-end data processing system: extract from sources, transform, load to destinations. The "ETL engine" organ: orchestrates multiple pipelines with monitoring and error recovery.
+- level 4, [event-bus](bricks/068-event-bus.md) (068): Application-wide event system with routing, persistence, and replay. The "nervous system" organ: connects all cells and organs via events, with guaranteed delivery and ordering.
+- level 4, [notification-system](bricks/069-notification-system.md) (069): Multi-channel notification delivery with templates, preferences, and batching. The "voice" organ: sends the right message to the right person via the right channel at the right time.
+- level 4, [task-engine](bricks/070-task-engine.md) (070): Orchestrate complex multi-step workflows with dependencies, retries, and human-in-the-loop. The "brain" organ: manages task graphs where steps depend on each other's outputs.
 
 ## Programs
 
-- level 5, [agent](bricks/071-agent.md) (071): An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism — and the one that builds all the others in the dark factory.
+- level 5, [agent](bricks/071-agent.md) (071): An autonomous AI agent. Receives instructions, plans, executes tools, and delivers results. The most complex organism, and the one that builds all the others in the dark factory.
 - level 5, [cli-tool](bricks/072-cli-tool.md) (072): A complete command-line application. Parses arguments, routes to commands, executes workflows, and reports results. Composed entirely from lower levels.
-- level 5, [web-service](bricks/073-web-service.md) (073): A complete web application. Zero new code — pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
+- level 5, [web-service](bricks/073-web-service.md) (073): A complete web application. Zero new code: pure composition of Level 4 organs. The proof that the stack works: from axioms to production service through locked, tested layers.
 
 ## Self-building
 
