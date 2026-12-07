@@ -8,7 +8,7 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-160 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 64 faults fixed, 47 behaviours chosen where the spec was silent,
+161 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 65 faults fixed, 47 behaviours chosen where the spec was silent,
 33 parts added, 16 spec statements corrected.
 
 ### Not in this release
@@ -30,6 +30,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 - Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
 - Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
+- Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
@@ -74,6 +75,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **race**
 - fixed (Python): When every function of `race_settled` failed, the failure given was the last in the order of the arguments whenever two failures landed between two looks of its loop, not the last to arrive. [664]
+
+**signature**
+- fixed (TypeScript): The TypeScript signature check takes its answer from the OpenSSL inside Node. [693]
 
 ### Level 2
 

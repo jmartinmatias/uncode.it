@@ -125,7 +125,7 @@ try:
         nolo.cmd_format([link], False)
         check("a source path that is a link is followed, as before: the file it points to is replaced and the link stays",
               os.path.islink(link) and text_of(target) == TIDY and wrote == [("file", UNTIDY, True, True), ("folder", TIDY)]
-              and os.listdir(tmp) == ["link.lunna", "real"] and os.listdir(os.path.join(tmp, "real")) == ["double.lunna"], wrote)
+              and sorted(os.listdir(tmp)) == ["link.lunna", "real"] and os.listdir(os.path.join(tmp, "real")) == ["double.lunna"], wrote)
 
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "double.lunna")

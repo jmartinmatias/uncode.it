@@ -95,7 +95,7 @@ Here is every brick on one line, in the order of its number. A number is given w
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | yes | 0 |
 | 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 7 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 2 |
-| 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 1 |
+| 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 2 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 10 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 22 | 6 | yes | 8 |
 | 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 67 | 6 | yes | 39 |

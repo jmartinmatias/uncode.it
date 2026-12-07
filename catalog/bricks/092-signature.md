@@ -54,7 +54,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-1 rows in `BUGS.md`: 1 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 459.
+2 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 459, 693.
 
 ## Limits and open points
 
@@ -69,6 +69,8 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   revocation or expiry here.
 - **No proof in Lean.** That Ed25519 cannot be forged is a cryptographic assumption, not a theorem
   that can be checked here. What is checked is that every implementation computes the same function.
+
+- Still open: Signature (row 693): the TypeScript check answers as the OpenSSL inside Node answers, so on another Node it can refuse a signature the other four languages accept (seen: a signature whose first half is the identity point). The fix is a check that decides this case itself, in TypeScript; not built. CI pins Node 22 meanwhile. The suite has run on two machines only: this one and GitHub's runner.
 
 ## Spec
 
