@@ -93,8 +93,7 @@ timing bricks are that model, not a working timer.
 pattern for a person or a model to think with. `examples/system-prompt/` shows a set of them as a
 system prompt.
 
-**Where it stops.** This is prose. Nothing checks that a model follows it. Two of the level 10
-pattern files still describe an earlier design.
+**Where it stops.** This is prose. Nothing checks that a model follows it.
 
 ## 6. Agents written in a language where a tool call cannot skip the gate
 

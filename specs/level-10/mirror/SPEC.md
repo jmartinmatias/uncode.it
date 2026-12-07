@@ -99,7 +99,7 @@ Names follow each language: `trace_decision`, `find_blind_spots`, `bias_threshol
 - The key of an outcome is lowered as each language lowers text. The three agree on ASCII and on most letters; they differ on a few (the Turkish dotted capital I, for one).
 - What is handed out cannot be used to change the mirror: in TypeScript it is frozen, in Python it is frozen dataclasses holding tuples, and Go hands out copies.
 - The clock is the language's own: milliseconds in TypeScript, seconds in Python, a `time.Time` in Go.
-- The journal drops its oldest entries past the capacity. The reasoning pattern asks for a journal that never loses an entry; the decisions are kept without limit, the journal entries are not.
+- The journal drops its oldest entries past the capacity. The decisions are kept without limit, the journal entries are not. (The reasoning pattern asked for a journal that never loses an entry until 7 Dec 2026; it now says what the brick does.)
 - In Go a threshold or capacity is a whole number by its type, so only "below 2" and "below 1" are counted as the default.
 
 ## Rules proved (7 Dec 2026)

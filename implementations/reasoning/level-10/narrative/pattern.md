@@ -1,55 +1,52 @@
 ---
-reviewed: 2026-03-27
+reviewed: 2026-12-07
 ---
 
 # Narrative — Reasoning Pattern
 
 ## Pattern
-Transform a sequence of reasoning events into a coherent story with chapters, arcs, and meaning — revealing not just what happened but why it matters, where it came from, and where it's going.
+Keep the story of a piece of work as it happens: write down each event with its time, cut the events into chapters where the story turns, and for each line of work say where it started, where it is heading now and where it means to go. Then check whether "heading now" still matches "means to go".
 
 ## Structure
 ```
-Given: [a chronological sequence of significant reasoning events — decisions, milestones, failures, discoveries]
-Apply: [organize into chapters by thematic coherence, construct the narrative arc, assess where the story is heading]
-Yield: [a meaningful story that makes sense of the past, illuminates the present, and suggests the future]
+Given: [events with their times, each a milestone, an incident, a shift or a discovery; and arcs, each with an origin and a destination]
+Apply: [order the events by time; start a new chapter at a shift once the chapter is long enough; after each event on an arc, restate where the arc is heading; compare that with its origin and destination]
+Yield: [chapters with a theme, arcs with their path, the arcs that have drifted and since when, and a report on a period]
 ```
 
 ## When to Use
-- When a long history of decisions and events needs to be understood as a whole rather than as isolated incidents
-- When you need to communicate the meaning of a complex journey to others who weren't there
-- When you're trying to understand what phase you're in — beginning, middle, crisis, resolution?
-- When the same events could tell different stories and you need to find the most truthful one
+- When a long run of events must be understood as a whole
+- When you need to say which phase the work is in
+- When a line of work may have wandered from what it set out to do
+- When someone who was not there needs the account
 
 ## How It Works
-1. Chronicle events as they occur — each with its significance, the actors involved, and its relationship to what came before
-2. Organize events into chapters — stretches of thematic coherence where the "story" is about one thing
-3. Detect thematic shifts — when the events start being about something fundamentally different, close the chapter and open a new one
-4. Construct the arc: origin (how did this begin?), trajectory (where is it heading?), destination (where could it end?)
-5. Assess coherence — does the story make sense as a whole, or are there unexplained gaps and contradictions?
+1. Chronicle each event with its time and its kind. An event written down late still goes where its time puts it. An event is never changed afterwards; a correction is another event.
+2. Form chapters. Only a shift starts a new chapter, and only when the chapter before it has enough events (ten by default). A shift that comes too early stays inside its chapter. You say what a shift is; the pattern does not find the turns for you.
+3. Name a chapter's theme by the kind most of its events have: progress, challenges, transition, or exploration.
+4. Track an arc: a name, an origin, a destination. Each time an event belongs to it, restate in a sentence where the arc is heading.
+5. Detect drift: an arc drifts when too many words of "where it is heading" belong neither to its origin nor to its destination. The drift says which words, and since which event.
+6. Report on a period: how many of its events are on some arc, which are on none, which incidents are not resolved, which arcs are done and which drift.
 
 ## Example
-A startup's five-year history is a narrative. Chapter 1: "The Founding" — three events about technical innovation and prototype building. Thematic shift when the first customer arrives. Chapter 2: "Finding Product-Market Fit" — events about pivots, customer feedback, near-death cash crunches. Thematic shift when revenue becomes predictable. Chapter 3: "Scaling" — events about hiring, process, and growing pains. The narrative arc reveals: the origin was a technical insight, the trajectory has been toward operational maturity, and the destination bifurcates — either the founders adapt to being operators, or they hand off to professional management. The narrative doesn't predict the future, but it makes the choices legible. The startup's team has been living these events day by day. The narrative pattern lets them see the story for the first time — and recognize that "Chapter 2 is over" even though they're still acting like it isn't.
+A team sets out to build "a fast database". Arc: origin "a prototype of a fast database", destination "a fast database in production". After the fifth event the team restates its heading as "a dashboard for customer analytics". None of those words is in the origin or the destination, so the arc drifts, and the drift names the event after which every restatement was off the mission. The team had not decided to build a dashboard. Each step was small. The restated heading, set beside the destination, shows the sum.
 
 ## Failure Modes
-- Retroactive coherence — imposing a clean narrative on events that were actually chaotic and contingent
-- Single-story trap — finding one narrative and treating it as the only possible interpretation of events
-- Chapter forcing — declaring thematic shifts where none exist because you want the story to have structure
-- Narrative bias — prioritizing events that fit the story and downplaying ones that don't
-- Destination fixation — becoming so committed to where the story "should" go that you ignore evidence it's heading somewhere else
+- A chapter boundary is only as good as the shift you declared; declare none and there is one chapter
+- Drift is counted in words: "databases" is not "database", and "a" and "the" count as words too
+- An arc can drift for a good reason; the drift is a question, not a fault
+- Events on no arc lower the report's score even when they matter
+- Telling the story instead of doing the work
 
 ## Composes With
-- **mirror**: The mirror's decision journal provides the raw events that narrative organizes into meaning
-- **empathy**: Different characters in the narrative have different perspectives that empathy models can illuminate
-- **philosopher**: Philosophical questioning examines whether the narrative's assumptions about meaning and causation are justified
+- **mirror**: the mirror's decisions are events the narrative can chronicle
+- **empathy**: the same events read differently to different people
+- **philosopher**: asks whether the destination is still the right one
 
 ## Narrative Fidelity & Interpretation Bounds
-Narrative imposes meaning on events — which is its value and its danger. Three constraints keep narrative honest:
-
-1. **Event primacy**: The events are prior to the narrative. The narrative must account for all significant events, including ones that don't fit the story. A narrative that requires omitting or minimizing events to remain coherent is not a true narrative — it is a rationalization. If an event doesn't fit the current narrative, the narrative must change, not the event.
-2. **Alternative narrative test**: Before committing to a narrative interpretation, generate at least one alternative narrative that fits the same events equally well. If only one narrative is possible, the events are overdetermined — the story is not interpretation but fact. If multiple narratives fit equally well, the choice between them is a values question, not an empirical one, and should be labeled as such.
-3. **Destination humility**: The narrative's projected trajectory is a hypothesis, not a prediction. It should be stated as "if current patterns continue, this is where the story is heading" — not as a certainty. Destination fixation (treating the projected ending as inevitable) closes off the genuine choices that remain open.
-
-Narrative is how humans make meaning from complexity. It is the most powerful reasoning pattern and the most dangerous. Used well, it reveals structure that would otherwise be invisible. Used poorly, it manufactures false certainty about a contingent world.
+1. **The events come first.** Every event is in exactly one chapter, and none is left out or changed to make the story cleaner.
+2. **The heading is restated, not assumed.** An arc's path is the list of what was said after each event, so a change of direction has a place and a date.
+3. **Drift is measured against what was written down at the start,** not against what the work has since become.
 
 ## Antidote
-**data-pipeline** — When narrative interpretation drifts too far from the facts, return to the pipeline: raw events in, systematic processing, no interpretation until the end. Sometimes the story you need isn't a story at all — it's a table.
+**data-pipeline** — When the account drifts from the facts, go back to the events in order, with no chapters and no arcs. Sometimes the right account is a table.

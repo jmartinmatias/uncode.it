@@ -86,7 +86,7 @@ observer, discoverer, governor, philosopher, synthesizer, transcender, mirror, e
 have specs, code in six forms, proofs and comparisons. No program outside the repository uses
 them. At levels 8 to 10 the three languages had three different designs until December 2026; one
 was chosen per brick and the others were ported to it. The governor still keeps a part of its own
-in each language. The reasoning patterns of level 10 describe the earlier designs.
+in each language.
 
 The first such trial was made on 7 Dec 2026: the catalog's own data was put into the registry
 (`examples/catalog-on-registry/`). Its lineage answers were right for every brick it held, and it

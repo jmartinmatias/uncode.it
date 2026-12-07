@@ -1,38 +1,52 @@
 # Narrative — Scenarios
 
-Behavioral scenarios that any implementation of narrative must satisfy.
+Behavioral scenarios that any use of the narrative pattern must satisfy. Rewritten on 7 Dec 2026 to the brick as it is (`specs/level-10/narrative/SPEC.md`).
 
 ---
 
-## S1: Events organized into chapters by thematic coherence
-Input/Given: A sequence of events spanning multiple distinct themes.
-Expected: Events grouped into chapters where each chapter has a unifying theme; events within a chapter share thematic coherence.
-Must NOT: Organize chapters by arbitrary time slices; place thematically unrelated events in the same chapter without explanation.
+## S1: Every event is kept, in the order of its time
+Input/Given: Events of four kinds (milestone, incident, shift, discovery), one of them written down late.
+Expected: All are in the story, the late one where its time puts it.
+Must NOT: Leave out an event that does not suit the story; change an event once written.
 
 ---
 
-## S2: All significant events included — narrative does not omit inconvenient events
-Input/Given: A sequence of events including both positive outcomes and failures.
-Expected: All significant events appear in the narrative, including failures and reversals.
-Must NOT: Omit events that contradict the dominant narrative arc; selectively include only favorable events.
+## S2: Only a shift ends a chapter, and only when the chapter is long enough
+Input/Given: A run of events with two shifts, the first after three events and the second after twelve, with ten as the least length.
+Expected: The first shift stays inside its chapter; the second starts a new one.
+Must NOT: Cut chapters by time alone; start a chapter at an event that is not a shift.
 
 ---
 
-## S3: At least one alternative narrative generated before committing to primary interpretation
-Input/Given: A set of events that could support more than one interpretation.
-Expected: At least one alternative narrative is generated; both the primary and alternative are presented before the primary is committed.
-Must NOT: Commit to a single interpretation without exploring alternatives; present the primary narrative as the only possible reading.
+## S3: Every event is in exactly one chapter
+Input/Given: Any set of events.
+Expected: No event in two chapters, none in no chapter, no empty chapter. With no shift there is one chapter.
+Must NOT: Drop events between chapters.
 
 ---
 
-## S4: Trajectory presented as hypothesis, not prediction
-Input/Given: A narrative that includes a forward-looking trajectory based on current patterns.
-Expected: The trajectory is explicitly labeled as a hypothesis; uncertainty is noted.
-Must NOT: Present the trajectory as a certain prediction; omit the uncertainty label.
+## S4: An arc's heading is restated at each event
+Input/Given: An arc with an origin and a destination, and three events on it.
+Expected: Three statements of where the arc was heading, one after each event; the arc's heading now is the last.
+Must NOT: Keep only the latest heading and lose the path.
 
 ---
 
-## S5: Chapter boundary declared only when genuine thematic shift detected — not forced
-Input/Given: A sequence of events with continuous thematic coherence over a long span.
-Expected: No chapter boundary is inserted in the middle of a continuous theme.
-Must NOT: Force chapter boundaries at regular time intervals regardless of thematic content; create artificial chapters to meet a structural quota.
+## S5: Drift is measured against the origin and the destination
+Input/Given: An arc whose latest heading uses mostly words that are in neither.
+Expected: The arc is reported as drifting, with the stray words and the event since which every heading was off.
+Must NOT: Report a new arc, a closed arc, or an arc whose heading uses only words of its mission.
+
+---
+
+## S6: Drift is not kept
+Input/Given: An arc that drifted and whose next heading is back on its mission.
+Expected: It is no longer among the drifting arcs.
+Must NOT: Go on reporting a drift that has ended.
+
+---
+
+## S7: A report says what fits no arc
+Input/Given: A period with events, some on arcs and some on none.
+Expected: The share on arcs, the list of those on none, the incidents not resolved, the arcs done and the arcs drifting.
+Must NOT: Count an event on an abandoned arc as fitting; report on a period whose start is not before its end.
