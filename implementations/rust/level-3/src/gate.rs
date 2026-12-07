@@ -55,7 +55,8 @@ pub enum Status {
 }
 
 struct Req {
-    who: String,
+    /// None for a request that finished in an older file: a carry record does not say who asked.
+    who: Option<String>,
     rule: String,
     status: Status,
     approved: Vec<String>,
@@ -80,7 +81,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         if rule.approval && !rule.approvers.is_empty() && rule.count() > usable.len() {
             return "rule asks for more approvers than it lists";
         }
-        state.insert(seal.to_string(), Req { who: r.who.clone(), rule: r.rule.clone(), status, approved: Vec::new(), checked: None });
+        state.insert(seal.to_string(), Req { who: Some(r.who.clone()), rule: r.rule.clone(), status, approved: Vec::new(), checked: None });
         return "";
     }
     if !matches!(kind, "approval" | "denial" | "check" | "start" | "done" | "failure") {
@@ -97,7 +98,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         if !ready {
             return if kind == "failure" { "not started" } else { "not allowed" };
         }
-        if r.who != q.who {
+        if q.who.as_deref() != Some(r.who.as_str()) {
             return "wrong actor";
         }
         q.status = next;
@@ -111,7 +112,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
         if q.status != Status::Waiting {
             return "already decided";
         }
-        if r.who == q.who {
+        if q.who.as_deref() == Some(r.who.as_str()) {
             return "self check";
         }
         if !rule.checkers.is_empty() && !rule.checkers.contains(&r.who) {
@@ -138,7 +139,7 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     if q.status != Status::Waiting {
         return "already decided";
     }
-    if r.who == q.who {
+    if q.who.as_deref() == Some(r.who.as_str()) {
         return "self approval";
     }
     if !rule.approvers.is_empty() && !rule.approvers.contains(&r.who) {
@@ -168,10 +169,162 @@ fn step(rules: &Rules, state: &mut State, r: &Record, seal: &str) -> &'static st
     ""
 }
 
+// ---- a log in several files (7 Dec 2026; specs/level-4/keeper/SPEC.md, "A log in several files") ----
+// A keeper may go on in a new file once its log is long. The first record of the new file is then
+// a carry record: what the gate had read from all the files before it. The gate takes its state
+// from that record and replays the rest of the file as before. A carry record anywhere else in a
+// log is refused like any record that is not the gate's.
+const BAD_CARRY: &str = "carry record is not well formed";
+
+fn as_id(x: &Value) -> Option<&str> {
+    match x {
+        Value::Str(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => Some(s),
+        _ => None,
+    }
+}
+
+fn text(x: Option<&Value>) -> Option<&str> {
+    match x {
+        Some(Value::Str(s)) if !s.is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// The detail of the carry record a log starts with, or None when it starts with none.
+pub fn carried(log: &[Link]) -> Option<&BTreeMap<String, Value>> {
+    let Value::Object(entry) = &log.first()?.entry else { return None };
+    match entry.get("detail") {
+        Some(Value::Object(d)) if matches!(d.get("kind"), Some(Value::Str(k)) if k == "carry") => Some(d),
+        _ => None,
+    }
+}
+
+/// One open request of a carry record: its id and what the gate keeps of it. None when the row
+/// is not exactly `{ id, who, what, rule, when, data, status, approvals, checked }` or holds
+/// something a request that is open cannot hold.
+fn open_row(row: &Value) -> Option<(&str, Req)> {
+    let Value::Object(m) = row else { return None };
+    if m.len() != 9 || !m.contains_key("data") {
+        return None;
+    }
+    let id = as_id(m.get("id")?)?;
+    let (who, _, rule) = (text(m.get("who"))?, text(m.get("what"))?, text(m.get("rule"))?);
+    if !matches!(m.get("when"), Some(Value::Str(w)) if record::is_when(w)) {
+        return None;
+    }
+    let status = match m.get("status") {
+        Some(Value::Str(s)) if s == "waiting" => Status::Waiting,
+        Some(Value::Str(s)) if s == "allowed" => Status::Allowed,
+        Some(Value::Str(s)) if s == "started" => Status::Started,
+        _ => return None,
+    };
+    let Some(Value::List(names)) = m.get("approvals") else { return None };
+    let mut approved: Vec<String> = Vec::new();
+    for a in names {
+        let a = text(Some(a))?;
+        if approved.iter().any(|b| b == a) {
+            return None;
+        }
+        approved.push(a.to_string());
+    }
+    let checked = match m.get("checked") {
+        Some(Value::Nothing) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        _ => return None,
+    };
+    Some((id, Req { who: Some(who.to_string()), rule: rule.to_string(), status, approved, checked }))
+}
+
+/// Take the state from a carry record. Returns the reason it is refused, or "".
+/// `open` holds every request that is waiting, allowed or started, in full, oldest first.
+/// `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
+/// finished request the gate reads only its rule and that it is finished.
+fn seed(state: &mut State, r: &Record) -> &'static str {
+    let Value::Object(d) = &r.detail else { return BAD_CARRY };
+    let (Some(Value::List(rows)), Some(Value::Object(ended))) = (d.get("open"), d.get("finished")) else { return BAD_CARRY };
+    if (r.who.as_str(), r.what.as_str(), r.rule.as_str()) != ("keeper", "carry", "carry") {
+        return BAD_CARRY;
+    }
+    for row in rows {
+        let Some((id, q)) = open_row(row) else { return BAD_CARRY };
+        if state.contains_key(id) {
+            return BAD_CARRY;
+        }
+        state.insert(id.to_string(), q);
+    }
+    for (rule, by) in ended {
+        let Value::Object(by) = by else { return BAD_CARRY };
+        if rule.is_empty() || by.is_empty() {
+            return BAD_CARRY;
+        }
+        for (how, ids) in by {
+            let status = match how.as_str() {
+                "denied" => Status::Denied,
+                "done" => Status::Done,
+                "failed" => Status::Failed,
+                _ => return BAD_CARRY,
+            };
+            let Value::List(ids) = ids else { return BAD_CARRY };
+            let mut last = "";
+            for id in ids {
+                let Some(id) = as_id(id) else { return BAD_CARRY };
+                if id <= last || state.contains_key(id) {
+                    return BAD_CARRY;
+                }
+                state.insert(id.to_string(), Req { who: None, rule: rule.clone(), status, approved: Vec::new(), checked: None });
+                last = id;
+            }
+            if ids.is_empty() {
+                return BAD_CARRY;
+            }
+        }
+    }
+    ""
+}
+
+/// What a carry record written after this log holds of the gate's state: `{ open, finished }`.
+/// It is a function of the rules and the log alone, so whoever checks a log in several files
+/// computes it again from the file before and compares. The log may itself start with a carry.
+pub fn carry_state(rules: &Rules, log: &[Link]) -> Result<Value, String> {
+    let rows = requests(rules, log)?;
+    let mut ended: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    if let Some(Value::Object(before)) = carried(log).and_then(|d| d.get("finished")) {
+        for (rule, by) in before {
+            let Value::Object(by) = by else { continue };
+            for (how, ids) in by {
+                let Value::List(ids) = ids else { continue };
+                ended.entry(rule.clone()).or_default().entry(how.clone()).or_default().extend(ids.iter().filter_map(as_id).map(str::to_string));
+            }
+        }
+    }
+    let is_open = |q: &RequestInfo| matches!(q.status, Status::Waiting | Status::Allowed | Status::Started);
+    for q in rows.iter().filter(|q| !is_open(q)) {
+        ended.entry(q.rule.clone()).or_default().entry(q.status.name().to_string()).or_default().push(q.id.clone());
+    }
+    let finished = ended.into_iter().map(|(rule, by)| {
+        let by = by.into_iter().map(|(how, mut ids)| {
+            ids.sort();
+            (how, Value::List(ids.into_iter().map(Value::Str).collect()))
+        });
+        (rule, Value::Object(by.collect()))
+    });
+    Ok(Value::Object(BTreeMap::from([
+        ("open".to_string(), Value::List(rows.iter().filter(|q| is_open(q)).map(|q| q.value()).collect())),
+        ("finished".to_string(), Value::Object(finished.collect())),
+    ])))
+}
+
 fn replay(rules: &Rules, log: &[Link]) -> (State, usize, &'static str) {
     let mut state = State::new();
     for (at, link) in log.iter().enumerate() {
         let Some(r) = Record::from_value(&link.entry) else { return (state, at, "not a record") };
+        if at == 0 && carried(log).is_some() {
+            let reason = seed(&mut state, &r);
+            if !reason.is_empty() {
+                return (state, 0, reason);
+            }
+            continue;
+        }
         let reason = step(rules, &mut state, &r, &link.seal);
         if !reason.is_empty() {
             return (state, at, reason);
@@ -263,7 +416,10 @@ fn own(rules: &Rules, log: &[Link], id: &str, when: &str, kind: &str, what: &str
     if let (Value::Object(m), Some((key, value))) = (&mut d, extra) {
         m.insert(key.to_string(), value);
     }
-    put(rules, log, record::make(&q.who, what, &q.rule, when, d)?)
+    // A request that finished in an older file: the carry record holds its rule and how it
+    // ended, not who asked. It is refused as it would be with the whole history in one file.
+    let Some(who) = &q.who else { return Err(format!("gate: {}", if kind == "failure" { "not started" } else { "not allowed" })) };
+    put(rules, log, record::make(who, what, &q.rule, when, d)?)
 }
 
 /// Record that the requester is about to act on the outside world. Refused unless the request is
@@ -339,10 +495,21 @@ impl RequestInfo {
     }
 }
 
-/// Every request in the log, oldest first.
+/// Every request in the log, oldest first. A log that starts with a carry record gives the open
+/// requests it carries first; the requests that finished in older files are not in it.
 pub fn requests(rules: &Rules, log: &[Link]) -> Result<Vec<RequestInfo>, String> {
     let state = state_of(rules, log)?;
     let mut out = Vec::new();
+    if let Some(Value::List(rows)) = carried(log).and_then(|d| d.get("open")) {
+        for row in rows {
+            // The replay has taken this record: every row has these fields, as text.
+            let Value::Object(m) = row else { continue };
+            let s = |key: &str| text(m.get(key)).unwrap_or_default().to_string();
+            let Some(q) = state.get(&s("id")) else { continue };
+            out.push(RequestInfo { id: s("id"), who: s("who"), what: s("what"), rule: s("rule"), when: s("when"),
+                data: m.get("data").cloned().unwrap_or(Value::Nothing), status: q.status, approvals: q.approved.clone(), checked: q.checked });
+        }
+    }
     for link in log {
         let Some(r) = Record::from_value(&link.entry) else { continue };
         let Value::Object(d) = &r.detail else { continue };
@@ -638,5 +805,189 @@ mod tests {
         let before = chain::head(&a[3]);
         approve(&r, &a[3], "person:ana", &big, "2026-11-22T10:05:00Z").unwrap();
         assert!(a[3].len() == 3 && chain::head(&a[3]) == before && status(&r, &a[3], &big) == Ok(Status::Waiting));
+    }
+
+    // ---- a log that starts with a carry record ----
+    // The rules of it are proved in Lean on a model (the keeper_roll_* theorems of Level4.lean,
+    // each cited where this test checks the same on the gate itself). The hashes are those the
+    // Python gate gives for the same story: the carry record is the same to the byte.
+
+    fn at(n: u32) -> String {
+        format!("2026-12-07T10:00:{n:02}Z")
+    }
+    fn carry_rules() -> Rules {
+        let two = Rule { approval: true, approvers: vec!["person:ana".into(), "person:ben".into(), "person:cho".into()], needs: 2, ..Rule::default() };
+        Rules::from([("free".to_string(), Rule::default()), ("one".to_string(), Rule { approval: true, ..Rule::default() }), ("two".to_string(), two)])
+    }
+    fn obj(pairs: &[(&str, Value)]) -> Value {
+        Value::Object(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+    }
+    /// A carry record as the keeper writes it after `old`, alone in a new log.
+    fn carry_after(r: &Rules, old: &[Link], when: &str) -> Vec<Link> {
+        let Value::Object(mut d) = carry_state(r, old).unwrap() else { panic!("an object") };
+        d.insert("kind".into(), Value::Str("carry".into()));
+        d.insert("file".into(), Value::Number(1.0));
+        d.insert("from".into(), Value::Str(chain::head(old)));
+        d.insert("records".into(), Value::Number(old.len() as f64));
+        d.insert("slips".into(), Value::List(vec![]));
+        record::add(&[], &record::make("keeper", "carry", "carry", when, Value::Object(d)).unwrap()).unwrap()
+    }
+    /// An old file with one request done, one waiting for a second approval, one denied, one
+    /// started and one failed; its ids; and the new file, which holds the carry record alone.
+    fn rolled() -> (Vec<Link>, [String; 5], Vec<Link>) {
+        let r = carry_rules();
+        let bot = "agent:pay-1";
+        let n = |x: f64| obj(&[("n", Value::Number(x))]);
+        let mut log = request(&r, &[], bot, "send 1", "free", &at(0), n(1.0)).unwrap();
+        let r1 = chain::head(&log);
+        log = done(&r, &log, &r1, &at(1)).unwrap();
+        log = request(&r, &log, bot, "wire 2", "two", &at(2), n(2.0)).unwrap();
+        let r2 = chain::head(&log);
+        log = approve(&r, &log, "person:ana", &r2, &at(3)).unwrap();
+        log = request(&r, &log, bot, "delete 3", "one", &at(4), Value::Nothing).unwrap();
+        let r3 = chain::head(&log);
+        log = deny(&r, &log, "person:eve", &r3, &at(5)).unwrap();
+        log = request(&r, &log, bot, "send 4", "free", &at(6), Value::Nothing).unwrap();
+        let r4 = chain::head(&log);
+        log = start(&r, &log, &r4, &at(7)).unwrap();
+        log = request(&r, &log, bot, "send 5", "free", &at(8), Value::Nothing).unwrap();
+        let r5 = chain::head(&log);
+        log = start(&r, &log, &r5, &at(9)).unwrap();
+        log = fail(&r, &log, &r5, &at(10), "x").unwrap();
+        let new = carry_after(&r, &log, &at(10));
+        (log, [r1, r2, r3, r4, r5], new)
+    }
+
+    #[test]
+    fn a_carry_record_is_the_one_the_python_gate_writes() {
+        let r = carry_rules();
+        let (old, ids, new) = rolled();
+        assert_eq!(chain::head(&old), "d68b15672d47901ac00c6556e30bd19f2683cd5c717563b63d2c4562c8fc8e35");
+        assert_eq!(uncode_level0::hash::hash(&carry_state(&r, &old).unwrap()).unwrap(), "fafba4862701aa11d8a65b5966609742b2cd08893534cfc5871aa3483718c98a");
+        assert_eq!(chain::head(&new), "da478e8bc89aea83ecc6a23497d6b73df7f9e6f39cf30b274e4afffe2665bdec");
+        assert!(carried(&old).is_none() && carried(&new).is_some() && carried(&[]).is_none());
+        // requests: the open ones the carry holds, oldest first, as they stood
+        let rows = requests(&r, &new).unwrap();
+        assert_eq!(rows.iter().map(|q| (q.id.clone(), q.status)).collect::<Vec<_>>(), vec![(ids[1].clone(), Status::Waiting), (ids[3].clone(), Status::Started)]);
+        assert_eq!(rows[0].approvals, vec!["person:ana"]);
+        let plain = Value::List(rows.iter().map(|q| q.value()).collect());
+        assert_eq!(uncode_level0::hash::hash(&plain).unwrap(), "2c4a5ae4e61f7dd9d9d5a28d2188e56589e4e57d7cfc731f618911548a4b1f47");
+    }
+
+    #[test]
+    fn a_log_seeded_from_a_carry_answers_as_the_whole_history() {
+        let r = carry_rules();
+        let (old, ids, new) = rolled();
+        let [r1, r2, r3, r4, r5] = &ids;
+        assert!(audit(&r, &new).ok);
+        // keeper_roll_carry_reads_as_the_whole_history: where each request stands, from either
+        for id in &ids {
+            assert_eq!(status(&r, &new, id), status(&r, &old, id));
+        }
+        assert_eq!(approvals(&r, &new, r2).unwrap(), vec!["person:ana"]);
+        assert!(approvals(&r, &new, r1).unwrap().is_empty());
+        // keeper_roll_changes_no_answer: every call is refused for the reason the old file gives
+        type Call<'a> = Box<dyn Fn(&[Link]) -> Result<Vec<Link>, String> + 'a>;
+        let calls: Vec<(&str, Call)> = vec![
+            ("gate: not allowed", Box::new(|l| start(&r, l, r1, &at(11)))), // keeper_roll_starts_at_most_once: a carried finished id does not start again
+            ("gate: not allowed", Box::new(|l| done(&r, l, r1, &at(11)))),
+            ("gate: not allowed", Box::new(|l| start(&r, l, r3, &at(11)))),
+            ("gate: not allowed", Box::new(|l| start(&r, l, r5, &at(11)))),
+            ("gate: not started", Box::new(|l| fail(&r, l, r5, &at(11), "y"))),
+            ("gate: not started", Box::new(|l| fail(&r, l, r1, &at(11), "y"))),
+            ("gate: already decided", Box::new(|l| approve(&r, l, "person:ana", r3, &at(11)))),
+            ("gate: already decided", Box::new(|l| deny(&r, l, "person:ana", r3, &at(11)))),
+            ("gate: no approval needed", Box::new(|l| approve(&r, l, "person:ana", r1, &at(11)))),
+            ("gate: no check needed", Box::new(|l| checked(&r, l, "person:ana", r1, &at(11), true, Value::Nothing, None))),
+            ("gate: not allowed", Box::new(|l| start(&r, l, r4, &at(11)))), // started in the old file: carried open, not started twice
+            ("gate: not allowed", Box::new(|l| start(&r, l, r2, &at(11)))),
+            ("gate: already approved by this person", Box::new(|l| approve(&r, l, "person:ana", r2, &at(11)))),
+            ("gate: no such request", Box::new(|l| start(&r, l, &"0".repeat(64), &at(11)))),
+        ];
+        for (want, call) in &calls {
+            assert_eq!(why(call(&new)), *want);
+            assert_eq!(why(call(&old)), *want);
+        }
+        // an approval pending across the roll-over still counts, and the work goes on
+        let mut n = approve(&r, &new, "person:ben", r2, &at(11)).unwrap();
+        assert_eq!(status(&r, &n, r2), Ok(Status::Allowed));
+        n = done(&r, &n, r2, &at(12)).unwrap();
+        n = done(&r, &n, r4, &at(13)).unwrap();
+        assert_eq!(chain::head(&n), "c2df5e6e4ebd6ce4171af24b2261419a69552885b0f6818736184f6a7bb60aee");
+        assert!(audit(&r, &n).ok && requests(&r, &n).unwrap().iter().all(|q| q.status == Status::Done));
+        // the next carry holds the finished ids of both files (keeper_roll_needs_the_finished_keys)
+        let next = carry_state(&r, &n).unwrap();
+        assert_eq!(uncode_level0::hash::hash(&next).unwrap(), "8def0442fbdedf34f78faedbd403bc5a71bc9862da03ebd4d719acec850a0503");
+        let third = carry_after(&r, &n, &at(13));
+        assert_eq!(why(start(&r, &third, r1, &at(14))), "gate: not allowed");
+        assert_eq!(why(start(&r, &third, r2, &at(14))), "gate: not allowed");
+        assert_eq!(status(&r, &third, r5), Ok(Status::Failed));
+    }
+
+    #[test]
+    fn a_carry_record_that_is_not_well_formed_or_not_first_is_refused() {
+        let r = carry_rules();
+        let (old, ids, new) = rolled();
+        let entry = Record::from_value(&new[0].entry).unwrap();
+        // anywhere but first it is not a gate record
+        let late = record::add(&new, &record::make("keeper", "carry", "carry", &at(11), entry.detail.clone()).unwrap()).unwrap();
+        assert_eq!(audit(&r, &late), found(1, "not a gate record"));
+        let after_old = record::add(&old, &record::make("keeper", "carry", "carry", &at(11), entry.detail.clone()).unwrap()).unwrap();
+        assert_eq!(audit(&r, &after_old), found(old.len(), "not a gate record"));
+        // forged: each change to the record, and the same refusal
+        let Value::Object(good) = entry.detail.clone() else { panic!("an object") };
+        let forged = |who: &str, change: &dyn Fn(&mut BTreeMap<String, Value>)| {
+            let mut d = good.clone();
+            change(&mut d);
+            let log = record::add(&[], &record::make(who, "carry", "carry", &at(10), Value::Object(d)).unwrap()).unwrap();
+            (audit(&r, &log), why(start(&r, &log, &ids[0], &at(11))))
+        };
+        let rows = |d: &BTreeMap<String, Value>| if let Some(Value::List(x)) = d.get("open") { x.clone() } else { panic!("open") };
+        let row_with = |d: &mut BTreeMap<String, Value>, key: &str, v: Option<Value>| {
+            let mut all = rows(d);
+            if let Value::Object(m) = &mut all[0] {
+                match v {
+                    Some(v) => m.insert(key.to_string(), v),
+                    None => m.remove(key),
+                };
+            }
+            d.insert("open".into(), Value::List(all));
+        };
+        let s = |x: &str| Value::Str(x.to_string());
+        let ended = |d: &mut BTreeMap<String, Value>, rule: &str, how: &str, list: Vec<Value>| {
+            let Some(Value::Object(f)) = d.get_mut("finished") else { panic!("finished") };
+            let by = f.entry(rule.to_string()).or_insert_with(|| Value::Object(BTreeMap::new()));
+            if let Value::Object(by) = by {
+                by.insert(how.to_string(), Value::List(list));
+            }
+        };
+        let (r1, r2, r5) = (ids[0].clone(), ids[1].clone(), ids[4].clone());
+        type Change<'a> = Box<dyn Fn(&mut BTreeMap<String, Value>) + 'a>;
+        let changes: Vec<(&str, Change)> = vec![
+            ("open is not a list", Box::new(|d| drop(d.insert("open".into(), Value::Nothing)))),
+            ("finished is not an object", Box::new(|d| drop(d.remove("finished")))),
+            ("an open request twice", Box::new(|d| { let mut all = rows(d); all.push(all[0].clone()); d.insert("open".into(), Value::List(all)); })),
+            ("an open request that is done", Box::new(|d| row_with(d, "status", Some(s("done"))))),
+            ("a row with a field too many", Box::new(|d| row_with(d, "extra", Some(Value::Nothing)))),
+            ("a row with a field missing", Box::new(|d| row_with(d, "data", None))),
+            ("a row with no asker", Box::new(|d| row_with(d, "who", Some(s(""))))),
+            ("a row with a bad time", Box::new(|d| row_with(d, "when", Some(s("yesterday"))))),
+            ("a row with a bad id", Box::new(|d| row_with(d, "id", Some(s("abc"))))),
+            ("an approver twice", Box::new(|d| row_with(d, "approvals", Some(Value::List(vec![s("person:ana"), s("person:ana")]))))),
+            ("checked that is not yes, no or nothing", Box::new(|d| row_with(d, "checked", Some(s("yes"))))),
+            ("a finished id that is also open", Box::new({ let r2 = r2.clone(); move |d| ended(d, "two", "done", vec![s(&r2)]) })),
+            ("finished ids out of order", Box::new({ let (a, b) = (r1.clone(), r5.clone()); move |d| ended(d, "free", "done", if a < b { vec![s(&b), s(&a)] } else { vec![s(&a), s(&b)] }) })),
+            ("a finished id twice", Box::new({ let a = r1.clone(); move |d| ended(d, "free", "done", vec![s(&a), s(&a)]) })),
+            ("an empty list of finished ids", Box::new(|d| ended(d, "one", "done", vec![]))),
+            ("an ending that is none", Box::new({ let a = "f".repeat(64); move |d| ended(d, "one", "started", vec![s(&a)]) })),
+            ("an empty rule", Box::new(|d| { if let Some(Value::Object(f)) = d.get_mut("finished") { f.insert("x".into(), Value::Object(BTreeMap::new())); } })),
+        ];
+        for (name, change) in &changes {
+            let (check, call) = forged("keeper", change.as_ref());
+            assert_eq!(check, found(0, BAD_CARRY), "{name}");
+            assert_eq!(call, "gate: the log does not check out", "{name}");
+        }
+        assert_eq!(forged("agent:pay-1", &|_| {}).0, found(0, BAD_CARRY)); // written by someone who is not the keeper
+        assert!(forged("keeper", &|_| {}).0.ok); // and the record as it was is taken
     }
 }
