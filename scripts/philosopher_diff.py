@@ -9,9 +9,13 @@ as its worst change) are about `Uncode.L9.phCascade`, `phImpact`, `phMergeAffect
 through Lean's interpreter (proofs/lean/diff/PhilosopherDiff.lean), beside the philosopher in
 Python, TypeScript and Go, on random systems with chains, cycles, dependencies on names that are
 not there and rules, while removals, merges, moves, questions and proposals are asked for, and
-compares every answer. Not a proof that the code is right: a check that they agree.
+compares every answer. The Rust and lunna philosophers are models of these questions (pure
+functions; names are numbers, as in the Lean model): they answer every operation of every case.
+What a philosopher keeps (how many simulations and proposals) and that a change on a name that is no
+primitive is refused are the driver's to say for them, as the Lean driver says them. Not a proof
+that the code is right: a check that they agree.
 
-    python3 scripts/philosopher_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/philosopher_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -19,7 +23,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -153,6 +157,69 @@ def run_python(cases, pm=None):
     return out
 
 
+def run_models(cases):
+    """The Rust and lunna philosophers are models: every answer is a function of the system given.
+    The counts of what is kept and the refusals are kept here (and in the Rust driver) as the Lean
+    driver keeps them."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level9", "philosopher_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_philosopher", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-9", "philosopher.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    dots = lambda xs: ".".join(map(str, xs)) or "-"  # noqa: E731
+    rows = []
+    for c in cases:
+        prims = tuple({"name": p["name"], "level": p["level"], "deps": tuple(p["deps"]), "essential": bool(p["ess"])} for p in c["prims"])
+        rules = tuple({"name": r["name"], "applies": tuple(r["applies"])} for r in c["rules"])
+        names, n, d = {p["name"] for p in prims}, len(prims), c["depth"]
+
+        def change(ch):
+            """One change: its answer and its impact, or None when the philosopher refuses it."""
+            if ch[0] == "r" and ch[1] in names:
+                ls = fn("layers", prims, d, (ch[1],), (ch[1],))
+                a = fn("cascade", prims, d, ch[1])
+                i = fn("impact", len(a), n)
+                return "%s|%d|%d|%d" % (dots(a), fn("depth", prims, d, ch[1]), len(ls[0]) if ls else 0, i), i
+            if ch[0] == "m" and ch[1] in names and ch[2] in names and ch[1] != ch[2]:
+                af = fn("merge_affected", prims, ch[1], ch[2])
+                i = fn("impact", len(af), n)
+                return "%s|%s|%d|%d" % (dots(af), dots(fn("merge_deps", prims, ch[1], ch[2])), fn("merge_eliminated", prims, ch[1], ch[2]), i), i
+            if ch[0] == "x" and ch[1] in names:
+                i = fn("move_impact", prims, ch[1], ch[2])
+                return "%s|%s|%d" % (dots(fn("violations", prims, ch[1], ch[2])), dots(r["name"] for r in rules if ch[1] in r["applies"]), i), i
+            return None
+        sims, props, said = 0, 0, []
+        for op in c["ops"]:
+            if op[0] == "q":
+                qs = fn("rank", c["budget"], fn("candidates", prims, rules, d))
+                said.append(",".join("%s:%d:%d:%d" % ({"redundancy": "d"}.get(q["kind"], q["kind"][0]), q["target"], q["other"], q["weight"]) for q in qs) or "-")
+            elif op[0] == "n":
+                said.append("%d/%d" % (sims, props))
+            elif op[0] == "p":
+                done = [change(ch) for ch in op[1]]
+                if not done or any(x is None for x in done):
+                    said.append("refused")
+                    continue
+                w = fn("worst", tuple(x[1] for x in done))
+                sims, props = sims + len(done), props + 1
+                said.append("%d:%s" % (w, fn("recommend", w)))
+            else:
+                got = change(op)
+                sims += got is not None
+                said.append(got[0] if got else "refused")
+        rows.append(" ; ".join(said))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261208)
@@ -163,6 +230,7 @@ def main():
         langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "philosopher_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "philosopher_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     ops = sum(len(c["ops"]) for c in cases)
     refused = sum(row.count("refused") for row in lean)
@@ -170,7 +238,7 @@ def main():
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations, %d refused, %d questions asked)"
+        print("%-14s %d of %d cases agree with the Lean definition (%d operations, %d refused, %d questions asked)"
               % (lang, n - len(diffs), n, ops, refused, asked))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
