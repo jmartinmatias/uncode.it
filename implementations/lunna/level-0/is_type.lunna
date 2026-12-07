@@ -6,7 +6,9 @@ fn is_bool(x) = type(x) == "boolean"
 fn is_function(x) = type(x) == "function"
 fn is_list(x) = type(x) == "list"
 fn is_pair(x) = type(x) == "pair"
+fn is_nothing_type(x) = type(x) == "nothing"
 
 test "names" = is_type(42) == "number" && is_type("hi") == "string" && is_type(true) == "boolean" && is_type(nothing) == "nothing" && is_type(pair(1, 2)) == "pair" && is_type(x => x) == "function" && is_type({a: 1}) == "object"
 test "a boolean is not a number" = !is_number(true) && is_bool(true)
+test "is_nothing_type is true for nothing only" = is_nothing_type(nothing) && !is_nothing_type(0) && !is_nothing_type("") && !is_nothing_type(false) && !is_nothing_type([]) && !is_nothing_type({}) && !is_nothing_type(pair(nothing, nothing)) && all([1, "a", true, nothing, [nothing], x => x], v => is_nothing_type(v) == (is_type(v) == "nothing"))
 law one_of_eight(x: Any) = any(["number", "string", "boolean", "function", "pair", "list", "nothing", "object"], n => n == is_type(x)) proved "isType_one_of_eight"
