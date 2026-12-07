@@ -74,7 +74,7 @@ def test_a_log_that_passes_its_limit_goes_on_in_a_new_file(tmp_path):
     carry = new["rolled"][0]["entry"]
     assert (carry["who"], carry["what"], carry["rule"], carry["when"]) == ("keeper", "carry", "carry", when(1))
     assert carry["detail"] == {"kind": "carry", "file": 1, "from": head, "records": 6, "open": [], "slips": [],
-                               "finished": {"notes": {"done": sorted(first)}}}
+                               "finished": {"notes": {"done": sorted(first)}}, "keys": {}, "machines": {}}
     assert new["rolled"][0]["prev"] == chain.GENESIS and new["rolled"][1]["seal"] == third == new["head"]
     assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
     assert [q["what"] for q in k.requests(log, RULES)] == ["note-0", "note-1", "note-2"]
@@ -757,3 +757,225 @@ def test_a_carry_record_that_names_a_request_twice_is_not_well_formed(tmp_path):
     both["detail"]["finished"].setdefault("wires", {})["done"] = [wire]
     assert gate.audit(RULES, chain.build([both])) == {"ok": False, "at": 0, "reason": "carry record is not well formed"}
     assert gate.audit(RULES, chain.build([carry]))["ok"]
+
+
+# ---- the keys and the machines in the carry record (7 Dec 2026, the second form) ----
+# The carry record names every finished request that was asked with a key, under who asked and
+# the key, with the number of the file it ended in; and for each machine its last step, the file
+# that step was done in and how many steps there are. The toolbox and the kept machine of level 5
+# read them, so that a new process reads the newest file and at most one older file.
+def _call(log, who, key, n, rule="notes"):
+    """One tool call asked with a key and carried out: request, start, done."""
+    rid = k.request(log, RULES, who, "call", rule, {"tool": "t", "args": n, "key": key}, at=when(n))
+    assert k.act(log, RULES, rid, lambda q: n, at=when(n)) == {"ok": True, "result": n}
+    return rid
+
+
+def _ask_step(log, who, machine, n, key=None):
+    return k.request(log, RULES, who, "event", "notes", {"machine": machine, "n": n, "event": "GO", "payload": None, "key": key}, at=when(n))
+
+
+def _step(log, who, machine, n, key=None):
+    """One step of a machine as the kept machine records it: request, start, done with the state."""
+    rid = _ask_step(log, who, machine, n, key)
+    assert k.act(log, RULES, rid, lambda q: {"state": "s%d" % n, "context": {}}, at=when(n))["ok"]
+    return rid
+
+
+def _carry_of(log):
+    return _stored(log)["rolled"][0]["entry"]["detail"]
+
+
+def test_the_carry_record_names_the_keys_and_the_machines_with_their_files(tmp_path):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=6)
+    a1 = _call(log, "agent:a", "k1", 0)
+    s1 = _step(log, "agent:a", "run", 1, key="k1")  # six records: full
+    b1 = _call(log, "agent:b", "k1", 2)  # the second file: the carry record and three
+    d = _carry_of(log)
+    assert d["file"] == 1 and d["keys"] == {"agent:a": {"k1": [[a1, 1], [s1, 1]]}}
+    assert d["machines"] == {"agent:a": {"run": {"last": s1, "file": 1, "steps": 1}}}
+    wire = k.request(log, RULES, "agent:a", "pay", "two", {"tool": "pay", "args": 1, "key": "k2"}, at=when(3))
+    s2 = _ask_step(log, "agent:a", "run", 4)  # six records: full, and the step is asked and not done
+    assert k.act(log, RULES, s2, lambda q: {"state": "s4", "context": {}}, at=when(4))["ok"]  # done in the third file
+    d = _carry_of(log)
+    assert d["file"] == 2 and [row["id"] for row in d["open"]] == [wire, s2]
+    assert d["keys"] == {"agent:a": {"k1": [[a1, 1], [s1, 1]]}, "agent:b": {"k1": [[b1, 2]]}}  # an open request is in `open`, not here
+    assert d["machines"] == {"agent:a": {"run": {"last": s1, "file": 1, "steps": 1}}}  # a step that is not done is no step yet
+    k.answer(log, RULES, "deny", wire, "person:ana", at=when(5))
+    failed = k.request(log, RULES, "agent:a", "call", "notes", {"tool": "t", "args": 6, "key": "k2"}, at=when(6))
+
+    def boom(q):
+        raise RuntimeError("no")
+
+    assert k.act(log, RULES, failed, boom, at=when(6))["ok"] is False  # its start fills the third file, its failure is in the fourth
+    d = _carry_of(log)
+    assert d["file"] == 3 and d["open"][0]["id"] == failed
+    assert d["keys"] == {"agent:a": {"k1": [[a1, 1], [s1, 1]], "k2": [[wire, 3]]}, "agent:b": {"k1": [[b1, 2]]}}
+    assert d["machines"] == {"agent:a": {"run": {"last": s2, "file": 3, "steps": 2}}}  # asked in the second file, done in the third
+    o1 = _step(log, "agent:b", "other", 7)
+    k.request(log, RULES, "agent:a", "pad", "notes", at=when(8))  # six
+    k.request(log, RULES, "agent:a", "pad", "notes", at=when(9))  # the fifth file
+    d = _carry_of(log)
+    assert d["file"] == 4
+    assert d["keys"] == {"agent:a": {"k1": [[a1, 1], [s1, 1]], "k2": [[wire, 3], [failed, 4]]}, "agent:b": {"k1": [[b1, 2]]}}
+    assert d["machines"] == {"agent:a": {"run": {"last": s2, "file": 3, "steps": 2}},
+                             "agent:b": {"other": {"last": o1, "file": 4, "steps": 1}}}
+    assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
+    assert len(k.parts(log)) == 5
+
+
+def _rolled_with_keys(tmp_path):
+    """A log in three files whose newest holds the carry record and one request that nothing
+    refers to. The carry record names two keys, in two files, and a machine of two steps."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=7)
+    a1 = _call(log, "agent:a", "k1", 0)
+    s1 = _step(log, "agent:a", "run", 1)
+    k.request(log, RULES, "agent:a", "pad", "notes", at=when(2))  # seven records: full
+    a2 = _call(log, "agent:a", "k2", 3)
+    s2 = _step(log, "agent:a", "run", 4)  # the carry record and six: full
+    k.request(log, RULES, "agent:a", "last", "notes", at=when(5))
+    assert [len(part) for part in k.parts(log)] == [7, 7, 2] and k.audit(log, RULES)["ok"]
+    d = _carry_of(log)
+    assert d["keys"] == {"agent:a": {"k1": [[a1, 1]], "k2": [[a2, 2]]}}
+    assert d["machines"] == {"agent:a": {"run": {"last": s2, "file": 2, "steps": 2}}}
+    rules = str(tmp_path / "rules.json")
+    with open(rules, "w", encoding="utf-8") as fh:
+        json.dump(RULES, fh)
+    return log, rules, {"a1": a1, "s1": s1, "a2": a2, "s2": s2}
+
+
+KEY_FORGERIES = [
+    ("a request under a key moved to another file",
+     lambda d, ids: d["keys"]["agent:a"]["k1"][0].__setitem__(1, 2),
+     "names another file than the one a request ended in"),
+    ("a key dropped",
+     lambda d, ids: d["keys"]["agent:a"].pop("k2"),
+     "leaves out a request asked with a key"),
+    ("every key dropped",
+     lambda d, ids: d["keys"].clear(),
+     "leaves out a request asked with a key"),
+    ("a key added",
+     lambda d, ids: d["keys"]["agent:a"].update(k9=[["f" * 64, 1]]),
+     "names under a key a request the files before it do not show"),
+    ("a step named as a keyed request",
+     lambda d, ids: d["keys"]["agent:a"]["k1"].append([ids["s1"], 1]),
+     "names under a key a request the files before it do not show"),
+    ("a request moved under another key",
+     lambda d, ids: d["keys"]["agent:a"].update(k9=d["keys"]["agent:a"].pop("k2")),
+     "does not hold the keys of the files before it"),
+    ("the keys given to another asker",
+     lambda d, ids: d["keys"].update({"agent:z": d["keys"].pop("agent:a")}),
+     "does not hold the keys of the files before it"),
+    ("a wrong count of steps",
+     lambda d, ids: d["machines"]["agent:a"]["run"].update(steps=3),
+     "does not count the steps of a machine rightly"),
+    ("a wrong last step",
+     lambda d, ids: d["machines"]["agent:a"]["run"].update(last=ids["s1"]),
+     "names a last step of a machine that is not its last"),
+    ("the last step in another file",
+     lambda d, ids: d["machines"]["agent:a"]["run"].update(file=1),
+     "names another file than the one the last step of a machine is in"),
+    ("a machine dropped",
+     lambda d, ids: d["machines"].clear(),
+     "leaves out a machine of the files before it"),
+    ("a machine added",
+     lambda d, ids: d["machines"]["agent:a"].update(ghost={"last": ids["s1"], "file": 1, "steps": 1}),
+     "holds a machine the files before it do not"),
+]
+
+
+@pytest.mark.parametrize("name,change,reason", KEY_FORGERIES, ids=[f[0] for f in KEY_FORGERIES])
+def test_the_checker_refuses_forged_keys_and_machines(tmp_path, name, change, reason):
+    log, rules, ids = _rolled_with_keys(tmp_path)
+    _forge(log, lambda d: change(d, ids))
+    assert gate.audit(RULES, k.load(log, rolled=True))["ok"]  # the forged file is a good log taken alone
+    verdict = k.audit(log, RULES)
+    assert verdict["ok"] is False and reason in verdict["reason"] and verdict["reason"].endswith(f"(in {log})")
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["ok"] is False and reason in verdict["reason"]
+
+
+@pytest.mark.parametrize("name,change", [
+    ("a file the log does not have yet", lambda d: d["keys"]["agent:a"]["k1"][0].__setitem__(1, 3)),
+    ("the files of one key going down", lambda d: d["keys"]["agent:a"].update(k1=[["f" * 64, 2], ["e" * 64, 1]])),
+    ("a key with no request", lambda d: d["keys"]["agent:a"].update(k9=[])),
+    ("an asker with no key", lambda d: d["keys"].update({"agent:z": {}})),
+    ("a pair that is not an id and a file", lambda d: d["keys"]["agent:a"].update(k1=[["k1", 1]])),
+    ("true for the file", lambda d: d["keys"]["agent:a"]["k1"][0].__setitem__(1, True)),
+    ("a machine of no steps", lambda d: d["machines"]["agent:a"]["run"].update(steps=0)),
+    ("a machine with one field more", lambda d: d["machines"]["agent:a"]["run"].update(state="s9")),
+    ("the keys as a list", lambda d: d.update(keys=[])),
+    ("no machines", lambda d: d.pop("machines")),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_keys_or_machines_that_are_not_well_formed_are_not_a_log(tmp_path, name, change):
+    log, rules, _ = _rolled_with_keys(tmp_path)
+    _forge(log, change)
+    with pytest.raises(k.KeeperError, match="does not hold a log"):
+        k.load(log, rolled=True)
+    assert k.audit(log, RULES)["ok"] is False
+    assert _checker(log, rules)[1]["ok"] is False
+
+
+def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused_by_name(tmp_path):
+    """The carry record gained its keys and machines the day it was made. A log rolled over by
+    the keeper of that morning (never in a release) has a carry record without them. It is not
+    read: a reader that took it would find no key and no machine in the older files."""
+    log, rules, _ = _rolled_with_keys(tmp_path)
+    _forge(log, lambda d: (d.pop("keys"), d.pop("machines")))
+    assert gate.audit(RULES, k.load(log + ".1"))["ok"]  # the first file is a log of its own, as before
+    words = 'starts with a carry record of the first form, without "keys" and "machines"'
+    before = _bytes(log)
+    for call in (lambda: k.load(log, rolled=True), lambda: k.parts(log), lambda: k.pending(log, RULES),
+                 lambda: k.request(log, RULES, "agent:a", "more", "notes", at=when(9)),
+                 lambda: k.update(log, lambda links: links, rules=RULES)):
+        with pytest.raises(k.KeeperError) as err:
+            call()
+        assert words in str(err.value) and "this keeper does not read it" in str(err.value)
+    assert _bytes(log) == before
+    verdict = k.audit(log, RULES)
+    assert verdict["ok"] is False and words in verdict["reason"]
+    code, verdict = _checker(log, rules)
+    assert code == 1 and verdict["ok"] is False and words in verdict["reason"]
+
+
+@pytest.mark.parametrize("moment", range(7))
+def test_a_writer_killed_at_each_moment_of_a_roll_over_leaves_the_keys_and_machines_right(tmp_path, moment):
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=6)
+    a1 = _call(log, "agent:a", "k1", 0)
+    s1 = _step(log, "agent:a", "run", 1, key="k1")
+    full = _bytes(log)
+    child = _child(log, 6, 1, 6, moment)
+    out = child.communicate(timeout=60)[0]
+    assert child.returncode == -signal.SIGKILL and out.split() == ["TRY", "6"]
+    k.clear_dead_lock(log)
+    rolled = moment >= 5
+    assert k.audit(log, RULES) == {"ok": True, "at": -1, "reason": ""}
+    assert len(k.parts(log)) == (2 if rolled else 1)
+    if not rolled:
+        assert _bytes(log) == full
+    k.request(log, RULES, "agent:a", "next", "notes", at=when(9))  # rolls the log over if the dead writer had not
+    d = _carry_of(log)
+    assert d["file"] == 1 and d["keys"] == {"agent:a": {"k1": [[a1, 1], [s1, 1]]}}
+    assert d["machines"] == {"agent:a": {"run": {"last": s1, "file": 1, "steps": 1}}}
+    assert k.audit(log, RULES)["ok"] and _bytes(log + ".1") == full
+
+
+def test_a_step_that_failed_is_under_its_key_and_is_not_counted_as_a_step(tmp_path):
+    """Found by a planted fault, 7 Dec 2026: the Go keeper counting every finished request of a
+    machine went through the Go tests, and only the comparison with the Lean definition saw it."""
+    log = str(tmp_path / "log.json")
+    k.init(log, limit=6)
+    failed = _ask_step(log, "agent:a", "other", 0, key="kf")
+
+    def effect(q):
+        raise RuntimeError("it did not work")
+    assert k.act(log, RULES, failed, effect, at=when(0))["ok"] is False
+    done = _step(log, "agent:a", "run", 1)  # six records: full
+    k.request(log, RULES, "agent:a", "last", "notes", at=when(2))
+    d = _carry_of(log)
+    assert d["keys"] == {"agent:a": {"kf": [[failed, 1]]}}
+    assert d["machines"] == {"agent:a": {"run": {"last": done, "file": 1, "steps": 1}}}
+    assert k.audit(log, RULES)["ok"]

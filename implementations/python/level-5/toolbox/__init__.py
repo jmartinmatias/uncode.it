@@ -58,14 +58,17 @@ _RUNNING_LOCK = threading.Lock()
 
 # ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
 # A keeper's log may go on in a new file. The newest file starts with a carry record that holds
-# every open request in full and of a finished one its id, its rule and how it ended: not the key
-# it was asked under, nor its result. So:
-#   the requests of a key   are read from the request records of every file (the older files once
-#                           for each process: they never change, and what was read of them is kept here);
-#   where a request stands  is read from the newest file alone, which the carry record makes enough;
-#   the story of one call   is read from the files between the one it was asked in and the one it ended in.
-_OLD: Dict[tuple, dict] = {}  # (the log, the last stamp of an older file) -> what was read of that file
-_OLD_LOCK = threading.Lock()
+# every open request in full; of a finished one its id, its rule and how it ended; and, under who
+# asked and the key, every finished request that was asked with a key, with the number of the
+# file it ended in. So, from the newest file alone:
+#   the requests of a key   are those the carry record names under it, those it carries open,
+#                           and those asked in the newest file;
+#   where a request stands  is in the newest file, which the carry record makes enough.
+# What the carry record does not hold of a finished call (its args, when it started and ended,
+# its result) is read from the one older file the carry record names, and from the files before
+# that one only when the call was started in one file and ended in a later one.
+_ASKED: Dict[str, Any] = {}  # the id of a finished request -> the data it was asked with (an id is a stamp: it names one request)
+_ASKED_LOCK = threading.Lock()
 
 
 def _keyed(links) -> Dict[tuple, list]:
@@ -82,22 +85,23 @@ def _keyed(links) -> Dict[tuple, list]:
     return out
 
 
-def _older_file(real: str, number: int, stamp: str) -> tuple:
-    """The older file with this number, which must end at this stamp. While a roll-over is under
-    way (inside the keeper's update, or after a kill half way through one) the file before the
-    new one still stands at the name of the log, and `<log>.<number>` is not there yet or holds
-    an earlier length: then the file at the name of the log is the one."""
+def _older_file(real: str, number: int, stamp: Optional[str]) -> tuple:
+    """The older file with this number. When the stamp it must end at is known (the file after it
+    names it), it is checked. While a roll-over is under way (inside the keeper's update, or
+    after a kill half way through one) the file before the new one still stands at the name of
+    the log, and `<log>.<number>` is not there yet or holds an earlier length: then the file at
+    the name of the log is the one."""
     name = f"{real}.{number}"
-    for file in (name, real):
+    for file in ((name, real) if stamp is not None else (name,)):
         if not os.path.lexists(file):
             continue
         try:
             part = keeper.load(file, rolled=True)
         except keeper.KeeperError:
-            if file == name:
+            if file == name and stamp is not None:
                 continue
             raise
-        if _chain.head(part) == stamp:
+        if stamp is None or _chain.head(part) == stamp:
             earlier = _gate.carried(part)
             if (earlier["file"] if earlier else 0) != number - 1:
                 raise keeper.KeeperError(f"keeper: {file} is not file {number} of the log")
@@ -107,35 +111,60 @@ def _older_file(real: str, number: int, stamp: str) -> tuple:
     raise keeper.KeeperError(f"keeper: {name} does not end at the stamp the file after it names: it was changed, cut or replaced")
 
 
-def _older(path: str, log) -> List[dict]:
-    """What this process keeps of each older file of the log whose newest file is `log`, newest
-    first: {number, stamp, keyed}. A file not read before is read now, once."""
-    real = keeper._real(path)
-    out, before = [], _gate.carried(log)
-    while before is not None:
-        mark = (real, before["from"])
-        with _OLD_LOCK:
-            old = _OLD.get(mark)
-        if old is None:
-            part = _older_file(real, before["file"], before["from"])
-            earlier = _gate.carried(part)
-            old = {"number": before["file"], "stamp": before["from"], "keyed": _keyed(part),
-                   "before": {"file": earlier["file"], "from": earlier["from"]} if earlier else None}
-            with _OLD_LOCK:
-                _OLD[mark] = old
-        out.append(old)
-        before = old["before"]
-    return out
+def _file(path: str, log, number: int) -> tuple:
+    """The older file with this number, of the log whose newest file is `log`. The file just
+    before the newest must end at the stamp the carry record names; an older one is read as the
+    keeper's `find` reads it, by its name and its own head."""
+    before = _gate.carried(log)
+    return _older_file(keeper._real(path), number, before["from"] if before["file"] == number else None)
+
+
+def _held(part, rid: str) -> Optional[dict]:
+    """The request with this id as one file holds it: {data}, from its request record or from
+    the carry record that carried it in; None when the file does not hold it."""
+    for link in part:
+        if link["seal"] == rid and isinstance(link["entry"].get("detail"), dict) and link["entry"]["detail"].get("kind") == "request":
+            return {"data": link["entry"]["detail"].get("data")}
+    before = _gate.carried(part)
+    for row in (before["open"] if before else ()):
+        if row["id"] == rid:
+            return {"data": row["data"]}
+    return None
+
+
+def _asked(path: str, log, rid: str, number: int) -> Any:
+    """The data a finished request was asked with, read from the file the carry record says it
+    ended in. Read once for each process: a finished request does not change."""
+    with _ASKED_LOCK:
+        if rid in _ASKED:
+            return _ASKED[rid]
+    held = _held(_file(path, log, number), rid)
+    if held is None:
+        raise keeper.KeeperError(f"keeper: {keeper._real(path)}.{number} does not hold the request {rid[:12]} the carry record names under a key")
+    with _ASKED_LOCK:
+        _ASKED[rid] = held["data"]
+    return held["data"]
+
+
+def _ended_in(log, who: str, key: str) -> List[list]:
+    """What the carry record of the newest file names under this asker and key: [[id, file], ...]."""
+    before = _gate.carried(log)
+    return list(before["keys"].get(who, {}).get(key, ())) if before else []
 
 
 def _with_key(path: str, log, who: str, key: str) -> List[tuple]:
-    """Every request `who` asked with this key in the whole log, oldest first: (id, data, the
-    number of the file it was asked in). `log` is the newest file."""
-    olds = _older(path, log)
-    out = []
-    for old in reversed(olds):
-        out.extend((rid, data, old["number"]) for rid, data in old["keyed"].get((who, key), ()))
-    out.extend((rid, data, len(olds) + 1) for rid, data in _keyed(log).get((who, key), ()))
+    """Every request `who` asked with this key in the whole log: (id, data, the number of the
+    older file it ended in, or None when it is in the newest file). `log` is the newest file.
+    First those that ended in older files, in the order they ended; then those carried open;
+    then those asked in the newest file. That is the order they were asked in whenever a later
+    request of a key did not end in an earlier file than an earlier one, which the toolbox never
+    writes: it asks again under a key only when the request before it has ended."""
+    out = [(rid, _asked(path, log, rid, number), number) for rid, number in _ended_in(log, who, key)]
+    before = _gate.carried(log)
+    for row in (before["open"] if before else ()):
+        if row["who"] == who and isinstance(row["data"], dict) and isinstance(row["data"].get("key"), str) and row["data"]["key"] == key:
+            out.append((row["id"], row["data"], None))
+    out.extend((rid, data, None) for rid, data in _keyed(log).get((who, key), ()))
     return out
 
 
@@ -249,10 +278,7 @@ class Toolbox:
             rid = self._ask_again(rid, tool, args, key, at)
         if self._status(rid) == "allowed":
             self._run_if_still_allowed(rid, at)
-        if key is not None:  # the file the call was asked in is known from its key: its story is read from there on
-            asked = [number for found, _, number in _with_key(self._path, self._newest(), self._who, key) if found == rid]
-            return self._story(rid, asked[0] if asked else None)
-        return self._story(rid)
+        return self._story(rid, key)  # with its key, the file a finished call ended in is known from the carry record
 
     def retry(self, key: str, at: Optional[str] = None) -> dict:
         """Ask once more after a real failure: when the newest call with this key failed and its tool
@@ -305,7 +331,7 @@ class Toolbox:
         with that key), else by its request id or the start of one. Refused when there is none."""
         keyed = self._keyed_calls(self._newest(), key_or_id) if isinstance(key_or_id, str) and key_or_id else []
         if keyed:
-            return self._story(keyed[-1][0], keyed[-1][2])
+            return self._story(keyed[-1][0], key_or_id)
         found = [s for s in self.history() if key_or_id and s["id"].startswith(key_or_id)]
         if len(found) != 1:
             raise ToolboxError(f"toolbox: {'no' if not found else 'more than one'} call of this toolbox has the key or id {key_or_id!r}")
@@ -359,7 +385,7 @@ class Toolbox:
         return [q for q in self._guard(lambda: keeper.pending(self._path, self._rules)) if self._mine(q)]
 
     def _keyed_calls(self, log, key: str) -> List[tuple]:
-        """This toolbox's calls with the key in the whole log, oldest first: (id, data, file number)."""
+        """This toolbox's calls with the key in the whole log, oldest first: (id, data, file number or None)."""
         return [c for c in self._guard(lambda: _with_key(self._path, log, self._who, key)) if isinstance(c[1].get("tool"), str) and c[1]["tool"] in self._tools]
 
     def _status(self, rid: str) -> str:
@@ -369,41 +395,41 @@ class Toolbox:
             raise ToolboxError(f"toolbox: no request {rid[:12]} in {self._path}")
         return status
 
-    def _story(self, rid: str, asked: Optional[int] = None) -> dict:
-        """The story of one request of this toolbox. It is read from the files that hold it: from
-        the newest back to the one it was asked in, or, when that file is known (`asked`, its
-        number), from that one on to the one it ended in."""
+    def _story(self, rid: str, key: Optional[str] = None) -> dict:
+        """The story of one request of this toolbox. It is read from the files that hold it. One
+        that is in the newest file and was not started is read from that file alone. One that
+        ended in an older file is read from that file, which the carry record names under its
+        key; without a key, by going back from the newest file. Either way the files before are
+        read only as far back as its start, or its request when it never started."""
         def read():
             log = keeper.load(self._path, rolled=True)
             before = _gate.carried(log)
             top = (before["file"] if before else 0) + 1
             if top == 1:
                 return [log]
-            stamps = {old["number"]: old["stamp"] for old in _older(self._path, log)}
             real = keeper._real(self._path)
 
-            def has(part, kinds):
+            def told(part):
+                """Whether this file says how the request began: its request, its start or its denial."""
                 for link in part:
                     detail = link["entry"].get("detail") if isinstance(link["entry"], dict) else None
-                    if isinstance(detail, dict) and detail.get("kind") in kinds and (link["seal"] if "request" in kinds else detail.get("ref")) == rid:
+                    if not isinstance(detail, dict):
+                        continue
+                    if (detail.get("kind") == "request" and link["seal"] == rid) or (detail.get("kind") in ("start", "denial") and detail.get("ref") == rid):
                         return True
                 return False
 
             rows = {q["id"]: q["status"] for q in _gate.requests(self._rules, log)}
             if rows.get(rid) in ("waiting", "allowed"):
                 return [log]  # nothing was done to it yet, and who approved it is carried with it
-            if rid not in rows and asked is not None and asked < top:
-                files, number = [], asked  # it ended in an older file: from the file it was asked in to the one it ended in
-                while number < top:
-                    files.append(_older_file(real, number, stamps[number]))
-                    if has(files[-1], ("done", "failure", "denial")):
-                        return files
-                    number += 1
-                return files + [log]
-            files, number = [log], top  # back to its start, or to the file it was asked in
-            while number > 1 and number != asked and not has(files[0], ("request", "start") if rows.get(rid) == "started" else ("request",)):
+            files, number = [log], top
+            if rid not in rows and key is not None:
+                ended = [n for found, n in _ended_in(log, self._who, key) if found == rid]
+                if ended:  # it ended in an older file, and the carry record says which
+                    files, number = [_file(self._path, log, ended[0])], ended[0]
+            while number > 1 and not told(files[0]):
                 number -= 1
-                files.insert(0, _older_file(real, number, stamps[number]))
+                files.insert(0, _older_file(real, number, _gate.carried(files[0])["from"]))
             return files
 
         files = self._guard(read)

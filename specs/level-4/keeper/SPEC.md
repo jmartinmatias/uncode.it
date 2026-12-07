@@ -243,7 +243,20 @@ not run backwards across files. Its detail:
   "records": 2000,                how many records the files before this one hold, carry records included
   "open": [ { id, who, what, rule, when, data, status, approvals, checked }, ... ],
   "finished": { "<rule>": { "done": [ids], "failed": [ids], "denied": [ids] } },
-  "slips": [ids] }
+  "slips": [ids],
+  "keys": { "<who>": { "<key>": [ ["<id>", 1], ["<id>", 2] ] } },
+  "machines": { "<who>": { "<machine>": { "last": "<id>", "file": 2, "steps": 2 } } } }
+```
+
+`keys` and `machines` were added the same day (see "The keys and the machines" below). One whole
+example, the carry record of the third file of a log where `agent:a` called a tool twice with a
+key and made two steps of the machine `run`:
+
+```
+{"kind":"carry","file":2,"from":"<64 hex>","records":14,"open":[],
+ "finished":{"notes":{"done":["<id>","<id>","<id>","<id>"]}},"slips":[],
+ "keys":{"agent:a":{"k1":[["<id>",1]],"k2":[["<id>",2]]}},
+ "machines":{"agent:a":{"run":{"last":"<id>","file":2,"steps":2}}}}
 ```
 
 What it holds was settled by listing everything a call reads from the log:
@@ -257,11 +270,70 @@ What it holds was settled by listing everything a call reads from the log:
 | the last stamp | every new stamp; the id of a request | `from`, sealed into the first stamp of the new file |
 | which slips were taken | `ingest`, so that a slip that comes round again is not taken twice | `slips`: the ids of the slips whose requests are finished, in text order; a slip whose request is open is in `open` |
 | how many records there are | the `audit` command | `records` |
-| every finished call with its key and its result; every move of a machine | the toolbox and the kept machine of level 5 | not carried: see "The default is not switched on" |
+| which finished requests were asked with a key, and where each ended | the toolbox and the kept machine of level 5, for a call or an event that names a key | `keys`: under who asked and the key, the id and the number of the file it ended in. The result itself stays in that file |
+| the last step of a machine, and how many steps it made | the kept machine of level 5 | `machines`: under who asked and the name of the machine, the id of the last step, the number of the file it is in, and the count. The state and the context stay in that file |
 
 The carry record is a function of the rules and of the file before it, and of nothing else: the
 same file and rules give the same carry record, to the stamp. That is what lets a checker
 compute it again.
+
+### The keys and the machines (7 Dec 2026, Python and Go)
+Until this change the toolbox and the kept machine of level 5 read every older file once in each
+process, to find the calls of a key and the steps of a machine. With these two fields the first
+call of a process reads the newest file and at most the older file a field names (see their
+specs for the counts).
+
+How they are computed, in both languages, from the rules and the file before (`old`):
+
+1. The number of the file before: `number` = the `file` of the carry record of `old`, plus 1; 1
+   when `old` has no carry record.
+2. `keys` and `machines` start as copies of those of the carry record of `old`; both empty when
+   it has none.
+3. The requests of `old` are taken as `gate.requests(rules, old)` gives them: those carried open
+   into `old` first, in the order of its carry record, then those asked in `old`, in the order
+   they were asked. For each that is finished (done, failed or denied) and whose `data` is an
+   object:
+   - when `data.key` is a text: `[id, number]` is added at the end of `keys[who][data.key]`;
+   - when the request is done and `data.machine` is a text: `machines[who][data.machine]`
+     becomes `{last: id, file: number, steps: steps before + 1}`.
+4. A request that is still open is in neither: it is in `open`, in full, and enters the fields
+   of the carry record after the file it ends in. An asker or a key with nothing under it is not
+   written: both fields are `{}` on a log that never used a key or a machine.
+
+The keeper knows nothing of tools or machines: it reads two names of `data`, as it reads the
+data of a slip. A request with a text `key` is under `keys` whoever wrote it.
+
+A carry record is well formed only when: `keys` is an object; no asker is the empty text; each
+asker holds an object that is not empty; each key holds a list that is not empty of pairs
+`[id, file]`, the id 64 hex characters, the file a whole number written without a fraction, from
+1 to the `file` of the carry record, and the files of one key never go down. `machines` is an
+object; each asker holds an object that is not empty; each machine holds exactly `last`, `file`
+and `steps`: an id, a file as above, and a whole number of at least 1. A file whose carry record
+is not well formed is not read: "keeper: <path> does not hold a log".
+
+**Choices made where the task was silent** (class B):
+- The pairs of one key are in the order the requests ended: by file, and inside one file in the
+  order of step 3. That is the order they were asked in, except when a later request of a key
+  ended in an earlier file than an earlier one. The toolbox never writes that: it asks again
+  under a key only when the request before has ended.
+- The last step of a machine is the last one done in the order of step 3, of the newest file
+  that has one. On a log in one file the kept machine takes the last step in the order asked.
+  The two differ only when a step asked in one file is done in a later one after a step asked
+  later was done; the kept machine cannot write that, since a step is three records written
+  together.
+- A step that failed, or was denied, is not a step: it is under `keys` when it has a key, and
+  not counted in `machines`.
+- **The first form is refused.** A log rolled over on the morning of 7 Dec 2026 has carry
+  records without `keys` and `machines`. No release wrote that form. This keeper does not read
+  it and does not convert it: "keeper: <path> starts with a carry record of the first form,
+  without "keys" and "machines": no released keeper wrote that form, and this keeper does not
+  read it". Python and Go say the same words. A carry record with one of the two fields and not
+  the other is not well formed ("does not hold a log").
+
+What it costs: for each finished request with a key, the id, the number and the brackets, about
+72 characters, and once the key and the asker; for each machine about 110 characters, whatever
+the number of its steps. So the carry record of a log of tool calls grows about twice as fast
+as before this change (68 characters a finished request before, about 140 now).
 
 **A request that is asked again.** What the code gives today for a call on a finished request
 is a refusal, not the recorded outcome: `act` raises "that request is done, not allowed" (or
@@ -337,7 +409,26 @@ they are.
 - compute the carry record again from the file before, with the rules, and refuse when the one
   in the file is not that one, saying which: it claims a finished request the file before does
   not show, leaves one out, drops an open request, alters one, holds one nobody asked, names
-  slips that were not taken, or counts the records wrongly.
+  slips that were not taken, or counts the records wrongly;
+- then compare `keys` and `machines` with the ones computed, and say which is wrong, in these
+  words, the same in Python and Go, each followed by " (in <file>)":
+
+| What is wrong | The words |
+|---|---|
+| a request named under a key that the files before do not show as finished with a key | `the carry record names under a key a request the files before it do not show (<id, 12 characters>)` |
+| a finished request asked with a key is not named | `the carry record leaves out a request asked with a key (<id>)` |
+| a request named with another file than the one it ended in | `the carry record names another file than the one a request ended in (<id>: <named> for <right>)` |
+| the same requests and files, under another asker, another key or in another order | `the carry record does not hold the keys of the files before it` |
+| a machine is not named | `the carry record leaves out a machine of the files before it (last step <id>)` |
+| the last step named is not the last | `the carry record names a last step of a machine that is not its last (<named> for <right>)` |
+| the last step is named with another file | `the carry record names another file than the one the last step of a machine is in (<id>: <named> for <right>)` |
+| the steps are counted wrongly | `the carry record does not count the steps of a machine rightly (<id>: <named> for <right>)` |
+| a machine is named that made no step | `the carry record holds a machine the files before it do not (last step <id>)` |
+
+  The keys are compared first, then the machines, in the order of asker and name; the first
+  fault found is the one told, the smallest id first. A request named twice under keys counts
+  with its smallest file. These come after the faults of the list above, so a carry record
+  with a wrong count of records is told for that.
 
 The carry record is never believed: it is compared with what the file before it gives. A writer
 does believe it, as a writer believes the file it loads once its stamps hold: checking the older
@@ -403,6 +494,22 @@ checks, no signatures, no lists of approvers, no slips and no disk.
 - **The finished ids are needed for the answers**: without them a call on a finished request
   would be told "no such request" where it is told "not allowed" (`keeper_roll_needs_the_finished_keys`).
 
+**The keys (7 Dec 2026).** The model of a file gained the facts its carry holds, of any kind,
+computed from the facts of the carry before and the records of the file. Two statements changed
+for that, and say the same of a carry with facts as they said of one without:
+`keeper_roll_files_check_iff_the_history_is_true` and
+`keeper_roll_checked_files_are_one_accepted_history` (a carry is now the last stamp, the state
+and the facts; the files check exactly when each carry holds the facts the files before imply).
+For the keys themselves, where a fact is a request with the number of a file:
+- **The carry record names exactly the requests that are finished in the whole history**
+  (`keeper_roll_carry_names_the_finished_requests`).
+- **The file it names is the file the request ended in**: a record of that file ends it
+  (`keeper_roll_carry_names_the_file_it_ended_in`).
+
+The model has no key texts and no askers: every request has a key. That a request is filed under
+its own asker and key, the order inside a key, and the machines are tested, not proved here;
+the machines have their own model at level 5.
+
 `scripts/keeper_diff.py` runs the definition these are about (`Uncode.L4.rWrite`, through
 `proofs/lean/diff/KeeperDiff.lean`) beside the Python keeper on real logs with limits of 2 to 7
 records: 200 cases in the test suite, 4 278 records, 635 roll-overs, every answer, every count of
@@ -416,6 +523,28 @@ not refusing a start on one. 14 were caught at once, 6 of them by the comparison
 definition as well as by a test. Three went through every test: a change that adds nothing
 rolled a full file over, the numbers of the files were not compared, and the gate took a carry
 record that names a request twice. A test was added for each, and each is caught now.
+
+**The keys and the machines against the definition (7 Dec 2026).** In the cases of a log in
+several files every request is now asked with a key and as a step of a machine, and the
+comparison reads the last carry record of the Python keeper and of the Go keeper: it must name
+under `keys` exactly the requests the definition says ended before the newest file, each with
+the file the definition says (`Uncode.L4.rFacts rKeyStep`), and under `machines` the file of
+the last request done and the count of those done, as counted from the records the definition
+accepted. The id of the last step is checked on the spot, not against the definition (see the
+choices above). 200 cases, 4 278 records, 635 roll-overs, Python and Go: all the same.
+
+Fourteen faults were planted one at a time, eight in the Python keeper and six in the Go
+keeper, and taken out again (the comparison run with 20 rolled cases): every key said to have
+ended in file 1 (Python: 56 tests failed, 9 of 20 cases disagreed; Go: 5 tests, 9 cases); the
+steps of a machine not added up (38 tests, 1 case; Go: 5 tests, 1 case); the keys of the carry
+record before not taken over (73 tests, 9 cases); a failed or denied request not put under its
+key (8 tests, 7 cases); the keys of a carry record believed by the Python checker (8 tests, 3
+cases of `verify/selftest.py`); the count of steps believed by the Go checker (1 test, 1 case of
+the selftest); the shape of `keys` and `machines` not checked (Python: 10 tests, 1 case of the
+selftest; Go: 1 test, 1 case); the first form not refused by name (Python: 3 tests, 1 case of
+the selftest; Go: 1 test, 1 case). One went through the tests of both languages: **a step that
+failed counted as a step**. Only the comparison with the Lean definition saw it (7 of 20 cases,
+in Python and in Go). A test was added in each language, and each catches it now.
 
 ## Why It Exists
 The first real use of the gate needed about 250 lines to store the log, find a request and handle

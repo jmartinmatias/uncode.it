@@ -180,18 +180,24 @@ still refuse one ("cannot read a log from ...").
 ### What the toolbox reads from the history, and where it now comes from
 | What is read | Who reads it | Where it comes from on a rolled log |
 |---|---|---|
-| the requests an asker made with a key: id, tool, args | `ask`, `call`, `retry`, `story(key)`: every call that has a key | the request records of every file. The newest file is read at each call; an older file never changes, so it is read once by each process and what it says of keys is kept in memory. Not in the carry record (see "What it does not do yet") |
+| the requests an asker made with a key: their ids | `ask`, `call`, `retry`, `story(key)`: every call that has a key | the newest file alone: the `keys` of its carry record name each finished one with the file it ended in (`specs/level-4/keeper/SPEC.md`, "The keys and the machines"), its `open` holds the open ones in full, and its own records the ones asked in it. Until the afternoon of 7 Dec 2026 every older file was read once by each process |
+| of a request of the key that ended in an older file: the tool and the args it was asked with | `ask`, `call`, `retry`, to refuse a key used for another tool or other args, and to ask again | the one older file the carry record names for it, read once by each process and kept by its last stamp; when the request was asked in a file before that one, the files back to it |
 | where a request stands | `call`, `retry`, asking again | the newest file alone: an open request is carried in full, and of a finished one the carry record says how it ended |
 | this toolbox's requests that are waiting, allowed or started | `run_allowed`, `stuck`, `run` | the newest file alone: every open request is in it, in full |
 | of one call: who approved, when it was asked, its args | the story `call` gives back | the request record, or the carried request |
-| of one call: who denied it, when it started and ended, the result, the reason, who resolved it | the story `call` gives back, `story`, `stuck` | the files from the one it was asked in to the one it ended in, and no others: one or two files unless the call stood open for a long time. A call that is waiting or allowed needs the newest file only |
+| of one call: who denied it, when it started and ended, the result, the reason, who resolved it | the story `call` gives back, `story`, `stuck` | the file it ended in, which the carry record names under its key, and the files before that one back to its start (or to its request or its denial when it never started), and no others: one file unless the call stood open across a roll-over. A call that is waiting or allowed needs the newest file only. `story` by an id, with no key, goes back from the newest file |
 | every call, every record | `history()`, `history(path, rules)`, `timeline`, `story` by the start of an id | every file, each time: these are readers of the whole history |
 | the time of the last record, the last stamp | every write | the carry record (the keeper's business) |
 
-So a call with a key, once the process has read the older files, reads the newest file a fixed
-number of times and nothing else, whatever the length of the history. Counted in the tests, not
-timed: 8 reads of the newest file at most for a call with a new key and 6 for a call whose key
-finished in the first file (one of them of that first file), after 4 files or after 26.
+So the first call of a new process reads the newest file and at most the one older file its
+key's call ended in, whatever the length of the history. Counted in the tests from a cold start
+on a log of 20 files and more than 110 records, with a limit of 6: a call whose key finished in
+the first file, and one whose key finished in the ninth, each read the newest file and that one
+file, in at most 8 reads of at most 7 records; a call with a new key read the newest file alone
+(and, when its own writes rolled the log over, the file it had just filled).
+
+A key with several finished requests (a repeatable tool asked again, a retry) costs one older
+file for each of them that ended in another file: the toolbox reads what each was asked with.
 
 ### What stays the same
 - Every answer. A call, an approval, a denial, a resolve, a retry and asking again give on a
@@ -201,8 +207,11 @@ finished in the first file (one of them of that first file), after 4 files or af
 - **A call finished before a roll-over is not run again after it**, in the same process or in a
   new one; a call left started before a roll-over is still left for a person, or asked again
   once when its tool is repeatable; an approval given after a roll-over lets the call run once.
-- A log in one file is read and written as before, to the byte. No test from before this
-  change had its expectation changed.
+- A log in one file is read and written as before, to the byte. No test from before the
+  morning's change had its expectation changed. The afternoon's change replaced one test of the
+  morning, which said a new process reads each older file once: that was the fault.
+- A carry record that names a wrong file for a key stops the call with the keeper's error, and
+  a log rolled over in the first form of the carry record is refused by the keeper, by name.
 - The limit is still off unless someone sets it (`keeper.init(path, limit)`, `keeper.set_limit`).
 
 ### Kills
@@ -221,21 +230,15 @@ is handed the new file alone, and reads the file at the name of the log when tha
 the stamp the carry record names).
 
 ### What it does not do yet
-- **The first keyed call of a process reads every older file once.** After that the process
-  holds what those files say of keys, about as much as the keys themselves and the args asked
-  with them. A program that starts a new process for every call (a command-line tool) pays the
-  whole history at every call, as before this change. Fixing that needs the carry record to
-  hold the keys, which changes the file format of the log; it was designed and not built,
-  because the format was being ported to TypeScript and Go the same day. The design:
-  - the carry record gains `"keys": {"<who>": {"<key>": [["<id>", <file>], ...]}}`: for each
-    asker and each text `data.key`, the finished requests asked with it, oldest first, each
-    with the number of the file it ended in (an open one is in `open`, in full);
-  - like the rest of the carry record it is a function of the rules and the file before (its
-    own `keys`, and the requests that ended in it), so a checker computes it again and compares;
-  - the toolbox then reads the newest file for the key and one older file for the story of a
-    call that ended there, and never walks. The cost: the carry record grows by the length of
-    the key and about 70 characters for each finished request that has a key, where today it
-    grows by 68.
+- **The carry record is read whole at every call**, and it grows with every finished call that
+  has a key: the cost of a call still grows with the history, slowly (the keeper's spec, "The
+  keys and the machines", has the sizes).
+- **A key with n finished requests in n files reads n older files** at the first call of a
+  process (above).
+- **The order of the requests of a key is the order they ended in**, file by file. It is the
+  order they were asked in for every log the toolbox writes. A log written by hand through the
+  keeper, where a later request of a key ended in an earlier file than an earlier one, is read
+  in the order of ending: "the newest request of the key" may then differ from a log in one file.
 - **`history()` and `timeline` read every file at every call.** They always read everything.
 - **What a process keeps of the older files is never dropped** while the process lives.
 - **The older files are trusted**, as the keeper's writers trust them: each must end at the
@@ -255,20 +258,35 @@ no args, no results and no disk, and what a process keeps in memory is not in it
   done and holds no start of that request (`toolbox_roll_finished_call_is_not_run_again`), and
   a call whose key's newest request is done, failed or denied asks nothing and tries nothing
   (`toolbox_call_on_a_finished_key_runs_nothing`).
-- **The older files are needed**: read from the newest file alone, a key whose call is in an
-  older file has no request, and a call would file a second one (`toolbox_roll_needs_the_older_files`).
+- **Without the keys the older files are needed**: read from the newest file alone, with a
+  carry record that names no keys, a key whose call is in an older file has no request, and a
+  call would file a second one (`toolbox_roll_needs_the_older_files`).
+- (afternoon) **The carry record finds the requests of a key**: a request of the key is named
+  by the carry record or stands in the newest file exactly when it is a request of that key in
+  the whole history (`toolbox_roll_carry_finds_the_requests_of_a_key`), and each stands where
+  the whole history puts it (`toolbox_roll_carry_says_where_each_request_stands`). So **a call
+  that finished in an older file is found in the carry record**, with the file it ended in
+  (`toolbox_roll_finished_call_is_found_in_the_carry`). What is proved is which requests are
+  found, not their order; the order is a choice (above) and is tested.
 
 `scripts/toolbox_diff.py` runs a third as many cases again on a log that rolls over after 2 to
 5 records, with another asker's finished call written between the events (the first of them
 under the same key): 100 cases in the test suite, 450 events, 726 roll-overs, every answer the
 one `tStep` gives and every log checking out. Six faults were planted one at a time in the Python toolbox and taken out again (the comparison run with 30 rolled cases): the requests of a key read from the newest file alone (10 tests failed, 21 of 30 cases disagreed); a retry that does not look where the newest request stands (2 tests, 2 cases); the file being rolled over not read while the roll-over is under way (33 tests; the comparison stopped with an error); a story that forgets what an older file said of it (4 tests; the comparison does not read stories and did not see it); how a request ended not read from the carry record (32 tests, 3 cases). The sixth went through every test and the comparison: asking again took a call that had ended in an older file for one left started. A test was added and it is caught now.
 
+(afternoon) At the end of each rolled case the comparison now also reads the carry record: under the asker and the key it must name exactly the calls of that key that ended before the newest file, each with a file that holds the record that ended it, and a toolbox loaded afresh must tell the same calls. Three faults were planted in the reading through the carry record and taken out again (the comparison run with 10 rolled cases): the keys of the carry record not read (the tests stopped at the first failure, a call run twice after a kill; 5 of 10 cases disagreed); a request carried open not found under its key (a test failed; the comparison stopped with an error); the story of a call read from the newest file when the carry record names an older one (3 tests failed; the comparison does not read stories and did not see it).
+
 ### What the other languages need
-TypeScript and Go, once their keeper reads a rolled log: `ask`, `retry` and asking again call
-the keeper's update with the rules; the requests of a key read from the request records of
-every file, with what was read of an older file kept by its last stamp; where a request stands
-read from the newest file and its carry record; a story read from the files between the asking
-and the ending; `history` and `timeline` over every file; the file at the name of the log read
+TypeScript and Go, once their keeper writes and reads the carry record with `keys`: `ask`,
+`retry` and asking again call the keeper's update with the rules; the requests of a key are,
+in this order, the pairs of `keys[who][key]` of the carry record of the newest file, then the
+rows of its `open` whose data has that key, then the requests asked in the newest file with it;
+what a request that ended in an older file was asked with is read from the file the pair
+names, going back one file at a time while that file does not hold the request record, with
+what was read of an older file kept by its last stamp; where a request stands
+read from the newest file and its carry record; a story read from the file the pair names back
+to the file that holds its start, its request or its denial; `history` and `timeline` over
+every file; the file at the name of the log read
 as the file before while a roll-over is under way; then the tests of
 `test_toolbox_rollover.py` in their style and a runner in `ROLLERS` of `toolbox_diff.py`. The
 models in Rust and lunna keep no file: they need `xIds`, `xNewest` and the two readings, to be

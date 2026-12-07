@@ -205,23 +205,113 @@ def test_a_step_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
     assert all(3 <= count <= 4 for count in seen.values())
 
 
-def test_a_new_process_looking_at_the_state_reads_back_to_the_last_step_and_no_further(tmp_path, monkeypatch):
+def test_the_first_look_and_the_first_step_of_a_new_process_read_at_most_the_older_files_the_carry_record_names(tmp_path, monkeypatch):
+    """Counted from a cold start, at 20 files. The carry record names, for each machine, its last
+    step and the file that step is in, and counts its steps; and under each key the finished
+    requests and their files. So a new process reads the newest file, the one older file of the
+    last step, and for an old key the one older file of that key. Until 7 Dec 2026 the first
+    step read every older file, and so did a look at a machine that never moved."""
     path = new_log(tmp_path, limit=6)
-    notes(path, 12)
     m = machine(path)
-    m.send("PROPOSE", at=when(50))
-    at = files(path)  # the step is in this file
-    notes(path, 6, start=51)
-    assert files(path) >= at + 3
-    cold = fresh("kept_machine_roll_counted")
-    read = _counting(monkeypatch, cold)
-    assert machine(path, mod=cold).state() == "acting"
-    older = [n for n, _ in read if n != "log.json"]
-    assert sorted(older) == sorted("log.json.%d" % n for n in range(at, files(path)))  # no file before the step
-    del read[:]
-    assert machine(path, mod=cold).send("FAIL", key="k", at=when(90))  # a key: every older file once, to know it is new
-    older = [n for n, _ in read if n != "log.json"]
-    assert sorted(older) == sorted("log.json.%d" % n for n in range(1, at))
+    assert m.send("PROPOSE", key="first", at=when(0))
+    n = 0
+    while files(path) < 9:
+        notes(path, 1, start=n)
+        n += 1
+    assert m.send("FAIL", key="second", at=when(n))
+    while files(path) < 20:
+        n += 1
+        notes(path, 1, start=n)
+    carry = k.gate.carried(k.load(path, rolled=True))
+    held, keys = carry["machines"]["agent:a"]["run"], carry["keys"]["agent:a"]
+    whole = sum(len(part) for part in k.parts(path))
+    assert files(path) == 20 and whole > 110
+    assert held["steps"] == 2 and 8 <= held["file"] <= 10 and keys["first"][0][1] == 1 and keys["second"] == [[held["last"], held["file"]]]
+    last, first = "log.json.%d" % held["file"], "log.json.1"
+
+    def cold(tag, use, name="run"):
+        mod = fresh("kept_machine_roll_cold_" + tag)
+        read = _counting(monkeypatch, mod)
+        got = use(machine(path, name=name, mod=mod))
+        monkeypatch.undo()
+        assert len(read) <= 4 and all(size <= 8 for _, size in read)  # so at most 32 records read, of more than 110
+        return got, {name for name, _ in read}
+
+    assert cold("look", lambda m: (m.state(), m.context())) == (("acting", {"step": 0, "fails": 1}), {"log.json", last})
+    assert cold("never", lambda m: m.state(), name="never") == ("planning", {"log.json"})  # a machine that never moved
+    got, read = cold("old-key", lambda m: m.send("PROPOSE", key="first", at=when(900)))
+    assert got and got.value == "acting" and read == {"log.json", last, first}  # where it is, and what the key was used for
+    assert len(m.events()) == 2
+    got, read = cold("refused", lambda m: m.send("PROPOSE", key="new", at=when(901)))
+    assert not got and read == {"log.json", last}
+    got, read = cold("step", lambda m: m.send("FAIL", key="third", at=when(902)))
+    assert got and read == {"log.json", last}
+    assert [(e["n"], e["event"], e["key"]) for e in m.events()] == [(0, "PROPOSE", "first"), (1, "FAIL", "second"), (2, "FAIL", "third")]
+    other = fresh("kept_machine_roll_cold_other")
+    with pytest.raises(other.KeptMachineError, match="the key 'second' was already used for a different event"):
+        machine(path, mod=other).send("OK", key="second", at=when(903))
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_a_key_of_a_tool_call_and_of_another_machine_is_not_this_machines(tmp_path):
+    """The carry record names every finished request of an asker under a key, whatever it is: a
+    tool call, a step of another machine. A machine takes for its own only its own steps."""
+    path = new_log(tmp_path, limit=6)
+    rid = k.request(path, RULES, "agent:a", "note", "free", {"tool": "note", "args": 1, "key": "k"}, at=when(0))
+    assert k.act(path, RULES, rid, lambda q: 1, at=when(0))["ok"]
+    assert machine(path, name="other").send("PROPOSE", key="k", at=when(1))
+    notes(path, 6, start=2)
+    assert files(path) >= 3
+    named = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]["k"]
+    assert len(named) == 2
+    m = machine(path, mod=fresh("kept_machine_roll_shared"))
+    assert m.state() == "planning"
+    assert m.send("FINISH", key="k", at=when(50)).value == "done"  # the key is new to this machine
+    assert [e["n"] for e in m.events()] == [0] and machine(path, name="other").state() == "acting"
+
+
+def _forge(path, change):
+    """Rewrite the carry record of the newest file and seal the file again."""
+    import json
+    with open(path, encoding="utf-8") as fh:
+        stored = json.load(fh)
+    change(stored["rolled"][0]["entry"]["detail"])
+    links, now = (), {}
+    for link in stored["rolled"]:  # a request of this file has a new id once the carry record has changed
+        detail = link["entry"]["detail"]
+        if isinstance(detail, dict) and detail.get("ref") in now:
+            detail["ref"] = now[detail["ref"]]
+        links = km._chain.append(links, link["entry"])
+        now[link["seal"]] = links[-1]["seal"]
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"rolled": list(links), "head": km._chain.head(links), "limit": stored["limit"]}, fh)
+
+
+def test_a_carry_record_that_names_a_wrong_last_step_stops_the_machine(tmp_path):
+    """The kept machine believes the carry record, as every writer does; `audit` does not."""
+    path = new_log(tmp_path, limit=6)
+    m = machine(path)
+    assert m.send("PROPOSE", at=when(0))
+    notes(path, 6, start=1)
+    note = k.requests(path, RULES)[1]["id"]
+    assert files(path) >= 3
+    _forge(path, lambda d: d["machines"]["agent:a"]["run"].update(last=note))
+    cold = fresh("kept_machine_roll_forged")
+    with pytest.raises(cold.KeptMachineError, match="does not hold the step .* the carry record names as the last of a machine"):
+        machine(path, mod=cold).state()
+    verdict = k.audit(path, RULES)
+    assert verdict["ok"] is False and "names a last step of a machine that is not its last" in verdict["reason"]
+
+
+def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path):
+    path = new_log(tmp_path, limit=6)
+    m = machine(path)
+    assert m.send("PROPOSE", at=when(0))
+    notes(path, 4, start=1)
+    _forge(path, lambda d: (d.pop("keys"), d.pop("machines")))
+    for use in (m.state, lambda: m.send("FAIL", at=when(60)), m.events):
+        with pytest.raises(km.KeptMachineError, match="carry record of the first form"):
+            use()
 
 
 # ---- kills ----

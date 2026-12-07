@@ -341,7 +341,47 @@ def _carry_ok(d: dict) -> bool:
             and isinstance(d.get("open"), list) and all(isinstance(row, dict) for row in d["open"])
             and isinstance(d.get("finished"), dict)
             and isinstance(slips, list) and all(gate._is_id(x) for x in slips)
-            and all(a < b for a, b in zip(slips, slips[1:])))
+            and all(a < b for a, b in zip(slips, slips[1:]))
+            and _keys_ok(d.get("keys"), d["file"]) and _machines_ok(d.get("machines"), d["file"]))
+
+
+def _file_ok(n: Any, top: int) -> bool:
+    return type(n) is int and 1 <= n <= top
+
+
+def _keys_ok(keys: Any, top: int) -> bool:
+    """{who: {key: [[id, file], ...]}}: no empty part, and the files of one key never go down."""
+    if not isinstance(keys, dict):
+        return False
+    for who, by in keys.items():
+        if not who or not isinstance(by, dict) or not by:
+            return False
+        for ended in by.values():
+            if not isinstance(ended, list) or not ended:
+                return False
+            if not all(isinstance(pair, list) and len(pair) == 2 and gate._is_id(pair[0]) and _file_ok(pair[1], top) for pair in ended):
+                return False
+            if any(a[1] > b[1] for a, b in zip(ended, ended[1:])):
+                return False
+    return True
+
+
+def _machines_ok(machines: Any, top: int) -> bool:
+    """{who: {machine: {last, file, steps}}}: the id of the last step, its file, how many steps."""
+    if not isinstance(machines, dict):
+        return False
+    for who, by in machines.items():
+        if not who or not isinstance(by, dict) or not by:
+            return False
+        for m in by.values():
+            if not isinstance(m, dict) or sorted(m) != ["file", "last", "steps"] or not gate._is_id(m["last"]) \
+                    or not _file_ok(m["file"], top) or type(m["steps"]) is not int or m["steps"] < 1:
+                return False
+    return True
+
+
+FIRST_FORM = ('starts with a carry record of the first form, without "keys" and "machines": no released keeper wrote '
+              "that form, and this keeper does not read it")
 
 
 def _read_file(path: str) -> tuple:
@@ -372,6 +412,10 @@ def _read_file(path: str) -> tuple:
         before = gate.carried(log)
     except (TypeError, KeyError, IndexError, AttributeError):
         raise KeeperError(f"keeper: {path} does not hold a log")
+    if rolled and before is not None and "keys" not in before and "machines" not in before:
+        # (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over
+        # by the form of that morning was never in a release: it is refused, by name.
+        raise KeeperError(f"keeper: {path} {FIRST_FORM}")
     if rolled != (before is not None) or (before is not None and not _carry_ok(before)):
         raise KeeperError(f"keeper: {path} does not hold a log")
     return log, limit
@@ -404,19 +448,44 @@ def _carry(rules, old) -> tuple:
     before and its last stamp; how many records all the files before hold; every open request in
     full; of every finished request its id, under its rule and how it ended; and the ids of the
     slips whose requests are finished. Its time is the time of the last record before it. It is a
-    function of the rules and of `old` alone, so a checker computes it again and compares."""
+    function of the rules and of `old` alone, so a checker computes it again and compares.
+
+    (7 Dec 2026, the same day) Two more fields, so that the toolbox and the kept machine of level 5
+    read the newest file and at most one older file, where they read every older file once:
+      keys      {who: {key: [[id, file], ...]}}: the finished requests whose data is an object
+                with a text `key`, under who asked and that key, each with the number of the file
+                it ended in, in the order they ended;
+      machines  {who: {machine: {last, file, steps}}}: for the requests that are done and whose
+                data is an object with a text `machine`: the id of the last of them, the number
+                of the file it was done in, and how many there are.
+    Both are what the carry record of `old` held, and what the requests that ended in `old` add,
+    taken in the order gate.requests gives them: those carried into `old` first, then those
+    asked in it."""
     before = gate.carried(old)
     rows = _gate(lambda: gate.requests(rules, old))
     state = _gate(lambda: gate.carry_state(rules, old))
+    number = (before["file"] if before else 0) + 1
     taken = set(before["slips"]) if before else set()
+    keys = {who: {key: [list(pair) for pair in ended] for key, ended in by.items()} for who, by in before["keys"].items()} if before else {}
+    machines = {who: {name: dict(m) for name, m in by.items()} for who, by in before["machines"].items()} if before else {}
     for row in rows:
-        if row["status"] not in OPEN:
-            sid = _slip_made(row["who"], row["what"], row["rule"], row["data"])
-            if sid:
-                taken.add(sid)
-    detail = {"kind": "carry", "file": (before["file"] if before else 0) + 1, "from": _chain.head(old),
+        if row["status"] in OPEN:
+            continue
+        sid = _slip_made(row["who"], row["what"], row["rule"], row["data"])
+        if sid:
+            taken.add(sid)
+        data = row["data"]
+        if not isinstance(data, dict):
+            continue
+        if isinstance(data.get("key"), str):
+            keys.setdefault(row["who"], {}).setdefault(data["key"], []).append([row["id"], number])
+        if row["status"] == "done" and isinstance(data.get("machine"), str):
+            m = machines.setdefault(row["who"], {}).setdefault(data["machine"], {"steps": 0})
+            m["last"], m["file"], m["steps"] = row["id"], number, m["steps"] + 1
+    detail = {"kind": "carry", "file": number, "from": _chain.head(old),
               "records": (before["records"] if before else 0) + len(old),
-              "open": state["open"], "finished": state["finished"], "slips": sorted(taken)}
+              "open": state["open"], "finished": state["finished"], "slips": sorted(taken),
+              "keys": keys, "machines": machines}
     entry = _gate(lambda: gate._record.make("keeper", "carry", "carry", old[-1]["entry"]["when"], detail))
     return _chain.append((), entry)
 
@@ -527,6 +596,43 @@ def _carry_fault(rules, before, log) -> str:
         return "the carry record does not hold the slips the file before it took"
     if not _same(w["records"], g["records"]):
         return "the carry record does not count the records before it rightly"
+    if not _same(w["keys"], g["keys"]):
+        def keyed(d):  # each request named under a key, with the file it is said to have ended in (the smallest, when it is named twice)
+            out: dict = {}
+            for by in d["keys"].values():
+                for ended in by.values():
+                    for rid, number in ended:
+                        out[rid] = min(out.get(rid, number), number)
+            return out
+
+        wk, gk = keyed(w), keyed(g)
+        for rid in sorted(set(gk) - set(wk)):
+            return f"the carry record names under a key a request the files before it do not show ({rid[:12]})"
+        for rid in sorted(set(wk) - set(gk)):
+            return f"the carry record leaves out a request asked with a key ({rid[:12]})"
+        for rid in sorted(wk):
+            if gk[rid] != wk[rid]:
+                return f"the carry record names another file than the one a request ended in ({rid[:12]}: {gk[rid]} for {wk[rid]})"
+        return "the carry record does not hold the keys of the files before it"
+    if not _same(w["machines"], g["machines"]):
+        def moved(d):
+            return {(who, name): m for who, by in d["machines"].items() for name, m in by.items()}
+
+        wm, gm = moved(w), moved(g)
+        for at in sorted(wm):
+            if at not in gm:
+                return f"the carry record leaves out a machine of the files before it (last step {wm[at]['last'][:12]})"
+            if gm[at]["last"] != wm[at]["last"]:
+                return f"the carry record names a last step of a machine that is not its last ({gm[at]['last'][:12]} for {wm[at]['last'][:12]})"
+            if gm[at]["file"] != wm[at]["file"]:
+                return (f"the carry record names another file than the one the last step of a machine is in "
+                        f"({wm[at]['last'][:12]}: {gm[at]['file']} for {wm[at]['file']})")
+            if gm[at]["steps"] != wm[at]["steps"]:
+                return (f"the carry record does not count the steps of a machine rightly "
+                        f"({wm[at]['last'][:12]}: {gm[at]['steps']} for {wm[at]['steps']})")
+        for at in sorted(gm):
+            if at not in wm:
+                return f"the carry record holds a machine the files before it do not (last step {gm[at]['last'][:12]})"
     return "the carry record is not the one the file before it gives"
 
 

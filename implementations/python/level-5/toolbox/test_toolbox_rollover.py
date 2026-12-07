@@ -258,22 +258,131 @@ def test_a_call_reads_the_newest_file_and_no_more_however_long_the_history(tmp_p
     assert all(new <= 8 and old <= 6 for new, old in seen.values())
 
 
-def test_a_new_process_reads_each_older_file_once(tmp_path, monkeypatch):
-    path, ran = new_log(tmp_path, limit=6), []
-    fill(path, box_with(path, ran), 20)
-    older = files(path) - 1
-    assert older >= 9
-    cold = fresh("toolbox_roll_counted")
+def _cold(monkeypatch, name, path, tools=None):
+    """A toolbox as a new process has it, with every file it reads counted: (box, ran, read)."""
+    cold, ran = fresh(name), []
     read = _counting(monkeypatch, cold)
-    box = box_with(path, ran, mod=cold)
-    box.call("note", "x", key="new-1", at=when(100))
-    first = [n for n, _ in read if n != "log.json"]
-    before = ["log.json.%d" % n for n in range(1, older + 1)]
-    assert sorted(n for n in first if n in before) == sorted(before)  # each once
-    assert set(first) - set(before) <= {"log.json.%d" % (older + 1)}  # and the file this very call filled
-    del read[:]
-    box.call("note", "y", key="new-2", at=when(101))
-    assert [n for n, _ in read if n != "log.json"] == []
+    box = cold.toolbox(path, RULES, "agent:a", tools) if tools else box_with(path, ran, mod=cold)
+    return box, ran, read
+
+
+def test_the_first_call_of_a_new_process_reads_the_newest_file_and_at_most_one_older_file(tmp_path, monkeypatch):
+    """Counted from a cold start, at 20 files. The carry record names every finished call under
+    its key with the file it ended in, so a new process reads the newest file, and for a key
+    whose call ended in an older file that one file. Until 7 Dec 2026 it read every older file."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    first = box.call("note", "first", key="first", at=when(0))
+    n = 1
+    while files(path) < 9:
+        fill(path, box, 1, start=n)
+        n += 1
+    middle = box.call("note", "middle", key="middle", at=when(n))
+    while files(path) < 20:
+        n += 1
+        fill(path, box, 1, start=n)
+    whole = sum(len(part) for part in k.parts(path))
+    where = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]
+    assert files(path) == 20 and whole > 110
+    assert where["first"] == [[first["id"], 1]] and where["middle"][0][0] == middle["id"] and 8 <= where["middle"][0][1] <= 10
+    for at, (key, told) in enumerate((("first", first), ("middle", middle))):
+        again, ran2, read = _cold(monkeypatch, "toolbox_roll_cold_%d" % at, path)
+        assert again.call("note", key, key=key, at=when(900)) == told and ran2 == []
+        monkeypatch.undo()
+        assert {name for name, _ in read} == {"log.json", "log.json.%d" % where[key][0][1]}
+        assert len(read) <= 8 and all(count <= 7 for _, count in read)  # so at most 56 records read, of more than 110
+    new, ran2, read = _cold(monkeypatch, "toolbox_roll_cold_new", path)
+    assert new.call("note", "new", key="never-used", at=when(901))["status"] == "done" and ran2 == ["new"]
+    monkeypatch.undo()
+    # no older file, but for the one this very call filled and left behind it
+    assert {name for name, _ in read} <= {"log.json", "log.json.20"} and len(read) <= 8 and all(count <= 7 for _, count in read)
+    assert k.audit(path, RULES)["ok"]
+
+
+def test_a_call_started_in_one_file_and_ended_in_a_later_one_is_told_whole_to_a_new_process(tmp_path, monkeypatch):
+    path, ran = new_log(tmp_path), []
+
+    def dies(args):
+        ran.append(args)
+        raise KeyboardInterrupt
+
+    tools = {"pay": {"fn": dies, "rule": "free"}}
+    with pytest.raises(KeyboardInterrupt):
+        t.toolbox(path, RULES, "agent:a", tools).call("pay", 7, key="p", at=when(0))
+    fill(path, box_with(path, []), 3, start=1)
+    started = files(path)
+    k.resolve(path, RULES, t.toolbox(path, RULES, "agent:a", tools).story("p")["id"], "person:ana", done="the money left", at=when(41))
+    fill(path, box_with(path, []), 6, start=50)
+    ended = k.gate.carried(k.load(path, rolled=True))["keys"]["agent:a"]["p"][0][1]
+    assert 1 < started <= ended < files(path) - 2
+    box, _, read = _cold(monkeypatch, "toolbox_roll_cold_started", path, tools)
+    story = box.call("pay", 7, key="p", at=when(90))
+    monkeypatch.undo()
+    assert story["status"] == "done" and story["resolved_by"] == "person:ana" and story["started_at"] == when(0)
+    assert story["asked_at"] == when(0) and story["ended_at"] == when(41) and ran == [7]
+    # the file it ended in, and back from there to the file that holds its start: the first
+    assert {name for name, _ in read} == {"log.json"} | {"log.json.%d" % n for n in range(1, ended + 1)}
+
+
+def test_a_key_a_machine_step_was_recorded_under_is_refused_for_a_call_on_a_rolled_log_as_on_one_file(tmp_path):
+    for name, limit in (("one.json", None), ("rolled.json", 4)):
+        path = str(tmp_path / name)
+        k.init(path, limit=limit)
+        rid = k.request(path, RULES, "agent:a", "event", "free", {"machine": "run", "n": 0, "event": "GO", "payload": None, "key": "k"}, at=when(0))
+        assert k.act(path, RULES, rid, lambda q: {"state": "s", "context": {}}, at=when(0))["ok"]
+        ran = []
+        box = box_with(path, ran)
+        fill(path, box, 3, start=1)
+        cold = fresh("toolbox_roll_shared_" + name[:3])
+        with pytest.raises(cold.ToolboxError, match="the key 'k' was already used for a different call"):
+            box_with(path, ran, mod=cold).call("note", 1, key="k", at=when(50))
+        assert 1 not in ran
+    assert files(str(tmp_path / "one.json")) == 1 and files(str(tmp_path / "rolled.json")) >= 3
+
+
+def _forge(path, change):
+    """Rewrite the carry record of the newest file and seal the file again."""
+    import json
+    with open(path, encoding="utf-8") as fh:
+        stored = json.load(fh)
+    change(stored["rolled"][0]["entry"]["detail"])
+    links, now = (), {}
+    for link in stored["rolled"]:  # a request of this file has a new id once the carry record has changed
+        detail = link["entry"]["detail"]
+        if isinstance(detail, dict) and detail.get("ref") in now:
+            detail["ref"] = now[detail["ref"]]
+        links = t._chain.append(links, link["entry"])
+        now[link["seal"]] = links[-1]["seal"]
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"rolled": list(links), "head": t._chain.head(links), "limit": stored["limit"]}, fh)
+
+
+def test_a_carry_record_that_names_the_wrong_file_for_a_key_stops_the_call(tmp_path):
+    """The toolbox believes the carry record, as every writer does; `audit` does not. A carry
+    record that names a file which does not hold the request is found at the first call."""
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    box.call("note", 1, key="k", at=when(0))
+    fill(path, box, 5, start=1)
+    assert files(path) >= 3
+    _forge(path, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2))
+    cold = fresh("toolbox_roll_forged")
+    with pytest.raises(cold.ToolboxError, match="does not hold the request .* the carry record names under a key"):
+        box_with(path, ran, mod=cold).call("note", 1, key="k", at=when(60))
+    assert ran.count(1) == 1
+    verdict = k.audit(path, RULES)
+    assert verdict["ok"] is False and "names another file than the one a request ended in" in verdict["reason"]
+
+
+def test_a_log_rolled_over_in_the_first_form_of_the_carry_record_is_refused(tmp_path):
+    path, ran = new_log(tmp_path, limit=6), []
+    box = box_with(path, ran)
+    fill(path, box, 4)
+    _forge(path, lambda d: (d.pop("keys"), d.pop("machines")))
+    for use in (lambda: box.call("note", 9, key="new", at=when(60)), lambda: box.story("fill-0"), box.stuck, box.history):
+        with pytest.raises(t.ToolboxError, match="carry record of the first form"):
+            use()
+    assert 9 not in ran
 
 
 # ---- kills ----
