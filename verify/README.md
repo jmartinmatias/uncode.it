@@ -23,9 +23,13 @@ A keeper whose log was given a limit goes on in a new file when the log is long
 - `<log>.1`, `<log>.2`, ... stand beside it, oldest first. `<log>.1` is `{"log": [...], "head"}`; the
   others are `{"rolled": [...], "head"}`. Copy them all together; you name only `<log>`.
 - A carry record is a record by `keeper`, what `carry`, rule `carry`, with in its detail
-  `{kind: "carry", file, from, records, open, finished, slips}`: the number of the file before, that
-  file's last stamp, how many records came before, every open request in full, every finished
-  request by its id under its rule and its ending, and the ids of the slips taken.
+  `{kind: "carry", file, from, records, open, finished, slips, keys, machines}`: the number of the
+  file before, that file's last stamp, how many records came before, every open request in full,
+  every finished request by its id under its rule and its ending, the ids of the slips taken, and
+  (since the afternoon of 7 Dec 2026) `keys: {who: {key: [[id, file], ...]}}`, the finished requests
+  asked with a text `data.key`, each with the number of the file it ended in, and
+  `machines: {who: {machine: {last, file, steps}}}`, for the requests that are done and have a text
+  `data.machine`: the id of the last, the number of its file, and how many there are.
 - `--head` is the last stamp of the newest file. It stands for all the files, because each first
   stamp seals a carry record that holds the last stamp of the file before.
 
@@ -40,10 +44,19 @@ the files it believes nothing. It refuses:
 | the files are not numbered in their order | `<log>.<n> is not file <n> of the log` |
 | the count of records before is wrong | `the carry record does not count the records before it rightly` |
 | the carry record is not the one the file before gives, with the rules | `the carry record ...`: claims a finished request the file before does not show, leaves one out, drops an open request, alters one, holds one nobody asked, names slips that were not taken |
+| under a key: a request the files before do not show, one left out, one with another file than the one it ended in, the right ones under another asker or key or in another order | `the carry record names under a key a request the files before it do not show (<id>)`, `... leaves out a request asked with a key (<id>)`, `... names another file than the one a request ended in (<id>: <named> for <right>)`, `... does not hold the keys of the files before it` |
+| a machine: left out, with a last step that is not its last, with another file for it, with a wrong count of steps, or one that made no step | `the carry record leaves out a machine of the files before it (last step <id>)`, `... names a last step of a machine that is not its last (<named> for <right>)`, `... names another file than the one the last step of a machine is in (<id>: <named> for <right>)`, `... does not count the steps of a machine rightly (<id>: <named> for <right>)`, `... holds a machine the files before it do not (last step <id>)` |
+| a carry record without `keys` and `machines`: the form of the morning of 7 Dec 2026 | `<log> starts with a carry record of the first form, without "keys" and "machines": no released keeper wrote that form, and this keeper does not read it` |
+| `keys` or `machines` not well formed: an empty asker, key or list, a file number that is not a whole number from 1 to the number of the file before, files of one key that go down, a machine with other names than `last`, `file`, `steps` | `<log> does not hold a log` |
 | a carry record that is not first in its file | `not a gate record` |
 | anything inside any file | as for a log in one file, with the file named |
 
 Its verdict counts the records of all files in `records` and adds `files`.
+
+The Go checker gives the same verdicts in the same words for `keys` and `machines`, the first
+form and the shape: `verify/selftest.py` forges each of them in a log of three files, seals the
+file again, and wants the Go checker and the Python checker to refuse alike (9 cases). Both
+call the `audit` of their keeper, which computes the two fields again from the file before.
 
 **The TypeScript and Go checkers do not read a log in several files yet.** They refuse the newest
 file whole ("cannot read a log"), so `verify.sh` answers "refused by typescript, go" for such a log
