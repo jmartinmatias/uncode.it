@@ -7,10 +7,11 @@ for its prefix and its fallback keeps it) are about `Uncode.L3.rMatch`. This run
 through Lean's interpreter (proofs/lean/diff/RouterDiff.lean), beside the router in Python,
 TypeScript and Go, with path routes (some parameters checked to be digits), a mounted router with
 or without its own fallback, a fallback or none, and paths with empty segments and trailing
-slashes. It checks which handler answers and with which parameters. Not a proof that the code is
-right: a check that they agree.
+slashes. It checks which handler answers and with which parameters. The router models in Rust and
+lunna (a handler there is its number, a check is "digits or anything") answer the same.
+Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/router_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/router_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 """
 import json
 import os
@@ -19,6 +20,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+from diff_common import rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -141,6 +144,41 @@ def run_python(cases, rm=None):
     return out
 
 
+def run_models(cases):
+    """The router models in Rust and lunna: a handler is its number, no function is called."""
+    out = {}
+    if shutil.which("cargo"):
+        printed = rust_example("uncode-level3", "router_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = [l.rstrip() for l in printed.split("\n")[:len(cases)]]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_rod", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "router.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    segs = lambda path: tuple(path[1:].split("/"))
+    number = lambda w: None if w == "-" else int(w)
+
+    def pattern(path):
+        return tuple(fn("par")(s[1:], s[0] == "#") if s and s[0] in "@#" else fn("lit")(s) for s in segs(path))
+
+    rows = []
+    for c in cases:
+        routes = []
+        for r in c["routes"]:
+            w = r.split(" ")
+            if w[0] == "p":
+                routes.append(fn("path")(pattern(w[2]), int(w[1])))
+            else:
+                subs = [x.split("=") for x in (w[3].split(",") if len(w) > 3 and w[3] else [])]
+                routes.append(fn("mount")(segs(w[1]), tuple(fn("path")(pattern(q), int(h)) for h, q in subs), number(w[2])))
+        lunna.STEPS[0] = 0
+        m = fn("r_match")(tuple(routes), number(c["fallback"]), segs(c["input"]))
+        rows.append("none" if m is None else said(m["h"], {q.a: q.b for q in m["params"]}))
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     out = subprocess.run(cmd, cwd=cwd, input=json.dumps([parse_routes(c) for c in cases]), capture_output=True, text=True, timeout=1800)
     if out.returncode != 0:
@@ -158,13 +196,15 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "router_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "router_diff_go"), cases)
+    models = run_models(cases)
+    langs.update(models)
     bad = 0
     hits = sum(1 for r in lean if r != "none")
     for lang, got in langs.items():
         got = [g.rstrip() for g in got]
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d answered by a route or a fallback)" % (lang, n - len(diffs), n, hits))
+        print("%-14s %d of %d cases agree with the Lean definition (%d answered by a route or a fallback%s)" % (lang, n - len(diffs), n, hits, "; a handler is its number" if lang in models else ""))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
