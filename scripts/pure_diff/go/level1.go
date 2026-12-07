@@ -119,6 +119,9 @@ func level1(key string, w []string) any {
 	case "pipe pipe":
 		fs, r := takeList(w)
 		return pipe.PipeTyped(mapped(fs, unary)...)(num(r[0]))
+	case "pipe failing":
+		fs, r := takeList(w)
+		return outcome(pipe.TryPipe(mapped(fs, failing)...)(num(r[0])))
 	case "if-then ifThen":
 		v, _ := ifthen.IfThen(test(w[0]), unary(w[1]), unary(w[2]))(num(w[3]))
 		return v

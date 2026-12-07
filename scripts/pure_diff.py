@@ -441,7 +441,7 @@ brick("clone", 0, ["L0.clone"],
       "clone(xs), then xs.push(99)", "clone.Clone(xs), then xs[0] changed", "clone::clone(&xs)")
 
 # is-type: the Lean model has whole numbers only and an object without fields. Cases: every one of
-# the eight kinds, nested up to 3 deep. lunna's is_type file has no is_nothing_type.
+# the eight kinds, nested up to 3 deep.
 brick("is-type", 0, ["L0.isType", "L0.isNumber", "L0.isNothingType"],
       lambda rng: [rng.choice(["type", "type", "number", "nothing"])] + r_value(rng, 3, "NisTFfPLO"),
       by_form({"type": lambda w: py(0, "is_type").is_type(read_value(w, PY_VALUE)[0]),
@@ -449,10 +449,9 @@ brick("is-type", 0, ["L0.isType", "L0.isNumber", "L0.isNothingType"],
                "nothing": lambda w: py(0, "is_type").is_nothing_type(read_value(w, PY_VALUE)[0])}),
       by_form({"type": lambda w: lu(0, "is_type", "is_type")(read_value(w, LU_VALUE)[0]),
                "number": lambda w: lu(0, "is_type", "is_number")(read_value(w, LU_VALUE)[0]),
-               "nothing": lambda w: "-"}),
+               "nothing": lambda w: lu(0, "is_type", "is_nothing_type")(read_value(w, LU_VALUE)[0])}),
       "isType(v), isNumber(v), isNothingType(v)", "istype.IsType(v), istype.IsNumber(v), istype.IsNothingType(v)",
-      "is_type::is_type(&v), is_type::is_number(&v), is_type::is_nothing_type(&v)",
-      missing={"lunna": ["nothing"]})
+      "is_type::is_type(&v), is_type::is_number(&v), is_type::is_nothing_type(&v)")
 
 # equals: `equals` on two numbers, NaN among them (Lean: specEq), and `deep` on nested data
 # (Lean: deepEq). Common ground: whole numbers and NaN (no -0, no fractions, no numbers past
@@ -649,9 +648,8 @@ brick("pipe", 1, ["L1.pipe", "L1.pipeE"],
                "failing": lambda w: outcome(lambda: py(1, "pipe").pipe(*[failing(f) for f in take_list(w)[0]])(int(w[-1])))}),
       by_form({"pipe": lambda w: lcall(lu(1, "pipe", "pipe")(tuple(l_unary(f) for f in take_list(w)[0])), int(w[-1])),
                "failing": lambda w: outcome(lambda: lcall(lu(1, "pipe", "pipe")(tuple(l_failing(f) for f in take_list(w)[0])), int(w[-1])))}),
-      "pipe(...fns)(x)", "pipe.PipeTyped(fns...)(x); Go has no pipe of steps that give an error",
-      "pipe::pipe(steps)(x), pipe::try_pipe(steps)(x)",
-      missing={"go": ["failing"]})
+      "pipe(...fns)(x)", "pipe.PipeTyped(fns...)(x), pipe.TryPipe(steps...)(x)",
+      "pipe::pipe(steps)(x), pipe::try_pipe(steps)(x)")
 
 brick("if-then", 1, ["L1.ifThen", "L1.ifThenOnly"],
       lambda rng: pick(rng, {"ifThen": lambda r: [r_test(r), r_unary(r), r_unary(r), num(r)],
@@ -863,8 +861,8 @@ brick("result", 2, ["L2.Res.isOk", "L2.Res.map", "L2.Res.mapErr", "L2.Res.flatMa
       "result::is_ok, map, map_err, flat_map, flat_map_err, fold, unwrap_or, all")
 
 # option: an option of a number. flatMap's function gives some(f x) when the test holds, none
-# otherwise. `nullable` is from_nullable then is_some and to_nullable; Go has no from_nullable
-# (a Go value is never "null" by itself); the lunna file has no equals (lunna's == compares options).
+# otherwise. `nullable` is from_nullable then is_some and to_nullable (in Go the value that may
+# be null is a pointer). lunna answers with equals and with equals_by given the sameness of numbers.
 brick("option", 2, ["Option.map", "Option.bind", "Option.filter", "Option.getD", "Option.elim", "L2.optEq", "L2.fromNullable",
                     "L2.toNullable"],
       lambda rng: pick(rng, {"map": lambda r: [r_opt(r), r_unary(r)], "flatMap": lambda r: [r_opt(r), r_test(r), r_unary(r)],
@@ -887,16 +885,17 @@ brick("option", 2, ["Option.map", "Option.bind", "Option.filter", "Option.getD",
                "filter": lambda w: show_lu_opt(lu(2, "option", "ofilter")(lu_opt(w[0]), l_test(w[1]))),
                "unwrapOr": lambda w: lu(2, "option", "unwrap_or")(lu_opt(w[0]), int(w[1])),
                "fold": lambda w: lu(2, "option", "ofold")(lu_opt(w[0]), int(w[1]), l_unary(w[2])),
-               "equals": lambda w: "-",
+               "equals": lambda w: (lambda a, b: a if a == b else "equals: %s, equals_by: %s" % (a, b))(
+                   lu(2, "option", "equals")(lu_opt(w[0]), lu_opt(w[1])),
+                   lu(2, "option", "equals_by")(lf(lambda a, b: a == b, 2), lu_opt(w[0]), lu_opt(w[1]))),
                "nullable": lambda w: (lambda o: "%s %s" % (show(lu(2, "option", "is_some")(o)), show(lu(2, "option", "to_nullable")(o))))(
                    lu(2, "option", "from_nullable")(to_opt(w[0])))}),
       "map, flatMap, filter, unwrapOr, fold, equals, fromNullable and toNullable of the option brick",
-      "option.Map, FlatMap, Filter, UnwrapOr, Fold, Equals",
-      "option::map, flat_map, filter, unwrap_or, fold, equals, from_nullable and to_nullable",
-      missing={"go": ["nullable"], "lunna": ["equals"]})
+      "option.Map, FlatMap, Filter, UnwrapOr, Fold, Equals, FromNullable and ToNullable",
+      "option::map, flat_map, filter, unwrap_or, fold, equals, from_nullable and to_nullable")
 
 # list: the persistent list, made from and read back as a plain list of numbers. The lunna file
-# has append, reverse and list_eq; map, filter, fold and length are lunna's own built-ins there.
+# gives the spec's names to lunna's own lists (lmap, lfilter, lfold, length beside append, reverse, list_eq).
 brick("list", 2, ["List.append", "List.reverse", "List.map", "List.filter", "List.foldl", "List.length", "L2.listEq"],
       lambda rng: pick(rng, {"append": lambda r: r_list(r, num, 0, 4) + r_list(r, num, 0, 4), "reverse": lambda r: r_list(r),
                              "map": lambda r: [r_unary(r)] + r_list(r), "filter": lambda r: [r_test(r)] + r_list(r),
@@ -911,12 +910,14 @@ brick("list", 2, ["List.append", "List.reverse", "List.map", "List.filter", "Lis
                "equals": lambda w: (lambda m, ab: m.equals(m.from_python(ab[0]), m.from_python(ab[1])))(py(2, "list"), two_lists(w))}),
       by_form({"append": lambda w: (lambda ab: lu(2, "list", "append")(tuple(ab[0]), tuple(ab[1])))(two_lists(w)),
                "reverse": lambda w: lu(2, "list", "reverse")(tuple(ints_of(take_list(w)[0]))),
-               "map": lambda w: "-", "filter": lambda w: "-", "fold": lambda w: "-", "length": lambda w: "-",
+               "map": lambda w: lu(2, "list", "lmap")(tuple(ints_of(take_list(w[1:])[0])), l_unary(w[0])),
+               "filter": lambda w: lu(2, "list", "lfilter")(tuple(ints_of(take_list(w[1:])[0])), l_test(w[0])),
+               "fold": lambda w: lu(2, "list", "lfold")(tuple(ints_of(take_list(w[2:])[0])), int(w[1]), l_binary(w[0])),
+               "length": lambda w: lu(2, "list", "length")(tuple(ints_of(take_list(w)[0]))),
                "equals": lambda w: (lambda ab: lu(2, "list", "list_eq")(lf(lambda a, b: a == b, 2), tuple(ab[0]), tuple(ab[1])))(two_lists(w))}),
       "toArray of append, reverse, map, filter; fold, length, equals, on fromArray(xs)",
       "list.ToSlice of Append, Reverse, Map, Filter; Fold, Length, EqualsCmp, on list.FromSlice(xs)",
-      "List::from_vec(xs) .append, .reverse, .map, .filter, .fold, .length, .equals_by",
-      missing={"lunna": ["map", "filter", "fold", "length"]})
+      "List::from_vec(xs) .append, .reverse, .map, .filter, .fold, .length, .equals_by")
 
 
 def py_walk(w):

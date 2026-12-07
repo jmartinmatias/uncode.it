@@ -130,6 +130,18 @@ func level2(key string, w []string) any {
 		return option.Fold(toOption(w[0]), func() int { return num(w[1]) }, unary(w[2]))
 	case "option equals":
 		return option.Equals(toOption(w[0]), toOption(w[1]))
+	case "option nullable":
+		var p *int
+		if w[0] != "none" {
+			n := num(w[0])
+			p = &n
+		}
+		o := option.FromNullable(p)
+		back := "none"
+		if q := option.ToNullable(o); q != nil {
+			back = show(*q)
+		}
+		return fmt.Sprintf("%t %s", option.IsSome(o), back)
 	case "list append":
 		a, r := takeList(w)
 		b, _ := takeList(r)
