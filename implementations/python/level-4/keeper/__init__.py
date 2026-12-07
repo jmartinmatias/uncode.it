@@ -892,11 +892,28 @@ def submit(inbox: str, who: str, what: str, rule: str, data: Any = None, at: Opt
         raise KeeperError("keeper: " + TOO_LARGE)
     target = os.path.join(inbox, sid[:16] + ".json")
     try:
-        os.makedirs(inbox, exist_ok=True)
+        _make_dirs(inbox)
         _write_new(target, text)  # not through a link (29 Nov 2026)
     except OSError as err:
         raise KeeperError(f"keeper: cannot write a slip into {inbox}: {err.strerror or err}")
     return sid
+
+
+def _make_dirs(folder: str) -> None:
+    """Make folder, and the folders above it that are missing. (8 Dec 2026: a new inbox was not
+    put on disk: the folder above it was not synced, so a power cut could take a first slip
+    together with its inbox. Now the folder above each folder made here is synced, under the
+    rule of _sync_dir, before anything is written into the new one.)"""
+    made, at = [], folder
+    while at and not os.path.lexists(at):
+        made.append(at)
+        above = os.path.dirname(at)
+        if above == at:
+            break
+        at = above
+    os.makedirs(folder, exist_ok=True)
+    for new in reversed(made):
+        _settle(f"the new folder {new}", os.path.dirname(new))
 
 
 def _no_constant(name: str):

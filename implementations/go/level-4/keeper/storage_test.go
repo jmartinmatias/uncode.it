@@ -407,3 +407,64 @@ func TestAnOutcomeThatIsNotKnownToSurviveIsSaidSo(t *testing.T) {
 		t.Fatalf("%v %v", err, q.Status)
 	}
 }
+
+// ---- a new inbox (8 Dec 2026) ----
+// Until then Submit made a missing inbox and did not sync the folder above it: a power cut could
+// take a first slip together with its inbox.
+func TestSubmitSyncsTheFolderAboveEachFolderItMakesBeforeItWritesTheSlip(t *testing.T) {
+	dir := t.TempDir()
+	inbox := filepath.Join(dir, "a", "b", "inbox")
+	folders := []string{dir, filepath.Join(dir, "a"), filepath.Join(dir, "a", "b"), inbox}
+	var synced []string
+	real := syncFile
+	syncFile = func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if st.IsDir() {
+			for _, name := range folders {
+				if other, err := os.Stat(name); err == nil && os.SameFile(st, other) {
+					synced = append(synced, "."+strings.TrimPrefix(name, dir))
+				}
+			}
+		} else {
+			entries, _ := os.ReadDir(inbox)
+			synced = append(synced, fmt.Sprintf("file %d", len(entries))) // how many names the inbox holds when the slip is synced
+		}
+		return real(f)
+	}
+	defer func() { syncFile = real }()
+	if _, err := Submit(inbox, "agent:a", "note", "notes", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(synced, ","); got != ".,./a,./a/b,file 1,./a/b/inbox" {
+		t.Fatalf("a new inbox: synced %s", got)
+	}
+	synced = nil
+	if _, err := Submit(inbox, "agent:a", "another", "notes", nil); err != nil { // the inbox is there: nothing above it is synced
+		t.Fatal(err)
+	}
+	if got := strings.Join(synced, ","); got != "file 2,./a/b/inbox" || len(Slips(inbox)) != 2 {
+		t.Fatalf("an inbox that is there: synced %s", got)
+	}
+}
+
+func TestWhenTheFolderAboveANewInboxCannotBeSyncedSubmitSaysSoAndWritesNoSlip(t *testing.T) {
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	_, stop := folderSyncAnswers(t, syscall.EIO)
+	_, err := Submit(inbox, "agent:a", "note", "notes", nil)
+	stop()
+	if entries, _ := os.ReadDir(inbox); !inPlaceSaid(err) || !strings.Contains(err.Error(), "the new folder") || len(entries) != 0 {
+		t.Fatalf("%v, %d names in the inbox", err, len(entries))
+	}
+	if err := os.Remove(inbox); err != nil {
+		t.Fatal(err)
+	}
+	calls, stop := folderSyncAnswers(t, syscall.EINVAL) // a system that cannot sync a folder: silence
+	_, err = Submit(inbox, "agent:a", "note", "notes", nil)
+	stop()
+	if err != nil || *calls != 2 || len(Slips(inbox)) != 1 {
+		t.Fatalf("%v, %d folder syncs", err, *calls)
+	}
+}

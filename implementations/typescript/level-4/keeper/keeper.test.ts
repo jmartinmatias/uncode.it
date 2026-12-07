@@ -728,7 +728,8 @@ test('K11 (i): the folder is synced after a rename, and slips and notes are sync
     ingest(p, RULES, inbox, () => 'not today', T[1]); seen.push(synced.join()); synced = [];
     init(p + '.second'); seen.push(synced.join());
   } finally { disk.fsyncSync = realSync; }
-  return seen.join(' | ') === 'file,folder | file,folder | file,folder,file,folder | file,folder';
+  // (8 Dec 2026: the inbox is new, so the folder above it is synced first.)
+  return seen.join(' | ') === 'file,folder | folder,file,folder | file,folder,file,folder | file,folder';
 });
 // A folder sync that fails (8 Dec 2026). The rule (specs/level-neg2/STORAGE.md): a failure of the
 // sync of a folder is an error and the save does not return as done; only a system that cannot
@@ -826,6 +827,32 @@ test('storage: an outcome that is not known to survive is said so', () => {
   folderSyncAnswers('EIO', () => { said = why(() => act(p, RULES, rid, () => { ran++; return 'sent'; }, T[1])); }, [1]);
   return inPlaceSaid(said) && said.includes('the effect ran and its outcome is in the log') && !said.includes('not recorded')
     && ran === 1 && find(p, RULES, rid).status === 'done' && beside(p) === 'log.json';
+});
+// A new inbox (8 Dec 2026). Until then submit made a missing inbox and did not sync the folder
+// above it: a power cut could take a first slip together with its inbox.
+test('storage: submit syncs the folder above each folder it makes, before it writes the slip', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keeper-')), inbox = join(dir, 'a', 'b', 'inbox'), realSync = disk.fsyncSync;
+  let synced: string[] = [];
+  const named = (fd: number): string => {
+    const st = fstatSync(fd);
+    if (!st.isDirectory()) return `file ${readdirSync(inbox).length}`; // how many names the inbox holds when the slip is synced
+    return [dir, join(dir, 'a'), join(dir, 'a', 'b'), inbox].find((f) => existsSync(f) && statSync(f).ino === st.ino)?.slice(dir.length) || '.';
+  };
+  disk.fsyncSync = (fd: number): void => { synced.push(named(fd)); realSync(fd); };
+  const seen: string[] = [];
+  try {
+    submit(inbox, 'agent:a', 'note', 'notes', null, T[0]); seen.push(synced.join()); synced = [];
+    submit(inbox, 'agent:a', 'another', 'notes', null, T[0]); seen.push(synced.join()); // the inbox is there: nothing above it is synced
+  } finally { disk.fsyncSync = realSync; }
+  return seen.join(' | ') === '.,/a,/a/b,file 1,/a/b/inbox | file 2,/a/b/inbox' && slips(inbox).length === 2;
+});
+test('storage: when the folder above a new inbox cannot be synced, submit says so and writes no slip', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'keeper-')), inbox = join(dir, 'inbox');
+  let said = '';
+  folderSyncAnswers('EIO', () => { said = why(() => submit(inbox, 'agent:a', 'note', 'notes', null, T[0])); });
+  const empty = readdirSync(inbox).length === 0;
+  const calls = folderSyncAnswers('EINVAL', () => { rmSync(inbox, { recursive: true }); submit(inbox, 'agent:a', 'note', 'notes', null, T[0]); });
+  return inPlaceSaid(said) && said.includes('the new folder') && empty && calls === 2 && slips(inbox).length === 1;
 });
 test('K11 (ii): a save keeps the mode of the log', () => {
   // Until 6 Dec 2026 a log its owner had made 0600 was 0644 after the next save.

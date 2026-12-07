@@ -358,3 +358,39 @@ k.keygen(sys.argv[2])
         left = [n for n in os.listdir(folder) if n != "ana.key"]
         # a keygen killed before it removed its own file leaves it, 0600; it is never the key file
         assert len(left) <= 1 and all(n.startswith("ana.key.new.") and stat.S_IMODE(os.stat(folder / n).st_mode) == 0o600 for n in left)
+
+
+# ---- a new inbox (8 Dec 2026) ----
+def test_submit_syncs_the_folder_above_each_folder_it_makes_before_it_writes_the_slip(tmp_path, monkeypatch):
+    """Until 8 Dec 2026 submit made a missing inbox and did not sync the folder above it: a
+    power cut could take a first slip together with its inbox."""
+    inbox, synced, real = tmp_path / "a" / "b" / "inbox", [], os.fsync
+    folders = [tmp_path, tmp_path / "a", tmp_path / "a" / "b", inbox]
+
+    def fsync(fd):
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            synced.extend(str(f)[len(str(tmp_path)):] or "." for f in folders if f.exists() and f.stat().st_ino == st.st_ino)
+        else:
+            synced.append("file %d" % len(os.listdir(inbox)))  # how many names the inbox holds when the slip is synced
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    k.submit(str(inbox), "agent:a", "note", "notes")
+    assert synced == [".", "/a", "/a/b", "file 1", "/a/b/inbox"]
+    del synced[:]
+    k.submit(str(inbox), "agent:a", "another", "notes")  # the inbox is there: nothing above it is synced
+    assert synced == ["file 2", "/a/b/inbox"] and len(k.slips(str(inbox))) == 2
+
+
+def test_when_the_folder_above_a_new_inbox_cannot_be_synced_submit_says_so_and_writes_no_slip(tmp_path, monkeypatch):
+    inbox = str(tmp_path / "inbox")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.submit(inbox, "agent:a", "note", "notes")
+        assert _in_place(err) and "the new folder" in str(err.value) and os.listdir(inbox) == []
+    os.rmdir(inbox)
+    calls = _folder_sync_answers(monkeypatch, errno.EINVAL)  # a system that cannot sync a folder: silence
+    k.submit(inbox, "agent:a", "note", "notes")
+    assert len(calls) == 2 and len(k.slips(inbox)) == 1

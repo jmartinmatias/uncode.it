@@ -1170,7 +1170,7 @@ func Submit(inbox, who, what, rule string, data any, at ...string) (string, erro
 		return "", errors.New("keeper: " + tooLarge)
 	}
 	target := filepath.Join(inbox, id[:16]+".json")
-	err = os.MkdirAll(inbox, 0o755)
+	err = makeDirs(inbox)
 	if err == nil {
 		err = writeNew(target, append(body, '\n')) // not through a link (29 Nov 2026)
 	}
@@ -1181,6 +1181,34 @@ func Submit(inbox, who, what, rule string, data any, at ...string) (string, erro
 		return "", fmt.Errorf("keeper: cannot write a slip into %s: %v", inbox, err)
 	}
 	return id, nil
+}
+
+// makeDirs makes dir, and the folders above it that are missing. (8 Dec 2026: a new inbox was not
+// put on disk: the folder above it was not synced, so a power cut could take a first slip together
+// with its inbox. Now the folder above each folder made here is synced, under the rule of syncDir,
+// before anything is written into the new one.)
+func makeDirs(dir string) error {
+	var made []string
+	for at := dir; at != ""; {
+		if _, err := os.Lstat(at); err == nil {
+			break
+		}
+		made = append(made, at)
+		above := filepath.Dir(at)
+		if above == at {
+			break
+		}
+		at = above
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for i := len(made) - 1; i >= 0; i-- {
+		if err := settle("the new folder "+made[i], filepath.Dir(made[i])); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Slips lists the slips waiting in the inbox, in name order.

@@ -441,3 +441,17 @@ the folder sync fails (under the rule above) the new key file is removed and `ke
 Two things this changes: the folder of the key file must allow hard links, as the folder of a log
 already must; and a `keygen` killed between the link and the removal of its own file leaves that
 file, holding the secret with mode 0600, beside the key file.
+
+**A new inbox is put on disk.** `submit` makes the inbox when it is missing. It synced the inbox
+after writing the slip and not the folder above the inbox, so a power cut could take the first
+slip together with its inbox after `submit` had returned. Now the folder above each folder that
+`submit` made is synced before the slip is written, under the rule above. When that sync fails
+`submit` raises the error ("the new folder ... is in place, but ...") and writes no slip; the
+empty inbox stays.
+
+Three existing tests were changed, one in each language, for this fix alone: Python
+`test_the_folder_is_synced_after_a_rename_and_slips_and_notes_are_synced`, TypeScript "K11 (i): the
+folder is synced after a rename, and slips and notes are synced" and Go
+`TestTheFolderIsSyncedAfterARenameAndSlipsAndNotesAreSynced`. Each counts the syncs of a `submit`
+into an inbox that does not exist yet and expected "file, folder". It now expects "folder, file,
+folder": the folder above the new inbox, the slip, the inbox.

@@ -193,6 +193,22 @@ function writeNew(target: string, text: string): void {
   settle(`the file ${target}`, dirname(target));
 }
 
+/** Make dir, and the folders above it that are missing. (8 Dec 2026: a new inbox was not put on
+ *  disk: the folder above it was not synced, so a power cut could take a first slip together with
+ *  its inbox. Now the folder above each folder made here is synced, under the rule of syncDir,
+ *  before anything is written into the new one.) */
+function makeDirs(dir: string): void {
+  const made: string[] = [];
+  for (let at = dir; at; ) {
+    try { lstatSync(at); break; } catch { made.push(at); }
+    const above = dirname(at);
+    if (above === at) break;
+    at = above;
+  }
+  mkdirSync(dir, { recursive: true });
+  for (const fresh of made.reverse()) settle(`the new folder ${fresh}`, dirname(fresh));
+}
+
 function writeTo(file: string, log: Chain, mode?: number): void {
   const fd = openSync(file, 'wx'); // a new file, never through a link
   try {
@@ -805,7 +821,7 @@ export function submit(inbox: string, who: string, what: string, rule: string, d
   if (Buffer.byteLength(text, 'utf8') > MAX_SLIP_BYTES) throw new KeeperError('keeper: ' + TOO_LARGE);
   const target = join(inbox, id.slice(0, 16) + '.json');
   try {
-    mkdirSync(inbox, { recursive: true });
+    makeDirs(inbox);
     writeNew(target, text); // not through a link (29 Nov 2026)
   } catch (e) {
     if (inPlaceTrouble.has(e as object)) throw e;
