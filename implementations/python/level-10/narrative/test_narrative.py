@@ -82,6 +82,13 @@ class TestChronicle:
         n.chronicle(milestone('e1', 1))
         assert heard == ['e1']
 
+    def test_a_whole_number_too_large_for_a_float_is_a_time(self):
+        n = Narrative(Config(chapter_min_events=1))
+        n.chronicle(shift('far', 10 ** 400))
+        n.chronicle(milestone('near', 1.5))
+        assert ids_of(n) == [['near'], ['far']]
+        assert n.generate_report('r', 0, 10 ** 401).events_reviewed == 2
+
     def test_an_event_cannot_be_changed(self):
         e = milestone('e1', 1)
         with pytest.raises(Exception):

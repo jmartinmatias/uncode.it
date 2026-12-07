@@ -144,7 +144,10 @@ def _blank(text: Any) -> bool:
 
 def _number(value: Any) -> bool:
     """A number that is not a truth value, not infinite and not NaN."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool):
+        return False
+    # a whole number is finite however large; math.isfinite would fail on one too large for a float
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
 
 
 def _fold(text: str) -> str:
