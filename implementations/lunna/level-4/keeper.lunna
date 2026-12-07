@@ -138,7 +138,7 @@ test "with the lock, both records are there" = schedule(disk0(), [true, false, t
 test "without the lock an update is lost" = let d = free_b(free_a(free_b(free_a(disk0())))) in d.a == 3 && d.b == 3 && d.file == 1
 law now_never_before_the_last_record(last: Int, clock: Int) = last <= k_now(last, clock) proved "keeper_now_never_before_the_last_record"
 law now_is_the_clock_when_it_runs_forward(last: Int, more: Int) = k_now(last, last + nat(more)) == last + nat(more) proved "keeper_now_is_the_clock_when_it_runs_forward"
-law times_never_go_back(last: Int, clocks: List) = let cs = map(clocks, c => if type(c) == "int" then c else 0) in sorted(k_stamps(last, cs)) proved "keeper_times_never_go_back"
+law times_never_go_back(last: Int, clocks: List) = let cs = map(clocks, c => if type(c) == "number" then c else 0) in sorted(k_stamps(last, cs)) proved "keeper_times_never_go_back"
 law ingest_only_appends(log: List, inbox: List) = take(k_ingest(log, inbox), len(log)) == log proved "keeper_ingest_only_appends"
 law ingest_takes_every_slip(log: List, inbox: List) = all(inbox, s => has(k_ingest(log, inbox), s)) proved "keeper_ingest_takes_every_slip"
 law ingest_adds_nothing_else(log: List, inbox: List) = all(k_ingest(log, inbox), s => has(log, s) || has(inbox, s)) proved "keeper_ingest_adds_nothing_else"
