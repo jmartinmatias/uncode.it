@@ -13,6 +13,9 @@ fn unwrap_or(o, d) = if o.some then o.value else d
 fn unwrap(o) = if o.some then o.value else fail("Called unwrap on None")
 fn from_nullable(v) = if v == nothing then none else some(v)
 fn to_nullable(o) = if o.some then o.value else nothing
+# equals: lunna's == already compares options; equals_by takes the comparison for the values.
+fn equals(a, b) = a == b
+fn equals_by(eq, a, b) = if a.some && b.some then eq(a.value, b.value) else !a.some && !b.some
 # The "some" that scenario S9 once asked for: it turns nothing into none.
 fn some_collapsing(v) = from_nullable(v)
 # An option made from two numbers, so that laws see values and nothing alike.
@@ -32,6 +35,7 @@ test "S11: fold picks the case" = ofold(some(42), 0, x => x + 1) == 43 && ofold(
 test "S13: chaining" = unwrap_or(omap(omap(some(5), x => x + 1), x => x * 2), 0) == 12 && unwrap_or(omap(omap(none, boom), boom), 0) == 0
 test "S14: none equals none" = none == none && some(1) != none
 test "unwrap fails on none" = try(() => unwrap(none), e => e) == "Called unwrap on None" && unwrap(some(7)) == 7
+test "equals: by lunna's own sameness, or by a comparison handed in" = equals(some(5), some(5)) && !equals(some(5), some(6)) && equals(none, none) && !equals(some(5), none) && !equals(none, some(5)) && equals(some(some(1)), some(some(1))) && !equals(some(some(1)), some(none)) && equals_by((a, b) => a % 2 == b % 2, some(1), some(3)) && !equals_by((a, b) => true, some(1), none) && !equals_by((a, b) => true, none, some(1)) && equals_by((a, b) => fail("called"), none, none) && !equals_by((a, b) => false, some(1), some(1))
 law some_or_none_never_both(n: Int, v: Any) = is_some(pick(n, v)) == !is_none(pick(n, v)) proved "option_some_or_none_not_both"
 law map_with_identity_changes_nothing(n: Int, v: Any) = omap(pick(n, v), x => x) == pick(n, v) proved "option_map_identity"
 law two_maps_are_one(n: Int, x: Int, f: Fn, g: Fn) = omap(omap(pick(n, x), f), g) == omap(pick(n, x), y => g(f(y))) proved "option_map_composes"
