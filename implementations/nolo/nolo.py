@@ -97,6 +97,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -156,6 +157,34 @@ def sync_dir(folder):
             raise
     finally:
         os.close(fd)
+
+
+def write_file(path, text):
+    """Put text at path in the four steps of a save: a new file beside it, synced, renamed to the
+    name, the folder synced. (8 Dec 2026: `format` and `edit` wrote over the source file itself,
+    so a crash while they wrote could leave it cut.) The new file gets the mode of the old one.
+    A path that is a link is followed, as before: the file it points to is the one replaced."""
+    real = os.path.realpath(path) if os.path.islink(path) else path
+    try:
+        mode = stat.S_IMODE(os.stat(real).st_mode)
+    except OSError:
+        mode = None
+    tmp = f"{real}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+    try:
+        with open(tmp, "x", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            if mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    settle(real)
 
 
 def in_place(message):
@@ -1258,8 +1287,7 @@ def cmd_format(paths, check):
         if out != text:
             changed.append(os.path.relpath(f))
             if not check:
-                with open(f, "w", encoding="utf-8") as fh:
-                    fh.write(out)
+                write_file(f, out)
     return files, changed
 
 
@@ -1438,15 +1466,13 @@ def cmd_edit(path, ops_text, verify, model):
     _, items = formatted(before, path)
     done = apply_ops(items, ops)
     after, _ = formatted(render(items), path)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(after)
+    write_file(path, after)
     out = {"ok": True, "file": os.path.relpath(path), "changes": done, "verified": False}
     if verify:
         result = cmd_test(Source(path), model, False)
         out["verified"] = True
         if result["failures"]:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(before)
+            write_file(path, before)
             out.update(ok=False, reverted=True, failures=[lunna.describe(f) for f in result["failures"]])
     return out
 

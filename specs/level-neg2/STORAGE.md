@@ -20,6 +20,7 @@ tests named "storage:" in `keeper.test.ts` (TypeScript), each in the keeper's fo
 | keeper, slips and refused notes | one file each | `_write_new`, `writeNew` |
 | nolo, the lock file | the frozen code of each intent | `save` in `implementations/nolo/nolo.py` |
 | keeper (Python) and nolo, a new key file | the secret key of `keygen` | `keygen`, `cmd_keygen` |
+| nolo, a source file | the text `format` and `edit` put back | `write_file` in `implementations/nolo/nolo.py` |
 
 Each of these saves in four steps:
 
@@ -69,6 +70,7 @@ not known to survive a power cut". What each caller does with it:
 | nolo, saving "started" before a command of an effect | the command is not run; the lock file says started, and a person resolves it |
 | nolo, saving the outcome of an effect | the error says the command ran and its outcome is in the lock file |
 | nolo, every other save of the lock file | the error is printed and the command ends with code 1 |
+| nolo `format`, `edit` | the error is printed and the command ends with code 1; the source holds the new text, and `edit` has not checked it against the laws |
 
 ## What is assumed of the disk and the operating system
 
@@ -150,7 +152,6 @@ writes, and uncode has neither.
 - Two saves at once to the same name. The model has one writer. The keeper's lock keeps writers apart (`keeper_lock_*` in `Level4.lean`).
 - A crash of the machine while a second machine reads the same folder.
 - Who may write to the folder. A program that can write there can replace the named file whatever the keeper does.
-- Files that are written with no temporary file. These are outside the contract, and a crash can cut them: the source file that `nolo format` and `nolo edit` rewrite.
 - A new inbox folder. `submit` makes the inbox when it is missing and syncs the inbox, not the folder above it. A crash can lose a first slip together with its new inbox.
 
 ## Fixed 8 Dec 2026
@@ -160,6 +161,8 @@ this day.
 
 - A folder sync that failed was dropped, and the save returned as done (keeper in the three languages, nolo). Now the rule of "A folder sync that fails".
 - `keygen` wrote the secret key straight into the key file, with no sync (keeper in Python, nolo; the TypeScript and Go keepers make no key file). A power cut could leave a key file that was empty or cut, which no later `keygen` replaces. Now the four steps, with a link in place of the rename, so a key file that exists is still never replaced, and the new file is readable by its owner only from the moment it is made. When the folder sync fails the new key file is removed and no key is made: nobody had seen its public key.
+
+- `nolo format` and `nolo edit` wrote over the source file itself. A crash while they wrote could leave the source cut. Now both write through `write_file`, the four steps. The new file gets the mode of the old one. A source path that is a symbolic link is followed, as before: the file it points to is replaced and the link stays. What changes: the source is a new file after each rewrite, so another hard link to the old one keeps the old text, and the file belongs to whoever ran nolo. When `edit` finds that its change breaks a law it puts the old text back through the same four steps.
 
 ## The rest of level −2
 
