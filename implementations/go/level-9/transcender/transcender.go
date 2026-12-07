@@ -1,18 +1,22 @@
-// Package transcender provides cross-domain application — the Level 9
-// emergence primitive that analyzes domain structures, decomposes them
-// into transferable components, and maps solutions from one domain onto
-// another to produce emergent cross-domain applications.
+// Package transcender takes the description of a domain that need not be
+// software (its concepts and what each builds on) and gives its structure:
+// the concepts in layers, each layer building only on the layers below it;
+// the concepts no layer can be given to, because they build on each other in
+// a circle; the software primitive nearest to each concept; and one spec item
+// for each layered concept.
 //
-// Composes from:
-//   - L8 observer patterns (multi-domain awareness)
-//   - L8 discoverer patterns (gap-to-solution mapping)
-//   - L7 federation patterns (domain bridging)
-//   - L5 agent patterns (transfer intelligence)
-//   - L2 matcher patterns (structural decomposition)
+// Rewritten 7 Dec 2026 to the one design of the three languages
+// (specs/level-9/transcender/SPEC.md). Until then this package was another
+// brick: it compared the elements of two or more domains with each other and
+// had no layers at all.
+//
+// The rules are proved in Lean on a small model
+// (proofs/lean/Uncode/Level9.lean, transcender_*). This code is tested against
+// them and compared with the Lean definitions; it is not proved.
 package transcender
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -23,553 +27,601 @@ import (
 
 // --- Types ---
 
-// Element represents a decomposed structural element within a domain.
-type Element struct {
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"`
-	Domain     string   `json:"domain"`
-	Properties []string `json:"properties"`
-	Relations  []string `json:"relations"`
-	Weight     float64  `json:"weight"`
+// BuildsOn is the type of the relationships the layers are made from.
+const BuildsOn = "builds-on"
+
+// DefaultStrictness is the least similarity a mapping needs when none is given.
+const DefaultStrictness = 0.3
+
+var layerNames = []string{"axioms", "molecules", "organisms", "systems", "intelligence"}
+
+// Concept is a concept of the domain.
+type Concept struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
 }
 
-// DomainAnalyzer is an interface for analyzing a domain's structure.
-type DomainAnalyzer interface {
-	Elements(ctx context.Context) ([]Element, error)
-	Domain() string
+// Relationship says that From relates to To. With the type "builds-on" (also
+// when the type is empty), From builds on To.
+type Relationship struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Type string `json:"type"`
 }
 
-// DomainProfile captures the analyzed structure of a single domain.
-type DomainProfile struct {
-	Domain       string         `json:"domain"`
-	Elements     []Element      `json:"elements"`
-	Kinds        map[string]int `json:"kinds"`
-	PropertyFreq map[string]int `json:"property_freq"`
-	Depth        int            `json:"depth"`
+// DomainSpec is the description of a domain.
+type DomainSpec struct {
+	Name          string         `json:"name"`
+	Description   string         `json:"description"`
+	Concepts      []Concept      `json:"concepts"`
+	Relationships []Relationship `json:"relationships"`
+	Constraints   []string       `json:"constraints"`
 }
 
-// Mapping describes how an element from one domain maps onto another.
+// AnalyzedConcept is a concept with what it builds on and the constraints
+// that name it. Kind is "atomic" when it builds on nothing, else "compound".
+type AnalyzedConcept struct {
+	ID          string   `json:"id"`
+	Description string   `json:"description"`
+	Kind        string   `json:"kind"`
+	BuildsOn    []string `json:"builds_on"`
+	Constraints []string `json:"constraints"`
+}
+
+// Analysis is what Analyze gives.
+type Analysis struct {
+	Domain        string            `json:"domain"`
+	Concepts      []AnalyzedConcept `json:"concepts"`
+	Relationships []Relationship    `json:"relationships"`
+	Dropped       []Relationship    `json:"dropped"`
+}
+
+// Layer holds the concepts that build only on the layers below it.
+type Layer struct {
+	Level       int      `json:"level"`
+	Name        string   `json:"name"`
+	Concepts    []string `json:"concepts"`
+	Description string   `json:"description"`
+}
+
+// Decomposition is what Decompose gives.
+type Decomposition struct {
+	Domain        string   `json:"domain"`
+	Layers        []Layer  `json:"layers"`
+	Unlayered     []string `json:"unlayered"`
+	TotalConcepts int      `json:"total_concepts"`
+}
+
+// Primitive is a software primitive a concept can be mapped to.
+type Primitive struct {
+	Name  string   `json:"name"`
+	Level int      `json:"level"`
+	Tags  []string `json:"tags"`
+}
+
+// Mapping is the primitive nearest to a concept.
 type Mapping struct {
-	Source      Element `json:"source"`
-	Target      Element `json:"target"`
-	Confidence  float64 `json:"confidence"`
-	Explanation string  `json:"explanation"`
+	Concept        string  `json:"concept"`
+	Primitive      string  `json:"primitive"`
+	PrimitiveLevel int     `json:"primitive_level"`
+	Similarity     float64 `json:"similarity"`
 }
 
-// Application is a cross-domain solution derived by transferring
-// structural patterns from a source domain to a target domain.
-type Application struct {
-	Name          string    `json:"name"`
-	Description   string    `json:"description"`
-	SourceDomain  string    `json:"source_domain"`
-	TargetDomain  string    `json:"target_domain"`
-	Mappings      []Mapping `json:"mappings"`
-	TransferScore float64   `json:"transfer_score"`
-	NoveltyScore  float64   `json:"novelty_score"`
-	AppliedAt     time.Time `json:"applied_at"`
+// SpecItem is the spec of one layered concept. MapsTo is empty when the
+// concept has no mapping.
+type SpecItem struct {
+	Concept      string   `json:"concept"`
+	Layer        int      `json:"layer"`
+	LayerName    string   `json:"layer_name"`
+	ComposedFrom []string `json:"composed_from"`
+	MapsTo       string   `json:"maps_to"`
+	Constraints  []string `json:"constraints"`
+	Description  string   `json:"description"`
 }
 
-// TranscendResult captures a full transcendence run.
-type TranscendResult struct {
-	Profiles      []DomainProfile `json:"profiles"`
-	Applications  []Application   `json:"applications"`
-	TranscendedAt time.Time       `json:"transcended_at"`
+// SpecOutput is what GenerateSpec gives.
+type SpecOutput struct {
+	Domain        string        `json:"domain"`
+	Analysis      Analysis      `json:"analysis"`
+	Decomposition Decomposition `json:"decomposition"`
+	Mappings      []Mapping     `json:"mappings"`
+	Items         []SpecItem    `json:"items"`
+	Unmapped      []string      `json:"unmapped"`
+	Timestamp     time.Time     `json:"timestamp"`
 }
 
-// Status reports transcender state.
+// Status counts what the transcender holds.
 type Status struct {
-	Analyzers         int `json:"analyzers"`
-	TotalRuns         int `json:"total_runs"`
-	TotalApplications int `json:"total_applications"`
-	TotalMappings     int `json:"total_mappings"`
+	Primitives     int `json:"primitives"`
+	Analyses       int `json:"analyses"`
+	Decompositions int `json:"decompositions"`
+	Specs          int `json:"specs"`
 }
 
-// Event represents a transcender lifecycle event.
+// Event is what a listener gets. Type is "analysis:complete",
+// "decomposition:complete", "mapping:found" or "spec:generated", and the
+// field of that kind is set.
 type Event struct {
-	Type    string    `json:"type"`
-	Message string    `json:"message"`
-	Time    time.Time `json:"time"`
+	Type          string
+	Analysis      *Analysis
+	Decomposition *Decomposition
+	Mapping       *Mapping
+	Spec          *SpecOutput
+	Time          time.Time
 }
+
+// Errors of AddPrimitive and Analyze.
+var (
+	ErrEmptyName      = errors.New("name must be a non-empty string")
+	ErrDuplicate      = errors.New("already registered")
+	ErrEmptyConceptID = errors.New("concept id must be a non-empty string")
+	ErrConceptTwice   = errors.New("concept is given twice")
+)
 
 // Option configures a Transcender.
 type Option func(*Transcender)
 
-// WithMinTransferScore sets the minimum transfer score for applications.
-func WithMinTransferScore(s float64) Option {
+// WithMappingStrictness sets the least similarity a mapping needs, 0 to 1. A
+// value that is not a number from 0 to 1 counts as the default.
+func WithMappingStrictness(s float64) Option {
 	return func(t *Transcender) {
-		if s >= 0 && s <= 1 {
-			t.minTransferScore = s
+		if !math.IsNaN(s) && s >= 0 && s <= 1 {
+			t.strict = s
+		} else {
+			t.strict = DefaultStrictness
 		}
 	}
 }
 
-// WithMaxApplications caps the applications per run.
-func WithMaxApplications(n int) Option {
-	return func(t *Transcender) {
-		if n > 0 {
-			t.maxApplications = n
+// --- Pure helpers ---
+
+// blank reports whether a text is nothing but spaces, tabs and line ends.
+func blank(text string) bool {
+	return strings.Trim(text, " \t\n\r") == ""
+}
+
+// fold makes the letters A to Z small. No other letter is changed.
+func fold(text string) string {
+	b := []byte(text)
+	for i, ch := range b {
+		if ch >= 'A' && ch <= 'Z' {
+			b[i] = ch + 32
 		}
 	}
+	return string(b)
 }
 
-// WithMinMappingConfidence sets the minimum confidence for element mappings.
-func WithMinMappingConfidence(c float64) Option {
-	return func(t *Transcender) {
-		if c >= 0 && c <= 1 {
-			t.minMappingConf = c
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
 		}
 	}
+	return false
 }
 
-// --- Event Bus ---
-
-type eventBus struct {
-	mu     sync.RWMutex
-	subs   map[uint64]func(Event)
-	nextID uint64
-}
-
-func newEventBus() *eventBus {
-	return &eventBus{subs: make(map[uint64]func(Event))}
-}
-
-func (b *eventBus) emit(e Event) {
-	e.Time = time.Now()
-	b.mu.RLock()
-	fns := make([]func(Event), 0, len(b.subs))
-	for _, fn := range b.subs {
-		fns = append(fns, fn)
+// Tokens gives the different words of a text, in the order they first come:
+// letters A to Z are made small, and every other character below U+0080 that
+// is not a letter or a digit ends a word.
+func Tokens(text string) []string {
+	out := []string{}
+	b := []byte(fold(text))
+	start := -1
+	for i := 0; i <= len(b); i++ {
+		in := i < len(b) && (b[i] >= 128 || (b[i] >= 'a' && b[i] <= 'z') || (b[i] >= '0' && b[i] <= '9'))
+		if in {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			if w := string(b[start:i]); !contains(out, w) {
+				out = append(out, w)
+			}
+			start = -1
+		}
 	}
-	b.mu.RUnlock()
-	for _, fn := range fns {
-		func() {
-			defer func() { recover() }()
-			fn(e)
-		}()
+	return out
+}
+
+// LayerName gives the name of a layer: the five names of the hierarchy, then
+// "layer-N".
+func LayerName(level int) string {
+	if level >= 0 && level < len(layerNames) {
+		return layerNames[level]
+	}
+	return fmt.Sprintf("layer-%d", level)
+}
+
+// layerRounds gives the layers and what is left. A round takes the concepts
+// all of whose builds-on are already in a layer; the rounds stop when one
+// takes nothing.
+func layerRounds(ids []string, buildsOn map[string][]string) ([][]string, []string) {
+	placed := map[string]bool{}
+	rest := []string{}
+	for _, c := range ids {
+		if !contains(rest, c) {
+			rest = append(rest, c)
+		}
+	}
+	layers := [][]string{}
+	for {
+		ready := []string{}
+		for _, c := range rest {
+			ok := true
+			for _, d := range buildsOn[c] {
+				if !placed[d] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				ready = append(ready, c)
+			}
+		}
+		if len(ready) == 0 {
+			return layers, rest
+		}
+		layers = append(layers, ready)
+		for _, c := range ready {
+			placed[c] = true
+		}
+		left := []string{}
+		for _, c := range rest {
+			if !placed[c] {
+				left = append(left, c)
+			}
+		}
+		rest = left
 	}
 }
 
-func (b *eventBus) subscribe(fn func(Event)) func() {
-	b.mu.Lock()
-	id := b.nextID
-	b.nextID++
-	b.subs[id] = fn
-	b.mu.Unlock()
-	return func() {
-		b.mu.Lock()
-		delete(b.subs, id)
-		b.mu.Unlock()
+// Similarity is the words the concept and the primitive share over the words
+// they have together, 0 to 1; 0 when there is no word at all.
+func Similarity(conceptID string, p Primitive) float64 {
+	mine := Tokens(conceptID)
+	theirs := Tokens(p.Name)
+	for _, tag := range p.Tags {
+		for _, w := range Tokens(tag) {
+			if !contains(theirs, w) {
+				theirs = append(theirs, w)
+			}
+		}
 	}
+	shared := 0
+	for _, w := range mine {
+		if contains(theirs, w) {
+			shared++
+		}
+	}
+	total := len(mine) + len(theirs) - shared
+	if total == 0 {
+		return 0
+	}
+	return float64(shared) / float64(total)
 }
 
 // --- Transcender ---
 
-// Transcender analyzes domain structures, decomposes them, and maps
-// solutions across domains to produce emergent applications.
+type listener struct {
+	id uint64
+	fn func(Event)
+}
+
+// Transcender layers the concepts of a domain and maps them to primitives.
+// Safe for use from several goroutines.
 type Transcender struct {
-	mu               sync.RWMutex
-	analyzers        map[string]DomainAnalyzer
-	runs             []TranscendResult
-	minTransferScore float64
-	maxApplications  int
-	minMappingConf   float64
-	events           *eventBus
+	mu             sync.Mutex
+	strict         float64
+	primitives     []Primitive
+	analyses       []Analysis
+	decompositions []Decomposition
+	specs          []SpecOutput
+	listeners      map[string][]listener
+	nextID         uint64
 }
 
 // New creates a Transcender with the given options.
 func New(opts ...Option) *Transcender {
-	t := &Transcender{
-		analyzers:        make(map[string]DomainAnalyzer),
-		minTransferScore: 0.3,
-		maxApplications:  20,
-		minMappingConf:   0.25,
-		events:           newEventBus(),
-	}
+	t := &Transcender{strict: DefaultStrictness, listeners: map[string][]listener{}}
 	for _, opt := range opts {
 		opt(t)
 	}
 	return t
 }
 
-// AddAnalyzer registers a domain analyzer.
-func (t *Transcender) AddAnalyzer(a DomainAnalyzer) error {
-	if a == nil {
-		return fmt.Errorf("analyzer must not be nil")
-	}
-	domain := a.Domain()
-	if domain == "" {
-		return fmt.Errorf("analyzer domain must not be empty")
-	}
-
+// emit calls the listeners of an event in the order they subscribed. A
+// listener that panics does not stop the others. Never called with the lock held.
+func (t *Transcender) emit(e Event) {
+	e.Time = time.Now()
 	t.mu.Lock()
-	t.analyzers[domain] = a
+	fns := append([]listener(nil), t.listeners[e.Type]...)
 	t.mu.Unlock()
+	for _, l := range fns {
+		func() {
+			defer func() { _ = recover() }()
+			l.fn(e)
+		}()
+	}
+}
 
-	t.events.emit(Event{Type: "analyzer:added", Message: domain})
+// On listens to one kind of event. The function returned stops listening;
+// calling it twice does nothing more.
+func (t *Transcender) On(event string, fn func(Event)) func() {
+	t.mu.Lock()
+	t.nextID++
+	id := t.nextID
+	t.listeners[event] = append(t.listeners[event], listener{id, fn})
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		ls := t.listeners[event]
+		for i, l := range ls {
+			if l.id == id {
+				t.listeners[event] = append(append([]listener(nil), ls[:i]...), ls[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+// AddPrimitive registers a primitive. It refuses an empty name and a name
+// already there.
+func (t *Transcender) AddPrimitive(p Primitive) error {
+	if blank(p.Name) {
+		return fmt.Errorf("primitive: %w", ErrEmptyName)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, q := range t.primitives {
+		if q.Name == p.Name {
+			return fmt.Errorf("primitive %q: %w", p.Name, ErrDuplicate)
+		}
+	}
+	p.Tags = append([]string(nil), p.Tags...)
+	t.primitives = append(t.primitives, p)
 	return nil
 }
 
-// RemoveAnalyzer removes a domain analyzer by name.
-func (t *Transcender) RemoveAnalyzer(domain string) bool {
+// RemovePrimitive removes a primitive by name. True exactly when it was there.
+func (t *Transcender) RemovePrimitive(name string) bool {
 	t.mu.Lock()
-	_, ok := t.analyzers[domain]
-	if ok {
-		delete(t.analyzers, domain)
+	defer t.mu.Unlock()
+	for i, q := range t.primitives {
+		if q.Name == name {
+			t.primitives = append(append([]Primitive(nil), t.primitives[:i]...), t.primitives[i+1:]...)
+			return true
+		}
 	}
-	t.mu.Unlock()
-
-	if ok {
-		t.events.emit(Event{Type: "analyzer:removed", Message: domain})
-	}
-	return ok
+	return false
 }
 
-// Transcend runs a full transcendence cycle: analyze all domains,
-// decompose structures, and map solutions across domain boundaries.
-func (t *Transcender) Transcend(ctx context.Context) (*TranscendResult, error) {
-	select {
-	case <-ctx.Done():
-		return nil, fmt.Errorf("transcend cancelled: %w", ctx.Err())
-	default:
+func analysisOf(spec DomainSpec) (Analysis, error) {
+	if blank(spec.Name) {
+		return Analysis{}, fmt.Errorf("domain spec: %w", ErrEmptyName)
 	}
-
-	t.mu.RLock()
-	analyzers := make(map[string]DomainAnalyzer, len(t.analyzers))
-	for k, v := range t.analyzers {
-		analyzers[k] = v
+	ids := []string{}
+	known := map[string]bool{}
+	for _, c := range spec.Concepts {
+		if blank(c.ID) {
+			return Analysis{}, ErrEmptyConceptID
+		}
+		if known[c.ID] {
+			return Analysis{}, fmt.Errorf("%q: %w", c.ID, ErrConceptTwice)
+		}
+		known[c.ID] = true
+		ids = append(ids, c.ID)
 	}
-	t.mu.RUnlock()
-
-	if len(analyzers) < 2 {
-		return nil, fmt.Errorf("at least 2 domain analyzers required, got %d", len(analyzers))
-	}
-
-	t.events.emit(Event{Type: "transcend:started", Message: fmt.Sprintf("%d domains", len(analyzers))})
-
-	// Fetch elements concurrently.
-	type result struct {
-		domain   string
-		elements []Element
-		err      error
-	}
-
-	ch := make(chan result, len(analyzers))
-	for domain, a := range analyzers {
-		go func(d string, da DomainAnalyzer) {
-			elems, err := da.Elements(ctx)
-			ch <- result{domain: d, elements: elems, err: err}
-		}(domain, a)
-	}
-
-	domainElements := make(map[string][]Element, len(analyzers))
-	var errs []string
-	for range analyzers {
-		r := <-ch
-		if r.err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %s", r.domain, r.err))
+	kept, dropped := []Relationship{}, []Relationship{}
+	builds := map[string][]string{}
+	for _, r := range spec.Relationships {
+		if !known[r.From] || !known[r.To] {
+			dropped = append(dropped, r)
 			continue
 		}
-		domainElements[r.domain] = r.elements
+		kept = append(kept, r)
+		if (r.Type == "" || r.Type == BuildsOn) && !contains(builds[r.From], r.To) {
+			builds[r.From] = append(builds[r.From], r.To)
+		}
 	}
-
-	if len(domainElements) < 2 {
-		return nil, fmt.Errorf("need elements from at least 2 domains: %s", strings.Join(errs, "; "))
-	}
-
-	profiles := t.analyzeProfiles(domainElements)
-	applications := t.mapAcrossDomains(profiles, domainElements)
-
-	res := TranscendResult{
-		Profiles:      profiles,
-		Applications:  applications,
-		TranscendedAt: time.Now(),
-	}
-
-	t.mu.Lock()
-	t.runs = append(t.runs, res)
-	t.mu.Unlock()
-
-	t.events.emit(Event{
-		Type:    "transcend:completed",
-		Message: fmt.Sprintf("%d profiles, %d applications", len(profiles), len(applications)),
-	})
-
-	return &res, nil
-}
-
-// analyzeProfiles builds structural profiles for each domain.
-func (t *Transcender) analyzeProfiles(domainElements map[string][]Element) []DomainProfile {
-	var profiles []DomainProfile
-
-	for domain, elems := range domainElements {
-		kinds := make(map[string]int)
-		propFreq := make(map[string]int)
-		maxWeight := 0.0
-
-		for _, e := range elems {
-			kinds[e.Kind]++
-			for _, p := range e.Properties {
-				propFreq[p]++
-			}
-			if e.Weight > maxWeight {
-				maxWeight = e.Weight
+	concepts := make([]AnalyzedConcept, 0, len(ids))
+	for _, c := range spec.Concepts {
+		kind := "atomic"
+		if len(builds[c.ID]) > 0 {
+			kind = "compound"
+		}
+		named := []string{}
+		for _, k := range spec.Constraints {
+			if strings.Contains(fold(k), fold(c.ID)) {
+				named = append(named, k)
 			}
 		}
-
-		// Depth is approximated by the max number of relations.
-		depth := 0
-		for _, e := range elems {
-			if len(e.Relations) > depth {
-				depth = len(e.Relations)
-			}
-		}
-
-		profiles = append(profiles, DomainProfile{
-			Domain:       domain,
-			Elements:     elems,
-			Kinds:        kinds,
-			PropertyFreq: propFreq,
-			Depth:        depth,
+		concepts = append(concepts, AnalyzedConcept{
+			ID: c.ID, Description: c.Description, Kind: kind,
+			BuildsOn: append([]string{}, builds[c.ID]...), Constraints: named,
 		})
-
-		t.events.emit(Event{Type: "profile:analyzed", Message: fmt.Sprintf("%s: %d elements, %d kinds", domain, len(elems), len(kinds))})
 	}
-
-	sort.Slice(profiles, func(i, j int) bool {
-		return profiles[i].Domain < profiles[j].Domain
-	})
-
-	return profiles
+	return Analysis{Domain: spec.Name, Concepts: concepts, Relationships: kept, Dropped: dropped}, nil
 }
 
-// mapAcrossDomains finds element-level mappings between domains and
-// constructs cross-domain applications.
-func (t *Transcender) mapAcrossDomains(profiles []DomainProfile, domainElements map[string][]Element) []Application {
-	var applications []Application
-	now := time.Now()
-
-	for i := 0; i < len(profiles); i++ {
-		for j := i + 1; j < len(profiles); j++ {
-			if len(applications) >= t.maxApplications {
-				break
-			}
-
-			src := profiles[i]
-			tgt := profiles[j]
-
-			mappings := t.findMappings(src, tgt)
-			if len(mappings) == 0 {
-				continue
-			}
-
-			transferScore := computeTransferScore(mappings, src, tgt)
-			if transferScore < t.minTransferScore {
-				continue
-			}
-
-			novelty := computeNovelty(src, tgt)
-
-			app := Application{
-				Name:          fmt.Sprintf("%s-to-%s-transfer", src.Domain, tgt.Domain),
-				Description:   fmt.Sprintf("Transfer of %d structural patterns from %s to %s", len(mappings), src.Domain, tgt.Domain),
-				SourceDomain:  src.Domain,
-				TargetDomain:  tgt.Domain,
-				Mappings:      mappings,
-				TransferScore: transferScore,
-				NoveltyScore:  novelty,
-				AppliedAt:     now,
-			}
-
-			applications = append(applications, app)
-			t.events.emit(Event{Type: "application:created", Message: app.Name})
-		}
+// Analyze gives the concepts with what each builds on. A relationship that
+// names a concept the spec does not have is dropped, and listed in Dropped.
+// It refuses an empty name, and a concept id that is empty or given twice.
+func (t *Transcender) Analyze(spec DomainSpec) (Analysis, error) {
+	a, err := analysisOf(spec)
+	if err != nil {
+		return Analysis{}, err
 	}
-
-	sort.Slice(applications, func(i, j int) bool {
-		return applications[i].TransferScore > applications[j].TransferScore
-	})
-
-	return applications
+	t.mu.Lock()
+	t.analyses = append(t.analyses, a)
+	t.mu.Unlock()
+	t.emit(Event{Type: "analysis:complete", Analysis: &a})
+	return a, nil
 }
 
-// findMappings finds element-to-element correspondences between two domain profiles.
-func (t *Transcender) findMappings(src, tgt DomainProfile) []Mapping {
-	var mappings []Mapping
-
-	for _, se := range src.Elements {
-		bestConf := 0.0
-		var bestMapping *Mapping
-
-		for _, te := range tgt.Elements {
-			conf := computeMappingConfidence(se, te)
-			if conf > bestConf {
-				bestConf = conf
-				m := Mapping{
-					Source:      se,
-					Target:      te,
-					Confidence:  conf,
-					Explanation: fmt.Sprintf("%s (%s) maps to %s (%s) via shared structure", se.Name, se.Kind, te.Name, te.Kind),
-				}
-				bestMapping = &m
-			}
-		}
-
-		if bestMapping != nil && bestMapping.Confidence >= t.minMappingConf {
-			mappings = append(mappings, *bestMapping)
+func decompositionOf(a Analysis) Decomposition {
+	ids := make([]string, 0, len(a.Concepts))
+	builds := map[string][]string{}
+	seen := map[string]bool{}
+	for _, c := range a.Concepts {
+		ids = append(ids, c.ID)
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			builds[c.ID] = c.BuildsOn
 		}
 	}
-
-	sort.Slice(mappings, func(i, j int) bool {
-		return mappings[i].Confidence > mappings[j].Confidence
-	})
-
-	return mappings
+	rounds, rest := layerRounds(ids, builds)
+	d := Decomposition{Domain: a.Domain, Layers: []Layer{}, Unlayered: rest, TotalConcepts: len(rest)}
+	for i, cs := range rounds {
+		d.Layers = append(d.Layers, Layer{
+			Level: i, Name: LayerName(i), Concepts: cs,
+			Description: fmt.Sprintf("%s of the %s domain", LayerName(i), a.Domain),
+		})
+		d.TotalConcepts += len(cs)
+	}
+	return d
 }
 
-// computeMappingConfidence measures how well two elements correspond.
-func computeMappingConfidence(a, b Element) float64 {
-	score := 0.0
-	components := 0.0
-
-	// Kind match.
-	if a.Kind == b.Kind && a.Kind != "" {
-		score += 0.3
-	}
-	components += 0.3
-
-	// Property overlap.
-	if len(a.Properties) > 0 || len(b.Properties) > 0 {
-		aSet := make(map[string]bool, len(a.Properties))
-		for _, p := range a.Properties {
-			aSet[p] = true
-		}
-		matched := 0
-		for _, p := range b.Properties {
-			if aSet[p] {
-				matched++
-			}
-		}
-		total := len(a.Properties) + len(b.Properties)
-		if total > 0 {
-			score += 0.4 * (2.0 * float64(matched) / float64(total))
-		}
-	}
-	components += 0.4
-
-	// Relation overlap.
-	if len(a.Relations) > 0 || len(b.Relations) > 0 {
-		aSet := make(map[string]bool, len(a.Relations))
-		for _, r := range a.Relations {
-			aSet[r] = true
-		}
-		matched := 0
-		for _, r := range b.Relations {
-			if aSet[r] {
-				matched++
-			}
-		}
-		total := len(a.Relations) + len(b.Relations)
-		if total > 0 {
-			score += 0.2 * (2.0 * float64(matched) / float64(total))
-		}
-	}
-	components += 0.2
-
-	// Weight similarity.
-	maxW := math.Max(a.Weight, b.Weight)
-	if maxW > 0 {
-		score += 0.1 * (1.0 - math.Abs(a.Weight-b.Weight)/maxW)
-	} else {
-		score += 0.1
-	}
-	_ = components
-
-	return score
+// Decompose puts the concepts in layers. Layer 0 holds the concepts that
+// build on nothing; every other layer holds the concepts that build only on
+// the layers below it and on something in the layer just below. A concept
+// that builds on itself, round in a circle, or on a concept that does, has no
+// layer: it is in Unlayered.
+func (t *Transcender) Decompose(a Analysis) Decomposition {
+	d := decompositionOf(a)
+	t.mu.Lock()
+	t.decompositions = append(t.decompositions, d)
+	t.mu.Unlock()
+	t.emit(Event{Type: "decomposition:complete", Decomposition: &d})
+	return d
 }
 
-// computeTransferScore evaluates the overall quality of a cross-domain transfer.
-func computeTransferScore(mappings []Mapping, src, tgt DomainProfile) float64 {
-	if len(mappings) == 0 {
-		return 0
+// MapToPrimitives gives, for each concept, the registered primitive most
+// similar to it (the first registered among equals), when that similarity is
+// above 0 and at least the strictness. Most similar first.
+func (t *Transcender) MapToPrimitives(a Analysis) []Mapping {
+	t.mu.Lock()
+	prims := append([]Primitive(nil), t.primitives...)
+	strict := t.strict
+	t.mu.Unlock()
+	found := []Mapping{}
+	seen := map[string]bool{}
+	for _, c := range a.Concepts {
+		if seen[c.ID] {
+			continue
+		}
+		seen[c.ID] = true
+		best, bestScore := -1, 0.0
+		for i, p := range prims {
+			if score := Similarity(c.ID, p); score > bestScore {
+				best, bestScore = i, score
+			}
+		}
+		if best >= 0 && bestScore >= strict {
+			found = append(found, Mapping{Concept: c.ID, Primitive: prims[best].Name, PrimitiveLevel: prims[best].Level, Similarity: bestScore})
+		}
 	}
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Similarity > found[j].Similarity })
+	for i := range found {
+		m := found[i]
+		t.emit(Event{Type: "mapping:found", Mapping: &m})
+	}
+	return found
+}
 
-	avgConf := 0.0
+// GenerateSpec analyzes, decomposes and maps, and gives one spec item for
+// each layered concept.
+func (t *Transcender) GenerateSpec(spec DomainSpec) (SpecOutput, error) {
+	a, err := t.Analyze(spec)
+	if err != nil {
+		return SpecOutput{}, err
+	}
+	d := t.Decompose(a)
+	mappings := t.MapToPrimitives(a)
+	byID := map[string]AnalyzedConcept{}
+	for _, c := range a.Concepts {
+		if _, ok := byID[c.ID]; !ok {
+			byID[c.ID] = c
+		}
+	}
+	maps := map[string]string{}
 	for _, m := range mappings {
-		avgConf += m.Confidence
+		maps[m.Concept] = m.Primitive
 	}
-	avgConf /= float64(len(mappings))
-
-	// Coverage: fraction of source elements mapped.
-	coverage := 0.0
-	if len(src.Elements) > 0 {
-		coverage = float64(len(mappings)) / float64(len(src.Elements))
-		if coverage > 1.0 {
-			coverage = 1.0
+	items := []SpecItem{}
+	for _, layer := range d.Layers {
+		for _, id := range layer.Concepts {
+			c := byID[id]
+			desc := c.Description
+			if desc == "" {
+				desc = fmt.Sprintf("Concept '%s' in the %s of the %s domain", id, layer.Name, spec.Name)
+			}
+			items = append(items, SpecItem{
+				Concept: id, Layer: layer.Level, LayerName: layer.Name, ComposedFrom: c.BuildsOn,
+				MapsTo: maps[id], Constraints: c.Constraints, Description: desc,
+			})
 		}
 	}
-
-	return avgConf*0.6 + coverage*0.4
-}
-
-// computeNovelty measures how different two domains are.
-func computeNovelty(src, tgt DomainProfile) float64 {
-	// Compare kind distributions.
-	allKinds := make(map[string]bool)
-	for k := range src.Kinds {
-		allKinds[k] = true
-	}
-	for k := range tgt.Kinds {
-		allKinds[k] = true
-	}
-
-	shared := 0
-	for k := range src.Kinds {
-		if _, ok := tgt.Kinds[k]; ok {
-			shared++
+	unmapped := []string{}
+	for _, c := range a.Concepts {
+		if _, ok := maps[c.ID]; !ok {
+			unmapped = append(unmapped, c.ID)
 		}
 	}
-
-	if len(allKinds) == 0 {
-		return 0.5
+	out := SpecOutput{
+		Domain: spec.Name, Analysis: a, Decomposition: d, Mappings: mappings,
+		Items: items, Unmapped: unmapped, Timestamp: time.Now(),
 	}
-
-	// Lower overlap means higher novelty.
-	overlap := float64(shared) / float64(len(allKinds))
-	return 1.0 - overlap
+	t.mu.Lock()
+	t.specs = append(t.specs, out)
+	t.mu.Unlock()
+	t.emit(Event{Type: "spec:generated", Spec: &out})
+	return out, nil
 }
 
-// Runs returns all transcendence results.
-func (t *Transcender) Runs() []TranscendResult {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	result := make([]TranscendResult, len(t.runs))
-	copy(result, t.runs)
-	return result
+// Analyses gives every analysis made, oldest first.
+func (t *Transcender) Analyses() []Analysis {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]Analysis{}, t.analyses...)
 }
 
-// Status returns the transcender's current status.
+// Decompositions gives every decomposition made, oldest first.
+func (t *Transcender) Decompositions() []Decomposition {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]Decomposition{}, t.decompositions...)
+}
+
+// Specs gives every spec generated, oldest first.
+func (t *Transcender) Specs() []SpecOutput {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]SpecOutput{}, t.specs...)
+}
+
+// Status counts what the transcender holds.
 func (t *Transcender) Status() Status {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-
-	totalApps := 0
-	totalMappings := 0
-	for _, r := range t.runs {
-		totalApps += len(r.Applications)
-		for _, a := range r.Applications {
-			totalMappings += len(a.Mappings)
-		}
-	}
-
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return Status{
-		Analyzers:         len(t.analyzers),
-		TotalRuns:         len(t.runs),
-		TotalApplications: totalApps,
-		TotalMappings:     totalMappings,
+		Primitives:     len(t.primitives),
+		Analyses:       len(t.analyses),
+		Decompositions: len(t.decompositions),
+		Specs:          len(t.specs),
 	}
 }
 
-// On subscribes to transcender events. Returns an unsubscribe function.
-func (t *Transcender) On(fn func(Event)) func() {
-	return t.events.subscribe(fn)
+// Destroy forgets the primitives, the analyses, decompositions and specs,
+// and the listeners.
+func (t *Transcender) Destroy() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.primitives = nil
+	t.analyses = nil
+	t.decompositions = nil
+	t.specs = nil
+	t.listeners = map[string][]listener{}
 }

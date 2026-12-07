@@ -1,611 +1,274 @@
 """
 transcender -- Level 9 Primitive
 
-Cross-domain application engine. Takes a domain spec, analyzes it into
-concepts and relationships, decomposes into a layered hierarchy, maps
-to existing primitives, and generates domain-specific specs.
+Takes the description of a domain that need not be software (its concepts and what each builds
+on) and gives its structure: the concepts in layers, each layer building only on the layers below
+it; the concepts no layer can be given to, because they build on each other in a circle; the
+software primitive nearest to each concept; and one spec item for each layered concept.
 
-Composes from L8: observer (pattern recognition), discoverer (gap filling)
-Composes from L7: registry (primitive catalog)
-Composes from L6: factory (spec generation)
-Composes from L4: event-bus (transcendence events)
+Rewritten 7 Dec 2026 to the one design of the three languages (specs/level-9/transcender/SPEC.md).
+Until then this file layered the concepts by how many relationships each had, so the concept that
+everything builds on came out on top, and it mapped a concept to a primitive when one name was
+inside the other ('roadmap' to 'map').
+
+The rules are proved in Lean on a small model (proofs/lean/Uncode/Level9.lean, `transcender_*`).
+This code is tested against them and compared with the Lean definitions; it is not proved.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass
-from enum import Enum
-from functools import reduce
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 # -- Types -------------------------------------------------------------------
 
-class ConceptKind(Enum):
-    """Classification of a domain concept."""
-    ENTITY = 'entity'
-    PROCESS = 'process'
-    CONSTRAINT = 'constraint'
-    RELATIONSHIP = 'relationship'
-    ATTRIBUTE = 'attribute'
+BUILDS_ON = 'builds-on'
 
+LAYER_NAMES: Tuple[str, ...] = ('axioms', 'molecules', 'organisms', 'systems', 'intelligence')
 
-class LayerRole(Enum):
-    """Role of a layer in the hierarchy."""
-    FOUNDATION = 'foundation'
-    CORE = 'core'
-    COMPOSITION = 'composition'
-    APPLICATION = 'application'
-    ORCHESTRATION = 'orchestration'
-
-
-class MappingConfidence(Enum):
-    """Confidence level of a primitive mapping."""
-    HIGH = 'high'
-    MEDIUM = 'medium'
-    LOW = 'low'
-    UNMAPPED = 'unmapped'
+DEFAULT_STRICTNESS = 0.3
 
 
 @dataclass(frozen=True, slots=True)
 class DomainConcept:
-    """A concept extracted from a domain spec."""
-    name: str
-    kind: ConceptKind
+    """A concept of the domain."""
+    id: str
     description: str = ''
-    properties: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class DomainRelationship:
-    """A relationship between domain concepts."""
+    """`source` relates to `target`. With the kind 'builds-on' (also when the kind is empty),
+    `source` builds on `target`."""
     source: str
     target: str
-    kind: str = 'uses'
-    strength: float = 1.0
+    kind: str = BUILDS_ON
 
 
 @dataclass(frozen=True, slots=True)
 class DomainSpec:
-    """A domain specification to transcend into primitives."""
+    """The description of a domain."""
     name: str
     description: str = ''
-    concepts: Tuple[str, ...] = ()
-    relationships: Tuple[Tuple[str, str], ...] = ()
+    concepts: Tuple[DomainConcept, ...] = ()
+    relationships: Tuple[DomainRelationship, ...] = ()
     constraints: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class AnalyzedConcept:
-    """A concept after analysis with kind and relationships."""
-    name: str
-    kind: ConceptKind
-    connections: Tuple[str, ...] = ()
-    properties: Tuple[str, ...] = ()
+    """A concept with what it builds on and the constraints that name it."""
+    id: str
+    description: str = ''
+    kind: str = 'atomic'  # 'atomic' when it builds on nothing, else 'compound'
+    builds_on: Tuple[str, ...] = ()
+    constraints: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DomainAnalysis:
+    """What analyze() gives."""
+    domain: str
+    concepts: Tuple[AnalyzedConcept, ...] = ()
+    relationships: Tuple[DomainRelationship, ...] = ()
+    dropped: Tuple[DomainRelationship, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Layer:
-    """A layer in the decomposed hierarchy."""
+    """One layer: the concepts that build only on the layers below this one."""
     level: int
-    role: LayerRole
+    name: str
     concepts: Tuple[str, ...] = ()
     description: str = ''
 
 
 @dataclass(frozen=True, slots=True)
-class PrimitiveMapping:
-    """Mapping from a domain concept to an existing primitive."""
-    concept: str
-    primitive: str
-    confidence: MappingConfidence
-    rationale: str = ''
-
-
-@dataclass(frozen=True, slots=True)
-class ExistingPrimitive:
-    """An existing primitive available for mapping."""
-    name: str
-    level: int
-    tags: Tuple[str, ...] = ()
-    capabilities: Tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class GeneratedSpec:
-    """A generated domain-specific specification."""
-    name: str
+class Decomposition:
+    """What decompose() gives."""
     domain: str
     layers: Tuple[Layer, ...] = ()
+    unlayered: Tuple[str, ...] = ()
+    total_concepts: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class KnownPrimitive:
+    """A software primitive a concept can be mapped to."""
+    name: str
+    level: int = 0
+    tags: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PrimitiveMapping:
+    """The primitive nearest to a concept."""
+    concept: str
+    primitive: str
+    primitive_level: int
+    similarity: float
+
+
+@dataclass(frozen=True, slots=True)
+class SpecItem:
+    """The spec of one layered concept."""
+    concept: str
+    layer: int
+    layer_name: str
+    composed_from: Tuple[str, ...] = ()
+    maps_to: Optional[str] = None
+    constraints: Tuple[str, ...] = ()
+    description: str = ''
+
+
+@dataclass(frozen=True, slots=True)
+class DomainSpecOutput:
+    """What generate_spec() gives."""
+    domain: str
+    analysis: DomainAnalysis
+    decomposition: Decomposition
     mappings: Tuple[PrimitiveMapping, ...] = ()
-    unmapped_concepts: Tuple[str, ...] = ()
-    completeness: float = 0.0
-    generated_at: float = 0.0
+    items: Tuple[SpecItem, ...] = ()
+    unmapped: Tuple[str, ...] = ()
+    timestamp: float = 0.0
 
 
 @dataclass
 class TranscenderStatus:
-    """Current status of the transcender."""
-    domains_analyzed: int = 0
-    concepts_extracted: int = 0
-    layers_created: int = 0
-    mappings_found: int = 0
-    specs_generated: int = 0
+    """Counts of what the transcender holds."""
+    primitives: int = 0
+    analyses: int = 0
+    decompositions: int = 0
+    specs: int = 0
 
 
 @dataclass
 class TranscenderConfig:
-    """Configuration for the transcender."""
-    max_layers: int = 5
-    min_mapping_confidence: str = 'low'  # 'high', 'medium', 'low'
-    auto_fill_gaps: bool = True
+    """Configuration. `mapping_strictness` is the least similarity a mapping needs, 0 to 1."""
+    mapping_strictness: float = DEFAULT_STRICTNESS
 
 
-# -- Helpers -----------------------------------------------------------------
+# -- Pure helpers ------------------------------------------------------------
 
-_CONCEPT_KEYWORDS: Dict[ConceptKind, Tuple[str, ...]] = {
-    ConceptKind.ENTITY: ('data', 'model', 'record', 'object', 'entity', 'item', 'store'),
-    ConceptKind.PROCESS: ('process', 'transform', 'compute', 'run', 'execute', 'flow', 'pipeline'),
-    ConceptKind.CONSTRAINT: ('rule', 'constraint', 'validation', 'check', 'limit', 'guard'),
-    ConceptKind.RELATIONSHIP: ('link', 'connect', 'relation', 'map', 'bind', 'route'),
-    ConceptKind.ATTRIBUTE: ('property', 'field', 'attribute', 'tag', 'label', 'meta'),
-}
-
-_LAYER_ROLES = (
-    LayerRole.FOUNDATION,
-    LayerRole.CORE,
-    LayerRole.COMPOSITION,
-    LayerRole.APPLICATION,
-    LayerRole.ORCHESTRATION,
-)
-
-_CONFIDENCE_ORDER = {
-    MappingConfidence.UNMAPPED: 0,
-    MappingConfidence.LOW: 1,
-    MappingConfidence.MEDIUM: 2,
-    MappingConfidence.HIGH: 3,
-}
-
-_MIN_CONFIDENCE_MAP = {
-    'high': MappingConfidence.HIGH,
-    'medium': MappingConfidence.MEDIUM,
-    'low': MappingConfidence.LOW,
-}
+def _blank(text: Any) -> bool:
+    """Not a text, or nothing but spaces, tabs and line ends."""
+    return not isinstance(text, str) or all(ch in ' \t\n\r' for ch in text)
 
 
-def _classify_concept(name: str) -> ConceptKind:
-    """Classify a concept name into a kind based on keywords."""
-    lower = name.lower()
-    for kind, keywords in _CONCEPT_KEYWORDS.items():
-        for kw in keywords:
-            if kw in lower:
-                return kind
-    return ConceptKind.ENTITY
+def _fold(text: str) -> str:
+    """The text with the letters A to Z made small. No other letter is changed."""
+    return ''.join(chr(ord(ch) + 32) if 'A' <= ch <= 'Z' else ch for ch in text)
 
 
-def _concept_primitive_similarity(
-    concept: str,
-    primitive: ExistingPrimitive,
-) -> float:
-    """Compute similarity between a concept name and a primitive."""
-    concept_lower = concept.lower()
-    prim_lower = primitive.name.lower()
-
-    # Exact match
-    if concept_lower == prim_lower:
-        return 1.0
-
-    # Substring match
-    if concept_lower in prim_lower or prim_lower in concept_lower:
-        return 0.7
-
-    # Tag/capability overlap
-    concept_tokens = set(concept_lower.replace('-', ' ').replace('_', ' ').split())
-    prim_tokens = set(prim_lower.replace('-', ' ').replace('_', ' ').split())
-    tag_tokens = {t.lower() for t in primitive.tags}
-    cap_tokens = {c.lower() for c in primitive.capabilities}
-    all_prim_tokens = prim_tokens | tag_tokens | cap_tokens
-
-    if not concept_tokens or not all_prim_tokens:
-        return 0.0
-
-    overlap = concept_tokens & all_prim_tokens
-    union = concept_tokens | all_prim_tokens
-    return len(overlap) / len(union) if union else 0.0
+def tokens(text: str) -> List[str]:
+    """The different words of a text, in the order they first come: letters A to Z are made small,
+    and every other character below U+0080 that is not a letter or a digit ends a word."""
+    out: List[str] = []
+    word: List[str] = []
+    for ch in _fold(text) + ' ':
+        if ord(ch) >= 128 or 'a' <= ch <= 'z' or '0' <= ch <= '9':
+            word.append(ch)
+        elif word:
+            w = ''.join(word)
+            if w not in out:
+                out.append(w)
+            word = []
+    return out
 
 
-def _confidence_from_score(score: float) -> MappingConfidence:
-    """Convert a similarity score to a confidence level."""
-    if score >= 0.7:
-        return MappingConfidence.HIGH
-    if score >= 0.4:
-        return MappingConfidence.MEDIUM
-    if score > 0.0:
-        return MappingConfidence.LOW
-    return MappingConfidence.UNMAPPED
+def layer_name(level: int) -> str:
+    """The name of a layer: the five names of the hierarchy, then 'layer-N'."""
+    return LAYER_NAMES[level] if level < len(LAYER_NAMES) else 'layer-%d' % level
+
+
+def layer_rounds(ids: List[str], builds_on: Dict[str, Tuple[str, ...]]) -> Tuple[List[List[str]], List[str]]:
+    """The layers and what is left. A round takes the concepts all of whose builds-on are already
+    in a layer; the rounds stop when one takes nothing."""
+    placed: set = set()
+    rest: List[str] = []
+    for c in ids:
+        if c not in rest:
+            rest.append(c)
+    layers: List[List[str]] = []
+    while True:
+        ready = [c for c in rest if all(d in placed for d in builds_on.get(c, ()))]
+        if not ready:
+            return layers, rest
+        layers.append(ready)
+        placed.update(ready)
+        rest = [c for c in rest if c not in placed]
+
+
+def similarity_parts(concept_id: str, primitive: KnownPrimitive) -> Tuple[int, int]:
+    """How many words the concept and the primitive share, and how many they have together."""
+    mine = tokens(concept_id)
+    theirs = tokens(primitive.name)
+    for tag in primitive.tags:
+        for w in tokens(tag):
+            if w not in theirs:
+                theirs.append(w)
+    shared = sum(1 for w in mine if w in theirs)
+    return shared, len(mine) + len(theirs) - shared
+
+
+def similarity(concept_id: str, primitive: KnownPrimitive) -> float:
+    """Shared words over all words, 0 to 1; 0 when there is no word at all."""
+    shared, total = similarity_parts(concept_id, primitive)
+    return shared / total if total else 0.0
+
+
+def _strictness(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return DEFAULT_STRICTNESS
+    if math.isnan(value) or value < 0 or value > 1:
+        return DEFAULT_STRICTNESS
+    return float(value)
 
 
 # -- Transcender -------------------------------------------------------------
 
 class Transcender:
-    """Level 9 cross-domain application engine.
-
-    Takes a domain spec, analyzes concepts, decomposes into layers,
-    maps to existing primitives, and generates domain-specific specs.
+    """Level 9 cross-domain application.
 
     Usage::
 
-        trans = Transcender()
-        trans.register_primitives(existing_primitives)
-        analysis = trans.analyze(domain_spec)
-        layers = trans.decompose(analysis)
-        mappings = trans.map_primitives(analysis)
-        spec = trans.generate_spec(domain_spec, layers, mappings)
+        t = Transcender()
+        t.add_primitive(KnownPrimitive('reducer', 1, ('reduce', 'stock')))
+        out = t.generate_spec(DomainSpec(name='cooking', concepts=(...), relationships=(...)))
+        out.decomposition.layers, out.decomposition.unlayered, out.mappings, out.items
     """
 
-    __slots__ = (
-        '_config', '_primitives', '_analyses', '_decompositions',
-        '_all_mappings', '_specs', '_handlers',
-    )
+    __slots__ = ('_strict', '_primitives', '_analyses', '_decompositions', '_specs', '_handlers')
 
     def __init__(self, config: Optional[TranscenderConfig] = None) -> None:
-        self._config: TranscenderConfig = config or TranscenderConfig()
-        self._primitives: List[ExistingPrimitive] = []
-        self._analyses: Dict[str, List[AnalyzedConcept]] = {}
-        self._decompositions: Dict[str, List[Layer]] = {}
-        self._all_mappings: Dict[str, List[PrimitiveMapping]] = {}
-        self._specs: List[GeneratedSpec] = []
+        self._strict: float = _strictness(config.mapping_strictness) if config is not None else DEFAULT_STRICTNESS
+        self._primitives: List[KnownPrimitive] = []
+        self._analyses: List[DomainAnalysis] = []
+        self._decompositions: List[Decomposition] = []
+        self._specs: List[DomainSpecOutput] = []
         self._handlers: Dict[str, List[Callable[..., Any]]] = {}
 
-    # -- Event emission ------------------------------------------------------
+    # -- Events --------------------------------------------------------------
 
     def _emit(self, event: str, data: Dict[str, Any]) -> None:
-        """Dispatch an event to all registered handlers."""
         # A listener that fails does not stop the others or the call that emitted, as in the emitter
-        # (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make
-        # the next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
+        # (level 2); and the list is copied, so a listener that unsubscribes does not make the next
+        # one skipped.
         for fn in list(self._handlers.get(event, [])):
             try:
                 fn(data)
             except Exception as exc:
                 logging.getLogger(__name__).warning("Error in event listener for '%s': %s", event, exc)
 
-    # -- Primitive registration ----------------------------------------------
-
-    def register_primitives(
-        self,
-        primitives: List[ExistingPrimitive],
-    ) -> int:
-        """Register existing primitives available for mapping.
-
-        Args:
-            primitives: List of existing primitives.
-
-        Returns:
-            Total number of registered primitives.
-        """
-        self._primitives.extend(primitives)
-        self._emit('primitives:registered', {'count': len(primitives)})
-        return len(self._primitives)
-
-    def clear_primitives(self) -> None:
-        """Clear all registered primitives."""
-        self._primitives.clear()
-
-    # -- Domain analysis -----------------------------------------------------
-
-    def analyze(self, spec: DomainSpec) -> List[AnalyzedConcept]:
-        """Analyze a domain spec into typed concepts with relationships.
-
-        Args:
-            spec: The domain specification to analyze.
-
-        Returns:
-            List of analyzed concepts.
-
-        Raises:
-            ValueError: If spec name is empty.
-        """
-        if not spec.name or not spec.name.strip():
-            raise ValueError('Domain spec name must not be empty')
-
-        # Build adjacency from spec relationships
-        adj: Dict[str, Set[str]] = {}
-        for concept in spec.concepts:
-            adj.setdefault(concept, set())
-        for src, tgt in spec.relationships:
-            adj.setdefault(src, set()).add(tgt)
-            adj.setdefault(tgt, set()).add(src)
-
-        analyzed: List[AnalyzedConcept] = []
-        for concept_name in spec.concepts:
-            kind = _classify_concept(concept_name)
-            connections = tuple(sorted(adj.get(concept_name, set())))
-
-            # Derive properties from constraints that mention this concept
-            props: List[str] = []
-            for constraint in spec.constraints:
-                if concept_name.lower() in constraint.lower():
-                    props.append(constraint)
-
-            analyzed.append(AnalyzedConcept(
-                name=concept_name,
-                kind=kind,
-                connections=connections,
-                properties=tuple(props),
-            ))
-
-        self._analyses[spec.name] = analyzed
-        self._emit('analysis:completed', {
-            'domain': spec.name,
-            'concepts': len(analyzed),
-        })
-        return list(analyzed)
-
-    # -- Hierarchy decomposition ---------------------------------------------
-
-    def decompose(
-        self,
-        domain_name: str,
-        concepts: Optional[List[AnalyzedConcept]] = None,
-    ) -> List[Layer]:
-        """Decompose analyzed concepts into a layered hierarchy.
-
-        Args:
-            domain_name: Name of the domain.
-            concepts: Concepts to decompose. Uses last analysis if not provided.
-
-        Returns:
-            List of layers from foundation to orchestration.
-
-        Raises:
-            ValueError: If no concepts available.
-        """
-        target = concepts if concepts is not None else self._analyses.get(domain_name)
-        if not target:
-            raise ValueError(f'No analyzed concepts for domain {domain_name}')
-
-        # Sort concepts by connectivity (fewer connections = more foundational)
-        sorted_concepts = sorted(target, key=lambda c: len(c.connections))
-
-        # Distribute across layers
-        max_layers = min(self._config.max_layers, len(_LAYER_ROLES))
-        num_concepts = len(sorted_concepts)
-        layers: List[Layer] = []
-
-        if num_concepts == 0:
-            return layers
-
-        chunk_size = max(1, num_concepts // max_layers)
-        for i in range(max_layers):
-            start = i * chunk_size
-            if i == max_layers - 1:
-                end = num_concepts
-            else:
-                end = start + chunk_size
-
-            if start >= num_concepts:
-                break
-
-            layer_concepts = tuple(c.name for c in sorted_concepts[start:end])
-            role = _LAYER_ROLES[i] if i < len(_LAYER_ROLES) else LayerRole.APPLICATION
-
-            layers.append(Layer(
-                level=i,
-                role=role,
-                concepts=layer_concepts,
-                description=f'{role.value} layer for {domain_name}',
-            ))
-
-        self._decompositions[domain_name] = layers
-        self._emit('decomposition:completed', {
-            'domain': domain_name,
-            'layers': len(layers),
-        })
-        return list(layers)
-
-    # -- Primitive mapping ---------------------------------------------------
-
-    def map_primitives(
-        self,
-        domain_name: str,
-        concepts: Optional[List[AnalyzedConcept]] = None,
-    ) -> List[PrimitiveMapping]:
-        """Map domain concepts to existing primitives.
-
-        Args:
-            domain_name: Name of the domain.
-            concepts: Concepts to map. Uses last analysis if not provided.
-
-        Returns:
-            List of primitive mappings.
-
-        Raises:
-            ValueError: If no concepts available.
-        """
-        target = concepts if concepts is not None else self._analyses.get(domain_name)
-        if not target:
-            raise ValueError(f'No analyzed concepts for domain {domain_name}')
-
-        min_conf = _MIN_CONFIDENCE_MAP.get(
-            self._config.min_mapping_confidence,
-            MappingConfidence.LOW,
-        )
-        min_rank = _CONFIDENCE_ORDER[min_conf]
-
-        mappings: List[PrimitiveMapping] = []
-        for concept in target:
-            best_score = 0.0
-            best_prim: Optional[ExistingPrimitive] = None
-
-            for prim in self._primitives:
-                score = _concept_primitive_similarity(concept.name, prim)
-                if score > best_score:
-                    best_score = score
-                    best_prim = prim
-
-            confidence = _confidence_from_score(best_score)
-
-            if (best_prim is not None
-                    and _CONFIDENCE_ORDER[confidence] >= min_rank):
-                mappings.append(PrimitiveMapping(
-                    concept=concept.name,
-                    primitive=best_prim.name,
-                    confidence=confidence,
-                    rationale=(
-                        f'{concept.name} maps to {best_prim.name} '
-                        f'(score={best_score:.2f})'
-                    ),
-                ))
-            else:
-                mappings.append(PrimitiveMapping(
-                    concept=concept.name,
-                    primitive='',
-                    confidence=MappingConfidence.UNMAPPED,
-                    rationale=f'No suitable primitive found for {concept.name}',
-                ))
-
-        self._all_mappings[domain_name] = mappings
-        self._emit('mapping:completed', {
-            'domain': domain_name,
-            'mapped': sum(1 for m in mappings
-                          if m.confidence != MappingConfidence.UNMAPPED),
-            'unmapped': sum(1 for m in mappings
-                           if m.confidence == MappingConfidence.UNMAPPED),
-        })
-        return list(mappings)
-
-    # -- Spec generation -----------------------------------------------------
-
-    def generate_spec(
-        self,
-        spec: DomainSpec,
-        layers: Optional[List[Layer]] = None,
-        mappings: Optional[List[PrimitiveMapping]] = None,
-    ) -> GeneratedSpec:
-        """Generate a domain-specific specification.
-
-        Combines analysis, decomposition, and mapping into a complete
-        generated spec.
-
-        Args:
-            spec: Original domain spec.
-            layers: Layer decomposition. Uses stored if not provided.
-            mappings: Primitive mappings. Uses stored if not provided.
-
-        Returns:
-            The generated specification.
-
-        Raises:
-            ValueError: If spec name is empty.
-        """
-        if not spec.name or not spec.name.strip():
-            raise ValueError('Spec name must not be empty')
-
-        target_layers = layers or self._decompositions.get(spec.name, [])
-        target_mappings = mappings or self._all_mappings.get(spec.name, [])
-
-        unmapped = tuple(
-            m.concept for m in target_mappings
-            if m.confidence == MappingConfidence.UNMAPPED
-        )
-        total = len(target_mappings)
-        mapped = total - len(unmapped)
-        completeness = mapped / max(total, 1)
-
-        generated = GeneratedSpec(
-            name=f'{spec.name}-spec',
-            domain=spec.name,
-            layers=tuple(target_layers),
-            mappings=tuple(target_mappings),
-            unmapped_concepts=unmapped,
-            completeness=round(completeness, 3),
-            generated_at=time.monotonic(),
-        )
-        self._specs.append(generated)
-
-        self._emit('spec:generated', {
-            'name': generated.name,
-            'domain': spec.name,
-            'completeness': generated.completeness,
-            'unmapped': len(unmapped),
-        })
-        return generated
-
-    # -- Queries -------------------------------------------------------------
-
-    def analyses(self) -> Dict[str, List[AnalyzedConcept]]:
-        """Return all domain analyses."""
-        return {k: list(v) for k, v in self._analyses.items()}
-
-    def decompositions(self) -> Dict[str, List[Layer]]:
-        """Return all decompositions."""
-        return {k: list(v) for k, v in self._decompositions.items()}
-
-    def mappings(self, domain_name: Optional[str] = None) -> List[PrimitiveMapping]:
-        """Return mappings, optionally filtered by domain.
-
-        Args:
-            domain_name: If provided, only return mappings for this domain.
-
-        Returns:
-            List of primitive mappings.
-        """
-        if domain_name is not None:
-            return list(self._all_mappings.get(domain_name, []))
-        result: List[PrimitiveMapping] = []
-        for ms in self._all_mappings.values():
-            result.extend(ms)
-        return result
-
-    def specs(self) -> List[GeneratedSpec]:
-        """Return all generated specs."""
-        return list(self._specs)
-
-    def status(self) -> TranscenderStatus:
-        """Return current transcender status."""
-        total_concepts = reduce(
-            lambda acc, v: acc + len(v),
-            self._analyses.values(),
-            0,
-        )
-        total_layers = reduce(
-            lambda acc, v: acc + len(v),
-            self._decompositions.values(),
-            0,
-        )
-        total_mappings = reduce(
-            lambda acc, v: acc + len(v),
-            self._all_mappings.values(),
-            0,
-        )
-        return TranscenderStatus(
-            domains_analyzed=len(self._analyses),
-            concepts_extracted=total_concepts,
-            layers_created=total_layers,
-            mappings_found=total_mappings,
-            specs_generated=len(self._specs),
-        )
-
-    # -- Events --------------------------------------------------------------
-
     def on(self, event: str, fn: Callable[..., Any]) -> Callable[[], None]:
-        """Subscribe to a transcender event.
-
-        Args:
-            event: Event name (e.g. 'analysis:completed', 'spec:generated').
-            fn: Callback function.
-
-        Returns:
-            Unsubscribe function.
-        """
-        if event not in self._handlers:
-            self._handlers[event] = []
-        # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
-        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
-        self._handlers[event].append(entry)
+        """Subscribe to an event ('analysis:complete', 'decomposition:complete', 'mapping:found',
+        'spec:generated'). Returns the unsubscribe of this subscription and of no other."""
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)  # noqa: E731
+        self._handlers.setdefault(event, []).append(entry)
 
         def unsubscribe() -> None:
             try:
@@ -613,6 +276,183 @@ class Transcender:
             except (ValueError, KeyError):
                 pass
         return unsubscribe
+
+    # -- Primitives ----------------------------------------------------------
+
+    def add_primitive(self, primitive: KnownPrimitive) -> None:
+        """Register a primitive. Refuses an empty name and a name already there."""
+        if _blank(getattr(primitive, 'name', None)):
+            raise ValueError('Primitive name must be a non-empty string')
+        if any(p.name == primitive.name for p in self._primitives):
+            raise ValueError("Primitive '%s' already registered" % primitive.name)
+        self._primitives.append(primitive)
+
+    def remove_primitive(self, name: str) -> bool:
+        """Remove a primitive by name. True exactly when it was there."""
+        before = len(self._primitives)
+        self._primitives = [p for p in self._primitives if p.name != name]
+        return len(self._primitives) < before
+
+    # -- Analysis ------------------------------------------------------------
+
+    def _analysis(self, spec: DomainSpec) -> DomainAnalysis:
+        if spec is None or _blank(getattr(spec, 'name', None)):
+            raise ValueError('Domain spec name must be a non-empty string')
+        ids: List[str] = []
+        for c in spec.concepts:
+            if _blank(getattr(c, 'id', None)):
+                raise ValueError('Concept id must be a non-empty string')
+            if c.id in ids:
+                raise ValueError("Concept '%s' is given twice" % c.id)
+            ids.append(c.id)
+        known = set(ids)
+        kept = tuple(r for r in spec.relationships if r.source in known and r.target in known)
+        dropped = tuple(r for r in spec.relationships if not (r.source in known and r.target in known))
+        builds: Dict[str, List[str]] = {i: [] for i in ids}
+        for r in kept:
+            if (r.kind or BUILDS_ON) == BUILDS_ON and r.target not in builds[r.source]:
+                builds[r.source].append(r.target)
+        concepts = tuple(
+            AnalyzedConcept(
+                id=c.id,
+                description=c.description,
+                kind='compound' if builds[c.id] else 'atomic',
+                builds_on=tuple(builds[c.id]),
+                constraints=tuple(k for k in spec.constraints if _fold(c.id) in _fold(k)),
+            )
+            for c in spec.concepts
+        )
+        return DomainAnalysis(domain=spec.name, concepts=concepts, relationships=kept, dropped=dropped)
+
+    def analyze(self, spec: DomainSpec) -> DomainAnalysis:
+        """The concepts with what each builds on. A relationship that names a concept the spec does
+        not have is dropped, and listed in `dropped`.
+
+        Raises:
+            ValueError: the name is empty, or a concept id is empty or given twice.
+        """
+        analysis = self._analysis(spec)
+        self._analyses.append(analysis)
+        self._emit('analysis:complete', {'analysis': analysis})
+        return analysis
+
+    # -- Layers --------------------------------------------------------------
+
+    def _decomposition(self, analysis: DomainAnalysis) -> Decomposition:
+        ids = [c.id for c in analysis.concepts]
+        builds: Dict[str, Tuple[str, ...]] = {}
+        for c in analysis.concepts:
+            builds.setdefault(c.id, tuple(c.builds_on))
+        rounds, rest = layer_rounds(ids, builds)
+        layers = tuple(
+            Layer(level=i, name=layer_name(i), concepts=tuple(cs),
+                  description='%s of the %s domain' % (layer_name(i), analysis.domain))
+            for i, cs in enumerate(rounds)
+        )
+        return Decomposition(domain=analysis.domain, layers=layers, unlayered=tuple(rest),
+                             total_concepts=sum(len(cs) for cs in rounds) + len(rest))
+
+    def decompose(self, analysis: DomainAnalysis) -> Decomposition:
+        """The concepts in layers. Layer 0 holds the concepts that build on nothing; every other
+        layer holds the concepts that build only on the layers below it and on something in the
+        layer just below. A concept that builds on itself, round in a circle, or on a concept that
+        does, has no layer: it is in `unlayered`."""
+        decomposition = self._decomposition(analysis)
+        self._decompositions.append(decomposition)
+        self._emit('decomposition:complete', {'decomposition': decomposition})
+        return decomposition
+
+    # -- Mapping -------------------------------------------------------------
+
+    def _mappings(self, analysis: DomainAnalysis) -> List[PrimitiveMapping]:
+        found: List[PrimitiveMapping] = []
+        seen: set = set()
+        for c in analysis.concepts:
+            if c.id in seen:
+                continue
+            seen.add(c.id)
+            best: Optional[KnownPrimitive] = None
+            best_score = 0.0
+            for p in self._primitives:
+                score = similarity(c.id, p)
+                if score > best_score:
+                    best, best_score = p, score
+            if best is not None and best_score >= self._strict:
+                found.append(PrimitiveMapping(c.id, best.name, best.level, best_score))
+        found.sort(key=lambda m: -m.similarity)  # stable: equals stay in the order of the concepts
+        return found
+
+    def map_to_primitives(self, analysis: DomainAnalysis) -> List[PrimitiveMapping]:
+        """For each concept the registered primitive most similar to it (the first registered among
+        equals), when that similarity is above 0 and at least the strictness. Most similar first."""
+        found = self._mappings(analysis)
+        for m in found:
+            self._emit('mapping:found', {'mapping': m})
+        return found
+
+    # -- Spec ----------------------------------------------------------------
+
+    def generate_spec(self, spec: DomainSpec) -> DomainSpecOutput:
+        """Analyze, decompose and map, and give one spec item for each layered concept."""
+        analysis = self.analyze(spec)
+        decomposition = self.decompose(analysis)
+        mappings = self.map_to_primitives(analysis)
+        by_id = {c.id: c for c in reversed(analysis.concepts)}
+        maps = {m.concept: m.primitive for m in mappings}
+        items = tuple(
+            SpecItem(
+                concept=cid,
+                layer=layer.level,
+                layer_name=layer.name,
+                composed_from=by_id[cid].builds_on,
+                maps_to=maps.get(cid),
+                constraints=by_id[cid].constraints,
+                description=by_id[cid].description or "Concept '%s' in the %s of the %s domain" % (cid, layer.name, spec.name),
+            )
+            for layer in decomposition.layers for cid in layer.concepts
+        )
+        output = DomainSpecOutput(
+            domain=spec.name,
+            analysis=analysis,
+            decomposition=decomposition,
+            mappings=tuple(mappings),
+            items=items,
+            unmapped=tuple(c.id for c in analysis.concepts if c.id not in maps),
+            timestamp=time.time(),
+        )
+        self._specs.append(output)
+        self._emit('spec:generated', {'spec': output})
+        return output
+
+    # -- Queries -------------------------------------------------------------
+
+    def analyses(self) -> List[DomainAnalysis]:
+        """Every analysis made, oldest first."""
+        return list(self._analyses)
+
+    def decompositions(self) -> List[Decomposition]:
+        """Every decomposition made, oldest first."""
+        return list(self._decompositions)
+
+    def specs(self) -> List[DomainSpecOutput]:
+        """Every spec generated, oldest first."""
+        return list(self._specs)
+
+    def status(self) -> TranscenderStatus:
+        return TranscenderStatus(
+            primitives=len(self._primitives),
+            analyses=len(self._analyses),
+            decompositions=len(self._decompositions),
+            specs=len(self._specs),
+        )
+
+    def destroy(self) -> None:
+        """Forget the primitives, the analyses, decompositions and specs, and the listeners."""
+        self._primitives = []
+        self._analyses = []
+        self._decompositions = []
+        self._specs = []
+        self._handlers = {}
 
 
 # -- Factory function --------------------------------------------------------
@@ -630,12 +470,17 @@ __all__ = [
     'DomainSpec',
     'DomainConcept',
     'DomainRelationship',
-    'ConceptKind',
+    'DomainAnalysis',
     'AnalyzedConcept',
     'Layer',
-    'LayerRole',
+    'Decomposition',
+    'KnownPrimitive',
     'PrimitiveMapping',
-    'MappingConfidence',
-    'ExistingPrimitive',
-    'GeneratedSpec',
+    'SpecItem',
+    'DomainSpecOutput',
+    'tokens',
+    'similarity',
+    'layer_name',
+    'BUILDS_ON',
+    'LAYER_NAMES',
 ]
