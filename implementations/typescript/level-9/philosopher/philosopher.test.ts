@@ -234,7 +234,14 @@ console.log('\n--- Questions ---')
   assert(same(by('redundancy'), [['pipe', 'map', 2]]), 'each pair of one level sharing two dependencies, once')
   assert(same(by('missing'), [['lost', 'ghost', 1]]), 'each dependency that is not in the system')
   assert(same(by('coherence'), [['valid-deps', 'ghost', 1]]), 'each rule about a name that is not in the system')
-  assert(qs.every(q => q.text.length > 0), 'every question has its text')
+  const said = qs.map(q => q.text)
+  assert([
+    'What would break if identity were removed? 5 of 9 primitives rest on it.',
+    'Are pipe and map redundant? They share 2 dependencies.',
+    'Is filter necessary? Nothing depends on it.',
+    'lost depends on ghost, which is not in the system.',
+    'Rule "valid-deps" applies to ghost, which is not in the system.',
+  ].every(text => said.includes(text)), 'the words of a question are the same in every language')
 }
 {
   // until 8 Dec 2026 there was no budget: 41 primitives gave 42 questions

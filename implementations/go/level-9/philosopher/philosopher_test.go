@@ -259,9 +259,19 @@ func TestTheKindsOfQuestion(t *testing.T) {
 	eq(t, asked(qs, Redundancy), []string{"pipe/map/2"}, "redundancy")
 	eq(t, asked(qs, Missing), []string{"lost/ghost/1"}, "missing")
 	eq(t, asked(qs, Coherence), []string{"valid-deps/ghost/1"}, "coherence")
+	said := map[string]bool{}
 	for _, q := range qs {
-		if q.Text == "" {
-			t.Errorf("question with no text: %+v", q)
+		said[q.Text] = true
+	}
+	for _, text := range []string{ // the same words in every language
+		"What would break if identity were removed? 5 of 9 primitives rest on it.",
+		"Are pipe and map redundant? They share 2 dependencies.",
+		"Is filter necessary? Nothing depends on it.",
+		"lost depends on ghost, which is not in the system.",
+		"Rule \"valid-deps\" applies to ghost, which is not in the system.",
+	} {
+		if !said[text] {
+			t.Errorf("not asked: %s", text)
 		}
 	}
 }

@@ -385,7 +385,7 @@ func CandidateQuestions(sys System, depth int) []Question {
 		for _, t := range distinct(r.AppliesTo) {
 			if !names[t] {
 				out = append(out, Question{Coherence, r.Name, t, 1,
-					fmt.Sprintf("Rule %q applies to %s, which is not in the system.", r.Name, t)})
+					fmt.Sprintf("Rule \"%s\" applies to %s, which is not in the system.", r.Name, t)})
 			}
 		}
 	}

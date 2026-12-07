@@ -295,7 +295,15 @@ class TestQuestions:
         assert by('redundancy') == [('pipe', 'map', 2)]
         assert by('missing') == [('lost', 'ghost', 1)]
         assert by('coherence') == [('valid-deps', 'ghost', 1)]
-        assert all(q.text for q in qs)
+        said = [q.text for q in qs]
+        for text in (
+            'What would break if identity were removed? 5 of 9 primitives rest on it.',
+            'Are pipe and map redundant? They share 2 dependencies.',
+            'Is filter necessary? Nothing depends on it.',
+            'lost depends on ghost, which is not in the system.',
+            'Rule "valid-deps" applies to ghost, which is not in the system.',
+        ):
+            assert text in said   # the same words in every language
 
     def test_the_questions_come_heaviest_first_and_within_the_budget(self):
         # until 8 Dec 2026 there was no budget: 41 primitives gave 81 questions
