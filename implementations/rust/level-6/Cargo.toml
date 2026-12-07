@@ -3,6 +3,6 @@ name = "uncode-level6"
 version = "0.1.0"
 edition = "2021"
 description = "uncode.it level 6 in Rust, started: the council's scoring, as a model"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]

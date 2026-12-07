@@ -253,4 +253,4 @@ council/, council-scores/     the criteria and scores of an AI review panel used
 
 ## License
 
-MIT
+Apache License 2.0. The text is in [LICENSE](LICENSE).

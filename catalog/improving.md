@@ -111,8 +111,6 @@ Small, and a good first change:
 
 - `council-scores/scores.json` has no entry for converge, hash, valid-text, chain, signature,
   record, gate, keeper, or for any Rust or lunna version.
-- The repository has no `LICENSE` file. The README says MIT and `package.json` says ISC. Which one
-  holds is the owner's to say.
 
 ## What is not on this list
 

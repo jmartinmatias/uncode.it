@@ -3,7 +3,7 @@ name = "uncode-level5"
 version = "0.1.0"
 edition = "2021"
 description = "uncode.it level 5 in Rust, started: the rules the toolbox and the kept-machine rest on, as models"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]
 uncode-level3 = { path = "../level-3" }

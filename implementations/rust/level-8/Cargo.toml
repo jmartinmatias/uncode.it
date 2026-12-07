@@ -3,6 +3,6 @@ name = "uncode-level8"
 version = "0.1.0"
 edition = "2021"
 description = "uncode.it level 8 in Rust, started: the observer and the governor's cascade, as models"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]

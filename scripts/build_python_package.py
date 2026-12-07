@@ -135,7 +135,7 @@ def build():
     content[f"{info}/METADATA"] = (
         f"Metadata-Version: 2.1\nName: {NAME}\nVersion: {VERSION}\n"
         "Summary: uncode.it: small building blocks whose rules are proved in Lean on models\n"
-        "License: MIT\nRequires-Python: >=3.9\n").encode()
+        "License: Apache-2.0\nRequires-Python: >=3.9\n").encode()
     content[f"{info}/WHEEL"] = b"Wheel-Version: 1.0\nGenerator: uncode build_python_package\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
     record = []
     for path in sorted(content):

@@ -72,7 +72,7 @@ def build():
     exports["./package.json"] = "./package.json"
     pkg = {"name": NAME, "version": VERSION,
            "description": "uncode.it levels 0 and 1: small, specified, tested building blocks. One entry per brick.",
-           "license": "MIT", "repository": {"type": "git", "url": "git+https://github.com/jmartinmatias/uncode.it.git"},
+           "license": "Apache-2.0", "repository": {"type": "git", "url": "git+https://github.com/jmartinmatias/uncode.it.git"},
            "sideEffects": False, "engines": {"node": ">=18"}, "files": ["dist", "README.md"], "exports": exports}
     with open(os.path.join(OUT, "package.json"), "w") as fh:
         json.dump(pkg, fh, indent=2)

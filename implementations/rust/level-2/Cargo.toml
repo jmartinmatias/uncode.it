@@ -3,7 +3,7 @@ name = "uncode-level2"
 version = "0.1.0"
 edition = "2021"
 description = "uncode.it level 2 in Rust, started: record, result, option, validator, circuit-breaker, fetcher, pool, scheduler, batch, stream, emitter, iterator, list, lens, matcher, transformer"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]
 uncode-level0 = { path = "../level-0" }

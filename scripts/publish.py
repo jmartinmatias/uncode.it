@@ -178,7 +178,7 @@ def _ts_package_json(level: int, primitive: str, patch: int = 1) -> dict:
         "files": ["dist/", "README.md"],
         "keywords": ["uncode", "primitives", f"level-{level}", primitive],
         "author": "uncode.it",
-        "license": "MIT",
+        "license": "Apache-2.0",
         "repository": {
             "type": "git",
             "url": "https://github.com/jmartinmatias/uncode.it.git",
@@ -301,12 +301,12 @@ name = "uncode"
 version = "0.{max_level}.{prim_count}"
 description = "Universal code primitives — strip code down to its essence"
 readme = "README.md"
-license = {{text = "MIT"}}
+license = {{text = "Apache-2.0"}}
 requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

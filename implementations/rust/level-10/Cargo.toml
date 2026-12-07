@@ -3,6 +3,6 @@ name = "uncode-level10"
 version = "0.1.0"
 edition = "2021"
 description = "uncode.it level 10 in Rust: the models the rules of level 10 are proved on"
-license = "MIT"
+license = "Apache-2.0"
 
 [dependencies]
