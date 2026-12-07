@@ -1165,14 +1165,15 @@ def lu_batch_run(w):
 # chunk in order (its sum; the failure `boom` when the chunk holds the number `bad`) and stops at
 # the first failure; the answer: how many chunks were worked on, then the sums or the failure.
 # Common ground: the size is 1 or more (for size 0 the Lean model has no chunks; Python and
-# TypeScript refuse, Go and Rust take 1). TypeScript's batchBy is async: `run` is not compared there.
+# TypeScript refuse, Go and Rust take 1). TypeScript's batchBy gives a promise, as the SPEC says;
+# its runner waits for it before the next case.
 brick("batch", 2, ["L2.chunk", "L2.batchRun"],
       lambda rng: pick(rng, {"chunk": lambda r: [r.randint(1, 4)] + r_list(r, num, 0, 9),
                              "run": lambda r: [r.randint(1, 4), num(r)] + r_list(r, num, 0, 9)}),
       by_form({"chunk": lambda w: py(2, "batch").batch(ints_of(take_list(w[1:])[0]), int(w[0])), "run": py_batch_run}),
       by_form({"chunk": lambda w: lu(2, "batch", "chunk")(int(w[0]), tuple(ints_of(take_list(w[1:])[0]))), "run": lu_batch_run}),
-      "batch(xs, size)", "batch.Batch(xs, size), batch.BatchBy(xs, size, work)", "batch::batch(&xs, size), batch::batch_by(&xs, size, work)",
-      missing={"typescript": ["run"]})
+      "batch(xs, size), await batchBy(xs, size, work)", "batch.Batch(xs, size), batch.BatchBy(xs, size, work)",
+      "batch::batch(&xs, size), batch::batch_by(&xs, size, work)")
 
 
 # The bricks of levels 0 to 2 that this driver does not compare, and why.
@@ -1182,8 +1183,8 @@ NOT_COMPARED = {
     "debounce": "the model is a list of timed events; the code is driven by real timers",
     "throttle": "the model is a list of timed events; the code is driven by real timers",
     "defer": "the model is a delay, an outcome and cancel times; the code is driven by real timers",
-    "retry": "not reached: the model is the outcome of each attempt, which the code could be given, but the TypeScript "
-             "brick is async and the runners here answer line by line without waiting",
+    "retry": "not reached: the model is the outcome of each attempt, which the code could be given (the TypeScript "
+             "brick is async; since 7 Dec 2026 its runner waits for an answer that is a promise)",
     "fetcher": "not reached: as retry",
     "circuit-breaker": "not reached: state kept between calls and a clock",
     "scheduler": "not reached: a clock and tasks that run later",

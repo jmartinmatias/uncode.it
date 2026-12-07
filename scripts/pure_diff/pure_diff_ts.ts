@@ -43,7 +43,7 @@ import * as LN from '../../implementations/typescript/level-2/lens/index';
 import { matcher, MatchError } from '../../implementations/typescript/level-2/matcher/index';
 import { transformer } from '../../implementations/typescript/level-2/transformer/index';
 import * as V from '../../implementations/typescript/level-2/validator/index';
-import { batch } from '../../implementations/typescript/level-2/batch/index';
+import { batch, batchBy } from '../../implementations/typescript/level-2/batch/index';
 
 class Failed extends Error {}
 /** What a level gives for a form it has no call for. */
@@ -350,23 +350,44 @@ function level2(b: string, form: string, w: string[]): any {
     case 'validator or': return showChecked(V.or(rule(w[0], w[1]), rule(w[2], w[3]))(int(w[4])));
     case 'validator map': return showChecked(V.map(rule(w[0], w[1]), unary(w[2]))(int(w[3])));
     case 'batch chunk': return batch(takeList(w.slice(1))[0].map(int), int(w[0]));
+    case 'batch run': {
+      // batchBy gives a promise (the SPEC says so); the answer is a promise too and the loop below waits for it.
+      // The work answers at once for one chunk and with a promise for the next, so both kinds are waited for.
+      const bad = int(w[1]);
+      let calls = 0;
+      const work = (c: number[]): number | Promise<number> => {
+        calls++;
+        if (c.includes(bad)) throw new Failed('boom');
+        const sum = c.reduce((a, b) => a + b, 0);
+        return calls % 2 ? sum : Promise.resolve(sum);
+      };
+      return batchBy(takeList(w.slice(2))[0].map(int), int(w[0]), work).then(
+        (sums) => `${calls} ok:${show(sums)}`,
+        (err) => { if (err instanceof Failed) return `${calls} err:${err.message}`; throw err; },
+      );
+    }
     default: return MISSING;
   }
 }
 
-const out: string[] = [];
-for (const line of readFileSync(0, 'utf8').split('\n')) {
-  if (line === '') continue;
-  const w = line.split(' ');
-  let answer: string;
-  try {
-    let v = level0(w[0], w[1], w.slice(2));
-    if (v === MISSING) v = level1(w[0], w[1], w.slice(2));
-    if (v === MISSING) v = level2(w[0], w[1], w.slice(2));
-    answer = v === MISSING ? '-' : show(v);
-  } catch (err) {
-    answer = 'raised ' + (err instanceof Error ? err.constructor.name + ': ' + err.message : String(err));
+/** One case at a time, in order. An answer that is a promise (an async brick) is waited for before the next case starts. */
+async function main(): Promise<void> {
+  const out: string[] = [];
+  for (const line of readFileSync(0, 'utf8').split('\n')) {
+    if (line === '') continue;
+    const w = line.split(' ');
+    let answer: string;
+    try {
+      let v = level0(w[0], w[1], w.slice(2));
+      if (v === MISSING) v = level1(w[0], w[1], w.slice(2));
+      if (v === MISSING) v = level2(w[0], w[1], w.slice(2));
+      if (v instanceof Promise) v = await v;
+      answer = v === MISSING ? '-' : show(v);
+    } catch (err) {
+      answer = 'raised ' + (err instanceof Error ? err.constructor.name + ': ' + err.message : String(err));
+    }
+    out.push(answer);
   }
-  out.push(answer);
+  process.stdout.write(out.map((a) => a + '\n').join(''));
 }
-process.stdout.write(out.map((a) => a + '\n').join(''));
+main();
