@@ -1,6 +1,6 @@
 # Lineage
 
-What each brick imports and what imports it, read from the TypeScript code (the spec's own list can be older). Most used first. Written by `scripts/build_catalog.py`.
+Change one brick, and which others might notice? This page answers that: what each brick imports and what imports it, read from the TypeScript code (the spec's own list can be older). Most used first. Written by `scripts/build_catalog.py`.
 
 | Brick | Level | Imports | Imported by |
 |---|---|---|---|

@@ -1,10 +1,15 @@
 # Where it can improve
 
-The open work, ordered by what it would be worth to someone using the bricks. Each item says what
-is wrong today, the evidence, and what "done" would look like. The lists a program can work out
-(bricks with no comparison, bricks nothing imports, bricks with most faults) are in
-[gaps.md](gaps.md). What waits on a decision of the owner is in `CHANGELOG.md` under "Not in this
-release".
+On 7 Dec 2026 ten groups of tests ran side by side on one machine, and one test failed. It was a
+timing test, the kind that reads a real clock and can fail when the machine is busy. It is a small
+event, and it is on this page (item 4) because a list of open work that left out the awkward parts
+would not be worth your time.
+
+This is that list: the open work, ordered by what it would be worth to someone
+using the bricks. Each item says what is wrong today, the evidence, and what "done" would look
+like, so that you can tell when it stops being true. The lists a program can work out (bricks with
+no comparison, bricks nothing imports, bricks with most faults) are in [gaps.md](gaps.md). What
+waits on a decision of the owner is in `CHANGELOG.md` under "Not in this release".
 
 ## 1. It cannot be installed from a registry
 
@@ -17,6 +22,8 @@ suite, and the package versions match `CHANGELOG.md`. Publishing is the owner's 
 useful work before it is a release script that refuses to run on a failing suite.
 
 ## 2. The code is tested against the rules, not proved
+
+This is the gap that matters most to the project's own claim, so it gets the most steps.
 
 **Today.** Each proof is about a small model written by hand from the spec. No proof reads the
 TypeScript, Python, Go or Rust code. For 85 bricks the Lean definition is run beside the code on
@@ -34,6 +41,8 @@ random cases; for the other 13 the link between model and code is tests written 
    itself in one language. This is research; nobody has started it.
 
 ## 3. Two things are assumed
+
+Every proof starts somewhere. These are the two places where this one takes somebody else's word.
 
 **Today.** The audit trail assumes a seal that never collides (SHA-256) and a signature nobody can
 forge (Ed25519). Signature is checked against official test vectors, not proved. Each language uses
@@ -63,7 +72,10 @@ entries costs time that grows with n squared. Nothing rolls the log over.
 `verify/` follow the link from one file to the next, and the cost of an append is measured and
 stated. The design is chosen (decision 2 in `CHANGELOG.md`) and not started.
 
-## 6. Nothing is measured
+## 6. The first measurement is not one to trust yet
+
+Item 5 says the log gets slow. How slow? That is a question with a number for an answer, and the
+number is not yet one to trust.
 
 **Today.** `scripts/measure.py` times chain, gate, keeper, toolbox and `verify/` by log length in
 Python, TypeScript and Go. Its first run, `reports/measurements/2026-12-07.md`, was made on a busy
@@ -92,7 +104,7 @@ them. At levels 8 to 10 the three languages had three different designs until De
 was chosen per brick and the others were ported to it. The governor still keeps a part of its own
 in each language.
 
-The first such trial was made on 7 Dec 2026: the catalog's own data was put into the registry
+The first trial of that kind, a use outside a brick's own tests, was made on 7 Dec 2026: the catalog's own data was put into the registry
 (`examples/catalog-on-registry/`). Its lineage answers were right for every brick it held, and it
 refused the 9 bricks above level 7; that limit is lifted (row 662) and the catalog generator now
 takes "Used by" from the registry. The README there lists seven points still open.
@@ -111,7 +123,7 @@ bricks", with the imports to show it, or "stands alone".
 
 ## 10. Records that have fallen behind
 
-Small, and a good first change:
+Small, and a good first change if you want one:
 
 - `council-scores/scores.json` has no entry for converge, hash, valid-text, chain, signature,
   record, gate, keeper, or for any Rust or lunna version.

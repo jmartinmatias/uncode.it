@@ -1,6 +1,9 @@
 # Using the bricks from your own code
 
-Nothing is published to a package registry yet, so in every language you start from a checkout of this repository. `bash examples/from-each-language/run.sh` does exactly what this section says, from a folder outside the checkout, in each language that is installed; it was last run with all five passing. It is not part of the automatic tests.
+You have read enough to want to try one brick in a program of your own. The first thing you will
+reach for is `npm install` or `pip install`, and it will not work. Nothing is published to a package registry yet, so in every language you start from a checkout of this repository.
+
+That is less painful than it sounds, and you do not have to take this page's word for it. `bash examples/from-each-language/run.sh` does exactly what this section says, from a folder outside the checkout, in each language that is installed; it was last run with all five passing. It is not part of the automatic tests.
 
 | Language | How you get a brick today | What is in the way |
 |---|---|---|
@@ -12,7 +15,7 @@ Nothing is published to a package registry yet, so in every language you start f
 | nolo | run a `.nolo` file with the runner | a language of its own, for agents; see `specs/nolo/` |
 | Reasoning | read the brick's `pattern.md` | it is prose for a person or a model, not code |
 
-The specs use neutral names (`maxRetries`, `deadLetter()`); each language uses its own (`max_retries` in Python, `MaxRetries` in Go). The real names are in the brick's source and its tests.
+One thing to know before you search for a name. The specs use neutral names (`maxRetries`, `deadLetter()`); each language uses its own (`max_retries` in Python, `MaxRetries` in Go). The real names are in the brick's source and its tests.
 
 ## From TypeScript
 
@@ -37,7 +40,7 @@ import { queue } from '<checkout>/implementations/typescript/level-3/queue/index
 
 ## From Python
 
-Levels 0 to 5 build into one package, `uncode`, with one module per brick:
+Python has the largest package. Levels 0 to 5 build into one package, `uncode`, with one module per brick:
 
 ```bash
 python3 scripts/build_python_package.py --verify
@@ -66,6 +69,8 @@ worker = brick(3, "worker")
 retry = brick(1, "retry")
 ```
 
+That comment in the second line is there for a reason, and it is the first of three things worth knowing:
+
 - **Never put a `level-N` folder on `sys.path`.** Level 3 holds a brick named `queue`; with it on the path the standard library's `queue` is gone, and thread pools and `asyncio.to_thread` fail. `bricks.py` loads each brick under a private name instead.
 - **Each brick's real names are in its docstring:** `help(brick(3, "queue"))`. Options are dataclasses.
 - **From a read-only checkout** run Python with `-B`, or it writes `__pycache__` folders into the checkout.
@@ -86,6 +91,8 @@ replace (
 	github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash => <checkout>/implementations/go/level-0/hash
 )
 ```
+
+Six `replace` lines for one brick looks like a lot. Here is why the keeper needs them:
 
 - **A brick that builds on others needs a `replace` for each of them too.** Go does not read the `replace` lines of a module you depend on. The list is the `replace` lines of the brick's own `go.mod`, and of the bricks those name. Most bricks build on nothing and need one line.
 - **A module's name is its path in the repository:** `github.com/jmartinmatias/uncode.it/implementations/go/level-N/<name>`.
@@ -108,7 +115,7 @@ use uncode_level3::worker::{Event, Worker};
 
 ## From lunna
 
-lunna has no files, no clock and no side effects: it holds each brick's rule, with its laws. Ask one expression against a brick's file:
+lunna has no files, no clock and no side effects: it holds each brick's rule, with its laws. So you do not call a lunna brick so much as ask it a question. Ask one expression against a brick's file:
 
 ```bash
 python3 implementations/lunna/lunna.py eval 'retry_run(5, always, [failure("a"), success(2)]).attempts' \
@@ -128,6 +135,8 @@ python3 <checkout>/implementations/lunna/lunna.py test mine.lunna
 nolo is a small language for agents whose every tool call goes through the gate: `python3 implementations/nolo/nolo.py test implementations/nolo/examples/median.nolo`; `specs/nolo/` describes it. The "Reasoning" column of the table above is not code: each brick has `implementations/reasoning/level-N/<name>/pattern.md`, the same idea written for a person or a model to think with.
 
 ## Three whole programs
+
+An import line tells you a brick loads. It does not tell you what it is like to build something on it. For that there are three programs, each written by an outside user who then listed what was missing.
 
 `examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
 

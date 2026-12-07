@@ -1,8 +1,13 @@
 # Cross-pollination
 
-Ideas that started in one part of the project and were carried to another, with what each move
-found. Then the moves that have not been made and look worth making. The first list is a record;
-the second is a list of invitations.
+Here is something that happened in this repository. Hash, record and the keeper each had to deal
+with text that is not valid Unicode, and each had its own check. The three disagreed, and that
+caused three recorded faults. What settled it was one small brick under all three.
+
+A good idea in one corner of a project is usually a good idea in another, if somebody carries it
+there. This page keeps track of the carrying: ideas that started in one part of the project and
+were taken to another, with what each move found. Then the moves that have not been made and look
+worth making. The first list is a record; the second is a list of invitations.
 
 ## Moves already made
 
@@ -24,6 +29,8 @@ record search, row 645) and showed two gaps in the scripts' own cases.
 time and check that each is caught. A comparison that catches no planted fault proves nothing.
 
 ### From three bricks to one: valid-text
+
+This is the story the page opened with.
 
 **Where it started.** Hash, record and the keeper each had their own check of text that is not
 valid Unicode. The three disagreed, and that caused three recorded faults.
@@ -76,14 +83,14 @@ patterns to the code.
 
 ## Moves not made yet
 
-Each of these is a pattern that already shows in the records. The evidence is given so the claim
-can be checked.
+Now the invitations. Each of these is a pattern that already shows in the records. The evidence is
+given so that you can check the claim before you spend an afternoon on it.
 
 ### A rule for what is handed out
 
 **The evidence.** The same fault was found brick after brick: the brick kept the caller's own
-object, or handed out its own, so a later change by the caller changed the brick's answers. 47 rows
-of `BUGS.md` are settled with the word "copy", across more than 30 bricks from level 1 to level 10.
+object, or handed out its own, so a later change by the caller changed the brick's answers. About 50
+rows of `BUGS.md` speak of a copy, across more than 30 bricks from level 1 to level 10.
 
 **The move.** One stated rule for every brick that keeps state: what comes in is copied, what goes
 out is a copy or cannot be written to. Then a test of that rule that every such brick runs, in
@@ -110,12 +117,13 @@ disagreed.
 
 ### The comparison for levels 0 to 2
 
-**The evidence.** [gaps.md](gaps.md) lists the bricks with no comparison against the Lean
-definitions. Most are at levels 0 to 2, where the bricks are small and the method is cheapest.
+**The evidence.** Until 7 Dec 2026, 55 bricks had no comparison against the Lean definitions, most
+of them at levels 0 to 2, where the bricks are small and the method is cheapest.
 
-**The move.** One generic driver for pure functions: given a brick's Lean definition and its
-function in each language, generate cases and compare. Level 0 and much of level 1 would need no
-script of their own.
+**The move.** One generic driver for plain functions: a table gives each brick's Lean definition and
+its call in each language, and the driver makes the cases and compares. This one has now been made:
+`scripts/pure_diff.py` covers 42 bricks. [gaps.md](gaps.md) lists the 13 still without a
+comparison; five of them take time from a real clock and need another way.
 
 ### Composition in the code, not only in the specs
 

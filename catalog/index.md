@@ -1,6 +1,6 @@
 # Every brick
 
-One line for each brick, in the order of its number. A number is given when a brick is first catalogued and does not change: the numbers are kept in `data/register.json`, a chain of the library's own (level 1), and the build fails when it does not check out. Its last seal is `4ca0100af6bbc1411f8f537e0baef49b168598df4f5da7bdf5efed14b2ece70d`. Written by `scripts/build_catalog.py`; do not edit by hand.
+Here is every brick on one line, in the order of its number. A number is given when a brick is first catalogued and does not change: the numbers are kept in `data/register.json`, a chain of the library's own (level 1), and the build fails when it does not check out. Its last seal is `4ca0100af6bbc1411f8f537e0baef49b168598df4f5da7bdf5efed14b2ece70d`. Written by `scripts/build_catalog.py`; do not edit by hand.
 
 | No. | Brick | Level | Family | Introduced | Theorems | Languages | Compared with Lean | Fault rows |
 |---|---|---|---|---|---|---|---|---|

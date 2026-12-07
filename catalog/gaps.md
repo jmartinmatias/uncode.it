@@ -1,6 +1,6 @@
 # Gaps the records show
 
-Lists worked out from the repository, for whoever looks for something to do. The judgement about what matters is in [improving.md](improving.md). Written by `scripts/build_catalog.py`.
+Looking for something to do? These lists are worked out from the repository, so nobody chose what to leave off them. The judgement about what matters is in [improving.md](improving.md). Written by `scripts/build_catalog.py`.
 
 ## No section of proved rules under its own name (0)
 

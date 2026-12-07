@@ -357,7 +357,7 @@ def build():
 
     # the index of every sheet
     idx = ["# Every brick", "",
-           "One line for each brick, in the order of its number. A number is given when a brick is first catalogued and does not change: "
+           "Here is every brick on one line, in the order of its number. A number is given when a brick is first catalogued and does not change: "
            "the numbers are kept in `data/register.json`, a chain of the library's own (level 1), and the build fails when it does not check out. "
            f"Its last seal is `{chain.head(log)}`. "
            "Written by `scripts/build_catalog.py`; do not edit by hand.", "",
@@ -366,7 +366,7 @@ def build():
         idx.append(f"| {number[b]:03d} | {link(b, 'top')} | {b[0]} | {family_of[b[1]]} | {introduced[f'level-{b[0]}/{b[1]}']} | {n} | {langs} | {'yes' if cmp_ else 'no'} | {nf} |")
     files["index.md"] = "\n".join(idx) + "\n"
 
-    lev = ["# By level", "", "A brick may import only bricks of lower levels (and, in a few places, of its own). Written by `scripts/build_catalog.py`.", ""]
+    lev = ["# By level", "", "The same bricks, one level at a time, from the smallest up. A brick may import only bricks of lower levels (and, in a few places, of its own). Written by `scripts/build_catalog.py`.", ""]
     for level in range(0, 11):
         lev += [f"## Level {level}: {LEVEL_NAMES[level]}", ""]
         for b, purpose, *_ in sorted((t for t in table if t[0][0] == level), key=lambda t: t[0][1]):
@@ -374,7 +374,7 @@ def build():
         lev.append("")
     files["by-level.md"] = "\n".join(lev).rstrip() + "\n"
 
-    fam = ["# By family", "", "A family is the kind of job a brick does, across levels. The table is `catalog/data/families.json`. Written by `scripts/build_catalog.py`.", ""]
+    fam = ["# By family", "", "If you know the job you need done and not the name of the brick, start here. A family is the kind of job a brick does, across levels. The table is `catalog/data/families.json`. Written by `scripts/build_catalog.py`.", ""]
     for f in families:
         fam += [f"## {f}", ""]
         for b, purpose, *_ in sorted((t for t in table if family_of[t[0][1]] == f), key=lambda t: (t[0][0], t[0][1])):
@@ -385,12 +385,12 @@ def build():
     days = {}
     for b in order:
         days.setdefault(introduced[f"level-{b[0]}/{b[1]}"], []).append(b)
-    tl = ["# By day of introduction", "", "The day a brick's spec entered the repository (`catalog/data/introduced.json`). Written by `scripts/build_catalog.py`.", ""]
+    tl = ["# By day of introduction", "", "When did each brick arrive? The day given is the day its spec entered the repository (`catalog/data/introduced.json`). Written by `scripts/build_catalog.py`.", ""]
     for day in sorted(days):
         tl.append(f"- **{day}** ({len(days[day])}): " + ", ".join(f"{link(b, 'top')} (L{b[0]})" for b in days[day]))
     files["by-date.md"] = "\n".join(tl) + "\n"
 
-    lin = ["# Lineage", "", "What each brick imports and what imports it, read from the TypeScript code (the spec's own list can be older). "
+    lin = ["# Lineage", "", "Change one brick, and which others might notice? This page answers that: what each brick imports and what imports it, read from the TypeScript code (the spec's own list can be older). "
            "Most used first. Written by `scripts/build_catalog.py`.", "",
            "| Brick | Level | Imports | Imported by |", "|---|---|---|---|"]
     for b in sorted(all_bricks, key=lambda b: (-len(used[b]), b[0], b[1])):
@@ -398,7 +398,7 @@ def build():
     files["lineage.md"] = "\n".join(lin) + "\n"
 
     # what the numbers say is missing: read by improving.md's readers
-    gaps = ["# Gaps the records show", "", "Lists worked out from the repository, for whoever looks for something to do. "
+    gaps = ["# Gaps the records show", "", "Looking for something to do? These lists are worked out from the repository, so nobody chose what to leave off them. "
             "The judgement about what matters is in [improving.md](improving.md). Written by `scripts/build_catalog.py`.", ""]
     no_proof = [t[0] for t in table if t[2] == 0]
     no_cmp = [t[0] for t in table if not t[4]]

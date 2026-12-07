@@ -1,11 +1,18 @@
 # The catalog
 
-Every brick of uncode.it has one sheet here, with a number that never changes. The sheets and the
-indexes are written by `scripts/build_catalog.py` from the specs, the Lean library, the code, the
-suite and `BUGS.md`, and the suite fails when they differ from the repository. So a sheet cannot
-say something the repository does not.
+Suppose you want to know one thing about one brick: what is actually proved about retry, say, or
+how many faults were found in the keeper. You could read the spec, then the Lean library, then the
+code in five languages, then the test suite, then `BUGS.md`. Or you could read one page.
+
+This folder is that page, 98 times over. Every brick of uncode.it has one sheet here, with a
+number that never changes. Nobody types the sheets. They and the indexes are written by
+`scripts/build_catalog.py` from the specs, the Lean library, the code, the suite and `BUGS.md`,
+and the suite fails when they differ from the repository. So a sheet cannot say something the
+repository does not.
 
 ## Where to start
+
+It depends on what you came for.
 
 | You want to | Read |
 |---|---|
@@ -19,6 +26,8 @@ say something the repository does not.
 
 ## The indexes
 
+The same 98 sheets, sorted six ways.
+
 | Index | Order |
 |---|---|
 | [index.md](index.md) | every brick by number, with its counts |
@@ -30,7 +39,8 @@ say something the repository does not.
 
 ## What a sheet holds
 
-Each file in [bricks/](bricks/) has the same parts, in the same order:
+Once you have read one sheet you can read them all. Each file in [bricks/](bricks/) has the same
+parts, in the same order:
 
 1. **Number, level, family, day of introduction.** The number is the order of introduction.
 2. **What it is.** The first paragraph of the spec's purpose.
@@ -43,6 +53,8 @@ Each file in [bricks/](bricks/) has the same parts, in the same order:
 
 ## The two tables kept by hand
 
+Two things about a brick cannot be read from its files, so somebody has to say them:
+
 - `data/families.json`: the family of each brick.
 - `data/introduced.json`: the day each brick's spec entered the repository.
 
@@ -50,7 +62,9 @@ A brick missing from either stops the build, so a new brick must be given a fami
 
 ## Built on the library it describes
 
-The generator uses the Python bricks, loaded from the checkout as [using.md](using.md) says.
+A catalog of bricks that used none of them would be a little embarrassing. So the generator uses
+the Python bricks, loaded from the checkout as [using.md](using.md) says. Three of them do real
+work here.
 
 | Brick | What it does here | What that buys |
 |---|---|---|
@@ -58,9 +72,12 @@ The generator uses the Python bricks, loaded from the checkout as [using.md](usi
 | [validator](bricks/053-validator.md), with [result](bricks/049-result.md) | Checks the shape of the two tables kept by hand, and of every entry of the register. | A brick named in two families, or a day not written as a date, is reported by name. Before, the second family silently won. |
 | [registry](bricks/079-registry.md) | Every brick is published into one, with what it imports. "Used by" is its `dependents`. | The first use of a level 7 brick outside its tests. It found that the registry could not hold levels 8 to 10. |
 
-The last seal of the register is printed at the top of [index.md](index.md). It guards against a
-renumbering by mistake. It does not guard against someone who rewrites the register and the index
-together; for that the seal would have to be kept outside the repository, as the chain's own sheet says.
+The last seal of the register is printed at the top of [index.md](index.md). Be clear about what
+that seal is good for. It guards against a renumbering by mistake. It does not guard against
+someone who rewrites the register and the index together; for that the seal would have to be kept
+outside the repository, as the chain's own sheet says.
+
+Using your own bricks has a way of finding things.
 
 **What using it found.** Trying the register's check on damaged files showed that Python's
 `chain.verify` raised an error on a file holding nothing, where TypeScript answers false. It is
@@ -79,6 +96,8 @@ when), and a catalogue entry is not one. The sheets themselves are not sealed: t
 every fault row, and git already keeps their history.
 
 ## Keeping it true
+
+If you change anything a sheet is read from, write the catalog again:
 
 ```bash
 python3 scripts/build_catalog.py           # write the sheets and indexes

@@ -1,9 +1,13 @@
 # Use cases for agentic systems
 
-What the bricks are good for today when a program acts on its own: an agent that calls tools, a
-bot that ships a release, a worker that runs jobs. Ordered by value for the effort, with the
-order to adopt them in at the end. Each case says what you get, what is proved, what is only
-tested, and where it stops.
+Suppose you have a program that acts on its own: an agent that calls tools, a bot that ships a
+release, a worker that runs jobs. Sooner or later someone asks what it did while nobody was
+looking, and "it passed its tests" is not an answer. This page is about what the bricks give you
+today for that question.
+
+The cases are ordered by value for the effort, with the order to adopt them in at the end. Each
+case says what you get, what is proved, what is only tested, and where it stops. That last part is
+not small print. It is the part you will want before you depend on anything.
 
 The strongest part of the library is one column of nine bricks, the audit trail: hash, valid-text,
 chain, signature, record, gate, keeper, toolbox, kept-machine. Cases 1 to 3 are that column. It is
@@ -39,7 +43,7 @@ who approved, not who asked.
 ## 2. A workflow that is where it was after a restart
 
 **The problem.** A multi-step job dies halfway. On restart it either repeats a step that already had
-an effect, or loses its place.
+an effect, or loses its place. Neither is what you wanted.
 
 **What you use.** [kept-machine](bricks/096-kept-machine.md), with the toolbox for the steps that
 act on the outside world.
@@ -57,7 +61,7 @@ is long is decided and not built.
 ## 3. A log someone else can check without trusting you
 
 **The problem.** You say your agent only did what it was allowed to. The other side has no way to
-check that except by trusting your program.
+check that except by trusting your program, which is the very thing in question.
 
 **What you use.** [record](bricks/093-record.md) on [chain](bricks/091-chain.md) with
 [signature](bricks/092-signature.md), and `verify/verify.sh`.
@@ -89,6 +93,8 @@ timing bricks are that model, not a working timer.
 
 ## 5. The same ideas as prompts
 
+Not everything here is code.
+
 **What you use.** `implementations/reasoning/level-N/<name>/pattern.md`: each brick written as a
 pattern for a person or a model to think with. `examples/system-prompt/` shows a set of them as a
 system prompt.
@@ -97,12 +103,17 @@ system prompt.
 
 ## 6. Agents written in a language where a tool call cannot skip the gate
 
+Case 1 leaves it to you to send every tool through the gate. This one takes the choice away.
+
 **What you use.** nolo, `implementations/nolo/`, described in `specs/nolo/`. Every tool call of a
 nolo program goes through the gate; there is no other way to call one.
 
 **Where it stops.** A language of its own, with one runner, written in Python.
 
 ## The order to adopt them in
+
+You do not have to take all of it, and the first case on this page is not the first one to try.
+Start where the cost is an import and work up.
 
 | Step | Case | Cost | What it gives |
 |---|---|---|---|
@@ -116,8 +127,10 @@ Each step leaves the earlier ones as they are. Stop where the value stops for yo
 
 ## What does not scale yet
 
+Better to read this here than to find it out with a real log.
+
 - **Throughput.** The keeper lets one writer in at a time and rewrites the log file on a save. It is
-  built for approvals and effects, not for request traffic. Its speed has not been measured for this page.
+  built for approvals and effects, not for request traffic. A first measurement is in `reports/measurements/`: a request grows with the length of the log.
 - **Size.** One log, one file. See case 2.
 - **Reach.** Nothing is on npm, PyPI or a Go proxy. You start from a checkout or a built package file.
 - **Levels 6 to 10.** They have code, specs, proved rules and tests, and no user. Their scores and
