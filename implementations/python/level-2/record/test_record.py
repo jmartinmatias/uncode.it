@@ -232,3 +232,35 @@ def test_detail_that_holds_itself_is_refused():
     with pytest.raises(ValueError, match="nested deeper than 198"):
         r.make("a", "x", "r", T5, loop)
     assert not r.is_record({"who": "a", "what": "x", "rule": "r", "when": T5, "detail": loop})
+
+
+def from_deep(call, frames=None):
+    """call() made from a call stack `frames` deep in all (default: 100 short of the interpreter's limit)."""
+    import sys
+    want = sys.getrecursionlimit() - 100 if frames is None else frames
+    depth, f = 0, sys._getframe()
+    while f is not None:
+        depth, f = depth + 1, f.f_back
+
+    def down(n):
+        return call() if n <= 0 else down(n - 1)
+    return down(want - depth - 1)
+
+
+def test_the_answer_does_not_depend_on_how_deep_the_caller_is():
+    # 7 Dec 2026: Python hash called itself once per list or object, so a caller about 580 calls
+    # deep got a bare RecursionError when it added a record with detail at the limit
+    for obj in (False, True):
+        detail = nested(DEEPEST, obj=obj)
+        rec = r.make("a", "x", "r", T5, detail)
+        log = r.add(DEMO, rec)
+
+        def work():
+            made = r.make("a", "x", "r", T5, detail)
+            added = r.add(DEMO, made)
+            return made, added, r.is_record(made), r.check(added), r.by(added, "detail", detail), r.receipt(added)
+        assert from_deep(work) == (rec, log, True, {"ok": True, "at": -1, "reason": ""}, [rec], r.receipt(log))
+        with pytest.raises(ValueError, match="record: detail nested deeper than 198 lists and objects"):
+            from_deep(lambda: r.make("a", "x", "r", T5, nested(DEEPEST + 1, obj=obj)))
+        with pytest.raises(ValueError, match="not valid Unicode"):
+            from_deep(lambda: r.make("a", "x", "r", T5, nested(DEEPEST, LONE, obj)))

@@ -137,3 +137,34 @@ def test_a_value_that_holds_itself_is_refused():
     for v in (loop, d):
         with pytest.raises(TypeError, match="nested deeper than 200"):
             hash_value(v)
+
+
+def from_deep(call, frames=None):
+    """call() made from a call stack `frames` deep in all (default: 100 short of the interpreter's limit)."""
+    import sys
+    want = sys.getrecursionlimit() - 100 if frames is None else frames
+    depth, f = 0, sys._getframe()
+    while f is not None:
+        depth, f = depth + 1, f.f_back
+
+    def down(n):
+        return call() if n <= 0 else down(n - 1)
+    return down(want - depth - 1)
+
+
+def test_the_answer_does_not_depend_on_how_deep_the_caller_is():
+    # 7 Dec 2026: the walk called itself once per list or object, so a caller about 580 calls deep
+    # got a bare RecursionError for a value 200 deep, where a caller at the top got its hash
+    import sys
+    assert sys.getrecursionlimit() >= 1000
+    for obj in (False, True):
+        v = nested(200, obj=obj)
+        assert from_deep(lambda: hash_value(v)) == hash_value(v)
+        assert from_deep(lambda: canonical(v)) == canonical(v)
+        for too in (nested(201, obj=obj), nested(200, [], obj), nested(100_000, obj=obj)):
+            with pytest.raises(TypeError, match="hash: a value nested deeper than 200 lists and objects"):
+                from_deep(lambda: hash_value(too))
+    wide = [{"b": [1, 2.5, "x"], "a": None}, (True, [False]), "y"]
+    assert from_deep(lambda: canonical(wide)) == canonical(wide) == b'l3:o2:s1:ans1:bl3:di1dx4004000000000000s1:xl2:tl1:fs1:y'
+    with pytest.raises(TypeError, match="hash: a set has no canonical encoding"):
+        from_deep(lambda: hash_value(nested(199, {1})))

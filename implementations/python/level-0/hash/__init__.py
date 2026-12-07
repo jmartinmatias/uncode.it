@@ -58,30 +58,44 @@ def canonical(value: Any) -> bytes:
 def _canonical(value: Any, room: int) -> bytes:
     """room: how many more lists and objects may lie inside one another from here down. (7 Dec
     2026: there was no count, so a value nested about 490 deep, or one that holds itself, stopped
-    Python with a RecursionError, and Go's process with a stack overflow nothing can catch.)"""
-    if value is None:
-        return b"n"
-    if isinstance(value, bool):
-        return b"t" if value else b"f"
-    if isinstance(value, (int, float)):
-        return _number(value)
-    if isinstance(value, str):
-        raw = _utf8(value)
-        return b"s" + str(len(raw)).encode() + b":" + raw
-    if isinstance(value, (list, tuple, dict)) and room <= 0:
-        raise TypeError(TOO_DEEP)
-    if isinstance(value, (list, tuple)):
-        return b"l" + str(len(value)).encode() + b":" + b"".join(_canonical(x, room - 1) for x in value)
-    if isinstance(value, dict):
-        if not all(isinstance(k, str) for k in value):
-            raise TypeError("hash: every key of an object must be text")
-        keys = sorted(value, key=_utf8)
-        if any(_utf8(a) == _utf8(b) for a, b in zip(keys, keys[1:])):
-            # two keys that differ only in lone surrogates would be written as the same bytes twice (30 Nov 2026)
-            raise TypeError("hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD")
-        return b"o" + str(len(value)).encode() + b":" + b"".join(
-            _canonical(k, room) + _canonical(value[k], room - 1) for k in keys)
-    raise TypeError(f"hash: a {type(value).__name__} has no canonical encoding")
+    Python with a RecursionError, and Go's process with a stack overflow nothing can catch.)
+
+    The walk keeps its own list of what is still to write and does not call itself. (7 Dec 2026:
+    it called itself once per list or object, so a caller already about 580 calls deep got a bare
+    RecursionError for a value 200 deep, which has a hash.) Values are taken in the order they are
+    written, so the first fault met is the same one as before."""
+    out: list[bytes] = []
+    todo: list[tuple[Any, int]] = [(value, room)]
+    while todo:
+        value, room = todo.pop()
+        if value is None:
+            out.append(b"n")
+        elif isinstance(value, bool):
+            out.append(b"t" if value else b"f")
+        elif isinstance(value, (int, float)):
+            out.append(_number(value))
+        elif isinstance(value, str):
+            raw = _utf8(value)
+            out.append(b"s" + str(len(raw)).encode() + b":" + raw)
+        elif isinstance(value, (list, tuple, dict)) and room <= 0:
+            raise TypeError(TOO_DEEP)
+        elif isinstance(value, (list, tuple)):
+            out.append(b"l" + str(len(value)).encode() + b":")
+            todo.extend((x, room - 1) for x in reversed(value))
+        elif isinstance(value, dict):
+            if not all(isinstance(k, str) for k in value):
+                raise TypeError("hash: every key of an object must be text")
+            keys = sorted(value, key=_utf8)
+            if any(_utf8(a) == _utf8(b) for a, b in zip(keys, keys[1:])):
+                # two keys that differ only in lone surrogates would be written as the same bytes twice (30 Nov 2026)
+                raise TypeError("hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD")
+            out.append(b"o" + str(len(value)).encode() + b":")
+            for k in reversed(keys):
+                todo.append((value[k], room - 1))
+                todo.append((k, room))
+        else:
+            raise TypeError(f"hash: a {type(value).__name__} has no canonical encoding")
+    return b"".join(out)
 
 
 def hash_value(value: Any) -> str:
