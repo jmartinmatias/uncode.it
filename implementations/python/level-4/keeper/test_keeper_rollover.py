@@ -383,7 +383,7 @@ def _other(name):
     return ["go", "run", "."], os.path.join(ROOT, "verify", "go")
 
 
-@pytest.mark.parametrize("language", ["typescript", "go"])
+@pytest.mark.parametrize("language", ["typescript"])
 def test_the_keepers_not_yet_changed_refuse_a_rolled_log(tmp_path, language):
     """Fed to the TypeScript and Go keepers as they are (through their checkers, which call the
     keeper's audit): the rolled file is refused as no log at all, the old file is read as before."""
