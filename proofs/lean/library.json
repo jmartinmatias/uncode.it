@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 105,
-  "theorems": 1406,
-  "definitions": 863,
-  "links_between_bricks": 75
+  "bricks": 106,
+  "theorems": 1429,
+  "definitions": 875,
+  "links_between_bricks": 78
  },
  "bricks": [
   {
@@ -892,6 +892,7 @@
     "L-2/The two properties the keeper relies on",
     "L-2/Each step is needed",
     "L-2/A sync of the folder that fails",
+    "L-2/Reading is not knowing it is on disk",
     "L-2/A folder made a moment ago",
     "L-2/Leftover temporary files"
    ]
@@ -966,7 +967,8 @@
    "used_by": [
     "L-2/The save, phase by phase",
     "L-2/The two properties the keeper relies on",
-    "L-2/A sync of the folder that fails"
+    "L-2/A sync of the folder that fails",
+    "L-2/Reading is not knowing it is on disk"
    ]
   },
   {
@@ -1431,6 +1433,56 @@
     "L-2/storage",
     "L-2/What a crash leaves",
     "L-2/The save, phase by phase"
+   ],
+   "used_by": [
+    "L-2/Reading is not knowing it is on disk"
+   ]
+  },
+  {
+   "id": "L-2/Reading is not knowing it is on disk",
+   "level": "-2",
+   "file": "Uncode/LevelNeg2.lean",
+   "title": "Reading is not knowing it is on disk",
+   "plain": "7 Dec 2026, after the rule above",
+   "decls": [
+    {
+     "kind": "theorem",
+     "name": "storage_seen_then_sync_dir_kept",
+     "full": "Uncode.LNeg2.storage_seen_then_sync_dir_kept",
+     "says": "What a reader sees at the name is on disk once the reader has synced the folder, when the file there is whole on disk.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDir",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StFile",
+      "Uncode.LNeg2.StKept",
+      "Uncode.LNeg2.stSyncDir"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "storage_drop_after_sync_dir_survives",
+     "full": "Uncode.LNeg2.storage_drop_after_sync_dir_survives",
+     "says": "A request that is dropped only after a sync of the folder that succeeded is not lost: after a save whose own sync of the folder failed, a reader that syncs the folder and then drops its copy leaves a disk where a crash finds the new content.",
+     "uses": [
+      "Uncode.LNeg2.StData",
+      "Uncode.LNeg2.StDisk",
+      "Uncode.LNeg2.StDone",
+      "Uncode.LNeg2.StHolds",
+      "Uncode.LNeg2.StOp",
+      "Uncode.LNeg2.stCrash",
+      "Uncode.LNeg2.stRead",
+      "Uncode.LNeg2.stSyncDir",
+      "Uncode.LNeg2.storage_crash_keeps",
+      "Uncode.LNeg2.storage_holds_reads",
+      "Uncode.LNeg2.storage_later_sync_dir_completes"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L-2/storage",
+    "L-2/What a crash leaves",
+    "L-2/A sync of the folder that fails"
    ],
    "used_by": []
   },
@@ -16238,15 +16290,46 @@
     },
     {
      "kind": "definition",
-     "name": "bStep",
-     "full": "Uncode.L4.bStep",
-     "says": "One probe at `t`, or none while the circuit is open and the reset has not passed.",
+     "name": "bAsk",
+     "full": "Uncode.L4.bAsk",
+     "says": "A check asks to probe at `t`: the new state, and whether it may.",
+     "uses": [
+      "Uncode.L4.BSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bLand",
+     "full": "Uncode.L4.bLand",
+     "says": "The result of a probe lands.",
      "uses": [
       "Uncode.L4.BCfg",
       "Uncode.L4.BHealth",
       "Uncode.L4.BOut",
       "Uncode.L4.BSt",
       "Uncode.L4.bEval"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bDrop",
+     "full": "Uncode.L4.bDrop",
+     "says": "The trial ended with no result (its check was cancelled): the next check may be the trial.",
+     "uses": [
+      "Uncode.L4.BSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "bStep",
+     "full": "Uncode.L4.bStep",
+     "says": "One whole check at `t` with nothing in between: it asks, and its result lands at once.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk",
+      "Uncode.L4.bLand"
      ]
     },
     {
@@ -16346,10 +16429,9 @@
      "says": "While the circuit is open and the reset has not passed, nothing is probed and nothing changes.",
      "uses": [
       "Uncode.L4.BCfg",
-      "Uncode.L4.BHealth",
       "Uncode.L4.BOut",
       "Uncode.L4.BSt",
-      "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
       "Uncode.L4.bStep"
      ]
     },
@@ -16364,6 +16446,7 @@
       "Uncode.L4.BOut",
       "Uncode.L4.BSt",
       "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
       "Uncode.L4.bStep"
      ]
     },
@@ -16376,8 +16459,10 @@
       "Uncode.L4.BCfg",
       "Uncode.L4.BHealth",
       "Uncode.L4.BOut",
+      "Uncode.L4.BRuleSt",
       "Uncode.L4.BSt",
       "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
       "Uncode.L4.bStep"
      ]
     },
@@ -16410,9 +16495,135 @@
       "Uncode.L4.BHealth",
       "Uncode.L4.BOut",
       "Uncode.L4.BSt",
+      "Uncode.L4.bAsk",
       "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
       "Uncode.L4.bStep",
       "Uncode.L4.bd_eval_not_dead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_eval_keeps_the_circuit",
+     "full": "Uncode.L4.bd_eval_keeps_the_circuit",
+     "says": "",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bClean",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bHealth",
+      "Uncode.L4.bRules"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_trial_needs_the_reset",
+     "full": "Uncode.L4.bd_trial_needs_the_reset",
+     "says": "A check let through on an open circuit is the trial: the reset has passed and no trial was out.",
+     "uses": [
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_no_second_trial",
+     "full": "Uncode.L4.bd_no_second_trial",
+     "says": "While the trial is out no other check probes, at whatever time it asks and whoever makes it, and asking changes nothing: one trial, not two.",
+     "uses": [
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_no_second_trial_however_many",
+     "full": "Uncode.L4.bd_no_second_trial_however_many",
+     "says": "The same for any number of checks that ask while the trial is out.",
+     "uses": [
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk",
+      "Uncode.L4.bd_no_second_trial"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_trial_decides",
+     "full": "Uncode.L4.bd_trial_decides",
+     "says": "The trial decides, and then it is over: a failure keeps the circuit open and the next try waits for the reset again; a reading closes the circuit.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
+      "Uncode.L4.bd_eval_keeps_the_circuit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_late_result_changes_nothing",
+     "full": "Uncode.L4.bd_late_result_changes_nothing",
+     "says": "A result that lands on an open circuit and is not the trial's changes nothing: its probe was started before the circuit opened, and the circuit is decided by the trial alone.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bLand"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_trial_only_while_open",
+     "full": "Uncode.L4.bd_trial_only_while_open",
+     "says": "A trial is out only while the circuit is open: asking and landing keep it so.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
+      "Uncode.L4.bd_eval_keeps_the_circuit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_dropped_trial_frees_the_next",
+     "full": "Uncode.L4.bd_dropped_trial_frees_the_next",
+     "says": "A trial that ended with no result does not hold the circuit: the next check after the reset is the trial.",
+     "uses": [
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BRuleSt",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk",
+      "Uncode.L4.bDrop"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "bd_whole_check_leaves_no_trial",
+     "full": "Uncode.L4.bd_whole_check_leaves_no_trial",
+     "says": "A check with nothing in between never leaves a trial out.",
+     "uses": [
+      "Uncode.L4.BCfg",
+      "Uncode.L4.BHealth",
+      "Uncode.L4.BOut",
+      "Uncode.L4.BSt",
+      "Uncode.L4.bAsk",
+      "Uncode.L4.bEval",
+      "Uncode.L4.bLand",
+      "Uncode.L4.bStep",
+      "Uncode.L4.bd_eval_keeps_the_circuit",
+      "Uncode.L4.bd_trial_decides"
      ]
     }
    ],
@@ -18320,7 +18531,7 @@
    "level": "7",
    "file": "Uncode/Level7.lean",
    "title": "registry",
-   "plain": "Only valid primitives get in, search skips the deprecated and ranks by matches,",
+   "plain": "Only valid primitives get in, search skips the deprecated and ranks by rare words",
    "decls": [
     {
      "kind": "definition",
@@ -18350,11 +18561,77 @@
     },
     {
      "kind": "definition",
-     "name": "rgScore",
-     "full": "Uncode.L7.rgScore",
+     "name": "rgCommon",
+     "full": "Uncode.L7.rgCommon",
+     "says": "How many characters two words have in common at the start (a word as its characters).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "rgMatch",
+     "full": "Uncode.L7.rgMatch",
+     "says": "The match of the code: equal words, or the same first five characters.",
+     "uses": [
+      "Uncode.L7.rgCommon"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgHits",
+     "full": "Uncode.L7.rgHits",
+     "says": "The query word `w` matches one of the words `ws`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "rgLive",
+     "full": "Uncode.L7.rgLive",
      "says": "",
      "uses": [
       "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgDf",
+     "full": "Uncode.L7.rgDf",
+     "says": "How many live entries the word hits.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgHits",
+      "Uncode.L7.rgLive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgWeight",
+     "full": "Uncode.L7.rgWeight",
+     "says": "A rare word weighs more; a word that hits nothing weighs nothing (a division by 0 is 0).",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgDf",
+      "Uncode.L7.rgLive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgTerm",
+     "full": "Uncode.L7.rgTerm",
+     "says": "What one query word brings to an entry: its weight, twice when it matches the name.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgHits",
+      "Uncode.L7.rgWeight"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgScore",
+     "full": "Uncode.L7.rgScore",
+     "says": "The sum over the distinct query words (a word that comes again later is counted there).",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgTerm"
      ]
     },
     {
@@ -18363,7 +18640,28 @@
      "full": "Uncode.L7.rgInsert",
      "says": "Insert keeping the scores going down, after the ones of the same score (so ties keep order).",
      "uses": [
+      "Uncode.L7.RgEntry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgHitsOf",
+     "full": "Uncode.L7.rgHitsOf",
+     "says": "The live entries that score, in catalog order.",
+     "uses": [
       "Uncode.L7.RgEntry",
+      "Uncode.L7.rgScore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rgRanked",
+     "full": "Uncode.L7.rgRanked",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgHitsOf",
+      "Uncode.L7.rgInsert",
       "Uncode.L7.rgScore"
      ]
     },
@@ -18374,8 +18672,7 @@
      "says": "",
      "uses": [
       "Uncode.L7.RgEntry",
-      "Uncode.L7.rgInsert",
-      "Uncode.L7.rgScore"
+      "Uncode.L7.rgRanked"
      ]
     },
     {
@@ -18443,8 +18740,7 @@
      "says": "",
      "uses": [
       "Uncode.L7.RgEntry",
-      "Uncode.L7.rgInsert",
-      "Uncode.L7.rgScore"
+      "Uncode.L7.rgInsert"
      ]
     },
     {
@@ -18462,11 +18758,13 @@
      "kind": "theorem",
      "name": "registry_find_skips_deprecated",
      "full": "Uncode.L7.registry_find_skips_deprecated",
-     "says": "A search gives no deprecated entry, only entries that match, and at most `max` of them.",
+     "says": "A search gives no deprecated entry, only entries that score, and at most `max` of them.",
      "uses": [
       "Uncode.L7.RgEntry",
       "Uncode.L7.rgFind",
+      "Uncode.L7.rgHitsOf",
       "Uncode.L7.rgInsert",
+      "Uncode.L7.rgRanked",
       "Uncode.L7.rgScore",
       "Uncode.L7.rg_fold_mem"
      ]
@@ -18479,7 +18777,6 @@
      "uses": [
       "Uncode.L7.RgEntry",
       "Uncode.L7.rgInsert",
-      "Uncode.L7.rgScore",
       "Uncode.L7.rg_insert_mem"
      ]
     },
@@ -18491,7 +18788,6 @@
      "uses": [
       "Uncode.L7.RgEntry",
       "Uncode.L7.rgInsert",
-      "Uncode.L7.rgScore",
       "Uncode.L7.rg_insert_sorted"
      ]
     },
@@ -18503,9 +18799,152 @@
      "uses": [
       "Uncode.L7.RgEntry",
       "Uncode.L7.rgFind",
-      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgHitsOf",
+      "Uncode.L7.rgRanked",
       "Uncode.L7.rgScore",
       "Uncode.L7.rg_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_insert_ties",
+     "full": "Uncode.L7.rg_insert_ties",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_fold_ties",
+     "full": "Uncode.L7.rg_fold_ties",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rg_insert_sorted",
+      "Uncode.L7.rg_insert_ties"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_find_ties_in_publishing_order",
+     "full": "Uncode.L7.registry_find_ties_in_publishing_order",
+     "says": "Ties follow the order of publishing: the entries of one score come in the order the catalog has them, and a search cut at `max` gives the first of them.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgFind",
+      "Uncode.L7.rgHitsOf",
+      "Uncode.L7.rgInsert",
+      "Uncode.L7.rgRanked",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rg_fold_ties"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_unmatched_word_changes_no_score",
+     "full": "Uncode.L7.registry_unmatched_word_changes_no_score",
+     "says": "A word that hits no live entry changes no score, wherever it stands in the query.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgDf",
+      "Uncode.L7.rgHits",
+      "Uncode.L7.rgLive",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rgTerm",
+      "Uncode.L7.rgWeight"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_term_le_score",
+     "full": "Uncode.L7.rg_term_le_score",
+     "says": "",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rgTerm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_own_word_scores",
+     "full": "Uncode.L7.registry_own_word_scores",
+     "says": "Equal words match, so a query word finds the entries that hold it: when the match is reflexive, a live entry of the catalog that holds one of the query's words scores.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgDf",
+      "Uncode.L7.rgHits",
+      "Uncode.L7.rgLive",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rgTerm",
+      "Uncode.L7.rgWeight",
+      "Uncode.L7.rg_term_le_score"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_name_match_scores_at_least",
+     "full": "Uncode.L7.registry_name_match_scores_at_least",
+     "says": "The name counts: of two entries with the same words, the one whose name is matched by every query word that matches the other's name scores at least as much.",
+     "uses": [
+      "Uncode.L7.RgEntry",
+      "Uncode.L7.rgHits",
+      "Uncode.L7.rgScore",
+      "Uncode.L7.rgTerm",
+      "Uncode.L7.rgWeight"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_common_comm",
+     "full": "Uncode.L7.rg_common_comm",
+     "says": "",
+     "uses": [
+      "Uncode.L7.rgCommon"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_equal_words_match",
+     "full": "Uncode.L7.registry_equal_words_match",
+     "says": "Equal words match.",
+     "uses": [
+      "Uncode.L7.rgCommon",
+      "Uncode.L7.rgMatch"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_match_symmetric",
+     "full": "Uncode.L7.registry_match_symmetric",
+     "says": "The match is symmetric: which word is the query's and which the entry's does not matter.",
+     "uses": [
+      "Uncode.L7.rgCommon",
+      "Uncode.L7.rgMatch",
+      "Uncode.L7.rg_common_comm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rg_common_le",
+     "full": "Uncode.L7.rg_common_le",
+     "says": "",
+     "uses": [
+      "Uncode.L7.rgCommon"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "registry_short_word_matches_whole_words",
+     "full": "Uncode.L7.registry_short_word_matches_whole_words",
+     "says": "A short word matches whole words only: with fewer than five characters, only an equal word.",
+     "uses": [
+      "Uncode.L7.rgCommon",
+      "Uncode.L7.rgMatch",
+      "Uncode.L7.rg_common_le"
      ]
     },
     {

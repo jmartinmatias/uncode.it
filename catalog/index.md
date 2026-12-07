@@ -33,7 +33,7 @@ One line for each brick, in the order of its number. A number is given when a br
 | 027 | [memo](bricks/027-memo.md) | 1 | Observation | 2026-03-03 | 4 | 6 | no | 0 |
 | 028 | [merge](bricks/028-merge.md) | 1 | Collections | 2026-03-03 | 13 | 6 | no | 4 |
 | 029 | [pipe](bricks/029-pipe.md) | 1 | Control flow | 2026-03-03 | 36 | 6 | no | 2 |
-| 030 | [race](bricks/030-race.md) | 1 | Failure handling | 2026-03-03 | 13 | 6 | no | 4 |
+| 030 | [race](bricks/030-race.md) | 1 | Failure handling | 2026-03-03 | 13 | 6 | no | 5 |
 | 031 | [reduce](bricks/031-reduce.md) | 1 | Collections | 2026-03-03 | 36 | 6 | no | 3 |
 | 032 | [retry](bricks/032-retry.md) | 1 | Failure handling | 2026-03-03 | 18 | 6 | no | 6 |
 | 033 | [select](bricks/033-select.md) | 1 | Control flow | 2026-03-03 | 11 | 6 | no | 1 |
@@ -69,7 +69,7 @@ One line for each brick, in the order of its number. A number is given when a br
 | 063 | [worker](bricks/063-worker.md) | 3 | Flow of work | 2026-03-03 | 20 | 6 | yes | 14 |
 | 064 | [api-gateway](bricks/064-api-gateway.md) | 4 | Systems | 2026-03-03 | 7 | 6 | yes | 17 |
 | 065 | [auth-system](bricks/065-auth-system.md) | 4 | Systems | 2026-03-03 | 11 | 6 | yes | 23 |
-| 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 10 | 6 | yes | 13 |
+| 066 | [bug-detector](bricks/066-bug-detector.md) | 4 | Systems | 2026-03-03 | 19 | 6 | yes | 15 |
 | 067 | [data-pipeline](bricks/067-data-pipeline.md) | 4 | Systems | 2026-03-03 | 12 | 6 | yes | 12 |
 | 068 | [event-bus](bricks/068-event-bus.md) | 4 | Systems | 2026-03-03 | 9 | 6 | yes | 16 |
 | 069 | [notification-system](bricks/069-notification-system.md) | 4 | Systems | 2026-03-03 | 8 | 6 | yes | 7 |
@@ -82,7 +82,7 @@ One line for each brick, in the order of its number. A number is given when a br
 | 076 | [factory](bricks/076-factory.md) | 6 | Self-building | 2026-03-19 | 10 | 6 | yes | 13 |
 | 077 | [federation](bricks/077-federation.md) | 7 | Self-building | 2026-03-19 | 14 | 6 | yes | 13 |
 | 078 | [genesis](bricks/078-genesis.md) | 7 | Self-building | 2026-03-19 | 8 | 6 | yes | 12 |
-| 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 13 | 6 | yes | 17 |
+| 079 | [registry](bricks/079-registry.md) | 7 | Self-building | 2026-03-19 | 25 | 6 | yes | 18 |
 | 080 | [discoverer](bricks/080-discoverer.md) | 8 | Reflection | 2026-03-19 | 17 | 6 | yes | 10 |
 | 081 | [governor](bricks/081-governor.md) | 8 | Reflection | 2026-03-19 | 37 | 6 | yes | 15 |
 | 082 | [observer](bricks/082-observer.md) | 8 | Reflection | 2026-03-19 | 15 | 6 | yes | 13 |
@@ -93,12 +93,12 @@ One line for each brick, in the order of its number. A number is given when a br
 | 087 | [mirror](bricks/087-mirror.md) | 10 | Reflection | 2026-03-19 | 35 | 6 | yes | 18 |
 | 088 | [narrative](bricks/088-narrative.md) | 10 | Reflection | 2026-03-19 | 58 | 6 | yes | 21 |
 | 089 | [converge](bricks/089-converge.md) | 0 | Functions | 2026-11-22 | 6 | 6 | no | 0 |
-| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 6 |
+| 090 | [hash](bricks/090-hash.md) | 0 | Audit trail | 2026-11-22 | 2 | 6 | yes | 7 |
 | 091 | [chain](bricks/091-chain.md) | 1 | Audit trail | 2026-11-22 | 7 | 6 | no | 1 |
 | 092 | [signature](bricks/092-signature.md) | 1 | Audit trail | 2026-11-22 | 5 | 6 | yes | 1 |
 | 093 | [record](bricks/093-record.md) | 2 | Audit trail | 2026-11-22 | 6 | 6 | yes | 10 |
 | 094 | [gate](bricks/094-gate.md) | 3 | Audit trail | 2026-11-22 | 22 | 6 | yes | 2 |
-| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 29 | 6 | yes | 29 |
+| 095 | [keeper](bricks/095-keeper.md) | 4 | Audit trail | 2026-11-23 | 29 | 6 | yes | 31 |
 | 096 | [kept-machine](bricks/096-kept-machine.md) | 5 | Audit trail | 2026-11-25 | 5 | 6 | yes | 1 |
 | 097 | [toolbox](bricks/097-toolbox.md) | 5 | Audit trail | 2026-11-25 | 25 | 6 | yes | 3 |
 | 098 | [valid-text](bricks/098-valid-text.md) | 0 | Audit trail | 2026-12-07 | 36 | 6 | yes | 3 |

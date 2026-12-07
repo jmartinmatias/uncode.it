@@ -84,7 +84,7 @@ No other brick imports it.
 
 ## Rules proved
 
-10 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+19 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `bd_alert_needs_the_rule`: An alert goes only from a rule whose condition is met: a plain rule on an anomaly, a consecutive one on `n` anomalies in a row, a windowed one on `thr` anomalies in its window.
 - `bd_cooldown_holds`: No alert inside the cooldown: a rule alerts only when it never did, or `cooldown` has passed since its last alert; and an alert sets its last time.
@@ -95,6 +95,14 @@ No other brick imports it.
 - `bd_failures_open_the_circuit`: `threshold` failed probes in a row open the circuit: the health is dead, no alert goes, and the next probe waits for the reset.
 - `bd_failed_retry_stays_dead`: A dead detector stays dead until a probe succeeds: a failed probe after the reset keeps the circuit open and only moves the next try.
 - `bd_dead_only_by_the_circuit`: Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.
+- `bd_trial_needs_the_reset`: A check let through on an open circuit is the trial: the reset has passed and no trial was out.
+- `bd_no_second_trial`: While the trial is out no other check probes, at whatever time it asks and whoever makes it, and asking changes nothing: one trial, not two.
+- `bd_no_second_trial_however_many`: The same for any number of checks that ask while the trial is out.
+- `bd_trial_decides`: The trial decides, and then it is over: a failure keeps the circuit open and the next try waits for the reset again; a reading closes the circuit.
+- `bd_late_result_changes_nothing`: A result that lands on an open circuit and is not the trial's changes nothing: its probe was started before the circuit opened, and the circuit is decided by the trial alone.
+- `bd_trial_only_while_open`: A trial is out only while the circuit is open: asking and landing keep it so.
+- `bd_dropped_trial_frees_the_next`: A trial that ended with no result does not hold the circuit: the next check after the reset is the trial.
+- `bd_whole_check_leaves_no_trial`: A check with nothing in between never leaves a trial out.
 
 ## How the code is held to the rules
 
@@ -111,11 +119,11 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-13 rows in `BUGS.md`: 7 failed the spec as it stood, 5 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 297 to 307, 525 to 526.
+15 rows in `BUGS.md`: 8 failed the spec as it stood, 6 were choices where the spec was silent, 1 were missing parts, 0 were wrong statements in the spec. Rows 297 to 307, 525 to 526, 668 to 669.
 
 ## Limits and open points
 
-- Still open: Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
+- Still open: Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 
 ## Spec
 

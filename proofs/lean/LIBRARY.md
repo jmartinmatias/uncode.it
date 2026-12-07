@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 863 definitions and 1406 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 875 definitions and 1429 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -145,7 +145,7 @@ Theorems:
 
 ## Level −2: storage and a crash
 
-`import Uncode.LevelNeg2`, namespace `Uncode.LNeg2`. 28 definitions, 31 theorems.
+`import Uncode.LevelNeg2`, namespace `Uncode.LNeg2`. 28 definitions, 33 theorems.
 
 
 ### opening definitions
@@ -232,6 +232,14 @@ Theorems:
 - `storage_unsynced_renamed`: After the write, the sync of the temporary file and the rename, with the sync of the folder not done: the save is in its last phase.
 - `storage_failed_sync_dir_in_place`: A save whose sync of the folder failed is in place and not known to survive: a reader sees the new content, and a crash leaves the old content or the new.
 - `storage_later_sync_dir_completes`: A later sync of the same folder that succeeds completes the save: the new content then holds as after a save that returned.
+
+### Reading is not knowing it is on disk (7 Dec 2026, after the rule above)
+
+
+Theorems:
+
+- `storage_seen_then_sync_dir_kept`: What a reader sees at the name is on disk once the reader has synced the folder, when the file there is whole on disk.
+- `storage_drop_after_sync_dir_survives`: A request that is dropped only after a sync of the folder that succeeded is not lost: after a save whose own sync of the folder failed, a reader that syncs the folder and then drops its copy leaves a disk where a crash finds the new content.
 
 ### A folder made a moment ago (8 Dec 2026)
 
@@ -1846,7 +1854,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 115 definitions, 100 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 118 definitions, 109 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -2105,7 +2113,10 @@ Definitions:
 - `bClean`
 - `BOut`
 - `bEval`: The rules on a reading, then the health.
-- `bStep`: One probe at `t`, or none while the circuit is open and the reset has not passed.
+- `bAsk`: A check asks to probe at `t`: the new state, and whether it may.
+- `bLand`: The result of a probe lands.
+- `bDrop`: The trial ended with no result (its check was cancelled): the next check may be the trial.
+- `bStep`: One whole check at `t` with nothing in between: it asks, and its result lands at once.
 - `bStart`
 
 Theorems:
@@ -2119,7 +2130,15 @@ Theorems:
 - `bd_failures_open_the_circuit`: `threshold` failed probes in a row open the circuit: the health is dead, no alert goes, and the next probe waits for the reset.
 - `bd_failed_retry_stays_dead`: A dead detector stays dead until a probe succeeds: a failed probe after the reset keeps the circuit open and only moves the next try.
 - `bd_dead_only_by_the_circuit`: Only the circuit makes the detector dead: a probe with the circuit closed that does not open it leaves a detector that was not dead not dead.
-- Without a sentence (the name says it, or it is a helper step): `bd_eval_not_dead`
+- `bd_trial_needs_the_reset`: A check let through on an open circuit is the trial: the reset has passed and no trial was out.
+- `bd_no_second_trial`: While the trial is out no other check probes, at whatever time it asks and whoever makes it, and asking changes nothing: one trial, not two.
+- `bd_no_second_trial_however_many`: The same for any number of checks that ask while the trial is out.
+- `bd_trial_decides`: The trial decides, and then it is over: a failure keeps the circuit open and the next try waits for the reset again; a reading closes the circuit.
+- `bd_late_result_changes_nothing`: A result that lands on an open circuit and is not the trial's changes nothing: its probe was started before the circuit opened, and the circuit is decided by the trial alone.
+- `bd_trial_only_while_open`: A trial is out only while the circuit is open: asking and landing keep it so.
+- `bd_dropped_trial_frees_the_next`: A trial that ended with no result does not hold the circuit: the next check after the reset is the trial.
+- `bd_whole_check_leaves_no_trial`: A check with nothing in between never leaves a trial out.
+- Without a sentence (the name says it, or it is a helper step): `bd_eval_not_dead`, `bd_eval_keeps_the_circuit`
 
 ## Level 5: all 5 bricks
 
@@ -2354,10 +2373,10 @@ Theorems:
 
 ## Level 7: all 3 bricks
 
-`import Uncode.Level7`, namespace `Uncode.L7`. 34 definitions, 35 theorems.
+`import Uncode.Level7`, namespace `Uncode.L7`. 43 definitions, 47 theorems.
 
 
-### registry: only valid primitives get in, search skips the deprecated and ranks by matches,
+### registry: only valid primitives get in, search skips the deprecated and ranks by rare words
 
 
 Definitions:
@@ -2365,8 +2384,17 @@ Definitions:
 - `RgEntry`
 - `rgValid`
 - `rgPublish`
-- `rgScore`
+- `rgCommon`: How many characters two words have in common at the start (a word as its characters).
+- `rgMatch`: The match of the code: equal words, or the same first five characters.
+- `rgHits`: The query word `w` matches one of the words `ws`.
+- `rgLive`
+- `rgDf`: How many live entries the word hits.
+- `rgWeight`: A rare word weighs more; a word that hits nothing weighs nothing (a division by 0 is 0).
+- `rgTerm`: What one query word brings to an entry: its weight, twice when it matches the name.
+- `rgScore`: The sum over the distinct query words (a word that comes again later is counted there).
 - `rgInsert`: Insert keeping the scores going down, after the ones of the same score (so ties keep order).
+- `rgHitsOf`: The live entries that score, in catalog order.
+- `rgRanked`
 - `rgFind`
 - `rgResolve`
 - `rgDependents`
@@ -2377,14 +2405,21 @@ Definitions:
 Theorems:
 
 - `registry_invalid_changes_nothing`: An invalid primitive changes nothing.
-- `registry_find_skips_deprecated`: A search gives no deprecated entry, only entries that match, and at most `max` of them.
+- `registry_find_skips_deprecated`: A search gives no deprecated entry, only entries that score, and at most `max` of them.
 - `registry_find_ranked`: A search is ranked: the scores go down.
+- `registry_find_ties_in_publishing_order`: Ties follow the order of publishing: the entries of one score come in the order the catalog has them, and a search cut at `max` gives the first of them.
+- `registry_unmatched_word_changes_no_score`: A word that hits no live entry changes no score, wherever it stands in the query.
+- `registry_own_word_scores`: Equal words match, so a query word finds the entries that hold it: when the match is reflexive, a live entry of the catalog that holds one of the query's words scores.
+- `registry_name_match_scores_at_least`: The name counts: of two entries with the same words, the one whose name is matched by every query word that matches the other's name scores at least as much.
+- `registry_equal_words_match`: Equal words match.
+- `registry_match_symmetric`: The match is symmetric: which word is the query's and which the entry's does not matter.
+- `registry_short_word_matches_whole_words`: A short word matches whole words only: with fewer than five characters, only an equal word.
 - `registry_resolve_is_live`: `resolve` gives an entry of that name, in that language when one is asked for, and never a deprecated one.
 - `registry_dependents_exact`: The dependents of a name are exactly the live entries that compose from it, whatever order they were published in.
 - `registry_breaking_reaches_the_dependents`: A breaking change is reported to each dependent, and only when something is removed.
 - `registry_published_is_in`: After a valid publish the primitive is in the catalog, live.
 - `registry_deprecate`: `deprecate` is true exactly when an entry of that name was there; after it no entry of that name is found, resolved or a dependent.
-- Without a sentence (the name says it, or it is a helper step): `rg_insert_mem`, `rg_fold_mem`, `rg_insert_sorted`, `rg_fold_sorted`, `rg_publish_valid`
+- Without a sentence (the name says it, or it is a helper step): `rg_insert_mem`, `rg_fold_mem`, `rg_insert_sorted`, `rg_fold_sorted`, `rg_insert_ties`, `rg_fold_ties`, `rg_term_le_score`, `rg_common_comm`, `rg_common_le`, `rg_publish_valid`
 
 ### federation: a request goes to an online factory that speaks its language, the best scoring
 

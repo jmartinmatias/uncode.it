@@ -67,11 +67,18 @@ No other brick imports it.
 
 ## Rules proved
 
-13 theorems in `proofs/lean/Uncode/Level7.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+25 theorems in `proofs/lean/Uncode/Level7.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `registry_invalid_changes_nothing`: An invalid primitive changes nothing.
-- `registry_find_skips_deprecated`: A search gives no deprecated entry, only entries that match, and at most `max` of them.
+- `registry_find_skips_deprecated`: A search gives no deprecated entry, only entries that score, and at most `max` of them.
 - `registry_find_ranked`: A search is ranked: the scores go down.
+- `registry_find_ties_in_publishing_order`: Ties follow the order of publishing: the entries of one score come in the order the catalog has them, and a search cut at `max` gives the first of them.
+- `registry_unmatched_word_changes_no_score`: A word that hits no live entry changes no score, wherever it stands in the query.
+- `registry_own_word_scores`: Equal words match, so a query word finds the entries that hold it: when the match is reflexive, a live entry of the catalog that holds one of the query's words scores.
+- `registry_name_match_scores_at_least`: The name counts: of two entries with the same words, the one whose name is matched by every query word that matches the other's name scores at least as much.
+- `registry_equal_words_match`: Equal words match.
+- `registry_match_symmetric`: The match is symmetric: which word is the query's and which the entry's does not matter.
+- `registry_short_word_matches_whole_words`: A short word matches whole words only: with fewer than five characters, only an equal word.
 - `registry_resolve_is_live`: `resolve` gives an entry of that name, in that language when one is asked for, and never a deprecated one.
 - `registry_dependents_exact`: The dependents of a name are exactly the live entries that compose from it, whatever order they were published in.
 - `registry_breaking_reaches_the_dependents`: A breaking change is reported to each dependent, and only when something is removed.
@@ -93,12 +100,11 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-17 rows in `BUGS.md`: 8 failed the spec as it stood, 7 were choices where the spec was silent, 1 were missing parts, 1 were wrong statements in the spec. Rows 360 to 372, 422, 436, 529, 662.
+18 rows in `BUGS.md`: 8 failed the spec as it stood, 8 were choices where the spec was silent, 1 were missing parts, 1 were wrong statements in the spec. Rows 360 to 372, 422, 436, 529, 662, 670.
 
 ## Limits and open points
 
-- Still open: Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Still open: Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
+- Still open: Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 
 ## Spec
 

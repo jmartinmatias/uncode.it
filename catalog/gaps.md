@@ -26,26 +26,26 @@ Either a true leaf or a brick whose use by others is written by hand in place of
 
 Where review has found the most; a high number means much was looked at, not that the brick is worse.
 
-- [keeper](bricks/095-keeper.md) (L4): 29 rows
+- [keeper](bricks/095-keeper.md) (L4): 31 rows
 - [auth-system](bricks/065-auth-system.md) (L4): 23 rows
 - [narrative](bricks/088-narrative.md) (L10): 21 rows
 - [philosopher](bricks/083-philosopher.md) (L9): 20 rows
+- [registry](bricks/079-registry.md) (L7): 18 rows
 - [empathy](bricks/086-empathy.md) (L10): 18 rows
 - [mirror](bricks/087-mirror.md) (L10): 18 rows
 - [api-gateway](bricks/064-api-gateway.md) (L4): 17 rows
-- [registry](bricks/079-registry.md) (L7): 17 rows
 - [event-bus](bricks/068-event-bus.md) (L4): 16 rows
+- [bug-detector](bricks/066-bug-detector.md) (L4): 15 rows
 - [governor](bricks/081-governor.md) (L8): 15 rows
 - [synthesizer](bricks/084-synthesizer.md) (L9): 15 rows
 - [worker](bricks/063-worker.md) (L3): 14 rows
 - [cli-tool](bricks/072-cli-tool.md) (L5): 14 rows
 - [transcender](bricks/085-transcender.md) (L9): 14 rows
-- [bug-detector](bricks/066-bug-detector.md) (L4): 13 rows
 
 ## Still open, from the changelog
 
-- Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret.
-- Depth of values, after rows 655 to 660: Python's hash still recurses, so a caller that is itself some 580 frames deep gets a RecursionError at the limit; Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
+- Storage, after the fixes of rows 649 to 654: the rule for Windows has never been run on Windows; `submit` into an inbox that already exists does not sync the folder above it, so an inbox left by a `submit` whose sync above failed is used as if its name were on disk (closing it changes what three tests assert); a lock file whose process number is beyond 2^31 makes Python raise a bare OverflowError, where Go calls the process dead and TypeScript alive for ever.
+- Depth of values, after rows 655 to 660: Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
 - Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 - The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
@@ -55,8 +55,8 @@ Where review has found the most; a high number means much was looked at, not tha
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
-- Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
-- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
+- Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
+- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
+- Measurement, first run on 7 Dec 2026 (`reports/measurements/`): every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log, and a toolbox call costs 7 to 11 requests.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).

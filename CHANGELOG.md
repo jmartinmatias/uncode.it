@@ -8,13 +8,13 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-131 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 58 faults fixed, 42 behaviours chosen where the spec was silent,
-21 parts added, 10 spec statements corrected.
+139 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 62 faults fixed, 44 behaviours chosen where the spec was silent,
+22 parts added, 11 spec statements corrected.
 
 ### Not in this release
 
-- Storage, after the fixes of rows 649 to 654: when a folder sync fails the error is raised once, and a later `ingest` of the same slip removes it without the folder ever having been synced; the rule for Windows has never been run on Windows; a keygen killed between its steps can leave a temporary file holding the secret.
-- Depth of values, after rows 655 to 660: Python's hash still recurses, so a caller that is itself some 580 frames deep gets a RecursionError at the limit; Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
+- Storage, after the fixes of rows 649 to 654: the rule for Windows has never been run on Windows; `submit` into an inbox that already exists does not sync the folder above it, so an inbox left by a `submit` whose sync above failed is used as if its name were on disk (closing it changes what three tests assert); a lock file whose process number is beyond 2^31 makes Python raise a bare OverflowError, where Go calls the process dead and TypeScript alive for ever.
+- Depth of values, after rows 655 to 660: Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
 - Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 - The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
@@ -24,9 +24,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
-- Bug-detector: a manual check while the circuit is open is not counted as the one trial. The Lean definition says otherwise on purpose and must change first.
-- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: every word of a query counts the same, so "that" and "a" bring in unrelated bricks; a brick's own name weighs no more than a word of a description; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
-- Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
+- Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
+- Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
+- Measurement, first run on 7 Dec 2026 (`reports/measurements/`): every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log, and a toolbox call costs 7 to 11 requests.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
@@ -34,6 +34,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **hash**
 - added (scripts): No comparison with the Lean definition carried a deeply nested value for hash, so a planted fault (Python's limit off by one) passed every check. [659]
+- fixed (Python): Python's canonical form recursed, so a caller already some 580 frames deep got a bare RecursionError where a caller at the top got the answer or the too-deep TypeError. [667]
 
 ### Level 0, 2
 
@@ -55,6 +56,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **chain**
 - chosen (Python): `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. [661]
 
+**race**
+- fixed (Python): When every function of `race_settled` failed, the failure given was the last in the order of the arguments whenever two failures landed between two looks of its loop, not the last to arrive. [664]
+
 ### Level 2
 
 **record**
@@ -72,9 +76,15 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Go): A failed read of the random source was not looked at when a session id was made, so the id was then sixteen zero bytes, the same for every session, and anyone could name it. [646]
 - chosen (Python): A session id was `uuid4`: 122 random bits, random in CPython today but not promised to come from the secure source. [647]
 
+**bug-detector**
+- fixed (Python, TypeScript, Go): The circuit was looked at before the probe and never again: any check that asked while the one trial's probe was out probed too, and each result moved the circuit. [668]
+- chosen (Python, TypeScript, Go, Rust, lunna): Whether a manual check while the circuit is open counts as the one trial was open. [669]
+
 **keeper**
 - added (Python, TypeScript, Go): `submit` made a missing inbox and did not sync the folder above it, so a power cut could take a first slip together with its inbox after `submit` had returned. [652]
 - added (Python): The `ingest` command printed the slips taken and refused and not the ones skipped, so a slip left in the inbox because its note could not be written was not mentioned at all, though `ingest` reports it. [663]
+- fixed (Python, TypeScript, Go): `ingest` removed a slip it found already in the log without the folder of the log ever having been synced, so after a failed folder sync (raised once) a later `ingest` dropped the only other copy of a request not known to survive a power cut. [665]
+- added (Python, nolo): A key generation killed between its steps could leave a temporary file holding the secret, and nothing removed it. [666]
 
 **keeper, nolo**
 - chosen (Python, TypeScript, Go, nolo): Every failure of the folder sync after a rename was dropped, so a save could return as done without the promise that it survives a power cut. [649]
@@ -86,6 +96,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **registry**
 - spec corrected (Python, TypeScript, Go, Rust, lunna): `publish` took levels 0 to 7 only. The rule was written when level 7 was the top of the library, and stayed when levels 8 to 10 were added, so the registry refused 9 of the library's own 98 bricks. [662]
+- chosen (Python, TypeScript, Go, Rust, lunna): Search: every word of a query counted the same, a brick's name weighed no more than a word of a description, and a word did not match the start of a longer one ("approve" did not find "approval"; row 529). [670]
 
 ### Level 8
 
@@ -228,6 +239,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **package**
 - added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]
+
+### −2
+
+**storage**
+- spec corrected (spec): STORAGE.md gave as a rule that the next `ingest` "counts it as known and removes the file". [671]
 
 ## 0.1.1 (2026-12-06)
 
