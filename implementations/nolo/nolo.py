@@ -97,6 +97,7 @@ import json
 import math
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -645,8 +646,80 @@ def waiting_runs(src):
     return out
 
 
+# What a killed keygen leaves (7 Dec 2026). The rule is the one the keeper uses for what killed
+# writers leave (implementations/python/level-4/keeper, _own, _tag, _pid_alive, _sweep_keys), so
+# either removes what the other left: a name says where its file was made and by which process,
+# and the file goes only when that was here and the process is gone.
+def pid_namespace():
+    """The pid namespace of this process, where the system says it (Linux), else ""."""
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+
+
+def host_tag():
+    """Eight characters that stand for this host and pid namespace: the keeper's tag."""
+    return hashlib.sha256((socket.gethostname() + "\n" + pid_namespace()).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def thread_state(file):
+    try:
+        with open(file, encoding="ascii", errors="replace") as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return ""
+
+
+def pid_alive(pid):
+    """Whether a process with this pid runs on this machine. One that has ended and was not
+    collected by its parent yet (every thread a zombie) does not count."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass  # it exists; we may not signal it
+    try:
+        threads = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        threads = []
+    states = [s for s in (thread_state(f"/proc/{pid}/task/{t}/stat") for t in threads) if s]
+    if states:
+        return not all(s in ("Z", "X") for s in states)
+    return thread_state(f"/proc/{pid}/stat") != "Z"
+
+
+def sweep_keys(folder):
+    """Remove what killed keygens left in folder: files named `<key file>.new.<pid>.<8 hex>.<tag>`,
+    when the tag is this host and pid namespace and that process is gone. Such a file holds a
+    secret key, or part of one. A file of a keygen that is still running, one made somewhere
+    else, one named without a tag, and anything that is not a regular file is left alone. No
+    file is opened or read here."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    tag = host_tag()
+    for name in names:
+        head, found, rest = name.rpartition(".new.")
+        parts = rest.split(".")
+        if not (found and head and len(parts) == 3 and parts[0].isascii() and parts[0].isdigit() and len(parts[0]) <= 10
+                and len(parts[1]) == 8 and parts[2] == tag):
+            continue
+        file = os.path.join(folder, name)
+        try:
+            if not stat.S_ISREG(os.lstat(file).st_mode) or int(parts[0]) > 2 ** 31 - 1 or pid_alive(int(parts[0])):
+                continue
+            os.remove(file)
+        except OSError:
+            pass
+
+
 def cmd_keygen(path, who):
-    """A new Ed25519 key pair. The secret is written to the file, readable by its owner only, and never shown."""
+    """A new Ed25519 key pair. The secret is written to the file, readable by its owner only, and never shown.
+    Before anything else it removes what a killed keygen left in the folder (see sweep_keys)."""
+    sweep_keys(os.path.dirname(os.path.abspath(path)))
     if os.path.exists(path):
         raise LunnaError(f"{path} exists; a key file is never overwritten")
     secret = os.urandom(32).hex()
@@ -654,7 +727,9 @@ def cmd_keygen(path, who):
     # could leave a key file that was empty or cut. Now the four steps of a save: a new file,
     # readable by its owner only from the moment it is made, synced, then linked to the name,
     # which fails when the name is taken and so never replaces a key, then the folder synced.)
-    mine = f"{path}.new.{os.getpid()}.{os.urandom(4).hex()}"
+    # (7 Dec 2026: the name was <key file>.new.<pid>.<8 hex>. It now ends in the tag of this host
+    # and pid namespace, so a later keygen can tell whose file it is.)
+    mine = f"{path}.new.{os.getpid()}.{os.urandom(4).hex()}.{host_tag()}"
     try:
         fd = os.open(mine, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as fh:

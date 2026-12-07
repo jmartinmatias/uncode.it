@@ -129,6 +129,44 @@ The other places that read "it is in the log" or "it is there" were looked at on
 | nolo, the lock file says started | does not run the command; a person resolves it | holds |
 | nolo, the lock file says done or failed | reads the outcome and does not run the command again | holds: a power cut can bring "started" back, and then a person resolves it. The command is never run twice |
 
+## What a killed `keygen` leaves (7 Dec 2026)
+
+`keygen` (keeper in Python, nolo) writes the secret to a file of its own beside the key file,
+named `<key file>.new.<pid>.<8 hex>.<tag>`, made with mode 0600. The tag is the keeper's: the
+first 8 hex of SHA-256 of the host name, a newline and the pid namespace. A `keygen` that is
+killed can leave that file. Until this day nothing removed it, and nolo's name had no tag.
+
+What an operator finds after a kill, by the moment of the kill:
+
+| Killed | Key file | The file of its own | Public key |
+|---|---|---|---|
+| before the link | none | there, 0600, holding the secret, part of it, or nothing | not shown: no key was made |
+| after the link, before it removed its own file | there, whole, 0600 | there, the same file under a second name | not shown |
+| after it removed its own file, before or after the folder sync | there, whole, 0600; before the sync it is not known to survive a power cut | gone | not shown |
+
+In the last two rows the key file is a good key of which nobody was told the public key. It can
+be deleted and a new one made.
+
+Every `keygen`, before anything else and also when it then refuses because the key file exists,
+removes from the folder of its key file each regular file named `<any name>.new.<pid>.<8 hex>.<tag>`
+whose tag is this host and pid namespace and whose process is gone. "Gone" is the rule of the
+keeper's lock: no process has that pid here, or the one that has it has ended and was not
+collected yet. The keeper and nolo use the same name and the same rule, so each removes what the
+other left. No file is opened or read for this. A new log has a file of the same form
+(`<log>.new.*`), so what a killed `init` left in that folder goes too, as `clear_dead_lock` would
+remove it.
+
+What is left alone, and stays until someone deletes it by hand:
+
+- the file of a `keygen` that is still running;
+- a file whose tag is another host or pid namespace (a folder shared between machines or containers): this process cannot look there;
+- a file whose pid is in use again by another live process: it is removed by the first `keygen` after that process ended;
+- a file that nolo made before this day, `<key file>.new.<pid>.<8 hex>` with no tag;
+- a folder, or a link, with such a name.
+
+If no `keygen` is ever run in that folder again, the file stays. It can be deleted at any time: a
+key file never depends on it.
+
 ## A folder made a moment ago (8 Dec 2026)
 
 The model has one folder, and that folder is on the disk. A folder that was just made is a name
@@ -222,7 +260,11 @@ answers are put in the place of the system's.
 Since 7 Dec 2026, in each of the three languages one more test makes the folder sync fail while a
 slip is taken, runs `ingest` twice more with the sync still failing (the slip stays, listed under
 `skipped`), then lets the sync succeed and checks that the folder synced was the folder of the
-log and that the slip was still there at that moment.
+log and that the slip was still there at that moment. And a real `keygen` is killed (Python: before
+its file is synced, after it, and after the link; nolo: after its file is synced), files with
+names that must be left alone are put beside what it left, and the next `keygen` is checked to
+remove the one and keep the others. These tests look at names, sizes, modes and link counts; none
+reads a key file.
 
 ## What is not covered
 
@@ -252,6 +294,7 @@ this day.
 ## Fixed 7 Dec 2026, after the four
 
 - `ingest` removed a slip it found in the log without the folder of the log ever having been synced (keeper in the three languages). Now "Reading is not knowing it is on disk".
+- Nothing removed the file a killed `keygen` left, which holds the secret (keeper in Python, nolo). Now "What a killed `keygen` leaves".
 
 ## The rest of level −2
 

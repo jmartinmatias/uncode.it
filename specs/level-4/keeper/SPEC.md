@@ -443,7 +443,8 @@ the folder sync fails (under the rule above) the new key file is removed and `ke
 "cannot make a key at ...": nobody had seen the public key, so nothing is left half made.
 Two things this changes: the folder of the key file must allow hard links, as the folder of a log
 already must; and a `keygen` killed before it removed its own file leaves that file, holding the
-secret with mode 0600, beside the key file or with no key file made.
+secret with mode 0600, beside the key file or with no key file made. Since 7 Dec 2026 the next
+`keygen` in that folder removes it (see "What a killed `keygen` leaves" below).
 
 **A new inbox is put on disk.** `submit` makes the inbox when it is missing. It synced the inbox
 after writing the slip and not the folder above the inbox, so a power cut could take the first
@@ -459,9 +460,9 @@ folder is synced after a rename, and slips and notes are synced" and Go
 into an inbox that does not exist yet and expected "file, folder". It now expects "folder, file,
 folder": the folder above the new inbox, the slip, the inbox.
 
-### After the storage contract (7 Dec 2026)
+### After the storage contract: two more (7 Dec 2026)
 
-Found by the work of 8 Dec above and left open there. The fix has a test, in each
+Both were found by the work of 8 Dec above and left open there. Each fix has a test, in each
 language it touches, that fails on the code before it. No existing test was changed.
 
 **What is read is not what is on disk** (Python, TypeScript, Go). After a save whose folder sync
@@ -486,3 +487,18 @@ lock, holds: the `update` that found it saved and synced. One place is open and 
 here: `submit` into an inbox that exists does not sync the folder above the inbox, so an inbox
 left by a `submit` whose sync of the folder above failed is used by the next `submit` as if its
 name were on disk.
+
+**What a killed `keygen` leaves** (Python). The file of its own is named
+`<key file>.new.<pid>.<8 hex>.<tag>`, 0600, as before. What an operator finds after a kill: before
+the link, that file and no key file; after the link and before the file was removed, the key file
+(whole) and that file, which is the same file under a second name; later, the key file alone. In
+no case was the public key shown. Every `keygen` now begins, also when it then refuses because
+the key file exists, by removing from the folder of its key file each regular file named
+`<any name>.new.<pid>.<8 hex>.<tag>` whose tag is this host and pid namespace and whose process is
+gone, by the rule of "Who holds a lock" (a pid that no process has, or a process of which no
+thread is alive). nolo's `keygen` uses the same name and the same rule, so each removes what the
+other left. No file is opened or read for this. Left alone: the file of a `keygen` that is
+running, a file with another tag, a file whose pid is in use again by a live process, a file
+nolo made before this day (no tag), and a folder or a link with such a name. What a killed `init`
+left in that folder (`<log>.new.*`) has the same form and is removed too. The TypeScript and Go
+keepers have no `keygen` and remove nothing.

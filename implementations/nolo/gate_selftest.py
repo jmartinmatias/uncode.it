@@ -278,5 +278,50 @@ with tempfile.TemporaryDirectory() as tmp:
     code, out, seen, keyfile = watched_keygen(tmp, errno.EINVAL)
     check("a system that cannot sync a folder is passed in silence", code == 0 and key_shape(keyfile) and os.listdir(tmp) == ["ana.key"], str(code))
 
+# A keygen that was killed leaves its own file, which holds the secret (7 Dec 2026: nothing removed
+# it). The next keygen in that folder removes it, when its name says it was made on this host and
+# pid namespace by a process that is gone. No check here reads or shows a key file.
+KILLED = r"""
+import os, runpy, signal, sys
+real = os.fsync
+
+def fsync(fd):
+    real(fd)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+os.fsync = fsync
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+with tempfile.TemporaryDirectory() as tmp:
+    r = subprocess.run([sys.executable, "-c", KILLED] + NOLO[1:] + ["keygen", os.path.join(tmp, "ana.key"), "--as", "person:ana"],
+                       capture_output=True, text=True, timeout=60)
+    left = os.listdir(tmp)
+    parts = left[0].split(".") if len(left) == 1 else []
+    check("a keygen killed after it synced its own file leaves that file, named <key file>.new.<pid>.<8 hex>.<tag>, of mode 600",
+          r.returncode == -9 and r.stdout + r.stderr == "" and len(parts) == 6 and parts[:3] == ["ana", "key", "new"] and parts[3].isdigit()
+          and len(parts[4]) == 8 and len(parts[5]) == 8 and oct(os.stat(os.path.join(tmp, left[0])).st_mode)[-3:] == "600"
+          and os.path.getsize(os.path.join(tmp, left[0])) == 65, f"{r.returncode} {left}")
+    dead, tag = (parts[3], parts[5]) if len(parts) == 6 else ("1", "0" * 8)
+    kept = [f"bob.key.new.{os.getpid()}.abcdef12.{tag}",                              # of a process that is running (this one)
+            f"ana.key.new.{dead}.abcdef12.{'0' * 8 if tag != '0' * 8 else '1' * 8}",  # made on another host or pid namespace
+            f"ana.key.new.{dead}.abcdef12",                                           # named in the old way, with no tag
+            f"ana.key.new.{'9' * 30}.abcdef12.{tag}",                                 # no pid of this system
+            "notes.new.txt"]
+    for name in kept:
+        with open(os.path.join(tmp, name), "w") as fh:
+            fh.write("not a key\n")
+    folder = f"dir.new.{dead}.abcdef12.{tag}"
+    os.mkdir(os.path.join(tmp, folder))
+    code, out = nolo("keygen", os.path.join(tmp, "bob.key"), "--as", "person:bob", "--json")
+    check("the next keygen in that folder removes it, and nothing else", code == 0 and key_shape(os.path.join(tmp, "bob.key"))
+          and sorted(os.listdir(tmp)) == sorted(["bob.key", folder] + kept), f"{code} {sorted(os.listdir(tmp))}")
+    stale = os.path.join(tmp, f"bob.key.new.{dead}.12345678.{tag}")
+    os.link(os.path.join(tmp, "bob.key"), stale)
+    code, out = nolo("keygen", os.path.join(tmp, "bob.key"), "--as", "person:bob")
+    check("a keygen refused because the key file exists removes the leftovers all the same", code == 1 and "never overwritten" in out
+          and not os.path.exists(stale) and key_shape(os.path.join(tmp, "bob.key")) and os.stat(os.path.join(tmp, "bob.key")).st_nlink == 1, out)
+
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)
