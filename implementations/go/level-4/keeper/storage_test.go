@@ -348,6 +348,66 @@ func TestASlipIsNotRemovedWhenTheSaveThatTookItIsNotKnownToSurvive(t *testing.T)
 	}
 }
 
+// Until 7 Dec 2026 the error of a failed folder sync was returned once: the next Ingest found the
+// slip in the log, counted it as known and removed it, and nothing had ever synced the folder.
+func TestASlipFoundInTheLogIsRemovedOnlyAfterTheFolderOfTheLogWasSynced(t *testing.T) {
+	log := fresh(t)
+	inbox := filepath.Join(filepath.Dir(log), "inbox")
+	const asked = "2026-12-07T00:00:00Z"
+	id, err := Submit(inbox, "agent:a", "note", "notes", nil, asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := Slips(inbox)[0].File
+	_, stop := folderSyncAnswers(t, syscall.EIO)
+	if _, err = Ingest(log, storageRules, inbox, nil); !inPlaceSaid(err) {
+		t.Fatal(err)
+	}
+	for round := 0; round < 2; round++ { // the request is in the log; while its folder cannot be synced the slip stays
+		report, err := Ingest(log, storageRules, inbox, nil)
+		got := Slips(inbox)
+		if err != nil || report.Known != 0 || len(report.Taken)+len(report.Refused) != 0 || len(report.Skipped) != 1 || len(got) != 1 || got[0].ID != id {
+			t.Fatalf("round %d: %v %+v %+v", round, err, report, got)
+		}
+		reason := report.Skipped[0].Reason
+		for _, part := range []string{"is in the log", "could not be synced", syscall.EIO.Error(), "not known to survive a power cut", "left in place"} {
+			if report.Skipped[0].File != file || !strings.Contains(reason, part) {
+				t.Fatalf("round %d: %q is not in %+v", round, part, report.Skipped[0])
+			}
+		}
+	}
+	stop()
+	if whats(t, log) != "note" {
+		t.Fatal(whats(t, log))
+	}
+	store, _ := os.Stat(filepath.Dir(log))
+	real, synced := syncFile, []string{}
+	syncFile = func(f *os.File) error {
+		if st, err := f.Stat(); err == nil && st.IsDir() {
+			_, gone := os.Stat(file)
+			synced = append(synced, fmt.Sprintf("%v %v", os.SameFile(st, store), gone == nil))
+		}
+		return real(f)
+	}
+	report, err := Ingest(log, storageRules, inbox, nil)
+	syncFile = real
+	if err != nil || report.Known != 1 || len(report.Taken)+len(report.Refused)+len(report.Skipped) != 0 || len(Slips(inbox)) != 0 || whats(t, log) != "note" {
+		t.Fatalf("%v %+v", err, report)
+	}
+	if strings.Join(synced, ",") != "true true" { // the folder of the log, and the slip was still there
+		t.Fatalf("synced: %v", synced)
+	}
+	if again, err := Submit(inbox, "agent:a", "note", "notes", nil, asked); err != nil || again != id { // it comes round again
+		t.Fatal(err, again)
+	}
+	calls, stop := folderSyncAnswers(t, syscall.EINVAL) // a system that cannot sync a folder: silence
+	report, err = Ingest(log, storageRules, inbox, nil)
+	stop()
+	if err != nil || report.Known != 1 || len(report.Skipped) != 0 || *calls != 1 || len(Slips(inbox)) != 0 {
+		t.Fatalf("%v %+v %d", err, report, *calls)
+	}
+}
+
 func TestARefusedSlipStaysWhenItsNoteIsNotKnownToSurvive(t *testing.T) {
 	log := fresh(t)
 	inbox := filepath.Join(filepath.Dir(log), "inbox")

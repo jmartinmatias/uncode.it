@@ -206,6 +206,51 @@ def test_a_slip_is_not_removed_when_the_save_that_took_it_is_not_known_to_surviv
     assert k.slips(inbox) == [] and len(k.requests(log, RULES)) == 1
 
 
+def test_a_slip_found_in_the_log_is_removed_only_after_the_folder_of_the_log_was_synced(tmp_path, monkeypatch):
+    """Until 7 Dec 2026 the error of a failed folder sync was raised once: the next ingest found the
+    slip in the log, counted it as known and removed it, and nothing had ever synced the folder.
+    A power cut could then take the request, with the slip, its one other copy, already gone."""
+    store, inbox = tmp_path / "store", str(tmp_path / "inbox")
+    store.mkdir()
+    log = str(store / "log.json")
+    k.init(log)
+    sid = k.submit(inbox, "agent:a", "note", "notes")
+    file = k.slips(inbox)[0]["file"]
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.ingest(log, RULES, inbox)
+        assert _in_place(err)
+        for _ in range(2):  # the request is in the log; while its folder cannot be synced the slip stays
+            report = k.ingest(log, RULES, inbox)
+            assert report["taken"] == [] and report["refused"] == [] and report["known"] == 0
+            assert [s["file"] for s in report["skipped"]] == [file] and [s["id"] for s in k.slips(inbox)] == [sid]
+            reason = report["skipped"][0]["reason"]
+            assert "is in the log" in reason and "could not be synced" in reason and os.strerror(errno.EIO) in reason
+            assert "not known to survive a power cut" in reason and "left in place" in reason
+    assert len(k.requests(log, RULES)) == 1
+    synced, real = [], os.fsync
+
+    def fsync(fd):
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            synced.append(("store" if st.st_ino == store.stat().st_ino else "other", os.path.exists(file)))
+        return real(fd)
+
+    with monkeypatch.context() as m:
+        m.setattr(k.os, "fsync", fsync)
+        assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 1}
+    assert synced == [("store", True)]  # the folder of the log, and the slip was still there
+    assert k.slips(inbox) == [] and len(k.requests(log, RULES)) == 1
+    asked = k.requests(log, RULES)[0]["data"]["asked_at"]
+    assert k.submit(inbox, "agent:a", "note", "notes", at=asked) == sid  # it comes round again
+    with monkeypatch.context() as m:
+        calls = _folder_sync_answers(m, errno.EINVAL)  # a system that cannot sync a folder: silence
+        assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 1}
+        assert len(calls) == 1
+    assert k.slips(inbox) == []
+
+
 def test_a_refused_slip_stays_when_its_note_is_not_known_to_survive(tmp_path, monkeypatch):
     log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
     k.init(log)

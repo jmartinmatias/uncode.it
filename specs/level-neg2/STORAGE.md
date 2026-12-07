@@ -4,7 +4,7 @@ Level −2 is the machine under the language. uncode relies on one fact about it
 code without passing through level −1: what a disk keeps when the machine stops at any moment.
 This file states that fact as a contract. Added 7 Dec 2026.
 
-The model and its proofs: `proofs/lean/Uncode/LevelNeg2.lean` (31 theorems, names below).
+The model and its proofs: `proofs/lean/Uncode/LevelNeg2.lean` (33 theorems, names below).
 The same model in Rust and lunna: `implementations/rust/level-neg2/src/lib.rs`,
 `implementations/lunna/level-neg2/storage.lunna`.
 The keeper tried against it: `test_keeper_storage.py` (Python), `storage_test.go` (Go), the two
@@ -68,7 +68,7 @@ not known to survive a power cut". What each caller does with it:
 | keeper `update` (`request`, `answer`, `check`, `resolve`, the commands) | the error is raised; the record is in the log; the lock is given back; no temporary file is left |
 | keeper `act`, saving "start" | the effect is not run; the request stays started, and a person resolves it. With "start" not known to be on disk, a power cut could bring "allowed" back and the effect would run twice |
 | keeper `act`, saving the outcome | the error says the effect ran and its outcome is in the log |
-| keeper `ingest`, taking a slip | the error is raised and the slip's file stays. The next `ingest` finds the slip in the log, counts it as known and removes the file |
+| keeper `ingest`, taking a slip | the error is raised and the slip's file stays. The next `ingest` finds the slip in the log, syncs the folder of the log, and only when that sync succeeds counts the slip as known and removes the file (see "Reading is not knowing it is on disk") |
 | keeper `ingest`, writing a refused note | the slip's file stays and is listed under `skipped`; the next `ingest` writes the note again |
 | keeper `submit` | the error is raised; the slip is in the inbox |
 | keeper `submit`, after making a missing inbox | the error is raised and no slip is written; the new inbox stays, empty |
@@ -86,6 +86,48 @@ stopped: it has not returned. One theorem says what the error says, and a second
 |---|---|
 | In place, not known to survive. A reader sees the new content; a crash leaves the old content or the new | `storage_failed_sync_dir_in_place` |
 | A later sync of the same folder that succeeds completes the save: the new content then holds as after a save that returned | `storage_later_sync_dir_completes` |
+
+## Reading is not knowing it is on disk (7 Dec 2026, after the rule above)
+
+The error of a failed folder sync is raised once. A program that reads the file afterwards sees
+the new content, and nothing tells it that the disk may not hold it. `ingest` did exactly that:
+it read the log, found the request of a slip in it, counted the slip as known and removed its
+file. After a save whose folder sync had failed, that removed the one other copy of a request
+that a power cut could still take, and nothing had ever synced the folder.
+
+The rule now, the same in the keeper in Python, TypeScript and Go: before `ingest` removes a slip
+because its request is already in the log, it syncs the folder of the log, after it read the log.
+When that sync fails (by the rule of "A folder sync that fails") the slip stays where it is and
+is listed under `skipped` with the reason: "the slip is in the log, but the folder of the log
+could not be synced (<the system's reason>): its request is not known to survive a power cut, so
+the slip was left in place". It is not counted under `known`. The next `ingest` tries again. On a
+system that cannot sync a folder at all the slip is removed, as a save there returns as done.
+
+| Rule | Lean |
+|---|---|
+| What a reader sees at the name is on disk once the reader has synced the folder, when the file there is whole on disk. The reader needs to know nothing of how the file came to the name | `storage_seen_then_sync_dir_kept` |
+| After a save whose folder sync failed, a reader that syncs the folder and then drops its own copy loses nothing: a crash leaves the new content. Without that sync the old content can come back (`storage_needs_sync_dir`) | `storage_drop_after_sync_dir_survives` |
+
+The first rule asks that the file at the name is whole on disk. The keeper's saves give that: the
+temporary file is synced before the rename (step 2 before step 3), by this writer or by any other.
+The order matters: the log is read first and the folder synced after, so the sync covers the
+rename that put there the file that was read, or a later one, whose file holds the same request.
+
+The other places that read "it is in the log" or "it is there" were looked at on the same day:
+
+| Place | What it does with what it reads | Verdict |
+|---|---|---|
+| `ingest`, the slip found in the log before the lock | removed the slip | the fault; fixed as above |
+| `ingest`, the slip found in the log inside the lock (another keeper took it) | removes the slip after its own `update` returned | holds: every `update` saves and syncs the folder, also when it adds no record, so the removal comes after a sync that succeeded |
+| `act`, a request found started | does not run the effect; a person resolves it | holds: nothing is run or removed on the strength of the read. `resolve` saves, and its sync covers "start" |
+| `act`, a request found allowed (its approval may be in place only) | saves "start" before the effect | holds: the effect runs only after a save whose folder sync succeeded, and that sync covers the approval (S7) |
+| `ingest`, a refused note in place only | leaves the slip, writes the note again next time | holds |
+| `submit`, the same slip written again | writes and syncs again | holds |
+| `submit`, an inbox that exists | does not sync the folder above it | open: see "What is not covered" |
+| `init`, `open_log`, a log that exists | take it as the log | holds for records: the first save into it syncs the folder. An empty log that a power cut takes held nothing |
+| `keygen`, a key file that exists | refuses to make a key | holds: nothing is removed |
+| nolo, the lock file says started | does not run the command; a person resolves it | holds |
+| nolo, the lock file says done or failed | reads the outcome and does not run the command again | holds: a power cut can bring "started" back, and then a person resolves it. The command is never run twice |
 
 ## A folder made a moment ago (8 Dec 2026)
 
@@ -177,12 +219,19 @@ checks are in `effects_selftest.py` (the lock file around an effect), `gate_self
 (`keygen`) and `parse_selftest.py` (`format`, `edit`). No error of a real disk was produced: the
 answers are put in the place of the system's.
 
+Since 7 Dec 2026, in each of the three languages one more test makes the folder sync fail while a
+slip is taken, runs `ingest` twice more with the sync still failing (the slip stays, listed under
+`skipped`), then lets the sync succeed and checks that the folder synced was the folder of the
+log and that the slip was still there at that moment.
+
 ## What is not covered
 
 - A disk or a system that reports a sync as done when the data is not on the disk (a drive with a write cache that ignores flush, a virtual disk, a network share, `fsync` turned off). Then S2 and S3 are false and a returned save can be lost.
 - A file system where rename is not one change on disk (FAT, some network file systems). Then S1 is false and a crash can leave the name missing.
 - A folder that cannot be synced at all, as "A folder sync that fails" defines it. The keeper and nolo then pass step 4 without a word (`_sync_dir`, `syncDir`, `sync_dir`). On such a system "old or new" still holds and "a returned save survives" is not promised.
-- What follows a folder sync that failed. The error is raised once. A program that reads the file afterwards sees the new content with nothing to say it is not known to be on disk, and may act on it: the next `ingest` removes a slip it finds in such a log. A later save in the same folder whose sync succeeds puts the earlier rename on disk with its own (S7).
+- What other programs do after a folder sync that failed. The error is raised once. A program that reads the file afterwards sees the new content with nothing to say it is not known to be on disk. The keeper's `ingest` syncs the folder before it removes a slip on the strength of such a read (see "Reading is not knowing it is on disk"); a program outside uncode that reads the log does not. A later save in the same folder whose sync succeeds puts the earlier rename on disk with its own (S7).
+- A system that reports a failed sync once and answers the next sync of the same folder with success, without having written. Then S3 is false for that second sync. The rule of "Reading is not knowing it is on disk" stands on S3 like every other rule here.
+- An inbox whose own name is not known to be on disk. When the sync of the folder above a new inbox fails, `submit` raises the error and the empty inbox stays. The next `submit` finds the inbox, does not sync the folder above it, writes the slip and returns: a power cut can then take the inbox with that slip. The same holds for an inbox made by hand and never synced. Found 7 Dec 2026 and left open: closing it means either a sync of the folder above on every `submit`, or removing the new inbox when its sync fails, and both change what tests of 8 Dec assert.
 - Bytes that change on the disk by themselves (bit rot, a failing drive). S4 is assumed. The keeper's seals find such a change when the log is read; they do not undo it.
 - A sync of the temporary file that fails. The keeper reports the save as failed. What the disk then holds for that temporary file is unknown, and the named file is untouched.
 - The first save to a name that holds nothing. The model starts from a named file. The keeper makes a new log by link in place of rename, with the same four steps; the model does not include link.
@@ -199,6 +248,10 @@ this day.
 - `keygen` wrote the secret key straight into the key file, with no sync (keeper in Python, nolo; the TypeScript and Go keepers make no key file). A power cut could leave a key file that was empty or cut, which no later `keygen` replaces. Now the four steps, with a link in place of the rename, so a key file that exists is still never replaced, and the new file is readable by its owner only from the moment it is made. When the folder sync fails the new key file is removed and no key is made: nobody had seen its public key.
 - `nolo format` and `nolo edit` wrote over the source file itself. A crash while they wrote could leave the source cut. Now both write through `write_file`, the four steps. The new file gets the mode of the old one. A source path that is a symbolic link is followed, as before: the file it points to is replaced and the link stays. What changes: the source is a new file after each rewrite, so another hard link to the old one keeps the old text, and the file belongs to whoever ran nolo. When `edit` finds that its change breaks a law it puts the old text back through the same four steps.
 - `submit` made a missing inbox and did not sync the folder above it (keeper in the three languages). A power cut could take a first slip together with its inbox, after `submit` had returned. Now, after making the inbox, the folder above each folder it made is synced, under the rule of "A folder sync that fails", before the slip is written. When that sync fails `submit` ends in the error and writes no slip; the new, empty inbox stays.
+
+## Fixed 7 Dec 2026, after the four
+
+- `ingest` removed a slip it found in the log without the folder of the log ever having been synced (keeper in the three languages). Now "Reading is not knowing it is on disk".
 
 ## The rest of level −2
 

@@ -92,7 +92,7 @@ Where:
 - **`act` raises when it refuses.** `{ ok: false, reason }` means the effect itself failed and that was recorded. A request that is waiting, denied, already started, done or failed makes `act` raise (Python and TypeScript) or return an error (Go).
 - **Tries belong to the keeper, never around `act`.** A recorded failure is final: the gate never starts that request again, so a second `act` is refused. Ask `act` for several tries instead (below).
 - **`act` blocks** while it holds the lock, saves and runs the effect. Under asyncio, run it in a thread.
-- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number. Since 6 Dec 2026 also `skipped`: a list of `{file, reason}`, there only when a slip had to be left where it is because the note of its refusal could not be written.
+- **`ingest` returns** `taken`: a list of `{slip, id}` (the slip's id and the new request's id); `refused`: a list of `{file, reason}`; `known`: a number. Since 6 Dec 2026 also `skipped`: a list of `{file, reason}`, there only when a slip had to be left where it is: because the note of its refusal could not be written, or (7 Dec 2026) because the slip is in the log and the folder of the log could not be synced.
 - **`audit`'s `at`** is the position in the log of the first entry that should not be there, or −1 when the log is sound.
 - **A slip's id is not the request's id.** The request made from a slip carries it as `data.slip`.
 - **Two identical slips in the same second are one slip**, because the name comes from the content and the content holds the time to the second. To ask for the same thing twice, make `data` differ.
@@ -422,9 +422,10 @@ day every failure of that sync was dropped, and the save returned as done. Now:
 - `act` does not run the effect when the save of "start" ends in this error: the request stays
   started and a person resolves it. When the save of the outcome ends in it, the error says the
   effect ran and its outcome is in the log.
-- `ingest` leaves the slip's file where it is: the next `ingest` finds the slip in the log, counts
-  it as known and removes the file. A refused slip whose note ends in this error is listed under
-  `skipped` and its note is written again by the next `ingest`.
+- `ingest` leaves the slip's file where it is. The next `ingest` finds the slip in the log; since
+  7 Dec 2026 it syncs the folder of the log before it counts the slip as known and removes the
+  file (see "What is read is not what is on disk" below). A refused slip whose note ends in this
+  error is listed under `skipped` and its note is written again by the next `ingest`.
 - `submit`, `init` and `open_log` raise the error; the slip, or the empty log, is at its name.
 
 A choice made here, where the decision was silent: a folder that its user may write and not read
@@ -457,3 +458,31 @@ folder is synced after a rename, and slips and notes are synced" and Go
 `TestTheFolderIsSyncedAfterARenameAndSlipsAndNotesAreSynced`. Each counts the syncs of a `submit`
 into an inbox that does not exist yet and expected "file, folder". It now expects "folder, file,
 folder": the folder above the new inbox, the slip, the inbox.
+
+### After the storage contract (7 Dec 2026)
+
+Found by the work of 8 Dec above and left open there. The fix has a test, in each
+language it touches, that fails on the code before it. No existing test was changed.
+
+**What is read is not what is on disk** (Python, TypeScript, Go). After a save whose folder sync
+failed, the error is raised once. The next `ingest` read the log, found the request of the slip in
+it, counted the slip as known and removed its file, and nothing had ever synced the folder: a
+power cut could take the request with the slip, its one other copy, already gone. Now, before
+`ingest` removes a slip because its request is already in the log, it syncs the folder of the log,
+after it read the log. When that sync fails, under the rule above, the slip stays and is listed
+under `skipped` with the reason "the slip is in the log, but the folder of the log could not be
+synced (<reason>): its request is not known to survive a power cut, so the slip was left in
+place"; it is not counted under `known`, and `ingest` goes on to the next slip. On a system that
+cannot sync a folder at all the slip is removed, as before. The model states the rule
+(`storage_seen_then_sync_dir_kept`, `storage_drop_after_sync_dir_survives` in `LevelNeg2.lean`,
+proved in Lean on a model). One sync of a folder is added for each slip that is already in the
+log.
+
+The other places that take "it is in the log" as a fact were read on the same day
+(`specs/level-neg2/STORAGE.md` has the table). `act` holds: a request found started is not run,
+and a request found allowed is run only after "start" was saved with a folder sync that
+succeeded, which covers the approval too. The slip that another keeper took, found inside the
+lock, holds: the `update` that found it saved and synced. One place is open and is not fixed
+here: `submit` into an inbox that exists does not sync the folder above the inbox, so an inbox
+left by a `submit` whose sync of the folder above failed is used by the next `submit` as if its
+name were on disk.

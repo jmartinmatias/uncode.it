@@ -1271,7 +1271,8 @@ func Slips(inbox string) []SlipFile {
 }
 
 // IngestReport says what Ingest did with each slip. Skipped lists the slips that had to be left
-// where they are (the note of a refusal could not be written), with the reason.
+// where they are (the note of a refusal could not be written, or the slip is in the log and the
+// folder of the log could not be synced), with the reason.
 type IngestReport struct {
 	Taken   []Taken
 	Refused []Refusal
@@ -1327,6 +1328,15 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 				return report, err
 			}
 			if hasSlip(log, item.ID) { // it came round again: drop it quietly, before judging it
+				// (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder
+				// sync failed, the error was returned once; the next Ingest found the slip here and
+				// removed it, and nothing had ever synced the folder: a power cut could take the
+				// request with its slip already gone. Now the folder of the log is synced after
+				// the log was read and before the slip goes; when that fails the slip stays.)
+				if err := syncDir(filepath.Dir(realPath(path))); err != nil {
+					report.Skipped = append(report.Skipped, Refusal{item.File, fmt.Sprintf("the slip is in the log, but the folder of the log could not be synced (%v): its request is not known to survive a power cut, so the slip was left in place", err)})
+					continue
+				}
 				report.Known++
 				os.Remove(item.File)
 				continue

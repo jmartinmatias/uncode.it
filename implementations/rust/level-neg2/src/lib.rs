@@ -249,6 +249,28 @@ mod tests {
     }
 
     #[test]
+    fn what_a_reader_sees_is_on_disk_once_it_has_synced_the_folder() {
+        let new = Some(Data::Whole(B));
+        // storage_seen_then_sync_dir_kept: at any moment of a save, when the file at the name is
+        // whole on disk, a sync of the folder puts on disk what a reader sees there
+        let mut seen = 0;
+        for t in moments(clean(A), &save(B), false) {
+            let f = &t.files[t.dir.named.unwrap()];
+            if f.mem == f.dur {
+                seen += 1;
+                assert_eq!(read(&crash(&sync_dir(t.clone()))), read(&t));
+            }
+        }
+        assert_eq!(seen, 62);
+        // storage_drop_after_sync_dir_survives: after a save whose folder sync failed, a reader
+        // that syncs the folder before it drops its copy loses nothing; without that sync the old
+        // content can come back
+        let left = moments(clean(A), &[Op::Write(B), Op::SyncTemp, Op::Rename], true);
+        assert!(left.iter().all(|t| read(t) == new && read(&crash(&sync_dir(t.clone()))) == new));
+        assert!(left.iter().any(|t| read(&crash(t)) == Some(Data::Whole(A))));
+    }
+
+    #[test]
     fn a_save_into_a_new_folder_needs_the_folder_above_synced() {
         for t in moments(clean(A), &save(B), true) {
             let made = NewFolder { inner: t, linked: false };
