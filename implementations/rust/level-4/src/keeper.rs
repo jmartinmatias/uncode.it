@@ -353,51 +353,106 @@ pub fn r_starts(id: u64, rs: &[RRec]) -> usize {
     rs.iter().filter(|r| matches!(r, RRec::Start { id: j, .. } if *j == id)).count()
 }
 
+// (7 Dec 2026, second form of the carry record.) A carry record holds, beside the state, facts
+// that a reader would otherwise look for in every older file: under each key the finished
+// requests asked with it, each with the number of the file it ended in, and for each machine its
+// last step, the file that holds it and how many steps there were. Each such fact is a function
+// of the fact the file before carried, the number of that file and its records: `step`. The
+// first file starts from `init`. The checks below are about any such `step`; `r_key_step` further
+// down is the one for the finished requests and the files they ended in.
+
 /// One file of a log: the carry it starts with (none in the first file) and its records. A
-/// carry is the last stamp of the file before it and the state it carries.
+/// carry is the last stamp of the file before it, the state it carries and the facts it carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RFile<H> {
-    pub carry: Option<(H, RState)>,
+pub struct RFile<H, F> {
+    pub carry: Option<(H, RState, F)>,
     pub recs: Vec<RRec>,
 }
 
-/// The list of files read one after the other. `from(s)` is the state the records of the next
-/// file are replayed on, `s` being the state at the end of the file before. The first file has
-/// no carry; every later carry must hold the last stamp of the file before it and exactly what
-/// `s` implies; every record must be accepted.
-fn r_from<H: PartialEq>(head_of: &impl Fn(&RFile<H>) -> H, fs: &[RFile<H>], from: impl Fn(&RState) -> RState) -> bool {
+/// The facts the files of a history give, read from the first file on: `k` is what was carried
+/// into the file with the number `n` (`rFacts`).
+pub fn r_facts<F>(step: &impl Fn(&F, u64, &[RRec]) -> F, k: F, n: u64, files: &[Vec<RRec>]) -> F {
+    files.iter().zip(n..).fold(k, |k, (f, n)| step(&k, n, f))
+}
+
+/// The check of a log in several files, one file at a time: each from its own carry, never
+/// further back (`rChecks`, `rChecksFrom`). The carry must hold the last stamp of the file
+/// before it, exactly what the state at the end of that file implies, and exactly the facts that
+/// file implies: computed from the facts of its own carry and its records.
+pub fn r_checks<H: PartialEq, F: PartialEq>(head_of: impl Fn(&RFile<H, F>) -> H, step: impl Fn(&F, u64, &[RRec]) -> F, init: F, fs: &[RFile<H, F>]) -> bool {
     let Some((first, rest)) = fs.split_first() else { return false };
     if first.carry.is_some() {
         return false;
     }
     let Ok(mut s) = r_replay(&RState::new(), &first.recs) else { return false };
+    let mut k = step(&init, 1, &first.recs);
     let mut p = first;
-    for f in rest {
-        if f.carry != Some((head_of(p), r_forget(&s))) {
+    for (f, n) in rest.iter().zip(2..) {
+        let Some((head, held, facts)) = &f.carry else { return false };
+        if *head != head_of(p) || *held != r_forget(&s) || *facts != k {
             return false;
         }
-        let Ok(t) = r_replay(&from(&s), &f.recs) else { return false };
+        let Ok(t) = r_replay(&r_forget(&s), &f.recs) else { return false };
+        (p, s, k) = (f, t, step(&k, n, &f.recs));
+    }
+    true
+}
+
+/// The files tell one true history: replayed from nothing as one log, never reading a carry
+/// (`rTrue`, `rTrueFrom`). Each carry holds the last stamp of the file before it, what the whole
+/// history implies of the state, and the facts the whole history gives, computed from the first
+/// file on.
+pub fn r_true<H: PartialEq, F: PartialEq + Clone>(head_of: impl Fn(&RFile<H, F>) -> H, step: impl Fn(&F, u64, &[RRec]) -> F, init: F, fs: &[RFile<H, F>]) -> bool {
+    let Some((first, rest)) = fs.split_first() else { return false };
+    if first.carry.is_some() {
+        return false;
+    }
+    let Ok(mut s) = r_replay(&RState::new(), &first.recs) else { return false };
+    let mut hist = vec![first.recs.clone()];
+    let mut p = first;
+    for f in rest {
+        let Some((head, held, facts)) = &f.carry else { return false };
+        if *head != head_of(p) || *held != r_forget(&s) || *facts != r_facts(&step, init.clone(), 1, &hist) {
+            return false;
+        }
+        let Ok(t) = r_replay(&s, &f.recs) else { return false };
+        hist.push(f.recs.clone());
         (p, s) = (f, t);
     }
     true
 }
 
-/// The check of a log in several files, one file at a time: each from its own carry, never
-/// further back, the carry computed again from the file before (`rChecks`).
-pub fn r_checks<H: PartialEq>(head_of: impl Fn(&RFile<H>) -> H, fs: &[RFile<H>]) -> bool {
-    r_from(&head_of, fs, r_forget)
-}
-
-/// The files tell one true history: replayed from nothing as one log, with nothing forgotten,
-/// each carry holding the last stamp of the file before it and what the whole history implies
-/// (`rTrue`).
-pub fn r_true<H: PartialEq>(head_of: impl Fn(&RFile<H>) -> H, fs: &[RFile<H>]) -> bool {
-    r_from(&head_of, fs, RState::clone)
-}
-
 /// The whole history of the files, as one log.
-pub fn r_whole<H>(fs: &[RFile<H>]) -> Vec<RRec> {
+pub fn r_whole<H, F>(fs: &[RFile<H, F>]) -> Vec<RRec> {
     fs.iter().flat_map(|f| f.recs.iter().copied()).collect()
+}
+
+// The finished requests and the files they ended in (7 Dec 2026). The carry record names, for
+// every finished request, the number of the file it ended in, oldest ending first. (In the code
+// they stand under who asked and the key they were asked with; the model keeps the list.)
+
+/// The request a record asks for (`rAsks`).
+pub fn r_asks(r: &RRec) -> Option<u64> {
+    match r {
+        RRec::Ask { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
+/// The request a record ends, when the gate accepts it: denied, done or failed (`rEnds`).
+pub fn r_ends(r: &RRec) -> Option<u64> {
+    match r {
+        RRec::Deny { id, .. } | RRec::Done { id, .. } | RRec::Fail { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
+/// What the carry record after the file `n` holds: what was carried into that file, and the
+/// requests its records end, each with the number `n` (`rKeyStep`). It takes the list as the
+/// `step` of `r_facts` is given it, a `&F`.
+#[allow(clippy::ptr_arg)]
+pub fn r_key_step(k: &Vec<(u64, u64)>, n: u64, recs: &[RRec]) -> Vec<(u64, u64)> {
+    k.iter().copied().chain(recs.iter().filter_map(r_ends).map(|id| (id, n))).collect()
 }
 
 /// What a call is told: nothing when its record was written, or the reason it was refused.
@@ -651,23 +706,40 @@ mod tests {
     }
 
     /// A stamp for a file in the tests: any function of the file will do.
-    fn stamp(f: &RFile<u64>) -> u64 {
-        let base = f.carry.as_ref().map_or(7, |(h, s)| h.wrapping_mul(31).wrapping_add(s.len() as u64));
+    fn stamp<F>(f: &RFile<u64, F>) -> u64 {
+        let base = f.carry.as_ref().map_or(7, |(h, s, _)| h.wrapping_mul(31).wrapping_add(s.len() as u64));
         f.recs.iter().fold(base, |h, r| h.wrapping_mul(1_000_003).wrapping_add(r_id(r) * 6 + format!("{r:?}").len() as u64))
     }
 
-    /// An accepted history cut into files at the places given, each carry the true one.
-    fn files_of(history: &[RRec], cuts: &[usize]) -> Vec<RFile<u64>> {
-        let mut files: Vec<RFile<u64>> = Vec::new();
+    /// An accepted history cut into files at the places given, each carry the true one: the
+    /// facts are those the files before give, by `step` from `init`.
+    fn files_of<F: Clone>(history: &[RRec], cuts: &[usize], step: &impl Fn(&F, u64, &[RRec]) -> F, init: &F) -> Vec<RFile<u64, F>> {
+        let mut files: Vec<RFile<u64, F>> = Vec::new();
         let mut s = RState::new();
         let mut from = 0;
         for &to in cuts.iter().chain([history.len()].iter()) {
-            let carry = files.last().map(|p| (stamp(p), r_forget(&s)));
+            let before: Vec<Vec<RRec>> = files.iter().map(|f| f.recs.clone()).collect();
+            let carry = files.last().map(|p| (stamp(p), r_forget(&s), r_facts(step, init.clone(), 1, &before)));
             s = r_replay(&s, &history[from..to]).expect("an accepted history");
             files.push(RFile { carry, recs: history[from..to].to_vec() });
             from = to;
         }
         files
+    }
+
+    /// Another kind of fact than the keys, for the theorems that hold of any `step`: for each
+    /// asker how many of its requests are done and the number of the file of the last one, read
+    /// from the records alone (a done names the asker, since the gate takes it from nobody else).
+    type Done = BTreeMap<u64, (u64, u64)>;
+    fn done_step(k: &Done, n: u64, recs: &[RRec]) -> Done {
+        let mut k = k.clone();
+        for r in recs {
+            if let RRec::Done { a, .. } = r {
+                let m = k.entry(*a).or_insert((0, 0));
+                *m = (m.0 + 1, n);
+            }
+        }
+        k
     }
 
     /// The laws below compare the model with itself, so the gate on numbers is pinned here: one
@@ -753,47 +825,73 @@ mod tests {
 
     #[test]
     fn files_check_exactly_when_the_history_is_true() {
+        type Keys = Vec<(u64, u64)>;
+        type Carry = Option<(u64, RState, Keys)>;
         let mut d = Dice(7122026);
-        let mut seen = [0u32; 8];
+        let mut seen = [0u32; 14];
         for _ in 0..400 {
             let (history, _) = accepted(&RState::new(), &some_recs(&mut d, 40));
             let mut cuts: Vec<usize> = (0..d.roll(4)).map(|_| d.roll(history.len() as u64 + 1) as usize).collect();
             cuts.sort();
-            let files = files_of(&history, &cuts);
+            let files = files_of(&history, &cuts, &r_key_step, &Keys::new());
+            let both = |fs: &[RFile<u64, Keys>]| {
+                let (checks, truth) = (r_checks(stamp, r_key_step, Keys::new(), fs), r_true(stamp, r_key_step, Keys::new(), fs));
+                assert_eq!(checks, truth); // keeper_roll_files_check_iff_the_history_is_true: the two readings never differ
+                checks
+            };
             // keeper_roll_files_check_iff_the_history_is_true, on files that are true
-            assert!(r_checks(stamp, &files) && r_true(stamp, &files));
+            assert!(both(&files));
             // keeper_roll_checked_files_are_one_accepted_history
             assert_eq!(r_whole(&files), history);
             assert!(r_replay(&RState::new(), &r_whole(&files)).is_ok());
             // and on files that are not: every forged carry is refused by both readings
             for at in 1..files.len() {
-                let (head, held) = files[at].carry.clone().expect("a carry");
+                let (head, held, facts) = files[at].carry.clone().expect("a carry");
                 let ended = held.iter().find(|(_, q)| r_final(q.status)).map(|(&id, _)| id);
                 let open = held.iter().find(|(_, q)| !r_final(q.status)).map(|(&id, _)| id);
-                let mut forged: Vec<(usize, Option<(u64, RState)>)> = vec![(0, Some((head + 1, held.clone()))), (1, None)];
+                let mut forged: Vec<(usize, Carry)> = vec![(0, Some((head + 1, held.clone(), facts.clone()))), (1, None)];
                 let mut more = held.clone();
                 more.insert(99, RReq { who: 0, needs: 0, status: RStatus::Done, approvals: vec![] });
-                forged.push((2, Some((head, more)))); // a finished key the old file does not imply
+                forged.push((2, Some((head, more, facts.clone())))); // a finished key the old file does not imply
                 if let Some(id) = ended {
                     let mut less = held.clone();
                     less.remove(&id);
-                    forged.push((3, Some((head, less)))); // a finished key left out
+                    forged.push((3, Some((head, less, facts.clone())))); // a finished key left out
                     let mut again = held.clone();
                     again.insert(id, RReq { status: RStatus::Allowed, ..held[&id].clone() });
-                    forged.push((4, Some((head, again)))); // a finished request opened again
+                    forged.push((4, Some((head, again, facts.clone())))); // a finished request opened again
                 }
                 if let Some(id) = open {
                     let mut dropped = held.clone();
                     dropped.remove(&id);
-                    forged.push((5, Some((head, dropped)))); // an open request dropped
+                    forged.push((5, Some((head, dropped, facts.clone())))); // an open request dropped
                     let mut altered = held.clone();
                     altered.insert(id, RReq { who: held[&id].who + 1, ..held[&id].clone() });
-                    forged.push((6, Some((head, altered)))); // an open request altered
+                    forged.push((6, Some((head, altered, facts.clone())))); // an open request altered
+                }
+                // the facts (the second form): a fact the history does not give, one left out,
+                // one with another file, the same facts in another order
+                let mut named = facts.clone();
+                named.push((99, at as u64));
+                forged.push((8, Some((head, held.clone(), named)))); // a request named that never ended
+                if !facts.is_empty() {
+                    forged.push((9, Some((head, held.clone(), facts[1..].to_vec())))); // a finished request left out
+                    let mut moved = facts.clone();
+                    moved[0].1 += 1;
+                    forged.push((10, Some((head, held.clone(), moved)))); // named with another file
+                    let mut twice = facts.clone();
+                    twice.push(facts[0]);
+                    forged.push((11, Some((head, held.clone(), twice)))); // named twice
+                }
+                if facts.len() > 1 && facts[0] != facts[1] {
+                    let mut turned = facts.clone();
+                    turned.swap(0, 1);
+                    forged.push((12, Some((head, held.clone(), turned)))); // in another order
                 }
                 for (kind, carry) in forged {
                     let mut bad = files.clone();
                     bad[at].carry = carry;
-                    assert!(!r_checks(stamp, &bad) && !r_true(stamp, &bad), "forged carry {kind} in file {at}");
+                    assert!(!both(&bad), "forged carry {kind} in file {at}");
                     seen[kind] += 1;
                 }
             }
@@ -801,14 +899,77 @@ mod tests {
             let mut bad = files.clone();
             let last = bad.len() - 1;
             bad[last].recs.push(RRec::Start { id: 77, a: 1 });
-            assert!(!r_checks(stamp, &bad) && !r_true(stamp, &bad));
+            assert!(!both(&bad));
             let mut bad = files.clone();
-            bad[0].carry = Some((0, RState::new()));
-            assert!(!r_checks(stamp, &bad) && !r_true(stamp, &bad));
+            bad[0].carry = Some((0, RState::new(), Keys::new()));
+            assert!(!both(&bad));
             seen[7] += 1;
+            // The two theorems hold of any `step`: the same files with another kind of fact, the
+            // requests done by each asker, and from another start than nothing.
+            let init = Done::from([(9, (4, 0))]);
+            let other = files_of(&history, &cuts, &done_step, &init);
+            assert!(r_checks(stamp, done_step, init.clone(), &other) && r_true(stamp, done_step, init.clone(), &other));
+            assert_eq!(r_whole(&other), history);
+            for at in 1..other.len() {
+                let mut bad = other.clone();
+                let (_, _, facts) = bad[at].carry.as_mut().expect("a carry");
+                facts.entry(1).or_insert((0, 0)).0 += 1; // one request done too many
+                assert!(!r_checks(stamp, done_step, init.clone(), &bad) && !r_true(stamp, done_step, init.clone(), &bad));
+                assert!(!r_checks(stamp, done_step, Done::new(), &other) && !r_true(stamp, done_step, Done::new(), &other)); // read from another start
+                seen[13] += 1;
+            }
         }
-        assert!(!r_checks(stamp, &[]) && !r_true(stamp, &[])); // no file at all
+        assert!(!r_checks(stamp, r_key_step, Keys::new(), &[]) && !r_true(stamp, r_key_step, Keys::new(), &[])); // no file at all
         assert!(seen.iter().all(|&n| n > 50), "every kind of forged carry was tried: {seen:?}");
+    }
+
+    #[test]
+    fn the_facts_of_the_files_are_read_file_by_file() {
+        // rFacts: the first file has the number `n`, each file takes what the one before gave.
+        let files = vec![vec![RRec::Done { id: 0, a: 1 }], vec![], vec![RRec::Fail { id: 2, a: 1 }, RRec::Start { id: 3, a: 1 }, RRec::Deny { id: 1, a: 2 }]];
+        assert_eq!(r_facts(&r_key_step, vec![], 1, &files), vec![(0, 1), (2, 3), (1, 3)]);
+        assert_eq!(r_facts(&r_key_step, vec![(7, 2)], 5, &files), vec![(7, 2), (0, 5), (2, 7), (1, 7)]);
+        assert_eq!(r_facts(&r_key_step, vec![(7, 2)], 5, &[]), vec![(7, 2)]);
+        // rAsks, rEnds: one record of each kind
+        let kinds = [RRec::Ask { id: 4, who: 1, needs: 0 }, RRec::Approve { id: 4, a: 2 }, RRec::Deny { id: 4, a: 2 }, RRec::Start { id: 4, a: 1 }, RRec::Done { id: 4, a: 1 }, RRec::Fail { id: 4, a: 1 }];
+        assert_eq!(kinds.iter().map(r_asks).collect::<Vec<_>>(), vec![Some(4), None, None, None, None, None]);
+        assert_eq!(kinds.iter().map(r_ends).collect::<Vec<_>>(), vec![None, None, Some(4), None, Some(4), Some(4)]);
+    }
+
+    #[test]
+    fn the_carry_names_the_finished_requests_and_the_file_each_ended_in() {
+        let mut d = Dice(71220262);
+        let (mut named, mut later, mut open) = (0, 0, 0);
+        for _ in 0..600 {
+            let (history, s) = accepted(&RState::new(), &some_recs(&mut d, 40));
+            let mut cuts: Vec<usize> = (0..d.roll(5)).map(|_| d.roll(history.len() as u64 + 1) as usize).collect();
+            cuts.sort();
+            let mut files: Vec<Vec<RRec>> = Vec::new();
+            let mut from = 0;
+            for &to in cuts.iter().chain([history.len()].iter()) {
+                files.push(history[from..to].to_vec());
+                from = to;
+            }
+            let facts = r_facts(&r_key_step, vec![], 1, &files);
+            // keeper_roll_carry_names_the_finished_requests: named exactly when it stands
+            // finished at the end of the whole history, replayed from nothing as one log
+            for id in 0..10 {
+                let finished = s.get(&id).is_some_and(|q| r_final(q.status));
+                assert_eq!(facts.iter().any(|f| f.0 == id), finished, "request {id}");
+                open += (s.contains_key(&id) && !finished) as u32;
+            }
+            // keeper_roll_carry_names_the_file_it_ended_in: a record of the file named ends it
+            for &(id, n) in &facts {
+                assert!(n >= 1);
+                let file = files.get(n as usize - 1).expect("a file of the log");
+                assert!(file.iter().filter_map(r_ends).any(|j| j == id), "request {id} in file {n}");
+                named += 1;
+                later += (n > 1) as u32;
+            }
+            // and no request is named twice: a finished request is ended by one record
+            assert!(facts.iter().enumerate().all(|(i, f)| facts[..i].iter().all(|g| g.0 != f.0)));
+        }
+        assert!(named > 500 && later > 200 && open > 200, "the cases reach finished requests in later files, and open ones: {named} {later} {open}");
     }
 
     #[test]

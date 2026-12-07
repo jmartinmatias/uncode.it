@@ -579,6 +579,18 @@ readings. They touch no file, so the hard link, the folder sync and the kill mom
 them, nor are checks, signatures and slips. `scripts/keeper_diff.py` runs their `r_write` on the
 rolled cases beside Lean's `rWrite`.
 
+Both models have the facts of the second form too (7 Dec 2026), name for name with Lean: a
+carry is the last stamp, the state and the facts; `r_facts` reads the facts from the first file
+on, by any `step` from any start; `r_checks` and `r_true` take that step and that start, the
+first computing the facts of a file from the facts of its own carry and its records, the second
+from the whole history; `r_asks`, `r_ends` and `r_key_step` are the finished requests and the
+files they ended in. One test or law for each of the two new theorems and for the two restated
+ones, citing its name. The restated ones are also run with another kind of fact (the requests
+done, by who did them, from a start that is not empty), because they are proved of any step.
+Beside the seven ways above, a carry is forged in its facts and refused by both readings: a
+request named that never ended, one left out, one named with another file, one named twice
+(and, in Rust, two in another order).
+
 **The keys (7 Dec 2026).** The model of a file gained the facts its carry holds, of any kind,
 computed from the facts of the carry before and the records of the file. Two statements changed
 for that, and say the same of a carry with facts as they said of one without:
@@ -630,6 +642,24 @@ selftest; Go: 1 test, 1 case); the first form not refused by name (Python: 3 tes
 the selftest; Go: 1 test, 1 case). One went through the tests of both languages: **a step that
 failed counted as a step**. Only the comparison with the Lean definition saw it (7 of 20 cases,
 in Python and in Go). A test was added in each language, and each catches it now.
+
+The Rust and lunna models are compared on the same line (7 Dec 2026). The keys part is their own
+definition, `r_facts` with `r_key_step` over the files before the newest, beside Lean's: the
+same requests, each with the same file, in all 200 cases. The models have no key texts and no
+askers under them, so that part says nothing of where a request is filed. The machines part is
+no definition of a model, in Lean or in either language: the Lean driver counts it from the
+records its `rWrite` accepted, and the Rust driver and the script (for lunna) count it in the
+same way from the records their `r_write` accepted. For a model that part compares which records
+were accepted and which file each fell in, and nothing about a carry record that holds machines.
+
+Eighteen faults were planted one at a time in the Rust and lunna gates and models, and taken
+out again; each was caught. In each gate: the first form not refused; the files of one key
+allowed to go down; and two more each (Rust: a machine of no steps taken, a file the log does
+not have yet taken under a key; lunna: a number with a fraction taken as a file, `machines` not
+looked at). In each model: a failed (Rust) or denied (lunna) request not named by the carry
+(tests, and 2 and 7 of 20 cases of the comparison); every request said to have ended in the
+first file (tests, 9 of 20 cases each); the facts carried into a file dropped (tests, 9 of 20
+cases each); `r_checks` believing the facts of a carry, and `r_true` believing them (tests).
 
 ## Why It Exists
 The first real use of the gate needed about 250 lines to store the log, find a request and handle

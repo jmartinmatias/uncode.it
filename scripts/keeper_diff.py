@@ -32,7 +32,9 @@ are compared here on real logs.
 
 The Rust and lunna keepers are models that touch no file. Their `r_write` is the model of the
 keeper that rolls, and it runs on the same rolled cases: every answer, every count of files and
-of records and every final status compared with Lean's.
+of records and every final status compared with Lean's. So is what the last carry record names:
+their `r_facts` with `r_key_step` over the files before the newest, beside Lean's `rFacts
+rKeyStep` (see run_rust_roll and run_lunna_roll for what the last part of the line is there).
 
 The keys and the machines of the carry record (7 Dec 2026). Every request of these cases is asked
 with a key (`k0`, `k1` or `k2`) and as a step of the machine `m` of whoever asks. At the end the
@@ -197,7 +199,7 @@ def run_typescript_roll(cases, work):
 ROLLERS = {"python": run_python_roll}
 # These do not write the keys and the machines of the carry record yet (7 Dec 2026): they are compared
 # on the answers, the counts and the final statuses only. Take a name out when its runner reports them.
-WITHOUT_KEYS = {"typescript", "rust (model)", "lunna (model)"}
+WITHOUT_KEYS = {"typescript"}
 if shutil.which("node"):
     ROLLERS["typescript"] = run_typescript_roll
 
@@ -226,13 +228,32 @@ if shutil.which("go"):
 
 def run_rust_roll(cases, work):
     """The Rust keeper is the model (r_write), which touches no file: every answer and every
-    count of files and records compared, and where each request stands at the end."""
+    count of files and records compared, and where each request stands at the end.
+
+    The keys part of the line (request and file) is the model's own definition: `r_facts` with
+    `r_key_step` over the records of the files before the newest, as Lean's is `rFacts rKeyStep`.
+    The model has no keys as texts and no askers under them: every request counts as asked with
+    a key, in Lean as here, so that a request is filed under its own asker and key is not
+    compared for a model (it is for Python, TypeScript and Go, on real logs).
+
+    The machines part (asker, file of its last request done, how many are done) is no definition
+    of the model, in Lean or in Rust: the model has no machines. Lean's driver counts it from the
+    records its `rWrite` accepted, file by file, and the Rust driver
+    (implementations/rust/level-4/examples/keeper_diff.rs) counts it in the same way from the
+    records this `r_write` accepted. What that part compares is therefore which records each
+    model accepted and which file each fell in. It says nothing of a carry record that holds
+    machines: only the keepers on real logs are compared on that."""
     printed = rust_example("uncode-level4", "keeper_diff", "".join(roll_line(c) + "\n" for c in cases))
     return [l.split(" ") for l in printed.split("\n")[:len(cases)]]
 
 
 def run_lunna_roll(cases, work):
-    """The lunna keeper is the model too (r_write in keeper.lunna), compared in the same way."""
+    """The lunna keeper is the model too (r_write in keeper.lunna), compared in the same way.
+
+    The keys part is lunna's `r_facts` with `r_key_step`, run by the lunna interpreter on the
+    records of the files before the newest. The machines part is counted here, in Python, from
+    the records lunna's `r_write` accepted and the file each fell in, as the Lean driver counts
+    it from its own: see run_rust_roll for what that does and does not compare."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("lunna_kr", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
     lunna = importlib.util.module_from_spec(spec)
@@ -243,18 +264,38 @@ def run_lunna_roll(cases, work):
         lunna.STEPS[0] = 0
         return lunna.call(lunna.lookup(env, name, 0), list(args))
     kinds = {"p": "approve", "n": "deny", "s": "start", "d": "done", "f": "fail"}
+    key_step = lunna.lookup(env, "r_key_step", 0)
     answers = []
     for c in cases:
         k, out, asked = {"count": 0, "older": 0, "state": ()}, [], 0
+        files, asker = [[]], {}  # the records of each file, as the keeper wrote them: a record that is refused is in none
         for rec in c["recs"]:
             f = [int(x) for x in rec[1:].split(":")]
             asked += rec[0] == "a"
             r = {"id": f[0], "kind": "ask", "needs": f[2], "who": f[1]} if rec[0] == "a" else {"a": f[1], "id": f[0], "kind": kinds[rec[0]]}
             answer = fn("r_answer", fn("r_rolled", c["limit"], k)["state"], r)
-            k = fn("r_write", c["limit"], k, r)
+            nxt = fn("r_write", c["limit"], k, r)
+            if answer == "ok":
+                if nxt["older"] > k["older"]:
+                    files.append([])
+                files[-1].append(r)
+                if rec[0] == "a":
+                    asker[f[0]] = f[1]
+            k = nxt
             out.append("%s/%d/%d" % (answer, k["older"], k["count"]))
         ends = [fn("r_find", k["state"], rid) for rid in range(asked)]
-        answers.append(out + ["|"] + [q["status"] if q else "none" for q in ends])
+        out += ["|"] + [q["status"] if q else "none" for q in ends]
+        before = files[:-1]
+        facts = fn("r_facts", key_step, (), 1, tuple(tuple(recs) for recs in before))
+        named = {}
+        for fact in facts:
+            named.setdefault(fact["id"], fact["file"])
+        out += ["|"] + ["%d:%d" % (rid, named[rid]) for rid in range(asked) if rid in named] + ["|"]
+        for who in (1, 2, 3):
+            done = [n + 1 for n, recs in enumerate(before) for r in recs if r["kind"] == "done" and asker.get(r["id"]) == who]
+            if done:
+                out.append("%d:%d:%d" % (who, done[-1], len(done)))
+        answers.append(out)
     return answers
 
 
