@@ -22,6 +22,7 @@ canonical(value) → bytes                               // the encoding the has
 | pair (where the language has one) | `p` + both encodings |
 | object | `o` + key count + `:` + for each key in the order of its encoded bytes (code point order for valid text): the key's encoding, then the value's |
 | function | an error: a function has no fingerprint |
+| a value with more than 200 lists, pairs and objects one inside the other | an error: "hash: a value nested deeper than 200 lists and objects has no canonical encoding" |
 
 ## Behavior
 - hash(x) ≡ hash(x) (deterministic: no clock, no randomness, no memory address)
@@ -43,6 +44,18 @@ keys that are the same text under this rule is refused (30 Nov 2026): it would b
 same key twice. One limit stays: Go's JSON reader has merged such keys before any code sees them,
 so an object read from JSON by Go is hashed with one of them, where the others refuse it. `scripts/hash_diff.py` compares Python, lunna, TypeScript and Go on
 random values, with and without such text.
+
+## A value nested too deep (7 Dec 2026)
+A value with more than 200 lists and objects one inside the other has no canonical encoding, in
+every language, and the error names the limit. 200 is `MAX_DEPTH` of the level 0 brick
+`valid-text`, and depth is counted as there: a text under 200 lists is 200 deep and has a hash,
+an empty list under 200 lists is 201 deep and has none. A value that holds itself is too deep.
+Until this day there was no limit. Python stopped with a RecursionError about 490 lists down and
+TypeScript with a stack overflow a few thousand down, both of which a caller can catch, but as
+errors that say nothing; Go ended the process with a stack overflow, which nothing can catch, on
+a value that holds itself. The count is kept in the walk hash already does, so it costs no second walk. `specs/level-0/valid-text/SPEC.md`
+holds the measurements behind 200. lunna's built-in `hash`, which lives in the lunna runner,
+follows the same rule. `scripts/hash_diff.py` runs the five languages on values 198 to 202 and 300 deep.
 
 ## Why It Exists
 - Tamper evidence: a record that stores the hash of the previous record cannot be changed unnoticed

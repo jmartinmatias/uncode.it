@@ -10,10 +10,12 @@ Nothing. It is a level 0 brick. `hash` (level 0), `record` (level 2) and `keeper
 ```
 valid(text)        -> boolean     // true exactly when the text is valid Unicode
 repaired(text)     -> text        // the text, with what is not valid read as U+FFFD
-validValue(value)  -> boolean     // true exactly when every text in the value is valid
+tooDeep(value, limit?)    -> boolean   // true when more than `limit` lists and objects lie one inside the other
+validValue(value, limit?) -> boolean   // true exactly when the value is not too deep and every text in it is valid
+MAX_DEPTH = 200                        // the limit when none is given
 ```
 
-Names follow each language: `valid`, `repaired`, `valid_value` in Python (folder `valid_text`) and lunna; `valid`, `repaired`, `validValue` in TypeScript; `Valid`, `Repaired`, `ValidValue` in Go (package `validtext`). In lunna `repaired` gives the code points of the repaired text, because lunna cannot make a text out of code points; `valid_points` and `repaired_points` are the same two on a list of code points. Rust text is always valid, so Rust has no brick to call: `valid_text.rs` holds the model the theorems are about (`valid`, `repaired`, `encoded` on code points) and Go's rule on bytes (`valid_bytes`, `repaired_bytes`).
+Names follow each language: `valid`, `repaired`, `too_deep`, `valid_value`, `MAX_DEPTH` in Python (folder `valid_text`); the same in lunna, where the limit is given to `too_deep_within` and `valid_value_within` and the constant is `max_depth`; `valid`, `repaired`, `tooDeep`, `validValue`, `MAX_DEPTH` in TypeScript; `Valid`, `Repaired`, `TooDeep(value, limit)`, `ValidValue(value)`, `ValidValueWithin(value, limit)`, `MaxDepth` in Go (package `validtext`). In lunna `repaired` gives the code points of the repaired text, because lunna cannot make a text out of code points; `valid_points` and `repaired_points` are the same two on a list of code points. Rust text is always valid, so Rust has no text to check: `valid_text.rs` holds the model the theorems are about (`valid`, `repaired`, `encoded` on code points; `depth`, `fits`, `value_valid`, `value_checked` on a value), Go's rule on bytes (`valid_bytes`, `repaired_bytes`), and `too_deep(value, limit)` with `MAX_DEPTH`, which the Rust `hash` and `record` use.
 
 ## Behavior
 
@@ -36,13 +38,44 @@ Names follow each language: `valid`, `repaired`, `valid_value` in Python (folder
 - Go: every byte that is not part of a valid UTF-8 sequence is read as U+FFFD, one U+FFFD for each such byte. So a three-byte character cut after two bytes gives two U+FFFD, and a surrogate written as three bytes gives three. This is what Go's JSON writer stores and what `string([]rune(s))` gives. It is not what Rust's `from_utf8_lossy` or Python's `errors="replace"` give: those read a sequence cut short as one U+FFFD.
 - Repair is what the UTF-8 encoder of TypeScript does (`Buffer.from(text, 'utf8')`) and what Go's JSON reader does to a `\u` escape before any Go code sees the text. So the UTF-8 bytes of `repaired(text)` are the bytes every language hashes and stores for that text.
 
+### tooDeep
+- The depth of a value is how many lists and objects lie one inside the other in it. A text, a number, a boolean, nothing: 0. An empty list or object: 1. A list or object: one more than the deepest thing it holds. So a text under 200 lists is 200 deep, and an empty list under 200 lists is 201 deep.
+- `tooDeep(value, limit)` is true exactly when the depth is more than the limit. The limit is `MAX_DEPTH`, 200, when none is given.
+- It does not depend on the texts of the value, nor on the order in which a language walks an object.
+- A value that holds itself is too deep: it never ends.
+- What counts as a list or an object is what `validValue` looks into (next section). A Python tuple, a lunna pair and a Rust pair count as a list.
+
 ### validValue
 - A text is valid as `valid` says. A list is valid when every item is. An object is valid when every key and every value is. Anything else (nothing, a number, a boolean, a function) holds no text and is valid.
+- **A value that is too deep is not valid**, whatever its texts are. So `validValue` is true exactly when the value is not too deep and every text in it, at every depth, is valid. Nothing that is not valid is accepted because it lies deep.
 - Python also looks into a tuple, and into a key that is a tuple. lunna also looks into a pair. TypeScript looks into the own enumerable fields of any object. Go looks into `[]any` and `map[string]any` and nothing else.
-- A value that holds itself ends. Python and TypeScript remember the lists and objects they have entered and enter each once. Go looks 1000 levels down and takes what lies deeper as valid.
+- A list or object used twice in one value is judged alike both times, and is not walked again when it has been walked at least as deep down before: a value with a list used twice at each of 60 levels has 2^60 paths to the bottom and is judged in 61 steps.
+- No language recurses: each keeps its own count of the depth and its own list of what is left to look at. So none stops with a RecursionError or a stack overflow, however deep the value is (tested to 100,000 levels).
+
+### The rule for deep values (7 Dec 2026)
+A value nested deeper than the limit is refused, with an error that names the limit, in every language; a value within the limit is checked completely. Until this day there were two faults:
+- Go's `ValidValue` looked 1000 levels down and took what lay deeper as valid, so `record.Make` accepted text that is not valid (`"\xff"`) under 1001 lists, where TypeScript refused it. Lean proved the hole: `valid_text_value_limit_can_miss`.
+- Python's `valid_value` recursed, and so did its `hash`: `record.make` stopped with a bare RecursionError on a valid value about 490 lists deep.
+A third came out while the limit was chosen: in Go, a value that holds itself passed `ValidValue`, and `hash` then ended the process with a stack overflow, which nothing can catch.
+
+Why 200. The limit has to be one that the whole path of a record takes in every language with room to spare: the check here, then level 0 `hash` (the seal of the chain, `check`, `by`), then writing and reading a log as JSON. Measured on 7 Dec 2026, as the deepest value of nested lists each step took before the change (objects gave the same, within the noise of TypeScript's stack):
+
+| Step | Python 3.13 | TypeScript (Node 22) | Go 1.24 |
+|---|---|---|---|
+| `validValue` | 496, then RecursionError | about 2,200 to 2,500, then a stack overflow (a RangeError) | any depth, but looked only 1000 down |
+| `hash` | 494 (478 inside pytest) | about 2,300 | 50,000 and more (it takes time that grows with the square of the depth); a value that holds itself ends the process |
+| `record.make`, then `add` (the seal) | 494, then 491 | about 2,200 to 2,600 | as `hash` |
+| writing JSON | 9,998 (with an indent: more than 2,999) | 4,159 | no limit found |
+| reading JSON | 9,998 | more than 400,000 | 10,000 ("exceeded max depth") |
+
+The narrowest step is Python's `hash`, which uses two calls of Python for each level and has 1000 to spend. 200 leaves it more than twice the room it needs, and is far below every other number in the table. The keeper (level 4) already refuses a caller's data nested more than 100 deep and a stored record more than 110 deep, so 200 refuses nothing the keeper takes. A value in a record is a small object in practice.
 
 ## Limits
-- Go's `ValidValue` does not look at text nested more than 1000 levels deep (`MaxDepth`). Python and TypeScript have no such limit; Python stops with a RecursionError near its own recursion limit, which is about 500 levels of lists. So a value 1001 levels deep with text at the bottom that is not valid is accepted in Go and refused in TypeScript. `record` had this limit before this brick and still has it.
+- The limit is on lists and objects, not on size: a list of a million texts is 1 deep.
+- `hash` (level 0) refuses a value more than `MAX_DEPTH` deep with its own error ("hash: a value nested deeper than 200 lists and objects has no canonical encoding"). `record` (level 2) refuses detail more than `MAX_DEPTH − 2` = 198 deep, because a record is sealed with two levels around its detail (`valid_text_wrapped_twice_fits`).
+- Python's `hash` still recurses, 200 levels at most now, and needs about 410 calls of Python's 1000 for a value at the limit. A caller that is itself more than about 580 calls deep when it hashes such a value still gets a RecursionError. Nothing in this library is.
+- A Rust value is freed level by level by Rust itself, with a call for each level, so the Rust tests of plain values stay at 1,001 levels. The model of a value in `valid_text.rs` is freed without recursion and is tested at 100,000.
+- lunna's functions recurse, 200 levels at most; the lunna runner gives them the stack for it. lunna's built-in `hash` refuses a value deeper than 200 and the lunna `record` detail deeper than 198, as the others do.
 - The brick does not make a text canonical in any other sense: it does not normalise (NFC, NFD), and it keeps U+0000, unassigned code points and noncharacters such as U+FFFF.
 - A lone surrogate cannot reach Go or Rust code from JSON: Go's reader has repaired it, and Rust's text cannot hold it. What `valid` answers there is about bytes.
 - lunna's built-in `hash` and `canonical` live in the lunna runner, not in a brick file, and keep their own two lines that do this repair; `scripts/valid_text_diff.py` checks them against this brick.
@@ -68,7 +101,18 @@ proofs/lean/Uncode/Level0.lean, section valid-text. The model is the Python and 
 | `valid_text_join_range` | A pair stands for a character from 10000 to 10FFFF, never a surrogate. |
 | `valid_text_join_one_to_one` | Two different pairs stand for two different characters. |
 | `valid_text_value_valid_iff` | A value is valid exactly when every text in it, keys included, is valid. |
-| `valid_text_value_limit_accepts_valid` | A check with a depth limit never refuses a valid value. |
-| `valid_text_value_limit_can_miss` | A check with a depth limit can accept text that is not valid when it lies deeper than the limit. |
+| `valid_text_value_limit_accepts_valid` | A check that stops looking below a depth never refuses a valid value. |
+| `valid_text_value_limit_can_miss` | A check that stops looking below a depth can accept text that is not valid when it lies deeper. This is Go's check until 7 Dec 2026, and the reason for the rule. |
+| `valid_text_fits_iff_depth` | The count the code keeps while it walks is the depth: a value fits a limit exactly when it is no deeper than the limit. |
+| `valid_text_value_checked_cannot_miss` | The check with the rule cannot miss: a value it accepts holds no text that is not valid, at any depth, with any limit. |
+| `valid_text_value_checked_exact_within` | Within the limit the check is exact: the value is accepted exactly when every text in it is valid. |
+| `valid_text_value_too_deep_refused` | Beyond the limit the value is refused, whatever its texts are. |
+| `valid_text_value_accepted_fits_and_is_valid` | With the limit of every language, an accepted value is no deeper than 200 and holds no text that is not valid. |
+| `valid_text_value_checked_closes_the_hole` | The very value the old check let through is refused. |
+| `valid_text_value_limit_exact_within` | Within its limit the old check was exact too: it missed only below it. So one walk that both counts and reads the texts is right. |
+| `valid_text_fits_greater_limit` | A value that fits a limit fits every greater one: what `record` takes with 198, `hash` takes with 200. |
+| `valid_text_wrapped_twice_fits` | A value put in an object that is put in a list is two levels deeper and no more: detail that fits 198 is sealed within 200. |
 
-Not proved: that the code in each language is this model. That is what `scripts/valid_text_diff.py` checks: it runs the Lean definitions next to Python, lunna, TypeScript, Go and Rust on random texts, and Go, Rust and a reference on random bytes.
+The model of a value has no value that holds itself (a Lean value is finite), so "a value that holds itself is too deep" is tested in Python, TypeScript and Go, not proved.
+
+Not proved: that the code in each language is this model. That is what `scripts/valid_text_diff.py` checks: it runs the Lean definitions next to Python, lunna, TypeScript, Go and Rust on random texts, Go, Rust and a reference on random byte texts, and all of them on values nested at the limit, one short of it, one beyond it and far beyond it, with valid text and text that is not valid at the bottom.

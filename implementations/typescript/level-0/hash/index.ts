@@ -5,7 +5,7 @@
  * canonical encoding of the value (specs/level-0/hash/SPEC.md).
  */
 import { createHash } from 'node:crypto';
-import { repaired } from '../valid-text/index';
+import { MAX_DEPTH, repaired } from '../valid-text/index';
 
 /** The UTF-8 bytes of a text, with each lone surrogate read as U+FFFD: the repair of the level 0 brick
  *  valid-text (7 Dec 2026; until then the encoder's own replacing was relied on, unnamed). */
@@ -24,9 +24,19 @@ function numberBytes(x: number): Buffer {
 /**
  * The canonical encoding of a value: equal values give equal bytes.
  *
- * @throws TypeError for a value with no encoding (a function, a symbol, a class instance)
+ * @throws TypeError for a value with no encoding (a function, a symbol, a class instance, a value
+ *   nested deeper than valid-text's MAX_DEPTH lists and objects)
  */
 export function canonical(value: unknown): Buffer {
+  return encoded(value, MAX_DEPTH);
+}
+
+export const TOO_DEEP = `hash: a value nested deeper than ${MAX_DEPTH} lists and objects has no canonical encoding`;
+
+/** room: how many more lists and objects may lie inside one another from here down. (7 Dec 2026:
+ *  there was no count, so a value nested a few thousand deep, or one that holds itself, overflowed
+ *  the stack here, stopped Python with a RecursionError, and killed Go's process.) */
+function encoded(value: unknown, room: number): Buffer {
   if (value === null) return Buffer.from('n');
   if (value === undefined) return Buffer.from('u');
   if (typeof value === 'boolean') return Buffer.from(value ? 't' : 'f');
@@ -36,8 +46,9 @@ export function canonical(value: unknown): Buffer {
     const raw = utf8(value);
     return Buffer.concat([Buffer.from(`s${raw.length}:`), raw]);
   }
+  if (typeof value === 'object' && room <= 0) throw new TypeError(TOO_DEEP);
   if (Array.isArray(value)) {
-    return Buffer.concat([Buffer.from(`l${value.length}:`), ...value.map(canonical)]);
+    return Buffer.concat([Buffer.from(`l${value.length}:`), ...value.map((item) => encoded(item, room - 1))]);
   }
   if (typeof value === 'object') {
     const proto = Object.getPrototypeOf(value);
@@ -53,7 +64,7 @@ export function canonical(value: unknown): Buffer {
       }
     }
     const parts: Buffer[] = [Buffer.from(`o${keys.length}:`)];
-    for (const key of keys) parts.push(canonical(key), canonical(record[key]));
+    for (const key of keys) parts.push(encoded(key, room), encoded(record[key], room - 1));
     return Buffer.concat(parts);
   }
   throw new TypeError(`hash: a ${typeof value} has no canonical encoding`);

@@ -15,6 +15,8 @@ _spec.loader.exec_module(_mod)
 valid = _mod.valid
 repaired = _mod.repaired
 valid_value = _mod.valid_value
+too_deep = _mod.too_deep
+MAX_DEPTH = _mod.MAX_DEPTH
 
 HI, LO = "\ud83d", "\ude00"  # the two halves of U+1F600
 POOL = [0x41, 0x7A, 0, 0x7F, 0x80, 0x7FF, 0x800, 0xE9, 0x4E2D, 0xD7FF, 0xD800, 0xD83D, 0xDBFF, 0xDC00, 0xDE00, 0xDFFF,
@@ -131,15 +133,17 @@ def test_a_value_is_valid_when_every_text_in_it_is():
     assert valid_value({1: "a", None: "b"}) and valid_value(lambda: "\ud800") and valid_value(b"\xff")
 
 
-def test_a_value_that_holds_itself_is_looked_into_once():
+def test_a_value_that_holds_itself_is_too_deep():
+    # until 7 Dec 2026 such a value was looked into once and was valid when its other items were;
+    # it never ends, so hash cannot take it: now it is too deep, and so not valid
     loop = ["a"]
     loop.append(loop)
-    assert valid_value(loop)
-    loop.append("\ud800")
-    assert not valid_value(loop)
+    assert too_deep(loop) and not valid_value(loop)
     d = {"a": 1}
     d["self"] = d
-    assert valid_value(d)
+    assert too_deep(d) and not valid_value(d)
+    key = {("k", ("k2",)): 1}
+    assert not too_deep(key) and too_deep(key, 2) and not too_deep(key, 3)  # a key that is a tuple counts
 
 
 def test_a_value_used_twice_is_valid_or_not_as_a_whole():
@@ -154,3 +158,56 @@ def test_a_deep_value_is_looked_into_all_the_way():
     for _ in range(200):
         v = [v]
     assert not valid_value(v)
+
+
+# ---- S7: how deep ----
+def nested(depth, leaf="a", obj=False):
+    v = leaf
+    for _ in range(depth):
+        v = {"k": v} if obj else [v]
+    return v
+
+
+def test_within_the_limit_the_check_is_exact():
+    # valid_text_value_checked_exact_within
+    for obj in (False, True):
+        for depth in (0, 1, MAX_DEPTH - 1, MAX_DEPTH):
+            assert not too_deep(nested(depth, obj=obj))
+            assert valid_value(nested(depth, obj=obj)) and valid_value(nested(depth, 1, obj))
+            assert not valid_value(nested(depth, "\ud800", obj))
+    assert not valid_value(nested(MAX_DEPTH - 1, {"k\udfff": 1}))  # a key at the very bottom
+
+
+def test_beyond_the_limit_the_value_is_refused():
+    # valid_text_value_too_deep_refused, valid_text_value_checked_cannot_miss
+    for obj in (False, True):
+        for depth in (MAX_DEPTH + 1, MAX_DEPTH + 2, 1001, 100_000):
+            for leaf in ("a", "\ud800", 1, None):
+                assert too_deep(nested(depth, leaf, obj)) and not valid_value(nested(depth, leaf, obj))
+    assert too_deep(nested(MAX_DEPTH, [])) and not too_deep(nested(MAX_DEPTH - 1, []))  # an empty list counts
+    assert too_deep(["\ud800", nested(MAX_DEPTH + 1)]) and too_deep([nested(MAX_DEPTH + 1), "\ud800"])
+
+
+def test_the_limit_can_be_given():
+    assert not too_deep("a", 0) and too_deep([], 0) and not too_deep([[]], 2) and too_deep([[[]]], 2)
+    assert not too_deep([1, [2, [3]], {"k": [4]}], 3) and too_deep([1, [2, [3]], {"k": [[4]]}], 3)
+
+
+def test_a_value_that_is_wide_or_shared_does_not_take_long():
+    # a list used twice at every level: 2 ** 60 paths to the bottom, and 61 lists
+    v = ["a"]
+    for _ in range(60):
+        v = [v, v]
+    assert not too_deep(v) and valid_value(v)
+    v = ["\ud800"]
+    for _ in range(60):
+        v = [v, v]
+    assert not valid_value(v)
+    v = "a"
+    for _ in range(MAX_DEPTH + 1):
+        v = [v, v]
+    assert too_deep(v) and not valid_value(v)
+    # a list reached first near the top and then again deeper down is counted at its deepest
+    shared = nested(MAX_DEPTH - 3)
+    assert not too_deep([shared, [[shared]]]) and too_deep([shared, [[[[shared]]]]]) and too_deep([[[[[shared]]]], shared])
+    assert valid_value(list(range(200_000))) and not valid_value(["a"] * 200_000 + ["\udc00"])

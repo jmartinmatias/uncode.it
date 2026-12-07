@@ -5,6 +5,7 @@
 //! written out here and checked against the published "abc" vector.
 
 use crate::is_type::Value;
+use crate::valid_text::MAX_DEPTH;
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -124,8 +125,22 @@ fn whole_digits(x: f64) -> String {
     format!("{sign}{text}")
 }
 
-/// The canonical encoding of a value: equal values give equal bytes. A function has none.
+/// What `canonical` answers for a value nested deeper than `valid_text::MAX_DEPTH`.
+pub const TOO_DEEP: &str = "hash: a value nested deeper than 200 lists and objects has no canonical encoding";
+
+/// The canonical encoding of a value: equal values give equal bytes. A function has none, and
+/// neither has a value nested deeper than `valid_text::MAX_DEPTH` lists, pairs and objects.
 pub fn canonical(v: &Value) -> Result<Vec<u8>, String> {
+    encoded(v, MAX_DEPTH)
+}
+
+/// `room`: how many more lists, pairs and objects may lie inside one another from here down.
+/// (7 Dec 2026: there was no count, as in the other languages; a value nested deep enough ended
+/// the process with a stack overflow.)
+fn encoded(v: &Value, room: usize) -> Result<Vec<u8>, String> {
+    if room == 0 && matches!(v, Value::List(_) | Value::Pair(..) | Value::Object(_)) {
+        return Err(TOO_DEEP.to_string());
+    }
     Ok(match v {
         Value::Nothing => b"n".to_vec(),
         Value::Bool(b) => {
@@ -158,21 +173,21 @@ pub fn canonical(v: &Value) -> Result<Vec<u8>, String> {
         Value::List(items) => {
             let mut out = format!("l{}:", items.len()).into_bytes();
             for item in items {
-                out.extend(canonical(item)?);
+                out.extend(encoded(item, room - 1)?);
             }
             out
         }
         Value::Pair(a, b) => {
             let mut out = b"p".to_vec();
-            out.extend(canonical(a)?);
-            out.extend(canonical(b)?);
+            out.extend(encoded(a, room - 1)?);
+            out.extend(encoded(b, room - 1)?);
             out
         }
         Value::Object(map) => {
             let mut out = format!("o{}:", map.len()).into_bytes();
             for (key, value) in map {
-                out.extend(canonical(&Value::Str(key.clone()))?);
-                out.extend(canonical(value)?);
+                out.extend(encoded(&Value::Str(key.clone()), room)?);
+                out.extend(encoded(value, room - 1)?);
             }
             out
         }
@@ -388,5 +403,31 @@ mod tests {
             hash(&l(vec![s("a"), s("b")])).unwrap()
         );
         assert!(hash(&Value::Function).is_err());
+    }
+
+    fn nested(depth: usize, leaf: Value, objects: bool) -> Value {
+        (0..depth).fold(leaf, |v, _| if objects { Value::Object([("k".to_string(), v)].into()) } else { Value::List(vec![v]) })
+    }
+
+    #[test]
+    fn a_value_nested_up_to_the_limit_has_a_hash() {
+        // 7 Dec 2026; shared vectors: the same in Python, TypeScript and Go
+        let a = || Value::Str("a".into());
+        assert_eq!(hash(&nested(200, a(), false)).unwrap(), "b2ed7a62a3d47f48570ff6dc5c5d731f1f9dbd31aa0956ba53b8da680e167e1b");
+        assert_eq!(hash(&nested(200, a(), true)).unwrap(), "ee41e890d3f3595955b6183ae04b06d5c96dfb43a0174de07b6d7e3c086da22d");
+        assert_eq!(hash(&nested(199, Value::List(vec![]), false)).unwrap(), "691dcd5da5ba0394ba9cd31027d61e7d1d78ff280457c6b10a87b1233ceae73e");
+    }
+
+    #[test]
+    fn a_value_nested_deeper_than_the_limit_is_refused() {
+        // (a Rust value frees itself level by level, so the test stays at 1001 levels)
+        for depth in [201, 202, 480, 600, 1001] {
+            for v in [nested(depth, Value::Str("a".into()), false), nested(depth, Value::Nothing, true), nested(depth - 1, Value::List(vec![]), false)] {
+                assert_eq!(hash(&v), Err(TOO_DEEP.to_string()));
+            }
+        }
+        let pairs = (0..201).fold(Value::Nothing, |v, _| Value::Pair(Box::new(Value::Nothing), Box::new(v)));
+        assert_eq!(hash(&pairs), Err(TOO_DEEP.to_string()));
+        assert!(TOO_DEEP.contains(&crate::valid_text::MAX_DEPTH.to_string()));
     }
 }

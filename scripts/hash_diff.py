@@ -4,6 +4,9 @@ Values travel tagged, so that each language builds its own native value: numbers
 digits of an IEEE 754 double or as decimal integers that fit in 53 bits, text as code points.
 Every language prints the hash, or "error" when it refuses the value; all must give the same.
 
+After the random values come values nested 198 to 202 and 300 deep, of lists, of objects and of
+both (7 Dec 2026): hash takes a value up to 200 deep and refuses one that is deeper.
+
     python3 scripts/hash_diff.py [cases] [seed] [--surrogates]   node, go and cargo when present
 """
 import importlib.util
@@ -63,6 +66,19 @@ def tagged(rng, depth, surrogates):
             keys.add(seen)
             items.append([key, tagged(rng, depth + 1, surrogates)])
     return ["o", items]
+
+
+def deep_cases():
+    """A leaf with lists or objects around it, around the limit of 200. An empty list at the bottom is one level more."""
+    out = []
+    for depth in (198, 199, 200, 201, 202, 300):
+        for shape in range(3):
+            for leaf in (["s", [0x61]], ["l", []], ["n"], ["o", []]):
+                v = leaf
+                for i in range(depth):
+                    v = ["o", [[[0x6b], v]]] if shape == 1 or (shape == 2 and i % 2) else ["l", [v]]
+                out.append(v)
+    return out
 
 
 def native(t):
@@ -130,7 +146,8 @@ def main():
     surrogates = "--surrogates" in sys.argv
     n = int(args[0]) if args else 3000
     rng = random.Random(int(args[1]) if len(args) > 1 else 20261129)
-    cases = [tagged(rng, 0, surrogates) for _ in range(n)]
+    cases = [tagged(rng, 0, surrogates) for _ in range(n)] + deep_cases()
+    n = len(cases)
     py = load("hash_hd", os.path.join(ROOT, "implementations", "python", "level-0", "hash", "__init__.py"))
     lunna = load("lunna_hd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
 
