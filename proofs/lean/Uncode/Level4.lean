@@ -478,6 +478,610 @@ theorem keeper_without_the_lock_an_update_is_lost :
       d.pcA = .finished ∧ d.pcB = .finished ∧ d.file = 1 :=
   ⟨[true, false, true, false], by decide⟩
 
+/-! A log in several files (7 Dec 2026). Once a file holds a set number of records the keeper
+goes on in a new file. The first record of the new file is a carry record: it holds every open
+request in full and, of each finished request, only its key, its rule and how it ended. The
+model: a request is a number; the gate keeps, for each, who asked, how many approvals its rule
+needs, where it stands and who approved. What a carry holds is that state with who asked and who
+approved forgotten for every finished request (`rForget`). Checks, signatures and the texts of a
+request are left out of the model.
+
+Proved below, on this model: the state read from a carry and the records after it is the state
+read from the whole history, for everything a call reads; an effect starts at most once across
+any number of files; checking each file from its own carry, with each carry the one the file
+before implies, is the same as replaying the whole history from nothing; and a keeper that rolls
+gives every call the answer a keeper with one file gives. -/
+
+/-- Where a request stands at the gate. -/
+inductive RStatus where
+  | waiting | allowed | denied | started | done | failed
+  deriving DecidableEq, Repr
+
+/-- Why the gate refuses a record. -/
+inductive RNo where
+  | known | unknown | notAllowed | notStarted | wrongActor | noApprovalNeeded | alreadyDecided
+  | selfApproval | twice
+  deriving DecidableEq, Repr
+
+/-- One request: who asked, how many approvals its rule needs (0: none), where it stands, who approved. -/
+structure RReq where
+  who : Nat
+  needs : Nat
+  status : RStatus
+  approvals : List Nat
+  deriving DecidableEq, Repr
+
+/-- One record of the log: a request is asked, or someone answers, starts or ends the request named. -/
+inductive RRec where
+  | ask (id who needs : Nat)
+  | approve (id a : Nat)
+  | deny (id a : Nat)
+  | start (id a : Nat)
+  | done (id a : Nat)
+  | fail (id a : Nat)
+  deriving DecidableEq, Repr
+
+/-- What the gate reads from a log: each request by its key. -/
+abbrev RState := Nat → Option RReq
+
+/-- The state of an empty log. -/
+def rEmpty : RState := fun _ => none
+
+def rPut (s : RState) (id : Nat) (q : RReq) : RState := fun j => if j = id then some q else s j
+
+/-- The request a record names. -/
+def rId : RRec → Nat
+  | .ask id _ _ => id
+  | .approve id _ => id
+  | .deny id _ => id
+  | .start id _ => id
+  | .done id _ => id
+  | .fail id _ => id
+
+/-- One record on the request it names, in the order the gate asks its questions. -/
+def rOn (q : RReq) : RRec → Except RNo RReq
+  | .ask _ _ _ => .error .known
+  | .approve _ a =>
+    if q.needs = 0 then .error .noApprovalNeeded
+    else if q.status ≠ .waiting then .error .alreadyDecided
+    else if a = q.who then .error .selfApproval
+    else if a ∈ q.approvals then .error .twice
+    else .ok { q with approvals := q.approvals ++ [a],
+                      status := if q.needs ≤ q.approvals.length + 1 then .allowed else .waiting }
+  | .deny _ a =>
+    if q.needs = 0 then .error .noApprovalNeeded
+    else if q.status ≠ .waiting then .error .alreadyDecided
+    else if a = q.who then .error .selfApproval
+    else .ok { q with status := .denied }
+  | .start _ a =>
+    if q.status ≠ .allowed then .error .notAllowed
+    else if a ≠ q.who then .error .wrongActor
+    else .ok { q with status := .started }
+  | .done _ a =>
+    if q.status ≠ .allowed ∧ q.status ≠ .started then .error .notAllowed
+    else if a ≠ q.who then .error .wrongActor
+    else .ok { q with status := .done }
+  | .fail _ a =>
+    if q.status ≠ .started then .error .notStarted
+    else if a ≠ q.who then .error .wrongActor
+    else .ok { q with status := .failed }
+
+/-- A record that is not a new request, on the state. -/
+def rEvent (s : RState) (r : RRec) : Except RNo RState :=
+  match s (rId r) with
+  | none => .error .unknown
+  | some q =>
+    match rOn q r with
+    | .error e => .error e
+    | .ok q' => .ok (rPut s (rId r) q')
+
+/-- One record on the state. An error is the gate's refusal, with its reason. -/
+def rStep (s : RState) : RRec → Except RNo RState
+  | .ask id who needs =>
+    match s id with
+    | some _ => .error .known
+    | none => .ok (rPut s id ⟨who, needs, if needs = 0 then .allowed else .waiting, []⟩)
+  | .approve id a => rEvent s (.approve id a)
+  | .deny id a => rEvent s (.deny id a)
+  | .start id a => rEvent s (.start id a)
+  | .done id a => rEvent s (.done id a)
+  | .fail id a => rEvent s (.fail id a)
+
+/-- A whole log, as the audit reads it: every record must be accepted. -/
+def rReplay : RState → List RRec → Except RNo RState
+  | s, [] => .ok s
+  | s, r :: rs =>
+    match rStep s r with
+    | .error e => .error e
+    | .ok t => rReplay t rs
+
+/-- A request that will never change again. -/
+def rFinal : RStatus → Bool
+  | .denied | .done | .failed => true
+  | _ => false
+
+/-- What a carry record keeps of one request: all of an open one; of a finished one its key (its
+place in the state), its rule and how it ended. -/
+def rForgetReq (q : RReq) : RReq := if rFinal q.status then { q with who := 0, approvals := [] } else q
+
+/-- What a carry record holds of a state. -/
+def rForget (s : RState) : RState := fun j => (s j).map rForgetReq
+
+/-- A result as far as a call can read it: the refusal with its reason, or the state as a carry holds it. -/
+def rSeen : Except RNo RState → Except RNo RState
+  | .ok s => .ok (rForget s)
+  | .error e => .error e
+
+theorem rForgetReq_idem (q : RReq) : rForgetReq (rForgetReq q) = rForgetReq q := by
+  unfold rForgetReq
+  by_cases h : rFinal q.status = true <;> simp [h]
+
+theorem rForget_idem (s : RState) : rForget (rForget s) = rForget s := by
+  funext j
+  simp only [rForget]
+  cases s j <;> simp [rForgetReq_idem]
+
+theorem rForget_put (s : RState) (id : Nat) (q : RReq) :
+    rForget (rPut s id q) = rPut (rForget s) id (rForgetReq q) := by
+  funext j
+  simp only [rForget, rPut]
+  by_cases h : j = id <;> simp [h]
+
+/-- A finished request refuses every record, with the same reason whether or not who asked and
+who approved were forgotten. -/
+theorem rOn_final (q : RReq) (r : RRec) (h : rFinal q.status = true) :
+    ∃ e, rOn q r = .error e ∧ rOn (rForgetReq q) r = .error e := by
+  obtain ⟨who, needs, st, ap⟩ := q
+  cases st <;> simp [rFinal] at h <;> cases r <;>
+    simp [rOn, rForgetReq, rFinal] <;> (try (by_cases hn : needs = 0 <;> simp [hn]))
+
+theorem rEvent_forget (s : RState) (r : RRec) : rSeen (rEvent (rForget s) r) = rSeen (rEvent s r) := by
+  simp only [rEvent, rForget]
+  cases hq : s (rId r) with
+  | none => simp
+  | some q =>
+    simp only [Option.map]
+    by_cases hf : rFinal q.status = true
+    · obtain ⟨e, h1, h2⟩ := rOn_final q r hf
+      simp [h1, h2, rSeen]
+    · have hk : rForgetReq q = q := by simp [rForgetReq, hf]
+      rw [hk]
+      cases rOn q r with
+      | error e => simp [rSeen]
+      | ok q' =>
+        simp only [rSeen]
+        congr 1
+        show rForget (rPut (rForget s) (rId r) q') = _
+        rw [rForget_put, rForget_put, rForget_idem]
+
+/-- One record reads the same from a state and from what a carry holds of it: the same refusal
+with the same reason, or the same state as far as a carry holds it. -/
+theorem rStep_forget (s : RState) (r : RRec) : rSeen (rStep (rForget s) r) = rSeen (rStep s r) := by
+  cases r with
+  | ask id who needs =>
+    simp only [rStep, rForget]
+    cases hq : s id with
+    | none =>
+      simp only [Option.map, rSeen]
+      congr 1
+      show rForget (rPut (rForget s) id _) = rForget (rPut s id _)
+      rw [rForget_put, rForget_put, rForget_idem]
+    | some q => simp [rSeen]
+  | approve id a => exact rEvent_forget s _
+  | deny id a => exact rEvent_forget s _
+  | start id a => exact rEvent_forget s _
+  | done id a => exact rEvent_forget s _
+  | fail id a => exact rEvent_forget s _
+
+/-- Two states that a carry would hold alike answer one record alike. -/
+theorem rStep_alike (s t : RState) (h : rForget s = rForget t) (r : RRec) :
+    rSeen (rStep s r) = rSeen (rStep t r) := by
+  rw [← rStep_forget s r, ← rStep_forget t r, h]
+
+/-- And a whole log alike. -/
+theorem rReplay_alike (rs : List RRec) : ∀ (s t : RState), rForget s = rForget t →
+    rSeen (rReplay s rs) = rSeen (rReplay t rs) := by
+  induction rs with
+  | nil => intro s t h; simp [rReplay, rSeen, h]
+  | cons r rs ih =>
+    intro s t h
+    have h1 := rStep_alike s t h r
+    simp only [rReplay]
+    cases hs : rStep s r with
+    | error e =>
+      cases ht : rStep t r with
+      | error e' => rw [hs, ht] at h1; simpa [rSeen] using h1
+      | ok t' => rw [hs, ht] at h1; simp [rSeen] at h1
+    | ok s' =>
+      cases ht : rStep t r with
+      | error e' => rw [hs, ht] at h1; simp [rSeen] at h1
+      | ok t' =>
+        rw [hs, ht] at h1
+        simp only [rSeen, Except.ok.injEq] at h1
+        exact ih s' t' h1
+
+theorem rReplay_append (a b : List RRec) : ∀ (s : RState),
+    rReplay s (a ++ b) = match rReplay s a with
+      | .error e => .error e
+      | .ok t => rReplay t b := by
+  induction a with
+  | nil => intro s; rfl
+  | cons r a ih =>
+    intro s
+    simp only [List.cons_append, rReplay]
+    cases rStep s r with
+    | error e => rfl
+    | ok t => exact ih t
+
+/-- (i) The state read from a carry and the new file is the state read from the whole history.
+`old` is the history up to the roll-over and `s` what it replays to; the new file starts from
+what the carry holds of `s`. Then the records of the new file are refused at the same place with
+the same reason, or leave the same state, as far as any call can read it. -/
+theorem keeper_roll_carry_reads_as_the_whole_history (old new : List RRec) (s : RState)
+    (h : rReplay rEmpty old = .ok s) :
+    rSeen (rReplay (rForget s) new) = rSeen (rReplay rEmpty (old ++ new)) := by
+  rw [rReplay_append, h]
+  exact rReplay_alike new _ _ (rForget_idem s)
+
+/-! At most once, across files. -/
+
+/-- A record that starts the request `id`. -/
+def rIsStart (id : Nat) : RRec → Bool
+  | .start j _ => j == id
+  | _ => false
+
+/-- How many records of a history start the request `id`. -/
+def rStarts (id : Nat) (rs : List RRec) : Nat := (rs.filter (rIsStart id)).length
+
+/-- Started, done or failed: the effect has been let go. -/
+def rPast : RStatus → Bool
+  | .started | .done | .failed => true
+  | _ => false
+
+theorem rOn_past (q q' : RReq) (r : RRec) (hp : rPast q.status = true) (h : rOn q r = .ok q') :
+    rPast q'.status = true ∧ ∀ a, r ≠ .start (rId r) a := by
+  obtain ⟨who, needs, st, ap⟩ := q
+  cases st <;> simp [rPast] at hp <;> cases r <;> simp only [rOn] at h <;>
+    (repeat (first | cases h | split at h)) <;> simp_all [rPast, rId]
+
+theorem rStep_past (s t : RState) (r : RRec) (id : Nat) (q : RReq) (hq : s id = some q)
+    (hp : rPast q.status = true) (h : rStep s r = .ok t) :
+    (∃ q', t id = some q' ∧ rPast q'.status = true) ∧ rIsStart id r = false := by
+  have ev : ∀ r : RRec, rEvent s r = .ok t →
+      (∃ q', t id = some q' ∧ rPast q'.status = true) ∧ (∀ a, r = .start (rId r) a → rId r ≠ id) := by
+    intro r h
+    simp only [rEvent] at h
+    cases hr : s (rId r) with
+    | none => rw [hr] at h; cases h
+    | some q0 =>
+      rw [hr] at h
+      dsimp only at h
+      cases ho : rOn q0 r with
+      | error e => rw [ho] at h; cases h
+      | ok q1 =>
+        rw [ho] at h
+        cases h
+        by_cases hid : rId r = id
+        · rw [hid] at hr
+          rw [hq] at hr
+          cases hr
+          obtain ⟨h1, h2⟩ := rOn_past q q1 r hp ho
+          exact ⟨⟨q1, by simp [rPut, hid], h1⟩, fun a ha => absurd ha (h2 a)⟩
+        · refine ⟨⟨q, ?_, hp⟩, fun _ _ => hid⟩
+          simp [rPut, Ne.symm hid, hq]
+  cases r with
+  | ask j who needs =>
+    simp only [rStep] at h
+    cases hj : s j with
+    | some _ => rw [hj] at h; cases h
+    | none =>
+      rw [hj] at h
+      cases h
+      have : id ≠ j := by intro e; rw [e, hj] at hq; cases hq
+      exact ⟨⟨q, by simp [rPut, this, hq], hp⟩, rfl⟩
+  | approve j a => exact ⟨(ev _ h).1, rfl⟩
+  | deny j a => exact ⟨(ev _ h).1, rfl⟩
+  | start j a =>
+    obtain ⟨h1, h2⟩ := ev _ h
+    refine ⟨h1, ?_⟩
+    have := h2 a rfl
+    simp [rIsStart, rId] at this ⊢
+    exact this
+  | done j a => exact ⟨(ev _ h).1, rfl⟩
+  | fail j a => exact ⟨(ev _ h).1, rfl⟩
+
+/-- Once a request is started, done or failed, no accepted history starts it again. -/
+theorem rReplay_no_restart (rs : List RRec) : ∀ (s t : RState) (id : Nat) (q : RReq), s id = some q →
+    rPast q.status = true → rReplay s rs = .ok t → rStarts id rs = 0 := by
+  induction rs with
+  | nil => intros; rfl
+  | cons r rs ih =>
+    intro s t id q hq hp h
+    simp only [rReplay] at h
+    cases hs : rStep s r with
+    | error e => rw [hs] at h; cases h
+    | ok s1 =>
+      rw [hs] at h
+      obtain ⟨⟨q1, hq1, hp1⟩, hr⟩ := rStep_past s s1 r id q hq hp hs
+      have := ih s1 t id q1 hq1 hp1 h
+      simp [rStarts, List.filter, hr] at this ⊢
+      exact this
+
+/-- An accepted start leaves the request started. -/
+theorem rStep_start (s t : RState) (id a : Nat) (h : rStep s (.start id a) = .ok t) :
+    ∃ q, t id = some q ∧ rPast q.status = true := by
+  simp only [rStep, rEvent, rId] at h
+  cases hq : s id with
+  | none => rw [hq] at h; cases h
+  | some q =>
+    rw [hq] at h
+    simp only [rOn] at h
+    by_cases h1 : q.status ≠ .allowed
+    · simp [h1] at h
+    · by_cases h2 : a ≠ q.who
+      · simp [h1, h2] at h
+      · simp [h1, h2] at h
+        cases h
+        exact ⟨{ q with status := .started }, by simp [rPut], rfl⟩
+
+/-- In one file: an accepted history starts each request at most once. -/
+theorem rReplay_starts_at_most_once (rs : List RRec) : ∀ (s t : RState) (id : Nat),
+    rReplay s rs = .ok t → rStarts id rs ≤ 1 := by
+  induction rs with
+  | nil => intros; exact Nat.zero_le 1
+  | cons r rs ih =>
+    intro s t id h
+    simp only [rReplay] at h
+    cases hs : rStep s r with
+    | error e => rw [hs] at h; cases h
+    | ok s1 =>
+      rw [hs] at h
+      by_cases hr : rIsStart id r = true
+      · cases r with
+        | start j a =>
+          have hj : j = id := by simpa [rIsStart] using hr
+          subst hj
+          obtain ⟨q, hq, hp⟩ := rStep_start s s1 j a hs
+          have h0 := rReplay_no_restart rs s1 t j q hq hp h
+          simp [rStarts, List.filter, hr] at h0 ⊢
+          omega
+        | ask j w n => simp [rIsStart] at hr
+        | approve j a => simp [rIsStart] at hr
+        | deny j a => simp [rIsStart] at hr
+        | done j a => simp [rIsStart] at hr
+        | fail j a => simp [rIsStart] at hr
+      · have := ih s1 t id h
+        simp [rStarts, List.filter, hr] at this ⊢
+        exact this
+
+/-- (ii) At most once across a roll-over. `old` is the history up to the roll-over, `new` the
+records of the file after it, accepted from what the carry holds. Then the two files together
+hold at most one start of any request: an effect let go in an old file is not let go again in a
+new one, and one let go in the new file was not let go before. -/
+theorem keeper_roll_starts_at_most_once (old new : List RRec) (s t : RState) (id : Nat)
+    (h : rReplay rEmpty old = .ok s) (hn : rReplay (rForget s) new = .ok t) :
+    rStarts id (old ++ new) ≤ 1 := by
+  have h1 := keeper_roll_carry_reads_as_the_whole_history old new s h
+  rw [hn] at h1
+  cases hw : rReplay rEmpty (old ++ new) with
+  | error e => rw [hw] at h1; simp [rSeen] at h1
+  | ok w => exact rReplay_starts_at_most_once _ _ w id hw
+
+/-! The files of one log, and the two ways to check them. -/
+
+/-- One file of a log: the carry it starts with (none in the first file) and its records. A
+carry is the last stamp of the file before it and the state it carries. -/
+structure RFile (H : Type) where
+  carry : Option (H × RState)
+  recs : List RRec
+
+variable {H : Type}
+
+/-- How a checker reads the files after the first: each from its own carry, never further back.
+`p` is the file before and `s` the state at its end as that file gave it. The carry must hold
+the last stamp of `p` and exactly what `s` implies, and the records must be accepted from there. -/
+def rChecksFrom (headOf : RFile H → H) : RFile H → RState → List (RFile H) → Prop
+  | _, _, [] => True
+  | p, s, f :: rest =>
+    f.carry = some (headOf p, rForget s) ∧ ∃ t, rReplay (rForget s) f.recs = .ok t ∧ rChecksFrom headOf f t rest
+
+/-- The check of a log in several files, one file at a time. -/
+def rChecks (headOf : RFile H → H) : List (RFile H) → Prop
+  | [] => False
+  | f :: rest => f.carry = none ∧ ∃ s, rReplay rEmpty f.recs = .ok s ∧ rChecksFrom headOf f s rest
+
+/-- What the files must mean: `S` is the state the whole history before `f` replays to, with
+nothing forgotten. Each carry holds the last stamp of the file before it and what the whole
+history implies, and the history goes on being accepted. -/
+def rTrueFrom (headOf : RFile H → H) : RFile H → RState → List (RFile H) → Prop
+  | _, _, [] => True
+  | p, S, f :: rest =>
+    f.carry = some (headOf p, rForget S) ∧ ∃ T, rReplay S f.recs = .ok T ∧ rTrueFrom headOf f T rest
+
+/-- The files tell one true history: replayed from nothing as one log, never reading a carry. -/
+def rTrue (headOf : RFile H → H) : List (RFile H) → Prop
+  | [] => False
+  | f :: rest => f.carry = none ∧ ∃ S, rReplay rEmpty f.recs = .ok S ∧ rTrueFrom headOf f S rest
+
+theorem rChecksFrom_iff (headOf : RFile H → H) (fs : List (RFile H)) : ∀ (p : RFile H) (s S : RState),
+    rForget s = rForget S → (rChecksFrom headOf p s fs ↔ rTrueFrom headOf p S fs) := by
+  induction fs with
+  | nil => intros; simp [rChecksFrom, rTrueFrom]
+  | cons f rest ih =>
+    intro p s S h
+    simp only [rChecksFrom, rTrueFrom, h]
+    have alike := rReplay_alike f.recs (rForget S) S (rForget_idem S)
+    constructor
+    · rintro ⟨hc, t, ht, hrest⟩
+      refine ⟨hc, ?_⟩
+      rw [ht] at alike
+      cases hT : rReplay S f.recs with
+      | error e => rw [hT] at alike; simp [rSeen] at alike
+      | ok T =>
+        rw [hT] at alike
+        simp only [rSeen, Except.ok.injEq] at alike
+        exact ⟨T, rfl, (ih f t T alike).mp hrest⟩
+    · rintro ⟨hc, T, hT, hrest⟩
+      refine ⟨hc, ?_⟩
+      rw [hT] at alike
+      cases ht : rReplay (rForget S) f.recs with
+      | error e => rw [ht] at alike; simp [rSeen] at alike
+      | ok t =>
+        rw [ht] at alike
+        simp only [rSeen, Except.ok.injEq] at alike
+        exact ⟨t, rfl, (ih f t T alike).mpr hrest⟩
+
+/-- (iii) A log in several files checks out, read one file at a time from its own carry, exactly
+when the files tell one true history: the first file has no carry, every later carry holds the
+last stamp of the file before it and what the whole history up to there implies, and the whole
+history is accepted when replayed from nothing. So a checker that recomputes each carry from the
+file before it has checked everything, and a carry that claims a finished key the old file does
+not imply, leaves one out, or drops or alters an open request, is refused. -/
+theorem keeper_roll_files_check_iff_the_history_is_true (headOf : RFile H → H) (fs : List (RFile H)) :
+    rChecks headOf fs ↔ rTrue headOf fs := by
+  cases fs with
+  | nil => simp [rChecks, rTrue]
+  | cons f rest =>
+    simp only [rChecks, rTrue]
+    constructor
+    · rintro ⟨hc, s, hs, hrest⟩
+      exact ⟨hc, s, hs, (rChecksFrom_iff headOf rest f s s rfl).mp hrest⟩
+    · rintro ⟨hc, s, hs, hrest⟩
+      exact ⟨hc, s, hs, (rChecksFrom_iff headOf rest f s s rfl).mpr hrest⟩
+
+/-- The whole history of the files, as one log. -/
+def rWhole (fs : List (RFile H)) : List RRec := fs.flatMap (·.recs)
+
+theorem rTrueFrom_whole (headOf : RFile H → H) (fs : List (RFile H)) : ∀ (p : RFile H) (S : RState),
+    rTrueFrom headOf p S fs → ∃ T, rReplay S (rWhole fs) = .ok T := by
+  induction fs with
+  | nil => intro p S _; exact ⟨S, rfl⟩
+  | cons f rest ih =>
+    intro p S h
+    obtain ⟨_, T, hT, hrest⟩ := h
+    obtain ⟨U, hU⟩ := ih f T hrest
+    refine ⟨U, ?_⟩
+    simp only [rWhole, List.flatMap_cons] at hU ⊢
+    rw [rReplay_append, hT]
+    exact hU
+
+/-- Files that check out one at a time hold, end to end, a history the gate accepts as one log. -/
+theorem keeper_roll_checked_files_are_one_accepted_history (headOf : RFile H → H) (fs : List (RFile H))
+    (h : rChecks headOf fs) : ∃ T, rReplay rEmpty (rWhole fs) = .ok T := by
+  have ht := (keeper_roll_files_check_iff_the_history_is_true headOf fs).mp h
+  cases fs with
+  | nil => exact absurd ht (by simp [rTrue])
+  | cons f rest =>
+    obtain ⟨_, S, hS, hrest⟩ := ht
+    obtain ⟨U, hU⟩ := rTrueFrom_whole headOf rest f S hrest
+    refine ⟨U, ?_⟩
+    simp only [rWhole, List.flatMap_cons] at hU ⊢
+    rw [rReplay_append, hS]
+    exact hU
+
+/-! The keeper that rolls, call by call. -/
+
+/-- What a call is told: nothing when its record was written, or the reason it was refused. -/
+def rAnswer (s : RState) (r : RRec) : Option RNo :=
+  match rStep s r with
+  | .ok _ => none
+  | .error e => some e
+
+/-- A keeper with one file: a call that is refused writes nothing. -/
+def rCall (s : RState) (r : RRec) : RState :=
+  match rStep s r with
+  | .ok t => t
+  | .error _ => s
+
+/-- The answers a keeper with one file gives to a run of calls. -/
+def rCalls : RState → List RRec → List (Option RNo)
+  | _, [] => []
+  | s, r :: rs => rAnswer s r :: rCalls (rCall s r) rs
+
+/-- A keeper that rolls: how many records its newest file holds, how many older files there are,
+and the state its gate reads from the newest file. -/
+structure RKeeper where
+  count : Nat
+  older : Nat
+  state : RState
+
+/-- The newest file as it would be after a roll-over: the carry record alone. A limit of 0
+means the log never rolls. -/
+def rRolled (limit : Nat) (k : RKeeper) : RKeeper :=
+  if 0 < limit ∧ limit ≤ k.count then ⟨1, k.older + 1, rForget k.state⟩ else k
+
+/-- One call on a keeper that rolls. When the newest file is full the record is tried on what
+the carry holds; only a record that is accepted is written, the carry with it. A call that is
+refused leaves the files as they were: nothing rolls without a record. -/
+def rWrite (limit : Nat) (k : RKeeper) (r : RRec) : RKeeper :=
+  match rStep (rRolled limit k).state r with
+  | .ok t => { rRolled limit k with count := (rRolled limit k).count + 1, state := t }
+  | .error _ => k
+
+/-- The answers a keeper that rolls gives to a run of calls. -/
+def rWrites (limit : Nat) : RKeeper → List RRec → List (Option RNo)
+  | _, [] => []
+  | k, r :: rs => rAnswer (rRolled limit k).state r :: rWrites limit (rWrite limit k r) rs
+
+theorem rRolled_alike (limit : Nat) (k : RKeeper) : rForget (rRolled limit k).state = rForget k.state := by
+  unfold rRolled
+  by_cases h : 0 < limit ∧ limit ≤ k.count <;> simp [h, rForget_idem]
+
+theorem rAnswer_alike (s t : RState) (h : rForget s = rForget t) (r : RRec) : rAnswer s r = rAnswer t r := by
+  have h1 := rStep_alike s t h r
+  simp only [rAnswer]
+  cases hs : rStep s r <;> cases ht : rStep t r <;> rw [hs, ht] at h1 <;> simp [rSeen] at h1 ⊢
+  exact h1
+
+theorem rWrite_alike (limit : Nat) (k : RKeeper) (s : RState) (h : rForget k.state = rForget s) (r : RRec) :
+    rForget (rWrite limit k r).state = rForget (rCall s r) := by
+  have h0 : rForget (rRolled limit k).state = rForget s := (rRolled_alike limit k).trans h
+  have h1 := rStep_alike _ _ h0 r
+  simp only [rWrite, rCall]
+  cases hs : rStep (rRolled limit k).state r <;> cases ht : rStep s r <;> rw [hs, ht] at h1 <;>
+    simp [rSeen] at h1 ⊢
+  · exact h
+  · exact h1
+
+/-- (iv) Rolling changes no answer. Whatever the limit, and wherever the files happen to roll,
+a keeper that rolls answers every call of a run as a keeper that holds the whole history in one
+file: written, or refused with the same reason. -/
+theorem keeper_roll_changes_no_answer (limit : Nat) (rs : List RRec) : ∀ (k : RKeeper) (s : RState),
+    rForget k.state = rForget s → rWrites limit k rs = rCalls s rs := by
+  induction rs with
+  | nil => intros; rfl
+  | cons r rs ih =>
+    intro k s h
+    simp only [rWrites, rCalls]
+    rw [rAnswer_alike _ s ((rRolled_alike limit k).trans h) r, ih _ _ (rWrite_alike limit k s h r)]
+
+/-- A call that is refused rolls nothing and writes nothing. -/
+theorem keeper_roll_refused_call_changes_no_file (limit : Nat) (k : RKeeper) (r : RRec) (e : RNo)
+    (h : rAnswer (rRolled limit k).state r = some e) : rWrite limit k r = k := by
+  simp only [rAnswer] at h
+  simp only [rWrite]
+  cases hs : rStep (rRolled limit k).state r with
+  | ok t => rw [hs] at h; cases h
+  | error e' => rfl
+
+/-- With a limit of at least 2, a file that is within the limit stays within it. -/
+theorem keeper_roll_file_stays_within_the_limit (limit : Nat) (hl : 2 ≤ limit) (k : RKeeper) (r : RRec)
+    (h : k.count ≤ limit) : (rWrite limit k r).count ≤ limit := by
+  simp only [rWrite]
+  cases rStep (rRolled limit k).state r with
+  | error e => exact h
+  | ok t =>
+    simp only [rRolled]
+    by_cases hc : 0 < limit ∧ limit ≤ k.count
+    · simp [hc]; omega
+    · simp [hc]; omega
+
+/-- The finished keys are needed for the answers: a carry that left a finished request out
+would change what a later call is told (from "not allowed" to "no such request"). -/
+theorem keeper_roll_needs_the_finished_keys :
+    ∃ (s : RState) (r : RRec), rAnswer s r = some .notAllowed ∧ rAnswer rEmpty r = some .unknown :=
+  ⟨rPut rEmpty 0 ⟨0, 0, .done, []⟩, .start 0 0, by decide, by decide⟩
+
 end keeper
 
 /-! ## task-engine: a workflow of steps that depend on each other, run in waves
