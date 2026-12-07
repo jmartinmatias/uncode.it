@@ -7,9 +7,12 @@ the same table in Python, TypeScript and Go, twice in each: as a plain state mac
 machine on a real log file, read again from the file before every event as after a restart. Every
 event must be accepted or refused alike and leave the same state and the same context; the kept
 machine's log must also hold exactly one record per accepted event.
+Rust and lunna run the same table too: their state machine is the brick itself, and their kept
+machine is the model its rules are proved on (the log is a list in memory, read again before every
+event; no file is written, which is the part left out for them).
 Not a proof that the code is right: a check that the code and the definition agree, on every case tried.
 
-    python3 scripts/machine_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/machine_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 Go runs the entry step of the starting state when a machine is made; TypeScript and Python do not
 (SPEC: "still different between languages"). So Go is compared with the definition started after
@@ -22,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from diff_common import rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -82,6 +87,50 @@ def run_python(cases, work):
     return plain, kept
 
 
+LUNNA_TABLE = """{arrows: [
+  arrow("idle", "START", "busy", n => n % 3 != 0, n => (n + 3) % 1000),
+  arrow("idle", "PING", "idle", n => true, n => (n + 1) % 1000),
+  arrow("busy", "STEP", "busy", n => n < 500, n => (n + 7) % 1000),
+  arrow("busy", "FINISH", "done", n => n % 2 == 0, n => (n + 1) % 1000),
+  arrow("busy", "CANCEL", "idle", n => true, n => n)],
+ entry: (s, n) => if s == "idle" then (n + 2) % 1000 else if s == "busy" then (n + 5) % 1000 else (n + 11) % 1000,
+ exit: (s, n) => if s == "idle" then n * 2 % 1000 else if s == "busy" then n * 3 % 1000 else n}"""
+
+
+def run_rust(cases):
+    printed = rust_example("uncode-level5", "machine_diff", "".join(" ".join(c) + "\n" for c in cases))
+    rows = [l.split(" | ") for l in printed.split("\n")[:len(cases)]]
+    return [r[0].split(" ") for r in rows], [r[1].split(" ") for r in rows]
+
+
+def run_lunna(cases):
+    """The lunna state machine and kept-machine model on the same table, written in lunna."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_mad", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-5", "kept_machine.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    table = lunna.ev(lunna.Parser(lunna.tokenize(LUNNA_TABLE, "<table>"), "<table>").expr(), env)
+    start = {"ctx": 1, "state": "idle"}
+    plain, kept = [], []
+    for c in cases:
+        m, log, row, krow = start, (), [], []
+        for e in c:
+            lunna.STEPS[0] = 0
+            r = fn("send")(table, m, e)
+            m = m if r is None else r
+            row.append("%s:%s:%d" % ("n" if r is None else "y", m["state"], m["ctx"]))
+            at = fn("last_or")(log, start)  # as after a restart: where the log says it is
+            more = fn("km_log")(table, at, (e,))
+            log = log + more
+            now = fn("last_or")(log, start)
+            krow.append("%s:%s:%d:%d" % ("y" if more else "n", now["state"], now["ctx"], len(log)))
+        plain.append(row)
+        kept.append(krow)
+    return plain, kept
+
+
 def run_other(cases, cmd, cwd, work):
     out = subprocess.run(cmd, cwd=cwd, input=json.dumps({"work": work, "cases": cases}), capture_output=True, text=True, timeout=1800)
     if out.returncode != 0:
@@ -106,16 +155,21 @@ def main():
             got["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "machine_diff_go"), work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    if shutil.which("cargo"):
+        got["rust"] = run_rust(cases)
+    got["lunna"] = run_lunna(cases)
     events = sum(len(c) for c in cases)
     bad = 0
     for lang, (plain, kept) in got.items():
         want = lean[3 if lang == "go" else 1]
         # the kept machine also says how many records its log holds: one per accepted event (kmLog)
         want_kept = [[a + ":%d" % sum(x.startswith("y") for x in row[:j + 1]) for j, a in enumerate(row)] for row in want]
+        model = lang in ("rust", "lunna")  # their kept machine is the model: a log in memory, no file
         for kind, answers, expect in (("state machine", plain, want), ("kept machine", kept, want_kept)):
             diffs = [i for i in range(n) if answers[i] != expect[i]]
             bad += len(diffs)
-            print("%-10s %-13s %d of %d cases agree with the Lean definition (%d events)" % (lang, kind, n - len(diffs), n, events))
+            name = lang + " (model)" if model and kind == "kept machine" else lang
+            print("%-14s %-13s %d of %d cases agree with the Lean definition (%d events%s)" % (name, kind, n - len(diffs), n, events, "; the log is a list in memory, no file" if name != lang else ""))
             for i in diffs[:4]:
                 print("   events:", " ".join(cases[i]))
                 print("   lean:  ", " ".join(expect[i]))

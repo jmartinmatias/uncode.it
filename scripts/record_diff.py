@@ -1,20 +1,23 @@
-"""Compare the level 2 record brick in Python, TypeScript and Go on random logs.
+"""Compare the level 2 record brick in Python, TypeScript, Go, Rust and lunna on random logs.
 
 Each case is a list of entries put in a level 1 chain directly (so some are not records, and
 times can go backwards), then perhaps one entry replaced without resealing (a broken link). Every
 language reads the same log and answers check, receipt, a few by queries and adding one more
 record; the answers must be the same. Until 29 Nov 2026 levels 0 to 2 were checked only by each language's own tests.
 
-    python3 scripts/record_diff.py [cases] [seed]        node and go when present
+Rust and lunna have the whole brick (record and chain touch no file), so they answer every part.
+
+    python3 scripts/record_diff.py [cases] [seed]        node, go and cargo when present
 """
 import importlib.util
 import json
 import os
 import random
 import shutil
+import struct
 import sys
 
-from diff_common import run_json
+from diff_common import run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIELDS = ["who", "what", "rule", "when", "detail"]
@@ -103,6 +106,77 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def tokens(v):
+    """A JSON value in the prefix tokens the Rust drivers read (see the level 0 hash driver)."""
+    if v is None:
+        return ["n"]
+    if isinstance(v, bool):
+        return ["t" if v else "f"]
+    if isinstance(v, (int, float)):
+        return ["d" + struct.pack(">d", float(v)).hex()]
+    if isinstance(v, str):
+        return ["s" + v.encode("utf-8").hex()]
+    if isinstance(v, list):
+        return ["l%d" % len(v)] + [t for x in v for t in tokens(x)]
+    return ["o%d" % len(v)] + [t for k, x in v.items() for t in tokens(k) + tokens(x)]
+
+
+def untoken(ts):
+    """The next value of an iterator of such tokens; a whole number comes back as an int, as JSON has it."""
+    t = next(ts)
+    tag, rest = t[0], t[1:]
+    if tag in "ntf":
+        return {"n": None, "t": True, "f": False}[tag]
+    if tag == "d":
+        x = struct.unpack(">d", bytes.fromhex(rest))[0]
+        return int(x) if x == int(x) else x
+    if tag == "s":
+        return bytes.fromhex(rest).decode("utf-8")
+    if tag == "l":
+        return [untoken(ts) for _ in range(int(rest))]
+    return {untoken(ts): untoken(ts) for _ in range(int(rest))}
+
+
+def run_rust(cases):
+    lines = []
+    for c in cases:
+        parts = [str(len(c["entries"]))] + [t for e in c["entries"] for t in tokens(e)]
+        parts += [str(c["tamper"][0])] + tokens(c["tamper"][1]) if c["tamper"] else ["-"]
+        parts += [t for f, v in c["queries"] for t in tokens(f) + tokens(v)] + tokens(c["add"])
+        lines.append(" ".join(parts) + "\n")
+    out = []
+    for line in rust_example("uncode-level2", "record_diff", "".join(lines)).split("\n")[:len(cases)]:
+        ts = iter(line.split())
+        out.append({part: untoken(ts) for part in ("check", "receipt", "by", "add")})
+    return out
+
+
+def run_lunna(cases):
+    """The lunna record, run by the lunna interpreter: a list is a tuple there, an object a dict."""
+    spec = importlib.util.spec_from_file_location("lunna_rd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-2", "record.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    into = lambda x: tuple(into(v) for v in x) if isinstance(x, list) else {k: into(v) for k, v in x.items()} if isinstance(x, dict) else x
+    back = lambda x: [back(v) for v in x] if isinstance(x, tuple) else {k: back(v) for k, v in x.items()} if isinstance(x, dict) else x
+    out = []
+    for c in cases:
+        lunna.STEPS[0] = 0
+        built = fn("build")(into(c["entries"]))
+        log = built
+        if c["tamper"]:  # one entry replaced without resealing
+            log = tuple(dict(l, entry=into(c["tamper"][1])) if i == c["tamper"][0] else l for i, l in enumerate(built))
+        res = {"check": back(fn("check")(log)), "receipt": back(fn("receipt")(log)),
+               "by": [back(fn("by")(log, f, into(v))) for f, v in c["queries"]]}
+        try:
+            res["add"] = fn("head")(fn("add")(built, into(c["add"])))
+        except lunna.LunnaError as err:
+            res["add"] = str(err)
+        out.append(res)
+    return out
+
+
 def canon(x):
     return json.dumps(x, sort_keys=True)
 
@@ -116,6 +190,9 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "record_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "record_diff_go"), cases)
+    if shutil.which("cargo"):
+        langs["rust"] = run_rust(cases)
+    langs["lunna"] = run_lunna(cases)
     names = list(langs)
     bad = 0
     for part in ("check", "receipt", "by", "add"):

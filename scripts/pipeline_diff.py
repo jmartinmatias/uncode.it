@@ -5,10 +5,11 @@ stage is tried at most retry + 1 times, a stage that fails validation is never t
 names the stage and its input and runs nothing after it, completed stages are rolled back newest
 first) are about `Uncode.L3.pRun`. This runs that definition, through Lean's interpreter
 (proofs/lean/diff/PipelineDiff.lean), beside the pipeline in Python, TypeScript and Go, and checks
-the result and the order of starts, tries, completions and rollbacks. Not a proof that the code is
-right: a check that they agree.
+the result and the order of starts, tries, completions and rollbacks. The pipeline models in Rust
+and lunna (a stage there is its numbers, not a function that is called) answer the same: result
+and marks. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/pipeline_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/pipeline_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 Starts and completions are heard through each pipeline's own events; tries, validation and rollback
 are the stage's own functions.
@@ -19,7 +20,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -83,6 +84,32 @@ def run_python(cases, pm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
+def run_models(cases):
+    """The pipeline models in Rust and lunna: a stage is its five numbers, no function is called."""
+    out = {}
+    if shutil.which("cargo"):
+        printed = rust_example("uncode-level3", "pipeline_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = printed.split("\n")[:len(cases)]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_pd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "pipeline.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    rows = []
+    for c in cases:
+        stages = []
+        for w in c["stages"]:
+            fails, add, retry, valid, rb = w.split(",")
+            stages.append(fn("stage")(int(fails), int(add), int(retry), valid == "v", rb == "r"))
+        lunna.STEPS[0] = 0
+        r = fn("p_run")(tuple(stages), 0, c["input"], ())
+        said = "ok%d" % r["out"]["ok"] if "ok" in r["out"] else "err%d@%d" % (r["out"]["err"], r["out"]["input"])
+        rows.append(said + "/" + ",".join("%s%d" % (m["m"], m["at"]) for m in r["marks"]))
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -97,11 +124,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "pipeline_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "pipeline_diff_go"), cases)
+    models = run_models(cases)
+    langs.update(models)
     bad = 0
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition" % (lang, n - len(diffs), n))
+        print("%-14s %d of %d cases agree with the Lean definition%s" % (lang, n - len(diffs), n, " (a stage is its numbers; no function is called)" if lang in models else ""))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
