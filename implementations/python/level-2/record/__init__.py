@@ -24,6 +24,7 @@ def _load(name: str, *parts: str):
 
 _chain = _load("uncode_level1_chain", "level-1", "chain")
 _hash = _load("uncode_level0_hash_for_record", "level-0", "hash")
+_valid_text = _load("uncode_level0_valid_text_for_record", "level-0", "valid_text")
 
 FIELDS = ("detail", "rule", "what", "when", "who")
 _WHEN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -38,27 +39,13 @@ def is_when(x: Any) -> bool:
     return isinstance(x, str) and _WHEN.fullmatch(x) is not None
 
 
-def _valid_unicode(x: Any, seen: Any = None) -> bool:
-    """False when x is, or holds anywhere inside it (a list item, an object's key or value), text with
-    a lone surrogate: half of a pair, which is not a character. (6 Dec 2026: such text was let in.
-    Level 0 hash reads every lone surrogate as U+FFFD, so two different texts sealed alike and one
-    could be swapped for the other unseen, and Go's JSON reader rewrites it, so one log got two
-    verdicts. hash keeps that rule to go on checking old logs; a new record may not hold such text.)"""
-    if isinstance(x, str):
-        try:
-            x.encode("utf-8")  # strict UTF-8 refuses exactly the lone surrogates
-        except UnicodeEncodeError:
-            return False
-        return True
-    if isinstance(x, (dict, list, tuple)):
-        seen = set() if seen is None else seen
-        if id(x) in seen:  # a value that holds itself: hash refuses it later, there is no new text in it
-            return True
-        seen.add(id(x))
-        if isinstance(x, dict):
-            return all(_valid_unicode(k, seen) and _valid_unicode(v, seen) for k, v in x.items())
-        return all(_valid_unicode(v, seen) for v in x)
-    return True
+# False when x is, or holds anywhere inside it (a list item, an object's key or value), text with a
+# lone surrogate: half of a pair, which is not a character. (6 Dec 2026: such text was let in.
+# Level 0 hash reads every lone surrogate as U+FFFD, so two different texts sealed alike and one
+# could be swapped for the other unseen, and Go's JSON reader rewrites it, so one log got two
+# verdicts. hash keeps that rule to go on checking old logs; a new record may not hold such text.
+# 7 Dec 2026: the check is the level 0 brick valid-text.)
+_valid_unicode = _valid_text.valid_value
 
 
 def _has_shape(x: Any) -> bool:

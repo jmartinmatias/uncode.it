@@ -5,6 +5,11 @@
  * canonical encoding of the value (specs/level-0/hash/SPEC.md).
  */
 import { createHash } from 'node:crypto';
+import { repaired } from '../valid-text/index';
+
+/** The UTF-8 bytes of a text, with each lone surrogate read as U+FFFD: the repair of the level 0 brick
+ *  valid-text (7 Dec 2026; until then the encoder's own replacing was relied on, unnamed). */
+const utf8 = (text: string): Buffer => Buffer.from(repaired(text), 'utf8');
 
 function numberBytes(x: number): Buffer {
   if (Number.isNaN(x)) return Buffer.from('dnan');
@@ -28,7 +33,7 @@ export function canonical(value: unknown): Buffer {
   if (typeof value === 'number') return numberBytes(value);
   if (typeof value === 'bigint') return Buffer.from('di' + value.toString());
   if (typeof value === 'string') {
-    const raw = Buffer.from(value, 'utf8');
+    const raw = utf8(value);
     return Buffer.concat([Buffer.from(`s${raw.length}:`), raw]);
   }
   if (Array.isArray(value)) {
@@ -40,10 +45,10 @@ export function canonical(value: unknown): Buffer {
       throw new TypeError('hash: only plain objects have a canonical encoding');
     }
     const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
+    const keys = Object.keys(record).sort((a, b) => Buffer.compare(utf8(a), utf8(b)));
     // Two keys that differ only in lone surrogates would be written as the same bytes twice (30 Nov 2026).
     for (let i = 1; i < keys.length; i++) {
-      if (Buffer.from(keys[i - 1], 'utf8').equals(Buffer.from(keys[i], 'utf8'))) {
+      if (utf8(keys[i - 1]).equals(utf8(keys[i]))) {
         throw new TypeError('hash: two keys of an object are the same text once a lone surrogate is read as U+FFFD');
       }
     }

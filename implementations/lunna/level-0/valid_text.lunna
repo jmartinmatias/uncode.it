@@ -1,0 +1,41 @@
+# valid_text: text that is, or is not, valid Unicode, and the one way such text is repaired.
+# lunna text is a list of code points (codepoints gives them). A code point from D800 to DFFF is a
+# surrogate: half of a pair, not a character. Text that holds one is not valid. lunna cannot make
+# text out of code points, so repaired gives the code points of the repaired text; hash, which is
+# built in, takes the bytes of those.
+fn surrogate(c) = c >= 55296 && c <= 57343
+fn high_surrogate(c) = c >= 55296 && c <= 56319
+fn low_surrogate(c) = c >= 56320 && c <= 57343
+fn pair_character(h, l) = 65536 + (h - 55296) * 1024 + (l - 56320)
+fn lone_as_fffd(c) = if surrogate(c) then 65533 else c
+fn valid_points(ps) = all(ps, c => !surrogate(c))
+# held is a high surrogate that waits for its low one, -1 when none waits.
+fn repair_step(s, c) = if s.held >= 0 && low_surrogate(c) then {held: -1, out: s.out + [pair_character(s.held, c)]} else let out = if s.held >= 0 then s.out + [65533] else s.out in if high_surrogate(c) then {held: c, out: out} else {held: -1, out: out + [lone_as_fffd(c)]}
+fn repaired_points(ps) = let s = fold(ps, {held: -1, out: []}, repair_step) in if s.held >= 0 then s.out + [65533] else s.out
+fn valid(text) = valid_points(codepoints(text))
+fn repaired(text) = repaired_points(codepoints(text))
+# Every text in a value, in a list item, in a pair, in the key or the value of an object.
+fn valid_value(x) = let t = type(x) in if t == "string" then valid(x) else if t == "list" then all(x, valid_value) else if t == "pair" then valid_value(first(x)) && valid_value(second(x)) else if t == "object" then all(keys(x), k => valid_value(k) && valid_value(get(x, k, nothing))) else true
+# For the laws: texts as code points, made from three numbers, heavy in surrogates and edges.
+let sample_points = [65, 0, 127, 128, 2047, 2048, 55295, 55296, 55357, 56319, 56320, 56832, 57343, 57344, 65533, 65535, 65536, 128512, 1114111]
+fn point_at(xs, i) = fold(xs, {i: 0, v: 0}, (s, x) => {i: s.i + 1, v: if s.i == i then x else s.v}).v
+fn sample_point(i) = let n = if i < 0 then 0 - i else i in point_at(sample_points, n % len(sample_points))
+fn sample_text(a, b, c) = if a % 4 == 0 then [sample_point(a), sample_point(b)] else if a % 4 == 1 then [sample_point(b)] else [sample_point(a), sample_point(b), sample_point(c), sample_point(a + b), sample_point(b + c)]
+
+test "a surrogate is a code point from D800 to DFFF" = surrogate(55296) && surrogate(56320) && surrogate(57343) && !surrogate(55295) && !surrogate(57344) && high_surrogate(56319) && !high_surrogate(56320) && low_surrogate(56320) && !low_surrogate(56319)
+test "text without a surrogate is valid" = valid("") && valid("a") && valid("pay 😀 �") && valid_points([55295, 57344, 65533, 1114111])
+test "text with a surrogate is not valid" = !valid_points([55296]) && !valid_points([97, 57343]) && !valid_points([55357, 56832])
+test "a lone surrogate is read as U+FFFD" = repaired_points([97, 55296]) == [97, 65533] && repaired_points([56320]) == [65533] && repaired_points([55296, 97, 56320]) == [65533, 97, 65533] && repaired_points([56832, 55357]) == [65533, 65533]
+test "a pair is joined into its character" = repaired_points([55357, 56832]) == [128512] && repaired_points([55296, 56320]) == [65536] && repaired_points([56319, 57343]) == [1114111] && repaired_points([55296, 55357, 56832, 56832]) == [65533, 128512, 65533] && repaired_points([55357, 56832]) == codepoints("😀")
+test "valid text comes back as it is" = repaired("") == [] && repaired("pay 😀 �") == codepoints("pay 😀 �")
+test "repair is of the whole text, not of its pieces" = repaired_points([55357] + [56832]) != repaired_points([55357]) + repaired_points([56832])
+test "two different texts can repair alike" = [55296] != [56320] && repaired_points([55296]) == repaired_points([56320])
+test "a value is valid when every text in it is" = valid_value(nothing) && valid_value(1.5) && valid_value(true) && valid_value([]) && valid_value({k: ["pay 😀 �", pair(1, "x")], n: 1}) && valid_value(x => x)
+law repaired_is_valid(a: Int, b: Int, c: Int) = valid_points(repaired_points(sample_text(a, b, c))) proved "valid_text_repaired_is_valid"
+law repair_changes_nothing_in_valid_text(a: Int, b: Int, c: Int) = let t = sample_text(a, b, c) in !valid_points(t) || repaired_points(t) == t proved "valid_text_repaired_of_valid"
+law repaired_twice_is_repaired_once(a: Int, b: Int, c: Int) = let r = repaired_points(sample_text(a, b, c)) in repaired_points(r) == r proved "valid_text_repaired_twice"
+law valid_exactly_when_unchanged(a: Int, b: Int, c: Int) = let t = sample_text(a, b, c) in valid_points(t) == (repaired_points(t) == t) proved "valid_text_valid_iff_unchanged"
+law repaired_is_not_longer(a: Int, b: Int, c: Int) = len(repaired_points(sample_text(a, b, c))) <= len(sample_text(a, b, c)) proved "valid_text_repaired_not_longer"
+law side_by_side(a: Int, b: Int, c: Int) = valid_points(sample_text(a, b, c) + sample_text(c, a, b)) == (valid_points(sample_text(a, b, c)) && valid_points(sample_text(c, a, b))) proved "valid_text_valid_append"
+law valid_texts_never_collide(a: Int, b: Int, c: Int) = let t = sample_text(a, b, c) in let u = sample_text(b, c, a) in !(valid_points(t) && valid_points(u) && repaired_points(t) == repaired_points(u)) || t == u proved "valid_text_valid_never_collide"
+law every_text_of_the_language_is_valid(s: Str) = valid(s) && repaired(s) == codepoints(s) && valid_value([s, {k: s}])

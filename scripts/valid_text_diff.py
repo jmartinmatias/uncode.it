@@ -1,0 +1,188 @@
+"""Compare level 0 valid-text in Lean, Python, lunna (Python-run), TypeScript, Go and Rust.
+
+The theorems about valid-text (proofs/lean/Uncode/Level0.lean, valid_text_*) are about `vtValid`,
+`vtRepaired` and `vtEncoded`. This runs those very definitions, through Lean's interpreter
+(proofs/lean/diff/ValidTextDiff.lean), and the brick in each language, on random texts heavy in
+lone surrogates, pairs and the code points at the edges. Each gives three answers for a text:
+whether it is valid, the code points of its repair, and the UTF-8 bytes of that.
+
+A text is a list of code points. Each language is handed it in the form it holds text in:
+  Python, lunna   the code points as they are: Lean's answer for the text.
+  Rust            the same, for its model of the Lean definitions.
+  TypeScript      as JSON text. A high surrogate followed by a low one is there the character the
+                  pair stands for, so its answer is Lean's for the text with its pairs joined.
+  Go              as JSON text. Go's reader has repaired it before any code sees it, so what Go
+                  holds must be Lean's repair, and must be valid and unchanged by Go's own repair.
+
+Go and Rust text is bytes, which the Lean model does not cover. So a second set of cases, random
+bytes heavy in what is not UTF-8, goes to Go, to Rust and to a reference written here (Python's
+UTF-8 decoder, told to read each bad byte as one U+FFFD): the three must agree.
+
+    python3 scripts/valid_text_diff.py [cases] [seed]     needs lean on PATH; node, go and cargo when present
+"""
+import codecs
+import importlib.util
+import os
+import random
+import shutil
+import sys
+
+from diff_common import lean_rows, run_json, rust_example
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EDGES = [0, 0x41, 0x7A, 0x7F, 0x80, 0xE9, 0x7FF, 0x800, 0x4E2D, 0xD7FF, 0xE000, 0xFEFF, 0xFFFD, 0xFFFF, 0x10000, 0x1F600, 0x10FFFF]
+HIGH = [0xD800, 0xD83D, 0xDBFF]
+LOW = [0xDC00, 0xDE00, 0xDFFF]
+PIECES = [b"A", b"z", b"\x00", b"\x7f", "\u0080".encode(), "\u07ff".encode(), "\u0800".encode(), "é".encode(),
+          "中".encode(), "\ud7ff".encode(), "\ue000".encode(), "\ufffd".encode(), "\uffff".encode(),
+          "\U00010000".encode(), "\U0001F600".encode(), "\U0010ffff".encode(),
+          b"\x80", b"\xbf", b"\xc0", b"\xc1", b"\xc2", b"\xe0", b"\xe2\x82", b"\xf0\x9f\x98", b"\xf0", b"\xf5", b"\xff", b"\xfe",
+          b"\xc0\x80", b"\xe0\x80\x80", b"\xed\xa0\x80", b"\xed\xbf\xbf", b"\xf4\x90\x80\x80", b"\xf8\x88\x80\x80\x80"]
+
+
+def rand_text(rng):
+    """Code points: about a third of the texts are valid; the rest hold lone surrogates, pairs, or both."""
+    out = []
+    kind = rng.random()
+    for _ in range(rng.randint(0, 8)):
+        r = rng.random()
+        if kind < .3 or r < .45:
+            out.append(rng.choice(EDGES) if rng.random() < .8 else rng.randint(0, 0x10FFFF))
+            if 0xD800 <= out[-1] <= 0xDFFF and kind < .3:
+                out[-1] = 0xFFFD
+        elif r < .6:
+            out.append(rng.choice(HIGH) if rng.random() < .8 else rng.randint(0xD800, 0xDBFF))
+        elif r < .75:
+            out.append(rng.choice(LOW) if rng.random() < .8 else rng.randint(0xDC00, 0xDFFF))
+        else:
+            out += [rng.choice(HIGH), rng.choice(LOW)]
+    return out
+
+
+def rand_bytes(rng):
+    if rng.random() < .15:
+        return bytes(rng.randrange(256) for _ in range(rng.randint(0, 8)))
+    return b"".join(rng.choice(PIECES) for _ in range(rng.randint(0, 8)))
+
+
+def joined(points):
+    """The text as TypeScript holds it: each high surrogate followed by a low one is one character."""
+    out, i = [], 0
+    while i < len(points):
+        c = points[i]
+        if 0xD800 <= c <= 0xDBFF and i + 1 < len(points) and 0xDC00 <= points[i + 1] <= 0xDFFF:
+            out.append(0x10000 + (c - 0xD800) * 0x400 + (points[i + 1] - 0xDC00))
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return out
+
+
+def row(valid, points, raw):
+    return "%d | %s | %s" % (1 if valid else 0, " ".join(str(c) for c in points), " ".join(str(b) for b in raw))
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def run_python(texts):
+    vt = load("valid_text_vd", os.path.join(ROOT, "implementations", "python", "level-0", "valid_text", "__init__.py"))
+    return [row(vt.valid(t), [ord(c) for c in vt.repaired(t)], vt.repaired(t).encode("utf-8", "surrogatepass")) for t in texts]
+
+
+def run_lunna(texts):
+    """The lunna brick, run by the lunna interpreter. The bytes are those of lunna's built-in canonical,
+    which is what its hash is taken over: "s", the byte count, ":", the bytes."""
+    lunna = load("lunna_vd", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-0", "valid_text.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    out = []
+    for t in texts:
+        lunna.STEPS[0] = 0
+        raw = lunna.canonical(t)
+        out.append(row(fn("valid")(t), fn("repaired")(t), raw[raw.index(b":") + 1:]))
+    return out
+
+
+def one_bad_byte(err):
+    return ("\ufffd", err.start + 1)
+
+
+def reference_bytes(cases):
+    codecs.register_error("valid_text_diff_one_byte", one_bad_byte)
+    out = []
+    for b in cases:
+        try:
+            b.decode("utf-8")
+            ok = True
+        except UnicodeDecodeError:
+            ok = False
+        text = b.decode("utf-8", "valid_text_diff_one_byte")
+        out.append(row(ok, [ord(c) for c in text], text.encode("utf-8")))
+    return out
+
+
+def report(what, langs, n, show):
+    names = list(langs)
+    diffs = [i for i in range(n) if len({langs[l][i] for l in names}) > 1]
+    print("%d of %d %s give the same answer in %s" % (n - len(diffs), n, what, ", ".join(names)))
+    for i in diffs[:5]:
+        print("   case:", show(i))
+        for l in names:
+            print("   %-10s %s" % (l, langs[l][i]))
+    return len(diffs)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    n = int(args[0]) if args else 3000
+    rng = random.Random(int(args[1]) if len(args) > 1 else 20261207)
+    cases = [rand_text(rng) for _ in range(n)]
+    byte_cases = [rand_bytes(rng) for _ in range(n)]
+    texts = ["".join(chr(c) for c in case) for case in cases]
+    line = lambda points: " ".join(str(c) for c in points)
+
+    lean = lean_rows("ValidTextDiff", [line(c) for c in cases] + [line(joined(c)) for c in cases])
+    as_is, with_pairs_joined = lean[:n], lean[n:]
+    # What Go holds after its JSON reader: the repair, which is valid and which repair leaves alone.
+    after_repair = ["1 | " + r.split(" | ", 1)[1] for r in as_is]
+    bad = 0
+
+    langs = {"lean": as_is, "python": run_python(texts), "lunna": run_lunna(texts)}
+    if shutil.which("cargo"):
+        printed = rust_example("uncode-level0", "valid_text_diff",
+                               "".join("p %s\n" % line(c) for c in cases) + "".join("b %s\n" % b.hex() for b in byte_cases))
+        rust = printed.splitlines()
+        langs["rust"] = rust[:n]
+    bad += report("texts", langs, n, lambda i: line(cases[i]))
+    invalid = sum(r.startswith("0") for r in as_is)
+
+    others = {}
+    if shutil.which("node"):
+        others["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "valid_text_diff_ts.ts")], ROOT, texts)
+        bad += report("texts with their pairs joined", {"lean": with_pairs_joined, "typescript": others["typescript"]}, n,
+                      lambda i: line(cases[i]))
+    go = None
+    if shutil.which("go"):
+        go = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "valid_text_diff_go"),
+                      {"texts": texts, "bytes": [b.hex() for b in byte_cases]})
+        bad += report("texts read from JSON", {"lean": after_repair, "go": go["texts"]}, n, lambda i: line(cases[i]))
+
+    by_bytes = {"reference": reference_bytes(byte_cases)}
+    if go is not None:
+        by_bytes["go"] = go["bytes"]
+    if shutil.which("cargo"):
+        by_bytes["rust"] = rust[n:]
+    bad += report("byte texts", by_bytes, n, lambda i: byte_cases[i].hex())
+    print("%d of the %d texts and %d of the %d byte texts are not valid" %
+          (invalid, n, sum(r.startswith("0") for r in by_bytes["reference"]), n))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

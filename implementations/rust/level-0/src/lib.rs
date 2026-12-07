@@ -26,3 +26,4 @@ pub mod nothing;
 pub mod or;
 pub mod pair;
 pub mod partial;
+pub mod valid_text;

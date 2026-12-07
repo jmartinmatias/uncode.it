@@ -10,7 +10,8 @@ import (
 	"math/big"
 	"sort"
 	"strconv"
-	"unicode/utf8"
+
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/validtext"
 )
 
 func floatBytes(x float64) []byte {
@@ -31,12 +32,10 @@ func floatBytes(x float64) []byte {
 // validText is the text as Go's JSON writer stores it: each byte that is not part of valid UTF-8
 // becomes U+FFFD. Until 29 Nov 2026 the raw bytes were hashed, so a log holding such text (Latin-1,
 // say) checked out until it was saved and read back, and then its link was broken. It is also what
-// TypeScript, Python and lunna do with a lone surrogate.
+// TypeScript, Python and lunna do with a lone surrogate. (7 Dec 2026: the repair is the level 0
+// brick valid-text, which hash, record and the keeper now share.)
 func validText(s string) string {
-	if utf8.ValidString(s) {
-		return s
-	}
-	return string([]rune(s))
+	return validtext.Repaired(s)
 }
 
 // Canonical returns the canonical encoding of a value: equal values give equal bytes.
