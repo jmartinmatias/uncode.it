@@ -2,15 +2,53 @@
 # reaches; the cascade within a depth is each primitive so reached in 1 to depth steps, other than
 # the changed one, with the fewest steps; a deeper look loses nothing. This is the model the Lean
 # proofs use (governor section of Level8.lean): names are numbers.
+# And the life of a rule: a rule is made active, at version 1, with the next id; evolving an active
+# rule supersedes it and makes a new active rule at the next version; a deprecated or superseded
+# rule never changes again and no audit applies it; a conflict between at least two different
+# primitives is registered unresolved and resolving it is final; an audit finds exactly the active
+# rules a primitive breaks and is counted; a refused operation gives nothing and announces nothing.
+# A check is {kind: "below", t}, "always" or "never", where the Lean model takes any function.
 fn in_list(xs, v) = any(xs, x => x == v)
 fn dependents(g, n) = map(filter(g, p => in_list(p.deps, n)), p => p.name)
 fn cascade(g, root, depth) = fold(range(depth), {frontier: [root], out: [], seen: [root]}, (st, k) => fold(st.frontier, {frontier: [], out: st.out, seen: st.seen}, (a, x) => fold(dependents(g, x), a, (b, m) => if in_list(b.seen, m) then b else {frontier: b.frontier + [m], out: b.out + [{d: k + 1, m: m}], seen: b.seen + [m]}))).out
 fn reach(g, root, k, m) = if k == 0 then m == root else any(filter(g, p => p.name == m), p => any(p.deps, x => reach(g, root, k - 1, x)))
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn fails(c, p) = if c.kind == "below" then p.score < c.t else c.kind == "always"
+fn find(s, id) = fold(s.rules, nothing, (a, r) => if a == nothing && r.id == id then r else a)
+fn mark(rs, id, st) = map(rs, r => if r.id == id && r.status == "active" then {check: r.check, id: r.id, status: st, version: r.version} else r)
+fn add(s, ok, c) = if ok then {audits: s.audits, conflicts: s.conflicts, rules: s.rules + [{check: c, id: len(s.rules) + 1, status: "active", version: 1}]} else nothing
+fn evolve(s, id, ok, c) = let r = find(s, id) in if r == nothing then nothing else if r.status == "active" && ok then {audits: s.audits, conflicts: s.conflicts, rules: mark(s.rules, id, "superseded") + [{check: c, id: len(s.rules) + 1, status: "active", version: r.version + 1}]} else nothing
+fn deprecate(s, id) = let r = find(s, id) in if r == nothing then nothing else if r.status == "active" then {audits: s.audits, conflicts: s.conflicts, rules: mark(s.rules, id, "deprecated")} else nothing
+fn register(s, prims, ok) = if len(dedup(prims)) >= 2 && ok then {audits: s.audits, conflicts: s.conflicts + [{id: len(s.conflicts) + 1, resolved: false}], rules: s.rules} else nothing
+fn resolve(s, id, ok) = let c = fold(s.conflicts, nothing, (a, x) => if a == nothing && x.id == id then x else a) in if c == nothing then nothing else if c.resolved == false && ok then {audits: s.audits, conflicts: map(s.conflicts, x => if x.id == id then {id: x.id, resolved: true} else x), rules: s.rules} else nothing
+fn active(s) = filter(s.rules, r => r.status == "active")
+fn findings(s, prims) = fold(prims, [], (a, p) => a + map(filter(active(s), r => fails(r.check, p)), r => {id: r.id, p: p}))
+fn passed(s, prims) = fold(prims, 0, (a, p) => a + len(filter(active(s), r => fails(r.check, p) == false)))
+fn attempt(s, op) = if op.kind == "add" then add(s, op.ok, op.check) else if op.kind == "evolve" then evolve(s, op.id, op.ok, op.check) else if op.kind == "deprecate" then deprecate(s, op.id) else if op.kind == "register" then register(s, op.prims, op.ok) else if op.kind == "resolve" then resolve(s, op.id, op.ok) else {audits: s.audits + 1, conflicts: s.conflicts, rules: s.rules}
+fn step(s, op) = let t = attempt(s, op) in if t == nothing then s else t
+fn heard(s, op) = if attempt(s, op) == nothing then [] else if op.kind == "audit" then ["audit:completed"] + map(findings(s, op.prims), f => "audit:finding") else [if op.kind == "add" then "rule:added" else if op.kind == "evolve" then "rule:evolved" else if op.kind == "deprecate" then "rule:deprecated" else if op.kind == "register" then "conflict:registered" else "conflict:resolved"]
+fn count(s, st) = len(filter(s.rules, r => r.status == st))
+fn run(ops) = fold(ops, {audits: 0, conflicts: [], rules: []}, (s, o) => step(s, o))
 fn nat(n) = if n < 0 then 0 - n else n
 fn graph(seed) = let x = nat(seed) * 2654435761 in map(range(x % 8), k => let y = x + k * 40503 in {deps: map(range((y - y % 8) / 8 % 4), j => ((y - y % 32) / 32 + j * 3) % 7), name: y % 6})
 fn dist(c, m) = fold(c, nothing, (a, e) => if e.m == m then e.d else a)
+fn check(y) = let k = y % 4 in if k == 0 then {kind: "below", t: 2} else if k == 1 then {kind: "below", t: 5} else if k == 2 then {kind: "always", t: 0} else {kind: "never", t: 0}
+fn audited(y) = map(range(y % 4), j => {name: (y + j) % 4, score: ((y - y % 5) / 5 + j * 3) % 8})
+fn op(y) = let k = y % 7 in let id = (y - y % 28) / 28 % 5 + 1 in let ok = (y - y % 140) / 140 % 5 != 0 in let c = check((y - y % 7) / 7) in let ps = audited((y - y % 700) / 700) in if k < 2 then {check: c, kind: "add", ok: ok} else if k == 2 then {check: c, id: id, kind: "evolve", ok: ok} else if k == 3 then {id: id, kind: "deprecate"} else if k == 4 then {kind: "register", ok: ok, prims: map(ps, p => p.name)} else if k == 5 then {id: id, kind: "resolve", ok: ok} else {kind: "audit", prims: ps}
+fn ops(seed) = let x = nat(seed) * 2654435761 in map(range(x % 11), k => op((x - x % 2048) / 2048 + k * 40503))
 
 test "the case of the Lean runner" = let g = [{deps: [], name: 1}, {deps: [1], name: 2}, {deps: [2, 1], name: 3}, {deps: [3], name: 4}, {deps: [4], name: 1}] in let c = cascade(g, 1, 2) in dist(c, 2) == 1 && dist(c, 3) == 1 && dist(c, 4) == 2 && len(c) == 3 && dist(cascade(g, 4, 2), 2) == 2
 law cascade_exact(seed: Int, r: Int, k: Int) = let g = graph(seed) in let root = nat(r) % 7 in let depth = nat(k) % 4 in let c = cascade(g, root, depth) in all(range(7), m => dist(c, m) == fold(range(depth), nothing, (a, j) => if a == nothing && m != root && reach(g, root, j + 1, m) then j + 1 else a)) proved "governor_cascade_exact"
 law root_not_affected(seed: Int, r: Int, k: Int) = let root = nat(r) % 7 in dist(cascade(graph(seed), root, nat(k) % 5), root) == nothing proved "governor_root_not_affected"
 law cascade_monotone(seed: Int, r: Int, k: Int) = let g = graph(seed) in let root = nat(r) % 7 in let c = cascade(g, root, nat(k) % 3) in all(c, e => dist(cascade(g, root, nat(k) % 3 + 2), e.m) == e.d) proved "governor_cascade_monotone"
+test "the life of a rule" = let s1 = add(run([]), true, {kind: "below", t: 4}) in let s2 = evolve(s1, 1, true, {kind: "always", t: 0}) in let ps = [{name: 1, score: 2}, {name: 2, score: 9}] in add(run([]), false, {kind: "always", t: 0}) == nothing && map(s2.rules, r => [r.id, r.version]) == [[1, 1], [2, 2]] && map(s2.rules, r => r.status) == ["superseded", "active"] && evolve(s2, 1, true, {kind: "never", t: 0}) == nothing && deprecate(s2, 1) == nothing && deprecate(s2, 7) == nothing && map(findings(s1, ps), f => [f.id, f.p.name]) == [[1, 1]] && map(findings(s2, ps), f => [f.id, f.p.name]) == [[2, 1], [2, 2]] && heard(s2, {kind: "audit", prims: ps}) == ["audit:completed", "audit:finding", "audit:finding"] && findings(deprecate(s2, 2), ps) == [] && register(s2, [2, 2], true) == nothing && register(s2, [1, 2], false) == nothing && resolve(resolve(register(s2, [2, 1, 2], true), 1, true), 1, true) == nothing && heard(s2, {id: 1, kind: "deprecate"}) == []
+law inactive_for_good(seed: Int, k: Int) = let s = run(ops(seed)) in let t = step(s, op(nat(k))) in all(filter(s.rules, r => r.status != "active"), r => in_list(t.rules, r)) proved "governor_inactive_for_good"
+law ids_in_order(seed: Int) = let s = run(ops(seed)) in map(s.rules, r => r.id) == map(range(len(s.rules)), i => i + 1) && map(s.conflicts, c => c.id) == map(range(len(s.conflicts)), i => i + 1) proved "governor_ids_in_order"
+law audit_exact(seed: Int, k: Int) = let s = run(ops(seed)) in let ps = audited(nat(k)) in all(s.rules, r => all(ps, p => in_list(findings(s, ps), {id: r.id, p: p}) == (r.status == "active" && fails(r.check, p)))) proved "governor_audit_exact"
+law audit_counts(seed: Int, k: Int) = let s = run(ops(seed)) in let ps = audited(nat(k)) in passed(s, ps) + len(findings(s, ps)) == len(ps) * len(active(s)) proved "governor_audit_counts"
+law evolve_next_version(seed: Int, k: Int) = let s = run(ops(seed)) in let id = nat(k) % 6 + 1 in let t = evolve(s, id, true, check(nat(k))) in t == nothing || nth(t.rules, len(t.rules) - 1).version == find(s, id).version + 1 && find(t, id).status == "superseded" && len(t.rules) == len(s.rules) + 1 && count(t, "active") == count(s, "active") proved "governor_evolve_next_version"
+law status_rules_add_up(seed: Int) = let s = run(ops(seed)) in count(s, "active") + count(s, "deprecated") + count(s, "superseded") == len(s.rules) proved "governor_status_rules_add_up"
+law resolve_final(seed: Int, k: Int) = let s = run(ops(seed)) in let id = nat(k) % 4 + 1 in let t = resolve(s, id, true) in t == nothing || resolve(t, id, true) == nothing && all(filter(s.conflicts, c => c.resolved), c => in_list(t.conflicts, c)) proved "governor_resolve_final"
+law refused_is_silent(seed: Int, k: Int) = let s = run(ops(seed)) in let o = op(nat(k)) in attempt(s, o) != nothing || step(s, o) == s && heard(s, o) == [] proved "governor_refused_is_silent"
+law audit_announces(seed: Int, k: Int) = let s = run(ops(seed)) in let ps = audited(nat(k)) in let o = {kind: "audit", prims: ps} in heard(s, o) == ["audit:completed"] + map(findings(s, ps), f => "audit:finding") && attempt(s, o) == {audits: s.audits + 1, conflicts: s.conflicts, rules: s.rules} proved "governor_audit_announces"

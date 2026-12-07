@@ -9,10 +9,13 @@ deviations from the mean, which no common shift of the scores changes and which 
 all scores are equal) are about `Uncode.L8`'s `obPatterns`, `obMerge`, `obDeprecation` and
 `obOutlier`. This runs those definitions, through Lean's interpreter
 (proofs/lean/diff/ObserverDiff.lean), beside the observer in Python, TypeScript and Go, on random
-ecosystems observed and unobserved, and compares every answer. Not a proof that the code is right:
-a check that they agree.
+ecosystems observed and unobserved, and compares every answer. The Rust and lunna observers are
+models of what is seen in a pool of primitives (pure functions; names and tags are numbers, as in
+the Lean model): they answer every operation of every case, on the pool the observed ecosystems
+make, which the driver keeps as the Lean driver does. Not a proof that the code is right: a check
+that they agree.
 
-    python3 scripts/observer_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/observer_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -20,7 +23,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -121,6 +124,55 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def run_models(cases):
+    """The Rust and lunna observers are models of what is seen in a pool: the observed ecosystems
+    are kept here (and in the Rust driver) as the Lean driver keeps them, and the model is asked
+    about the pool they make."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level8", "observer_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_observer", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-8", "observer.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    nums = lambda xs: ",".join(map(str, xs)) or "-"
+
+    def pairs(pool, ps):
+        return ",".join("%d-%d:%d:%s" % (x["a"], x["b"], fn("freq", pool, x["a"], x["b"]), ".".join(map(str, sorted(
+            {p["eco"] for p in pool if x["a"] in p["deps"] and x["b"] in p["deps"]})))) for x in ps) or "-"
+    rows = []
+    for c in cases:
+        ecos = {k: tuple({"eco": k, "name": p["name"], "deps": tuple(p["deps"]), "tags": tuple(p["tags"]), "score": p["score"],
+                          "deprecated": p["deprecated"]} for p in ps) for k, ps in c["ecos"].items()}
+        seen, said = [], []
+        for op in c["ops"]:
+            pool = tuple(p for k in seen for p in ecos[k])
+            if op[0] == "o":
+                if op[1] not in seen:
+                    seen.append(op[1])
+                said.append("ok")
+            elif op[0] == "u":
+                said.append(str(op[1] in seen).lower())
+                seen = [k for k in seen if k != op[1]]
+            elif op[0] == "p":
+                said.append(pairs(pool, fn("patterns", c["th"], pool)))
+            elif op[0] == "m":
+                said.append(pairs(pool, fn("merge", c["th"], pool)))
+            elif op[0] == "d":
+                said.append(nums(fn("deprecation", c["dth"], pool)))
+            else:
+                xs = tuple(p["score"] for p in pool if p["score"] is not None)
+                said.append(nums(p["name"] for p in pool if p["score"] is not None and fn("outlier", xs, p["score"]) is True))
+        rows.append(" ; ".join(said))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
@@ -131,12 +183,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "observer_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "observer_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     ops = sum(len(c["ops"]) for c in cases)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
+        print("%-14s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
