@@ -663,4 +663,142 @@ theorem valid_text_value_limit_can_miss :
     vtValueValid (.list [.list [.text [0xD800]]]) = false := by
   simp [vtValueValidTo, vtAllValidTo, vtValueValid, vtAllValid, vtValid, vtSur]
 
+/-! ### valid-text: a value that is too deep is refused
+
+The check that stops looking below a depth (above) can miss. The rule of 7 Dec 2026 is that a value
+nested deeper than the limit is refused: `vtFits` is the count the code keeps while it walks, and
+`vtValueChecked` is what `validValue` answers. It cannot miss, and within the limit it is exact. -/
+
+mutual
+/-- How many lists and objects lie one inside the other in the value. -/
+def vtDepth : VtValue → Nat
+  | .text _ => 0
+  | .other => 0
+  | .list items => vtAllDepth items + 1
+  | .object _ items => vtAllDepth items + 1
+def vtAllDepth : List VtValue → Nat
+  | [] => 0
+  | v :: rest => max (vtDepth v) (vtAllDepth rest)
+end
+
+mutual
+/-- The walk the code does, with the room that is left: a list or an object met when no room is
+    left does not fit. -/
+def vtFits : Nat → VtValue → Bool
+  | _, .text _ => true
+  | _, .other => true
+  | 0, .list _ => false
+  | 0, .object _ _ => false
+  | n + 1, .list items => vtAllFit n items
+  | n + 1, .object _ items => vtAllFit n items
+def vtAllFit : Nat → List VtValue → Bool
+  | _, [] => true
+  | n, v :: rest => vtFits n v && vtAllFit n rest
+end
+
+/-- The limit of every language: 200 lists and objects one inside the other. -/
+def vtMaxDepth : Nat := 200
+
+/-- What `validValue` answers with a limit: the value fits, and every text in it is valid. -/
+def vtValueChecked (n : Nat) (v : VtValue) : Bool := vtFits n v && vtValueValid v
+
+mutual
+/-- The count the code keeps is the depth: a value fits a limit exactly when it is no deeper. -/
+theorem valid_text_fits_iff_depth (n : Nat) (v : VtValue) : vtFits n v = true ↔ vtDepth v ≤ n := by
+  cases v with
+  | text t => simp [vtFits, vtDepth]
+  | other => simp [vtFits, vtDepth]
+  | list items =>
+    cases n with
+    | zero => simp [vtFits, vtDepth]
+    | succ n => simp only [vtFits, vtDepth, vtAllFit_iff_depth n items]; omega
+  | object keys items =>
+    cases n with
+    | zero => simp [vtFits, vtDepth]
+    | succ n => simp only [vtFits, vtDepth, vtAllFit_iff_depth n items]; omega
+theorem vtAllFit_iff_depth (n : Nat) (vs : List VtValue) : vtAllFit n vs = true ↔ vtAllDepth vs ≤ n := by
+  cases vs with
+  | nil => simp [vtAllFit, vtAllDepth]
+  | cons v rest =>
+    simp only [vtAllFit, vtAllDepth, Bool.and_eq_true, valid_text_fits_iff_depth n v, vtAllFit_iff_depth n rest]
+    omega
+end
+
+/-- The check with the rule cannot miss: a value it accepts holds no text that is not valid, at
+    any depth and with any limit. -/
+theorem valid_text_value_checked_cannot_miss (n : Nat) (v : VtValue) (h : vtValueChecked n v = true) :
+    ∀ t ∈ vtTexts v, vtValid t = true := by
+  simp only [vtValueChecked, Bool.and_eq_true] at h
+  exact (valid_text_value_valid_iff v).mp h.2
+
+/-- Within the limit the check is exact: the value is accepted exactly when every text in it is valid. -/
+theorem valid_text_value_checked_exact_within (n : Nat) (v : VtValue) (h : vtDepth v ≤ n) :
+    vtValueChecked n v = true ↔ ∀ t ∈ vtTexts v, vtValid t = true := by
+  simp [vtValueChecked, (valid_text_fits_iff_depth n v).mpr h, valid_text_value_valid_iff]
+
+/-- Beyond the limit the value is refused, whatever its texts are. -/
+theorem valid_text_value_too_deep_refused (n : Nat) (v : VtValue) (h : n < vtDepth v) :
+    vtValueChecked n v = false := by
+  have : vtFits n v = false := by
+    cases e : vtFits n v with
+    | false => rfl
+    | true => have := (valid_text_fits_iff_depth n v).mp e; omega
+  simp [vtValueChecked, this]
+
+/-- With the limit of every language: a value that is accepted is no deeper than 200 and holds no
+    text that is not valid. -/
+theorem valid_text_value_accepted_fits_and_is_valid (v : VtValue) (h : vtValueChecked vtMaxDepth v = true) :
+    vtDepth v ≤ 200 ∧ ∀ t ∈ vtTexts v, vtValid t = true := by
+  refine ⟨?_, valid_text_value_checked_cannot_miss _ v h⟩
+  simp only [vtValueChecked, Bool.and_eq_true] at h
+  exact (valid_text_fits_iff_depth vtMaxDepth v).mp h.1
+
+/-- The value the old check let through (limit 1, a lone surrogate two lists down) is refused. -/
+theorem valid_text_value_checked_closes_the_hole :
+    vtValueValidTo 1 (.list [.list [.text [0xD800]]]) = true ∧
+    vtValueChecked 1 (.list [.list [.text [0xD800]]]) = false := by
+  simp [vtValueValidTo, vtAllValidTo, vtValueChecked, vtFits, vtAllFit]
+
+mutual
+/-- Within its limit the old check was exact too: it missed only below it. So one walk that both
+    counts and reads the texts, as the code does, is right. -/
+theorem valid_text_value_limit_exact_within (n : Nat) (v : VtValue) (h : vtFits n v = true) :
+    vtValueValidTo n v = vtValueValid v := by
+  cases v with
+  | text t => simp [vtValueValidTo, vtValueValid]
+  | other => simp [vtValueValidTo, vtValueValid]
+  | list items =>
+    cases n with
+    | zero => simp [vtFits] at h
+    | succ n => simp only [vtFits] at h; simp only [vtValueValidTo, vtValueValid, vtAllValidTo_exact_within n items h]
+  | object keys items =>
+    cases n with
+    | zero => simp [vtFits] at h
+    | succ n => simp only [vtFits] at h; simp only [vtValueValidTo, vtValueValid, vtAllValidTo_exact_within n items h]
+theorem vtAllValidTo_exact_within (n : Nat) (vs : List VtValue) (h : vtAllFit n vs = true) :
+    vtAllValidTo n vs = vtAllValid vs := by
+  cases vs with
+  | nil => simp [vtAllValidTo, vtAllValid]
+  | cons v rest =>
+    simp only [vtAllFit, Bool.and_eq_true] at h
+    simp only [vtAllValidTo, vtAllValid, valid_text_value_limit_exact_within n v h.1, vtAllValidTo_exact_within n rest h.2]
+end
+
+/-- A value that fits a limit fits every greater one: what `record` takes with its smaller limit,
+    `hash` takes with the whole one. -/
+theorem valid_text_fits_greater_limit (n m : Nat) (v : VtValue) (h : vtFits n v = true) (le : n ≤ m) :
+    vtFits m v = true :=
+  (valid_text_fits_iff_depth m v).mpr (Nat.le_trans ((valid_text_fits_iff_depth n v).mp h) le)
+
+/-- A value put into a list, or into an object, is one level deeper and no more. So the detail of a
+    record, which is sealed as a list that holds the record that holds the detail, has two levels
+    around it: detail that fits the limit less two is sealed within the limit. -/
+theorem valid_text_wrapped_twice_fits (n : Nat) (prev : VtValue) (keys : List (List Nat)) (detail : VtValue)
+    (hp : vtDepth prev = 0) (h : vtFits n detail = true) :
+    vtFits (n + 2) (.list [prev, .object keys [detail]]) = true := by
+  have hd := (valid_text_fits_iff_depth n detail).mp h
+  apply (valid_text_fits_iff_depth _ _).mpr
+  simp only [vtDepth, vtAllDepth, hp]
+  omega
+
 end Uncode.L0
