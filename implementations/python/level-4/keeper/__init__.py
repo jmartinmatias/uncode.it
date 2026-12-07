@@ -1211,7 +1211,11 @@ def main(argv) -> int:
                 _say(f"taken: slip {t['slip'][:16]} is request {t['id'][:12]}")
             for r in report["refused"]:
                 _say(f"refused: {os.path.basename(r['file'])}: {r['reason']}")
-            _say(f"{len(report['taken'])} taken, {len(report['refused'])} refused, {report['known']} already in the log")
+            skipped = report.get("skipped", [])
+            for r in skipped:  # left where it is; the next ingest tries again (row 663)
+                _say(f"skipped: {os.path.basename(r['file'])}: {r['reason']}")
+            _say(f"{len(report['taken'])} taken, {len(report['refused'])} refused, {report['known']} already in the log"
+                 + (f", {len(skipped)} skipped and left in the inbox" if skipped else ""))
         elif cmd in ("pending", "requests"):
             rows = pending(path, rules) if cmd == "pending" else requests(path, rules)
             for q in rows:

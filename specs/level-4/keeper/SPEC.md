@@ -141,6 +141,8 @@ keeper.keygen(keyfile) -> public key ; keeper.read_key(keyfile) -> secret key
 | Rust | the keeper is not written: the standard library has no JSON, and this workspace takes no dependencies. The four models its rules are proved on are (`level-4/src/keeper.rs`) |
 | lunna | the keeper is not written: lunna cannot read or write files, by design. The four models are (`level-4/keeper.lunna`) |
 
+The `ingest` command prints one line for each slip taken, refused or skipped, and counts each in its last line; the skipped ones are named since 7 Dec 2026 (row 663).
+
 ## What it does not do
 - **One keeper.** The lock orders writers on one disk, and slips let any number of others ask. But
   the log itself is written in one place. Two keepers writing two copies of the same log is not

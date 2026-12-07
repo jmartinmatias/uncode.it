@@ -1378,3 +1378,26 @@ def test_a_lock_that_cannot_be_made_does_not_refuse_a_good_slip(path, tmp_path, 
     assert os.listdir(inbox) == [sid[:16] + ".json"] and k.load(path) == ()
     monkeypatch.setattr(k, "_take", real)
     assert [t["slip"] for t in k.ingest(path, RULES, inbox, at=T[2])["taken"]] == [sid]
+
+
+def test_the_command_says_which_slips_ingest_left_where_they_are(tmp_path):
+    """Row 663, 7 Dec 2026: ingest reports the slips it had to skip, and the command line printed
+    the taken and the refused ones only, so a slip stuck in the inbox was not mentioned at all."""
+    log, rules, inbox = str(tmp_path / "log.json"), str(tmp_path / "rules.json"), tmp_path / "inbox"
+    _write(rules, json.dumps({"notes": {"approval": False}}))
+
+    def run(*args):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "__init__.py")] + list(args), capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    assert run(log, rules, "init")[0] == 0
+    (inbox / "0000.refused.json" / "x").mkdir(parents=True)   # the note of 0000.json cannot be written
+    (inbox / "0000.json").write_text("not json")
+    k.submit(str(inbox), "agent:a", "one", "notes", at=T[0])
+    code, out = run(log, rules, "ingest", str(inbox))
+    assert code == 0
+    assert "skipped: 0000.json: " in out and "could not be written" in out
+    assert "1 taken, 0 refused, 0 already in the log, 1 skipped and left in the inbox" in out
+    # with nothing skipped the last line is as it was
+    code, out = run(log, rules, "ingest", str(tmp_path / "empty"))
+    assert out.strip().endswith("0 taken, 0 refused, 0 already in the log")
