@@ -2,9 +2,9 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 90,
-  "theorems": 1049,
-  "definitions": 631,
+  "bricks": 93,
+  "theorems": 1181,
+  "definitions": 716,
   "links_between_bricks": 60
  },
  "bricks": [
@@ -18852,6 +18852,2392 @@
       "Uncode.L8.GvState",
       "Uncode.L8.gvFindings",
       "Uncode.L8.gvHeard"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L9/philosopher",
+   "level": "9",
+   "file": "Uncode/Level9.lean",
+   "title": "philosopher",
+   "plain": "What rests on a primitive, what a merge or a move would touch, the heaviest",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "PhPrim",
+     "full": "Uncode.L9.PhPrim",
+     "says": "A primitive of the system: its name, its level, what it depends on, whether it is marked essential.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "PhRule",
+     "full": "Uncode.L9.PhRule",
+     "says": "A rule of the system and the names it is about.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "phStep",
+     "full": "Uncode.L9.phStep",
+     "says": "One step of a cascade: the primitives not met yet that depend on one of the frontier.",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phLayers",
+     "full": "Uncode.L9.phLayers",
+     "says": "The cascade step by step, for at most `d` steps, stopping at the first empty step.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phCascade",
+     "full": "Uncode.L9.phCascade",
+     "says": "What removing `t` affects: what rests on it within `d` steps, nearest first.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLayers"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phDepth",
+     "full": "Uncode.L9.phDepth",
+     "says": "How many steps the cascade of `t` took.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLayers"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phImpact",
+     "full": "Uncode.L9.phImpact",
+     "says": "How much `a` of `n` primitives is: 0 none, 1 low (below a tenth), 2 medium (below three tenths), 3 high (below six tenths), 4 critical.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_step_mem",
+     "full": "Uncode.L9.ph_step_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_layers_length",
+     "full": "Uncode.L9.ph_layers_length",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.phStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_layers_unseen",
+     "full": "Uncode.L9.ph_layers_unseen",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.phStep",
+      "Uncode.L9.ph_step_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_layers_sound",
+     "full": "Uncode.L9.ph_layers_sound",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.phStep",
+      "Uncode.L9.ph_step_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_layers_complete",
+     "full": "Uncode.L9.ph_layers_complete",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.phStep",
+      "Uncode.L9.ph_step_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_cascade_depth_bounded",
+     "full": "Uncode.L9.philosopher_cascade_depth_bounded",
+     "says": "A cascade takes no more steps than the depth it is given.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepth",
+      "Uncode.L9.ph_layers_length"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_cascade_without_target",
+     "full": "Uncode.L9.philosopher_cascade_without_target",
+     "says": "The primitive that is removed is not among those its removal affects.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phCascade",
+      "Uncode.L9.ph_layers_unseen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_cascade_sound",
+     "full": "Uncode.L9.philosopher_cascade_sound",
+     "says": "Everything a removal affects is a primitive of the system that depends on the target or on something else the removal affects.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phCascade",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.ph_layers_sound"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_cascade_direct",
+     "full": "Uncode.L9.philosopher_cascade_direct",
+     "says": "With a depth of 1 or more, every primitive that depends on the target is affected.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phCascade",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.phStep",
+      "Uncode.L9.ph_step_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_cascade_complete",
+     "full": "Uncode.L9.philosopher_cascade_complete",
+     "says": "When the cascade ended before the depth ran out, nothing is missed: every primitive that depends on the target or on an affected primitive is the target or is affected.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phCascade",
+      "Uncode.L9.phDepth",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.ph_layers_complete"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_leaf_removal",
+     "full": "Uncode.L9.philosopher_leaf_removal",
+     "says": "Removing a primitive nothing else depends on affects nothing.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phCascade",
+      "Uncode.L9.phLayers",
+      "Uncode.L9.phStep",
+      "Uncode.L9.ph_step_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_impact_none_iff",
+     "full": "Uncode.L9.philosopher_impact_none_iff",
+     "says": "The impact is none exactly when nothing is affected.",
+     "uses": [
+      "Uncode.L9.phImpact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_impact_monotone",
+     "full": "Uncode.L9.philosopher_impact_monotone",
+     "says": "Affecting more primitives of the same system never gives a lower impact.",
+     "uses": [
+      "Uncode.L9.phImpact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_impact_bounded",
+     "full": "Uncode.L9.philosopher_impact_bounded",
+     "says": "An impact is one of the five levels.",
+     "uses": [
+      "Uncode.L9.phImpact"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phDepsOf",
+     "full": "Uncode.L9.phDepsOf",
+     "says": "What the primitive named `a` depends on (nothing when there is none).",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phLevelOf",
+     "full": "Uncode.L9.phLevelOf",
+     "says": "The level of the primitive named `a` (0 when there is none).",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phMergeDeps",
+     "full": "Uncode.L9.phMergeDeps",
+     "says": "What the merge of `a` and `b` would depend on: what either depends on, each once, without the two.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phMergeAffected",
+     "full": "Uncode.L9.phMergeAffected",
+     "says": "Who a merge of `a` and `b` touches: the other primitives that depend on one of the two.",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phMergeEliminated",
+     "full": "Uncode.L9.phMergeEliminated",
+     "says": "How many dependencies between the two a merge does away with.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_merge_deps_exact",
+     "full": "Uncode.L9.philosopher_merge_deps_exact",
+     "says": "The merged primitive depends on exactly what one of the two depends on, the two themselves left out.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf",
+      "Uncode.L9.phMergeDeps"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_merge_affected_exact",
+     "full": "Uncode.L9.philosopher_merge_affected_exact",
+     "says": "A merge touches exactly the primitives, other than the two, that depend on one of the two.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phMergeAffected"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_merge_symmetric",
+     "full": "Uncode.L9.philosopher_merge_symmetric",
+     "says": "A merge touches the same primitives, depends on the same names and does away with as many dependencies whichever of the two is named first.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf",
+      "Uncode.L9.phMergeAffected",
+      "Uncode.L9.phMergeDeps",
+      "Uncode.L9.phMergeEliminated",
+      "Uncode.L9.philosopher_merge_deps_exact"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phViolations",
+     "full": "Uncode.L9.phViolations",
+     "says": "Who a move of `t` to level `lvl` breaks the level order with: what `t` depends on that would be at its level or above, and what depends on `t` that would be at its level or below.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phMoveImpact",
+     "full": "Uncode.L9.phMoveImpact",
+     "says": "The impact of a move: high when it breaks the level order, low when it only changes the level, none when it changes nothing.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLevelOf",
+      "Uncode.L9.phViolations"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_restructure_exact",
+     "full": "Uncode.L9.philosopher_restructure_exact",
+     "says": "A move breaks the level order with exactly the other primitives that the target depends on and that would not be below it, or that depend on the target and would not be above it.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf",
+      "Uncode.L9.phViolations"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_restructure_clean",
+     "full": "Uncode.L9.philosopher_restructure_clean",
+     "says": "A move breaks nothing exactly when every other primitive the target depends on stays below the new level and every other primitive that depends on the target stays above it.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phDepsOf",
+      "Uncode.L9.phViolations",
+      "Uncode.L9.philosopher_restructure_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_restructure_impact",
+     "full": "Uncode.L9.philosopher_restructure_impact",
+     "says": "A move that breaks the level order has a high impact; one that breaks nothing has a low impact, or none when the level is the one the primitive has.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phLevelOf",
+      "Uncode.L9.phMoveImpact",
+      "Uncode.L9.phViolations"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "PhKind",
+     "full": "Uncode.L9.PhKind",
+     "says": "What a question is about.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "PhQ",
+     "full": "Uncode.L9.PhQ",
+     "says": "A question: its kind, the name it is about, a second name (0 when none), and its weight.",
+     "uses": [
+      "Uncode.L9.PhKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phReach",
+     "full": "Uncode.L9.phReach",
+     "says": "How many primitives rest on `n`.",
+     "uses": [
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.phCascade"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phUnused",
+     "full": "Uncode.L9.phUnused",
+     "says": "Whether no other primitive depends on `n`.",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phKnown",
+     "full": "Uncode.L9.phKnown",
+     "says": "Whether a primitive of that name is in the system.",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phShared",
+     "full": "Uncode.L9.phShared",
+     "says": "How many dependencies of `p`, each counted once, `q` has too.",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phPairs",
+     "full": "Uncode.L9.phPairs",
+     "says": "Every two primitives, the earlier first.",
+     "uses": [
+      "Uncode.L9.PhPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phCandidates",
+     "full": "Uncode.L9.phCandidates",
+     "says": "Every question the system raises, before ranking: what rests on each primitive something rests on; each primitive, not marked essential, that nothing else depends on; each two primitives of one level that share two dependencies or more; each dependency that is not in the system; each rule about a name that is not in the system.",
+     "uses": [
+      "Uncode.L9.PhKind",
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.PhQ",
+      "Uncode.L9.PhRule",
+      "Uncode.L9.phKnown",
+      "Uncode.L9.phPairs",
+      "Uncode.L9.phReach",
+      "Uncode.L9.phShared",
+      "Uncode.L9.phUnused"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phInsert",
+     "full": "Uncode.L9.phInsert",
+     "says": "Put a question before the first lighter one.",
+     "uses": [
+      "Uncode.L9.PhQ"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phSort",
+     "full": "Uncode.L9.phSort",
+     "says": "The questions heaviest first, those of one weight in the order they came.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phInsert"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phRank",
+     "full": "Uncode.L9.phRank",
+     "says": "The questions asked: the `budget` heaviest.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phSort"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_insert_mem",
+     "full": "Uncode.L9.ph_insert_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_insert_length",
+     "full": "Uncode.L9.ph_insert_length",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_insert_sorted",
+     "full": "Uncode.L9.ph_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phInsert",
+      "Uncode.L9.ph_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_fold_spec",
+     "full": "Uncode.L9.ph_fold_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phInsert",
+      "Uncode.L9.ph_insert_length",
+      "Uncode.L9.ph_insert_mem",
+      "Uncode.L9.ph_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_sort_spec",
+     "full": "Uncode.L9.ph_sort_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phInsert",
+      "Uncode.L9.phSort",
+      "Uncode.L9.ph_fold_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_questions_budget",
+     "full": "Uncode.L9.philosopher_questions_budget",
+     "says": "No more questions are asked than the budget.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phRank",
+      "Uncode.L9.phSort"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_questions_count",
+     "full": "Uncode.L9.philosopher_questions_count",
+     "says": "The questions asked are as many as the budget, or all the candidates when they are fewer.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phRank",
+      "Uncode.L9.phSort",
+      "Uncode.L9.ph_sort_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_questions_ranked",
+     "full": "Uncode.L9.philosopher_questions_ranked",
+     "says": "The questions come heaviest first.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phRank",
+      "Uncode.L9.phSort",
+      "Uncode.L9.ph_sort_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_questions_are_candidates",
+     "full": "Uncode.L9.philosopher_questions_are_candidates",
+     "says": "Every question asked is one of the candidates.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phRank",
+      "Uncode.L9.phSort",
+      "Uncode.L9.ph_sort_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_questions_keep_heaviest",
+     "full": "Uncode.L9.philosopher_questions_keep_heaviest",
+     "says": "A candidate that is left out weighs no more than any question that is asked.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phRank",
+      "Uncode.L9.phSort",
+      "Uncode.L9.ph_sort_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_questions_all_when_room",
+     "full": "Uncode.L9.philosopher_questions_all_when_room",
+     "says": "When the candidates fit in the budget every one of them is asked.",
+     "uses": [
+      "Uncode.L9.PhQ",
+      "Uncode.L9.phRank",
+      "Uncode.L9.phSort",
+      "Uncode.L9.ph_sort_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_candidates_weigh",
+     "full": "Uncode.L9.philosopher_candidates_weigh",
+     "says": "Every candidate weighs 1 or more.",
+     "uses": [
+      "Uncode.L9.PhKind",
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.PhQ",
+      "Uncode.L9.PhRule",
+      "Uncode.L9.phCandidates",
+      "Uncode.L9.phKnown",
+      "Uncode.L9.phPairs",
+      "Uncode.L9.phReach",
+      "Uncode.L9.phShared",
+      "Uncode.L9.phUnused"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_foundation_weight",
+     "full": "Uncode.L9.philosopher_foundation_weight",
+     "says": "A question about what rests on a primitive weighs as many primitives as its removal affects.",
+     "uses": [
+      "Uncode.L9.PhKind",
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.PhQ",
+      "Uncode.L9.PhRule",
+      "Uncode.L9.phCandidates",
+      "Uncode.L9.phCascade",
+      "Uncode.L9.phKnown",
+      "Uncode.L9.phPairs",
+      "Uncode.L9.phReach",
+      "Uncode.L9.phShared",
+      "Uncode.L9.phUnused"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_necessity_exact",
+     "full": "Uncode.L9.philosopher_necessity_exact",
+     "says": "A primitive is asked whether it is necessary exactly when it is not marked essential and no other primitive depends on it.",
+     "uses": [
+      "Uncode.L9.PhKind",
+      "Uncode.L9.PhPrim",
+      "Uncode.L9.PhQ",
+      "Uncode.L9.PhRule",
+      "Uncode.L9.phCandidates",
+      "Uncode.L9.phKnown",
+      "Uncode.L9.phPairs",
+      "Uncode.L9.phReach",
+      "Uncode.L9.phShared",
+      "Uncode.L9.phUnused"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "phWorst",
+     "full": "Uncode.L9.phWorst",
+     "says": "The worst of some impacts; none when there is none.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "PhRec",
+     "full": "Uncode.L9.PhRec",
+     "says": "What the philosopher says of a proposal.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "phRecommend",
+     "full": "Uncode.L9.phRecommend",
+     "says": "Proceed on none or low, defer on medium, reject on high or critical.",
+     "uses": [
+      "Uncode.L9.PhRec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_foldl_max_le",
+     "full": "Uncode.L9.ph_foldl_max_le",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "ph_foldl_max_mem",
+     "full": "Uncode.L9.ph_foldl_max_mem",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_worst_is_upper",
+     "full": "Uncode.L9.philosopher_worst_is_upper",
+     "says": "A proposal's impact is no lower than the impact of any of its changes.",
+     "uses": [
+      "Uncode.L9.phWorst",
+      "Uncode.L9.ph_foldl_max_le"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_worst_is_one",
+     "full": "Uncode.L9.philosopher_worst_is_one",
+     "says": "A proposal's impact is the impact of one of its changes.",
+     "uses": [
+      "Uncode.L9.phWorst",
+      "Uncode.L9.ph_foldl_max_mem",
+      "Uncode.L9.philosopher_worst_is_upper"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_proceed_iff",
+     "full": "Uncode.L9.philosopher_proceed_iff",
+     "says": "A proposal is recommended to proceed exactly when every change has an impact of none or low.",
+     "uses": [
+      "Uncode.L9.PhRec",
+      "Uncode.L9.phRecommend",
+      "Uncode.L9.phWorst",
+      "Uncode.L9.ph_foldl_max_le"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_reject_iff",
+     "full": "Uncode.L9.philosopher_reject_iff",
+     "says": "A proposal is recommended to be rejected exactly when some change has a high or critical impact.",
+     "uses": [
+      "Uncode.L9.PhRec",
+      "Uncode.L9.phRecommend",
+      "Uncode.L9.phWorst",
+      "Uncode.L9.ph_foldl_max_le",
+      "Uncode.L9.philosopher_worst_is_upper"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "philosopher_more_changes_never_better",
+     "full": "Uncode.L9.philosopher_more_changes_never_better",
+     "says": "Adding changes to a proposal never lowers its impact.",
+     "uses": [
+      "Uncode.L9.phWorst",
+      "Uncode.L9.ph_foldl_max_le",
+      "Uncode.L9.philosopher_worst_is_upper"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L9/synthesizer",
+   "level": "9",
+   "file": "Uncode/Level9.lean",
+   "title": "synthesizer",
+   "plain": "A mapping between two domains is one to one and passes the threshold, what it",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "SyPrim",
+     "full": "Uncode.L9.SyPrim",
+     "says": "A primitive of a domain: its name and its properties.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "SyRel",
+     "full": "Uncode.L9.SyRel",
+     "says": "A relationship of a domain: from one primitive to another, of a type.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "SyDom",
+     "full": "Uncode.L9.SyDom",
+     "says": "A domain: its id, its primitives and the relationships between them.",
+     "uses": [
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.SyRel"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syShared",
+     "full": "Uncode.L9.syShared",
+     "says": "How many properties of `a` are also in `b`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "syUnion",
+     "full": "Uncode.L9.syUnion",
+     "says": "How many different properties `a` and `b` have together.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "syOut",
+     "full": "Uncode.L9.syOut",
+     "says": "How many relationships of type `k` leave the primitive `p`.",
+     "uses": [
+      "Uncode.L9.SyRel"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syIn",
+     "full": "Uncode.L9.syIn",
+     "says": "How many relationships of type `k` arrive at the primitive `p`.",
+     "uses": [
+      "Uncode.L9.SyRel"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syKinds",
+     "full": "Uncode.L9.syKinds",
+     "says": "The relationship types of two domains.",
+     "uses": [
+      "Uncode.L9.SyRel"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syConnMin",
+     "full": "Uncode.L9.syConnMin",
+     "says": "The connections two primitives have in common: for each type and direction, the smaller count.",
+     "uses": [
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syIn",
+      "Uncode.L9.syKinds",
+      "Uncode.L9.syOut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syConnMax",
+     "full": "Uncode.L9.syConnMax",
+     "says": "The connections either primitive has: for each type and direction, the larger count.",
+     "uses": [
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syIn",
+      "Uncode.L9.syKinds",
+      "Uncode.L9.syOut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syScore",
+     "full": "Uncode.L9.syScore",
+     "says": "The score in thousandths: six tenths of `s / u` plus four tenths of `m / M`, rounded to the nearest thousandth, a half going up.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "sySim",
+     "full": "Uncode.L9.sySim",
+     "says": "The similarity of a primitive of `A` and a primitive of `B`, in thousandths: six tenths for the properties they share among all they have, four tenths for the connections they share among all they have.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syConnMax",
+      "Uncode.L9.syConnMin",
+      "Uncode.L9.syScore",
+      "Uncode.L9.syShared",
+      "Uncode.L9.syUnion"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syPick",
+     "full": "Uncode.L9.syPick",
+     "says": "The best of a list: the first of those with the highest score, when that score is at least `th` and above zero.",
+     "uses": [
+      "Uncode.L9.SyPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "SyPair",
+     "full": "Uncode.L9.SyPair",
+     "says": "A mapped pair: a primitive of the first domain, one of the second, and their score.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "syMap",
+     "full": "Uncode.L9.syMap",
+     "says": "The mapping: each primitive of the first domain in turn takes the best of the second that is still free.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syPick"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syGapsA",
+     "full": "Uncode.L9.syGapsA",
+     "says": "The gaps of the first domain: its primitives the mapping leaves out.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syGapsB",
+     "full": "Uncode.L9.syGapsB",
+     "says": "The gaps of the second domain.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syImg",
+     "full": "Uncode.L9.syImg",
+     "says": "Where the mapping sends a primitive of the first domain.",
+     "uses": [
+      "Uncode.L9.SyPair"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syPre",
+     "full": "Uncode.L9.syPre",
+     "says": "Where a primitive of the second domain comes from.",
+     "uses": [
+      "Uncode.L9.SyPair"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syCarried",
+     "full": "Uncode.L9.syCarried",
+     "says": "Whether the mapping carries a relationship of the first domain onto one of the second.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syImg"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syBack",
+     "full": "Uncode.L9.syBack",
+     "says": "Whether a relationship of the second domain comes from one of the first.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syPre"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syPreserved",
+     "full": "Uncode.L9.syPreserved",
+     "says": "How many relationships of the first domain the mapping carries onto the second.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syCarried"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syExact",
+     "full": "Uncode.L9.syExact",
+     "says": "Exact: no gap on either side, and every relationship of each domain is one of the other.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syBack",
+      "Uncode.L9.syCarried",
+      "Uncode.L9.syGapsA",
+      "Uncode.L9.syGapsB"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syConfidence",
+     "full": "Uncode.L9.syConfidence",
+     "says": "The confidence: the mean score of the pairs, rounded to the nearest thousandth.",
+     "uses": [
+      "Uncode.L9.SyPair"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "SyKind",
+     "full": "Uncode.L9.SyKind",
+     "says": "The three kinds of abstraction.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "SyAbs",
+     "full": "Uncode.L9.SyAbs",
+     "says": "An abstraction: its kind, the two domains, the concept or the two concepts, and its scores.",
+     "uses": [
+      "Uncode.L9.SyKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syOfPair",
+     "full": "Uncode.L9.syOfPair",
+     "says": "What a mapped pair gives: a fusion from a score of 500, a bridge above 200, else nothing.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.SyKind",
+      "Uncode.L9.SyPair"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syOfGap",
+     "full": "Uncode.L9.syOfGap",
+     "says": "What a gap gives: the concept `n` of `src` transposed into `tgt`.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.SyKind"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syPairsOf",
+     "full": "Uncode.L9.syPairsOf",
+     "says": "The pairs of domains, in the order the code takes them.",
+     "uses": [
+      "Uncode.L9.SyDom"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syIso",
+     "full": "Uncode.L9.syIso",
+     "says": "The mapping of a pair of domains, with the score of the code.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.syMap",
+      "Uncode.L9.sySim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syCands",
+     "full": "Uncode.L9.syCands",
+     "says": "Every candidate: what the mapped pairs give, then what the gaps give.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.syGapsA",
+      "Uncode.L9.syGapsB",
+      "Uncode.L9.syIso",
+      "Uncode.L9.syOfGap",
+      "Uncode.L9.syOfPair",
+      "Uncode.L9.syPairsOf"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syInsert",
+     "full": "Uncode.L9.syInsert",
+     "says": "Insert keeping the novelty going down, after those of the same novelty.",
+     "uses": [
+      "Uncode.L9.SyAbs"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "sySort",
+     "full": "Uncode.L9.sySort",
+     "says": "Most novel first, those of the same novelty in the order they came.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syKeep",
+     "full": "Uncode.L9.syKeep",
+     "says": "The abstractions kept: those of novelty at least `nv`, most novel first, no more than `cap`.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.sySort"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syRetain",
+     "full": "Uncode.L9.syRetain",
+     "says": "Keep a snapshot: the newest `cap` of those there were and the new one.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "syAdd",
+     "full": "Uncode.L9.syAdd",
+     "says": "Add a domain: one of the same id is replaced where it stands, else the domain goes last.",
+     "uses": [
+      "Uncode.L9.SyDom"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syRemove",
+     "full": "Uncode.L9.syRemove",
+     "says": "Remove the domain of an id.",
+     "uses": [
+      "Uncode.L9.SyDom"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "syValid",
+     "full": "Uncode.L9.syValid",
+     "says": "Whether the code takes a domain: no two primitives of one name, and every relationship between two of its primitives.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.SyRel"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_pick_spec",
+     "full": "Uncode.L9.sy_pick_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syPick"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_pick_is_best",
+     "full": "Uncode.L9.synthesizer_pick_is_best",
+     "says": "What is picked from a list is in it, reaches the threshold, is above zero, and nothing in the list scores higher.",
+     "uses": [
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_pick_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_pick_none",
+     "full": "Uncode.L9.synthesizer_pick_none",
+     "says": "Nothing is picked only when nothing in the list reaches the threshold with a score above zero.",
+     "uses": [
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_pick_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_map_mem",
+     "full": "Uncode.L9.sy_map_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syMap",
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_pick_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_mapping_within",
+     "full": "Uncode.L9.synthesizer_mapping_within",
+     "says": "Every mapped pair is a primitive of the first domain with a primitive of the second, carries their score, and that score reaches the threshold and is above zero.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syMap",
+      "Uncode.L9.sy_map_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_mapping_one_to_one_right",
+     "full": "Uncode.L9.synthesizer_mapping_one_to_one_right",
+     "says": "No primitive of the second domain is the partner of two.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syMap",
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_map_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_mapping_one_to_one_left",
+     "full": "Uncode.L9.synthesizer_mapping_one_to_one_left",
+     "says": "No primitive of the first domain is mapped twice (its primitives have different names).",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syMap",
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_map_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_leftovers_cannot_pair",
+     "full": "Uncode.L9.synthesizer_leftovers_cannot_pair",
+     "says": "What the mapping leaves over cannot be paired: a primitive of the first domain and one of the second, both without a partner, score below the threshold or zero.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syMap",
+      "Uncode.L9.syPick",
+      "Uncode.L9.sy_pick_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_gap_exact",
+     "full": "Uncode.L9.synthesizer_gap_exact",
+     "says": "A gap of the first domain is exactly one of its primitives that no pair maps.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syGapsA"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_gap_exact_right",
+     "full": "Uncode.L9.synthesizer_gap_exact_right",
+     "says": "The same for the second domain.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syGapsB"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_mapped_or_gap",
+     "full": "Uncode.L9.synthesizer_mapped_or_gap",
+     "says": "Every primitive is mapped or a gap, and never both.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syGapsA",
+      "Uncode.L9.synthesizer_gap_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_find_a",
+     "full": "Uncode.L9.sy_find_a",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.syImg"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_find_b",
+     "full": "Uncode.L9.sy_find_b",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.syPre"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_carried_exact",
+     "full": "Uncode.L9.synthesizer_carried_exact",
+     "says": "A relationship that is carried has both ends mapped, and its image is a relationship of the second domain.",
+     "uses": [
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syCarried",
+      "Uncode.L9.syImg",
+      "Uncode.L9.sy_find_a"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_exact_is_isomorphism",
+     "full": "Uncode.L9.synthesizer_exact_is_isomorphism",
+     "says": "An exact mapping is an isomorphism: every primitive of each domain is mapped, every relationship of the first is carried onto one of the second, and every relationship of the second comes from one of the first.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.SyRel",
+      "Uncode.L9.syBack",
+      "Uncode.L9.syCarried",
+      "Uncode.L9.syExact",
+      "Uncode.L9.syGapsA",
+      "Uncode.L9.syGapsB",
+      "Uncode.L9.syPre",
+      "Uncode.L9.sy_find_b",
+      "Uncode.L9.synthesizer_carried_exact",
+      "Uncode.L9.synthesizer_gap_exact_right",
+      "Uncode.L9.synthesizer_mapped_or_gap"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_sum_le",
+     "full": "Uncode.L9.sy_sum_le",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_score_le",
+     "full": "Uncode.L9.sy_score_le",
+     "says": "A score is never above 1000 thousandths when the shared part is no more than the whole.",
+     "uses": [
+      "Uncode.L9.syScore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_similarity_in_range",
+     "full": "Uncode.L9.synthesizer_similarity_in_range",
+     "says": "The similarity of two primitives is between 0 and 1000 thousandths.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.SyPrim",
+      "Uncode.L9.syConnMax",
+      "Uncode.L9.syConnMin",
+      "Uncode.L9.syIn",
+      "Uncode.L9.syKinds",
+      "Uncode.L9.syOut",
+      "Uncode.L9.syShared",
+      "Uncode.L9.sySim",
+      "Uncode.L9.syUnion",
+      "Uncode.L9.sy_score_le",
+      "Uncode.L9.sy_sum_le"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_kind_by_score",
+     "full": "Uncode.L9.synthesizer_kind_by_score",
+     "says": "A pair gives a fusion exactly from a score of 500, a bridge between 200 and 500, both ends out, and nothing at 200 or below.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.SyKind",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.syOfPair"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_scores_in_range",
+     "full": "Uncode.L9.synthesizer_scores_in_range",
+     "says": "The scores of an abstraction made from a pair are between 0 and 1000 thousandths, and its novelty is at least 500.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.SyKind",
+      "Uncode.L9.SyPair",
+      "Uncode.L9.syOfPair"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_insert_mem",
+     "full": "Uncode.L9.sy_insert_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_fold_mem",
+     "full": "Uncode.L9.sy_fold_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert",
+      "Uncode.L9.sy_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_insert_sorted",
+     "full": "Uncode.L9.sy_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert",
+      "Uncode.L9.sy_insert_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_fold_sorted",
+     "full": "Uncode.L9.sy_fold_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert",
+      "Uncode.L9.sy_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_abstractions_ranked",
+     "full": "Uncode.L9.synthesizer_abstractions_ranked",
+     "says": "The abstractions kept come most novel first.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syKeep",
+      "Uncode.L9.sySort",
+      "Uncode.L9.sy_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_abstractions_capped",
+     "full": "Uncode.L9.synthesizer_abstractions_capped",
+     "says": "No more are kept than the cap.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syKeep",
+      "Uncode.L9.sySort"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_kept_is_novel_candidate",
+     "full": "Uncode.L9.synthesizer_kept_is_novel_candidate",
+     "says": "Every abstraction kept is a candidate whose novelty reaches the threshold.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert",
+      "Uncode.L9.syKeep",
+      "Uncode.L9.sy_fold_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_most_novel_kept",
+     "full": "Uncode.L9.synthesizer_most_novel_kept",
+     "says": "The most novel are kept: a candidate novel enough that is left out is no more novel than any that is kept.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert",
+      "Uncode.L9.syKeep",
+      "Uncode.L9.sySort",
+      "Uncode.L9.sy_fold_mem",
+      "Uncode.L9.sy_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_all_kept_when_room",
+     "full": "Uncode.L9.synthesizer_all_kept_when_room",
+     "says": "With room for all, every candidate novel enough is kept.",
+     "uses": [
+      "Uncode.L9.SyAbs",
+      "Uncode.L9.syInsert",
+      "Uncode.L9.syKeep",
+      "Uncode.L9.sySort",
+      "Uncode.L9.sy_fold_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_snapshots_bounded",
+     "full": "Uncode.L9.synthesizer_snapshots_bounded",
+     "says": "No more snapshots are kept than the cap.",
+     "uses": [
+      "Uncode.L9.syRetain"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_snapshots_are_newest",
+     "full": "Uncode.L9.synthesizer_snapshots_are_newest",
+     "says": "The snapshots kept are the newest, in their order.",
+     "uses": [
+      "Uncode.L9.syRetain"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_newest_snapshot_kept",
+     "full": "Uncode.L9.synthesizer_newest_snapshot_kept",
+     "says": "The new snapshot is kept, and is the last.",
+     "uses": [
+      "Uncode.L9.syRetain"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_add_keeps_order",
+     "full": "Uncode.L9.synthesizer_add_keeps_order",
+     "says": "Adding a domain whose id is there keeps every domain in its place.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.syAdd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "sy_add_new",
+     "full": "Uncode.L9.sy_add_new",
+     "says": "",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.syAdd"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_add_ids_unique",
+     "full": "Uncode.L9.synthesizer_add_ids_unique",
+     "says": "Adding never makes two domains of one id.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.syAdd",
+      "Uncode.L9.sy_add_new",
+      "Uncode.L9.synthesizer_add_keeps_order"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_add_overwrites",
+     "full": "Uncode.L9.synthesizer_add_overwrites",
+     "says": "After adding a domain it is there, and it is the only one of its id: an earlier one of the same id is gone.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.syAdd",
+      "Uncode.L9.sy_add_new"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_add_keeps_others",
+     "full": "Uncode.L9.synthesizer_add_keeps_others",
+     "says": "Adding a domain leaves every domain of another id as it was.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.syAdd",
+      "Uncode.L9.sy_add_new"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "synthesizer_remove_exact",
+     "full": "Uncode.L9.synthesizer_remove_exact",
+     "says": "Removing takes away exactly the domain of that id.",
+     "uses": [
+      "Uncode.L9.SyDom",
+      "Uncode.L9.syRemove"
+     ]
+    }
+   ],
+   "builds_on": [],
+   "used_by": []
+  },
+  {
+   "id": "L9/transcender",
+   "level": "9",
+   "file": "Uncode/Level9.lean",
+   "title": "transcender",
+   "plain": "Every concept sits above all it builds on, in the lowest layer that allows it;",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "trKeep",
+     "full": "Uncode.L9.trKeep",
+     "says": "The relationships kept: those whose two ends are concepts.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "trDedup",
+     "full": "Uncode.L9.trDedup",
+     "says": "A list without its repeats, the first of each kept.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "trDeps",
+     "full": "Uncode.L9.trDeps",
+     "says": "What `c` builds on: the ends of the builds-on relationships that start at `c`, each once.",
+     "uses": [
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trReady",
+     "full": "Uncode.L9.trReady",
+     "says": "The concepts of `rest` all of whose builds-on are placed.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "trRounds",
+     "full": "Uncode.L9.trRounds",
+     "says": "The rounds: each takes the concepts that are ready, until a round takes nothing.",
+     "uses": [
+      "Uncode.L9.trReady"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trLayers",
+     "full": "Uncode.L9.trLayers",
+     "says": "The layers of the concepts `cs`, the lowest first.",
+     "uses": [
+      "Uncode.L9.trRounds"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trLayered",
+     "full": "Uncode.L9.trLayered",
+     "says": "Whether `c` is in a layer.",
+     "uses": [
+      "Uncode.L9.trLayers"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trUnlayered",
+     "full": "Uncode.L9.trUnlayered",
+     "says": "The concepts that have no layer.",
+     "uses": [
+      "Uncode.L9.trLayered"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_kept_exact",
+     "full": "Uncode.L9.transcender_kept_exact",
+     "says": "A relationship is kept exactly when it was given and both its ends are concepts.",
+     "uses": [
+      "Uncode.L9.trKeep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_dedup_mem",
+     "full": "Uncode.L9.tr_dedup_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_dedup_nodup",
+     "full": "Uncode.L9.tr_dedup_nodup",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_builds_on_exact",
+     "full": "Uncode.L9.transcender_builds_on_exact",
+     "says": "A concept builds on exactly the ends of the relationships that start at it.",
+     "uses": [
+      "Uncode.L9.trDedup",
+      "Uncode.L9.trDeps",
+      "Uncode.L9.tr_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_builds_on_once",
+     "full": "Uncode.L9.transcender_builds_on_once",
+     "says": "What a concept builds on is listed once each.",
+     "uses": [
+      "Uncode.L9.trDeps",
+      "Uncode.L9.tr_dedup_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_builds_on_known",
+     "full": "Uncode.L9.transcender_builds_on_known",
+     "says": "With the kept relationships, a concept that builds on something is a concept, and so is what it builds on: a relationship that names an unknown concept never counts.",
+     "uses": [
+      "Uncode.L9.trDeps",
+      "Uncode.L9.trKeep",
+      "Uncode.L9.transcender_builds_on_exact",
+      "Uncode.L9.transcender_kept_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_ready_mem",
+     "full": "Uncode.L9.tr_ready_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_head",
+     "full": "Uncode.L9.tr_rounds_head",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_lower",
+     "full": "Uncode.L9.tr_rounds_lower",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_ready_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_tight",
+     "full": "Uncode.L9.tr_rounds_tight",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_ready_mem",
+      "Uncode.L9.tr_rounds_head"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_nonempty",
+     "full": "Uncode.L9.tr_rounds_nonempty",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_sub",
+     "full": "Uncode.L9.tr_rounds_sub",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_ready_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_nodup",
+     "full": "Uncode.L9.tr_rounds_nodup",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_rounds_sub"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_filter_lt",
+     "full": "Uncode.L9.tr_filter_lt",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_rounds_stuck",
+     "full": "Uncode.L9.tr_rounds_stuck",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_filter_lt",
+      "Uncode.L9.tr_ready_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_layered_false",
+     "full": "Uncode.L9.tr_layered_false",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trLayers"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_layer_zero",
+     "full": "Uncode.L9.transcender_layer_zero",
+     "says": "A concept that builds on nothing is in layer 0.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.trReady",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_ready_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_layer_zero_only",
+     "full": "Uncode.L9.transcender_layer_zero_only",
+     "says": "Layer 0 holds nothing else: what is in it is a concept that builds on nothing.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.trReady",
+      "Uncode.L9.tr_ready_mem",
+      "Uncode.L9.tr_rounds_head"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_builds_on_lower",
+     "full": "Uncode.L9.transcender_builds_on_lower",
+     "says": "Everything a layered concept builds on is in a lower layer.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.tr_rounds_lower"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_layer_is_tight",
+     "full": "Uncode.L9.transcender_layer_is_tight",
+     "says": "No layer is skipped: a concept above layer 0 builds on something in the layer just below, so it is in the lowest layer that is above all it builds on.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_rounds_tight"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_no_empty_layer",
+     "full": "Uncode.L9.transcender_no_empty_layer",
+     "says": "No layer is empty.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_rounds_nonempty"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_layers_hold_concepts",
+     "full": "Uncode.L9.transcender_layers_hold_concepts",
+     "says": "A layer holds concepts and nothing else.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_rounds_sub"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_layered_once",
+     "full": "Uncode.L9.transcender_layered_once",
+     "says": "No concept is in two layers, or twice in one.",
+     "uses": [
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_rounds_nodup"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_layered_or_not",
+     "full": "Uncode.L9.transcender_layered_or_not",
+     "says": "Every concept is in a layer or among the unlayered, never both.",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trUnlayered"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_unlayered_is_stuck",
+     "full": "Uncode.L9.transcender_unlayered_is_stuck",
+     "says": "A concept with no layer builds on a concept with no layer: it is held back by something, never left out for nothing.",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trLayers",
+      "Uncode.L9.trRounds",
+      "Uncode.L9.trUnlayered",
+      "Uncode.L9.tr_layered_false",
+      "Uncode.L9.tr_rounds_stuck"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_descent",
+     "full": "Uncode.L9.tr_descent",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_not_layered",
+     "full": "Uncode.L9.tr_not_layered",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_layered_false"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_self_has_no_layer",
+     "full": "Uncode.L9.transcender_self_has_no_layer",
+     "says": "A concept that builds on itself has no layer.",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_descent",
+      "Uncode.L9.tr_not_layered",
+      "Uncode.L9.transcender_builds_on_lower"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_pair_has_no_layer",
+     "full": "Uncode.L9.transcender_pair_has_no_layer",
+     "says": "Two concepts that build on each other have no layer.",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_descent",
+      "Uncode.L9.tr_not_layered",
+      "Uncode.L9.transcender_builds_on_lower"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_above_unlayered_has_no_layer",
+     "full": "Uncode.L9.transcender_above_unlayered_has_no_layer",
+     "says": "A concept that builds on a concept with no layer has no layer.",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trLayers",
+      "Uncode.L9.tr_layered_false",
+      "Uncode.L9.tr_not_layered",
+      "Uncode.L9.transcender_builds_on_lower"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_ranked_all_layered",
+     "full": "Uncode.L9.transcender_ranked_all_layered",
+     "says": "When nothing builds in a circle (the concepts can be ranked so that each builds only on concepts of a lower rank), every concept gets a layer.",
+     "uses": [
+      "Uncode.L9.trLayered",
+      "Uncode.L9.trUnlayered",
+      "Uncode.L9.transcender_layered_or_not",
+      "Uncode.L9.transcender_unlayered_is_stuck"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "TrPrim",
+     "full": "Uncode.L9.TrPrim",
+     "says": "A registered primitive: its name, its level and its words (those of its name and tags).",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "trSim",
+     "full": "Uncode.L9.trSim",
+     "says": "The similarity of two lists of words, as a fraction: the words they share over the words they have together; 0 over 1 when there is no word at all.",
+     "uses": [
+      "Uncode.L9.trDedup"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trMore",
+     "full": "Uncode.L9.trMore",
+     "says": "Whether the fraction `x` is more than the fraction `y`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "trBest",
+     "full": "Uncode.L9.trBest",
+     "says": "The primitive most similar to the words `c`, the first registered among equals.",
+     "uses": [
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trSim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trBar",
+     "full": "Uncode.L9.trBar",
+     "says": "Whether a similarity is enough: above nothing and at least the strictness `sn / sd`.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "TrMap",
+     "full": "Uncode.L9.TrMap",
+     "says": "A mapping: the concept, its words and the primitive it maps to.",
+     "uses": [
+      "Uncode.L9.TrPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trMapSim",
+     "full": "Uncode.L9.trMapSim",
+     "says": "The similarity of a mapping.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trSim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trOne",
+     "full": "Uncode.L9.trOne",
+     "says": "The mapping of one concept, when its best primitive is similar enough.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBar",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trSim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trInsert",
+     "full": "Uncode.L9.trInsert",
+     "says": "Insert keeping the similarities going down, after those of the same similarity.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMore"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trMappings",
+     "full": "Uncode.L9.trMappings",
+     "says": "The mappings of the concepts `cs` (each an id and its words), most similar first, equals in the order of the concepts.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trOne"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "trUnmapped",
+     "full": "Uncode.L9.trUnmapped",
+     "says": "The concepts no mapping was found for.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trMappings"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_similarity_bounded",
+     "full": "Uncode.L9.transcender_similarity_bounded",
+     "says": "A similarity is a fraction from 0 to 1.",
+     "uses": [
+      "Uncode.L9.trDedup",
+      "Uncode.L9.trSim"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_nothing_shared",
+     "full": "Uncode.L9.transcender_nothing_shared",
+     "says": "Two lists with no word in common have similarity 0.",
+     "uses": [
+      "Uncode.L9.trDedup",
+      "Uncode.L9.trSim",
+      "Uncode.L9.tr_dedup_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_frac_trans",
+     "full": "Uncode.L9.tr_frac_trans",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_more_false",
+     "full": "Uncode.L9.tr_more_false",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trMore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_le_trans",
+     "full": "Uncode.L9.tr_le_trans",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trMore",
+      "Uncode.L9.tr_frac_trans",
+      "Uncode.L9.tr_more_false"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_more_asymm",
+     "full": "Uncode.L9.tr_more_asymm",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trMore",
+      "Uncode.L9.tr_more_false"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_bar_mono",
+     "full": "Uncode.L9.tr_bar_mono",
+     "says": "",
+     "uses": [
+      "Uncode.L9.trBar",
+      "Uncode.L9.trMore",
+      "Uncode.L9.tr_frac_trans",
+      "Uncode.L9.tr_more_false"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_best_spec",
+     "full": "Uncode.L9.tr_best_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trSim",
+      "Uncode.L9.tr_le_trans",
+      "Uncode.L9.tr_more_asymm",
+      "Uncode.L9.tr_more_false",
+      "Uncode.L9.transcender_similarity_bounded"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_best_none",
+     "full": "Uncode.L9.tr_best_none",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trSim"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_one_some",
+     "full": "Uncode.L9.tr_one_some",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBar",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trOne",
+      "Uncode.L9.trSim"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_insert_perm",
+     "full": "Uncode.L9.tr_insert_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMore"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_fold_perm",
+     "full": "Uncode.L9.tr_fold_perm",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.tr_insert_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_mappings_mem",
+     "full": "Uncode.L9.tr_mappings_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trOne",
+      "Uncode.L9.tr_fold_perm"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_insert_sorted",
+     "full": "Uncode.L9.tr_insert_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trSim",
+      "Uncode.L9.tr_insert_perm",
+      "Uncode.L9.tr_le_trans",
+      "Uncode.L9.tr_more_asymm",
+      "Uncode.L9.transcender_similarity_bounded"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_fold_sorted",
+     "full": "Uncode.L9.tr_fold_sorted",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMore",
+      "Uncode.L9.tr_insert_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_mapping_is_best",
+     "full": "Uncode.L9.transcender_mapping_is_best",
+     "says": "A mapping is for a concept that was given, to a registered primitive, with a similarity that is enough; and no registered primitive is more similar to the concept.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBar",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trOne",
+      "Uncode.L9.trSim",
+      "Uncode.L9.tr_best_spec",
+      "Uncode.L9.tr_mappings_mem",
+      "Uncode.L9.tr_one_some"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_mapped_exact",
+     "full": "Uncode.L9.transcender_mapped_exact",
+     "says": "A concept is mapped exactly when some registered primitive is similar enough to it.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBar",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trOne",
+      "Uncode.L9.trSim",
+      "Uncode.L9.tr_bar_mono",
+      "Uncode.L9.tr_best_none",
+      "Uncode.L9.tr_best_spec",
+      "Uncode.L9.tr_mappings_mem",
+      "Uncode.L9.transcender_mapping_is_best",
+      "Uncode.L9.transcender_similarity_bounded"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_no_primitive_no_mapping",
+     "full": "Uncode.L9.transcender_no_primitive_no_mapping",
+     "says": "With no primitive registered, nothing is mapped.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trOne"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_mappings_ranked",
+     "full": "Uncode.L9.transcender_mappings_ranked",
+     "says": "The mappings come most similar first.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trMore",
+      "Uncode.L9.trOne",
+      "Uncode.L9.tr_fold_sorted"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "tr_found_sub",
+     "full": "Uncode.L9.tr_found_sub",
+     "says": "",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trBar",
+      "Uncode.L9.trBest",
+      "Uncode.L9.trMapSim",
+      "Uncode.L9.trOne",
+      "Uncode.L9.tr_one_some"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_one_mapping_per_concept",
+     "full": "Uncode.L9.transcender_one_mapping_per_concept",
+     "says": "No concept gets two mappings.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trInsert",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trOne",
+      "Uncode.L9.tr_fold_perm",
+      "Uncode.L9.tr_found_sub"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "transcender_unmapped_exact",
+     "full": "Uncode.L9.transcender_unmapped_exact",
+     "says": "The unmapped are exactly the concepts no mapping is for.",
+     "uses": [
+      "Uncode.L9.TrMap",
+      "Uncode.L9.TrPrim",
+      "Uncode.L9.trMappings",
+      "Uncode.L9.trUnmapped"
      ]
     }
    ],

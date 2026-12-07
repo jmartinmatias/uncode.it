@@ -1,77 +1,103 @@
 # SCENARIOS: philosopher
 # HOLDOUT
 
-## S1: Load a system description
-- const phil = createPhilosopher({}); phil.loadSystem({ levels: [...], primitives: [...], dependencies: [...], rules: [...], dimensions: [...] }); no error thrown
+Rewritten on 8 Dec 2026 with the spec. `P(name, level, deps)` is a primitive, `R(name, appliesTo)` a rule. "The sample" is the system of P("identity", 0, []) marked essential, P("compose", 0, []), P("pipe", 1, ["identity","compose"]), P("map", 1, ["identity","compose"]), P("filter", 1, ["identity"]), P("router", 2, ["pipe"]), P("pipeline", 2, ["map"]), P("orphan", 3, []), with the rules R("no-orphans", ["orphan"]) and R("valid-deps", ["ghost"]).
 
-## S2: Load null system throws
-- phil.loadSystem(null) throws error about null/undefined system description
+## S1: Load a system
+- phil.loadSystem(the sample): status() has loaded true, primitives 8, rules 2; `system:loaded` is emitted once
 
-## S3: Load system missing levels throws
-- phil.loadSystem({ primitives: [] }) throws error about missing levels
+## S2: Nothing works before a system is loaded
+- On a new philosopher generateQuestions(), simulateRemoval("a"), simulateMerge("a","b"), simulateRestructure("a",1) and propose("t",[removal of "a"]) all refuse; status().proposals is 0
 
-## S4: Reload system replaces previous
-- phil.loadSystem(systemV1); phil.loadSystem(systemV2); internal state reflects systemV2 only
+## S3: What is no system is refused
+- loadSystem refuses a name "" or "   ", a primitive named "", two primitives named "a", and a level of -1, 1.5 or NaN; after a refused load the system loaded before is still the one loaded
 
-## S5: Question without loaded system throws
-- const phil = createPhilosopher({}); phil.question("levels") throws error about no system loaded
+## S4: A reload replaces the system
+- Load [P("a",0,[]), P("b",1,["a"])], then [P("c",0,[])]: simulateRemoval("a") refuses; simulateRemoval("c").affected is []
 
-## S6: Question generates questions about levels
-- phil.loadSystem(system); const qs = await phil.question("levels"); qs.length > 0; qs.every(q => q.aspect === "levels"); qs.length <= 10 (default questionBreadth)
+## S5: The philosopher keeps its own copy
+- Load a system, then empty the caller's own list of primitives: simulateRemoval still answers from the system as it was loaded
 
-## S7: Question types span multiple categories
-- const qs = await phil.question("hierarchy"); const types = new Set(qs.map(q => q.type)); types.size >= 2 (at least two different question types)
+## S6: A removal follows the dependents, nearest first
+- The sample; simulateRemoval("identity"): affected ["pipe","map","filter","router","pipeline"], cascadeDepth 2, brokenDependencies 3, impact "critical" (5 of 8)
 
-## S8: Question respects questionBreadth
-- const phil = createPhilosopher({ questionBreadth: 3 }); const qs = await phil.question("dimensions"); qs.length <= 3
+## S7: A leaf removal affects nothing
+- The sample; simulateRemoval("orphan"): affected [], cascadeDepth 0, impact "none"
 
-## S9: Simulate removal of a critical primitive
-- Load system where "curry" at L0 is depended on by 15 primitives. simulate({ action: "remove", targets: ["curry"] }). result.impact.cascadeAffected.length >= 10; result.viability < 0.5
+## S8: The cascade stops at the depth
+- A chain n0, n1 depending on n0, n2 on n1, up to n29: simulateRemoval("n0").affected is ["n1","n2","n3","n4","n5"]; with maxSimulationDepth 2 it is ["n1","n2"]; with maxSimulationDepth 0 it is as with 5
 
-## S10: Simulate removal of a leaf primitive
-- Load system where "legacy-util" has 0 dependents. simulate({ action: "remove", targets: ["legacy-util"] }). result.impact.cascadeAffected.length === 0; result.viability > 0.8
+## S9: The target is never among the affected
+- [P("a",0,["b","a"]), P("b",0,["a"]), P("c",1,["b"])]: simulateRemoval("a").affected is ["b","c"]
 
-## S11: Simulate merge of two primitives
-- simulate({ action: "merge", targets: ["validator", "sanitizer"] }). result.sideEffects.length >= 1; result.impact.directlyAffected includes both targets
+## S10: The impact is the share of the system
+- [P("a",0,[]), P("b",1,["a"])]: simulateRemoval("a").impact is "high" (1 of 2). Of 10 primitives, 1 or 2 affected is "medium", 3 to 5 "high", 6 or more "critical"; 1 of 11 is "low"
 
-## S12: Simulate with non-existent target throws
-- simulate({ action: "remove", targets: ["nonexistent"] }) throws error about target not found
+## S11: Unknown names are refused and nothing is kept
+- The sample; simulateRemoval("ghost"), simulateMerge("pipe","ghost"), simulateRestructure("ghost",1) refuse; simulations() is []
 
-## S13: Simulate without loaded system throws
-- const phil = createPhilosopher({}); phil.simulate({ action: "remove", targets: ["x"] }) throws error about no system loaded
+## S12: A merge names who refers to the two
+- The sample; simulateMerge("pipe","map"): affected ["router","pipeline"], dependsOn ["identity","compose"], eliminatedDependencies 0, mergedName "pipe-map", impact "medium" (2 of 8)
 
-## S14: Simulate move across levels
-- simulate({ action: "move", targets: ["monitor"], parameters: { fromLevel: 3, toLevel: 4 } }). result.sideEffects includes any level-order violations
+## S13: A merge touches no one further down
+- [P("a",0,[]), P("b",1,["a"]), P("c",2,["b"]), P("d",3,["c"])]: simulateMerge("a","b") has affected ["c"], dependsOn [], eliminatedDependencies 1
 
-## S15: Simulate add new primitive
-- simulate({ action: "add", targets: ["new-primitive"], parameters: { level: 2, dependsOn: ["compose", "pipe"] } }). result.viability > 0; result.impact.directlyAffected includes "new-primitive"
+## S14: A primitive is not merged with itself
+- The sample; simulateMerge("pipe","pipe") refuses
 
-## S16: Propose restructuring with sufficient evidence
-- phil.loadSystem(system); run simulations and gather evidence. phil.propose(restructuring) with 5+ evidence items. result.recommendation is one of 'proceed', 'defer', 'reject'; result.reasoning is non-empty
+## S15: A merge is the same either way round
+- The sample plus P("x", 2, ["pipe","map","orphan"]): simulateMerge("pipe","x") and simulateMerge("x","pipe") have the same affected, the same names in dependsOn and the same eliminatedDependencies
 
-## S17: Propose restructuring with insufficient evidence throws
-- createPhilosopher({ evidenceRequired: 10 }); phil.propose(restructuring) with 3 evidence items throws error about insufficient evidence
+## S16: A move below what it depends on
+- The sample; simulateRestructure("router", 1): affected ["pipe"], impact "high", fromLevel 2, toLevel 1. simulateRestructure("pipe", 0).affected is ["identity","compose"]
 
-## S18: Proposal recommendation based on viability
-- Restructuring where all changes have viability > 0.7 and low impact. proposal.recommendation === 'proceed'
+## S17: A move above what depends on it
+- The sample; simulateRestructure("pipe", 2).affected is ["router"]; simulateRestructure("pipe", 1).affected is []
 
-## S19: questions() returns all questions sorted correctly
-- phil.question("levels"); phil.question("dimensions"); all questions returned, sorted by depth ('existential' first) then createdAt descending
+## S18: A clean move is low, no move is none
+- The sample; simulateRestructure("orphan", 0).impact is "low"; simulateRestructure("orphan", 3).impact is "none"
 
-## S20: simulations() sorted by viability descending
-- Run simulate() for high-viability and low-viability hypotheses. phil.simulations()[0].viability >= phil.simulations()[1].viability
+## S19: A move lists the rules about the primitive
+- The sample; simulateRestructure("orphan", 1).rules is ["no-orphans"]
 
-## S21: proposals() sorted by recommendation then createdAt
-- Generate a 'reject' proposal and a 'proceed' proposal. phil.proposals()[0].recommendation === 'proceed'
+## S20: A level that is no whole number is refused
+- The sample; simulateRestructure("pipe", -1), ("pipe", 1.5) and ("pipe", NaN) refuse
 
-## S22: question:raised event fires for each question
-- let count = 0; phil.on("question:raised", () => count++); await phil.question("levels"); count === phil.questions().length
+## S21: The five kinds of question
+- The sample plus P("lost", 2, ["ghost"]), maxQuestions 50; generateQuestions() asks: foundation for identity (weight 5), compose (4), pipe (1), map (1); necessity for filter, router, pipeline, orphan, lost; redundancy for pipe with map (weight 2); missing for lost and "ghost"; coherence for valid-deps and "ghost"
 
-## S23: simulation:started and simulation:complete events fire
-- let events = []; phil.on("simulation:started", () => events.push("started")); phil.on("simulation:complete", () => events.push("complete")); await phil.simulate(hyp); events[0] === "started"; events[1] === "complete"
+## S22: An essential primitive is not asked whether it is necessary
+- [P("a",0,[]) marked essential, P("b",0,[])]: the only question is necessity for "b"
 
-## S24: destroy() clears all state
-- phil.loadSystem(system); phil.question("levels"); phil.destroy(); phil.questions() throws (destroyed)
+## S23: The budget
+- One primitive "r" and 40 that depend on it: generateQuestions() gives 10 questions, the first being foundation for "r" with weight 40; with maxQuestions 3 it gives 3
 
-## S25: destroy() on destroyed philosopher throws
-- phil.destroy(); phil.destroy() throws error
+## S24: Heaviest first, one weight in order
+- The sample with maxQuestions 4: foundation identity, foundation compose, redundancy pipe, foundation pipe
+
+## S25: Asking twice does not pile the questions up
+- generateQuestions() twice: questions() equals the answer of the second call, and a pair is asked about once
+
+## S26: A missing dependency weighs what rests on it
+- [P("a",0,["ghost","ghost"]), P("b",1,["a"]), P("c",2,["b"])]: the first question is missing for "a" and "ghost" with weight 3, the second foundation for "a" with weight 2
+
+## S27: A proposal is as bad as its worst change
+- The sample; propose("tidy", [removal of "orphan", merge of "pipe" and "map", restructure of "orphan" to 0]): id "proposal-1", simulations with impacts none, medium, low; impact "medium"; recommendation "defer"; simulations() has those three
+
+## S28: The recommendation follows the impact
+- One change each: removal of "orphan" gives "proceed"; restructure of "orphan" to 1 "proceed"; merge of "pipe" and "map" "defer"; restructure of "router" to 0 "reject"; removal of "identity" "reject"
+
+## S29: A proposal that cannot be made keeps nothing
+- propose("t", []) refuses; so do a list with a removal of "ghost" after a good change, a merge of "pipe" with "pipe", a restructure to -1, a change of unknown kind, and a title "" or "   ". Afterwards simulations() and proposals() are []
+
+## S30: Proposals are numbered in each philosopher
+- Two philosophers each make one proposal: both have id "proposal-1"
+
+## S31: Events
+- `question:generated` once for each question asked; `simulation:complete` once for each simulation, also those of a proposal; `proposal:created` after them
+
+## S32: Listeners
+- A listener that throws does not stop the next one or the call; one unsubscribe called twice leaves another subscription of the same function in place
+
+## S33: destroy() forgets everything
+- After questions, a simulation and a proposal, destroy(): status() is as new, simulateRemoval refuses, the listeners are gone; after a new loadSystem the next proposal is "proposal-2"

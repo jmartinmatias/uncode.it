@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-133 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+141 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -140,3 +140,11 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 547 | governor | Python, Go | A check that raised, or answered something that was no violation, stopped the audit, which then reported nothing at all. Such a check is now a finding of severity error and the audit goes on (Go recovers a panic the same way). | Spec silent; one bad rule must not hide the others' findings. |
 | 548 | governor | Python, Go | A change that reached nothing was kept, counted and announced as a cascade in Python, not in TypeScript; Go counted and announced no cascade at all. A cascade is counted and announced only when it reaches something, in all three. | Spec silent. |
 | 549 | governor | Python, TypeScript | A cascade depth below zero reached nothing in Python and TypeScript and meant 3 in Go; 1.5 failed in Python at the first cascade and was 1 in TypeScript. A depth that is not a whole number of 0 or more is the default, 3, in all three (Go's options cannot refuse). | Spec silent. |
+| 559 | transcender | Python | A primitive could be registered twice, relationships to unknown concepts counted silently, and there was no `destroy`. The second registration is refused, such a relationship is dropped and listed in `dropped`, and `destroy` is added. | Spec silent. |
+| 560 | transcender | TypeScript | A threshold that was not a number silently mapped nothing. A strictness that is not a number from 0 to 1 counts as 0.3 in all three. | Spec silent. |
+| 561 | transcender | Python, TypeScript, Go | The three cut a text into words differently. Only A to Z are folded and only ASCII characters that are no letter or digit end a word; a similarity of zero never maps, even at strictness 0; `destroy` twice does nothing. | Spec silent. |
+| 569 | synthesizer | TypeScript | A snapshot cap that was not a number kept all 60 snapshots; a threshold that was not a number found nothing. A setting that makes no sense counts as the default. | Spec silent. |
+| 570 | synthesizer | TypeScript | The synthesizer kept the caller's own object, so a later change by the caller changed its answers. It keeps a copy. | Spec silent. |
+| 572 | synthesizer | Python, TypeScript, Go | Scores were floating-point and rounded differently in each language. Scores are whole thousandths, and the share of connections is one ratio (the sum of the smaller counts over the sum of the larger), so it is exact. | Spec silent. |
+| 574 | synthesizer | Python, TypeScript, Go | A mapping did not say whether the relationships are carried over. It now gives `preserved` and `exact`, the pattern file's test of an isomorphism. Python loses its tags, its exact, partial and analogical classes, its asymmetry gaps and its quality tiers, which only it had. | Spec silent. |
+| 593 | philosopher | Python, TypeScript, Go | Choices made where the three differed or the spec said nothing, all written in the spec: impact lines in whole numbers; a dependency on something not in the system is allowed and asked about; a dependency on the same level counts as a violation; the changes of a proposal are simulated one by one and a proposal with a bad change keeps nothing; five kinds of question with their weights; depth 5 by default, 0 meaning the default; Python's status lifecycle is dropped. | Spec silent. |

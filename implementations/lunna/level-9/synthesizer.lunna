@@ -1,0 +1,68 @@
+# synthesizer: for two domains, each primitive of the first in turn takes the best scoring primitive
+# of the second that is still free, when that score reaches the threshold and is above zero; a
+# primitive left without a partner is a gap; a mapped pair gives a fusion or a bridge by its score
+# and a gap a transposition; of those novel enough the most novel are kept, up to a cap. This is the
+# model the Lean proofs use (synthesizer section of Level9.lean): names, properties and relationship
+# types are numbers, and scores are whole thousandths.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn idiv(a, b) = (a - a % b) / b
+fn mx(a, b) = if a > b then a else b
+fn mn(a, b) = if a < b then a else b
+fn nat(n) = if n < 0 then 0 - n else n
+fn shared(a, b) = len(filter(a, x => in_list(b, x)))
+fn union(a, b) = len(a) + len(filter(b, x => in_list(a, x) == false))
+fn out_of(rels, p, k) = len(filter(rels, r => r.src == p && r.kind == k))
+fn into(rels, p, k) = len(filter(rels, r => r.tgt == p && r.kind == k))
+fn kinds(ra, rb) = dedup(map(ra + rb, r => r.kind))
+fn conn_min(ra, rb, pa, pb) = fold(kinds(ra, rb), 0, (s, k) => s + mn(out_of(ra, pa, k), out_of(rb, pb, k)) + mn(into(ra, pa, k), into(rb, pb, k)))
+fn conn_max(ra, rb, pa, pb) = fold(kinds(ra, rb), 0, (s, k) => s + mx(out_of(ra, pa, k), out_of(rb, pb, k)) + mx(into(ra, pa, k), into(rb, pb, k)))
+fn score(s, u, m, bm) = idiv(2000 * (6 * s * mx(bm, 1) + 4 * m * mx(u, 1)) + 10 * mx(u, 1) * mx(bm, 1), 2 * 10 * mx(u, 1) * mx(bm, 1))
+fn sim(a, b, pa, pb) = score(shared(pa.props, pb.props), union(pa.props, pb.props), conn_min(a.rels, b.rels, pa.name, pb.name), conn_max(a.rels, b.rels, pa.name, pb.name))
+fn ok(th, k) = k >= th && k > 0
+fn pick(a, b, x, th, free) = fold(free, {found: false, k: 0, p: nothing}, (best, y) => let k = sim(a, b, x, y) in if ok(th, k) && (best.found == false || k > best.k) then {found: true, k: k, p: y} else best)
+fn iso(th, a, b) = fold(a.prims, {free: b.prims, out: []}, (st, x) => let c = pick(a, b, x, th, st.free) in if c.found then {free: filter(st.free, y => y.name != c.p.name), out: st.out + [{a: x.name, b: c.p.name, sim: c.k}]} else st).out
+fn gaps_a(m, prims) = filter(map(prims, p => p.name), n => any(m, q => q.a == n) == false)
+fn gaps_b(m, prims) = filter(map(prims, p => p.name), n => any(m, q => q.b == n) == false)
+fn img(m, n) = fold(m, {found: false, v: 0}, (r, q) => if r.found == false && q.a == n then {found: true, v: q.b} else r)
+fn pre(m, n) = fold(m, {found: false, v: 0}, (r, q) => if r.found == false && q.b == n then {found: true, v: q.a} else r)
+fn carried(m, rb, r) = img(m, r.src).found && img(m, r.tgt).found && in_list(rb, {kind: r.kind, src: img(m, r.src).v, tgt: img(m, r.tgt).v})
+fn back(m, ra, r) = pre(m, r.src).found && pre(m, r.tgt).found && in_list(ra, {kind: r.kind, src: pre(m, r.src).v, tgt: pre(m, r.tgt).v})
+fn exact(m, a, b) = gaps_a(m, a.prims) == [] && gaps_b(m, b.prims) == [] && all(a.rels, r => carried(m, b.rels, r)) && all(b.rels, r => back(m, a.rels, r))
+fn of_pair(da, db, p) = if p.sim >= 500 then [{a: p.a, b: p.b, feasibility: idiv(p.sim + 1001, 2), kind: "fusion", novelty: 1000 - idiv(p.sim, 2), src: da, tgt: db, utility: p.sim}] else if p.sim > 200 then [{a: p.a, b: p.b, feasibility: p.sim + 300, kind: "bridge", novelty: 1200 - p.sim, src: da, tgt: db, utility: 500 + idiv(3 * p.sim + 5, 10)}] else []
+fn of_gap(src, tgt, n) = {a: n, b: nothing, feasibility: 500, kind: "transpose", novelty: 800, src: src, tgt: tgt, utility: 600}
+fn cands(th, a, b) = let m = iso(th, a, b) in fold(m, [], (acc, p) => acc + of_pair(a.id, b.id, p)) + map(gaps_a(m, a.prims), n => of_gap(a.id, b.id, n)) + map(gaps_b(m, b.prims), n => of_gap(b.id, a.id, n))
+fn insert(x, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && x.novelty > y.novelty then {out: a.out + [x, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [x]
+fn take(xs, n) = map(range(mn(n, len(xs))), i => nth(xs, i))
+fn keep(nv, cap, cs) = take(fold(filter(cs, x => x.novelty >= nv), [], (acc, x) => insert(x, acc)), cap)
+fn retain(cap, xs, x) = let all_of = xs + [x] in map(range(mn(cap, len(all_of))), i => nth(all_of, len(all_of) - mn(cap, len(all_of)) + i))
+fn add(doms, d) = if any(doms, x => x.id == d.id) then map(doms, x => if x.id == d.id then d else x) else doms + [d]
+fn remove(doms, id) = filter(doms, x => x.id != id)
+fn prim_of(y, k) = {name: k + 1, props: dedup(map(range(idiv(y, 7) % 4), j => (idiv(y, 11) + j * 3 + k) % 4))}
+fn dom(id, y) = let n = y % 5 in {id: id, prims: map(range(n), k => prim_of(y + k * 40503, k)), rels: if n == 0 then [] else dedup(map(range(idiv(y, 5) % 5), j => {kind: (idiv(y, 3) + j) % 2, src: (idiv(y, 13) + j * 5) % n + 1, tgt: (idiv(y, 17) + j * 3) % n + 1}))}
+fn first(seed) = dom(1, nat(seed) * 2654435761 % 1000003)
+fn second(seed) = dom(2, (nat(seed) * 40503 + 77) % 1000033)
+fn level(k) = nth([0, 100, 300, 500], nat(k) % 4)
+fn music() = {id: 1, prims: [{name: 1, props: [1, 2, 3]}, {name: 2, props: [4, 5, 3]}, {name: 3, props: [1, 6, 7]}], rels: [{kind: 1, src: 1, tgt: 2}, {kind: 2, src: 3, tgt: 1}]}
+fn cooking() = {id: 2, prims: [{name: 11, props: [2, 1, 8]}, {name: 12, props: [5, 4, 9]}, {name: 13, props: [1, 6, 10]}], rels: [{kind: 1, src: 11, tgt: 12}, {kind: 2, src: 13, tgt: 11}]}
+fn left() = {id: 3, prims: [{name: 1, props: [1, 2]}, {name: 2, props: [3, 4]}, {name: 3, props: [9]}], rels: []}
+fn right() = {id: 4, prims: [{name: 4, props: [1, 2]}, {name: 5, props: [3, 4, 5]}], rels: []}
+
+test "the worked example" = let m = iso(300, music(), cooking()) in m == [{a: 1, b: 11, sim: 700}, {a: 2, b: 12, sim: 700}, {a: 3, b: 13, sim: 700}] && exact(m, music(), cooking()) && map(keep(200, 20, cands(300, music(), cooking())), q => [q.kind, q.novelty, q.utility, q.feasibility]) == [["fusion", 650, 700, 850], ["fusion", 650, 700, 850], ["fusion", 650, 700, 850]]
+test "a fusion, a bridge and a gap" = map(keep(200, 20, cands(300, left(), right())), q => [q.kind, q.novelty]) == [["bridge", 800], ["transpose", 800], ["fusion", 700]] && map(keep(200, 2, cands(300, left(), right())), q => q.kind) == ["bridge", "transpose"] && keep(801, 20, cands(300, left(), right())) == []
+test "snapshots and domains" = retain(3, [1, 2, 3], 4) == [2, 3, 4] && retain(5, [1], 2) == [1, 2] && map(add([music(), cooking()], {id: 1, prims: [], rels: []}), d => len(d.prims)) == [0, 3] && map(remove([music(), cooking()], 1), d => d.id) == [2]
+law similarity_in_range(seed: Int) = let a = first(seed) in let b = second(seed) in all(a.prims, x => all(b.prims, y => sim(a, b, x, y) >= 0 && sim(a, b, x, y) <= 1000)) proved "synthesizer_similarity_in_range"
+law pick_is_best(seed: Int, k: Int) = let a = first(seed) in let b = second(seed) in let th = level(k) in all(a.prims, x => let c = pick(a, b, x, th, b.prims) in if c.found then ok(th, c.k) && c.k == sim(a, b, x, c.p) && all(b.prims, y => sim(a, b, x, y) <= c.k) else all(b.prims, y => ok(th, sim(a, b, x, y)) == false)) proved "synthesizer_pick_is_best"
+law mapping_within(seed: Int, k: Int) = let a = first(seed) in let b = second(seed) in let th = level(k) in all(iso(th, a, b), p => ok(th, p.sim) && any(a.prims, x => x.name == p.a && any(b.prims, y => y.name == p.b && sim(a, b, x, y) == p.sim))) proved "synthesizer_mapping_within"
+law mapping_one_to_one(seed: Int, k: Int) = let m = iso(level(k), first(seed), second(seed)) in all(m, p => len(filter(m, q => q.a == p.a)) == 1 && len(filter(m, q => q.b == p.b)) == 1) proved "synthesizer_mapping_one_to_one_right"
+law leftovers_cannot_pair(seed: Int, k: Int) = let a = first(seed) in let b = second(seed) in let th = level(k) in let m = iso(th, a, b) in all(a.prims, x => in_list(gaps_a(m, a.prims), x.name) == false || all(b.prims, y => in_list(gaps_b(m, b.prims), y.name) == false || ok(th, sim(a, b, x, y)) == false)) proved "synthesizer_leftovers_cannot_pair"
+law mapped_or_gap(seed: Int, k: Int) = let a = first(seed) in let b = second(seed) in let m = iso(level(k), a, b) in all(a.prims, x => in_list(gaps_a(m, a.prims), x.name) != any(m, q => q.a == x.name)) && all(b.prims, y => in_list(gaps_b(m, b.prims), y.name) != any(m, q => q.b == y.name)) proved "synthesizer_mapped_or_gap"
+law exact_is_isomorphism(seed: Int, k: Int) = let a = first(seed) in let b = second(seed) in let m = iso(level(k), a, b) in exact(m, a, b) == false || len(m) == len(a.prims) && len(m) == len(b.prims) && all(a.rels, r => in_list(b.rels, {kind: r.kind, src: img(m, r.src).v, tgt: img(m, r.tgt).v})) && all(b.rels, r => in_list(a.rels, {kind: r.kind, src: pre(m, r.src).v, tgt: pre(m, r.tgt).v})) proved "synthesizer_exact_is_isomorphism"
+law kind_by_score(k: Int) = let s = nat(k) % 1001 in let made = of_pair(1, 2, {a: 1, b: 2, sim: s}) in if s >= 500 then len(made) == 1 && nth(made, 0).kind == "fusion" else if s > 200 then len(made) == 1 && nth(made, 0).kind == "bridge" else made == [] proved "synthesizer_kind_by_score"
+law scores_in_range(k: Int) = all(of_pair(1, 2, {a: 1, b: 2, sim: nat(k) % 1001}), q => q.novelty >= 500 && q.novelty <= 1000 && q.utility >= 0 && q.utility <= 1000 && q.feasibility >= 0 && q.feasibility <= 1000) proved "synthesizer_scores_in_range"
+law abstractions_ranked(seed: Int, k: Int) = let kept = keep(nth([200, 700, 800, 801], nat(seed) % 4), nat(k) % 6, cands(level(k), first(seed), second(seed))) in all(range(len(kept)), i => i == 0 || nth(kept, i - 1).novelty >= nth(kept, i).novelty) && len(kept) <= nat(k) % 6 proved "synthesizer_abstractions_ranked"
+law most_novel_kept(seed: Int, k: Int) = let nv = nth([200, 700, 800, 801], nat(seed) % 4) in let cs = cands(level(k), first(seed), second(seed)) in let kept = keep(nv, nat(k) % 6, cs) in all(kept, q => in_list(cs, q) && q.novelty >= nv) && all(cs, x => x.novelty < nv || in_list(kept, x) || all(kept, y => x.novelty <= y.novelty)) && (len(cs) > nat(k) % 6 || all(cs, x => x.novelty < nv || in_list(kept, x))) proved "synthesizer_most_novel_kept"
+law snapshots_are_newest(n: Int, k: Int) = let xs = range(nat(n) % 7) in let cap = nat(k) % 5 + 1 in let kept = retain(cap, xs, 99) in len(kept) <= cap && nth(kept, len(kept) - 1) == 99 && all(range(len(kept)), i => nth(kept, i) == nth(xs + [99], len(xs) + 1 - len(kept) + i)) proved "synthesizer_snapshots_are_newest"
+law add_overwrites(seed: Int, k: Int) = let doms = [first(seed), second(seed), dom(3, nat(k) % 1009)] in let d = {id: nat(k) % 5 + 1, prims: [{name: 77, props: []}], rels: []} in let after = add(doms, d) in len(filter(after, x => x.id == d.id)) == 1 && in_list(after, d) && all(doms, x => x.id == d.id || in_list(after, x)) && all(after, x => x.id == d.id || in_list(doms, x)) && (any(doms, x => x.id == d.id) == false || map(after, x => x.id) == map(doms, x => x.id)) proved "synthesizer_add_overwrites"
+law remove_exact(seed: Int, k: Int) = let doms = [first(seed), second(seed), dom(3, nat(k) % 1009)] in let id = nat(k) % 5 + 1 in let after = remove(doms, id) in all(doms, x => in_list(after, x) == (x.id != id)) && all(after, x => in_list(doms, x)) proved "synthesizer_remove_exact"

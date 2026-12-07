@@ -1,14 +1,24 @@
 """
 philosopher -- Level 9 Primitive
 
-Foundation questioning engine. Loads a system description (hierarchy,
-primitives, dependencies, rules). Generates questions about structural
-aspects. Runs what-if simulations (removal, merge, restructuring).
-Produces proposals with impact analysis.
+Questions the structure of a system and shows what a change to it would do. It is given a
+description of a system (primitives, what each depends on, rules), asks the questions that weigh
+most, simulates a removal, a merge or a move to another level without changing anything, and makes
+proposals that carry their simulations and a recommendation.
 
-Composes from L8: governor (rule analysis), observer (pattern analysis)
-Composes from L6: council (proposal evaluation)
-Composes from L4: event-bus (philosophy events)
+The rules are proved in Lean on a small model (proofs/lean/Uncode/Level9.lean, `philosopher_*`) and
+this code is compared with those definitions by scripts/philosopher_diff.py.
+
+Until 8 Dec 2026 the three languages held three designs under this name. This one and the
+TypeScript one had the same shape (load a system, generate questions, simulate a removal, a merge
+and a restructure, propose), so that shape is now the design in every language. What changed here:
+the graph is each primitive's `depends_on` alone (the `dependents` field a caller had to keep in
+step is gone), the cascade comes in one fixed order, questions are ranked and kept to a budget, a
+merge names the primitives that refer to the two and no others, and a proposal is made from changes
+and carries a recommendation (the draft, analyzed, accepted, rejected statuses, which any call
+could overwrite, are gone: who decides is downstream).
+
+Composes from L8: governor (the rules), observer (what depends on what)
 """
 
 from __future__ import annotations
@@ -17,19 +27,18 @@ import logging
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 
 # -- Types -------------------------------------------------------------------
 
 class QuestionKind(Enum):
-    """Classification of a philosophical question."""
-    NECESSITY = 'necessity'
-    SUFFICIENCY = 'sufficiency'
-    DEPENDENCY = 'dependency'
-    REDUNDANCY = 'redundancy'
-    COMPLETENESS = 'completeness'
-    COHERENCE = 'coherence'
+    """What a question is about."""
+    FOUNDATION = 'foundation'    # what rests on this primitive
+    NECESSITY = 'necessity'      # nothing depends on this primitive
+    REDUNDANCY = 'redundancy'    # two primitives of one level share dependencies
+    MISSING = 'missing'          # a dependency that is not in the system
+    COHERENCE = 'coherence'      # a rule about a primitive that is not in the system
 
 
 class SimulationKind(Enum):
@@ -37,11 +46,10 @@ class SimulationKind(Enum):
     REMOVAL = 'removal'
     MERGE = 'merge'
     RESTRUCTURE = 'restructure'
-    ADDITION = 'addition'
 
 
 class ImpactLevel(Enum):
-    """Impact level of a change."""
+    """How much of the system a change touches, least first."""
     NONE = 'none'
     LOW = 'low'
     MEDIUM = 'medium'
@@ -49,165 +57,237 @@ class ImpactLevel(Enum):
     CRITICAL = 'critical'
 
 
-class ProposalStatus(Enum):
-    """Status of a philosophy proposal."""
-    DRAFT = 'draft'
-    ANALYZED = 'analyzed'
-    ACCEPTED = 'accepted'
-    REJECTED = 'rejected'
+class Recommendation(Enum):
+    """What the philosopher says of a proposal."""
+    PROCEED = 'proceed'
+    DEFER = 'defer'
+    REJECT = 'reject'
+
+
+_IMPACTS: Tuple[ImpactLevel, ...] = (
+    ImpactLevel.NONE, ImpactLevel.LOW, ImpactLevel.MEDIUM, ImpactLevel.HIGH, ImpactLevel.CRITICAL,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class SystemPrimitive:
-    """A primitive within the system description."""
+    """A primitive of the system: its name, its level and the names it depends on."""
     name: str
     level: int
-    dependencies: Tuple[str, ...] = ()
-    dependents: Tuple[str, ...] = ()
+    depends_on: Tuple[str, ...] = ()
     tags: Tuple[str, ...] = ()
     essential: bool = False
+    description: str = ''
 
 
 @dataclass(frozen=True, slots=True)
 class SystemRule:
-    """A rule or constraint in the system."""
+    """A rule of the system and the primitives it is about."""
     name: str
-    description: str
+    description: str = ''
     applies_to: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class SystemDescription:
-    """Complete system description for philosophical analysis."""
+    """The system the philosopher looks at."""
     name: str
     primitives: Tuple[SystemPrimitive, ...] = ()
     rules: Tuple[SystemRule, ...] = ()
-    levels: int = 0
 
 
 @dataclass(frozen=True, slots=True)
 class Question:
-    """A philosophical question about the system."""
+    """A question about the system. `weight` is what ranks it; `other` is the second name the
+    question is about (the other primitive, the missing name), or ''."""
     kind: QuestionKind
-    text: str
     target: str
-    context: str = ''
-    depth: int = 0
+    other: str
+    weight: int
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
-class SimulationEffect:
-    """An effect observed during a what-if simulation."""
-    primitive: str
-    description: str
-    impact: ImpactLevel
-
-
-@dataclass(frozen=True, slots=True)
-class SimulationResult:
-    """Result of a what-if simulation."""
+class Simulation:
+    """What a change would do. `affected` is, for a removal, the primitives that rest on the target;
+    for a merge, the primitives that refer to one of the two; for a restructure, the primitives
+    whose level order the move breaks. The other fields are filled for their kind only."""
     kind: SimulationKind
     target: str
-    effects: Tuple[SimulationEffect, ...] = ()
-    overall_impact: ImpactLevel = ImpactLevel.NONE
+    affected: Tuple[str, ...] = ()
+    impact: ImpactLevel = ImpactLevel.NONE
     description: str = ''
+    # removal
+    cascade_depth: int = 0
+    broken_dependencies: int = 0
+    # merge
+    other: str = ''
+    merged_name: str = ''
+    depends_on: Tuple[str, ...] = ()
+    eliminated_dependencies: int = 0
+    # restructure
+    from_level: int = 0
+    to_level: int = 0
+    rules: Tuple[str, ...] = ()
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
+class Change:
+    """One change of a proposal. `kind` is 'removal', 'merge' or 'restructure' (or a
+    SimulationKind); `other` is the second primitive of a merge; `to_level` the level of a
+    restructure."""
+    kind: Any
+    target: str
+    other: str = ''
+    to_level: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class Proposal:
-    """A proposal with impact analysis."""
+    """A proposal: its changes, the simulation of each, the worst impact among them and what the
+    philosopher recommends."""
     id: str
     title: str
-    description: str
-    simulation: SimulationResult
-    status: ProposalStatus = ProposalStatus.DRAFT
-    benefits: Tuple[str, ...] = ()
-    risks: Tuple[str, ...] = ()
+    changes: Tuple[Change, ...]
+    simulations: Tuple[Simulation, ...]
+    impact: ImpactLevel
+    recommendation: Recommendation
+    description: str = ''
     created_at: float = 0.0
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class PhilosopherStatus:
-    """Current status of the philosopher."""
+    """The counts."""
     system_loaded: bool = False
-    questions_generated: int = 0
-    simulations_run: int = 0
-    proposals_created: int = 0
+    system_name: str = ''
+    primitives: int = 0
+    rules: int = 0
+    questions: int = 0
+    simulations: int = 0
+    proposals: int = 0
 
 
 @dataclass
 class PhilosopherConfig:
-    """Configuration for the philosopher."""
-    max_question_depth: int = 3
-    cascade_depth_limit: int = 10
-    impact_threshold: float = 0.3
+    """`max_simulation_depth`: how many steps of dependents a simulation follows (default 5).
+    `max_questions`: how many questions are asked at most (default 10). A value that is not a whole
+    number of 1 or more counts as the default."""
+    max_simulation_depth: Any = 5
+    max_questions: Any = 10
 
 
-# -- Helpers -----------------------------------------------------------------
+# -- The model (Level9.lean) -------------------------------------------------
 
-_proposal_counter: int = 0
-
-
-def _next_proposal_id() -> str:
-    """Generate a unique proposal ID."""
-    global _proposal_counter
-    _proposal_counter += 1
-    return f'phil-{_proposal_counter:04d}'
+def _whole(value: Any, least: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
-def _build_dep_graph(
-    primitives: Tuple[SystemPrimitive, ...],
-) -> Dict[str, Set[str]]:
-    """Build dependency graph: name -> set of names it depends on."""
-    return {p.name: set(p.dependencies) for p in primitives}
+def _distinct(names: Sequence[str]) -> List[str]:
+    out: List[str] = []
+    for n in names:
+        if n not in out:
+            out.append(n)
+    return out
 
 
-def _build_dependent_graph(
-    primitives: Tuple[SystemPrimitive, ...],
-) -> Dict[str, Set[str]]:
-    """Build reverse dependency graph: name -> set of dependents."""
-    graph: Dict[str, Set[str]] = {p.name: set() for p in primitives}
-    for p in primitives:
-        for dep in p.dependencies:
-            graph.setdefault(dep, set()).add(p.name)
-    return graph
+def cascade_layers(primitives: Sequence[SystemPrimitive], target: str, depth: int) -> List[List[str]]:
+    """What rests on `target`, step by step (`phLayers`): the first list is the primitives that
+    depend on the target, the next those that depend on one of the first and were not met yet, and
+    so on for at most `depth` steps. Each list is in the order of the system; the target is in
+    none."""
+    seen = {target}
+    frontier = {target}
+    layers: List[List[str]] = []
+    for _ in range(depth):
+        nxt = [p.name for p in primitives
+               if p.name not in seen and any(d in frontier for d in p.depends_on)]
+        if not nxt:
+            break
+        layers.append(nxt)
+        seen.update(nxt)
+        frontier = set(nxt)
+    return layers
 
 
-def _cascade_affected(
-    root: str,
-    dep_graph: Dict[str, Set[str]],
-    limit: int,
-) -> List[str]:
-    """BFS traversal of dependents from a root node."""
-    visited: Set[str] = set()
-    queue: List[Tuple[str, int]] = [(root, 0)]
-    result: List[str] = []
-
-    while queue:
-        node, depth = queue.pop(0)
-        if node in visited or depth > limit:
-            continue
-        visited.add(node)
-        if node != root:
-            result.append(node)
-        for dependent in dep_graph.get(node, set()):
-            if dependent not in visited:
-                queue.append((dependent, depth + 1))
-
-    return result
-
-
-def _classify_impact(ratio: float) -> ImpactLevel:
-    """Classify impact level from affected ratio."""
-    if ratio <= 0.0:
+def impact_level(affected: int, total: int) -> ImpactLevel:
+    """How much `affected` of `total` primitives is (`phImpact`): none for 0, low below a tenth,
+    medium below three tenths, high below six tenths, critical from there. Whole numbers only, so
+    that every language draws the lines at the same place."""
+    if affected <= 0:
         return ImpactLevel.NONE
-    if ratio < 0.1:
+    if 10 * affected < total:
         return ImpactLevel.LOW
-    if ratio < 0.3:
+    if 10 * affected < 3 * total:
         return ImpactLevel.MEDIUM
-    if ratio < 0.6:
+    if 10 * affected < 6 * total:
         return ImpactLevel.HIGH
     return ImpactLevel.CRITICAL
+
+
+def worst_impact(impacts: Sequence[ImpactLevel]) -> ImpactLevel:
+    """The worst of some impacts (`phWorst`); none when there is none."""
+    return _IMPACTS[max((_IMPACTS.index(i) for i in impacts), default=0)]
+
+
+def recommend(impact: ImpactLevel) -> Recommendation:
+    """Proceed on none or low, defer on medium, reject on high or critical (`phRecommend`)."""
+    rank = _IMPACTS.index(impact)
+    if rank <= 1:
+        return Recommendation.PROCEED
+    if rank == 2:
+        return Recommendation.DEFER
+    return Recommendation.REJECT
+
+
+def candidate_questions(system: SystemDescription, depth: int) -> List[Question]:
+    """Every question the system raises (`phCandidates`), before ranking: what rests on each
+    primitive, each primitive nothing depends on, each pair of one level sharing two dependencies
+    or more, each dependency that is not in the system, each rule about a name that is not."""
+    prims = system.primitives
+    names = {p.name for p in prims}
+    total = len(prims)
+    reach = {p.name: sum(len(layer) for layer in cascade_layers(prims, p.name, depth)) for p in prims}
+    out: List[Question] = []
+    for p in prims:
+        if reach[p.name] >= 1:
+            out.append(Question(
+                QuestionKind.FOUNDATION, p.name, '', reach[p.name],
+                f'What would break if {p.name} were removed? '
+                f'{reach[p.name]} of {total} primitives rest on it.'))
+    for p in prims:
+        if not p.essential and not any(p.name in q.depends_on for q in prims if q.name != p.name):
+            out.append(Question(
+                QuestionKind.NECESSITY, p.name, '', 1,
+                f'Is {p.name} necessary? Nothing depends on it.'))
+    for i, p in enumerate(prims):
+        for q in prims[i + 1:]:
+            if p.level != q.level:
+                continue
+            shared = [d for d in _distinct(p.depends_on) if d in q.depends_on]
+            if len(shared) >= 2:
+                out.append(Question(
+                    QuestionKind.REDUNDANCY, p.name, q.name, len(shared),
+                    f'Are {p.name} and {q.name} redundant? They share {len(shared)} dependencies.'))
+    for p in prims:
+        for d in _distinct(p.depends_on):
+            if d not in names:
+                out.append(Question(
+                    QuestionKind.MISSING, p.name, d, 1 + reach[p.name],
+                    f'{p.name} depends on {d}, which is not in the system.'))
+    for rule in system.rules:
+        for t in _distinct(rule.applies_to):
+            if t not in names:
+                out.append(Question(
+                    QuestionKind.COHERENCE, rule.name, t, 1,
+                    f'Rule "{rule.name}" applies to {t}, which is not in the system.'))
+    return out
+
+
+def rank_questions(candidates: Sequence[Question], budget: int) -> List[Question]:
+    """The `budget` heaviest candidates, heaviest first, those of one weight in the order they
+    came (`phRank`)."""
+    return sorted(candidates, key=lambda q: -q.weight)[:budget]   # sorted() is stable
 
 
 # -- Philosopher -------------------------------------------------------------
@@ -215,31 +295,36 @@ def _classify_impact(ratio: float) -> ImpactLevel:
 class Philosopher:
     """Level 9 foundation questioning engine.
 
-    Loads a system description, generates questions about structural
-    aspects, runs what-if simulations, and produces proposals with
-    impact analysis.
-
     Usage::
 
         phil = Philosopher()
-        phil.load_system(system_desc)
+        phil.load_system(system)
         questions = phil.generate_questions()
         result = phil.simulate_removal('some-primitive')
-        proposal = phil.propose('Remove redundancy', result)
+        proposal = phil.propose('Drop it', [Change('removal', 'some-primitive')])
     """
 
     __slots__ = (
         '_config', '_system', '_questions', '_simulations',
-        '_proposals', '_handlers',
+        '_proposals', '_handlers', '_next_id',
     )
 
     def __init__(self, config: Optional[PhilosopherConfig] = None) -> None:
         self._config: PhilosopherConfig = config or PhilosopherConfig()
         self._system: Optional[SystemDescription] = None
         self._questions: List[Question] = []
-        self._simulations: List[SimulationResult] = []
-        self._proposals: Dict[str, Proposal] = {}
+        self._simulations: List[Simulation] = []
+        self._proposals: List[Proposal] = []
         self._handlers: Dict[str, List[Callable[..., Any]]] = {}
+        self._next_id: int = 0
+
+    def _depth(self) -> int:
+        d = self._config.max_simulation_depth
+        return d if _whole(d, 1) else 5
+
+    def _budget(self) -> int:
+        b = self._config.max_questions
+        return b if _whole(b, 1) else 10
 
     # -- Event emission ------------------------------------------------------
 
@@ -257,149 +342,144 @@ class Philosopher:
     # -- System loading ------------------------------------------------------
 
     def load_system(self, system: SystemDescription) -> SystemDescription:
-        """Load a system description for analysis.
-
-        Args:
-            system: The system description to analyze.
-
-        Returns:
-            The loaded system description.
+        """Load a system description; it replaces the one before. The philosopher keeps its own
+        copy. Returns that copy.
 
         Raises:
-            ValueError: If system name is empty.
+            ValueError: when the system or a primitive has no name, two primitives have one name,
+                or a level is not a whole number of 0 or more. Nothing is changed then.
         """
-        if not system.name or not system.name.strip():
+        if system is None or not isinstance(getattr(system, 'name', None), str) or not system.name.strip():
             raise ValueError('System name must not be empty')
+        prims: List[SystemPrimitive] = []
+        seen = set()
+        for p in system.primitives:
+            if not isinstance(p.name, str) or not p.name.strip():
+                raise ValueError('Primitive name must not be empty')
+            if p.name in seen:
+                raise ValueError(f'Primitive {p.name} is in the system twice')
+            if not _whole(p.level, 0):
+                raise ValueError(f'Level of {p.name} must be a whole number of 0 or more')
+            seen.add(p.name)
+            prims.append(SystemPrimitive(
+                name=p.name, level=p.level, depends_on=tuple(p.depends_on), tags=tuple(p.tags),
+                essential=bool(p.essential), description=p.description))
+        rules = tuple(SystemRule(r.name, r.description, tuple(r.applies_to)) for r in system.rules)
+        loaded = SystemDescription(name=system.name, primitives=tuple(prims), rules=rules)
 
-        self._system = system
+        self._system = loaded
         self._emit('system:loaded', {
-            'name': system.name,
-            'primitives': len(system.primitives),
-            'rules': len(system.rules),
+            'name': loaded.name,
+            'primitives': len(loaded.primitives),
+            'rules': len(loaded.rules),
         })
-        return system
+        return loaded
 
     def _require_system(self) -> SystemDescription:
-        """Return loaded system or raise."""
         if self._system is None:
             raise RuntimeError('No system loaded; call load_system() first')
         return self._system
 
+    def _require_primitive(self, name: str) -> SystemPrimitive:
+        for prim in self._require_system().primitives:
+            if prim.name == name:
+                return prim
+        raise ValueError(f'Primitive {name} not found in system')
+
     # -- Question generation -------------------------------------------------
 
     def generate_questions(self) -> List[Question]:
-        """Generate philosophical questions about the loaded system.
-
-        Produces questions about necessity, sufficiency, dependency,
-        redundancy, completeness, and coherence.
-
-        Returns:
-            List of generated questions.
+        """Ask the questions that weigh most: at most `max_questions`, heaviest first. They
+        replace the questions of the call before.
 
         Raises:
             RuntimeError: If no system is loaded.
         """
         system = self._require_system()
-        questions: List[Question] = []
-        {p.name: p for p in system.primitives}
-        dep_graph = _build_dependent_graph(system.primitives)
-
-        for prim in system.primitives:
-            # Necessity: is this primitive needed?
-            dependents = dep_graph.get(prim.name, set())
-            if not dependents and not prim.essential:
-                questions.append(Question(
-                    kind=QuestionKind.NECESSITY,
-                    text=(
-                        f'Is {prim.name} necessary? '
-                        f'It has no dependents.'
-                    ),
-                    target=prim.name,
-                    context='leaf-primitive',
-                    depth=0,
-                ))
-
-            # Dependency: are all dependencies justified?
-            for dep in prim.dependencies:
-                questions.append(Question(
-                    kind=QuestionKind.DEPENDENCY,
-                    text=(
-                        f'Is the dependency from {prim.name} '
-                        f'to {dep} justified?'
-                    ),
-                    target=prim.name,
-                    context=f'depends-on:{dep}',
-                    depth=1,
-                ))
-
-            # Redundancy: do siblings share too many dependencies?
-            siblings = [
-                p for p in system.primitives
-                if p.level == prim.level and p.name != prim.name
-            ]
-            for sibling in siblings:
-                shared = set(prim.dependencies) & set(sibling.dependencies)
-                if len(shared) > 1:
-                    questions.append(Question(
-                        kind=QuestionKind.REDUNDANCY,
-                        text=(
-                            f'Are {prim.name} and {sibling.name} '
-                            f'redundant? They share {len(shared)} '
-                            f'dependencies.'
-                        ),
-                        target=prim.name,
-                        context=f'shares-deps-with:{sibling.name}',
-                        depth=1,
-                    ))
-
-        # Completeness: does each level have primitives?
-        levels_present = {p.level for p in system.primitives}
-        for level in range(system.levels):
-            if level not in levels_present:
-                questions.append(Question(
-                    kind=QuestionKind.COMPLETENESS,
-                    text=f'Level {level} has no primitives. Is this gap intentional?',
-                    target=f'level-{level}',
-                    context='empty-level',
-                    depth=0,
-                ))
-
-        # Coherence: do rules have valid targets?
-        all_names = {p.name for p in system.primitives}
-        for rule in system.rules:
-            for target in rule.applies_to:
-                if target not in all_names:
-                    questions.append(Question(
-                        kind=QuestionKind.COHERENCE,
-                        text=(
-                            f'Rule "{rule.name}" applies to '
-                            f'{target}, which does not exist.'
-                        ),
-                        target=rule.name,
-                        context=f'missing-target:{target}',
-                        depth=0,
-                    ))
-
-        for q in questions:
+        asked = rank_questions(candidate_questions(system, self._depth()), self._budget())
+        self._questions = list(asked)
+        for q in asked:
             self._emit('question:generated', {
-                'kind': q.kind.value,
-                'text': q.text,
-                'target': q.target,
+                'kind': q.kind.value, 'text': q.text, 'target': q.target, 'weight': q.weight,
             })
-
-        self._questions.extend(questions)
-        return list(questions)
+        return list(asked)
 
     # -- What-if simulations -------------------------------------------------
 
-    def simulate_removal(self, primitive_name: str) -> SimulationResult:
-        """Simulate removing a primitive from the system.
+    def _removal(self, system: SystemDescription, name: str) -> Simulation:
+        layers = cascade_layers(system.primitives, name, self._depth())
+        affected = tuple(n for layer in layers for n in layer)
+        total = len(system.primitives)
+        return Simulation(
+            kind=SimulationKind.REMOVAL,
+            target=name,
+            affected=affected,
+            impact=impact_level(len(affected), total),
+            description=f'Removing {name} affects {len(affected)}/{total} primitives',
+            cascade_depth=len(layers),
+            broken_dependencies=len(layers[0]) if layers else 0,
+        )
 
-        Args:
-            primitive_name: Name of the primitive to remove.
+    def _merge(self, system: SystemDescription, a: SystemPrimitive, b: SystemPrimitive) -> Simulation:
+        affected = tuple(
+            p.name for p in system.primitives
+            if p.name != a.name and p.name != b.name
+            and (a.name in p.depends_on or b.name in p.depends_on))
+        depends_on = tuple(
+            d for d in _distinct(tuple(a.depends_on) + tuple(b.depends_on))
+            if d != a.name and d != b.name)
+        total = len(system.primitives)
+        return Simulation(
+            kind=SimulationKind.MERGE,
+            target=a.name,
+            affected=affected,
+            impact=impact_level(len(affected), total),
+            description=(
+                f'Merging {a.name} and {b.name}: {len(affected)}/{total} primitives refer to them'),
+            other=b.name,
+            merged_name=f'{a.name}-{b.name}',
+            depends_on=depends_on,
+            eliminated_dependencies=int(b.name in a.depends_on) + int(a.name in b.depends_on),
+        )
 
-        Returns:
-            Simulation result with effects and impact.
+    def _restructure(self, system: SystemDescription, prim: SystemPrimitive, new_level: int) -> Simulation:
+        affected = tuple(
+            p.name for p in system.primitives
+            if p.name != prim.name and (
+                (p.name in prim.depends_on and p.level >= new_level)
+                or (prim.name in p.depends_on and p.level <= new_level)))
+        if affected:
+            impact = ImpactLevel.HIGH
+        elif new_level != prim.level:
+            impact = ImpactLevel.LOW
+        else:
+            impact = ImpactLevel.NONE
+        return Simulation(
+            kind=SimulationKind.RESTRUCTURE,
+            target=prim.name,
+            affected=affected,
+            impact=impact,
+            description=(
+                f'Moving {prim.name} from level {prim.level} to level {new_level} '
+                f'breaks the level order with {len(affected)} primitives'),
+            from_level=prim.level,
+            to_level=new_level,
+            rules=tuple(r.name for r in system.rules if prim.name in r.applies_to),
+        )
+
+    def _record(self, sim: Simulation) -> Simulation:
+        self._simulations.append(sim)
+        self._emit('simulation:complete', {
+            'kind': sim.kind.value,
+            'target': sim.target,
+            'affected': len(sim.affected),
+            'impact': sim.impact.value,
+        })
+        return sim
+
+    def simulate_removal(self, primitive_name: str) -> Simulation:
+        """What removing a primitive would do: every primitive that rests on it, within
+        `max_simulation_depth` steps, nearest first.
 
         Raises:
             RuntimeError: If no system loaded.
@@ -407,359 +487,147 @@ class Philosopher:
         """
         system = self._require_system()
         self._require_primitive(primitive_name)
+        return self._record(self._removal(system, primitive_name))
 
-        dep_graph = _build_dependent_graph(system.primitives)
-        affected = _cascade_affected(
-            primitive_name, dep_graph, self._config.cascade_depth_limit,
-        )
-
-        effects: List[SimulationEffect] = []
-        for name in affected:
-            ratio = len(affected) / max(len(system.primitives), 1)
-            effects.append(SimulationEffect(
-                primitive=name,
-                description=f'{name} loses dependency on {primitive_name}',
-                impact=_classify_impact(ratio),
-            ))
-
-        total = len(system.primitives)
-        overall_ratio = len(affected) / max(total, 1)
-        overall = _classify_impact(overall_ratio)
-
-        result = SimulationResult(
-            kind=SimulationKind.REMOVAL,
-            target=primitive_name,
-            effects=tuple(effects),
-            overall_impact=overall,
-            description=(
-                f'Removing {primitive_name} affects '
-                f'{len(affected)}/{total} primitives'
-            ),
-        )
-        self._simulations.append(result)
-        self._emit('simulation:completed', {
-            'kind': 'removal',
-            'target': primitive_name,
-            'affected': len(affected),
-            'impact': overall.value,
-        })
-        return result
-
-    def simulate_merge(
-        self,
-        primitive_a: str,
-        primitive_b: str,
-    ) -> SimulationResult:
-        """Simulate merging two primitives into one.
-
-        Args:
-            primitive_a: First primitive name.
-            primitive_b: Second primitive name.
-
-        Returns:
-            Simulation result with effects and impact.
+    def simulate_merge(self, primitive_a: str, primitive_b: str) -> Simulation:
+        """What merging two primitives into one would do: what the merged one depends on, and the
+        primitives that refer to one of the two.
 
         Raises:
             RuntimeError: If no system loaded.
-            ValueError: If either primitive not found.
+            ValueError: If either primitive is not found, or the two are the same.
         """
         system = self._require_system()
-        self._require_primitive(primitive_a)
-        self._require_primitive(primitive_b)
+        a = self._require_primitive(primitive_a)
+        b = self._require_primitive(primitive_b)
+        if a.name == b.name:
+            raise ValueError('A primitive cannot be merged with itself')
+        return self._record(self._merge(system, a, b))
 
-        dep_graph = _build_dependent_graph(system.primitives)
-        affected_a = set(_cascade_affected(
-            primitive_a, dep_graph, self._config.cascade_depth_limit,
-        ))
-        affected_b = set(_cascade_affected(
-            primitive_b, dep_graph, self._config.cascade_depth_limit,
-        ))
-        all_affected = affected_a | affected_b
-
-        effects: List[SimulationEffect] = []
-        for name in sorted(all_affected):
-            effects.append(SimulationEffect(
-                primitive=name,
-                description=(
-                    f'{name} references {primitive_a} or {primitive_b}, '
-                    f'needs update'
-                ),
-                impact=ImpactLevel.MEDIUM,
-            ))
-
-        total = len(system.primitives)
-        ratio = len(all_affected) / max(total, 1)
-        overall = _classify_impact(ratio)
-
-        result = SimulationResult(
-            kind=SimulationKind.MERGE,
-            target=f'{primitive_a}+{primitive_b}',
-            effects=tuple(effects),
-            overall_impact=overall,
-            description=(
-                f'Merging {primitive_a} and {primitive_b} affects '
-                f'{len(all_affected)}/{total} primitives'
-            ),
-        )
-        self._simulations.append(result)
-        self._emit('simulation:completed', {
-            'kind': 'merge',
-            'target': f'{primitive_a}+{primitive_b}',
-            'affected': len(all_affected),
-            'impact': overall.value,
-        })
-        return result
-
-    def simulate_restructure(
-        self,
-        primitive_name: str,
-        new_level: int,
-    ) -> SimulationResult:
-        """Simulate moving a primitive to a different level.
-
-        Args:
-            primitive_name: Name of the primitive to move.
-            new_level: Target level.
-
-        Returns:
-            Simulation result with effects and impact.
+    def simulate_restructure(self, primitive_name: str, new_level: int) -> Simulation:
+        """What moving a primitive to another level would do: the dependencies that would be at
+        its level or above, and the dependents that would be at its level or below.
 
         Raises:
             RuntimeError: If no system loaded.
-            ValueError: If primitive not found.
+            ValueError: If primitive not found, or the level is not a whole number of 0 or more.
         """
         system = self._require_system()
         prim = self._require_primitive(primitive_name)
+        if not _whole(new_level, 0):
+            raise ValueError('Level must be a whole number of 0 or more')
+        return self._record(self._restructure(system, prim, new_level))
 
-        effects: List[SimulationEffect] = []
-        prim_map = {p.name: p for p in system.primitives}
+    # -- Proposals -----------------------------------------------------------
 
-        # Check for level-order violations
-        for dep_name in prim.dependencies:
-            dep = prim_map.get(dep_name)
-            if dep and dep.level >= new_level:
-                effects.append(SimulationEffect(
-                    primitive=dep_name,
-                    description=(
-                        f'Dependency {dep_name} (level {dep.level}) '
-                        f'would be at or above {primitive_name} '
-                        f'(new level {new_level})'
-                    ),
-                    impact=ImpactLevel.HIGH,
-                ))
-
-        for dependent_name in prim.dependents:
-            dep = prim_map.get(dependent_name)
-            if dep and dep.level <= new_level:
-                effects.append(SimulationEffect(
-                    primitive=dependent_name,
-                    description=(
-                        f'Dependent {dependent_name} (level {dep.level}) '
-                        f'would be at or below {primitive_name} '
-                        f'(new level {new_level})'
-                    ),
-                    impact=ImpactLevel.HIGH,
-                ))
-
-        if effects:
-            overall = ImpactLevel.HIGH
-        elif new_level != prim.level:
-            overall = ImpactLevel.LOW
-        else:
-            overall = ImpactLevel.NONE
-
-        result = SimulationResult(
-            kind=SimulationKind.RESTRUCTURE,
-            target=primitive_name,
-            effects=tuple(effects),
-            overall_impact=overall,
-            description=(
-                f'Moving {primitive_name} from level {prim.level} '
-                f'to level {new_level}'
-            ),
-        )
-        self._simulations.append(result)
-        self._emit('simulation:completed', {
-            'kind': 'restructure',
-            'target': primitive_name,
-            'impact': overall.value,
-        })
-        return result
-
-    def _require_primitive(self, name: str) -> SystemPrimitive:
-        """Look up a primitive in the loaded system."""
-        system = self._require_system()
-        for prim in system.primitives:
-            if prim.name == name:
-                return prim
-        raise ValueError(f'Primitive {name} not found in system')
-
-    # -- Proposal generation -------------------------------------------------
-
-    def propose(
-        self,
-        title: str,
-        simulation: SimulationResult,
-        benefits: Optional[List[str]] = None,
-        risks: Optional[List[str]] = None,
-    ) -> Proposal:
-        """Create a proposal backed by simulation results.
-
-        Args:
-            title: Human-readable proposal title.
-            simulation: The simulation that supports this proposal.
-            benefits: List of expected benefits.
-            risks: List of identified risks.
-
-        Returns:
-            The created proposal.
+    def propose(self, title: str, changes: Sequence[Change]) -> Proposal:
+        """Make a proposal from changes. Each change is simulated on the system as it is loaded
+        (not one after the other), the proposal's impact is the worst of them, and it recommends
+        to proceed on none or low, to defer on medium, to reject on high or critical.
 
         Raises:
-            ValueError: If title is empty.
+            RuntimeError: If no system loaded.
+            ValueError: when the title is empty, there is no change, or a change is not valid.
+                Nothing is simulated or kept then.
         """
-        if not title or not title.strip():
+        system = self._require_system()
+        if not isinstance(title, str) or not title.strip():
             raise ValueError('Proposal title must not be empty')
-
+        changes = tuple(changes)
+        if not changes:
+            raise ValueError('A proposal needs at least one change')
+        sims: List[Simulation] = []
+        for c in changes:   # every change is checked and worked out before anything is kept
+            kind = c.kind.value if isinstance(c.kind, SimulationKind) else c.kind
+            if kind == 'removal':
+                self._require_primitive(c.target)
+                sims.append(self._removal(system, c.target))
+            elif kind == 'merge':
+                a = self._require_primitive(c.target)
+                b = self._require_primitive(c.other)
+                if a.name == b.name:
+                    raise ValueError('A primitive cannot be merged with itself')
+                sims.append(self._merge(system, a, b))
+            elif kind == 'restructure':
+                prim = self._require_primitive(c.target)
+                if not _whole(c.to_level, 0):
+                    raise ValueError('Level must be a whole number of 0 or more')
+                sims.append(self._restructure(system, prim, c.to_level))
+            else:
+                raise ValueError(f'Unknown kind of change: {kind!r}')
+        for sim in sims:
+            self._record(sim)
+        impact = worst_impact([s.impact for s in sims])
+        self._next_id += 1
         proposal = Proposal(
-            id=_next_proposal_id(),
+            id=f'proposal-{self._next_id}',
             title=title,
-            description=simulation.description,
-            simulation=simulation,
-            status=ProposalStatus.DRAFT,
-            benefits=tuple(benefits or []),
-            risks=tuple(risks or []),
-            created_at=time.monotonic(),
+            changes=changes,
+            simulations=tuple(sims),
+            impact=impact,
+            recommendation=recommend(impact),
+            description=f'{len(sims)} changes, worst impact {impact.value}',
+            created_at=time.time(),
         )
-        self._proposals[proposal.id] = proposal
-
+        self._proposals.append(proposal)
         self._emit('proposal:created', {
             'id': proposal.id,
             'title': title,
-            'impact': simulation.overall_impact.value,
+            'impact': impact.value,
+            'recommendation': proposal.recommendation.value,
         })
         return proposal
 
-    def analyze_proposal(self, proposal_id: str) -> Proposal:
-        """Mark a proposal as analyzed.
-
-        Args:
-            proposal_id: ID of the proposal.
-
-        Returns:
-            Updated proposal.
-
-        Raises:
-            KeyError: If proposal not found.
-        """
-        proposal = self._get_proposal(proposal_id)
-        proposal.status = ProposalStatus.ANALYZED
-        self._emit('proposal:analyzed', {'id': proposal_id})
-        return proposal
-
-    def accept_proposal(self, proposal_id: str) -> Proposal:
-        """Accept a proposal.
-
-        Args:
-            proposal_id: ID of the proposal.
-
-        Returns:
-            Updated proposal.
-
-        Raises:
-            KeyError: If proposal not found.
-        """
-        proposal = self._get_proposal(proposal_id)
-        proposal.status = ProposalStatus.ACCEPTED
-        self._emit('proposal:accepted', {'id': proposal_id})
-        return proposal
-
-    def reject_proposal(self, proposal_id: str) -> Proposal:
-        """Reject a proposal.
-
-        Args:
-            proposal_id: ID of the proposal.
-
-        Returns:
-            Updated proposal.
-
-        Raises:
-            KeyError: If proposal not found.
-        """
-        proposal = self._get_proposal(proposal_id)
-        proposal.status = ProposalStatus.REJECTED
-        self._emit('proposal:rejected', {'id': proposal_id})
-        return proposal
-
-    def _get_proposal(self, proposal_id: str) -> Proposal:
-        """Look up a proposal by ID."""
-        if proposal_id not in self._proposals:
-            raise KeyError(f'Proposal {proposal_id} not found')
-        return self._proposals[proposal_id]
-
     # -- Queries -------------------------------------------------------------
 
-    def questions(
-        self,
-        kind: Optional[QuestionKind] = None,
-    ) -> List[Question]:
-        """Return generated questions, optionally filtered by kind.
+    def questions(self) -> List[Question]:
+        """The questions of the last generate_questions()."""
+        return list(self._questions)
 
-        Args:
-            kind: If provided, only return questions of this kind.
-
-        Returns:
-            List of matching questions.
-        """
-        if kind is None:
-            return list(self._questions)
-        return [q for q in self._questions if q.kind == kind]
-
-    def simulations(self) -> List[SimulationResult]:
-        """Return all simulation results."""
+    def simulations(self) -> List[Simulation]:
+        """Every simulation run, oldest first."""
         return list(self._simulations)
 
-    def proposals(
-        self,
-        status: Optional[ProposalStatus] = None,
-    ) -> List[Proposal]:
-        """Return proposals, optionally filtered by status."""
-        if status is None:
-            return list(self._proposals.values())
-        return [p for p in self._proposals.values() if p.status == status]
+    def proposals(self) -> List[Proposal]:
+        """Every proposal, oldest first."""
+        return list(self._proposals)
 
     def get_proposal(self, proposal_id: str) -> Proposal:
-        """Get a single proposal by ID.
-
-        Raises:
-            KeyError: If not found.
-        """
-        return self._get_proposal(proposal_id)
+        """One proposal by id. Raises KeyError when there is none."""
+        for p in self._proposals:
+            if p.id == proposal_id:
+                return p
+        raise KeyError(f'Proposal {proposal_id} not found')
 
     def status(self) -> PhilosopherStatus:
-        """Return current philosopher status."""
+        system = self._system
         return PhilosopherStatus(
-            system_loaded=self._system is not None,
-            questions_generated=len(self._questions),
-            simulations_run=len(self._simulations),
-            proposals_created=len(self._proposals),
+            system_loaded=system is not None,
+            system_name=system.name if system else '',
+            primitives=len(system.primitives) if system else 0,
+            rules=len(system.rules) if system else 0,
+            questions=len(self._questions),
+            simulations=len(self._simulations),
+            proposals=len(self._proposals),
         )
+
+    def destroy(self) -> None:
+        """Forget the system, the questions, the simulations, the proposals and the listeners."""
+        self._system = None
+        self._questions = []
+        self._simulations = []
+        self._proposals = []
+        self._handlers = {}
 
     # -- Events --------------------------------------------------------------
 
     def on(self, event: str, fn: Callable[..., Any]) -> Callable[[], None]:
-        """Subscribe to a philosopher event.
-
-        Args:
-            event: Event name (e.g. 'question:generated', 'simulation:completed').
-            fn: Callback function.
-
-        Returns:
-            Unsubscribe function.
-        """
+        """Subscribe to an event ('system:loaded', 'question:generated', 'simulation:complete',
+        'proposal:created'). Returns the unsubscribe function."""
         if event not in self._handlers:
             self._handlers[event] = []
         # Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
-        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)
+        entry = lambda *a, _f=fn, **kw: _f(*a, **kw)  # noqa: E731
         self._handlers[event].append(entry)
 
         def unsubscribe() -> None:
@@ -788,9 +656,15 @@ __all__ = [
     'Question',
     'QuestionKind',
     'SimulationKind',
-    'SimulationResult',
-    'SimulationEffect',
+    'Simulation',
     'ImpactLevel',
+    'Change',
     'Proposal',
-    'ProposalStatus',
+    'Recommendation',
+    'cascade_layers',
+    'impact_level',
+    'worst_impact',
+    'recommend',
+    'candidate_questions',
+    'rank_questions',
 ]

@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 631 definitions and 1049 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 716 definitions and 1181 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2397,3 +2397,205 @@ Theorems:
 - `governor_refused_is_silent`: An operation that is refused announces nothing.
 - `governor_audit_announces`: An audit announces itself once, then each of its findings once.
 - Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`, `gv_mark_keeps`, `gv_try_keeps`, `gv_split`, `gv_mark_ids`, `gv_mark_length`, `gv_range_snoc`, `gv_try_ids`, `gv_run_ids`, `gv_inj`, `gv_ids_nodup`, `gv_find_some`, `gv_mark_none`, `gv_mark_count`, `gv_resolve_fun`, `gv_try_done`, `gv_run_done`
+
+## Level 9: all 3 bricks
+
+`import Uncode.Level9`, namespace `Uncode.L9`. 85 definitions, 132 theorems.
+
+
+### philosopher: what rests on a primitive, what a merge or a move would touch, the heaviest
+
+
+Definitions:
+
+- `PhPrim`: A primitive of the system: its name, its level, what it depends on, whether it is marked essential.
+- `PhRule`: A rule of the system and the names it is about.
+- `phStep`: One step of a cascade: the primitives not met yet that depend on one of the frontier.
+- `phLayers`: The cascade step by step, for at most `d` steps, stopping at the first empty step.
+- `phCascade`: What removing `t` affects: what rests on it within `d` steps, nearest first.
+- `phDepth`: How many steps the cascade of `t` took.
+- `phImpact`: How much `a` of `n` primitives is: 0 none, 1 low (below a tenth), 2 medium (below three tenths), 3 high (below six tenths), 4 critical.
+- `phDepsOf`: What the primitive named `a` depends on (nothing when there is none).
+- `phLevelOf`: The level of the primitive named `a` (0 when there is none).
+- `phMergeDeps`: What the merge of `a` and `b` would depend on: what either depends on, each once, without the two.
+- `phMergeAffected`: Who a merge of `a` and `b` touches: the other primitives that depend on one of the two.
+- `phMergeEliminated`: How many dependencies between the two a merge does away with.
+- `phViolations`: Who a move of `t` to level `lvl` breaks the level order with: what `t` depends on that would be at its level or above, and what depends on `t` that would be at its level or below.
+- `phMoveImpact`: The impact of a move: high when it breaks the level order, low when it only changes the level, none when it changes nothing.
+- `PhKind`: What a question is about.
+- `PhQ`: A question: its kind, the name it is about, a second name (0 when none), and its weight.
+- `phReach`: How many primitives rest on `n`.
+- `phUnused`: Whether no other primitive depends on `n`.
+- `phKnown`: Whether a primitive of that name is in the system.
+- `phShared`: How many dependencies of `p`, each counted once, `q` has too.
+- `phPairs`: Every two primitives, the earlier first.
+- `phCandidates`: Every question the system raises, before ranking: what rests on each primitive something rests on; each primitive, not marked essential, that nothing else depends on; each two primitives of one level that share two dependencies or more; each dependency that is not in the system; each rule about a name that is not in the system.
+- `phInsert`: Put a question before the first lighter one.
+- `phSort`: The questions heaviest first, those of one weight in the order they came.
+- `phRank`: The questions asked: the `budget` heaviest.
+- `phWorst`: The worst of some impacts; none when there is none.
+- `PhRec`: What the philosopher says of a proposal.
+- `phRecommend`: Proceed on none or low, defer on medium, reject on high or critical.
+
+Theorems:
+
+- `philosopher_cascade_depth_bounded`: A cascade takes no more steps than the depth it is given.
+- `philosopher_cascade_without_target`: The primitive that is removed is not among those its removal affects.
+- `philosopher_cascade_sound`: Everything a removal affects is a primitive of the system that depends on the target or on something else the removal affects.
+- `philosopher_cascade_direct`: With a depth of 1 or more, every primitive that depends on the target is affected.
+- `philosopher_cascade_complete`: When the cascade ended before the depth ran out, nothing is missed: every primitive that depends on the target or on an affected primitive is the target or is affected.
+- `philosopher_leaf_removal`: Removing a primitive nothing else depends on affects nothing.
+- `philosopher_impact_none_iff`: The impact is none exactly when nothing is affected.
+- `philosopher_impact_monotone`: Affecting more primitives of the same system never gives a lower impact.
+- `philosopher_impact_bounded`: An impact is one of the five levels.
+- `philosopher_merge_deps_exact`: The merged primitive depends on exactly what one of the two depends on, the two themselves left out.
+- `philosopher_merge_affected_exact`: A merge touches exactly the primitives, other than the two, that depend on one of the two.
+- `philosopher_merge_symmetric`: A merge touches the same primitives, depends on the same names and does away with as many dependencies whichever of the two is named first.
+- `philosopher_restructure_exact`: A move breaks the level order with exactly the other primitives that the target depends on and that would not be below it, or that depend on the target and would not be above it.
+- `philosopher_restructure_clean`: A move breaks nothing exactly when every other primitive the target depends on stays below the new level and every other primitive that depends on the target stays above it.
+- `philosopher_restructure_impact`: A move that breaks the level order has a high impact; one that breaks nothing has a low impact, or none when the level is the one the primitive has.
+- `philosopher_questions_budget`: No more questions are asked than the budget.
+- `philosopher_questions_count`: The questions asked are as many as the budget, or all the candidates when they are fewer.
+- `philosopher_questions_ranked`: The questions come heaviest first.
+- `philosopher_questions_are_candidates`: Every question asked is one of the candidates.
+- `philosopher_questions_keep_heaviest`: A candidate that is left out weighs no more than any question that is asked.
+- `philosopher_questions_all_when_room`: When the candidates fit in the budget every one of them is asked.
+- `philosopher_candidates_weigh`: Every candidate weighs 1 or more.
+- `philosopher_foundation_weight`: A question about what rests on a primitive weighs as many primitives as its removal affects.
+- `philosopher_necessity_exact`: A primitive is asked whether it is necessary exactly when it is not marked essential and no other primitive depends on it.
+- `philosopher_worst_is_upper`: A proposal's impact is no lower than the impact of any of its changes.
+- `philosopher_worst_is_one`: A proposal's impact is the impact of one of its changes.
+- `philosopher_proceed_iff`: A proposal is recommended to proceed exactly when every change has an impact of none or low.
+- `philosopher_reject_iff`: A proposal is recommended to be rejected exactly when some change has a high or critical impact.
+- `philosopher_more_changes_never_better`: Adding changes to a proposal never lowers its impact.
+- Without a sentence (the name says it, or it is a helper step): `ph_step_mem`, `ph_layers_length`, `ph_layers_unseen`, `ph_layers_sound`, `ph_layers_complete`, `ph_insert_mem`, `ph_insert_length`, `ph_insert_sorted`, `ph_fold_spec`, `ph_sort_spec`, `ph_foldl_max_le`, `ph_foldl_max_mem`
+
+### synthesizer: a mapping between two domains is one to one and passes the threshold, what it
+
+
+Definitions:
+
+- `SyPrim`: A primitive of a domain: its name and its properties.
+- `SyRel`: A relationship of a domain: from one primitive to another, of a type.
+- `SyDom`: A domain: its id, its primitives and the relationships between them.
+- `syShared`: How many properties of `a` are also in `b`.
+- `syUnion`: How many different properties `a` and `b` have together.
+- `syOut`: How many relationships of type `k` leave the primitive `p`.
+- `syIn`: How many relationships of type `k` arrive at the primitive `p`.
+- `syKinds`: The relationship types of two domains.
+- `syConnMin`: The connections two primitives have in common: for each type and direction, the smaller count.
+- `syConnMax`: The connections either primitive has: for each type and direction, the larger count.
+- `syScore`: The score in thousandths: six tenths of `s / u` plus four tenths of `m / M`, rounded to the nearest thousandth, a half going up.
+- `sySim`: The similarity of a primitive of `A` and a primitive of `B`, in thousandths: six tenths for the properties they share among all they have, four tenths for the connections they share among all they have.
+- `syPick`: The best of a list: the first of those with the highest score, when that score is at least `th` and above zero.
+- `SyPair`: A mapped pair: a primitive of the first domain, one of the second, and their score.
+- `syMap`: The mapping: each primitive of the first domain in turn takes the best of the second that is still free.
+- `syGapsA`: The gaps of the first domain: its primitives the mapping leaves out.
+- `syGapsB`: The gaps of the second domain.
+- `syImg`: Where the mapping sends a primitive of the first domain.
+- `syPre`: Where a primitive of the second domain comes from.
+- `syCarried`: Whether the mapping carries a relationship of the first domain onto one of the second.
+- `syBack`: Whether a relationship of the second domain comes from one of the first.
+- `syPreserved`: How many relationships of the first domain the mapping carries onto the second.
+- `syExact`: Exact: no gap on either side, and every relationship of each domain is one of the other.
+- `syConfidence`: The confidence: the mean score of the pairs, rounded to the nearest thousandth.
+- `SyKind`: The three kinds of abstraction.
+- `SyAbs`: An abstraction: its kind, the two domains, the concept or the two concepts, and its scores.
+- `syOfPair`: What a mapped pair gives: a fusion from a score of 500, a bridge above 200, else nothing.
+- `syOfGap`: What a gap gives: the concept `n` of `src` transposed into `tgt`.
+- `syPairsOf`: The pairs of domains, in the order the code takes them.
+- `syIso`: The mapping of a pair of domains, with the score of the code.
+- `syCands`: Every candidate: what the mapped pairs give, then what the gaps give.
+- `syInsert`: Insert keeping the novelty going down, after those of the same novelty.
+- `sySort`: Most novel first, those of the same novelty in the order they came.
+- `syKeep`: The abstractions kept: those of novelty at least `nv`, most novel first, no more than `cap`.
+- `syRetain`: Keep a snapshot: the newest `cap` of those there were and the new one.
+- `syAdd`: Add a domain: one of the same id is replaced where it stands, else the domain goes last.
+- `syRemove`: Remove the domain of an id.
+- `syValid`: Whether the code takes a domain: no two primitives of one name, and every relationship between two of its primitives.
+
+Theorems:
+
+- `synthesizer_pick_is_best`: What is picked from a list is in it, reaches the threshold, is above zero, and nothing in the list scores higher.
+- `synthesizer_pick_none`: Nothing is picked only when nothing in the list reaches the threshold with a score above zero.
+- `synthesizer_mapping_within`: Every mapped pair is a primitive of the first domain with a primitive of the second, carries their score, and that score reaches the threshold and is above zero.
+- `synthesizer_mapping_one_to_one_right`: No primitive of the second domain is the partner of two.
+- `synthesizer_mapping_one_to_one_left`: No primitive of the first domain is mapped twice (its primitives have different names).
+- `synthesizer_leftovers_cannot_pair`: What the mapping leaves over cannot be paired: a primitive of the first domain and one of the second, both without a partner, score below the threshold or zero.
+- `synthesizer_gap_exact`: A gap of the first domain is exactly one of its primitives that no pair maps.
+- `synthesizer_gap_exact_right`: The same for the second domain.
+- `synthesizer_mapped_or_gap`: Every primitive is mapped or a gap, and never both.
+- `synthesizer_carried_exact`: A relationship that is carried has both ends mapped, and its image is a relationship of the second domain.
+- `synthesizer_exact_is_isomorphism`: An exact mapping is an isomorphism: every primitive of each domain is mapped, every relationship of the first is carried onto one of the second, and every relationship of the second comes from one of the first.
+- `sy_score_le`: A score is never above 1000 thousandths when the shared part is no more than the whole.
+- `synthesizer_similarity_in_range`: The similarity of two primitives is between 0 and 1000 thousandths.
+- `synthesizer_kind_by_score`: A pair gives a fusion exactly from a score of 500, a bridge between 200 and 500, both ends out, and nothing at 200 or below.
+- `synthesizer_scores_in_range`: The scores of an abstraction made from a pair are between 0 and 1000 thousandths, and its novelty is at least 500.
+- `synthesizer_abstractions_ranked`: The abstractions kept come most novel first.
+- `synthesizer_abstractions_capped`: No more are kept than the cap.
+- `synthesizer_kept_is_novel_candidate`: Every abstraction kept is a candidate whose novelty reaches the threshold.
+- `synthesizer_most_novel_kept`: The most novel are kept: a candidate novel enough that is left out is no more novel than any that is kept.
+- `synthesizer_all_kept_when_room`: With room for all, every candidate novel enough is kept.
+- `synthesizer_snapshots_bounded`: No more snapshots are kept than the cap.
+- `synthesizer_snapshots_are_newest`: The snapshots kept are the newest, in their order.
+- `synthesizer_newest_snapshot_kept`: The new snapshot is kept, and is the last.
+- `synthesizer_add_keeps_order`: Adding a domain whose id is there keeps every domain in its place.
+- `synthesizer_add_ids_unique`: Adding never makes two domains of one id.
+- `synthesizer_add_overwrites`: After adding a domain it is there, and it is the only one of its id: an earlier one of the same id is gone.
+- `synthesizer_add_keeps_others`: Adding a domain leaves every domain of another id as it was.
+- `synthesizer_remove_exact`: Removing takes away exactly the domain of that id.
+- Without a sentence (the name says it, or it is a helper step): `sy_pick_spec`, `sy_map_mem`, `sy_find_a`, `sy_find_b`, `sy_sum_le`, `sy_insert_mem`, `sy_fold_mem`, `sy_insert_sorted`, `sy_fold_sorted`, `sy_add_new`
+
+### transcender: every concept sits above all it builds on, in the lowest layer that allows it;
+
+
+Definitions:
+
+- `trKeep`: The relationships kept: those whose two ends are concepts.
+- `trDedup`: A list without its repeats, the first of each kept.
+- `trDeps`: What `c` builds on: the ends of the builds-on relationships that start at `c`, each once.
+- `trReady`: The concepts of `rest` all of whose builds-on are placed.
+- `trRounds`: The rounds: each takes the concepts that are ready, until a round takes nothing.
+- `trLayers`: The layers of the concepts `cs`, the lowest first.
+- `trLayered`: Whether `c` is in a layer.
+- `trUnlayered`: The concepts that have no layer.
+- `TrPrim`: A registered primitive: its name, its level and its words (those of its name and tags).
+- `trSim`: The similarity of two lists of words, as a fraction: the words they share over the words they have together; 0 over 1 when there is no word at all.
+- `trMore`: Whether the fraction `x` is more than the fraction `y`.
+- `trBest`: The primitive most similar to the words `c`, the first registered among equals.
+- `trBar`: Whether a similarity is enough: above nothing and at least the strictness `sn / sd`.
+- `TrMap`: A mapping: the concept, its words and the primitive it maps to.
+- `trMapSim`: The similarity of a mapping.
+- `trOne`: The mapping of one concept, when its best primitive is similar enough.
+- `trInsert`: Insert keeping the similarities going down, after those of the same similarity.
+- `trMappings`: The mappings of the concepts `cs` (each an id and its words), most similar first, equals in the order of the concepts.
+- `trUnmapped`: The concepts no mapping was found for.
+
+Theorems:
+
+- `transcender_kept_exact`: A relationship is kept exactly when it was given and both its ends are concepts.
+- `transcender_builds_on_exact`: A concept builds on exactly the ends of the relationships that start at it.
+- `transcender_builds_on_once`: What a concept builds on is listed once each.
+- `transcender_builds_on_known`: With the kept relationships, a concept that builds on something is a concept, and so is what it builds on: a relationship that names an unknown concept never counts.
+- `transcender_layer_zero`: A concept that builds on nothing is in layer 0.
+- `transcender_layer_zero_only`: Layer 0 holds nothing else: what is in it is a concept that builds on nothing.
+- `transcender_builds_on_lower`: Everything a layered concept builds on is in a lower layer.
+- `transcender_layer_is_tight`: No layer is skipped: a concept above layer 0 builds on something in the layer just below, so it is in the lowest layer that is above all it builds on.
+- `transcender_no_empty_layer`: No layer is empty.
+- `transcender_layers_hold_concepts`: A layer holds concepts and nothing else.
+- `transcender_layered_once`: No concept is in two layers, or twice in one.
+- `transcender_layered_or_not`: Every concept is in a layer or among the unlayered, never both.
+- `transcender_unlayered_is_stuck`: A concept with no layer builds on a concept with no layer: it is held back by something, never left out for nothing.
+- `transcender_self_has_no_layer`: A concept that builds on itself has no layer.
+- `transcender_pair_has_no_layer`: Two concepts that build on each other have no layer.
+- `transcender_above_unlayered_has_no_layer`: A concept that builds on a concept with no layer has no layer.
+- `transcender_ranked_all_layered`: When nothing builds in a circle (the concepts can be ranked so that each builds only on concepts of a lower rank), every concept gets a layer.
+- `transcender_similarity_bounded`: A similarity is a fraction from 0 to 1.
+- `transcender_nothing_shared`: Two lists with no word in common have similarity 0.
+- `transcender_mapping_is_best`: A mapping is for a concept that was given, to a registered primitive, with a similarity that is enough; and no registered primitive is more similar to the concept.
+- `transcender_mapped_exact`: A concept is mapped exactly when some registered primitive is similar enough to it.
+- `transcender_no_primitive_no_mapping`: With no primitive registered, nothing is mapped.
+- `transcender_mappings_ranked`: The mappings come most similar first.
+- `transcender_one_mapping_per_concept`: No concept gets two mappings.
+- `transcender_unmapped_exact`: The unmapped are exactly the concepts no mapping is for.
+- Without a sentence (the name says it, or it is a helper step): `tr_dedup_mem`, `tr_dedup_nodup`, `tr_ready_mem`, `tr_rounds_head`, `tr_rounds_lower`, `tr_rounds_tight`, `tr_rounds_nonempty`, `tr_rounds_sub`, `tr_rounds_nodup`, `tr_filter_lt`, `tr_rounds_stuck`, `tr_layered_false`, `tr_descent`, `tr_not_layered`, `tr_frac_trans`, `tr_more_false`, `tr_le_trans`, `tr_more_asymm`, `tr_bar_mono`, `tr_best_spec`, `tr_best_none`, `tr_one_some`, `tr_insert_perm`, `tr_fold_perm`, `tr_mappings_mem`, `tr_insert_sorted`, `tr_fold_sorted`, `tr_found_sub`

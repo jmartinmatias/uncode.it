@@ -8,13 +8,13 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-18 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits): 5 faults fixed, 9 behaviours chosen where the spec was silent,
-2 parts added, 2 spec statements corrected.
+61 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), and level 9 (philosopher, synthesizer, transcender): 31 faults fixed, 17 behaviours chosen where the spec was silent,
+8 parts added, 5 spec statements corrected.
 
 ### Not in this release
 
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
-- Decision 11, what is left: levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Level 8 is done (rows 533 to 550).
+- Decision 11, what is left: level 10 does not match its spec; the spec is to be rewritten to the code and the clear parts proved. Levels 8 and 9 are done (rows 533 to 593).
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
@@ -48,6 +48,57 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python, Go): A change that reached nothing was kept, counted and announced as a cascade in Python, not in TypeScript; Go counted and announced no cascade at all. [548]
 - chosen (Python, TypeScript): A cascade depth below zero reached nothing in Python and TypeScript and meant 3 in Go; 1.5 failed in Python at the first cascade and was 1 in TypeScript. [549]
 - spec corrected (spec): SPEC.md and its 25 scenarios described `govern`, `stop`, `policies()`, `evolveRules(council, evidence)`, `resolve` with four strategies, `audit(level, language)` with an overall health, and a breakage probability; no language had any of it. [550]
+
+### Level 9
+
+**philosopher**
+- fixed (Python): The order of a cascade came from a set: four orders under four hash seeds. [576]
+- fixed (Python): A merge listed the whole cascade as referring to a or b, b itself among them. [577]
+- fixed (Python, TypeScript): There were two graphs: Python's restructure used a `dependents` field the caller had to keep, TypeScript used `composesFrom` for a restructure and `dependencies` for a removal, so moving a primitive above one that depends on it reported nothing. [578]
+- fixed (Python): The status of a proposal could be overwritten: accepted, then rejected, then analyzed. [579]
+- fixed (Python, TypeScript): `propose` worked with no system loaded; Python's ids came from a counter shared by the whole process and TypeScript's from the clock. [580]
+- fixed (Python, TypeScript): Questions piled up on a second call (9 then 18; 4 then 8), and a redundant pair was asked from both sides. [581]
+- fixed (Python, TypeScript): There was no budget: 81 and 42 questions for 41 primitives. [582]
+- fixed (Python, TypeScript): A system with two primitives of one name, a blank name or a level that is no level was loaded. [583]
+- fixed (Python, TypeScript): A merge of a primitive with itself was accepted, and so was a move to level -3, to 1.5 or to no number. [584]
+- fixed (TypeScript): In a circle the target was among those it affects, and there was no limit of depth: a chain of 30 gave a depth of 29. [585]
+- fixed (TypeScript): A merge added the two lists of dependencies, so one shared dependency counted as 2, and one listed twice counted twice. [586]
+- fixed (TypeScript): Severity came from depth only: removing what all the rest stands on was "low". [587]
+- fixed (TypeScript): The philosopher kept the caller's own object, so emptying its arrays changed the answers. [588]
+- fixed (TypeScript): `generateProposals` called twice doubled the proposals, and a restructure listed every rule as "broken" even for a move to the same level. [589]
+- added (Python): There was no `destroy`. Added. [590]
+- added (Go): Another brick stood under this name (assumptions, confidence, sources). [591]
+- spec corrected (spec): SPEC.md described a fourth design that no code had: an async `question(aspect)`, `simulate(hypothesis)`, a viability formula, evidence, a `destroy` that throws the second time. [592]
+- chosen (Python, TypeScript, Go): Choices made where the three differed or the spec said nothing, all written in the spec: impact lines in whole numbers; a dependency on something not in the system is allowed and asked about; a dependency on the same level counts as a violation; the changes ... [593]
+
+**synthesizer**
+- fixed (TypeScript, Python): Results piled up across calls: 3, 6, then 9 abstractions for the same domains. [563]
+- fixed (TypeScript): Two primitives could get the same partner. [564]
+- fixed (TypeScript): A property listed twice scored 1.5 for properties, a similarity of 0.9. [565]
+- fixed (TypeScript): Gaps used another measure than the mapping, so a primitive could be both mapped and a gap. [566]
+- fixed (TypeScript): A second domain of one id threw; the spec said it replaces the first. [567]
+- added (TypeScript, Python, Go): TypeScript and Python did not rank or cap the abstractions; Go cut before ranking. [568]
+- chosen (TypeScript): A snapshot cap that was not a number kept all 60 snapshots; a threshold that was not a number found nothing. [569]
+- chosen (TypeScript): The synthesizer kept the caller's own object, so a later change by the caller changed its answers. [570]
+- fixed (TypeScript): A domain with an empty name, two primitives of one name, or a relationship to a stranger was accepted, and null gave a TypeError. [571]
+- chosen (Python, TypeScript, Go): Scores were floating-point and rounded differently in each language. [572]
+- added (Python, TypeScript, Go): TypeScript did not announce a domain added or removed; Python and Go had no snapshots and no `destroy`. [573]
+- chosen (Python, TypeScript, Go): A mapping did not say whether the relationships are carried over. [574]
+- spec corrected (spec): SPEC.md gave a default novelty threshold of 0.5 where all code had 0.2, and described `synthesize(a, b)`, `evaluate`, `isomorphismDepth`, `gapWeight` and a `destroy` that throws; no language had them. [575]
+
+**transcender**
+- added (Go): Another brick stood under this name: it compared the elements of two domains and had no layers. [551]
+- fixed (Python): Layers went by the number of relationships, so with four concepts building on `heat`, `heat` landed in the top layer. [552]
+- fixed (TypeScript): Concepts were the words of a free text, layered by the look of the word: [553]
+- added (Python, TypeScript, Go): A circle of concepts was not noticed. A concept that builds in a circle, or on one that does, is listed in `unlayered` and gets no spec item. [554]
+- fixed (Python): `roadmap` mapped to the primitive `map` with high confidence, one name being inside the other. [555]
+- fixed (TypeScript): The score added 0.2 to a tag overlap of up to 1, so a confidence could reach 1.2. [556]
+- fixed (Python): Mappings came unsorted and with the unmapped rows among them. [557]
+- fixed (Python): `generate_spec(layers=[])` fell back to layers stored from an earlier call, and the time stamp was the monotonic clock. [558]
+- chosen (Python): A primitive could be registered twice, relationships to unknown concepts counted silently, and there was no `destroy`. [559]
+- chosen (TypeScript): A threshold that was not a number silently mapped nothing. [560]
+- chosen (Python, TypeScript, Go): The three cut a text into words differently. [561]
+- spec corrected (spec): SPEC.md described a fourth design: promises, universal patterns, confidence, transcriptions, `specDetail`. [562]
 
 ## 0.1.1 (2026-12-06)
 

@@ -1,0 +1,52 @@
+# transcender: a relationship is kept when both its ends are concepts; a concept builds on the ends
+# of its kept builds-on relationships; the layers are made in rounds, a round taking the concepts
+# all of whose builds-on are in a layer already, and what is left has no layer; a concept maps to
+# the registered primitive it shares most words with, the first registered among equals, when that
+# share is above nothing and at least the strictness, and the mappings come most similar first.
+# This is the model the Lean proofs use (transcender section of Level9.lean): concepts, words and
+# primitives are numbers, a similarity is a fraction {n, d}, and the strictness is sn / sd.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn keep(cs, rels) = filter(rels, r => in_list(cs, r.a) && in_list(cs, r.b))
+fn deps(rels, c) = dedup(map(filter(rels, r => r.a == c), r => r.b))
+fn ready(rels, placed, rest) = filter(rest, c => all(deps(rels, c), d => in_list(placed, d)))
+fn round(rels, st) = let r = ready(rels, st.placed, st.rest) in if len(r) == 0 then st else {layers: st.layers + [r], placed: st.placed + r, rest: filter(st.rest, c => in_list(r, c) == false)}
+fn layers(rels, cs) = fold(range(len(cs)), {layers: [], placed: [], rest: cs}, (st, i) => round(rels, st)).layers
+fn layer_of(ls, c) = fold(range(len(ls)), 0 - 1, (a, i) => if a < 0 && in_list(nth(ls, i), c) then i else a)
+fn unlayered(rels, cs) = let ls = layers(rels, cs) in filter(cs, c => layer_of(ls, c) < 0)
+fn sim(c, p) = let dc = dedup(c) in let shared = len(filter(dc, w => in_list(p, w))) in let total = len(dc) + len(dedup(p)) - shared in if total == 0 then {d: 1, n: 0} else {d: total, n: shared}
+fn more(x, y) = y.n * x.d < x.n * y.d
+fn bar(sn, sd, x) = 0 < x.n && sn * x.d <= x.n * sd
+fn best(c, prims) = fold(prims, nothing, (q, p) => if q == nothing then p else if more(sim(c, p.toks), sim(c, q.toks)) then p else q)
+fn found(sn, sd, prims, cs) = fold(cs, [], (acc, c) => let p = best(c.toks, prims) in if p == nothing then acc else if bar(sn, sd, sim(c.toks, p.toks)) then acc + [{concept: c.id, prim: p, toks: c.toks}] else acc)
+fn msim(m) = sim(m.toks, m.prim.toks)
+fn insert(m, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && more(msim(m), msim(y)) then {out: a.out + [m, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [m]
+fn mappings(sn, sd, prims, cs) = fold(found(sn, sd, prims, cs), [], (acc, m) => insert(m, acc))
+fn unmapped(sn, sd, prims, cs) = let ms = mappings(sn, sd, prims, cs) in filter(map(cs, c => c.id), id => any(ms, m => m.concept == id) == false)
+fn nat(n) = if n < 0 then 0 - n else n
+fn mix(seed, k) = ((nat(seed) + 1) * 2654435761 + k * 2246822519 + 12345) % 2147483648
+fn pick(seed, k, n) = (mix(seed, k) - mix(seed, k) % 65536) / 65536 % n
+fn concepts(seed) = map(range(pick(seed, 1, 9)), i => i + 1)
+fn given(seed) = let n = pick(seed, 1, 9) in let ordered = pick(seed, 2, 2) == 0 in filter(map(range(pick(seed, 3, 9) * 2), j => {a: pick(seed, 10 + 2 * j, n + 2), b: pick(seed, 11 + 2 * j, n + 2)}), r => ordered == false || r.a > r.b)
+fn words(seed, k) = map(range(pick(seed, k, 5)), j => pick(seed, k + j + 1, 6))
+fn prims(seed) = map(range(pick(seed, 4, 6)), k => {level: pick(seed, 50 + k, 9), name: k, toks: words(seed, 100 + 40 * k)})
+fn wordy(seed) = map(range(pick(seed, 6, 7)), k => {id: k, toks: words(seed, 500 + 40 * k)})
+fn strict(k) = nth([{d: 1, n: 0}, {d: 10, n: 1}, {d: 4, n: 1}, {d: 10, n: 3}, {d: 3, n: 1}, {d: 2, n: 1}, {d: 3, n: 2}, {d: 1, n: 1}], nat(k) % 8)
+
+test "the cooking domain" = let cs = [1, 2, 3, 4, 5, 6, 7, 8, 9] in let rels = keep(cs, [{a: 4, b: 6}, {a: 3, b: 5}, {a: 3, b: 6}, {a: 3, b: 5}, {a: 2, b: 3}, {a: 2, b: 4}, {a: 1, b: 2}, {a: 1, b: 5}, {a: 7, b: 8}, {a: 8, b: 7}, {a: 9, b: 7}, {a: 9, b: 5}, {a: 1, b: 40}, {a: 41, b: 5}]) in len(rels) == 12 && deps(rels, 3) == [5, 6] && layers(rels, cs) == [[5, 6], [3, 4], [2], [1]] && unlayered(rels, cs) == [7, 8, 9]
+test "the mappings of a small case" = let ps = [{level: 3, name: 1, toks: [10, 11, 12]}, {level: 5, name: 2, toks: [10]}, {level: 6, name: 3, toks: [10, 10]}] in let cs = [{id: 1, toks: [12, 13]}, {id: 2, toks: [10]}, {id: 3, toks: [99]}, {id: 4, toks: [10, 11]}] in map(mappings(1, 5, ps, cs), m => {c: m.concept, p: m.prim.name, s: msim(m)}) == [{c: 2, p: 2, s: {d: 1, n: 1}}, {c: 4, p: 1, s: {d: 3, n: 2}}, {c: 1, p: 1, s: {d: 4, n: 1}}] && unmapped(1, 5, ps, cs) == [3] && len(mappings(1, 2, ps, cs)) == 2
+law kept_exact(seed: Int) = let cs = concepts(seed) in let g = given(seed) in let rels = keep(cs, g) in all(g, r => in_list(rels, r) == (in_list(cs, r.a) && in_list(cs, r.b))) && all(rels, r => in_list(g, r)) proved "transcender_kept_exact"
+law builds_on_exact(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in all(cs, c => let d = deps(rels, c) in dedup(d) == d && all(range(len(cs) + 3), x => in_list(d, x) == in_list(rels, {a: c, b: x}))) proved "transcender_builds_on_exact"
+law builds_on_lower(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in let ls = layers(rels, cs) in all(cs, c => let i = layer_of(ls, c) in i < 0 || all(deps(rels, c), d => layer_of(ls, d) >= 0 && layer_of(ls, d) < i)) proved "transcender_builds_on_lower"
+law layer_zero(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in let ls = layers(rels, cs) in all(cs, c => layer_of(ls, c) == 0 == (len(deps(rels, c)) == 0)) proved "transcender_layer_zero"
+law layer_is_tight(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in let ls = layers(rels, cs) in all(cs, c => let i = layer_of(ls, c) in i < 1 || any(deps(rels, c), d => layer_of(ls, d) == i - 1)) proved "transcender_layer_is_tight"
+law layered_once(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in let ls = layers(rels, cs) in let flat = fold(ls, [], (a, l) => a + l) in dedup(flat) == flat && all(flat, c => in_list(cs, c)) && all(ls, l => len(l) > 0) && len(flat) + len(unlayered(rels, cs)) == len(cs) proved "transcender_layered_once"
+law unlayered_is_stuck(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in let left = unlayered(rels, cs) in all(left, c => any(deps(rels, c), d => in_list(left, d))) && all(cs, c => in_list(left, c) || all(deps(rels, c), d => in_list(left, d) == false)) proved "transcender_unlayered_is_stuck"
+law circle_has_no_layer(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, given(seed)) in let left = unlayered(rels, cs) in all(cs, c => all(deps(rels, c), d => (d == c || in_list(deps(rels, d), c)) == false || in_list(left, c))) proved "transcender_pair_has_no_layer"
+law ranked_all_layered(seed: Int) = let cs = concepts(seed) in let rels = keep(cs, filter(given(seed), r => r.a > r.b)) in unlayered(rels, cs) == [] proved "transcender_ranked_all_layered"
+law similarity_bounded(seed: Int) = all(prims(seed), p => all(wordy(seed), c => let x = sim(c.toks, p.toks) in x.n <= x.d && 0 < x.d && x.n == 0 == all(c.toks, w => in_list(p.toks, w) == false))) proved "transcender_similarity_bounded"
+law mapping_is_best(seed: Int, k: Int) = let ps = prims(seed) in let cs = wordy(seed) in let s = strict(k) in all(mappings(s.n, s.d, ps, cs), m => in_list(cs, {id: m.concept, toks: m.toks}) && in_list(ps, m.prim) && bar(s.n, s.d, msim(m)) && all(ps, q => more(sim(m.toks, q.toks), msim(m)) == false)) proved "transcender_mapping_is_best"
+law mapped_exact(seed: Int, k: Int) = let ps = prims(seed) in let cs = wordy(seed) in let s = strict(k) in let ms = mappings(s.n, s.d, ps, cs) in all(cs, c => len(filter(ms, m => m.concept == c.id)) == (if any(ps, p => bar(s.n, s.d, sim(c.toks, p.toks))) then 1 else 0)) proved "transcender_mapped_exact"
+law mappings_ranked(seed: Int, k: Int) = let s = strict(k) in let ms = mappings(s.n, s.d, prims(seed), wordy(seed)) in all(range(len(ms)), i => i == 0 || more(msim(nth(ms, i)), msim(nth(ms, i - 1))) == false) proved "transcender_mappings_ranked"
+law unmapped_exact(seed: Int, k: Int) = let ps = prims(seed) in let cs = wordy(seed) in let s = strict(k) in let ms = mappings(s.n, s.d, ps, cs) in all(cs, c => in_list(unmapped(s.n, s.d, ps, cs), c.id) == (any(ms, m => m.concept == c.id) == false)) && mappings(s.n, s.d, [], cs) == [] proved "transcender_unmapped_exact"
