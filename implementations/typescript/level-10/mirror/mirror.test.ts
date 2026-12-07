@@ -123,7 +123,7 @@ console.log('\n--- Decision tracing ---')
   const chain = [{ id: 's', timestamp: 0, description: 'first', evidence, confidence: 0.5 }]
   const alts = ['a1']
   const kept = m.traceDecision('d', 'o', chain, alts)
-  chain.push(makeStep('later'))
+  chain.push({ id: 'later', timestamp: 0, description: 'later', evidence: [], confidence: 0.5 })
   chain[0].description = 'rewritten'
   evidence.push('e2')
   alts.push('a2')
