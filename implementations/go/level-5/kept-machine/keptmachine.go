@@ -88,48 +88,10 @@ func plain(c Context) (Context, error) {
 	return out, json.Unmarshal(data, &out)
 }
 
-// records gives this machine's recorded events, oldest first.
-func (m *Machine) records(log []chain.Link) ([]Event, error) {
-	requests, err := gate.Requests(m.rules, log)
-	if err != nil {
-		return nil, err
-	}
-	results := map[string]map[string]any{}
-	for _, link := range log {
-		entry, _ := link.Entry.(map[string]any)
-		detail, _ := entry["detail"].(map[string]any)
-		if detail["kind"] == "done" {
-			ref, _ := detail["ref"].(string)
-			results[ref], _ = detail["result"].(map[string]any)
-		}
-	}
-	var out []Event
-	for _, q := range requests {
-		d, isMap := q.Data.(map[string]any)
-		if !isMap || q.Who != m.who || d["machine"] != m.name || q.Status != gate.Done {
-			continue
-		}
-		e := Event{ID: q.ID, Payload: d["payload"], When: q.When}
-		e.Event, _ = d["event"].(string)
-		e.Key, _ = d["key"].(string)
-		if n, isNumber := d["n"].(float64); isNumber {
-			e.N = int(n)
-		}
-		snap := results[q.ID]
-		e.State, _ = snap["state"].(string)
-		context, _ := snap["context"].(map[string]any)
-		if e.Context, err = plain(context); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, nil
-}
-
 // machineAt gives the machine as the log says it is: at the last recorded event, or at the start.
-func (m *Machine) machineAt(records []Event) (*statemachine.Machine[string, string, Context], error) {
+func (m *Machine) machineAt(last *Event) (*statemachine.Machine[string, string, Context], error) {
 	config := m.config
-	if len(records) == 0 {
+	if last == nil {
 		context, err := plain(m.config.Context)
 		if err != nil {
 			return nil, err
@@ -137,7 +99,6 @@ func (m *Machine) machineAt(records []Event) (*statemachine.Machine[string, stri
 		config.Context = context
 		return statemachine.New(config), nil
 	}
-	last := records[len(records)-1]
 	if _, ok := config.States[last.State]; !ok {
 		return nil, fmt.Errorf("kept-machine: the log holds a state this table does not have: %q", last.State)
 	}
@@ -148,16 +109,22 @@ func (m *Machine) machineAt(records []Event) (*statemachine.Machine[string, stri
 	return statemachine.NewFromSnapshot(config, statemachine.Snapshot[string, Context]{State: last.State, Context: context}), nil
 }
 
+// now is the machine where the log says it is. Of a log in several files the newest is read, and
+// the one older file its carry record names for this machine's last step.
 func (m *Machine) now() (*statemachine.Machine[string, string, Context], error) {
-	log, err := keeper.Load(m.path)
+	log, err := loadFile(m.path)
 	if err != nil {
 		return nil, err
 	}
-	records, err := m.records(log)
+	steps, err := stepsOf(log)
 	if err != nil {
 		return nil, err
 	}
-	return m.machineAt(records)
+	last, err := m.last(log, steps)
+	if err != nil {
+		return nil, err
+	}
+	return m.machineAt(last)
 }
 
 // State gives the state, read from the log.
@@ -222,13 +189,14 @@ func (m *Machine) Can(event string) (bool, error) {
 	return machine.Can(event), nil
 }
 
-// Events gives every accepted event, oldest first.
+// Events gives every accepted event, oldest first. On a log in several files every file is read:
+// this is the whole history.
 func (m *Machine) Events() ([]Event, error) {
-	log, err := keeper.Load(m.path)
+	files, err := keeper.Parts(m.path)
 	if err != nil {
 		return nil, err
 	}
-	return m.records(log)
+	return m.records(files)
 }
 
 // Send sends an event. When it is accepted the new state comes back and the event is recorded in
@@ -245,24 +213,30 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 	if key != "" {
 		keyValue = key
 	}
-	_, err = keeper.Update(m.path, func(log []chain.Link) ([]chain.Link, error) {
-		records, err := m.records(log)
+	_, err = keeper.UpdateWith(m.path, m.rules, func(log []chain.Link) ([]chain.Link, error) {
+		steps, err := stepsOf(log)
 		if err != nil {
 			return nil, err
 		}
-		machine, err := m.machineAt(records)
+		last, err := m.last(log, steps)
+		if err != nil {
+			return nil, err
+		}
+		machine, err := m.machineAt(last)
 		if err != nil {
 			return nil, err
 		}
 		if key != "" {
-			for _, r := range records {
-				if r.Key == key {
-					if seen, _ := hash.Hash(r.Payload); r.Event != event || seen != fingerprint {
-						return nil, fmt.Errorf("kept-machine: the key %q was already used for a different event", key)
-					}
-					state, accepted = machine.State(), true
-					return log, nil
+			was, err := m.under(log, steps, key)
+			if err != nil {
+				return nil, err
+			}
+			if was != nil {
+				if seen, _ := hash.Hash(was.payload); was.event != event || seen != fingerprint {
+					return nil, fmt.Errorf("kept-machine: the key %q was already used for a different event", key)
 				}
+				state, accepted = machine.State(), true
+				return log, nil
 			}
 		}
 		next, sendErr := machine.Send(event)
@@ -275,7 +249,9 @@ func (m *Machine) Send(event string, payload any, key string, at ...string) (sta
 			return nil, errors.New("kept-machine: the payload and the context must be plain data")
 		}
 		when := keeper.Now(log, at...)
-		data := map[string]any{"machine": m.name, "n": len(records), "event": event, "payload": payload, "key": keyValue}
+		_, _, n, _ := m.carried(log) // the steps the files before hold, and those done in this one
+		n += steps.count[name{m.who, m.name}]
+		data := map[string]any{"machine": m.name, "n": n, "event": event, "payload": payload, "key": keyValue}
 		out, err := gate.Request(m.rules, log, m.who, "event", m.rule, when, data)
 		if err != nil {
 			return nil, err
