@@ -94,7 +94,7 @@ test('S3: two valid texts side by side are valid', () =>
 test('S3: repair is of the whole text (valid_text_repair_is_not_piecewise)', () =>
   repaired(HI + LO) !== repaired(HI) + repaired(LO));
 test('S3: two texts can repair alike (valid_text_repair_collides)', () =>
-  '\ud800' !== '\udc00' && repaired('\ud800') === repaired('\udc00') &&
+  HI.charCodeAt(0) !== LO.charCodeAt(0) && repaired(HI) === repaired(LO) &&
   ALL.every((t) => valid(t) || (repaired(t) !== t && Buffer.from(repaired(t), 'utf8').equals(Buffer.from(t, 'utf8')))));
 test('S3: valid texts with the same bytes are the same text (valid_text_same_bytes_same_text)', () => {
   const seen = new Map<string, string>();
