@@ -8,9 +8,11 @@ never healthy while a part is unwell) are about `Uncode.L5.wStart`, `wStop` and 
 those definitions, through Lean's interpreter (proofs/lean/diff/WebServiceDiff.lean), beside the web
 service in Python, TypeScript and Go, with parts given by the test that fail to start or stop on
 chosen calls, after the built-in parts, and compares every answer and every call made on the parts.
+The models of the rules in Rust and lunna answer the same cases (they start no real parts and listen
+on nothing: a part is its number, and which of its starts and stops fail is passed in).
 Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/web_service_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/web_service_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
 import os
@@ -19,7 +21,7 @@ import shutil
 import subprocess
 import sys
 
-from diff_common import run_json
+from diff_common import run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -106,6 +108,51 @@ def run_python(cases, wm=None):
     return [asyncio.run(one(c)) for c in cases]
 
 
+def lunna_model(level, name):
+    """The lunna interpreter and a way to call the functions of one lunna model by name."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
+
+    def fn(f):
+        def go(*args):
+            lunna.STEPS[0] = 0
+            return lunna.call(lunna.lookup(env, f, 0), list(args))
+        return go
+    return fn
+
+
+def run_models(cases):
+    """The Rust and lunna web services are the model of the lifecycle: a part is its number."""
+    out = {}
+    if shutil.which("cargo"):
+        out["rust (model)"] = rust_example("uncode-level5", "web_service_diff", "".join(lean_line(c) + "\n" for c in cases)).split("\n")[:len(cases)]
+    fn = lunna_model("level-5", "web_service")
+    start, stop, health = fn("start"), fn("stop"), fn("health")
+    bits = lambda words: tuple(tuple(b == "1" for b in w) for w in words)
+    rows = []
+    for c in cases:
+        cfg = {"start": bits(c["start"]), "stop": bits(c["stop"])}
+        st, said = {"calls": (), "running": False, "started": (), "unwell": ()}, []
+        for op in c["ops"]:
+            if op in ("start", "stop"):
+                r = (start if op == "start" else stop)(cfg, st)
+                st = r["st"]
+                said.append("ok" if r["ok"] else "fail")
+            elif op == "health":
+                said.append(health(st))
+            else:  # a part falls ill or gets well: the test's doing, as in the Lean driver
+                i = int(op[4:])
+                st = dict(st, unwell=st["unwell"] + (i,) if op.startswith("sick") else tuple(u for u in st["unwell"] if u != i))
+                said.append("-")
+        rows.append("%s | %s" % (" ".join(said), " ".join("%s%d" % (k["kind"], k["part"]) for k in st["calls"])))
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -120,12 +167,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "web_service_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "web_service_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     fails = sum(r.split("|")[0].split().count("fail") for r in lean)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d failed starts and stops)" % (lang, n - len(diffs), n, fails))
+        print("%-14s %d of %d cases agree with the Lean definition (%d failed starts and stops)" % (lang, n - len(diffs), n, fails))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
