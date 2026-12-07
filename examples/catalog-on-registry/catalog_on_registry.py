@@ -6,6 +6,8 @@ It publishes every brick of the library into a registry (name, level, family as 
 spec's purpose, what its TypeScript code imports), then asks the registry what the catalog
 needs and compares the answers with what the catalog generator works out by itself.
 Exit 1 when something that fitted on 7 Dec 2026 no longer does. README.md has the findings.
+The search was changed the same day (the start of a word, rare words, the name): the three checks
+at the end are what the first run found wrong and is now right.
 """
 import importlib.util
 import json
@@ -67,8 +69,16 @@ def main():
     print("search:")
     for query in ("audit trail", "retry", "approval", "approve", "rate limit", "state machine", "log that survives a crash", "undo"):
         print(f"  {query!r:28} {', '.join(e.primitive.name for e in registry.find(query)) or '(nothing)'}")
-    if [e.primitive.name for e in registry.find("approval")] != ["gate"] or registry.find("approve"):
-        problems.append("the search for 'approval' and 'approve' no longer answers as on 7 Dec 2026; update README.md")
+    names = lambda query: [e.primitive.name for e in registry.find(query)]
+    # README point 2: "approve" found nothing. Now it finds what "approval" finds: chain ("approvals") and gate.
+    if names("approve") != ["chain", "gate"] or names("approval") != names("approve"):
+        problems.append("'approve' and 'approval' no longer both find chain and gate; update README.md")
+    # point 3: "that" and "a" brought compose, constant and partial into the first ten
+    if {"compose", "constant", "partial"} & set(names("log that survives a crash")):
+        problems.append("'log that survives a crash' brings in a brick on the words 'that' and 'a'; update README.md")
+    # point 4: fallback came before retry
+    if names("retry")[:1] != ["retry"] or names("state machine")[:1] != ["state-machine"]:
+        problems.append("a search for a brick's name no longer lists that brick first; update README.md")
 
     for line in problems:
         print("DIFFERENT " + line)
