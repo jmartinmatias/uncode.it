@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>uncode.it — 90 Thinking Patterns</title>
+    <title>uncode.it: 98 thinking patterns</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0a0a0a; color: #e0e0e0; line-height: 1.6; }
@@ -79,12 +79,12 @@
 
 <div class="hero">
     <h1>uncode<span>.it</span></h1>
-    <p>90 universal thinking patterns. Compose them like functions. Solve anything.</p>
+    <p>98 thinking patterns, one for each brick of the library. Each is the brick's rule written for a person or a model to think with.</p>
     <div class="stats">
-        <div class="stat"><div class="num">90</div><div class="label">patterns</div></div>
+        <div class="stat"><div class="num">98</div><div class="label">patterns</div></div>
         <div class="stat"><div class="num">11</div><div class="label">levels</div></div>
-        <div class="stat"><div class="num">4</div><div class="label">languages</div></div>
-        <div class="stat"><div class="num">360</div><div class="label">implementations</div></div>
+        <div class="stat"><div class="num">6</div><div class="label">forms</div></div>
+        <div class="stat"><div class="num">588</div><div class="label">implementations</div></div>
     </div>
 </div>
 
@@ -108,7 +108,7 @@
 <div class="footer">
     <a href="https://github.com/jmartinmatias/uncode.it">GitHub</a> &middot;
     Built with uncode.it &middot;
-    4 languages: TypeScript, Python, Go, Reasoning
+    6 forms: TypeScript, Python, Go, Rust, lunna, and the patterns on this page
 </div>
 
 <script>
@@ -145,8 +145,9 @@ const PATTERNS = [
     { name: "pair", level: 0, desc: "Bind two related facts as a single unit that travels together.", compose: ["map", "reduce"] },
     { name: "nothing", level: 0, desc: "Explicitly represent absence rather than silently ignoring it.", compose: ["option", "guard"] },
     { name: "noop", level: 0, desc: "Deliberately choose inaction as a conscious strategy.", compose: ["timeout", "debounce"] },
-    { name: "memoize", level: 0, desc: "Remember previous conclusions to avoid re-derivation.", compose: ["cache", "memo"] },
-    { name: "tap", level: 0, desc: "Observe your reasoning at a checkpoint without altering the flow.", compose: ["pipe", "monitor"] },
+    { name: "converge", level: 0, desc: "Look at one thing two ways, then put the two answers together.", compose: ["compose", "pair"] },
+    { name: "hash", level: 0, desc: "Reduce a thing to a short fingerprint, to ask 'is it the same as before?' without comparing the whole.", compose: ["equals", "chain"] },
+    { name: "valid-text", level: 0, desc: "Ask whether input is well formed at all, and decide in one place what is done with input that is not.", compose: ["guard", "hash"] },
     // L1
     { name: "pipe", level: 1, desc: "Chain multiple steps into a complete reasoning pipeline.", compose: ["compose", "map", "reduce"] },
     { name: "map", level: 1, desc: "Apply the same analysis to every item in a set.", compose: ["filter", "reduce"] },
@@ -164,11 +165,13 @@ const PATTERNS = [
     { name: "merge", level: 1, desc: "Integrate multiple knowledge bases, resolving conflicts.", compose: ["reduce", "map"] },
     { name: "race", level: 1, desc: "Pursue multiple approaches, commit to the fastest.", compose: ["split", "timeout"] },
     { name: "loop", level: 1, desc: "Iterate until a termination condition is met.", compose: ["guard", "reduce"] },
-    { name: "memo", level: 1, desc: "Cache analysis results for recurring questions.", compose: ["memoize", "cache"] },
+    { name: "memo", level: 1, desc: "Cache analysis results for recurring questions.", compose: ["cache", "tap"] },
     { name: "debounce", level: 1, desc: "Wait for input to settle before responding.", compose: ["throttle", "defer"] },
     { name: "throttle", level: 1, desc: "Limit response frequency to a sustainable cadence.", compose: ["debounce", "timeout"] },
     { name: "defer", level: 1, desc: "Postpone a decision to a more appropriate time.", compose: ["timeout", "noop"] },
-    { name: "tap-l1", level: 1, desc: "Observe and record intermediate pipeline results.", compose: ["pipe", "monitor"], displayName: "tap" },
+    { name: "tap", level: 1, desc: "Observe and record intermediate pipeline results.", compose: ["pipe", "monitor"] },
+    { name: "chain", level: 1, desc: "Make each step carry a fingerprint of all before it, so a later change shows.", compose: ["hash", "record"] },
+    { name: "signature", level: 1, desc: "Before relying on 'X said so', ask for something only X could have made, tied to the exact statement.", compose: ["hash", "gate"] },
     // L2
     { name: "option", level: 2, desc: "Acknowledge that something might not exist.", compose: ["result", "nothing"] },
     { name: "result", level: 2, desc: "Every conclusion is valid-with-value OR invalid-with-reason.", compose: ["option", "try-catch"] },
@@ -185,8 +188,9 @@ const PATTERNS = [
     { name: "transformer", level: 2, desc: "Convert information from one form to another.", compose: ["map", "pipe"] },
     { name: "fetcher", level: 2, desc: "Resilient information retrieval with retry and fallback.", compose: ["retry", "timeout", "result"] },
     { name: "scheduler", level: 2, desc: "Decide not just what to think about but when.", compose: ["defer", "queue"] },
+    { name: "record", level: 2, desc: "Before acting, write down who acts, what they do, under which rule and when.", compose: ["chain", "gate"] },
     // L3
-    { name: "cache", level: 3, desc: "Don't re-derive what you've already concluded.", compose: ["memoize", "store"] },
+    { name: "cache", level: 3, desc: "Don't re-derive what you've already concluded.", compose: ["memo", "store"] },
     { name: "router", level: 3, desc: "Direct different problem types to different strategies.", compose: ["select", "matcher"] },
     { name: "state-machine", level: 3, desc: "Structured progression through phases with defined transitions.", compose: ["guard", "store"] },
     { name: "pipeline", level: 3, desc: "Multi-stage analysis with per-stage error handling.", compose: ["pipe", "try-catch"] },
@@ -196,6 +200,7 @@ const PATTERNS = [
     { name: "queue", level: 3, desc: "Buffer work between production and consumption.", compose: ["pool", "scheduler"] },
     { name: "api-client", level: 3, desc: "Structured communication with external knowledge systems.", compose: ["fetcher", "retry", "cache"] },
     { name: "worker", level: 3, desc: "Delegate long-running work to a managed background process.", compose: ["pool", "queue"] },
+    { name: "gate", level: 3, desc: "Name the rule that covers the action; act only when it allows, and wait for the second person when it asks for one.", compose: ["record", "signature"] },
     // L4
     { name: "api-gateway", level: 4, desc: "Route problems to the right specialized thinking process.", compose: ["router", "middleware", "auth-system"] },
     { name: "auth-system", level: 4, desc: "Verify reasoning has legitimate credentials — evidence, expertise.", compose: ["guard", "state-machine"] },
@@ -204,10 +209,13 @@ const PATTERNS = [
     { name: "event-bus", level: 4, desc: "Broadcast reasoning events to multiple independent processes.", compose: ["emitter", "queue", "worker"] },
     { name: "notification-system", level: 4, desc: "Deliver insights to the right audience at the right time.", compose: ["router", "queue", "emitter"] },
     { name: "task-engine", level: 4, desc: "Orchestrate multi-step workflows with dependencies.", compose: ["pipeline", "state-machine", "worker"] },
+    { name: "keeper", level: 4, desc: "Give a shared record one home and one way in; nobody else writes while you add your step.", compose: ["gate", "record"] },
     // L5
     { name: "agent", level: 5, desc: "Autonomous reasoning that plans, uses tools, and self-corrects.", compose: ["task-engine", "data-pipeline", "store"] },
     { name: "cli-tool", level: 5, desc: "Structured, command-driven reasoning with explicit operations.", compose: ["router", "pipeline", "store"] },
     { name: "web-service", level: 5, desc: "Persistent reasoning system that composes subsystems.", compose: ["api-gateway", "store", "monitor"] },
+    { name: "toolbox", level: 5, desc: "Keep the tools behind one door, with a clerk who writes every use down.", compose: ["gate", "keeper"] },
+    { name: "kept-machine", level: 5, desc: "Write down each stage reached before doing anything else, so whoever picks the work up reads the last line.", compose: ["state-machine", "keeper"] },
     // L6
     { name: "factory", level: 6, desc: "Produce new reasoning capabilities: spec → build → evaluate → lock.", compose: ["agent", "task-engine", "council"] },
     { name: "council", level: 6, desc: "Evaluate through multiple lenses, synthesize weighted verdict.", compose: ["split", "map", "reduce"] },
@@ -283,7 +291,7 @@ document.getElementById('search').addEventListener('input', (e) => {
 });
 
 async function openModal(name, level) {
-    const realName = name === 'tap-l1' ? 'tap' : name;
+    const realName = name;
     const path = `../implementations/reasoning/level-${level}/${realName}/pattern.md`;
     try {
         const res = await fetch(path);

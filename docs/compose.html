@@ -67,7 +67,7 @@
 <div class="header">
     <h1>Compose Your <span>Reasoning</span></h1>
     <p>Pick a question. Build a pipeline. Get a structured thinking recipe.</p>
-    <p style="margin-top:4px"><a href="index.html">&larr; Browse all 90 patterns</a></p>
+    <p style="margin-top:4px"><a href="index.html">&larr; Browse all 98 patterns</a></p>
 </div>
 
 <div class="app">
@@ -122,10 +122,11 @@ const P = {
         { name: "is-type", hint: "Classify first" },
         { name: "nothing", hint: "Name the absence" },
         { name: "noop", hint: "Choose inaction" },
-        { name: "memoize", hint: "Remember conclusions" },
+        { name: "valid-text", hint: "Is the input well formed?" },
         { name: "tap", hint: "Observe without altering" },
     ],
     "L1 Molecules": [
+        { name: "memo", hint: "Remember conclusions" },
         { name: "pipe", hint: "Multi-step pipeline" },
         { name: "map", hint: "Same analysis on each item" },
         { name: "filter", hint: "Keep only what fits" },
@@ -181,7 +182,8 @@ const PROMPTS = {
     "is-type": "What KIND of problem is this? Classify before you solve.",
     "nothing": "What's MISSING from your analysis? Name the gaps explicitly.",
     "noop": "What if you did nothing at all? What happens naturally?",
-    "memoize": "Have you already analyzed something like this? What did you conclude?",
+    "memo": "Have you already analyzed something like this? What did you conclude?",
+    "valid-text": "Is this input well formed at all? If not, do you refuse it or repair it, and is that decided in one place?",
     "tap": "Pause. What does your reasoning look like RIGHT NOW? Observe without changing.",
     "pipe": "What are all the steps, in order? Each output feeds the next.",
     "map": "Apply the SAME question to every item. What pattern emerges?",
