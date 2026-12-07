@@ -230,9 +230,12 @@ is handed the new file alone, and reads the file at the name of the log when tha
 the stamp the carry record names).
 
 ### What it does not do yet
-- **The carry record is read whole at every call**, and it grows with every finished call that
-  has a key: the cost of a call still grows with the history, slowly (the keeper's spec, "The
-  keys and the machines", has the sizes).
+- **It is not faster, measured.** The files and records a first call reads are bounded, but the
+  carry record is checked whole at every read of the newest file, and with the keys it is more
+  than twice as large. On a log of 10 000 records with a limit of 1 000 and a key for each call,
+  the first call of a new process took 163 ms for a key of the first file where it took 120 ms
+  before, and 430 ms for a new key where it took 231 ms (the keeper's spec, "The keys and the
+  machines", has the table, the reason and what would help).
 - **A key with n finished requests in n files reads n older files** at the first call of a
   process (above).
 - **The order of the requests of a key is the order they ended in**, file by file. It is the

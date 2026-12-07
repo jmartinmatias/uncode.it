@@ -330,10 +330,34 @@ is not well formed is not read: "keeper: <path> does not hold a log".
   read it". Python and Go say the same words. A carry record with one of the two fields and not
   the other is not well formed ("does not hold a log").
 
-What it costs: for each finished request with a key, the id, the number and the brackets, about
-72 characters, and once the key and the asker; for each machine about 110 characters, whatever
-the number of its steps. So the carry record of a log of tool calls grows about twice as fast
-as before this change (68 characters a finished request before, about 140 now).
+What it costs, measured (7 Dec 2026, the machine of the measurements, by hand with the method
+of `scripts/measure.py`: 2 warm-ups, the median of 7, smallest and largest; each run a new
+process; the time taken inside it, from making the toolbox to the answer). A log of 10 012
+records in 11 files, limit 1 000, written by 3 334 tool calls of `agent:a`, each with a key of
+its own. The first call of a new process:
+
+| The call | Before (the morning's form) | After (with `keys` and `machines`) |
+|---|---|---|
+| a key whose call finished in the first file | 120 ms (111 to 154); 15 reads, of all 11 files | 163 ms (157 to 173); 5 reads, of the newest file and `<log>.1` |
+| a key whose call finished in the fifth file | 146 ms (117 to 186); 15 reads, of all 11 files | 236 ms (181 to 287); 5 reads, of the newest file and `<log>.5` |
+| a new key (the call asks, starts and ends: three writes) | 231 ms (198 to 261); 17 reads, of all 11 files | 430 ms (389 to 600); 6 reads, of the newest file alone |
+
+**So the files and the records read are bounded, and the time is not better: on this log it is
+worse**, by a third for an old key and by nearly double for a new one. The reason was measured
+with a profile: a call reads the newest file 4 to 6 times, and each read checks its stamps,
+which hashes the whole carry record again: checking the newest file is five sixths of the time
+of a call, and the hashing alone more than half. Every
+finished call with a key of its own adds 81 characters to the carry record as it is hashed (135
+in the file, which is written with line breaks), on top of the 68 it had: the carry record of
+this log went from 0.22 MB to 0.49 MB as hashed, the newest file from 0.26 MB to 0.71 MB. Reading
+ten older files once, which the morning's form did without checking their stamps, cost less than
+that. Nothing measured here says the new form becomes faster on a longer log of this kind: both
+grow with the history, the morning's form by one more file to read for each 1 000 records, the
+new form by a larger carry record. It should cost less where keys are few or used again, and for a machine, whose entry does not grow with
+its steps; that was not measured. What would make it faster was not built: checking
+the newest file once in a call and not at each read, which changes how the keeper and the
+toolbox read and was not in this task; or a carry record that does not hold every finished
+request of the whole history, which is another format than the one asked for.
 
 **A request that is asked again.** What the code gives today for a call on a finished request
 is a refusal, not the recorded outcome: `act` raises "that request is done, not allowed" (or
