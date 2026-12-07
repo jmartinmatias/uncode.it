@@ -12,13 +12,17 @@ disk is the contract's assumption, not something a test on a running machine can
 scripts/mixed_writers.py kills writers of three languages on one log and checks the acknowledged
 requests at the end; it does not look at the file after each kill, and not between the steps.
 """
+import errno
 import importlib.util
 import os
 import random
 import signal
+import stat
 import subprocess
 import sys
 import time
+
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("keeper_storage", os.path.join(HERE, "__init__.py"))
@@ -121,3 +125,128 @@ def test_a_writer_killed_at_a_moment_nobody_chose_leaves_the_old_log_or_the_new(
         out = first + child.communicate(timeout=60)[0]
         assert child.returncode == -signal.SIGKILL
         held = _after_kill(log, held, out)
+
+
+# ---- a folder sync that fails (8 Dec 2026) ----
+# The rule (specs/level-neg2/STORAGE.md, "A folder sync that fails"): a failure of the sync of a
+# folder is an error, and the save does not return as done; only a system that cannot sync a
+# folder at all (the sync answers EINVAL, EBADF, ENOTSUP or EOPNOTSUPP) is passed in silence.
+GATED = {"notes": {"approval": False}, "wire": {"approval": True, "approvers": ["person:ana"]}}
+CANNOT = (errno.EINVAL, errno.EBADF, errno.ENOTSUP, errno.EOPNOTSUPP)
+FAILS = (errno.EIO, errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES)
+
+
+def _folder_sync_answers(monkeypatch, code, only=None):
+    """From now on the sync of a folder answers `code` (only the calls whose number, from 0, is
+    in `only`, when given). The sync of a file is the real one."""
+    real, calls = os.fsync, []
+
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            calls.append(code)
+            if only is None or len(calls) - 1 in only:
+                raise OSError(code, os.strerror(code))
+        return real(fd)
+
+    monkeypatch.setattr(k.os, "fsync", fsync)
+    return calls
+
+
+def _in_place(err):
+    return getattr(err.value, "in_place", False) and "is in place" in str(err.value) and "not known to survive" in str(err.value)
+
+
+@pytest.mark.parametrize("code", FAILS)
+def test_a_folder_sync_that_fails_is_an_error_and_the_save_is_in_place(tmp_path, monkeypatch, code):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    os.mkdir(inbox)
+    k.init(log)
+    k.request(log, RULES, "agent:a", "save-0", "notes")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, code)
+        with pytest.raises(k.KeeperError) as err:
+            k.request(log, RULES, "agent:a", "save-1", "notes")
+        assert _in_place(err) and os.strerror(code) in str(err.value)
+        # in place: a reader sees the new log, whole; the lock is given back; nothing is left over
+        assert [q["what"] for q in k.requests(log, RULES)] == ["save-0", "save-1"] and k.audit(log, RULES)["ok"]
+        assert sorted(os.listdir(tmp_path)) == ["inbox", "log.json"]
+        with pytest.raises(k.KeeperError) as err:
+            k.init(log + ".second")
+        assert _in_place(err) and k.load(log + ".second") == ()
+        with pytest.raises(k.KeeperError) as err:
+            k.submit(inbox, "agent:a", "note", "notes")
+        assert _in_place(err) and len(k.slips(inbox)) == 1 and len(os.listdir(inbox)) == 1
+    k.request(log, RULES, "agent:a", "save-2", "notes")  # and the log goes on
+    assert len(k.requests(log, RULES)) == 3
+
+
+@pytest.mark.parametrize("code", CANNOT)
+def test_a_system_that_cannot_sync_a_folder_is_passed_in_silence(tmp_path, monkeypatch, code):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    os.mkdir(inbox)
+    calls = _folder_sync_answers(monkeypatch, code)
+    k.init(log)
+    k.request(log, RULES, "agent:a", "save-0", "notes")
+    k.submit(inbox, "agent:a", "note", "notes")
+    assert k.ingest(log, RULES, inbox)["taken"] and len(k.requests(log, RULES)) == 2
+    assert len(calls) == 4  # the sync was asked for each time, and its answer was passed
+
+
+def test_a_slip_is_not_removed_when_the_save_that_took_it_is_not_known_to_survive(tmp_path, monkeypatch):
+    """The slip's file is what the asker is answered with: it goes only after the save returned."""
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log)
+    sid = k.submit(inbox, "agent:a", "note", "notes")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.ingest(log, RULES, inbox)
+        assert _in_place(err) and [s["id"] for s in k.slips(inbox)] == [sid]
+    assert k.ingest(log, RULES, inbox) == {"taken": [], "refused": [], "known": 1}  # it is in the log, once
+    assert k.slips(inbox) == [] and len(k.requests(log, RULES)) == 1
+
+
+def test_a_refused_slip_stays_when_its_note_is_not_known_to_survive(tmp_path, monkeypatch):
+    log, inbox = str(tmp_path / "log.json"), str(tmp_path / "inbox")
+    k.init(log)
+    k.submit(inbox, "agent:a", "note", "notes")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        report = k.ingest(log, RULES, inbox, accept=lambda slip: "not today")
+        assert report["refused"] == [] and len(report["skipped"]) == 1 and len(k.slips(inbox)) == 1
+        assert "is in place" in report["skipped"][0]["reason"] and "not today" in report["skipped"][0]["reason"]
+    report = k.ingest(log, RULES, inbox, accept=lambda slip: "not today")
+    assert len(report["refused"]) == 1 and "skipped" not in report and k.slips(inbox) == []
+
+
+def test_an_effect_is_not_run_when_its_start_is_not_known_to_survive(tmp_path, monkeypatch):
+    """At most once: with "start" not known to be on disk, a power cut could bring "allowed"
+    back, and the effect would run a second time."""
+    log, ran = str(tmp_path / "log.json"), []
+    k.init(log)
+    rid = k.request(log, GATED, "agent:a", "pay", "wire")
+    k.answer(log, GATED, "approve", rid, "person:ana")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO)
+        with pytest.raises(k.KeeperError) as err:
+            k.act(log, GATED, rid, lambda q: ran.append(1))
+        assert _in_place(err) and "The effect was not run" in str(err.value)
+    assert ran == [] and k.find(log, GATED, rid)["status"] == "started"
+    assert os.listdir(tmp_path) == ["log.json"]  # the marker of the run is gone
+    with pytest.raises(k.KeeperError, match="will not be run again"):
+        k.act(log, GATED, rid, lambda q: ran.append(1))
+    assert ran == []
+
+
+def test_an_outcome_that_is_not_known_to_survive_is_said_so(tmp_path, monkeypatch):
+    log, ran = str(tmp_path / "log.json"), []
+    k.init(log)
+    rid = k.request(log, GATED, "agent:a", "pay", "wire")
+    k.answer(log, GATED, "approve", rid, "person:ana")
+    with monkeypatch.context() as m:
+        _folder_sync_answers(m, errno.EIO, only={1})  # the save of "start" holds, the save of the outcome does not
+        with pytest.raises(k.KeeperError) as err:
+            k.act(log, GATED, rid, lambda q: ran.append(1) or "sent")
+        assert _in_place(err) and "the effect ran and its outcome is in the log" in str(err.value)
+        assert "not recorded" not in str(err.value)
+    assert ran == [1] and k.find(log, GATED, rid)["status"] == "done"

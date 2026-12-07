@@ -730,6 +730,103 @@ test('K11 (i): the folder is synced after a rename, and slips and notes are sync
   } finally { disk.fsyncSync = realSync; }
   return seen.join(' | ') === 'file,folder | file,folder | file,folder,file,folder | file,folder';
 });
+// A folder sync that fails (8 Dec 2026). The rule (specs/level-neg2/STORAGE.md): a failure of the
+// sync of a folder is an error and the save does not return as done; only a system that cannot
+// sync a folder at all (the sync answers EINVAL, EBADF, ENOTSUP or EOPNOTSUPP) is passed in silence.
+// While fn runs, the sync of a folder answers `code` (only the calls whose number, from 0, is in
+// `only`, when given). The sync of a file is the real one. Gives back how many folder syncs were asked.
+const folderSyncAnswers = (code: string, fn: () => void, only?: number[]): number => {
+  const realSync = disk.fsyncSync;
+  let calls = 0;
+  disk.fsyncSync = (fd: number): void => {
+    if (fstatSync(fd).isDirectory()) {
+      const n = calls++;
+      if (!only || only.includes(n)) throw Object.assign(new Error(`${code}: a test error, fsync`), { code });
+    }
+    realSync(fd);
+  };
+  try { fn(); } finally { disk.fsyncSync = realSync; }
+  return calls;
+};
+const inPlaceSaid = (said: string): boolean => said.includes('is in place') && said.includes('not known to survive');
+for (const code of ['EIO', 'ENOSPC', 'EDQUOT', 'EROFS', 'EACCES']) {
+  test(`storage: a folder sync that fails (${code}) is an error, and the save is in place`, () => {
+    const p = fresh(), inbox = join(p, '..', 'inbox');
+    mkdirSync(inbox);
+    request(p, RULES, 'agent:a', 'save-0', 'notes', null, T[0]);
+    const said: string[] = [];
+    let seen = '', left = '', slipsThere = 0;
+    folderSyncAnswers(code, () => {
+      said.push(why(() => request(p, RULES, 'agent:a', 'save-1', 'notes', null, T[1])));
+      // in place: a reader sees the new log, whole; the lock is given back; nothing is left over
+      seen = requests(p, RULES).map((q) => q.what).join() + audit(p, RULES).ok;
+      left = beside(p);
+      said.push(why(() => init(p + '.second')));
+      said.push(why(() => submit(inbox, 'agent:a', 'note', 'notes', null, T[0])));
+      slipsThere = slips(inbox).length * 10 + readdirSync(inbox).length;
+    });
+    request(p, RULES, 'agent:a', 'save-2', 'notes', null, T[2]); // and the log goes on
+    return said.every((x) => inPlaceSaid(x) && x.includes(code)) && seen === 'save-0,save-1true' && left === 'inbox,log.json'
+      && load(p + '.second').length === 0 && slipsThere === 11 && requests(p, RULES).length === 3;
+  });
+}
+for (const code of ['EINVAL', 'EBADF', 'ENOTSUP', 'EOPNOTSUPP']) {
+  test(`storage: a system that cannot sync a folder (${code}) is passed in silence`, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'keeper-')), p = join(dir, 'log.json'), inbox = join(dir, 'inbox');
+    mkdirSync(inbox);
+    let taken = 0;
+    const calls = folderSyncAnswers(code, () => {
+      init(p);
+      request(p, RULES, 'agent:a', 'save-0', 'notes', null, T[0]);
+      submit(inbox, 'agent:a', 'note', 'notes', null, T[0]);
+      taken = ingest(p, RULES, inbox, undefined, T[1]).taken.length;
+    });
+    return taken === 1 && requests(p, RULES).length === 2 && calls === 4; // the sync was asked for each time
+  });
+}
+test('storage: a slip is not removed when the save that took it is not known to survive', () => {
+  const p = fresh(), inbox = join(p, '..', 'inbox');
+  const id = submit(inbox, 'agent:a', 'note', 'notes', null, T[0]);
+  let said = '', there = '';
+  folderSyncAnswers('EIO', () => {
+    said = why(() => ingest(p, RULES, inbox, undefined, T[1]));
+    there = slips(inbox).map((x) => ('id' in x ? x.id : '')).join();
+  });
+  const after = ingest(p, RULES, inbox, undefined, T[1]); // it is in the log, once
+  return inPlaceSaid(said) && there === id && JSON.stringify(after) === '{"taken":[],"refused":[],"known":1}'
+    && slips(inbox).length === 0 && requests(p, RULES).length === 1;
+});
+test('storage: a refused slip stays when its note is not known to survive', () => {
+  const p = fresh(), inbox = join(p, '..', 'inbox');
+  submit(inbox, 'agent:a', 'note', 'notes', null, T[0]);
+  let first: ReturnType<typeof ingest> | undefined, there = 0;
+  folderSyncAnswers('EIO', () => {
+    first = ingest(p, RULES, inbox, () => 'not today', T[1]);
+    there = slips(inbox).length;
+  });
+  const second = ingest(p, RULES, inbox, () => 'not today', T[1]);
+  const reason = first?.skipped?.[0]?.reason ?? '';
+  return first!.refused.length === 0 && first!.skipped?.length === 1 && there === 1 && reason.includes('is in place') && reason.includes('not today')
+    && second.refused.length === 1 && second.skipped === undefined && slips(inbox).length === 0;
+});
+test('storage: an effect is not run when its start is not known to survive', () => {
+  // At most once: with "start" not known to be on disk, a power cut could bring "allowed" back,
+  // and the effect would run a second time.
+  const p = fresh(); let ran = 0, said = '';
+  const rid = request(p, RULES, 'agent:a', 'write a note', 'notes', null, T[0]);
+  folderSyncAnswers('EIO', () => { said = why(() => act(p, RULES, rid, () => { ran++; }, T[1])); });
+  return inPlaceSaid(said) && said.includes('The effect was not run') && ran === 0 && find(p, RULES, rid).status === 'started'
+    && beside(p) === 'log.json' // the marker of the run is gone
+    && why(() => act(p, RULES, rid, () => { ran++; }, T[2])).includes('will not be run again') && ran === 0;
+});
+test('storage: an outcome that is not known to survive is said so', () => {
+  const p = fresh(); let ran = 0, said = '';
+  const rid = request(p, RULES, 'agent:a', 'write a note', 'notes', null, T[0]);
+  // the save of "start" holds, the save of the outcome does not
+  folderSyncAnswers('EIO', () => { said = why(() => act(p, RULES, rid, () => { ran++; return 'sent'; }, T[1])); }, [1]);
+  return inPlaceSaid(said) && said.includes('the effect ran and its outcome is in the log') && !said.includes('not recorded')
+    && ran === 1 && find(p, RULES, rid).status === 'done' && beside(p) === 'log.json';
+});
 test('K11 (ii): a save keeps the mode of the log', () => {
   // Until 6 Dec 2026 a log its owner had made 0600 was 0644 after the next save.
   const p = fresh();

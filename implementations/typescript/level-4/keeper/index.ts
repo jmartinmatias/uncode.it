@@ -81,6 +81,15 @@ const locked = (message: string): KeeperError => {
   return e;
 };
 
+/** The errors that say a save was made and is not known to be on disk: the file is in place, a
+ *  reader sees it, and a power cut may still take it back. */
+const inPlaceTrouble = new WeakSet<object>();
+const inPlace = (message: string): KeeperError => {
+  const e = new KeeperError(message);
+  inPlaceTrouble.add(e);
+  return e;
+};
+
 // ---- the file ----
 /** Write all of text to an open file. (6 Dec 2026: one call to writeSync, whose count was not
  *  read. On a full disk, or at a file size limit, the system takes only part of the bytes: the
@@ -127,18 +136,38 @@ const tag = (): string => createHash('sha256').update(hostname() + '\n' + ns(), 
 const own = (prefix: string): string => `${prefix}${process.pid}.${randomBytes(4).toString('hex')}.${tag()}`;
 
 /** Ask the system to put a rename on disk. (6 Dec 2026: only the file was synced, so after a power
- *  cut the new name could be missing.) Where a folder cannot be synced, nothing is done. */
+ *  cut the new name could be missing.)
+ *  (8 Dec 2026: every failure was dropped, so a save whose folder could not be put on disk
+ *  returned as done. Now a failure is thrown, as the system's error, and nothing is done only
+ *  where the system cannot sync a folder at all, which is exactly: on Windows, the folder cannot
+ *  be opened for reading (EPERM, EACCES or EISDIR), or its sync answers EPERM; on any system, the
+ *  sync itself answers EINVAL, EBADF, ENOTSUP or EOPNOTSUPP. See specs/level-neg2/STORAGE.md.) */
 function syncDir(dir: string): void {
+  const windows = process.platform === 'win32';
+  const code = (e: unknown): string => String((e as NodeJS.ErrnoException)?.code);
   let fd: number;
   try {
     fd = openSync(dir || '.', 'r');
-  } catch {
-    return;
+  } catch (e) {
+    if (windows && ['EPERM', 'EACCES', 'EISDIR'].includes(code(e))) return;
+    throw e;
   }
   try {
     fsyncSync(fd);
-  } catch { /* this system does not sync a folder */ } finally {
+  } catch (e) {
+    if (!(['EINVAL', 'EBADF', 'ENOTSUP', 'EOPNOTSUPP'].includes(code(e)) || (windows && code(e) === 'EPERM'))) throw e;
+  } finally {
     closeSync(fd);
+  }
+}
+
+/** Sync the folder after `what` was put into it; when that fails, say that `what` is in place and
+ *  not known to survive. */
+function settle(what: string, dir: string): void {
+  try {
+    syncDir(dir);
+  } catch (e) {
+    throw inPlace(`keeper: ${what} is in place, but its folder could not be synced (${(e as Error).message}): it is not known to survive a power cut`);
   }
 }
 
@@ -161,7 +190,7 @@ function writeNew(target: string, text: string): void {
     try { unlinkSync(tmp); } catch { /* not made */ }
     throw e;
   }
-  syncDir(dirname(target));
+  settle(`the file ${target}`, dirname(target));
 }
 
 function writeTo(file: string, log: Chain, mode?: number): void {
@@ -197,7 +226,9 @@ function write(path: string, log: Chain, lock?: string, token?: string | null): 
     if (e instanceof KeeperError) throw e;
     throw new KeeperError(`keeper: cannot save ${path}: ${(e as Error).message}`);
   }
-  syncDir(dirname(path));
+  // (8 Dec 2026) From here the new log is at the name. A folder sync that fails is an error: the
+  // caller is told the save is in place and not known to survive.
+  settle(`the save of ${path}`, dirname(path));
 }
 
 /** Put an empty log at path only if nothing is there; true when this call made it. The log
@@ -214,14 +245,14 @@ function create(path: string): boolean {
   }
   try {
     linkSync(mine, path); // fails when path exists; never replaces it
-    syncDir(dirname(path));
-    return true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw new KeeperError(`keeper: cannot create a log at ${path}: ${(e as Error).message}`);
   } finally {
     unlinkSync(mine);
   }
+  settle(`the new log ${path}`, dirname(path));
+  return true;
 }
 
 /** Create an empty log. Refused when the file exists: a log is never started over. */
@@ -623,6 +654,9 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
     });
   } catch (e) {
     unmark();
+    // (8 Dec 2026) "start" is in the log and not known to be on disk: the effect must not run, or
+    // a power cut could let it run a second time.
+    if (inPlaceTrouble.has(e as object)) throw inPlace(`${(e as Error).message}. The effect was not run and the request stays started: resolve it`);
     throw e;
   }
   const q = findIn(rules, started, prefix);
@@ -657,7 +691,9 @@ export function act(path: string, rules: Rules, prefix: string, effect: (q: Requ
   // against "only a death leaves a request started", and the marker was left too. Now the save is
   // tried again for outcomeWaitMs, and when it still fails the error says so in plain words.)
   const notRecorded = (e: unknown): KeeperError =>
-    new KeeperError(`keeper: the effect ran and its outcome is not recorded: ${String((e as Error)?.message ?? e).replace(/^keeper: /, '')}. The request stays started: resolve it`);
+    inPlaceTrouble.has(e as object) // (8 Dec 2026) the outcome is in the log
+      ? inPlace(`keeper: the effect ran and its outcome is in the log; ${(e as Error).message.replace(/^keeper: /, '')}`)
+      : new KeeperError(`keeper: the effect ran and its outcome is not recorded: ${String((e as Error)?.message ?? e).replace(/^keeper: /, '')}. The request stays started: resolve it`);
   const record = ([change, outcome]: [(log: Chain) => Chain, Outcome]): Outcome => {
     const deadline = Date.now() + outcomeWaitMs;
     try {
@@ -772,6 +808,7 @@ export function submit(inbox: string, who: string, what: string, rule: string, d
     mkdirSync(inbox, { recursive: true });
     writeNew(target, text); // not through a link (29 Nov 2026)
   } catch (e) {
+    if (inPlaceTrouble.has(e as object)) throw e;
     throw new KeeperError(`keeper: cannot write a slip into ${inbox}: ${(e as Error).message}`);
   }
   return id;
@@ -901,7 +938,10 @@ export function ingest(path: string, rules: Rules, inbox: string, accept?: (slip
     } catch (e) {
       // (6 Dec 2026: a folder at the note's name stopped the whole ingest with a bare EISDIR, on
       // every run, before the good slips after it were taken.)
-      (report.skipped ??= []).push({ file: item.file, reason: `the note ${refused} could not be written (${(e as Error).message}), so the slip was left in place; it is refused because: ${reason}` });
+      // (8 Dec 2026) A note that is written and not known to be on disk: the slip stays as well,
+      // so the next ingest writes the note again.
+      const trouble = inPlaceTrouble.has(e as object) ? (e as Error).message.replace(/^keeper: /, '') : `the note ${refused} could not be written (${(e as Error).message})`;
+      (report.skipped ??= []).push({ file: item.file, reason: `${trouble}, so the slip was left in place; it is refused because: ${reason}` });
       continue;
     }
     remove(item.file);

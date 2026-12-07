@@ -27,6 +27,48 @@ Each of these saves in four steps:
 3. Rename the temporary file to the name. (A new log is linked to the name instead, which fails when the name is taken.)
 4. Sync the folder.
 
+## A folder sync that fails (the rule, 8 Dec 2026)
+
+Step 4 can fail. Until 8 Dec 2026 the keeper and nolo dropped every failure of it, and the save
+returned as done. The rule now, the same in the keeper (Python, TypeScript, Go) and in nolo:
+
+1. A sync of the folder that fails is an error. The save does not return as done.
+2. The one exception is a system that cannot sync a folder at all. There step 4 is passed in
+   silence, and "a returned save survives" is not promised (see "What is not covered").
+   "Cannot sync a folder at all" is exactly the outcomes of this table, and no other:
+
+| Where | Outcome | Python (keeper, nolo) | TypeScript | Go |
+|---|---|---|---|---|
+| Windows only | the folder cannot be opened for reading | `os.open` raises `PermissionError` | `openSync` gives `EPERM`, `EACCES` or `EISDIR` | `os.Open` gives an error that is `fs.ErrPermission` |
+| Windows only | the sync of the open folder is refused | not reached: the open fails | `fsyncSync` gives `EPERM` | `Sync` gives an error that is `fs.ErrPermission` |
+| any system | the sync answers that this kind of file is not synced | `EINVAL`, `EBADF`, `ENOTSUP`, `EOPNOTSUPP` | the same four | the same four |
+
+3. Every other outcome is a failure: `EIO`, `ENOSPC`, `EDQUOT`, `EROFS`, any other answer of the
+   sync, and, outside Windows, any failure to open the folder (`EACCES` on a folder that may be
+   written and not read, `EMFILE`, `ENOENT`).
+
+The two Windows rows are written from what Python, Node and Go document for Windows. They were
+not run: uncode has no Windows machine. The third row and rule 3 are tested in the three
+languages and in nolo, by making the sync of a folder answer each of the codes named.
+
+What the caller is told. When step 4 fails the rename is done: a reader sees the new content, and
+a power cut may bring the old content back (`storage_needs_sync_dir`). So the error says both:
+"<what was saved> is in place, but its folder could not be synced (<the system's reason>): it is
+not known to survive a power cut". What each caller does with it:
+
+| Caller | On this error |
+|---|---|
+| keeper `update` (`request`, `answer`, `check`, `resolve`, the commands) | the error is raised; the record is in the log; the lock is given back; no temporary file is left |
+| keeper `act`, saving "start" | the effect is not run; the request stays started, and a person resolves it. With "start" not known to be on disk, a power cut could bring "allowed" back and the effect would run twice |
+| keeper `act`, saving the outcome | the error says the effect ran and its outcome is in the log |
+| keeper `ingest`, taking a slip | the error is raised and the slip's file stays. The next `ingest` finds the slip in the log, counts it as known and removes the file |
+| keeper `ingest`, writing a refused note | the slip's file stays and is listed under `skipped`; the next `ingest` writes the note again |
+| keeper `submit` | the error is raised; the slip is in the inbox |
+| keeper `init`, `open_log` | the error is raised; the empty log is at the name |
+| nolo, saving "started" before a command of an effect | the command is not run; the lock file says started, and a person resolves it |
+| nolo, saving the outcome of an effect | the error says the command ran and its outcome is in the lock file |
+| nolo, every other save of the lock file | the error is printed and the command ends with code 1 |
+
 ## What is assumed of the disk and the operating system
 
 These are assumptions. Nothing in uncode proves or tests them. The theorems stand on them.
@@ -99,7 +141,8 @@ writes, and uncode has neither.
 
 - A disk or a system that reports a sync as done when the data is not on the disk (a drive with a write cache that ignores flush, a virtual disk, a network share, `fsync` turned off). Then S2 and S3 are false and a returned save can be lost.
 - A file system where rename is not one change on disk (FAT, some network file systems). Then S1 is false and a crash can leave the name missing.
-- A folder that cannot be synced. The keeper and nolo then skip step 4 without a word (`_sync_dir`, `syncDir`). On such a system "old or new" still holds and "a returned save survives" is not promised.
+- A folder that cannot be synced at all, as "A folder sync that fails" defines it. The keeper and nolo then pass step 4 without a word (`_sync_dir`, `syncDir`, `sync_dir`). On such a system "old or new" still holds and "a returned save survives" is not promised.
+- What follows a folder sync that failed. The error is raised once. A program that reads the file afterwards sees the new content with nothing to say it is not known to be on disk, and may act on it: the next `ingest` removes a slip it finds in such a log. A later save in the same folder whose sync succeeds puts the earlier rename on disk with its own (S7).
 - Bytes that change on the disk by themselves (bit rot, a failing drive). S4 is assumed. The keeper's seals find such a change when the log is read; they do not undo it.
 - A sync that fails. The keeper reports the save as failed. What the disk then holds for that temporary file is unknown, and the named file is untouched.
 - The first save to a name that holds nothing. The model starts from a named file. The keeper makes a new log by link in place of rename, with the same four steps; the model does not include link.
@@ -108,6 +151,13 @@ writes, and uncode has neither.
 - Who may write to the folder. A program that can write there can replace the named file whatever the keeper does.
 - Files that are written with no temporary file. These are outside the contract, and a crash can cut them: the key file of `keygen` (keeper in Python, nolo), and the source file that `nolo format` and `nolo edit` rewrite.
 - A new inbox folder. `submit` makes the inbox when it is missing and syncs the inbox, not the folder above it. A crash can lose a first slip together with its new inbox.
+
+## Fixed 8 Dec 2026
+
+Four places near the save did not keep the contract. They stood under "What is not covered" until
+this day.
+
+- A folder sync that failed was dropped, and the save returned as done (keeper in the three languages, nolo). Now the rule of "A folder sync that fails".
 
 ## The rest of level −2
 
