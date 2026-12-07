@@ -512,6 +512,11 @@ func readFile(path string) ([]chain.Link, *int, error) {
 		return fail(fmt.Errorf("keeper: %s: the log was cut or its head changed", path))
 	}
 	before := gate.Carried(log)
+	if hasRolled && before != nil && firstForm(before) {
+		// (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over by
+		// the form of that morning was never in a release: it is refused, by name.
+		return fail(fmt.Errorf("keeper: %s %s", path, FirstForm))
+	}
 	if hasRolled != (before != nil) || (before != nil && !carryOK(before, first)) {
 		return fail(fmt.Errorf("keeper: %s does not hold a log", path))
 	}

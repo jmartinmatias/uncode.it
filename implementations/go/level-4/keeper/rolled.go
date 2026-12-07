@@ -108,7 +108,82 @@ func carryOK(d map[string]any, first json.RawMessage) bool {
 		}
 		last = id
 	}
+	return keysOK(written["keys"], file) && machinesOK(written["machines"], file)
+}
+
+// fileOK: the number of an older file, as it is written: a whole number from 1 to top.
+func fileOK(x any, top int64) (int64, bool) {
+	n, isWhole := writtenWhole(x)
+	return n, isWhole && n >= 1 && n <= top
+}
+
+// keysOK: {who: {key: [[id, file], ...]}}: no empty part, and the files of one key never go down.
+func keysOK(x any, top int64) bool {
+	keys, isMap := x.(map[string]any)
+	if !isMap {
+		return false
+	}
+	for who, item := range keys {
+		by, isMap := item.(map[string]any)
+		if who == "" || !isMap || len(by) == 0 {
+			return false
+		}
+		for _, item := range by {
+			ended, isList := item.([]any)
+			if !isList || len(ended) == 0 {
+				return false
+			}
+			last := int64(0)
+			for _, item := range ended {
+				pair, isList := item.([]any)
+				if !isList || len(pair) != 2 || !isStamp(pair[0]) {
+					return false
+				}
+				n, good := fileOK(pair[1], top)
+				if !good || n < last {
+					return false
+				}
+				last = n
+			}
+		}
+	}
 	return true
+}
+
+// machinesOK: {who: {machine: {last, file, steps}}}: the id of the last step, its file, how many steps.
+func machinesOK(x any, top int64) bool {
+	machines, isMap := x.(map[string]any)
+	if !isMap {
+		return false
+	}
+	for who, item := range machines {
+		by, isMap := item.(map[string]any)
+		if who == "" || !isMap || len(by) == 0 {
+			return false
+		}
+		for _, item := range by {
+			m, isMap := item.(map[string]any)
+			if !isMap || len(m) != 3 || !isStamp(m["last"]) {
+				return false
+			}
+			steps, isWhole := writtenWhole(m["steps"])
+			if _, good := fileOK(m["file"], top); !good || !isWhole || steps < 1 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// FirstForm is what a file is refused with when its carry record is of the form of the morning of
+// 7 Dec 2026, before it held the keys and the machines.
+const FirstForm = `starts with a carry record of the first form, without "keys" and "machines": no released keeper wrote that form, and this keeper does not read it`
+
+// firstForm says whether a carry record is of that form.
+func firstForm(d map[string]any) bool {
+	_, keys := d["keys"]
+	_, machines := d["machines"]
+	return !keys && !machines
 }
 
 // slipMade is the id of the slip that Ingest made this request of, or "" when it made it of none:
@@ -133,6 +208,19 @@ func slipMade(who, what, rule, data any) string {
 // every finished request its id, under its rule and how it ended; and the ids of the slips whose
 // requests are finished. Its time is the time of the last record before it. It is a function of
 // the rules and of old alone, so a checker computes it again and compares.
+//
+// (7 Dec 2026, the same day) Two more fields, so that the toolbox and the kept machine of level 5
+// read the newest file and at most one older file, where they read every older file once:
+//
+//	keys      {who: {key: [[id, file], ...]}}: the finished requests whose data is an object with
+//	          a text `key`, under who asked and that key, each with the number of the file it
+//	          ended in, in the order they ended;
+//	machines  {who: {machine: {last, file, steps}}}: for the requests that are done and whose data
+//	          is an object with a text `machine`: the id of the last of them, the number of the
+//	          file it was done in, and how many there are.
+//
+// Both are what the carry record of old held, and what the requests that ended in old add, taken
+// in the order gate.Requests gives them: those carried into old first, then those asked in it.
 func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 	rows, err := gate.Requests(rules, old)
 	if err != nil {
@@ -143,6 +231,7 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 		return nil, err
 	}
 	file, records, taken := 0, 0, map[string]bool{}
+	keys, machines := map[string]any{}, map[string]any{}
 	if before := gate.Carried(old); before != nil {
 		file, records = whole(before["file"]), whole(before["records"])
 		slips, _ := before["slips"].([]any)
@@ -151,12 +240,56 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 				taken[id] = true
 			}
 		}
+		// what the file before carried, copied: nothing of old is written to
+		held, _ := before["keys"].(map[string]any)
+		for who, item := range held {
+			by, _ := item.(map[string]any)
+			mine := map[string]any{}
+			for key, item := range by {
+				ended, _ := item.([]any)
+				mine[key] = append([]any{}, ended...)
+			}
+			keys[who] = mine
+		}
+		held, _ = before["machines"].(map[string]any)
+		for who, item := range held {
+			by, _ := item.(map[string]any)
+			mine := map[string]any{}
+			for name, m := range by {
+				mine[name] = m
+			}
+			machines[who] = mine
+		}
+	}
+	number := float64(file + 1)
+	under := func(all map[string]any, who string) map[string]any {
+		by, _ := all[who].(map[string]any)
+		if by == nil {
+			by = map[string]any{}
+			all[who] = by
+		}
+		return by
 	}
 	for _, row := range rows {
-		if row.Status != gate.Waiting && row.Status != gate.Allowed && row.Status != gate.Started {
-			if id := slipMade(row.Who, row.What, row.Rule, row.Data); id != "" {
-				taken[id] = true
-			}
+		if row.Status == gate.Waiting || row.Status == gate.Allowed || row.Status == gate.Started {
+			continue
+		}
+		if id := slipMade(row.Who, row.What, row.Rule, row.Data); id != "" {
+			taken[id] = true
+		}
+		data, isMap := row.Data.(map[string]any)
+		if !isMap {
+			continue
+		}
+		if key, isText := data["key"].(string); isText {
+			by := under(keys, row.Who)
+			ended, _ := by[key].([]any)
+			by[key] = append(ended, []any{row.ID, number})
+		}
+		if name, isText := data["machine"].(string); isText && row.Status == gate.Done {
+			by := under(machines, row.Who)
+			m, _ := by[name].(map[string]any)
+			by[name] = map[string]any{"last": row.ID, "file": number, "steps": float64(whole(m["steps"]) + 1)}
 		}
 	}
 	ids := make([]string, 0, len(taken))
@@ -173,8 +306,8 @@ func carry(rules gate.Rules, old []chain.Link) ([]chain.Link, error) {
 		last, _ := old[len(old)-1].Entry.(map[string]any)
 		when, _ = last["when"].(string)
 	}
-	detail := map[string]any{"kind": "carry", "file": float64(file + 1), "from": chain.Head(old), "records": float64(records + len(old)),
-		"open": state["open"], "finished": state["finished"], "slips": slips}
+	detail := map[string]any{"kind": "carry", "file": number, "from": chain.Head(old), "records": float64(records + len(old)),
+		"open": state["open"], "finished": state["finished"], "slips": slips, "keys": keys, "machines": machines}
 	r, err := record.Make("keeper", "carry", "carry", when, detail)
 	if err != nil {
 		return nil, err
@@ -387,6 +520,98 @@ func carryFault(rules gate.Rules, before, log []chain.Link) string {
 	}
 	if !same(w["records"], g["records"]) {
 		return "the carry record does not count the records before it rightly"
+	}
+	if !same(w["keys"], g["keys"]) {
+		// each request named under a key, with the file it is said to have ended in (the smallest, when it is named twice)
+		keyed := func(d map[string]any) (map[string]int, []string) {
+			out, ids := map[string]int{}, []string{}
+			keys, _ := d["keys"].(map[string]any)
+			for _, item := range keys {
+				by, _ := item.(map[string]any)
+				for _, item := range by {
+					ended, _ := item.([]any)
+					for _, item := range ended {
+						pair, _ := item.([]any)
+						if len(pair) != 2 {
+							continue
+						}
+						id, _ := pair[0].(string)
+						n, known := out[id]
+						if !known {
+							ids = append(ids, id)
+						}
+						if file := whole(pair[1]); !known || file < n {
+							out[id] = file
+						}
+					}
+				}
+			}
+			sort.Strings(ids)
+			return out, ids
+		}
+		wk, wids := keyed(w)
+		gk, gids := keyed(g)
+		for _, id := range gids {
+			if _, held := wk[id]; !held {
+				return fmt.Sprintf("the carry record names under a key a request the files before it do not show (%s)", short(id))
+			}
+		}
+		for _, id := range wids {
+			if _, held := gk[id]; !held {
+				return fmt.Sprintf("the carry record leaves out a request asked with a key (%s)", short(id))
+			}
+		}
+		for _, id := range wids {
+			if gk[id] != wk[id] {
+				return fmt.Sprintf("the carry record names another file than the one a request ended in (%s: %d for %d)", short(id), gk[id], wk[id])
+			}
+		}
+		return "the carry record does not hold the keys of the files before it"
+	}
+	if !same(w["machines"], g["machines"]) {
+		type machine struct {
+			last        string
+			file, steps int
+		}
+		moved := func(d map[string]any) (map[[2]string]machine, [][2]string) {
+			out, names := map[[2]string]machine{}, [][2]string{}
+			machines, _ := d["machines"].(map[string]any)
+			for who, item := range machines {
+				by, _ := item.(map[string]any)
+				for name, item := range by {
+					m, _ := item.(map[string]any)
+					last, _ := m["last"].(string)
+					out[[2]string{who, name}] = machine{last, whole(m["file"]), whole(m["steps"])}
+					names = append(names, [2]string{who, name})
+				}
+			}
+			sort.Slice(names, func(i, j int) bool {
+				return names[i][0] < names[j][0] || (names[i][0] == names[j][0] && names[i][1] < names[j][1])
+			})
+			return out, names
+		}
+		wm, wnames := moved(w)
+		gm, gnames := moved(g)
+		for _, at := range wnames {
+			want, got := wm[at], gm[at]
+			if _, held := gm[at]; !held {
+				return fmt.Sprintf("the carry record leaves out a machine of the files before it (last step %s)", short(want.last))
+			}
+			if got.last != want.last {
+				return fmt.Sprintf("the carry record names a last step of a machine that is not its last (%s for %s)", short(got.last), short(want.last))
+			}
+			if got.file != want.file {
+				return fmt.Sprintf("the carry record names another file than the one the last step of a machine is in (%s: %d for %d)", short(want.last), got.file, want.file)
+			}
+			if got.steps != want.steps {
+				return fmt.Sprintf("the carry record does not count the steps of a machine rightly (%s: %d for %d)", short(want.last), got.steps, want.steps)
+			}
+		}
+		for _, at := range gnames {
+			if _, held := wm[at]; !held {
+				return fmt.Sprintf("the carry record holds a machine the files before it do not (last step %s)", short(gm[at].last))
+			}
+		}
 	}
 	return "the carry record is not the one the file before it gives"
 }

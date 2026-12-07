@@ -178,7 +178,7 @@ func TestALogThatPassesItsLimitGoesOnInANewFile(t *testing.T) {
 	entry := link["entry"].(map[string]any)
 	want := map[string]any{"who": "keeper", "what": "carry", "rule": "carry", "when": when(1), "detail": map[string]any{
 		"kind": "carry", "file": 1.0, "from": head, "records": 6.0, "open": []any{}, "slips": []any{},
-		"finished": map[string]any{"notes": map[string]any{"done": first}}}}
+		"finished": map[string]any{"notes": map[string]any{"done": first}}, "keys": map[string]any{}, "machines": map[string]any{}}}
 	if !reflect.DeepEqual(entry, want) {
 		t.Fatalf("the carry record:\n%v\nwant\n%v", entry, want)
 	}
@@ -1287,6 +1287,13 @@ if len(sys.argv) > 6:
 for n in range(first, first + count):
     if n % 4 == 3:
         k.request(log, rules, "agent:a", "wire-%d" % n, "wires", {"amount": n}, at=when(n))
+    elif n % 4 == 1:
+        rid = k.request(log, rules, "agent:a", "call-%d" % n, "notes", {"tool": "t", "args": n, "key": "k%d" % (n % 8)}, at=when(n))
+        k.act(log, rules, rid, lambda q: q["data"]["args"], at=when(n))
+    elif n % 4 == 2:
+        data = {"machine": "run", "n": n, "event": "GO", "payload": None, "key": "e%d" % n if n % 8 == 2 else None}
+        rid = k.request(log, rules, "agent:b", "event", "notes", data, at=when(n))
+        k.act(log, rules, rid, lambda q: {"state": "s%d" % q["data"]["n"], "context": {}}, at=when(n))
     else:
         rid = k.request(log, rules, "agent:a", "note-%d" % n, "notes", {"n": n}, at=when(n))
         k.act(log, rules, rid, lambda q: q["data"]["n"], at=when(n))
@@ -1317,9 +1324,31 @@ func pythonStory(t *testing.T, log, rulesFile string, first, count int, limit ..
 func goStory(t *testing.T, log string, first, count int) {
 	t.Helper()
 	for n := first; n < first+count; n++ {
-		if n%4 == 3 {
+		switch n % 4 {
+		case 3:
 			ask(t, log, "wire-"+strconv.Itoa(n), "wires", map[string]any{"amount": n}, n)
-		} else {
+		case 1: // a tool call asked with a key
+			data := map[string]any{"tool": "t", "args": n, "key": "k" + strconv.Itoa(n%8)}
+			id := ask(t, log, "call-"+strconv.Itoa(n), "notes", data, n)
+			out, err := Act(log, rollRules, id, func(q gate.RequestInfo) (any, error) { return q.Data.(map[string]any)["args"], nil }, when(n))
+			if err != nil || !out.Ok {
+				t.Fatal(err, out)
+			}
+		case 2: // a step of a machine, every other one under a key
+			var key any
+			if n%8 == 2 {
+				key = "e" + strconv.Itoa(n)
+			}
+			data := map[string]any{"machine": "run", "n": n, "event": "GO", "payload": nil, "key": key}
+			id := must(Request(log, rollRules, "agent:b", "event", "notes", data, when(n)))(t)
+			state := "s" + strconv.Itoa(n)
+			out, err := Act(log, rollRules, id, func(q gate.RequestInfo) (any, error) {
+				return map[string]any{"state": state, "context": map[string]any{}}, nil
+			}, when(n))
+			if err != nil || !out.Ok {
+				t.Fatal(err, out)
+			}
+		default:
 			note(t, log, n)
 		}
 	}
@@ -1383,6 +1412,18 @@ func TestALogRolledByThePythonKeeperIsContinuedHereAndTheOtherWayRound(t *testin
 	}
 	if whole_(whole["files"]) < 6 || half["audit"].(map[string]any)["ok"] != true {
 		t.Fatal(whole, half)
+	}
+	// and the last carry record names the keys and the machine, the same in all four
+	named := carryOf(t, py)
+	keys, _ := named["keys"].(map[string]any)["agent:a"].(map[string]any)
+	run, _ := named["machines"].(map[string]any)["agent:b"].(map[string]any)["run"].(map[string]any)
+	if len(keys) < 2 || whole_(run["steps"]) < 2 || whole_(run["file"]) < 2 || len(named["keys"].(map[string]any)["agent:b"].(map[string]any)) < 1 {
+		t.Fatalf("the carry record names too little for this test: %v %v", named["keys"], named["machines"])
+	}
+	for _, log := range []string{mixed, back, mine} {
+		if d := carryOf(t, log); !reflect.DeepEqual(d["keys"], named["keys"]) || !reflect.DeepEqual(d["machines"], named["machines"]) {
+			t.Fatalf("%s: the carry record names %v %v\nwant %v %v", log, d["keys"], d["machines"], named["keys"], named["machines"])
+		}
 	}
 }
 
