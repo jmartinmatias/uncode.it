@@ -27,9 +27,19 @@ rolls, which the `keeper_roll_*` theorems are about. After every record the Pyth
 real log, must have given the same answer (written, or refused for the same reason), stand in
 the same number of files and hold the same number of records in the newest; at the end every
 request must stand where the definition says, read from all the files, and the files must check
-out. Only Python is compared here: TypeScript and Go do not roll a log yet, and run the cases
+out. Python and Go are compared here; TypeScript does not roll a log yet, and runs the cases
 above on logs in one file. To switch one on, give it a runner of these cases and add it to
 ROLLERS.
+
+The keys and the machines of the carry record (7 Dec 2026). Every request of these cases is asked
+with a key (`k0`, `k1` or `k2`) and as a step of the machine `m` of whoever asks. At the end the
+last carry record must name, under `keys`, exactly the requests that ended in the files before
+the newest, each with the number of the file the definition says (`Uncode.L4.rFacts rKeyStep`);
+and under `machines`, for each asker, the number of the file of its last request done and how
+many are done, as counted from the records of the definition. The id of the last step is checked
+on the spot: it must be a request of that asker that the carry record names with that file. It
+is not compared with a last step of the definition, because the keeper takes the requests done
+in one file in the order they were asked (see the SPEC).
 """
 import json
 import os
@@ -134,7 +144,8 @@ def run_python_roll(cases, work):
             rid = ids[fields[0]] if kind != "a" and fields[0] < len(ids) else "f" * 64
             try:
                 if kind == "a":
-                    ids.append(k.request(path, ROLL_RULES, "x%d" % fields[1], "request %d" % fields[0], ROLL_RULE[fields[2]], at=at))
+                    data = {"key": "k%d" % (fields[0] % 3), "machine": "m"}
+                    ids.append(k.request(path, ROLL_RULES, "x%d" % fields[1], "request %d" % fields[0], ROLL_RULE[fields[2]], data, at=at))
                 elif kind in "pn":
                     k.answer(path, ROLL_RULES, "approve" if kind == "p" else "deny", rid, "x%d" % fields[1], at=at)
                 else:
@@ -151,11 +162,27 @@ def run_python_roll(cases, work):
         ends = {q["id"]: q["status"] for q in k.requests(path, ROLL_RULES)}
         if not k.audit(path, ROLL_RULES)["ok"] or len(ends) != len(ids):
             out.append("the files do not check out")
-        answers.append(out + ["|"] + [ends.get(rid, "none") for rid in ids])
+        out += ["|"] + [ends.get(rid, "none") for rid in ids]
+        # what the last carry record names: each request under a key with its file, each machine
+        carry = gate.carried(k.load(path, rolled=True)) or {"keys": {}, "machines": {}}
+        named, asker = {}, {}
+        for who, by in carry["keys"].items():
+            for key, ended in by.items():
+                for rid, number in ended:
+                    if rid in named or rid not in ids or key != "k%d" % (ids.index(rid) % 3):
+                        out.append("a wrong key")
+                    named[rid], asker[rid] = number, who
+        out += ["|"] + ["%d:%d" % (i, named[rid]) for i, rid in enumerate(ids) if rid in named] + ["|"]
+        for who in sorted(carry["machines"]):
+            m = carry["machines"][who].get("m") or {}
+            if list(carry["machines"][who]) != ["m"] or asker.get(m["last"]) != who or named.get(m["last"]) != m["file"] or ends.get(m["last"]) != "done":
+                out.append("a wrong last step")
+            out.append("%s:%d:%d" % (who[1:], m["file"], m["steps"]))
+        answers.append(out)
     return answers
 
 
-ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
+ROLLERS = {"python": run_python_roll}  # Go is added below when it is there; TypeScript: not yet, see the top of this file
 
 
 def run_go_roll(cases, work):

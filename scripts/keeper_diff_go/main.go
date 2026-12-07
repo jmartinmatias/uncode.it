@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -61,7 +62,8 @@ func roll(in input) [][]string {
 			switch rec[0] {
 			case 'a':
 				var made string
-				if made, err = keeper.Request(path, rules, fmt.Sprintf("x%d", fields[1]), fmt.Sprintf("request %d", fields[0]), rule[fields[2]], nil, at); err == nil {
+				data := map[string]any{"key": fmt.Sprintf("k%d", fields[0]%3), "machine": "m"}
+				if made, err = keeper.Request(path, rules, fmt.Sprintf("x%d", fields[1]), fmt.Sprintf("request %d", fields[0]), rule[fields[2]], data, at); err == nil {
 					ids = append(ids, made)
 				}
 			case 'p':
@@ -108,6 +110,55 @@ func roll(in input) [][]string {
 			} else {
 				out = append(out, "none")
 			}
+		}
+		// what the last carry record names: each request under a key with its file, each machine
+		newest, err := keeper.LoadRolled(path)
+		if err != nil {
+			panic(err)
+		}
+		carry := gate.Carried(newest)
+		at := map[string]int{}
+		for i, id := range ids {
+			at[id] = i
+		}
+		named, asker := map[string]int{}, map[string]string{}
+		keys, _ := carry["keys"].(map[string]any)
+		for who, by := range keys {
+			for key, ended := range by.(map[string]any) {
+				for _, item := range ended.([]any) {
+					pair := item.([]any)
+					id := pair[0].(string)
+					i, asked := at[id]
+					if _, twice := named[id]; twice || !asked || key != fmt.Sprintf("k%d", i%3) {
+						out = append(out, "a wrong key")
+					}
+					named[id], asker[id] = int(pair[1].(float64)), who
+				}
+			}
+		}
+		out = append(out, "|")
+		for i, id := range ids {
+			if file, held := named[id]; held {
+				out = append(out, fmt.Sprintf("%d:%d", i, file))
+			}
+		}
+		out = append(out, "|")
+		machines, _ := carry["machines"].(map[string]any)
+		whos := []string{}
+		for who := range machines {
+			whos = append(whos, who)
+		}
+		sort.Strings(whos)
+		for _, who := range whos {
+			by := machines[who].(map[string]any)
+			m, _ := by["m"].(map[string]any)
+			last, _ := m["last"].(string)
+			file, _ := m["file"].(float64)
+			steps, _ := m["steps"].(float64)
+			if len(by) != 1 || asker[last] != who || named[last] != int(file) || ends[last] != "done" {
+				out = append(out, "a wrong last step")
+			}
+			out = append(out, fmt.Sprintf("%s:%d:%d", who[1:], int(file), int(steps)))
 		}
 		answers[n] = out
 	}
