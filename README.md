@@ -7,8 +7,8 @@ Universal behavioral primitives that produce optimized implementations in any pr
 ## Where it stands (24 Nov 2026)
 
 - **What you can use today:** 97 bricks in TypeScript, Python and Go. [Using the bricks from your own code](#using-the-bricks-from-your-own-code) says how, per language. Levels 0 and 1 in TypeScript and levels 0 to 5 in Python build into one installable file each. Nothing is on npm, PyPI or a Go proxy yet.
-- **What is proved:** the rules of 96 bricks, in Lean, on small models written by hand from the specs: all 19 at level 0, 22 of 23 at level 1, all 16 at level 2, all 11 at level 3, all 8 at level 4 (keeper, task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline, bug-detector) and all 5 at level 5 (toolbox, kept-machine, agent, cli-tool, web-service) and all 3 at level 6 (council, factory, evolver), and all 3 at level 7 (registry, federation, genesis), and all 3 at level 8 (observer, discoverer, governor; for the governor the part the three languages share), and all 3 at level 9 (philosopher, synthesizer, transcender), and all 3 at level 10 (mirror, empathy, narrative). 1339 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
-- **What the review found:** 647 faults listed in `BUGS.md`: 305 failed the spec as it stood, 272 were choices where the spec was silent, 31 were wrong statements in the specs, 39 were missing parts. The owner's decisions of 30 Nov 2026 are applied (rows 491 to 502), and so are the fixes from the deeper review of 6 Dec 2026 (rows 503 to 532, release 0.1.1); level 8 was finished on 7 Dec 2026 (rows 533 to 550, not yet released); what still waits is listed in `CHANGELOG.md`. `scripts/check_readme_counts.py` holds this line to `BUGS.md`.
+- **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs: all 20 at level 0, 22 of 23 at level 1, all 16 at level 2, all 11 at level 3, all 8 at level 4 (keeper, task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline, bug-detector) and all 5 at level 5 (toolbox, kept-machine, agent, cli-tool, web-service) and all 3 at level 6 (council, factory, evolver), and all 3 at level 7 (registry, federation, genesis), and all 3 at level 8 (observer, discoverer, governor; for the governor the part the three languages share), and all 3 at level 9 (philosopher, synthesizer, transcender), and all 3 at level 10 (mirror, empathy, narrative). 1388 theorems. The code is tested against those rules, not proved. [What "proved" means here](#what-proved-means-here) is exact about it.
+- **What the review found:** 648 faults listed in `BUGS.md`: 305 failed the spec as it stood, 272 were choices where the spec was silent, 31 were wrong statements in the specs, 40 were missing parts. The owner's decisions of 30 Nov 2026 are applied (rows 491 to 502), and so are the fixes from the deeper review of 6 Dec 2026 (rows 503 to 532, release 0.1.1); level 8 was finished on 7 Dec 2026 (rows 533 to 550, not yet released); what still waits is listed in `CHANGELOG.md`. `scripts/check_readme_counts.py` holds this line to `BUGS.md`.
 - **Who has used it:** the gate runs in one of the author's own projects, and under every tool call of a nolo agent. One outside user so far, an AI agent that had never seen the library, built `examples/errand-runner/` with it, and a second one built `examples/agent-harness/` from the installed Python package. Levels 5 to 10 have code and tests, no proofs, and no user.
 
 ## What Is This?
@@ -40,9 +40,9 @@ Every primitive is:
 ## The Inheritance Chain
 
 ```
-Level 0: Axioms (19; 19 proved)   identity, constant, converge, compose, curry, partial, flip,
+Level 0: Axioms (20; 20 proved)   identity, constant, converge, compose, curry, partial, flip,
                                    noop, not, and, or, equals, compare, clone, is-type, pair,
-                                   nothing, apply, hash
+                                   nothing, apply, hash, valid-text
          |  5.0/5.0 LOCKED (TS + Python + Go + Reasoning)
 Level 1: Molecules (23; 22 proved)     if-then, pipe, guard, select, loop, retry, timeout, filter, map,
                                    reduce, merge, split, tap, fallback, race, join, memo, debounce,
@@ -82,12 +82,12 @@ The ouroboros: Level 6 composes all lower levels to *build* all lower levels. Le
 
 | Metric | Value |
 |--------|-------|
-| **Unique primitives** | 97 |
+| **Unique primitives** | 98 |
 | **Languages** | 6 (TypeScript, Python, Go, Reasoning; Rust and lunna at level 0, plus the proved bricks of levels 1 to 10) |
-| **Total implementations** | 582 |
+| **Total implementations** | 588 |
 | **Total tests** | 6,300+ |
 | **Test pass rate** | 100% |
-| **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, chain, signature, record, gate, keeper, and the Rust and lunna versions |
+| **Council score** | 5.0/5.0 on all 5 dimensions for the 364 entries in `council-scores/scores.json`. Not yet before the council: converge, hash, valid-text, chain, signature, record, gate, keeper, and the Rust and lunna versions |
 | **Levels** | 14 (L-3 to L10): 11 with code (L0 to L10), 3 of foundations below |
 
 ## Languages
@@ -96,13 +96,13 @@ One spec. Up to six idiomatic implementations. Each language on its own terms:
 
 | Language | L0 | L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | L9 | L10 | Total |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| **TypeScript** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **Python** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **Go** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **Reasoning** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **Rust** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **lunna** | 19 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **97** |
-| **Total** | 114 | 138 | 96 | 66 | 48 | 30 | 18 | 18 | 18 | 18 | 18 | **582** |
+| **TypeScript** | 20 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **98** |
+| **Python** | 20 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **98** |
+| **Go** | 20 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **98** |
+| **Reasoning** | 20 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **98** |
+| **Rust** | 20 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **98** |
+| **lunna** | 20 | 23 | 16 | 11 | 8 | 5 | 3 | 3 | 3 | 3 | 3 | **98** |
+| **Total** | 120 | 138 | 96 | 66 | 48 | 30 | 18 | 18 | 18 | 18 | 18 | **588** |
 
 Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in Lean, plus signature, which is not proved but checked against official test vectors: chain, signature, tap, memo, timeout, retry, fallback, try-catch, race, map, filter, reduce, pipe, select, split, merge, join, if-then, guard, loop, debounce, throttle and defer (level 1), record, result, option, validator, circuit-breaker, fetcher, pool, scheduler, batch, stream, emitter, iterator, list, lens, matcher and transformer (level 2, all 16) and gate, state-machine, queue, worker, cache, store, middleware, pipeline, router, monitor and api-client (level 3), task-engine, event-bus, auth-system, api-gateway, notification-system, data-pipeline and bug-detector (level 4, all 8 with the keeper's model) and the council, the factory and the evolver (level 6, all 3), and the registry, the federation and the genesis (level 7, all 3), and the observer and the governor's cascade check (level 8). At level 5 they hold the agent's guardrails, the cli-tool's command line and the web-service's lifecycle, and at levels 4 and 5 the models the rules of the keeper, the toolbox and the kept-machine are proved on, not those bricks themselves, which read and write a file. lunna has no clock and no side effects, so its timeout, retry and race are the decision rules only: which outcome comes out and how long the waits are, not the waiting or the racing.
 
@@ -110,7 +110,7 @@ Rust and lunna hold level 0 and, above it, the bricks whose rules are proved in 
 
 Words matter, so here is exactly what is and is not shown (written 24 Nov 2026, after an audit of our own claims).
 
-- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 1339 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
+- **Proved** means: Lean accepted a theorem about a small model of the brick. The model is written by hand from the spec. `proofs/lean` holds 1388 theorems; some are the rules themselves and some are helper steps towards them, so a brick has fewer rules than theorems.
 - **The code is not proved.** No proof reads the TypeScript, Python, Go or Rust code. The code is *tested against the rules*: each rule has tests in every language, and lunna laws are run on generated cases. For the gate, the keeper's acting, the state machine, the kept machine, the queue as a machine, the worker, the cache, the store's history, the middleware, the pipeline, the router, the monitor, the api-client, the task engine, the event bus, the auth system, the api gateway, the notification system, the data pipeline, the bug detector, the agent's guardrails, the cli-tool's command line, the web service's lifecycle, the council's scoring, the factory's build loop, the evolver's decisions, the toolbox's whole call, and the keeper's clock and slips from other machines it goes one step further: their Lean definitions themselves are run on random cases beside the Python, TypeScript and Go code and beside the Rust and lunna models, and all five agree with them on every event (Rust and lunna are models of the rules, so handlers, files, clocks and the network are handed to them as values) (`scripts/gate_diff.py`, `keeper_diff.py`, `machine_diff.py`, `toolbox_diff.py`, `slips_diff.py`, `clock_diff.py`, `queue_diff.py`, `worker_diff.py`, `cache_diff.py`, `store_diff.py`, `middleware_diff.py`, `pipeline_diff.py`, `router_diff.py`, `monitor_diff.py`, `api_client_diff.py`, `task_engine_diff.py`, `event_bus_diff.py`, `auth_diff.py`, `gateway_diff.py`, `notification_diff.py`, `data_pipeline_diff.py`, `bug_detector_diff.py`, `agent_diff.py`, `cli_diff.py`, `web_service_diff.py`, `council_diff.py`, `factory_diff.py`, `evolver_diff.py`, in the test suite).
 - **Time, threads and clocks are outside the models.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is about a machine where time is a number. The Rust and lunna versions of debounce, throttle, defer and circuit-breaker are that machine, not a working timer.
 - **A brick counts as proved** when the rules added to its spec each have a theorem. Known gaps are listed in `proofs/lean/README.md`. Signature is not proved; it is checked against official test vectors.
@@ -237,7 +237,7 @@ from uncode.worker import worker
 from uncode import keeper
 ```
 
-The build installs the file in a new environment and, from an empty folder, imports all 81 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/` and `examples/release-bot/`, and runs the bricks' own tests against the installed copy (2,627 tests of 78 bricks; keeper's, toolbox's and kept-machine's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
+The build installs the file in a new environment and, from an empty folder, imports all 83 bricks, runs a small program with keeper, worker, queue and retry, runs `examples/agent-harness/` and `examples/release-bot/`, and runs the bricks' own tests against the installed copy (2,627 tests of 78 bricks; keeper's, toolbox's and kept-machine's are not run there because they read fixture files from the checkout). It is not on PyPI; that needs an account and is the owner's call. A dash in a brick's name is an underscore in its module (`uncode.state_machine`, `uncode.circuit_breaker`), and three bricks are named after Python keywords, so their modules end in an underscore: `uncode.not_`, `uncode.and_`, `uncode.or_`.
 
 Bricks that can refuse or fail hand back a result, `Ok(value)` or `Err(error)`. Test it with `is_ok` and `is_err` from `uncode.result`, or simply `if result:` (an `Ok` is a yes whatever it holds, an `Err` is a no), and read `.value` or `.error`.
 

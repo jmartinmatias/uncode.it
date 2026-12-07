@@ -1,4 +1,4 @@
-//! uncode.it level 0: the 19 axioms in Rust.
+//! uncode.it level 0: the 20 axioms in Rust.
 //!
 //! One module per primitive, no dependencies. Specs: `specs/level-0/<name>/SPEC.md`.
 //! Laws proved in Lean: `proofs/lean/Uncode/Level0.lean`; the tests here check the same laws.

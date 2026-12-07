@@ -11,8 +11,8 @@ import sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 LEAN = os.path.join(ROOT, "proofs", "lean")
 OUT = os.path.join(LEAN, "LIBRARY.md")
-ORDER = ["LevelNeg3", "Level0", "Level1", "Level2", "Level3", "Level4", "Level5", "Level6", "Level7", "Level8", "Level9", "Level10"]
-TITLE = {"LevelNeg3": "Level −3: the mathematics under the bricks", "Level0": "Level 0: the 19 smallest bricks",
+ORDER = ["LevelNeg3", "LevelNeg2", "Level0", "Level1", "Level2", "Level3", "Level4", "Level5", "Level6", "Level7", "Level8", "Level9", "Level10"]
+TITLE = {"LevelNeg3": "Level −3: the mathematics under the bricks", "LevelNeg2": "Level −2: storage and a crash", "Level0": "Level 0: the 20 smallest bricks",
          "Level1": "Level 1: 22 of 23 bricks", "Level2": "Level 2: all 16 bricks", "Level3": "Level 3: all 11 bricks", "Level4": "Level 4: all 8 bricks", "Level5": "Level 5: all 5 bricks", "Level6": "Level 6: all 3 bricks", "Level7": "Level 7: all 3 bricks", "Level8": "Level 8: all 3 bricks", "Level9": "Level 9: all 3 bricks", "Level10": "Level 10: all 3 bricks"}
 DECL = re.compile(r"^(theorem|def|abbrev|structure|inductive)\s+([^\s:({\[]+)")
 

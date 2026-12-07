@@ -48,6 +48,7 @@ PYTHON_DIR_ALIASES: dict[str, str] = {
     "not": "not_",
     "or": "or_",
     "is-type": "is_type",
+    "valid-text": "valid_text",
     "select": "select-pattern",
 }
 

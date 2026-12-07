@@ -19,12 +19,15 @@ CLASS = {"A": "fixed", "B": "chosen", "C": "added", "L": "spec corrected"}
 # The releases, newest first: version, date, first row, last row (None: to the end), what came before.
 # For the next one: close the newest with its last row and add a line above it.
 RELEASES = [
-    ("Unreleased", "", 533, None, "release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative)"),
+    ("Unreleased", "", 533, None, "release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule"),
     ("0.1.1", "2026-12-06", 503, 532, "the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices)"),
     ("0.1.0", "2026-11-30", FIRST, 502, "25 Nov 2026 (commit 508a12c)"),
 ]
 # What is known and not done in the newest release. Edit here.
 STILL_OPEN = [
+    "Storage (level −2, `specs/level-neg2/STORAGE.md`), found on 7 Dec 2026 and not changed, waiting for the owner: a failed folder sync is ignored by the keeper (three languages) and by nolo, so a save can return without the promise that it survives a crash; key generation (Python keeper, nolo) writes the key file in place with no sync; `nolo format` and `nolo edit` rewrite the source file in place; a first `submit` makes the inbox and does not sync the folder above it.",
+    "Record, found on 7 Dec 2026 when the three checks of invalid text were put on one brick, and not changed: Go's record looks 1000 levels down, so invalid text nested deeper is accepted (TypeScript refuses it); Python's record stops with a bare RecursionError on a valid value nested about 600 deep; a surrogate pair held as two code points in a Python string is one character to hash and invalid to record.",
+    "The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.",
     "Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.",
     "Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.",
     "Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.",

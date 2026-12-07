@@ -8,11 +8,14 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-115 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative): 56 faults fixed, 37 behaviours chosen where the spec was silent,
-14 parts added, 8 spec statements corrected.
+116 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 56 faults fixed, 37 behaviours chosen where the spec was silent,
+15 parts added, 8 spec statements corrected.
 
 ### Not in this release
 
+- Storage (level −2, `specs/level-neg2/STORAGE.md`), found on 7 Dec 2026 and not changed, waiting for the owner: a failed folder sync is ignored by the keeper (three languages) and by nolo, so a save can return without the promise that it survives a crash; key generation (Python keeper, nolo) writes the key file in place with no sync; `nolo format` and `nolo edit` rewrite the source file in place; a first `submit` makes the inbox and does not sync the folder above it.
+- Record, found on 7 Dec 2026 when the three checks of invalid text were put on one brick, and not changed: Go's record looks 1000 levels down, so invalid text nested deeper is accepted (TypeScript refuses it); Python's record stops with a bare RecursionError on a valid value nested about 600 deep; a surrogate pair held as two code points in a Python string is one character to hash and invalid to record.
+- The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
 - Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
@@ -169,6 +172,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (Python): In the new code a whole-number time too large for a float raised OverflowError. [642]
 - added (Python, Go): Python (chapters opened by hand, turning points, tension by the clock) and Go (episodes from sources, themes, one arc for each domain) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 27 tests replaced by 70 and ... [643]
 - spec corrected (spec): SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. [644]
+
+### N/a
+
+**package**
+- added (Python): The Python package builder packed only the bricks whose Python folder has the name of the spec. [648]
 
 ## 0.1.1 (2026-12-06)
 

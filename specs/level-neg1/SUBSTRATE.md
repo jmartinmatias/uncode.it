@@ -77,5 +77,7 @@ key is not provided either. nolo, which runs on lunna, inherits all of this.
 
 ## What is not tested here
 
-Hardware (level −2): registers, clock, I/O. uncode never touches them; the only hardware facts that
-matter, number formats, reach it through this level and are tested above.
+Hardware (level −2): registers, clock, I/O. uncode never touches them. Two hardware facts matter.
+Number formats reach it through this level and are tested above. What a disk keeps after a crash is
+the storage contract of level −2 (`specs/level-neg2/STORAGE.md`, added 7 Dec 2026), which the keeper
+relies on. Until that date this section said number formats were the only hardware facts that matter.
