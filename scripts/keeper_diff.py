@@ -158,6 +158,29 @@ def run_python_roll(cases, work):
 ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
 
 
+def run_go_roll(cases, work):
+    """The Go keeper on the same cases (scripts/keeper_diff_go, `go run . roll`): it says what each
+    call answered in the keeper's own words, and where the log stands; the words are read here."""
+    data = json.dumps({"work": work, "roll": cases})
+    out = subprocess.run(["go", "run", ".", "roll"], cwd=os.path.join(ROOT, "scripts", "keeper_diff_go"), input=data,
+                         capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        sys.exit("the Go keeper failed on the cases of a log in several files:\n%s" % (out.stdout + out.stderr)[-2000:])
+
+    def read(said):
+        text, _, stands = said.partition("\t")
+        if not stands:
+            return said
+        answer = "unknown" if "no request starts with" in text else REASONS.get(text.replace("gate: ", "", 1), text)
+        return "%s/%s" % (answer, stands)
+
+    return [[read(said) for said in case] for case in json.loads(out.stdout)]
+
+
+if shutil.which("go"):
+    ROLLERS["go"] = run_go_roll
+
+
 def run_python(cases, work):
     k = python_keeper()
     answers = []
