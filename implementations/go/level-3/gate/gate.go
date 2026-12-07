@@ -5,6 +5,7 @@ package gate
 
 import (
 	"errors"
+	"sort"
 
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
@@ -63,6 +64,9 @@ type req struct {
 	who, rule, status string
 	approved          []string
 	checked           *bool
+	// ended is true for a request that finished in an older file of the log: the carry record
+	// holds its rule and how it ended, not who asked.
+	ended bool
 }
 
 // step applies one record to the state and returns why it is refused, or "" when accepted.
@@ -203,10 +207,197 @@ func step(rules Rules, state map[string]*req, r record.Record, seal string) stri
 	return ""
 }
 
+// ---- a log in several files (7 Dec 2026; specs/level-4/keeper/SPEC.md, "A log in several files") ----
+// A keeper may go on in a new file once its log is long. The first record of the new file is then
+// a carry record: what the gate had read from all the files before it. The gate takes its state
+// from that record and replays the rest of the file as before. A carry record anywhere else in a
+// log is refused like any record that is not the gate's.
+
+const badCarry = "carry record is not well formed"
+
+var rowKeys = []string{"approvals", "checked", "data", "id", "rule", "status", "what", "when", "who"}
+
+func isID(x any) bool {
+	s, isText := x.(string)
+	if !isText || len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func isOpen(status any) bool { return status == Waiting || status == Allowed || status == Started }
+
+func isEnded(status string) bool { return status == Denied || status == Done || status == Failed }
+
+func someText(x any) (string, bool) {
+	s, isText := x.(string)
+	return s, isText && s != ""
+}
+
+// Carried is the detail of the carry record a log starts with, or nil when it starts with none.
+func Carried(log []chain.Link) map[string]any {
+	if len(log) == 0 {
+		return nil
+	}
+	entry, _ := log[0].Entry.(map[string]any)
+	detail, _ := entry["detail"].(map[string]any)
+	if detail["kind"] != "carry" {
+		return nil
+	}
+	return detail
+}
+
+// seed takes the state from a carry record and returns why it is refused, or "". `open` holds
+// every request that is waiting, allowed or started, in full, oldest first. `finished` holds, by
+// rule and by how it ended, the ids of the others in text order: of a finished request the gate
+// reads only its rule and that it is finished.
+func seed(state map[string]*req, r record.Record) string {
+	d, _ := r.Detail.(map[string]any)
+	rows, isList := d["open"].([]any)
+	finished, isMap := d["finished"].(map[string]any)
+	if r.Who != "keeper" || r.What != "carry" || r.Rule != "carry" || !isList || !isMap {
+		return badCarry
+	}
+	for _, item := range rows {
+		row, isRow := item.(map[string]any)
+		if !isRow || len(row) != len(rowKeys) {
+			return badCarry
+		}
+		for _, key := range rowKeys {
+			if _, has := row[key]; !has {
+				return badCarry
+			}
+		}
+		id, _ := row["id"].(string)
+		if _, known := state[id]; known || !isID(row["id"]) {
+			return badCarry
+		}
+		who, a := someText(row["who"])
+		_, b := someText(row["what"])
+		rule, c := someText(row["rule"])
+		when, isText := row["when"].(string)
+		if !a || !b || !c || !isText || !record.IsWhen(when) {
+			return badCarry
+		}
+		names, isList := row["approvals"].([]any)
+		status, _ := row["status"].(string)
+		if !isOpen(row["status"]) || !isList {
+			return badCarry
+		}
+		q := &req{who: who, rule: rule, status: status}
+		for _, name := range names {
+			text, ok := someText(name)
+			if !ok {
+				return badCarry
+			}
+			for _, earlier := range q.approved {
+				if earlier == text {
+					return badCarry
+				}
+			}
+			q.approved = append(q.approved, text)
+		}
+		switch passed := row["checked"].(type) {
+		case nil:
+		case bool:
+			q.checked = &passed
+		default:
+			return badCarry
+		}
+		state[id] = q
+	}
+	for rule, item := range finished {
+		by, isMap := item.(map[string]any)
+		if rule == "" || !isMap || len(by) == 0 {
+			return badCarry
+		}
+		for how, item := range by {
+			ids, isList := item.([]any)
+			if !isEnded(how) || !isList || len(ids) == 0 {
+				return badCarry
+			}
+			last := ""
+			for _, x := range ids {
+				id, _ := x.(string)
+				if _, known := state[id]; known || !isID(x) || id <= last {
+					return badCarry
+				}
+				state[id], last = &req{rule: rule, status: how, ended: true}, id
+			}
+		}
+	}
+	return ""
+}
+
+// CarryState is what a carry record written after this log holds of the gate's state:
+// {open, finished}, as plain data. It is a function of the rules and the log alone, so whoever
+// checks a log in several files computes it again from the file before and compares. The log may
+// itself start with a carry record.
+func CarryState(rules Rules, log []chain.Link) (map[string]any, error) {
+	rows, err := Requests(rules, log)
+	if err != nil {
+		return nil, err
+	}
+	ended := map[string]map[string][]string{}
+	add := func(rule, how, id string) {
+		if ended[rule] == nil {
+			ended[rule] = map[string][]string{}
+		}
+		ended[rule][how] = append(ended[rule][how], id)
+	}
+	if before := Carried(log); before != nil {
+		finished, _ := before["finished"].(map[string]any)
+		for rule, item := range finished {
+			by, _ := item.(map[string]any)
+			for how, item := range by {
+				ids, _ := item.([]any)
+				for _, x := range ids {
+					id, _ := x.(string)
+					add(rule, how, id)
+				}
+			}
+		}
+	}
+	open := []any{}
+	for _, row := range rows {
+		if isEnded(row.Status) {
+			add(row.Rule, row.Status, row.ID)
+		} else {
+			open = append(open, row.Value())
+		}
+	}
+	finished := map[string]any{}
+	for rule, by := range ended {
+		out := map[string]any{}
+		for how, ids := range by {
+			sort.Strings(ids)
+			list := make([]any, len(ids))
+			for i, id := range ids {
+				list[i] = id
+			}
+			out[how] = list
+		}
+		finished[rule] = out
+	}
+	return map[string]any{"open": open, "finished": finished}, nil
+}
+
 func replay(rules Rules, log []chain.Link) (map[string]*req, int, string) {
 	state := map[string]*req{}
+	starts := Carried(log) != nil
 	for at, link := range log {
 		r, _ := record.FromValue(link.Entry)
+		if at == 0 && starts {
+			if reason := seed(state, r); reason != "" {
+				return state, 0, reason
+			}
+			continue
+		}
 		if reason := step(rules, state, r, link.Seal); reason != "" {
 			return state, at, reason
 		}
@@ -311,6 +502,14 @@ func own(rules Rules, log []chain.Link, id, when, what string, detail map[string
 	if !found {
 		return nil, errors.New("gate: no such request")
 	}
+	if q.ended {
+		// A request that finished in an older file: the carry record holds its rule and how it
+		// ended, not who asked. It is refused as it would be with the whole history in one file.
+		if detail["kind"] == "failure" {
+			return nil, errors.New("gate: not started")
+		}
+		return nil, errors.New("gate: not allowed")
+	}
 	r, err := record.Make(q.who, what, q.rule, when, detail)
 	return put(rules, log, r, err)
 }
@@ -384,13 +583,29 @@ func (q RequestInfo) Value() map[string]any {
 		"status": q.Status, "approvals": approvals, "checked": checked}
 }
 
-// Requests lists every request in the log, oldest first.
+// Requests lists every request in the log, oldest first. A log that starts with a carry record
+// gives the open requests it carries first; the requests that finished in older files are not in
+// it (the keeper's Requests reads those files).
 func Requests(rules Rules, log []chain.Link) ([]RequestInfo, error) {
 	state, err := stateOf(rules, log)
 	if err != nil {
 		return nil, err
 	}
 	out := []RequestInfo{}
+	if before := Carried(log); before != nil {
+		rows, _ := before["open"].([]any)
+		for _, item := range rows {
+			row, _ := item.(map[string]any)
+			id, _ := row["id"].(string)
+			who, _ := row["who"].(string)
+			what, _ := row["what"].(string)
+			rule, _ := row["rule"].(string)
+			when, _ := row["when"].(string)
+			q := state[id]
+			out = append(out, RequestInfo{ID: id, Who: who, What: what, Rule: rule, When: when, Data: row["data"],
+				Status: q.status, Approvals: append([]string{}, q.approved...), Checked: q.checked})
+		}
+	}
 	for _, link := range log {
 		r, _ := record.FromValue(link.Entry)
 		d, _ := r.Detail.(map[string]any)

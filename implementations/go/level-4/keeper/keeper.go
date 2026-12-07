@@ -1,7 +1,8 @@
 // Package keeper keeps a gate's log in a file, so that programs and people can share one gate
 // across runs: load and save with the head checked, one writer at a time, the clock, and the
 // pattern for acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
-// The file is the same in every language: {"log": [...], "head": "..."}.
+// The file is the same in every language: {"log": [...], "head": "..."}. A log whose file names a
+// limit goes on in a new file once it holds that many records: see rolled.go.
 package keeper
 
 import (
@@ -17,6 +18,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -27,6 +29,7 @@ import (
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-0/hash"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/chain"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-1/signature"
+	"github.com/jmartinmatias/uncode.it/implementations/go/level-2/record"
 	"github.com/jmartinmatias/uncode.it/implementations/go/level-3/gate"
 )
 
@@ -140,9 +143,11 @@ func isInPlace(err error) bool {
 // These stand between the keeper and the system, so that a test can watch what is put on disk and
 // can move the clock itself.
 var (
-	syncFile = func(f *os.File) error { return f.Sync() }
-	clock    = time.Now
-	sleep    = time.Sleep
+	syncFile   = func(f *os.File) error { return f.Sync() }
+	linkFile   = os.Link
+	renameFile = os.Rename
+	clock      = time.Now
+	sleep      = time.Sleep
 )
 
 // realPath is the file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was
@@ -230,8 +235,16 @@ func settle(what, dir string) error {
 }
 
 type stored struct {
-	Log  []storedLink `json:"log"`
-	Head *string      `json:"head"`
+	Log   []storedLink `json:"log"`
+	Head  *string      `json:"head"`
+	Limit *int         `json:"limit,omitempty"`
+}
+
+// storedRolled is a file that goes on from an older one: the same links under another name.
+type storedRolled struct {
+	Rolled []storedLink `json:"rolled"`
+	Head   *string      `json:"head"`
+	Limit  *int         `json:"limit,omitempty"`
 }
 
 type storedLink struct {
@@ -240,13 +253,20 @@ type storedLink struct {
 	Seal  string `json:"seal"`
 }
 
-func writeTo(file string, log []chain.Link, mode *os.FileMode) error {
-	out := stored{Log: make([]storedLink, len(log))}
+func writeTo(file string, log []chain.Link, mode *os.FileMode, limit *int) error {
+	links := make([]storedLink, len(log))
 	for i, l := range log {
-		out.Log[i] = storedLink{l.Entry, l.Prev, l.Seal}
+		links[i] = storedLink{l.Entry, l.Prev, l.Seal}
 	}
 	head := chain.Head(log)
-	out.Head = &head
+	// A file that goes on from an older one keeps its records under "rolled", not "log": a keeper
+	// from before 7 Dec 2026 finds no "log" in it and refuses the file ("cannot read a log from
+	// ..."), where it would otherwise have taken the carry record for a bad record and refused
+	// good slips for it.
+	var out any = stored{links, &head, limit}
+	if gate.Carried(log) != nil {
+		out = storedRolled{links, &head, limit}
+	}
 	data, err := json.MarshalIndent(out, "", " ")
 	if err != nil {
 		return err
@@ -272,8 +292,8 @@ func writeFile(file string, data []byte, mode *os.FileMode) error {
 }
 
 // write saves the log at path. With a lock and its token, the save is given up when the lock is no
-// longer this writer's own.
-func write(path string, log []chain.Link, lock, token string) error {
+// longer this writer's own. The file names a limit only when one is given.
+func write(path string, log []chain.Link, lock, token string, limit *int) error {
 	// Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
 	// (6 Dec 2026: three things were wrong here. The new file had mode 0644, so a log its owner
 	// had made 0600 was widened at the next save. The folder was not synced after the rename. And
@@ -286,12 +306,12 @@ func write(path string, log []chain.Link, lock, token string) error {
 		m := st.Mode().Perm()
 		mode = &m
 	}
-	err := writeTo(tmp, log, mode)
+	err := writeTo(tmp, log, mode, limit)
 	if err == nil && lock != "" && tokenOf(lock) != token {
 		err = &lockedError{fmt.Sprintf("keeper: the lock of %s was taken from this writer before it saved (it was cleared or deleted while the writer was alive); nothing was written", path)}
 	}
 	if err == nil {
-		err = os.Rename(tmp, path) // the file is the old log or the new one, never half of each
+		err = renameFile(tmp, path) // the file is the old log or the new one, never half of each
 	}
 	if err != nil {
 		os.Remove(tmp)
@@ -309,10 +329,14 @@ func write(path string, log []chain.Link, lock, token string) error {
 // log appears whole or not at all, and a log that exists is never replaced, however many
 // programs start at the same moment. Until 25 Nov 2026 Init checked and then wrote, through the
 // file the writers use: programs starting together could fail, or replace a log that held records.
-func create(path string) (bool, error) {
+func create(path string, limit []int) (bool, error) {
+	named, err := limitOf(limit)
+	if err != nil {
+		return false, err
+	}
 	mine := own(path + ".new.")
 	defer os.Remove(mine)
-	if err := writeTo(mine, chain.Empty(), nil); err != nil {
+	if err := writeTo(mine, chain.Empty(), nil, named); err != nil {
 		return false, fmt.Errorf("keeper: cannot create a log at %s: %v", path, err)
 	}
 	if err := os.Link(mine, path); err != nil { // fails when path exists; never replaces it
@@ -325,8 +349,9 @@ func create(path string) (bool, error) {
 }
 
 // Init creates an empty log. Refused when the file exists: a log is never started over.
-func Init(path string) error {
-	made, err := create(path)
+// With a limit, the log goes on in a new file once a file holds that many records.
+func Init(path string, limit ...int) error {
+	made, err := create(path, limit)
 	if err == nil && !made {
 		err = fmt.Errorf("keeper: %s exists; a log is never started over", path)
 	}
@@ -335,13 +360,14 @@ func Init(path string) error {
 
 // OpenLog makes sure there is a log at path: it creates an empty one if nothing is there, and
 // otherwise checks that what is there is a log. Safe from any number of programs at once.
-// The first result is true when this call created it.
-func OpenLog(path string) (bool, error) {
-	made, err := create(path)
+// The first result is true when this call created it. The limit is given to a log this call
+// creates and to no other.
+func OpenLog(path string, limit ...int) (bool, error) {
+	made, err := create(path, limit)
 	if err != nil {
 		return made, err
 	}
-	_, err = Load(path)
+	_, _, err = readFile(path)
 	return made, err
 }
 
@@ -351,11 +377,29 @@ func OpenLog(path string) (bool, error) {
 // matched whatever their case, so a file with "LOG" and "HEAD" was read as a log here and refused
 // by the other two keepers. And a log holding a number Python wrote and Go cannot read was called
 // cut, "the log was cut or its head changed", which it was not.)
+//
+// (7 Dec 2026) A log may be in several files. Load gives a log that is whole in one file, as it
+// always did, and refuses a file that goes on from an older one: a program that takes what it is
+// handed for the whole history would misread it. LoadRolled gives that one file, its carry record
+// first; Parts gives every file.
 func Load(path string) ([]chain.Link, error) {
+	log, _, err := readFile(path)
+	if err == nil && gate.Carried(log) != nil {
+		return nil, fmt.Errorf("keeper: %s goes on from an older file (it starts with a carry record), and Load reads a log that is whole in one file: read every file with Parts, or this one with LoadRolled", path)
+	}
+	return log, err
+}
+
+// readFile reads one file of a log and checks it against its recorded head: the links, and the
+// limit it names or nil. The first file of a log is {"log": [...], "head"}; a file that goes on
+// from an older one is {"rolled": [...], "head"} and starts with a carry record. Either may name a
+// "limit".
+func readFile(path string) ([]chain.Link, *int, error) {
+	fail := func(err error) ([]chain.Link, *int, error) { return nil, nil, err }
 	bad := fmt.Errorf("keeper: cannot read a log from %s", path)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, bad
+		return fail(bad)
 	}
 	// The file is read name by name, so that only the exact names count; what the names hold is
 	// decoded as before.
@@ -372,29 +416,33 @@ func Load(path string) ([]chain.Link, error) {
 	}
 	var log []chain.Link
 	var head *string
+	var limit *int
+	var first json.RawMessage // the first record as it is written, for the numbers of a carry record
+	hasLog, hasRolled := false, false
 	if !opens('{') {
-		return nil, bad
+		return fail(bad)
 	}
 	for dec.More() {
 		key, ok := name()
 		if !ok {
-			return nil, bad
+			return fail(bad)
 		}
 		switch key {
-		case "log":
+		case "log", "rolled":
+			hasLog, hasRolled = hasLog || key == "log", hasRolled || key == "rolled"
 			if !opens('[') {
-				return nil, bad
+				return fail(bad)
 			}
 			log = []chain.Link{}
 			for dec.More() {
 				var l chain.Link
 				if !opens('{') {
-					return nil, bad
+					return fail(bad)
 				}
 				for dec.More() {
 					key, ok := name()
 					if !ok {
-						return nil, bad
+						return fail(bad)
 					}
 					var skipped json.RawMessage
 					into := any(&skipped)
@@ -407,51 +455,80 @@ func Load(path string) ([]chain.Link, error) {
 					case "seal":
 						into = &l.Seal
 					}
+					if key == "entry" && len(log) == 0 {
+						first = nil
+						into = &first
+					}
 					if dec.Decode(into) != nil {
-						return nil, bad
+						return fail(bad)
+					}
+					if key == "entry" && len(log) == 0 && json.Unmarshal(first, &l.Entry) != nil {
+						return fail(bad)
 					}
 				}
 				if !opens('}') {
-					return nil, bad
+					return fail(bad)
 				}
 				if reason := unkept(l.Entry, linkDepth-1); reason != "" {
-					return nil, fmt.Errorf("keeper: %s: record %d: %s", path, len(log), reason)
+					return fail(fmt.Errorf("keeper: %s: record %d: %s", path, len(log), reason))
 				}
 				log = append(log, l)
 			}
 			if !opens(']') {
-				return nil, bad
+				return fail(bad)
 			}
 		case "head":
 			head = nil
 			if dec.Decode(&head) != nil {
-				return nil, bad
+				return fail(bad)
+			}
+		case "limit":
+			var raw json.RawMessage
+			if dec.Decode(&raw) != nil {
+				return fail(bad)
+			}
+			if limit = nil; string(raw) != "null" {
+				n, err := strconv.ParseInt(string(raw), 10, 64) // a whole number as written: 4, not 4.0 and not "4"
+				if err != nil || !limitOK(int(n)) {
+					return fail(bad)
+				}
+				named := int(n)
+				limit = &named
 			}
 		default:
 			var skipped json.RawMessage
 			if dec.Decode(&skipped) != nil {
-				return nil, bad
+				return fail(bad)
 			}
 		}
 	}
-	if !opens('}') || log == nil || head == nil {
-		return nil, bad
+	if !opens('}') || log == nil || head == nil || hasLog == hasRolled {
+		return fail(bad)
 	}
 	if _, err := dec.Token(); err != io.EOF { // something stands after the log
-		return nil, bad
+		return fail(bad)
 	}
 	if chain.Head(log) != *head {
-		return nil, fmt.Errorf("keeper: %s: the log was cut or its head changed", path)
+		return fail(fmt.Errorf("keeper: %s: the log was cut or its head changed", path))
 	}
-	return log, nil
+	before := gate.Carried(log)
+	if hasRolled != (before != nil) || (before != nil && !carryOK(before, first)) {
+		return fail(fmt.Errorf("keeper: %s does not hold a log", path))
+	}
+	return log, limit, nil
 }
 
-// Save writes the log and its head.
-func Save(path string, log []chain.Link) error {
+// Save writes a whole log to path, as one file, with its head. The file names a limit only when
+// one is given.
+func Save(path string, log []chain.Link, limit ...int) error {
 	if err := keepLinks(log); err != nil {
 		return err
 	}
-	return write(realPath(path), log, "", "")
+	named, err := limitOf(limit)
+	if err != nil {
+		return err
+	}
+	return write(realPath(path), log, "", "", named)
 }
 
 // Wait is how long Update waits for another writer before giving up.
@@ -732,48 +809,105 @@ func ClearDeadLock(path string) bool {
 }
 
 // Update loads, changes and saves, with one writer at a time. Nothing is saved when change fails.
+// A log in several files is refused, and a log in one file is never rolled over, however long it
+// is: see UpdateWith.
 func Update(path string, change func([]chain.Link) ([]chain.Link, error)) ([]chain.Link, error) {
-	return updateWithin(path, change, Wait)
+	return updateWithin(path, change, Wait, nil, false)
 }
 
-func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), wait time.Duration) ([]chain.Link, error) {
-	path = realPath(path)
+// UpdateWith is Update for a caller that knows a log may be in several files (7 Dec 2026), and
+// says so by giving the rules: change may then be handed the newest file alone, which starts with
+// a carry record, and when that file has reached its limit, a new file that holds the carry record
+// alone. The log rolls over only when change adds a record to it.
+func UpdateWith(path string, rules gate.Rules, change func([]chain.Link) ([]chain.Link, error)) ([]chain.Link, error) {
+	return updateWithin(path, change, Wait, rules, true)
+}
+
+// lockOf takes the lock of the log at path, waiting up to wait: the lock file and this holder's token.
+func lockOf(path string, wait time.Duration) (string, string, error) {
 	lock, deadline := path+".lock", clock().Add(wait)
-	var token string
 	for {
-		var err error
-		if token, err = take(lock); token != "" {
-			break
+		token, err := take(lock)
+		if token != "" {
+			return lock, token, nil
 		}
 		// Only a lock that exists is worth waiting for. A missing folder, or one that may not
 		// be written, will not get better by waiting.
 		if err != nil {
-			return nil, fmt.Errorf("keeper: cannot take the lock for %s: %v", path, err)
+			return "", "", fmt.Errorf("keeper: cannot take the lock for %s: %v", path, err)
 		}
 		if owner := ownerOf(lock); owner != nil && owner.Alive != nil && !*owner.Alive {
-			return nil, &lockedError{fmt.Sprintf("keeper: %s is locked by another writer, process %d on this machine, which is no longer running; call ClearDeadLock or delete %s", path, owner.Pid, lock)}
+			return "", "", &lockedError{fmt.Sprintf("keeper: %s is locked by another writer, process %d on this machine, which is no longer running; call ClearDeadLock or delete %s", path, owner.Pid, lock)}
 		}
 		if !clock().Before(deadline) {
-			return nil, &lockedError{fmt.Sprintf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)}
+			return "", "", &lockedError{fmt.Sprintf("keeper: %s is locked by another writer; if none is running, delete %s", path, lock)}
 		}
 		sleep(50 * time.Millisecond)
 	}
-	defer release(lock, token) // (6 Dec 2026: the release removed whatever lock file was there, also another writer's)
-	old, err := Load(path)
+}
+
+func updateWithin(path string, change func([]chain.Link) ([]chain.Link, error), wait time.Duration, rules gate.Rules, several bool) ([]chain.Link, error) {
+	path = realPath(path)
+	lock, token, err := lockOf(path, wait)
 	if err != nil {
 		return nil, err
+	}
+	defer release(lock, token) // (6 Dec 2026: the release removed whatever lock file was there, also another writer's)
+	old, limit, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !several && gate.Carried(old) != nil {
+		return nil, fmt.Errorf("keeper: %s goes on from an older file (it starts with a carry record), and Update without the rules reads a log that is whole in one file", path)
+	}
+	full := DefaultLimit
+	if limit != nil {
+		full = *limit
+	}
+	if several && full > 0 && len(old) >= full {
+		// The file is full. The change is tried on the file that would go on from it. Only when
+		// it adds a record is anything rolled: first the old file gets its name and that name is
+		// put on disk, then the new file takes the name of the log in one rename.
+		fresh, err := carry(rules, old)
+		if err != nil {
+			return nil, err
+		}
+		log, err := change(fresh)
+		if err != nil {
+			return nil, err
+		}
+		if len(log) < 1 || !reflect.DeepEqual(log[0], fresh[0]) {
+			return nil, errors.New("keeper: a change may only add records to a log that goes on in a new file")
+		}
+		if len(log) > 1 {
+			if err := keepLinks(log); err != nil {
+				return nil, err
+			}
+			if err := keepOld(path, whole(gate.Carried(fresh)["file"]), old); err != nil {
+				return nil, err
+			}
+			if err := write(path, log, lock, token, limit); err != nil {
+				return nil, err
+			}
+			return log, nil
+		}
+		// nothing was added: nothing rolls, and the file is saved as every update saves it
+		if err := write(path, old, lock, token, limit); err != nil {
+			return nil, err
+		}
+		return old, nil
 	}
 	had := len(old)
 	log, err := change(old)
 	if err != nil {
 		return nil, err
 	}
-	if len(log) > had { // what this change adds; what was there was checked by Load
+	if len(log) > had { // what this change adds; what was there was checked by readFile
 		if err := keepLinks(log[had:]); err != nil {
 			return nil, err
 		}
 	}
-	if err := write(path, log, lock, token); err != nil {
+	if err := write(path, log, lock, token, limit); err != nil {
 		return nil, err
 	}
 	return log, nil
@@ -795,18 +929,42 @@ func Now(log []chain.Link, at ...string) string {
 	return t
 }
 
-// Requests lists every request in the stored log.
+// Requests lists every request of the stored log, oldest first. For a log in several files every
+// file is read.
 func Requests(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
-	log, err := Load(path)
+	files, err := Parts(path)
 	if err != nil {
 		return nil, err
 	}
-	return gate.Requests(rules, log)
+	if len(files) == 1 {
+		return gate.Requests(rules, files[0])
+	}
+	out, at := []gate.RequestInfo{}, map[string]int{}
+	for _, log := range files {
+		rows, err := gate.Requests(rules, log)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range rows { // a request carried on is told again by each file, as it stood at that file's end
+			if i, told := at[q.ID]; told {
+				out[i] = q
+			} else {
+				at[q.ID] = len(out)
+				out = append(out, q)
+			}
+		}
+	}
+	return out, nil
 }
 
-// Pending lists the requests that still need something: an approval, to be run, or a person to resolve them.
+// Pending lists the requests that still need something: an approval, to be run, or a person to
+// resolve them. For a log in several files only the newest is read: every open request is in it.
 func Pending(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
-	all, err := Requests(path, rules)
+	log, _, err := readFile(path)
+	var all []gate.RequestInfo
+	if err == nil {
+		all, err = gate.Requests(rules, log)
+	}
 	out := []gate.RequestInfo{}
 	for _, q := range all {
 		if q.Status == gate.Waiting || q.Status == gate.Allowed || q.Status == gate.Started {
@@ -817,14 +975,38 @@ func Pending(path string, rules gate.Rules) ([]gate.RequestInfo, error) {
 }
 
 func findIn(rules gate.Rules, log []chain.Link, prefix string) (gate.RequestInfo, error) {
+	q, _, err := findWhere(rules, log, prefix)
+	return q, err
+}
+
+// findWhere is the one request in this file whose id starts with prefix. A request that finished
+// in an older file is in the carry record by its id, its rule and how it ended, and is given with
+// those and nothing else (who, what, when and data are empty), and true: enough to refuse it by name.
+func findWhere(rules gate.Rules, log []chain.Link, prefix string) (gate.RequestInfo, bool, error) {
 	all, err := gate.Requests(rules, log)
 	if err != nil {
-		return gate.RequestInfo{}, err
+		return gate.RequestInfo{}, false, err
 	}
-	hits := []gate.RequestInfo{}
+	hits, older := []gate.RequestInfo{}, 0
 	for _, q := range all {
 		if len(prefix) >= 6 && strings.HasPrefix(q.ID, prefix) {
 			hits = append(hits, q)
+		}
+	}
+	if before := gate.Carried(log); before != nil && len(prefix) >= 6 {
+		finished, _ := before["finished"].(map[string]any)
+		for rule, item := range finished {
+			by, _ := item.(map[string]any)
+			for how, item := range by {
+				ids, _ := item.([]any) // in text order
+				for i := sort.Search(len(ids), func(i int) bool { id, _ := ids[i].(string); return id >= prefix }); i < len(ids); i++ {
+					id, _ := ids[i].(string)
+					if !strings.HasPrefix(id, prefix) {
+						break
+					}
+					hits, older = append(hits, gate.RequestInfo{ID: id, Rule: rule, Status: how, Approvals: []string{}}), older+1
+				}
+			}
 		}
 	}
 	if len(hits) != 1 {
@@ -832,18 +1014,43 @@ func findIn(rules gate.Rules, log []chain.Link, prefix string) (gate.RequestInfo
 		if len(hits) > 1 {
 			n = "more than one"
 		}
-		return gate.RequestInfo{}, fmt.Errorf("keeper: %s request starts with %q (give at least 6 characters)", n, prefix)
+		return gate.RequestInfo{}, false, fmt.Errorf("keeper: %s request starts with %q (give at least 6 characters)", n, prefix)
 	}
-	return hits[0], nil
+	return hits[0], older == 1, nil
 }
 
-// Find returns the one request whose id starts with prefix (at least 6 characters).
+// Find returns the one request whose id starts with prefix (at least 6 characters). For a request
+// that finished in an older file of the log, that file is found and read.
 func Find(path string, rules gate.Rules, prefix string) (gate.RequestInfo, error) {
-	log, err := Load(path)
+	log, _, err := readFile(path)
 	if err != nil {
 		return gate.RequestInfo{}, err
 	}
-	return findIn(rules, log, prefix)
+	path = realPath(path)
+	q, older, err := findWhere(rules, log, prefix)
+	if err != nil || !older {
+		return q, err
+	}
+	for number := whole(gate.Carried(log)["file"]); number >= 1; number-- {
+		name := fmt.Sprintf("%s.%d", path, number)
+		if _, err := os.Lstat(name); err != nil {
+			return gate.RequestInfo{}, fmt.Errorf("keeper: %s is missing: the log goes on from it", name)
+		}
+		part, _, err := readFile(name)
+		if err != nil {
+			return gate.RequestInfo{}, err
+		}
+		rows, err := gate.Requests(rules, part)
+		if err != nil {
+			return gate.RequestInfo{}, err
+		}
+		for _, row := range rows {
+			if row.ID == q.ID {
+				return row, nil
+			}
+		}
+	}
+	return gate.RequestInfo{}, fmt.Errorf("keeper: the older files of %s do not hold the request %s its carry record names", path, q.ID[:12])
 }
 
 // Verdict is the result of an audit.
@@ -853,14 +1060,36 @@ type Verdict struct {
 	Reason string
 }
 
-// Audit checks the head, every link, every rule and every signature again.
+// Audit checks the head, every link, every rule and every signature again. For a log in several
+// files: every file, oldest first, each as a log of its own; that each ends at the stamp the next
+// one names; and that each carry record is exactly the one the file before it gives, computed
+// again here. At is then the position in the file the reason names.
 func Audit(path string, rules gate.Rules) Verdict {
-	log, err := Load(path)
+	files, err := Parts(path)
 	if err != nil {
 		return Verdict{false, 0, err.Error()}
 	}
-	c := gate.Audit(rules, log)
-	return Verdict{c.Ok, c.At, c.Reason}
+	if len(files) == 1 {
+		c := gate.Audit(rules, files[0])
+		return Verdict{c.Ok, c.At, c.Reason}
+	}
+	real := realPath(path)
+	for i, log := range files {
+		c := gate.Audit(rules, log)
+		if c.Ok && i > 0 {
+			if fault := carryFault(rules, files[i-1], log); fault != "" {
+				c = record.Check{Ok: false, At: 0, Reason: fault}
+			}
+		}
+		if !c.Ok {
+			name := real
+			if i+1 < len(files) {
+				name = fmt.Sprintf("%s.%d", real, i+1)
+			}
+			return Verdict{false, c.At, fmt.Sprintf("%s (in %s)", c.Reason, name)}
+		}
+	}
+	return Verdict{true, -1, ""}
 }
 
 // Request records a request and returns its id.
@@ -868,7 +1097,7 @@ func Request(path string, rules gate.Rules, who, what, rule string, data any, at
 	if err := keep(data); err != nil {
 		return chain.Head(nil), err
 	}
-	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		return gate.Request(rules, log, who, what, rule, Now(log, at...), data)
 	})
 	return chain.Head(log), err
@@ -879,7 +1108,7 @@ func Answer(path string, rules gate.Rules, kind, prefix, who, secret string, at 
 	if kind != "approve" && kind != "deny" {
 		return gate.RequestInfo{}, errors.New(`keeper: an answer is "approve" or "deny"`)
 	}
-	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		q, err := findIn(rules, log, prefix)
 		if err != nil {
 			return nil, err
@@ -918,7 +1147,7 @@ func Check(path string, rules gate.Rules, prefix, who string, run func(gate.Requ
 	if err := keep(evidence); err != nil {
 		return gate.RequestInfo{}, err
 	}
-	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		when, sig := Now(log, at...), []string{}
 		if secret != "" {
 			s, err := signature.Sign(gate.CheckMessage(q.ID, who, when, passed, evidence), secret)
@@ -964,7 +1193,7 @@ func Act(path string, rules gate.Rules, prefix string, effect func(gate.RequestI
 // for the lock, and when another writer held it longer the request stayed started with this
 // process alive, against "only a death leaves a request started". Now the save is tried again for
 // OutcomeWait, and when it still fails the error says so in plain words.)
-func recordOutcome(path string, change func([]chain.Link) ([]chain.Link, error)) error {
+func recordOutcome(path string, rules gate.Rules, change func([]chain.Link) ([]chain.Link, error)) error {
 	deadline := clock().Add(OutcomeWait)
 	for {
 		wait := deadline.Sub(clock())
@@ -974,7 +1203,7 @@ func recordOutcome(path string, change func([]chain.Link) ([]chain.Link, error))
 		if wait < 0 {
 			wait = 0
 		}
-		_, err := updateWithin(path, change, wait)
+		_, err := updateWithin(path, change, wait, rules, true)
 		if err == nil {
 			return nil
 		}
@@ -1003,7 +1232,7 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	// marker. Until 29 Nov 2026 it was made after: in between, another program saw a started request
 	// that no live process was running, and Stuck called a person.
 	marker, marked := "", ""
-	_, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+	_, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		found, err := findIn(rules, log, prefix)
 		if err != nil {
 			return nil, err
@@ -1071,7 +1300,7 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 			}
 			reason = fmt.Sprintf("%s (after %d attempts)", reason, made)
 		}
-		err = recordOutcome(path, func(log []chain.Link) ([]chain.Link, error) {
+		err = recordOutcome(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 			return gate.Fail(rules, log, q.ID, Now(log, at...), reason)
 		})
 		return Outcome{Ok: false, Reason: reason, Attempts: reported}, err
@@ -1085,7 +1314,7 @@ func ActWith(path string, rules gate.Rules, prefix string, effect func(gate.Requ
 	} else if reason := unkept(result, maxDepth); reason != "" {
 		recorded = map[string]any{"result_not_recorded": reason}
 	}
-	err = recordOutcome(path, func(log []chain.Link) ([]chain.Link, error) {
+	err = recordOutcome(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		return gate.Finish(rules, log, q.ID, Now(log, at...), recorded)
 	})
 	return Outcome{Ok: true, Result: result, Attempts: reported}, err
@@ -1099,7 +1328,7 @@ func Resolve(path string, rules gate.Rules, prefix, who string, found any, faile
 			return gate.RequestInfo{}, err
 		}
 	}
-	log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+	log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 		q, err := findIn(rules, log, prefix)
 		if err != nil {
 			return nil, err
@@ -1290,23 +1519,33 @@ type Refusal struct{ File, Reason string }
 // is {slip, asked_at, payload} and which, put back together as a slip, has this very id.
 // (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a request
 // could make somebody else's slip vanish as "known" before it was ever taken.)
+// (7 Dec 2026) In a file that goes on from an older one, the carry record says which slips the
+// older files took: by id for a request that is finished, and in the open request itself.
 func hasSlip(log []chain.Link, id string) bool {
+	before := gate.Carried(log)
+	if before != nil {
+		taken, _ := before["slips"].([]any) // in text order
+		at := sort.Search(len(taken), func(i int) bool { s, _ := taken[i].(string); return s >= id })
+		if at < len(taken) && taken[at] == id {
+			return true
+		}
+		rows, _ := before["open"].([]any)
+		for _, item := range rows {
+			row, _ := item.(map[string]any)
+			if data, _ := row["data"].(map[string]any); data["slip"] == id && slipMade(row["who"], row["what"], row["rule"], row["data"]) == id {
+				return true
+			}
+		}
+		log = log[1:]
+	}
 	for _, l := range log {
 		e, _ := l.Entry.(map[string]any)
 		d, _ := e["detail"].(map[string]any)
 		data, _ := d["data"].(map[string]any)
-		if d["kind"] != "request" || data["slip"] != id || len(data) != 3 {
+		if d["kind"] != "request" || data["slip"] != id {
 			continue
 		}
-		payload, hasPayload := data["payload"]
-		asked, hasAsked := data["asked_at"].(string)
-		who, _ := e["who"].(string)
-		what, _ := e["what"].(string)
-		rule, _ := e["rule"].(string)
-		if !hasPayload || !hasAsked {
-			continue
-		}
-		if made, err := hash.Hash(Slip{who, what, rule, payload, asked}.value()); err == nil && made == id {
+		if slipMade(e["who"], e["what"], e["rule"], d["data"]) == id {
 			return true
 		}
 	}
@@ -1323,7 +1562,7 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 	for _, item := range Slips(inbox) {
 		reason := item.Problem
 		if reason == "" {
-			log, err := Load(path)
+			log, _, err := readFile(path) // the whole log, or the newest file of a log in several
 			if err != nil {
 				return report, err
 			}
@@ -1355,7 +1594,7 @@ func Ingest(path string, rules gate.Rules, inbox string, accept func(Slip) strin
 			// the gate says of the slip refuses it; anything else leaves the slip where it is and
 			// is returned.)
 			took, refusal := false, ""
-			log, err := Update(path, func(log []chain.Link) ([]chain.Link, error) {
+			log, err := UpdateWith(path, rules, func(log []chain.Link) ([]chain.Link, error) {
 				took = false
 				if hasSlip(log, item.ID) { // asked again inside the lock: another keeper may have taken it in the meantime
 					return log, nil
