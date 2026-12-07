@@ -3,9 +3,9 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 106,
-  "theorems": 1456,
-  "definitions": 907,
-  "links_between_bricks": 78
+  "theorems": 1494,
+  "definitions": 923,
+  "links_between_bricks": 79
  },
  "bricks": [
   {
@@ -14899,12 +14899,32 @@
     },
     {
      "kind": "definition",
+     "name": "rFacts",
+     "full": "Uncode.L4.rFacts",
+     "says": "The facts the files of a history give, read from the first file on: `k` is what was carried into the file with the number `n`.",
+     "uses": [
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rFacts_append",
+     "full": "Uncode.L4.rFacts_append",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rFacts"
+     ]
+    },
+    {
+     "kind": "definition",
      "name": "rChecksFrom",
      "full": "Uncode.L4.rChecksFrom",
      "says": "How a checker reads the files after the first: each from its own carry, never further back.",
      "uses": [
       "Uncode.L4.RFile",
       "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
       "Uncode.L4.RState",
       "Uncode.L4.rForget",
       "Uncode.L4.rReplay"
@@ -14918,6 +14938,7 @@
      "uses": [
       "Uncode.L4.RFile",
       "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
       "Uncode.L4.RState",
       "Uncode.L4.rChecksFrom",
       "Uncode.L4.rEmpty",
@@ -14928,11 +14949,13 @@
      "kind": "definition",
      "name": "rTrueFrom",
      "full": "Uncode.L4.rTrueFrom",
-     "says": "What the files must mean: `S` is the state the whole history before `f` replays to, with nothing forgotten.",
+     "says": "What the files must mean: `hist` is the records of every file up to `p`, oldest first, and `S` the state that whole history replays to, with nothing forgotten.",
      "uses": [
       "Uncode.L4.RFile",
       "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
       "Uncode.L4.RState",
+      "Uncode.L4.rFacts",
       "Uncode.L4.rForget",
       "Uncode.L4.rReplay"
      ]
@@ -14945,6 +14968,7 @@
      "uses": [
       "Uncode.L4.RFile",
       "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
       "Uncode.L4.RState",
       "Uncode.L4.rEmpty",
       "Uncode.L4.rReplay",
@@ -14962,6 +14986,8 @@
       "Uncode.L4.RRec",
       "Uncode.L4.RState",
       "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rFacts_append",
       "Uncode.L4.rForget",
       "Uncode.L4.rForget_idem",
       "Uncode.L4.rReplay",
@@ -14974,15 +15000,17 @@
      "kind": "theorem",
      "name": "keeper_roll_files_check_iff_the_history_is_true",
      "full": "Uncode.L4.keeper_roll_files_check_iff_the_history_is_true",
-     "says": "(iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it and what the whole history up to there implies, and the whole history is accepted when replayed from nothing.",
+     "says": "(iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what the whole history up to there implies of the state and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.",
      "uses": [
       "Uncode.L4.RFile",
       "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
       "Uncode.L4.RState",
       "Uncode.L4.rChecks",
       "Uncode.L4.rChecksFrom",
       "Uncode.L4.rChecksFrom_iff",
       "Uncode.L4.rEmpty",
+      "Uncode.L4.rFacts",
       "Uncode.L4.rForget",
       "Uncode.L4.rReplay",
       "Uncode.L4.rTrue",
@@ -15009,6 +15037,7 @@
       "Uncode.L4.RNo",
       "Uncode.L4.RRec",
       "Uncode.L4.RState",
+      "Uncode.L4.rFacts",
       "Uncode.L4.rForget",
       "Uncode.L4.rReplay",
       "Uncode.L4.rReplay_append",
@@ -15035,6 +15064,192 @@
       "Uncode.L4.rTrueFrom",
       "Uncode.L4.rTrueFrom_whole",
       "Uncode.L4.rWhole"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rAsks",
+     "full": "Uncode.L4.rAsks",
+     "says": "The request a record asks for.",
+     "uses": [
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rEnds",
+     "full": "Uncode.L4.rEnds",
+     "says": "The request a record ends, when the gate accepts it: denied, done or failed.",
+     "uses": [
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rKeyStep",
+     "full": "Uncode.L4.rKeyStep",
+     "says": "What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rEnds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rOn_ended",
+     "full": "Uncode.L4.rOn_ended",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rEnds_id",
+     "full": "Uncode.L4.rEnds_id",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rId"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_ended",
+     "full": "Uncode.L4.rStep_ended",
+     "says": "One accepted record: the finished requests after it are those before it and the one it ends.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rEnds_id",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rOn_ended",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rReplay_ended",
+     "full": "Uncode.L4.rReplay_ended",
+     "says": "An accepted history: the finished requests at its end are those at its start and those its records end.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_ended"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_asked",
+     "full": "Uncode.L4.rStep_asked",
+     "says": "One accepted record: the requests the gate knows after it are those before it and the one it asks.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rAsks",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rReplay_asked",
+     "full": "Uncode.L4.rReplay_asked",
+     "says": "An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rAsks",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_asked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rKeys_ids",
+     "full": "Uncode.L4.rKeys_ids",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rKeyStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_carry_names_the_finished_requests",
+     "full": "Uncode.L4.keeper_roll_carry_names_the_finished_requests",
+     "says": "What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rKeyStep",
+      "Uncode.L4.rKeys_ids",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_ended"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rKeys_file",
+     "full": "Uncode.L4.rKeys_file",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rKeyStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_carry_names_the_file_it_ended_in",
+     "full": "Uncode.L4.keeper_roll_carry_names_the_file_it_ended_in",
+     "says": "And the file it names is the file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rKeyStep",
+      "Uncode.L4.rKeys_file"
      ]
     },
     {
@@ -15246,7 +15461,8 @@
     "L3/queue"
    ],
    "used_by": [
-    "L5/toolbox"
+    "L5/toolbox",
+    "L5/kept-machine"
    ]
   },
   {
@@ -17970,6 +18186,367 @@
       "Uncode.L5.tRun",
       "Uncode.L5.tSetLast"
      ]
+    },
+    {
+     "kind": "definition",
+     "name": "xIds",
+     "full": "Uncode.L5.xIds",
+     "says": "The requests asked under the key `k` in these records, oldest first.",
+     "uses": [
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xStatus",
+     "full": "Uncode.L5.xStatus",
+     "says": "Where a request stands, as a state of the gate says it.",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xNewest",
+     "full": "Uncode.L5.xNewest",
+     "says": "The state the gate reads at the end of the newest file: each file is read from what the carry record holds of the state before it, never further back.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xReadWhole",
+     "full": "Uncode.L5.xReadWhole",
+     "says": "What a toolbox reads for a key from a log in one file: its requests, oldest first, and where each stands.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L5.xIds",
+      "Uncode.L5.xStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xReadRolled",
+     "full": "Uncode.L5.xReadRolled",
+     "says": "What it reads from a log in several files: the requests of the key from the request records of every file, and where each stands from the newest file alone.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L5.xIds",
+      "Uncode.L5.xStatus"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xIds_files",
+     "full": "Uncode.L5.xIds_files",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L5.xIds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xStatus_forget",
+     "full": "Uncode.L5.xStatus_forget",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L5.xStatus"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xStatus_alike",
+     "full": "Uncode.L5.xStatus_alike",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rForget",
+      "Uncode.L5.xStatus",
+      "Uncode.L5.xStatus_forget"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xNewest_seen",
+     "full": "Uncode.L5.xNewest_seen",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForget_idem",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_alike",
+      "Uncode.L4.rReplay_append",
+      "Uncode.L4.rSeen",
+      "Uncode.L5.xNewest"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_reads_as_the_whole_history",
+     "full": "Uncode.L5.toolbox_roll_reads_as_the_whole_history",
+     "says": "What a toolbox reads for a key from a log in several files is what it reads from the whole history in one file: the same requests in the same order, each standing where it stands.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rSeen",
+      "Uncode.L5.xIds",
+      "Uncode.L5.xIds_files",
+      "Uncode.L5.xNewest",
+      "Uncode.L5.xNewest_seen",
+      "Uncode.L5.xReadRolled",
+      "Uncode.L5.xReadWhole",
+      "Uncode.L5.xStatus",
+      "Uncode.L5.xStatus_alike"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xSt",
+     "full": "Uncode.L5.xSt",
+     "says": "A status of the gate as the toolbox's whole-call definition names it.",
+     "uses": [
+      "Uncode.L4.RStatus",
+      "Uncode.L5.TSt"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xRs",
+     "full": "Uncode.L5.xRs",
+     "says": "The requests of a key as `tStep` takes them.",
+     "uses": [
+      "Uncode.L4.RStatus",
+      "Uncode.L5.TSt",
+      "Uncode.L5.xSt"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_call_answers_as_on_the_whole_history",
+     "full": "Uncode.L5.toolbox_roll_call_answers_as_on_the_whole_history",
+     "says": "A call, an approval, a denial, a resolve or a retry gives the same answer on a log in several files as on the whole history in one file.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay",
+      "Uncode.L5.TEv",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tStep",
+      "Uncode.L5.toolbox_roll_reads_as_the_whole_history",
+      "Uncode.L5.xNewest",
+      "Uncode.L5.xReadRolled",
+      "Uncode.L5.xReadWhole",
+      "Uncode.L5.xRs"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xStep_final",
+     "full": "Uncode.L5.xStep_final",
+     "says": "A finished request stays as it ended, whatever is recorded after it.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rOn_final",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xReplay_final",
+     "full": "Uncode.L5.xReplay_final",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStep",
+      "Uncode.L5.xStep_final"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_finished_call_is_not_run_again",
+     "full": "Uncode.L5.toolbox_roll_finished_call_is_not_run_again",
+     "says": "A call finished before a roll-over is not run again after it.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rPast",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_no_restart",
+      "Uncode.L4.rStarts",
+      "Uncode.L5.xReplay_final",
+      "Uncode.L5.xStatus"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_call_on_a_finished_key_runs_nothing",
+     "full": "Uncode.L5.toolbox_call_on_a_finished_key_runs_nothing",
+     "says": "And the toolbox, reading a key whose newest request is finished, asks nothing and tries nothing: the call gives back the requests as they were and the count of attempts unchanged.",
+     "uses": [
+      "Uncode.L4.kTries",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tCall",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.tRun",
+      "Uncode.L5.tSetLast"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_needs_the_older_files",
+     "full": "Uncode.L5.toolbox_roll_needs_the_older_files",
+     "says": "The older files are needed, or what the carry record holds of them: read from the request records of the newest file alone, a key whose call is in an older file has no request, and a call with that key would file a second one.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L5.TSt",
+      "Uncode.L5.TTool",
+      "Uncode.L5.tAskKey",
+      "Uncode.L5.tFresh",
+      "Uncode.L5.xIds"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "xFound",
+     "full": "Uncode.L5.xFound",
+     "says": "A request found for the key `k` without reading an older file: one the carry record names (`keys`: the finished ones), one it carries open (`s` is the state the carry record holds), or one asked in the newest file `new`.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rAsks",
+      "Uncode.L4.rFinal"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "xIds_mem",
+     "full": "Uncode.L5.xIds_mem",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rAsks",
+      "Uncode.L5.xIds"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_carry_finds_the_requests_of_a_key",
+     "full": "Uncode.L5.toolbox_roll_carry_finds_the_requests_of_a_key",
+     "says": "What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.keeper_roll_carry_names_the_finished_requests",
+      "Uncode.L4.rAsks",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rKeyStep",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_asked",
+      "Uncode.L5.xFound",
+      "Uncode.L5.xIds",
+      "Uncode.L5.xIds_mem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_carry_says_where_each_request_stands",
+     "full": "Uncode.L5.toolbox_roll_carry_says_where_each_request_stands",
+     "says": "And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.keeper_roll_carry_reads_as_the_whole_history",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rSeen",
+      "Uncode.L5.xStatus",
+      "Uncode.L5.xStatus_alike"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "toolbox_roll_finished_call_is_found_in_the_carry",
+     "full": "Uncode.L5.toolbox_roll_finished_call_is_found_in_the_carry",
+     "says": "A call that finished in an older file is found through the carry record, with the number of the file it ended in: it is not asked a second time, and one older file is read for its story.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.keeper_roll_carry_names_the_file_it_ended_in",
+      "Uncode.L4.keeper_roll_carry_names_the_finished_requests",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rEnds",
+      "Uncode.L4.rFacts",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rKeyStep",
+      "Uncode.L4.rReplay"
+     ]
     }
    ],
    "builds_on": [
@@ -18054,10 +18631,173 @@
       "Uncode.L5.tAsk",
       "Uncode.L5.toolbox_ask_twice_is_once"
      ]
+    },
+    {
+     "kind": "definition",
+     "name": "kmWalk",
+     "full": "Uncode.L5.kmWalk",
+     "says": "Where the machine is, read from the files newest first: the last record of the first file that has one, or the start when no file has any.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "kmWalk_newest_first",
+     "full": "Uncode.L5.kmWalk_newest_first",
+     "says": "",
+     "uses": [
+      "Uncode.L5.kmWalk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_walk_back_finds_the_last_record",
+     "full": "Uncode.L5.kept_roll_walk_back_finds_the_last_record",
+     "says": "Walking back through the files finds the last record of the whole log.",
+     "uses": [
+      "Uncode.L5.kmWalk",
+      "Uncode.L5.kmWalk_newest_first"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_step_is_the_step_on_the_whole_log",
+     "full": "Uncode.L5.kept_roll_step_is_the_step_on_the_whole_log",
+     "says": "A step of the machine on a log in several files is the step on the whole log in one file: the same event is accepted or refused, and leads to the same state and context.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mRun",
+      "Uncode.L3.mSend",
+      "Uncode.L5.kept_last_record_is_where_the_machine_is",
+      "Uncode.L5.kept_roll_walk_back_finds_the_last_record",
+      "Uncode.L5.kmLog",
+      "Uncode.L5.kmWalk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_walk_stops_at_the_first_record",
+     "full": "Uncode.L5.kept_roll_walk_stops_at_the_first_record",
+     "says": "The walk reads no further back than the first file that holds a record of the machine.",
+     "uses": [
+      "Uncode.L5.kmWalk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_key_in_an_older_file_is_once",
+     "full": "Uncode.L5.kept_roll_key_in_an_older_file_is_once",
+     "says": "An event recorded under a key in any file, however old, is not recorded again.",
+     "uses": [
+      "Uncode.L4.kIngest_known",
+      "Uncode.L5.tAsk"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kmCarry",
+     "full": "Uncode.L5.kmCarry",
+     "says": "What the carry record after the file `n` holds of a machine: the number of the file with its last step (none: it never moved) and how many steps it made.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "kmCarries",
+     "full": "Uncode.L5.kmCarries",
+     "says": "What the files give, read from the first on: `c` was carried into the file with the number `n`.",
+     "uses": [
+      "Uncode.L5.kmCarry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "kmRead",
+     "full": "Uncode.L5.kmRead",
+     "says": "Where the machine is, read through the carry record: the last record of the newest file, or else the last record of the one older file the carry record names, or the start.",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "kmCarries_spec",
+     "full": "Uncode.L5.kmCarries_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L5.kmCarries",
+      "Uncode.L5.kmCarry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_carry_finds_the_last_record",
+     "full": "Uncode.L5.kept_roll_carry_finds_the_last_record",
+     "says": "Read through the carry record, the machine is where the last record of the whole log says: `older` are the older files, the carry record holds what they give, and `newest` is the file after it.",
+     "uses": [
+      "Uncode.L5.kmCarries",
+      "Uncode.L5.kmCarries_spec",
+      "Uncode.L5.kmRead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_carry_step_is_the_step_on_the_whole_log",
+     "full": "Uncode.L5.kept_roll_carry_step_is_the_step_on_the_whole_log",
+     "says": "So a step on a log in several files, read through the carry record, is the step on the whole log in one file.",
+     "uses": [
+      "Uncode.L3.Table",
+      "Uncode.L3.mRun",
+      "Uncode.L3.mSend",
+      "Uncode.L5.kept_last_record_is_where_the_machine_is",
+      "Uncode.L5.kept_roll_carry_finds_the_last_record",
+      "Uncode.L5.kmCarries",
+      "Uncode.L5.kmLog",
+      "Uncode.L5.kmRead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_carry_read_is_the_walk_back",
+     "full": "Uncode.L5.kept_roll_carry_read_is_the_walk_back",
+     "says": "The reading is the walk back of the first form, without the walk.",
+     "uses": [
+      "Uncode.L5.kept_roll_carry_finds_the_last_record",
+      "Uncode.L5.kept_roll_walk_back_finds_the_last_record",
+      "Uncode.L5.kmCarries",
+      "Uncode.L5.kmRead",
+      "Uncode.L5.kmWalk"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_carry_reads_one_older_file",
+     "full": "Uncode.L5.kept_roll_carry_reads_one_older_file",
+     "says": "It reads at most one older file: the one the carry record names.",
+     "uses": [
+      "Uncode.L5.kmRead"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_carry_counts_the_steps",
+     "full": "Uncode.L5.kept_roll_carry_counts_the_steps",
+     "says": "The number of the next step is read from the carry record and the newest file: the steps the carry record counts and those of the newest file are the steps of the whole log.",
+     "uses": [
+      "Uncode.L5.kmCarries",
+      "Uncode.L5.kmCarries_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "kept_roll_carry_knows_the_keys",
+     "full": "Uncode.L5.kept_roll_carry_knows_the_keys",
+     "says": "An event under a key: the keys the carry record holds are the keys of every older file, so a key is known from the carry record and the newest file exactly when it is in the whole log, and an event recorded under it in any file is not recorded again.",
+     "uses": [
+      "Uncode.L5.kept_roll_key_in_an_older_file_is_once",
+      "Uncode.L5.tAsk"
+     ]
     }
    ],
    "builds_on": [
     "L3/state-machine",
+    "L4/keeper",
     "L5/toolbox"
    ],
    "used_by": []

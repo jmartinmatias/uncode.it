@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-144 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 62 faults fixed, 44 behaviours chosen where the spec was silent,
-26 parts added, 12 spec statements corrected.
+157 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 64 faults fixed, 47 behaviours chosen where the spec was silent,
+33 parts added, 13 spec statements corrected.
 
 ### Not in this release
 
@@ -17,7 +17,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Depth of values, after rows 655 to 660: Rust's plain value is freed recursively, and its tests stop at 1001 levels; inside the comparison scripts lunna answers values up to 12 deep and skips the deep record cases (its own tests hold 200 and 198).
 - Record, seen on 7 Dec 2026 and left by the owner's word: a surrogate pair held as two code points in a Python string is one character to hash and invalid to record. It is in the spec.
 - The window brick (count events in the last N seconds) was considered and dropped on 7 Dec 2026: only the gateway would use it, since the login lockout is another rule and the circuit-breaker was left alone. The gateway and the circuit-breaker each keep their own window.
-- Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
+- Decision 2, the long log, is built (rows 677 to 689): a keeper with a limit goes on in a new file, in Python, TypeScript and Go, with the toolbox and the kept machine reading such a log. Left: the default limit of 1 000 is not switched on, so a log rolls over only where a limit was set; the carry record grows by about 68 bytes for every finished request and by more for every key, and is hashed at each check, so a call with a new key and a plain request are slower than before the keys were added (about 250 ms against 200 to 230 ms, and about 55 ms against 24 ms, at 10 000 records with a limit of 1 000); only the Python keeper reads each file once per call, TypeScript and Go were not measured after the change; the order of the steps of a roll-over on disk is tested with kills, not in the Lean model; Go level 5 has no kill at a chosen moment of a roll-over; Python has no test for an older file cut under the toolbox nor for a carry record that names another machine's step; the Rust and lunna models of level 5 know no log in several files, and lunna writes no carry record; nothing removes or packs older files.
 - Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644).
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
@@ -27,7 +27,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 - Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
-- Measurement, first run on 7 Dec 2026 (`reports/measurements/`): every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log, and a toolbox call costs 7 to 11 requests.
+- Measurement, first run on 7 Dec 2026 (`reports/measurements/`): on a log with no limit every keeper call loads, checks again and rewrites the whole log, so one request grows with the length of the log. The report was made before the roll-over and has no rows for a log with a limit; the figures for one are in the keeper SPEC, "What one call reads".
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
 
@@ -85,6 +85,17 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **transformer**
 - added (Python): Python's chainable transformer had no tap. [675]
 
+### Level 3
+
+**gate**
+- chosen (Python): `start`, `done`, `fail`, `approve` and `deny` checked the whole log twice: once to find the request and once to add the record. [681]
+- chosen (Rust, lunna): Two choices where the spec was silent, written in the SPEC and left: a Rust number is a float, so the Rust gate takes a file number written `2.0` as 2 where lunna, Python and Go refuse it; and the Rust and lunna gates refuse a carry record of the first form ... [689]
+
+### Level 3, 4, 5
+
+**gate, keeper, toolbox, kept-machine, verify**
+- spec corrected (spec): Sentences that were no longer true after the ports: the gate SPEC said TypeScript and Go do not know a carry record; the keeper SPEC and `verify/README.md` said they refuse a log in several files; the toolbox SPEC said the first keyed call reads every older ... [687]
+
 ### Level 4
 
 **auth-system**
@@ -100,12 +111,37 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - added (Python): The `ingest` command printed the slips taken and refused and not the ones skipped, so a slip left in the inbox because its note could not be written was not mentioned at all, though `ingest` reports it. [663]
 - fixed (Python, TypeScript, Go): `ingest` removed a slip it found already in the log without the folder of the log ever having been synced, so after a failed folder sync (raised once) a later `ingest` dropped the only other copy of a request not known to survive a power cut. [665]
 - added (Python, nolo): A key generation killed between its steps could leave a temporary file holding the secret, and nothing removed it. [666]
+- added (Python, TypeScript, Go, Rust, lunna): The carry record of the first form did not say under which key a finished request was asked, nor where a kept machine stood, so the first keyed call or step of a new process read every older file. [679]
+- added (lunna): The lunna law `times_never_go_back` asked whether a clock had the type "int", a name lunna never gives (it says "number"), so every clock became 0 and the law ran on one case. [686]
+- chosen (TypeScript): A key, an asker or a machine whose name looks like a whole number stands first in a file TypeScript writes, where Python keeps the order of asking: the bytes of the two files differ, the stamps are equal and each reads the other's file. [688]
+
+### Level 4, 3
+
+**keeper, gate, verify**
+- added (Python, TypeScript, Go): A keeper log was one file for ever, and every call loads, checks and rewrites all of it: one request took 37 ms at 1 000 records and 4.8 s at 100 000 (Python). [677]
+
+### Level 4
 
 **keeper, nolo**
 - chosen (Python, TypeScript, Go, nolo): Every failure of the folder sync after a rename was dropped, so a save could return as done without the promise that it survives a power cut. [649]
 - added (Python, nolo): Key generation wrote the secret straight into the key file with no sync, so a power cut could leave a key file that was empty or cut, and a key file is never overwritten. [650]
 - chosen (Python, TypeScript, Go, nolo): With the rule of row 649, a folder that can be written and not read (so it cannot be opened to be synced) now makes a save fail, where it used to pass in silence. [653]
 - chosen (Python, nolo): Key generation now needs a file system with hard links, and when the folder sync fails it removes the new key file and makes no key. [654]
+
+### Level 4, 5
+
+**keeper, toolbox, kept-machine**
+- fixed (Python): With the two fields a cold toolbox call read 2 files instead of 11 and took longer than before: 163 ms against 120 ms with a known key, 430 ms against 231 ms with a new one (10 012 records, limit 1 000). [680]
+- added (Python, TypeScript, Go): Four gaps in the tests, each shown by a planted fault that went through: a failed step counted as a step of a machine (Python and Go; only `scripts/keeper_diff.py` saw it); the stamp of an older file not checked by the TypeScript toolbox; the last step a ... [685]
+
+### Level 5
+
+**toolbox**
+- fixed (TypeScript, Go): The TypeScript and Go toolbox took a key under which a kept machine of the same asker had already recorded a step for a free key, asked again and ran the call, on a log in one file too. [683]
+
+**toolbox, kept-machine**
+- added (Python, TypeScript, Go): The toolbox and the kept machine read the whole history from the one file, so on a log in several files they stopped with an error (and would otherwise have run a finished call of the same key a second time). [678]
+- added (Python): On a full newest file the toolbox and the kept machine read that file a second time from disk under the lock, and the kept machine read one older file twice when its last step and the keyed step were two requests in it. [682]
 
 ### Level 7
 
@@ -260,6 +296,11 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **storage**
 - spec corrected (spec): STORAGE.md gave as a rule that the next `ingest` "counts it as known and removes the file". [671]
+
+### N/a
+
+**verify**
+- added (Python): The cases of `verify/selftest.py` for a log in several files accepted any refusal: every forgery was refused as "no such request" whatever had been forged, and the test passed. [684]
 
 ## 0.1.1 (2026-12-06)
 

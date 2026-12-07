@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 907 definitions and 1456 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 923 definitions and 1494 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1854,7 +1854,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 150 definitions, 136 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 154 definitions, 147 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1904,11 +1904,15 @@ Definitions:
 - `rStarts`: How many records of a history start the request `id`.
 - `rPast`: Started, done or failed: the effect has been let go.
 - `RFile`: One file of a log: the carry it starts with (none in the first file) and its records.
+- `rFacts`: The facts the files of a history give, read from the first file on: `k` is what was carried into the file with the number `n`.
 - `rChecksFrom`: How a checker reads the files after the first: each from its own carry, never further back.
 - `rChecks`: The check of a log in several files, one file at a time.
-- `rTrueFrom`: What the files must mean: `S` is the state the whole history before `f` replays to, with nothing forgotten.
+- `rTrueFrom`: What the files must mean: `hist` is the records of every file up to `p`, oldest first, and `S` the state that whole history replays to, with nothing forgotten.
 - `rTrue`: The files tell one true history: replayed from nothing as one log, never reading a carry.
 - `rWhole`: The whole history of the files, as one log.
+- `rAsks`: The request a record asks for.
+- `rEnds`: The request a record ends, when the gate accepts it: denied, done or failed.
+- `rKeyStep`: What the carry record after the file `n` holds: what was carried into that file, and the requests its records end, each with the number `n`.
 - `rAnswer`: What a call is told: nothing when its record was written, or the reason it was refused.
 - `rCall`: A keeper with one file: a call that is refused writes nothing.
 - `rCalls`: The answers a keeper with one file gives to a run of calls.
@@ -1950,13 +1954,19 @@ Theorems:
 - `rStep_start`: An accepted start leaves the request started.
 - `rReplay_starts_at_most_once`: In one file: an accepted history starts each request at most once.
 - `keeper_roll_starts_at_most_once`: (ii) At most once across a roll-over.
-- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it and what the whole history up to there implies, and the whole history is accepted when replayed from nothing.
+- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what the whole history up to there implies of the state and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.
 - `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
+- `rStep_ended`: One accepted record: the finished requests after it are those before it and the one it ends.
+- `rReplay_ended`: An accepted history: the finished requests at its end are those at its start and those its records end.
+- `rStep_asked`: One accepted record: the requests the gate knows after it are those before it and the one it asks.
+- `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
+- `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
+- `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is the file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
 - `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
-- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rFacts_append`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rOn_ended`, `rEnds_id`, `rKeys_ids`, `rKeys_file`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
 
 ### task-engine: a workflow of steps that depend on each other, run in waves
 
@@ -2189,7 +2199,7 @@ Theorems:
 
 ## Level 5: all 5 bricks
 
-`import Uncode.Level5`, namespace `Uncode.L5`. 58 definitions, 52 theorems.
+`import Uncode.Level5`, namespace `Uncode.L5`. 70 definitions, 79 theorems.
 
 
 ### toolbox: an agent's tools, reachable only through the gate
@@ -2217,6 +2227,14 @@ Definitions:
 - `tStep`
 - `tLifeOf`
 - `tOlderFailed`: Every request of a key but the newest is closed as failed.
+- `xIds`: The requests asked under the key `k` in these records, oldest first.
+- `xStatus`: Where a request stands, as a state of the gate says it.
+- `xNewest`: The state the gate reads at the end of the newest file: each file is read from what the carry record holds of the state before it, never further back.
+- `xReadWhole`: What a toolbox reads for a key from a log in one file: its requests, oldest first, and where each stands.
+- `xReadRolled`: What it reads from a log in several files: the requests of the key from the request records of every file, and where each stands from the newest file alone.
+- `xSt`: A status of the gate as the toolbox's whole-call definition names it.
+- `xRs`: The requests of a key as `tStep` takes them.
+- `xFound`: A request found for the key `k` without reading an older file: one the carry record names (`keys`: the finished ones), one it carries open (`s` is the state the carry record holds), or one asked in the newest file `new`.
 
 Theorems:
 
@@ -2241,7 +2259,16 @@ Theorems:
 - `toolbox_retry_only_after_a_failure`: Asking once more happens only after a real failure of a repeatable tool, adds exactly one request, allowed or waiting for an approval like any new one, and tries nothing.
 - `toolbox_call_refused_now_tries_nothing`: A call when the tool may not be used now attempts nothing.
 - `toolbox_call_waiting_tries_nothing`: A tool under an approval rule is never attempted while its newest request waits.
-- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`
+- `toolbox_roll_reads_as_the_whole_history`: What a toolbox reads for a key from a log in several files is what it reads from the whole history in one file: the same requests in the same order, each standing where it stands.
+- `toolbox_roll_call_answers_as_on_the_whole_history`: A call, an approval, a denial, a resolve or a retry gives the same answer on a log in several files as on the whole history in one file.
+- `xStep_final`: A finished request stays as it ended, whatever is recorded after it.
+- `toolbox_roll_finished_call_is_not_run_again`: A call finished before a roll-over is not run again after it.
+- `toolbox_call_on_a_finished_key_runs_nothing`: And the toolbox, reading a key whose newest request is finished, asks nothing and tries nothing: the call gives back the requests as they were and the count of attempts unchanged.
+- `toolbox_roll_needs_the_older_files`: The older files are needed, or what the carry record holds of them: read from the request records of the newest file alone, a key whose call is in an older file has no request, and a call with that key would file a second one.
+- `toolbox_roll_carry_finds_the_requests_of_a_key`: What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.
+- `toolbox_roll_carry_says_where_each_request_stands`: And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.
+- `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in: it is not asked a second time, and one older file is read for its story.
+- Without a sentence (the name says it, or it is a helper step): `tSetLast_dropLast`, `tSetLast_length`, `tRun_keeps_older`, `tRun_length`, `xIds_files`, `xStatus_forget`, `xStatus_alike`, `xNewest_seen`, `xReplay_final`, `xIds_mem`
 
 ### kept-machine: a state machine that is where it was after a restart
 
@@ -2249,6 +2276,10 @@ Theorems:
 Definitions:
 
 - `kmLog`: The records a run of events leaves: one per accepted event, the state and context reached.
+- `kmWalk`: Where the machine is, read from the files newest first: the last record of the first file that has one, or the start when no file has any.
+- `kmCarry`: What the carry record after the file `n` holds of a machine: the number of the file with its last step (none: it never moved) and how many steps it made.
+- `kmCarries`: What the files give, read from the first on: `c` was carried into the file with the number `n`.
+- `kmRead`: Where the machine is, read through the carry record: the last record of the newest file, or else the last record of the one older file the carry record names, or the start.
 
 Theorems:
 
@@ -2257,6 +2288,17 @@ Theorems:
 - `kept_at_most_one_record_per_event`: At most one record per event sent.
 - `kept_stopped_and_resumed_is_the_same_log`: Stopping anywhere and resuming gives the same log as not stopping: the records of two runs of events, the second begun where the first ended, are the records of the two runs joined.
 - `kept_key_twice_is_once`: An event sent again with its key is recorded once: the keys recorded are the toolbox's.
+- `kept_roll_walk_back_finds_the_last_record`: Walking back through the files finds the last record of the whole log.
+- `kept_roll_step_is_the_step_on_the_whole_log`: A step of the machine on a log in several files is the step on the whole log in one file: the same event is accepted or refused, and leads to the same state and context.
+- `kept_roll_walk_stops_at_the_first_record`: The walk reads no further back than the first file that holds a record of the machine.
+- `kept_roll_key_in_an_older_file_is_once`: An event recorded under a key in any file, however old, is not recorded again.
+- `kept_roll_carry_finds_the_last_record`: Read through the carry record, the machine is where the last record of the whole log says: `older` are the older files, the carry record holds what they give, and `newest` is the file after it.
+- `kept_roll_carry_step_is_the_step_on_the_whole_log`: So a step on a log in several files, read through the carry record, is the step on the whole log in one file.
+- `kept_roll_carry_read_is_the_walk_back`: The reading is the walk back of the first form, without the walk.
+- `kept_roll_carry_reads_one_older_file`: It reads at most one older file: the one the carry record names.
+- `kept_roll_carry_counts_the_steps`: The number of the next step is read from the carry record and the newest file: the steps the carry record counts and those of the newest file are the steps of the whole log.
+- `kept_roll_carry_knows_the_keys`: An event under a key: the keys the carry record holds are the keys of every older file, so a key is known from the carry record and the newest file exactly when it is in the whole log, and an event recorded under it in any file is not recorded again.
+- Without a sentence (the name says it, or it is a helper step): `kmWalk_newest_first`, `kmCarries_spec`
 
 ### agent: a tool that is not allowed never runs, the budget and the step limit hold before every call
 

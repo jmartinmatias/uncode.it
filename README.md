@@ -40,7 +40,7 @@ about how far it holds.
 
 It would be easy to say the software is proved correct. It is not, and the difference matters.
 
-- **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1456 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
+- **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1494 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
 So there are three strengths of claim on this page, and each sentence uses the one it has earned:
@@ -50,7 +50,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 676 faults listed in `BUGS.md`: 311 failed the spec as it stood, 279 were choices where the spec was silent, 35 were wrong statements in the specs, 51 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 689 faults listed in `BUGS.md`: 313 failed the spec as it stood, 282 were choices where the spec was silent, 36 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 About one fault in twenty was in the rules themselves, a sentence in a specification that was
 simply false. Some of those came to light when a proof would not go through. Many of the rest were places where two

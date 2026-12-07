@@ -30,13 +30,23 @@ No other brick imports it.
 
 ## Rules proved
 
-5 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+17 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `kept_last_record_is_where_the_machine_is`: The last record is where the machine is: reading the log gives exactly the state and context that running the events gives, and the start when nothing was recorded.
 - `kept_refused_event_records_nothing`: A refused event records nothing.
 - `kept_at_most_one_record_per_event`: At most one record per event sent.
 - `kept_stopped_and_resumed_is_the_same_log`: Stopping anywhere and resuming gives the same log as not stopping: the records of two runs of events, the second begun where the first ended, are the records of the two runs joined.
 - `kept_key_twice_is_once`: An event sent again with its key is recorded once: the keys recorded are the toolbox's.
+- `kept_roll_walk_back_finds_the_last_record`: Walking back through the files finds the last record of the whole log.
+- `kept_roll_step_is_the_step_on_the_whole_log`: A step of the machine on a log in several files is the step on the whole log in one file: the same event is accepted or refused, and leads to the same state and context.
+- `kept_roll_walk_stops_at_the_first_record`: The walk reads no further back than the first file that holds a record of the machine.
+- `kept_roll_key_in_an_older_file_is_once`: An event recorded under a key in any file, however old, is not recorded again.
+- `kept_roll_carry_finds_the_last_record`: Read through the carry record, the machine is where the last record of the whole log says: `older` are the older files, the carry record holds what they give, and `newest` is the file after it.
+- `kept_roll_carry_step_is_the_step_on_the_whole_log`: So a step on a log in several files, read through the carry record, is the step on the whole log in one file.
+- `kept_roll_carry_read_is_the_walk_back`: The reading is the walk back of the first form, without the walk.
+- `kept_roll_carry_reads_one_older_file`: It reads at most one older file: the one the carry record names.
+- `kept_roll_carry_counts_the_steps`: The number of the next step is read from the carry record and the newest file: the steps the carry record counts and those of the newest file are the steps of the whole log.
+- `kept_roll_carry_knows_the_keys`: An event under a key: the keys the carry record holds are the keys of every older file, so a key is known from the carry record and the newest file exactly when it is in the whole log, and an event recorded under it in any file is not recorded again.
 
 ## How the code is held to the rules
 
@@ -53,7 +63,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-1 rows in `BUGS.md`: 1 failed the spec as it stood, 0 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 408.
+6 rows in `BUGS.md`: 2 failed the spec as it stood, 0 were choices where the spec was silent, 3 were missing parts, 1 were wrong statements in the spec. Rows 408, 678, 680, 682, 685, 687.
 
 ## Limits and open points
 
@@ -66,7 +76,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   acted and before the event was recorded, the event is not in the log and will be sent again.
   Things that must happen at most once go through the keeper's `act`, or the toolbox.
 - **Three log entries per event.** A long-running machine makes a long log; see the keeper's
-  note on long logs.
+  note on long logs, and "A log in several files" below (Python, TypeScript and Go read one).
 
 ## Spec
 

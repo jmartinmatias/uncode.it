@@ -38,7 +38,7 @@ No other brick imports it.
 
 ## Rules proved
 
-25 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+40 theorems in `proofs/lean/Uncode/Level5.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `toolbox_ask_twice_is_once`: Asking twice with one key is one request: the second ask leaves the log as it was.
 - `toolbox_ask_files_the_key`: The key asked for is in the log afterwards, and what was there is still there, in place.
@@ -61,6 +61,15 @@ No other brick imports it.
 - `toolbox_retry_only_after_a_failure`: Asking once more happens only after a real failure of a repeatable tool, adds exactly one request, allowed or waiting for an approval like any new one, and tries nothing.
 - `toolbox_call_refused_now_tries_nothing`: A call when the tool may not be used now attempts nothing.
 - `toolbox_call_waiting_tries_nothing`: A tool under an approval rule is never attempted while its newest request waits.
+- `toolbox_roll_reads_as_the_whole_history`: What a toolbox reads for a key from a log in several files is what it reads from the whole history in one file: the same requests in the same order, each standing where it stands.
+- `toolbox_roll_call_answers_as_on_the_whole_history`: A call, an approval, a denial, a resolve or a retry gives the same answer on a log in several files as on the whole history in one file.
+- `xStep_final`: A finished request stays as it ended, whatever is recorded after it.
+- `toolbox_roll_finished_call_is_not_run_again`: A call finished before a roll-over is not run again after it.
+- `toolbox_call_on_a_finished_key_runs_nothing`: And the toolbox, reading a key whose newest request is finished, asks nothing and tries nothing: the call gives back the requests as they were and the count of attempts unchanged.
+- `toolbox_roll_needs_the_older_files`: The older files are needed, or what the carry record holds of them: read from the request records of the newest file alone, a key whose call is in an older file has no request, and a call with that key would file a second one.
+- `toolbox_roll_carry_finds_the_requests_of_a_key`: What the toolbox finds for a key through the carry record is what it finds in the whole history: `files` are the older files and `S` what their whole history replays to; the newest file starts from the carry record, which holds what a carry holds of `S` and the finished requests the older files give, and goes on with `new`.
+- `toolbox_roll_carry_says_where_each_request_stands`: And each request found stands, in the newest file, where it stands in the whole history: `t` is what the newest file replays to from the carry record.
+- `toolbox_roll_finished_call_is_found_in_the_carry`: A call that finished in an older file is found through the carry record, with the number of the file it ended in: it is not asked a second time, and one older file is read for its story.
 
 ## How the code is held to the rules
 
@@ -77,7 +86,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-3 rows in `BUGS.md`: 2 failed the spec as it stood, 1 were choices where the spec was silent, 0 were missing parts, 0 were wrong statements in the spec. Rows 202, 206, 408.
+9 rows in `BUGS.md`: 4 failed the spec as it stood, 1 were choices where the spec was silent, 3 were missing parts, 1 were wrong statements in the spec. Rows 202, 206, 408, 678, 680, 682 to 683, 685, 687.
 
 ## Limits and open points
 
@@ -90,6 +99,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **The whole result goes into the log.** A tool that returns a large value makes every later
   write slower; return a summary or a fingerprint.
 - **At most once, not exactly once**, as in the keeper: a death in the middle needs a person.
+- **On a log in several files, the first call of a process under a key reads one older file for each finished request of that key** (Python, TypeScript and Go): see "A log in several files". (Until 7 Dec 2026 this line said "reads every older file once": that was the morning's way of reading, replaced the same afternoon.)
 
 ## Spec
 

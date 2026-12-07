@@ -19,15 +19,15 @@ Change one brick, and which others might notice? This page answers that: what ea
 | [gate](bricks/094-gate.md) | 3 | chain, signature, record | keeper, kept-machine, toolbox |
 | [agent](bricks/071-agent.md) | 5 | cache, middleware, state-machine, store, event-bus, notification-system, task-engine | council, evolver, factory |
 | [signature](bricks/092-signature.md) | 1 | hash | gate, keeper |
+| [record](bricks/093-record.md) | 2 | hash, valid-text, chain | gate, keeper |
 | [monitor](bricks/057-monitor.md) | 3 | emitter, result | api-gateway, bug-detector |
-| [keeper](bricks/095-keeper.md) | 4 | hash, chain, signature, gate | kept-machine, toolbox |
+| [keeper](bricks/095-keeper.md) | 4 | hash, chain, signature, record, gate | kept-machine, toolbox |
 | [notification-system](bricks/069-notification-system.md) | 4 | emitter, result, cache, store | agent, web-service |
 | [factory](bricks/076-factory.md) | 6 | event-bus, task-engine, agent | federation, genesis |
 | [valid-text](bricks/098-valid-text.md) | 0 | none | record |
 | [circuit-breaker](bricks/040-circuit-breaker.md) | 2 | none | api-client |
 | [lens](bricks/044-lens.md) | 2 | none | store |
 | [option](bricks/047-option.md) | 2 | none | cache |
-| [record](bricks/093-record.md) | 2 | hash, valid-text, chain | gate |
 | [validator](bricks/053-validator.md) | 2 | none | pipeline |
 | [pipeline](bricks/058-pipeline.md) | 3 | retry, timeout, emitter, result, validator | data-pipeline |
 | [queue](bricks/059-queue.md) | 3 | emitter | event-bus |

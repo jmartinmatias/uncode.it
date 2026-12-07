@@ -43,7 +43,7 @@ Where:
 
 ## Built from
 
-Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [gate](094-gate.md) (level 3).
+Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chain.md) (level 1), [signature](092-signature.md) (level 1), [record](093-record.md) (level 2), [gate](094-gate.md) (level 3).
 
 ## Used by
 
@@ -51,7 +51,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-56 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+67 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -84,8 +84,14 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `rStep_start`: An accepted start leaves the request started.
 - `rReplay_starts_at_most_once`: In one file: an accepted history starts each request at most once.
 - `keeper_roll_starts_at_most_once`: (ii) At most once across a roll-over.
-- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it and what the whole history up to there implies, and the whole history is accepted when replayed from nothing.
+- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it, what the whole history up to there implies of the state and the facts the whole history up to there gives, and the whole history is accepted when replayed from nothing.
 - `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
+- `rStep_ended`: One accepted record: the finished requests after it are those before it and the one it ends.
+- `rReplay_ended`: An accepted history: the finished requests at its end are those at its start and those its records end.
+- `rStep_asked`: One accepted record: the requests the gate knows after it are those before it and the one it asks.
+- `rReplay_asked`: An accepted history: the requests the gate knows at its end are those it knew at its start and those its records ask.
+- `keeper_roll_carry_names_the_finished_requests`: What the carry record names is what the whole history holds: a request is named by the facts the files give exactly when it stands finished at the end of the whole history, replayed from nothing as one log.
+- `keeper_roll_carry_names_the_file_it_ended_in`: And the file it names is the file the request ended in: a request the carry record names with the number `n` is ended by a record of the file with that number.
 - `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
 - `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
 - `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
@@ -106,7 +112,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-31 rows in `BUGS.md`: 17 failed the spec as it stood, 10 were choices where the spec was silent, 4 were missing parts, 0 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666.
+38 rows in `BUGS.md`: 18 failed the spec as it stood, 11 were choices where the spec was silent, 8 were missing parts, 1 were wrong statements in the spec. Rows 193 to 197, 200 to 201, 203 to 205, 207, 408, 450, 460 to 461, 485, 515 to 521, 649 to 650, 652 to 654, 663, 665 to 666, 677, 679 to 680, 685 to 688.
 
 ## Limits and open points
 
@@ -118,7 +124,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
   approval) is signed at the keeper's end.
 - **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
-  several files" below; Python only so far, and not for a log a toolbox or a kept machine uses).
+  several files" below; in Python, TypeScript and Go, and also for a log a toolbox or a kept machine uses).
   What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:

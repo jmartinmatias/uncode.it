@@ -65,12 +65,16 @@ busy machine are listed and made independent of the clock. One such test failed 
 
 ## 5. The log grows without end
 
-**Today.** A keeper log is one file. Appending to a chain copies the log, so building a log of n
-entries costs time that grows with n squared. Nothing rolls the log over.
+**Today.** A keeper log can be given a limit. Past it the keeper goes on in a new file, the older
+files stay beside it, and the three checkers in `verify/` follow the link from one file to the
+next and work out every summary record again for themselves. Python, TypeScript and Go read each
+other's files, and the toolbox and the kept machine read such a log. At 10 000 records with a
+limit of 1 000 a request takes about 55 ms where the one-file log takes about 380 ms (Python).
+The limit is not on unless someone sets it, and a log with no limit still grows without end.
 
-**Done when.** A keeper continues in a new file once its log is long, the three checkers in
-`verify/` follow the link from one file to the next, and the cost of an append is measured and
-stated. The design is chosen (decision 2 in `CHANGELOG.md`) and not started.
+**Done when.** The default limit is decided. The summary record stops growing with every finished
+request, which today makes each check a little slower for ever. TypeScript and Go are measured as
+Python was, and the measurement report has rows for a log with a limit.
 
 ## 6. Measured on one machine only
 
