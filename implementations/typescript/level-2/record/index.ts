@@ -6,6 +6,7 @@
  * (specs/level-2/record/SPEC.md; proofs in proofs/lean/Uncode/Level2.lean).
  */
 import { hash } from '../../level-0/hash/index';
+import { validValue } from '../../level-0/valid-text/index';
 import { Chain, GENESIS, append, entries, firstBroken, head } from '../../level-1/chain/index';
 
 export interface DecisionRecord {
@@ -26,20 +27,13 @@ const isText = (x: unknown): x is string => typeof x === 'string' && x.length > 
 /** UTC time as text in one fixed shape, 2026-11-22T10:00:00Z, so that text order is time order. */
 export const isWhen = (x: unknown): x is string => typeof x === 'string' && WHEN.test(x);
 
-const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 /** False when x is, or holds anywhere inside it (a list item, an object's key or value), text with a lone
  * surrogate: half of a pair, which is not a character. (6 Dec 2026: such text was let in. Level 0 hash
  * reads every lone surrogate as U+FFFD, so two different texts sealed alike and one could be swapped for
  * the other unseen, and Go's JSON reader rewrites it, so one log got two verdicts. hash keeps that rule to
- * go on checking old logs; a new record may not hold such text.) */
-function validUnicode(x: unknown, seen: Set<object> = new Set()): boolean {
-  if (typeof x === 'string') return !LONE.test(x);
-  if (typeof x !== 'object' || x === null) return true;
-  if (seen.has(x)) return true; // a value that holds itself: hash refuses it later, there is no new text in it
-  seen.add(x);
-  if (Array.isArray(x)) return x.every((v) => validUnicode(v, seen));
-  return Object.entries(x).every(([k, v]) => validUnicode(k) && validUnicode(v, seen));
-}
+ * go on checking old logs; a new record may not hold such text. 7 Dec 2026: the check is the level 0 brick
+ * valid-text.) */
+const validUnicode: (x: unknown) => boolean = validValue;
 
 function hasShape(x: unknown): x is DecisionRecord {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) return false;

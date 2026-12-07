@@ -1,6 +1,7 @@
 # record: a decision record, kept in a chain. Who did what, under which rule, and when.
 # The time is handed in by the caller as UTC text, "2026-11-22T10:00:00Z": lunna has no clock.
 use chain
+use valid_text
 let fields = ["detail", "rule", "what", "when", "who"]
 fn is_text(x) = type(x) == "string" && len(x) > 0
 fn char_ok(i, c) = if i == 4 || i == 7 then c == 45 else if i == 10 then c == 84 else if i == 13 || i == 16 then c == 58 else if i == 19 then c == 90 else c >= 48 && c <= 57
@@ -9,8 +10,9 @@ fn is_when(x) = type(x) == "string" && len(x) == 20 && fold(codepoints(x), {i: 0
 # key or the value of an object. A record may not hold any (6 Dec 2026: it could. hash reads every lone
 # surrogate as U+FFFD, so two different texts sealed alike and one could be swapped for the other unseen,
 # and Go's JSON reader rewrites it, so one log got two verdicts. hash keeps its rule, to check old logs).
-fn lone(c) = c >= 55296 && c <= 57343
-fn valid_unicode(x) = let t = type(x) in if t == "string" then all(codepoints(x), c => !lone(c)) else if t == "list" then all(x, valid_unicode) else if t == "pair" then valid_unicode(first(x)) && valid_unicode(second(x)) else if t == "object" then all(keys(x), k => valid_unicode(k) && valid_unicode(get(x, k, nothing))) else true
+# 7 Dec 2026: the check is the level 0 brick valid_text; the two names are kept for the tests below.
+fn lone(c) = surrogate(c)
+fn valid_unicode(x) = valid_value(x)
 fn has_shape(x) = type(x) == "object" && keys(x) == fields && is_text(x.who) && is_text(x.what) && is_text(x.rule) && is_when(x.when)
 fn is_record(x) = has_shape(x) && valid_unicode(x)
 fn make(who, what, rule, when, detail) = let r = {detail: detail, rule: rule, what: what, when: when, who: who} in if !has_shape(r) then fail("record: who, what and rule must be text, when must look like 2026-11-22T10:00:00Z") else if !valid_unicode(r) then fail("record: text that is not valid Unicode (a lone surrogate) cannot be recorded") else r
