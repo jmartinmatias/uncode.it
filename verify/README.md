@@ -58,12 +58,12 @@ form and the shape: `verify/selftest.py` forges each of them in a log of three f
 file again, and wants the Go checker and the Python checker to refuse alike (9 cases). Both
 call the `audit` of their keeper, which computes the two fields again from the file before.
 
-**The TypeScript and Go checkers do not read a log in several files yet.** They refuse the newest
-file whole ("cannot read a log"), so `verify.sh` answers "refused by typescript, go" for such a log
-and never "verified". Until they are changed, a log in several files has one checker,
-`python3 verify/verify.py <log> <rules>`, and that is the same code that wrote the log: it is
-weaker than the three-way check, and `verify.sh` says so by refusing. A log that names a limit and
-has not rolled over yet is checked by all three as before.
+The TypeScript checker does the same (7 Dec 2026): it calls the `audit` of the TypeScript keeper,
+which writes and reads the second form. `verify/selftest.py` forges the two fields in 16 ways,
+with the first form, a field left out, and a file or a count of steps written `1.0`, and wants the
+TypeScript and the Python checker to give the same verdict in the same words. So `verify.sh` on a
+log in several files runs three checkers, and says "verified" only when the three agree.
+(Until that day this paragraph said the TypeScript and Go checkers refuse such a log whole.)
 
 ## Why three checkers
 

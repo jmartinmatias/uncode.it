@@ -210,9 +210,17 @@ def rolled_cases():
         log = os.path.join(tmp, "log.json")
         keeper.init(log, limit=4)
         keeper.request(log, rules, "agent:a", "wire 100", "wires", {"amount": 100}, at="2026-12-07T10:00:00Z")
-        for n in range(1, 5):
-            rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", {"n": n}, at="2026-12-07T10:00:0%dZ" % n)
-            keeper.act(log, rules, rid, lambda q: q["data"]["n"], at="2026-12-07T10:00:0%dZ" % n)
+        # three finished requests, each in a file of its own: tool calls asked with a key (1 and 3) and
+        # a step of a machine (2). The newest file holds the carry record, which names the three, and
+        # one request that refers to nothing, so that a forger can rewrite the carry record and seal
+        # the file again. (7 Dec 2026: before, the newest file held a finished request, and every
+        # forgery here was refused because sealing again changed the id that request went by, with
+        # "no such request", not for what was forged. The words are now asked for.)
+        for n in range(1, 4):
+            asked = {"tool": "t", "args": n, "key": "k"} if n % 2 else {"machine": "run", "event": "GO", "payload": None, "key": None}
+            rid = keeper.request(log, rules, "agent:a", "note %d" % n, "notes", asked, at="2026-12-07T10:00:0%dZ" % n)
+            keeper.act(log, rules, rid, lambda q: {"state": "gone", "context": {}}, at="2026-12-07T10:00:0%dZ" % n)
+        keeper.request(log, rules, "agent:a", "last", "notes", at="2026-12-07T10:00:09Z")
         with open(os.path.join(tmp, "rules.json"), "w") as fh:
             json.dump(rules, fh)
         return log
@@ -239,20 +247,50 @@ def rolled_cases():
         with open(log, "w") as fh:
             fh.write(re.sub(r'"records": ([0-9]+)', r'"records": \1.0', text, count=1))
 
+    def respelled(pattern, to):
+        def change(log):
+            with open(log) as fh:
+                text = fh.read()
+            fresh, n = re.subn(pattern, to, text, count=1)
+            assert n == 1, pattern
+            with open(log, "w") as fh:
+                fh.write(fresh)
+        return change
+
+    def steps_made_two(d):  # a second machine of the same asker, so that the first is not the only one judged
+        d["machines"]["agent:a"]["run"].update(steps=2)
+
     cases = [
         ("a log in several files is accepted", lambda log: None, True),
-        ("the count of a carry record written 8.0, which seals as 8", count_respelled, False),
-        ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False),
-        ("an open request dropped from a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"].clear()), False),
-        ("the amount of an open request changed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"][0]["data"].update(amount=9)), False),
-        ("an older file removed", lambda log: os.remove(log + ".2"), False),
-        ("an amount changed in an older file", old_file_changed, False),
+        ("the count of a carry record written 8.0, which seals as 8", count_respelled, False, "does not hold a log"),
+        ("a finished request claimed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["finished"]["notes"]["done"].append("f" * 64)), False, "claims a finished request"),
+        ("an open request dropped from a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"].clear()), False, "drops an open request"),
+        ("the amount of an open request changed in a carry record, seals recomputed", lambda log: forged(log, lambda d: d["open"][0]["data"].update(amount=9)), False, "alters an open request"),
+        ("an older file removed", lambda log: os.remove(log + ".2"), False, "is missing"),
+        ("an amount changed in an older file", old_file_changed, False, "broken link"),
+        # the keys and the machines of the carry record (7 Dec 2026)
+        ("a call of a key moved to another file", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"][0].__setitem__(1, 2)), False, "names another file than the one a request ended in"),
+        ("a key dropped", lambda log: forged(log, lambda d: d["keys"].clear()), False, "leaves out a request asked with a key"),
+        ("a call added under a key", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"].append(["f" * 64, 3])), False, "names under a key a request the files before it do not show"),
+        ("the calls of a key in another order", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"].append(d["keys"]["agent:a"]["k"].pop(0)[:1] + [3])), False, "names another file than the one a request ended in"),
+        ("the calls of a key under another asker", lambda log: forged(log, lambda d: d["keys"].update({"agent:z": d["keys"].pop("agent:a")})), False, "does not hold the keys of the files before it"),
+        ("the steps of a machine counted wrongly", lambda log: forged(log, steps_made_two), False, "does not count the steps of a machine rightly"),
+        ("another request named as the last step of a machine", lambda log: forged(log, lambda d: d["machines"]["agent:a"]["run"].update(last=d["keys"]["agent:a"]["k"][0][0])), False, "names a last step of a machine that is not its last"),
+        ("the last step of a machine put in another file", lambda log: forged(log, lambda d: d["machines"]["agent:a"]["run"].update(file=1)), False, "names another file than the one the last step of a machine is in"),
+        ("a machine dropped", lambda log: forged(log, lambda d: d["machines"].clear()), False, "leaves out a machine of the files before it"),
+        ("a machine added", lambda log: forged(log, lambda d: d["machines"]["agent:a"].update(ghost=dict(d["machines"]["agent:a"]["run"]))), False, "holds a machine the files before it do not"),
+        ("the carry record in its first form, without keys and machines", lambda log: forged(log, lambda d: (d.pop("keys"), d.pop("machines"))), False, "carry record of the first form"),
+        ("the keys without the machines", lambda log: forged(log, lambda d: d.pop("machines")), False, "does not hold a log"),
+        ("a file under a key that the log does not have yet", lambda log: forged(log, lambda d: d["keys"]["agent:a"]["k"][1].__setitem__(1, 4)), False, "does not hold a log"),
+        ("the file of a call under a key written 1.0, which seals as 1", respelled(r'(\n\s+"[0-9a-f]{64}",\s+)1(\s+\])', r'\g<1>1.0\2'), False, "does not hold a log"),
+        ("the steps of a machine written 1e0, which seals as 1", respelled(r'"steps": 1\b', '"steps": 1e0'), False, "does not hold a log"),
+        ("the file of a machine written 2.0, which seals as 2", respelled(r'("last": "[0-9a-f]{64}",\s+"file": 2)\b', r'\1.0'), False, "does not hold a log"),
     ]
     for lang, (cmd, cwd, there) in ROLLED_CHECKERS.items():
         if not there():
             print(f"skip several files, {lang}: it cannot run here")
             continue
-        for name, change, expect_ok in cases:
+        for name, change, expect_ok, *why in cases:
             with tempfile.TemporaryDirectory() as tmp:
                 log = make(tmp)
                 change(log)
@@ -263,7 +301,7 @@ def rolled_cases():
                     got.append(json.loads(lines[-1]) if lines else {"ok": None, "reason": r.stderr.strip()[-120:]})
             py, other = got
             agree = all(py.get(key) == other.get(key) for key in ("ok", "reason", "records", "head", "files", "at"))
-            good = agree and py["ok"] is expect_ok and (not expect_ok or py.get("files", 0) >= 3)
+            good = agree and py["ok"] is expect_ok and (not expect_ok or py.get("files", 0) >= 3) and (why[0] if why else "") in py["reason"]
             results.append(good)
             print(("ok   " if good else "FAIL ") + f"several files: {name}  [python, {lang}]" + ("" if good else f"\n     python: {py}\n     {lang}: {other}"))
 

@@ -277,13 +277,13 @@ The carry record is a function of the rules and of the file before it, and of no
 same file and rules give the same carry record, to the stamp. That is what lets a checker
 compute it again.
 
-### The keys and the machines (7 Dec 2026, Python and Go)
+### The keys and the machines (7 Dec 2026, Python, Go and TypeScript)
 Until this change the toolbox and the kept machine of level 5 read every older file once in each
 process, to find the calls of a key and the steps of a machine. With these two fields the first
 call of a process reads the newest file and at most the older file a field names (see their
 specs for the counts).
 
-How they are computed, in both languages, from the rules and the file before (`old`):
+How they are computed, in the three languages, from the rules and the file before (`old`):
 
 1. The number of the file before: `number` = the `file` of the carry record of `old`, plus 1; 1
    when `old` has no carry record.
@@ -327,7 +327,7 @@ is not well formed is not read: "keeper: <path> does not hold a log".
   records without `keys` and `machines`. No release wrote that form. This keeper does not read
   it and does not convert it: "keeper: <path> starts with a carry record of the first form,
   without "keys" and "machines": no released keeper wrote that form, and this keeper does not
-  read it". Python and Go say the same words. A carry record with one of the two fields and not
+  read it". Python, Go and TypeScript say the same words. A carry record with one of the two fields and not
   the other is not well formed ("does not hold a log").
 
 What it costs, measured (7 Dec 2026, the machine of the measurements, by hand with the method
@@ -435,7 +435,7 @@ they are.
   not show, leaves one out, drops an open request, alters one, holds one nobody asked, names
   slips that were not taken, or counts the records wrongly;
 - then compare `keys` and `machines` with the ones computed, and say which is wrong, in these
-  words, the same in Python and Go, each followed by " (in <file>)":
+  words, the same in Python, Go and TypeScript, each followed by " (in <file>)":
 
 | What is wrong | The words |
 |---|---|
@@ -508,8 +508,20 @@ this paragraph is the newer one for TypeScript; Go is as described above until i
   (`implementations/typescript/level-4/keeper/rollover.cases.ts`).
 - The TypeScript checker follows the links, computes every carry record again, and refuses what
   the Python checker refuses, in the same words; `verify/selftest.py` holds both to that.
+- **The second form of the carry record** (the same day, after Python and Go): the TypeScript
+  keeper writes `keys` and `machines` as "The keys and the machines" says, refuses a carry
+  record whose two fields are not well formed, refuses the first form by name, and its `audit`
+  computes both fields again and names what is wrong in the words of the table under
+  "Checking". A machine is written with its names in the order Python writes them (`steps`,
+  `last`, `file`), so the files stay the same to the byte. The cases of the cross-language test
+  now ask every request with a key and as a step of a machine, and `verify/selftest.py` forges
+  the two fields in 16 ways and wants the TypeScript and Python checkers to refuse alike, with
+  the words asked for. An asker, a key or a machine named `__proto__`, `constructor` or
+  `toString` is a name like any other (tested: a plain JavaScript assignment under `__proto__`
+  writes nothing).
 - **A count is a whole number as written.** The limit of a file, and `file` and `records` of a
-  carry record, are taken only when written as whole numbers: `2`, not `2.0` or `2e0`, though
+  carry record, and since the second form the file of a pair under `keys`, and `file` and
+  `steps` of a machine, are taken only when written as whole numbers: `2`, not `2.0` or `2e0`, though
   both seal alike. Python refuses the other spellings by the kind of the number. JavaScript has
   one kind of number, so the TypeScript keeper asks the text of the file (`parse` and `whole` in
   the keeper; the checker uses them too): "does not hold a log" for the carry record, "cannot
@@ -521,6 +533,9 @@ this paragraph is the newer one for TypeScript; Go is as described above until i
      stands first under `finished` in a file TypeScript writes, and where it first came in one
      Python writes. The stamps are the same and each keeper reads and checks the other's file;
      the order of those names in the file differs. The same was already true of such names in `data`.
+     Since the second form it is also true of an asker, a key or a machine named so: of the keys
+     `"b"` and `"7"`, asked in that order, Python writes `b` first and TypeScript `7` (tested:
+     the files differ in that order alone, the stamps are the same, both checkers accept both).
   2. The sentence of the refusal names the call of the language: `load(path, true)`.
 - Not ported: the command (`init --limit`), which only Python has.
 
@@ -611,6 +626,20 @@ selftest; Go: 1 test, 1 case); the first form not refused by name (Python: 3 tes
 the selftest; Go: 1 test, 1 case). One went through the tests of both languages: **a step that
 failed counted as a step**. Only the comparison with the Lean definition saw it (7 of 20 cases,
 in Python and in Go). A test was added in each language, and each catches it now.
+
+**TypeScript (7 Dec 2026, later).** The TypeScript keeper writes the second form and its runner
+of these cases (`scripts/keeper_diff_roll_ts.ts`) reports the keys and the machines of the last
+carry record as the Python runner does: 200 cases, 4 278 records, 635 roll-overs, all the same
+as the definition. Eleven faults were planted in the TypeScript keeper, one at a time, and its
+tests caught each: a step that failed counted as a step (3 tests; this comparison, 7 of 33
+cases); the keys of the carry record before not copied (38 tests; 9 of 33 cases; 14 cases of
+`verify/selftest.py`); a file written `1.0` taken as a count (1 test; 2 cases of the selftest);
+the machines of a carry record believed (6 tests; 5 cases of the selftest); the keys believed (8
+tests; 5 cases); the first form read as a record without keys (1 test; 1 case); the names of a
+machine written in another order than Python writes them (the 2 tests that compare the bytes);
+the file of a key one too small (38 tests; 12 of 33 cases; 9 cases of the selftest); the key of
+a request still open named (3 tests; 17 of 33 cases); the files of a key allowed to go down (1
+test); a name such as `__proto__` set by plain assignment (1 test).
 
 ## Why It Exists
 The first real use of the gate needed about 250 lines to store the log, find a request and handle

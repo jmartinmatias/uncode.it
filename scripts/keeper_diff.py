@@ -197,7 +197,7 @@ def run_typescript_roll(cases, work):
 ROLLERS = {"python": run_python_roll}
 # These do not write the keys and the machines of the carry record yet (7 Dec 2026): they are compared
 # on the answers, the counts and the final statuses only. Take a name out when its runner reports them.
-WITHOUT_KEYS = {"typescript", "rust (model)", "lunna (model)"}
+WITHOUT_KEYS = {"rust (model)", "lunna (model)"}
 if shutil.which("node"):
     ROLLERS["typescript"] = run_typescript_roll
 
