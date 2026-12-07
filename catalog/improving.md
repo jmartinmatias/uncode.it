@@ -88,6 +88,10 @@ them. At levels 8 to 10 the three languages had three different designs until De
 was chosen per brick and the others were ported to it. The governor still keeps a part of its own
 in each language. The reasoning patterns of level 10 describe the earlier designs.
 
+The first such trial was made on 7 Dec 2026: the catalog's own data was put into the registry
+(`examples/catalog-on-registry/`). Its lineage answers were right for every brick it held, and it
+refused the 9 bricks above level 7. The README there lists eight points.
+
 **Done when.** One program that someone needs is written on them, as the errand runner was for the
 keeper, and its author's list of what was missing is turned into changes. Until then these bricks
 are a worked study, and the README says so.

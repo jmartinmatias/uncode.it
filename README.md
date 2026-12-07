@@ -180,7 +180,7 @@ specs/level-N/name/           SPEC.md and SCENARIOS.md per brick; level-neg1, -n
 implementations/              typescript, python, go, rust, lunna, reasoning, nolo
 proofs/lean/                  the Lean library (Uncode), LIBRARY.md lists every theorem
 catalog/                      one sheet per brick, indexes, use cases, open work, how to contribute
-examples/                     errand-runner, agent-harness, release-bot, from-each-language
+examples/                     errand-runner, agent-harness, release-bot, catalog-on-registry, from-each-language
 verify/                       three separate checkers of a gate log
 scripts/test_all.sh           every test, by group
 scripts/*_diff.py             the comparisons of code with the Lean definitions

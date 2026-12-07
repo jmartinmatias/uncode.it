@@ -64,6 +64,11 @@ together; for that the seal would have to be kept outside the repository, as the
 `chain.verify` raised an error on a file holding nothing, where TypeScript answers false. It is
 row 661 of `BUGS.md`, fixed the same day.
 
+**What was tried and not adopted.** The registry (level 7) is the brick meant for a list of
+bricks. `examples/catalog-on-registry/` puts the catalog's data into it: its answers on what is
+built on what agree with the generator for all 89 bricks it holds, and it refuses the 9 bricks of
+levels 8 to 10. The generator keeps its own code until that limit is settled.
+
 **What is not used, and why.** pipe, map, filter and reduce were tried for the lists and tables.
 Python's own comprehensions say the same in less, and the bricks added nothing a rule could
 check. record was not used for the register: a record is a decision (who, what, under which rule,
