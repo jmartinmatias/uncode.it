@@ -42,6 +42,28 @@ func PipeTyped[T any](fns ...func(T) T) func(T) T {
 	}
 }
 
+// TryPipe chains same-type steps that can fail, left to right. The first error
+// comes out, beside the zero value, and no later step runs. An empty pipe
+// changes nothing; a pipe of one step is that step.
+func TryPipe[T any](fns ...func(T) (T, error)) func(T) (T, error) {
+	if len(fns) == 1 {
+		return fns[0]
+	}
+	steps := append([]func(T) (T, error){}, fns...) // the caller's slice can change later
+	return func(input T) (T, error) {
+		r := input
+		for _, fn := range steps {
+			next, err := fn(r)
+			if err != nil {
+				var zero T
+				return zero, err
+			}
+			r = next
+		}
+		return r, nil
+	}
+}
+
 // Pipe2 chains two heterogeneous functions with full type safety.
 //
 //	pipeline := Pipe2(parseInt, double)
