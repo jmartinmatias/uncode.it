@@ -43,6 +43,11 @@ It would be easy to say the software is proved correct. It is not, and the diffe
 - **What is proved:** the rules of 97 bricks, in Lean, on small models written by hand from the specs. `proofs/lean` holds 1494 theorems. Signature is the one brick not proved; it is checked against official test vectors. The code is tested against the rules, not proved. [catalog/what-proved-means.md](catalog/what-proved-means.md) is exact about the difference.
 - **What is compared:** for 85 bricks the Lean definition itself is run beside the code on random cases in five languages, and all must agree (46 scripts in the test suite; one of them, `scripts/pure_diff.py`, covers 42 plain functions of levels 0 to 2). The other 13 bricks are held by tests written by hand: five whose code takes time from a real clock (timeout, race, debounce, throttle, defer) and eight not yet reached.
 
+One assumption sits under every sentence about a log that cannot be changed unnoticed: the proofs
+assume a seal that never gives the same value twice. SHA-256 is not that; it is only believed
+that nobody can find two inputs that collide. Read each such sentence as "unless a collision was
+found".
+
 So there are three strengths of claim on this page, and each sentence uses the one it has earned:
 proved in Lean on a model, compared with the Lean definition on random cases, or tested by hand.
 
@@ -50,7 +55,7 @@ proved in Lean on a model, compared with the Lean definition on random cases, or
 
 Here is the number that makes the case for the method, and it is not a flattering one.
 
-- **What the review found:** 689 faults listed in `BUGS.md`: 313 failed the spec as it stood, 282 were choices where the spec was silent, 36 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
+- **What the review found:** 692 faults listed in `BUGS.md`: 313 failed the spec as it stood, 282 were choices where the spec was silent, 39 were wrong statements in the specs, 58 were missing parts. What still waits is in `CHANGELOG.md` under "Not in this release".
 
 About one fault in twenty was in the rules themselves, a sentence in a specification that was
 simply false. Some of those came to light when a proof would not go through. Many of the rest were places where two
@@ -63,7 +68,8 @@ how it was found.
 Nine of the bricks stand in one column: hash, valid-text, chain, signature, record, gate, keeper,
 toolbox, kept-machine. Together they give a program that acts on its own a way to answer the
 morning's questions. A tool call is allowed by a rule. Where the rule says so, a person other than
-the asker approves it. It is done at most once, across crashes and restarts. And it is written to
+the asker approves it. The start is noted before the act, and by default a request found started
+after a crash is never acted on again: a person looks at it. And it is written to
 a log that anyone can check again without trusting the machine that wrote it.
 
 | If you build | Use | Read |
@@ -87,7 +93,7 @@ python3 -B examples/errand-runner/test_errands.py
 ```
 
 That runs a small program on the keeper from the checkout, with no install: requests dropped in a
-folder, an approval signed with a key, each effect done at most once across restarts.
+folder, an approval signed with a key, no request acted on a second time after a restart.
 
 To build and install the Python package (levels 0 to 5):
 

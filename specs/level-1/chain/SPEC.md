@@ -47,6 +47,11 @@ Where:
 `proofs/lean/Uncode/Level1.lean`: `chain_build_valid`, `chain_entries_build`, `chain_valid_is_build`,
 `chain_tamper_needs_collision` (an edit that still verifies means two different entries with the
 same seal, with no assumption about the hash), `chain_tamper_breaks`, `chain_head_injective`.
+The last two assume a seal that never gives the same value for two different inputs (`hinj`).
+That is an ideal no real hash meets: SHA-256 has colliding inputs, and the working assumption
+is only that nobody can find them. Read those two as "a changed chain is detected unless a
+collision was found", which is what `chain_tamper_needs_collision` proves outright. None of
+them is a statement about SHA-256 itself.
 
 ## Why It Exists
 Level 0 `hash` gives one value a fingerprint. `chain` gives a history a fingerprint: each seal

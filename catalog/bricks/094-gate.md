@@ -79,7 +79,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 ## Faults found
 
-6 rows in `BUGS.md`: 1 failed the spec as it stood, 2 were choices where the spec was silent, 1 were missing parts, 2 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689.
+8 rows in `BUGS.md`: 1 failed the spec as it stood, 2 were choices where the spec was silent, 1 were missing parts, 4 were wrong statements in the spec. Rows 513 to 514, 677, 681, 687, 689 to 690, 692.
 
 ## Limits and open points
 
@@ -110,6 +110,7 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
 
 - Still open: Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Still open: Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
+- Still open: Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 
 ## Spec
 

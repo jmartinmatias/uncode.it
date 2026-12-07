@@ -2,7 +2,7 @@
 
 A toolbox holds a set of tools for one asker (an agent) on one keeper log. Every use of a tool is
 a request in that log; the tool runs only inside the keeper's `act`, so only when the gate allows
-it and at most once. On top of the keeper it adds what every caller otherwise writes by hand:
+it and, unless the tool asks for more tries or is declared repeatable, once. On top of the keeper it adds what every caller otherwise writes by hand:
 
   ask(tool, args, key)    one request per key: asking again gives the same request, adds nothing
   call(tool, args, key)   ask, then run if allowed; safe to repeat after a restart
@@ -13,7 +13,8 @@ it and at most once. On top of the keeper it adds what every caller otherwise wr
 
     box = toolbox("log.json", rules, "agent:a", {
         "write_file": {"fn": write_file, "rule": "free"},
-        "send_money": {"fn": send_money, "rule": "money", "attempts": 3, "wait_ms": 100},
+        "read_rate": {"fn": read_rate, "rule": "free", "attempts": 3, "wait_ms": 100},   # reading again harms nothing
+        "send_money": {"fn": send_money, "rule": "money"},   # one try: a payment that failed may still have gone out
     })
     box.call("write_file", {"path": "a.txt", "text": "hi"}, key="step-1")   # {'status': 'done', ...}
     box.call("send_money", {"to": "bob", "amount": 10}, key="step-2")       # {'status': 'waiting', ...}

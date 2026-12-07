@@ -88,23 +88,24 @@ How independent they are, plainly:
 
 Every checker has established all of this, from the first record to the last:
 
-1. **Nothing was changed.** Each record carries the stamp of the one before it; the last stamp is the head.
+1. **Nothing was changed, unless someone found two different records with the same SHA-256 stamp.** Each record carries the stamp of the one before it; the last stamp is the head.
 2. **Every record is well formed**, and time never runs backwards.
 3. **Every step was allowed by the rules at that point**: a request names a known rule; an approval, denial or check refers to a request that exists and is still open.
 4. **Approvals are real.** Each is by someone the rule lists, never by the requester, never twice by the same person, and, where the rule holds a key for them, carries a signature that matches that key and that exact request.
 5. **Enough people approved**: as many different ones as the rule asks for, before anything started.
 6. **Where the rule wants a check**, someone other than the requester recorded a passing one, signed, before approval counted.
-7. **Nothing ran twice.** An action starts at most once, by the one who asked, and ends at most once.
+7. **No request is recorded as started twice, or as ended twice.** A start is recorded at most once, by the one who asked, and an end at most once. This is a statement about the records; what it says about the action itself is under "What it does not mean". (Until 8 Dec 2026 this point was headed "Nothing ran twice", which claimed more than a checker of records can know.)
 
 Points 3 to 7 are the rules proved in Lean (`proofs/lean/Uncode/Level3.lean`); the checkers apply them.
 
 ## What it does not mean
 
 - **That the action was a good idea**, or that the evidence an approver read was true. It shows who decided, not whether they were right.
+- **That the action happened once in the outside world, or at all.** The checkers read records, not the world. Three documented cases where the records and the world differ: a keeper asked for several tries may have attempted the effect up to that many times under one start (the outcome says how many); a tool declared repeatable may have been asked again as a new request after a kill, and run again; and a program that writes to the gate directly can record `done` on an allowed request with no `start` before it. What the keeper does by default: it records the start before the effect, tries once, and never acts again on a request it finds started, which a person then resolves. An effect on a system outside needs its own evidence there (a receipt, a reference) and its own rule for a second try.
 - **That the log is complete**, unless you pass `--head`. A log with its newest records cut off, and the head moved back, is a valid shorter log.
 - **That the rules file is the right one.** A log is checked against the rules you give. Keep the rules, like the head, where the keeper cannot change them.
 - **That a requester is who the name says.** Approvers and checkers are tied to keys; requesters are not yet.
-- **That the signature scheme or the hash is unbreakable.** That rests on the same mathematics as the rest of the industry.
+- **That the signature scheme or the hash is unbreakable.** The Lean theorems about an unchanged log assume a stamp under which no two different inputs ever give the same value (the hypothesis `hinj`). No real hash is like that: SHA-256 turns inputs of any length into 256 bits, so colliding inputs exist. What the industry relies on is weaker: that nobody can find a pair. So the theorems are not a proof about SHA-256. They prove that changing a log without detection takes a collision, and "unchanged" and "the true log" on this page mean: unless a SHA-256 collision was found. The same holds for signatures and forgery.
 
 ## Checking the checkers
 

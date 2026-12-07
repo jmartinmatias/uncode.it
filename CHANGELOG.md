@@ -8,8 +8,8 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-157 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 64 faults fixed, 47 behaviours chosen where the spec was silent,
-33 parts added, 13 spec statements corrected.
+160 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative); Rust and lunna in every comparison with the Lean definitions; the level 0 brick valid-text under hash, record and the keeper; the storage and crash model of level −2; the session-id rule: 64 faults fixed, 47 behaviours chosen where the spec was silent,
+33 parts added, 16 spec statements corrected.
 
 ### Not in this release
 
@@ -23,7 +23,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
+- Trust, in the order an outside review of 8 Dec 2026 put it (`LEAN-FOR-AGENTS.md`, steps 2, 7, 6, 8): requests are not signed; a log is checked against whatever rules file the checker is handed, and no request says which rules were in force; the head that makes a log complete is kept wherever the user puts it; and nothing prevents an agent from calling a tool directly, since the gate is a library in the agent's own process and that process holds the credentials. Only what passes through the gate is checked. None of the four is built.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
+- Gate and checkers, after row 690: the gate takes `done` on an allowed request with no `start` before it, so a log can show an action as done that was never recorded as started. It is in the SPEC and the proofs are about it as it is. Refusing it would change what the gate accepts and every log written that way, and needs the owner's word. The checkers verify records; nothing in the library gathers evidence from the system an effect acted on.
 - Bug-detector, seen and left: results of overlapping checks on a closed circuit are applied in the order they land with the time they were asked, so a rule's last-alert time can go backwards (model and code agree).
 - Registry, found on 7 Dec 2026 by its first use outside its tests (`examples/catalog-on-registry/`) and not changed: since row 670 a rare word wins even by accident ("crash" finds "without crashing"); the cut of a query at 1000 characters counts code points in Python, UTF-16 units in TypeScript and bytes in Go; there is no field for a number, a day or a family; one entry per name and language; nothing is kept between runs; dependents are given one step at a time.
 - Comparison of levels 0 to 2 (`scripts/pure_diff.py`, 42 bricks, every form in every language since rows 672 to 675): 13 bricks are still not compared; retry and fetcher could now be reached. Seen and left: the keeper's `keygen` does not catch the error when another keygen wins the race for the key file, where nolo answers "never overwritten".
@@ -60,6 +62,13 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 **chain**
 - chosen (Python): `verify` and `first_broken` raised TypeError when handed something that is not a list (nothing at all, a number), where TypeScript answers false and position 0. [661]
 
+### Level 1, 3
+
+**chain, gate, verify**
+- spec corrected (spec): Where the documents said a log is unchanged or is "the true log", they named the assumption (a seal that never collides) as if it were SHA-256's property. [692]
+
+### Level 1
+
 **pipe**
 - added (Go): Go had no pipe of steps that return an error, though the pipe SPEC states the error rule (the first error comes out and no later step runs). [672]
 
@@ -95,6 +104,9 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **gate, keeper, toolbox, kept-machine, verify**
 - spec corrected (spec): Sentences that were no longer true after the ports: the gate SPEC said TypeScript and Go do not know a carry record; the keeper SPEC and `verify/README.md` said they refuse a log in several files; the toolbox SPEC said the first keyed call reads every older ... [687]
+
+**verify, keeper, toolbox, gate**
+- spec corrected (spec): `verify/README.md` said a verified log shows "Nothing ran twice", and the README and two catalog pages said an effect is "done at most once" without condition. [690]
 
 ### Level 4
 
@@ -138,6 +150,7 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 
 **toolbox**
 - fixed (TypeScript, Go): The TypeScript and Go toolbox took a key under which a kept machine of the same asker had already recorded a step for a free key, asked again and ran the call, on a log in one file too. [683]
+- spec corrected (Python, TypeScript, Go): The example at the top of the toolbox in all three languages gave `send_money` three tries. [691]
 
 **toolbox, kept-machine**
 - added (Python, TypeScript, Go): The toolbox and the kept machine read the whole history from the one file, so on a log in several files they stopped with an error (and would otherwise have run a finished call of the same key a second time). [678]

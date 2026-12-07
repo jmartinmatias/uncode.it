@@ -138,7 +138,7 @@ nolo is a small language for agents whose every tool call goes through the gate:
 
 An import line tells you a brick loads. It does not tell you what it is like to build something on it. For that there are three programs, each written by an outside user who then listed what was missing.
 
-`examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and every effect on the outside world done at most once across restarts. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
+`examples/errand-runner/` is a whole small program built this way, in Python: requests dropped in a folder, an approval signed with a key, work run two at a time, and no request acted on a second time after a restart. It was written by the library's first outside user, and `examples/errand-runner/README.md` lists what that user had to find out the hard way.
 
 `examples/agent-harness/` is the second, written against the installed Python package: a supervised agent whose every tool call goes through the gate, with a state machine for its workflow, two calls at a time, and a restart that repeats nothing. Its README lists what an agent harness still has to write itself. That list is what two level 5 bricks were then written to do: the toolbox (`uncode.toolbox`: one request per key, the whole story of each call, "run everything allowed, two at a time") and the kept-machine (`uncode.kept_machine`: the workflow's state machine recorded in the same log, so a restart finds it where it was). The harness is now written on both, with 36% less code talking to the bricks.
 

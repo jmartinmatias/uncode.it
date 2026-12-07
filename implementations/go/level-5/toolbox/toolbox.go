@@ -3,11 +3,12 @@
 //
 // A toolbox holds a set of tools for one asker on one keeper log. Every use of a tool is a
 // request in that log; the tool runs only inside the keeper's Act, so only when the gate allows
-// it and at most once. The log is the same file the Python and TypeScript toolboxes write.
+// it and, unless the tool asks for more tries or is declared repeatable, once. The log is the same file the Python and TypeScript toolboxes write.
 //
 //	box, _ := toolbox.New("log.json", rules, "agent:a", map[string]toolbox.Tool{
 //		"write_file": {Fn: writeFile, Rule: "free"},
-//		"send_money": {Fn: sendMoney, Rule: "money", Attempts: 3, Wait: 100 * time.Millisecond},
+//		"read_rate":  {Fn: readRate, Rule: "free", Attempts: 3, Wait: 100 * time.Millisecond}, // reading again harms nothing
+//		"send_money": {Fn: sendMoney, Rule: "money"},                                          // one try: a payment that failed may still have gone out
 //	})
 //	story, _ := box.Call("write_file", map[string]any{"path": "a.txt"}, "step-1")
 //

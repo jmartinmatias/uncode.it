@@ -23,7 +23,7 @@ holds a [gate](bricks/094-gate.md).
 
 **What you get.**
 - A tool runs only when its rule allows it. A rule can demand an approval from someone other than the asker.
-- A tool runs at most once for a request, across crashes and restarts, and across several processes on one log.
+- By default a tool is tried once for a request, across crashes, restarts and several processes on one log. A call cut off by a crash is not run again by itself; a person resolves it. A tool declared repeatable, or a call given several tries, may run more than once: that is the caller's promise that a second run is safe.
 - Every request, approval, denial and outcome is a record in a log that shows any later edit.
 
 **Proved, on a model.** The gate's rules (an action is allowed only by its rule, an approval is real,
@@ -50,7 +50,7 @@ act on the outside world.
 
 **What you get.** A state machine whose only state is the log. A new process that opens the same log
 finds the machine where the last one left it. Tools can be bound to a stage, and a tool's outcome
-moves the workflow exactly once.
+is recorded as a single move of the workflow.
 
 **Start from.** `examples/release-bot/`: a bot that ships a version, with a publish that needs a
 signed approval. Its test kills it at random moments and runs two bots on one log.

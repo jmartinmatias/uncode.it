@@ -2,13 +2,14 @@
  * toolbox: an agent's tools, reachable only through the gate (specs/level-5/toolbox/SPEC.md).
  *
  * A toolbox holds a set of tools for one asker on one keeper log. Every use of a tool is a request
- * in that log; the tool runs only inside the keeper's `act`, so only when the gate allows it and at
- * most once. The log is the same file the Python toolbox writes: a call asked in one language can
+ * in that log; the tool runs only inside the keeper's `act`, so only when the gate allows it and,
+ * unless the tool asks for more tries or is declared repeatable, once. The log is the same file the Python toolbox writes: a call asked in one language can
  * be read, and its story told, in the other.
  *
  *   const box = toolbox('log.json', rules, 'agent:a', {
  *     write_file: { fn: writeFile, rule: 'free' },
- *     send_money: { fn: sendMoney, rule: 'money', attempts: 3, waitMs: 100 },
+ *     read_rate: { fn: readRate, rule: 'free', attempts: 3, waitMs: 100 },   // reading again harms nothing
+ *     send_money: { fn: sendMoney, rule: 'money' },   // one try: a payment that failed may still have gone out
  *   });
  *   await box.call('write_file', { path: 'a.txt', text: 'hi' }, 'step-1');   // { status: 'done', ... }
  *
