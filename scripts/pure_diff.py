@@ -1060,12 +1060,17 @@ def r_step(rng):
     return rng.choice(["m:" + r_unary(rng), "f:" + r_test(rng), "t"])
 
 
-def py_steps(w):
+def py_steps(w, seen=None):
     steps, rest = take_list(w)
     t = py(2, "transformer").chainable(ints_of(take_list(rest)[0]))
     for s in steps:
-        t = t.map(unary(s[2:])) if s[0] == "m" else t.filter(test(s[2:]))
+        t = t.map(unary(s[2:])) if s[0] == "m" else t.filter(test(s[2:])) if s[0] == "f" else t.tap(seen.append)
     return t.to_list()
+
+
+def py_tapped(w):
+    seen = []
+    return "%s %s" % (show(py_steps(w, seen)), show(seen))
 
 
 def lu_steps(w):
@@ -1077,16 +1082,14 @@ def lu_steps(w):
 
 # transformer: 0 to 4 steps (`m:<f>` map, `f:<test>` filter, `t` look) over 0 to 5 numbers.
 # `run` has no `t` and answers what comes out; `tapped` also answers what each `t` saw.
-# Python's chainable transformer has no step that only looks.
 brick("transformer", 2, ["L2.tRun", "L2.tSeen"],
       lambda rng: pick(rng, {"run": lambda r: r_list(r, lambda q: q.choice(["m:" + r_unary(q), "f:" + r_test(q)]), 0, 4) + r_list(r, num, 0, 5),
                              "tapped": lambda r: r_list(r, r_step, 0, 4) + r_list(r, num, 0, 5)}),
-      by_form({"run": py_steps, "tapped": lambda w: "-"}),
+      by_form({"run": py_steps, "tapped": py_tapped}),
       by_form({"run": lambda w: lu(2, "transformer", "run")(*lu_steps(w)),
                "tapped": lambda w: "%s %s" % (show(lu(2, "transformer", "run")(*lu_steps(w))), show(lu(2, "transformer", "seen")(*lu_steps(w))))}),
       "transformer().map(f).filter(p).tap(look).build()(xs)", "transformer.New().Map(f).Filter(p).Tap(look).Build()(xs)",
-      "Transformer::new().map(f).filter(p).tap(look).run(&xs)",
-      missing={"python": ["tapped"]})
+      "Transformer::new().map(f).filter(p).tap(look).run(&xs)")
 
 
 def show_py_checked(r):

@@ -722,3 +722,66 @@ class TestProvedRules:
 
         await parallel_async(range(12), counted, 3)
         assert most[0] <= 3                                                          # never more at once than allowed
+
+
+class TestChainableTap:
+    """tap: a step that only looks (SCENARIOS S4; the rules `transformer_tap_changes_nothing` and
+    `transformer_tap_sees_its_place`, proved in Lean on a model). Tested against them here."""
+
+    DATA = [5, -2, 8, 0, 3, -7]
+
+    def test_s4_tap_for_logging(self):
+        log = []
+        assert chainable([1, 2, 3]).tap(lambda xs: log.append(len(xs))).map(lambda x: x * 2).to_list() == [2, 4, 6]
+        assert log == [3]
+
+    def test_a_tap_can_be_taken_out_and_the_result_is_the_same(self):
+        d = self.DATA
+        steps = [("map", lambda x: x + 1), ("filter", lambda x: x > 0), ("map", lambda x: x * 2)]
+        for at in range(len(steps) + 1):
+            with_tap, without = chainable(d), chainable(d)
+            for i, (kind, fn) in enumerate(steps):
+                if i == at:
+                    with_tap = with_tap.tap(lambda xs: None)
+                with_tap, without = getattr(with_tap, kind)(fn), getattr(without, kind)(fn)
+            if at == len(steps):
+                with_tap = with_tap.tap(lambda xs: None)
+            assert with_tap.to_list() == without.to_list() == [12, 18, 2, 8]
+
+    def test_a_tap_sees_the_items_as_they_are_at_its_place(self):
+        seen = []
+        t = (chainable(self.DATA).tap(lambda xs: seen.append(("start", xs))).map(lambda x: x + 1)
+             .tap(lambda xs: seen.append(("mapped", xs))).filter(lambda x: x > 0).tap(lambda xs: seen.append(("kept", xs))))
+        assert seen == []                                           # nothing runs before the end is asked for
+        assert t.to_list() == [6, 9, 1, 4]
+        assert seen == [("start", [5, -2, 8, 0, 3, -7]), ("mapped", [6, -1, 9, 1, 4, -6]), ("kept", [6, 9, 1, 4])]
+
+    def test_a_tap_cannot_change_what_flows_on_or_the_callers_data(self):
+        d = [3, 1, 2]
+
+        def meddle(xs):
+            xs.sort()
+            xs.append(99)
+            return "ignored"
+        assert chainable(d).tap(meddle).map(lambda x: x * 10).to_list() == [30, 10, 20]
+        assert d == [3, 1, 2]
+        assert chainable(d).map(lambda x: x + 1).tap(meddle).to_list() == [4, 2, 3]
+
+    def test_a_tap_leaves_the_transformer_it_was_added_to_unchanged(self):
+        seen = []
+        base = chainable([1, 2]).map(lambda x: x + 1)
+        tapped = base.tap(seen.append)
+        assert base.to_list() == [2, 3] and seen == []
+        assert tapped.to_list() == [2, 3] and tapped.to_list() == [2, 3]
+        assert seen == [[2, 3], [2, 3]]                             # once per run
+
+    def test_a_tap_that_fails_fails_the_run_and_other_ends_see_it_too(self):
+        def boom(xs):
+            raise ValueError("tap failed")
+        with pytest.raises(ValueError, match="tap failed"):
+            chainable([1]).tap(boom).to_list()
+        seen = []
+        t = chainable([1, 2, 3]).tap(seen.append)
+        assert list(t.to_iterator()) == [1, 2, 3] and t.reduce(lambda a, x: a + x, 0) == 6
+        assert seen == [[1, 2, 3], [1, 2, 3]]
+        assert chainable(iter([])).tap(seen.append).to_list() == [] and seen[-1] == []

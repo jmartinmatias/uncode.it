@@ -271,6 +271,16 @@ class ChainableTransformer:
         _filter = builtins_filter
         return self._clone(lambda it, _p=predicate: _filter(_p, it))
 
+    def tap(self, look: Callable) -> ChainableTransformer:
+        """A step that only looks. When the transformer runs, *look* is called once with
+        a list of the items as they are at this place in the row. The list is a copy:
+        whatever *look* does to it or returns, the same items flow on."""
+        def _tap(it: Iterable) -> list:
+            items = list(it)
+            look(list(items))
+            return items
+        return self._clone(_tap)
+
     def batch(self, size: int) -> ChainableTransformer:
         """Group elements into batches of *size*."""
         if size <= 0:
