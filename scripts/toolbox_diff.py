@@ -6,9 +6,11 @@ waiting) are about `Uncode.L5.tStep`. This runs that very definition, through Le
 (proofs/lean/diff/ToolboxDiff.lean), and the toolbox in Python, TypeScript and Go on the same
 cases, each on a real log file, with a new toolbox for every event as after a restart. Every
 event must leave the key's requests with the same statuses, oldest first, and make the same
-number of attempts. Not a proof that the code is right: a check that they agree on every case tried.
+number of attempts. The models of a whole call in Rust and lunna answer the same events (they keep
+no log file and no process dies: a death is a value passed in, so what a dying call tried is
+compared for them too). Not a proof that the code is right: a check that they agree on every case tried.
 
-    python3 scripts/toolbox_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/toolbox_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 A case: a tool (repeatable or not, under a free rule or one that needs ana's approval), then up
 to eight events on one key: a call (the tool's only_if saying yes or no; a limit of tries and which
@@ -27,6 +29,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from diff_common import rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -61,7 +65,52 @@ def run_lean(cases):
     lines = [l for l in out.stdout.splitlines() if l and not l.startswith("diff/")]
     if out.returncode != 0 or len(lines) != len(cases):
         sys.exit("lean did not answer every case:\n" + out.stderr[-2000:])
-    return [blind_deaths(c, l.split(" ")) for c, l in zip(cases, lines)]
+    return [l.split(" ") for l in lines]
+
+
+def lunna_model(level, name):
+    """The lunna interpreter and a way to call the functions of one lunna model by name."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_for_diff", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", level, name + ".lunna")).env
+
+    def fn(f):
+        def go(*args):
+            lunna.STEPS[0] = 0
+            return lunna.call(lunna.lookup(env, f, 0), list(args))
+        return go
+    return fn
+
+
+def run_models(cases):
+    """The Rust and lunna toolboxes are the model of a whole call: no log file, no process to die. They
+    say what a dying call tried too, so their rows are compared with Lean's whole answer."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level5", "toolbox_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = [l.split(" ") for l in text.split("\n")[:len(cases)]]
+    step = lunna_model("level-5", "toolbox")("t_step")
+    plain = {"a": {"kind": "approve"}, "d": {"kind": "deny"}, "R": {"kind": "retry"},
+             "r+": {"kind": "resolve", "ok": True}, "r-": {"kind": "resolve", "ok": False}}
+    rows = []
+    for c in cases:
+        tool, s, row = {"rep": c["rep"], "gated": c["gated"]}, {"rs": (), "n": 0}, []
+        for e in c["events"]:
+            if e in plain:
+                ev = plain[e]
+            else:  # an attempt that succeeds is a string to the lunna retry, any other value fails
+                limit, outs = e[2:].split(":")
+                ev = {"kind": "call", "now": e[1] == "Y", "limit": int(limit), "dies": e[0] == "k",
+                      "outs": tuple("yes" if o == "+" else 0 for o in outs)}
+            before = s["n"]
+            s = step(tool, s, ev)
+            row.append("%s/%d" % (",".join(s["rs"]) or "-", s["n"] - before))
+        rows.append(row)
+    out["lunna (model)"] = rows
+    return out
 
 
 def run_python(cases, work):
@@ -127,7 +176,8 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 20261129
     rng = random.Random(seed)
     cases = [some_case(rng) for _ in range(n)]
-    lean = run_lean(cases)
+    whole = run_lean(cases)
+    lean = [blind_deaths(c, r) for c, r in zip(cases, whole)]
     work = tempfile.mkdtemp(prefix="toolbox-diff-")
     try:
         langs = {"python": run_python(cases, work)}
@@ -137,15 +187,19 @@ def main():
             langs["go"] = run_other(cases, ["go", "run", "."], os.path.join(ROOT, "scripts", "toolbox_diff_go"), work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    models = run_models(cases)
+    langs.update(models)
     events = sum(len(c["events"]) for c in cases)
     bad = 0
     for lang, got in langs.items():
-        diffs = [i for i in range(n) if got[i] != lean[i]]
+        want = whole if lang in models else lean  # a model also says what a dying call tried
+        diffs = [i for i in range(n) if got[i] != want[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d events)" % (lang, n - len(diffs), n, events))
+        print("%-14s %d of %d cases agree with the Lean definition (%d events%s)" % (
+            lang, n - len(diffs), n, events, ", the tries of a dying call too" if lang in models else ""))
         for i in diffs[:5]:
             print("   case:", lean_line(cases[i]))
-            print("   lean:", " ".join(lean[i]))
+            print("   lean:", " ".join(want[i]))
             print("   %s:" % lang, " ".join(got[i]))
     sys.exit(1 if bad else 0)
 

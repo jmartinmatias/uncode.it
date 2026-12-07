@@ -39,3 +39,28 @@ test "refused now: nothing run, still allowed" = t_run_if(false, {runs: 0, state
 law refused_now_changes_nothing(k: Int, n: Int, limit: Int, dies: Bool, xs: List) = let s = {runs: n, state: k_state(k)} in t_run_if(false, s, {dies: dies, kind: "act", limit: small(limit), outs: xs}) == s proved "toolbox_refused_now_changes_nothing"
 law refused_now_runs_nothing(n: Int, seed: Int, size: Int, limit: Int, xs: List) = fold(t_calls(seed, size, small(limit) + 1, xs), {runs: n, state: "allowed"}, (s, e) => t_run_if(false, s, e)) == {runs: n, state: "allowed"} proved "toolbox_refused_now_runs_nothing"
 law allowed_now_changes_nothing(k: Int, n: Int, limit: Int, dies: Bool, xs: List) = let s = {runs: n, state: k_state(k)} in let e = {dies: dies, kind: "act", limit: small(limit), outs: xs} in t_run_if(true, s, e) == k_step_try(s, e) proved "toolbox_allowed_now_changes_nothing"
+# A whole call, as the code does it (Lean tStep): the requests filed under one key, oldest first,
+# as the history shows them (a request a person refused is "denied"), and how often the tool was
+# attempted. A tool is {gated, rep}: under a rule that needs an approval, and repeatable or not.
+# A call asks (a request is filed only if the key has none), asks again if the tool is repeatable
+# and the newest was left started (writing nothing when the tool may not be used now), then runs
+# the newest if it is allowed. The rest: a person approves, denies or resolves the newest request,
+# or asks once more after a failure (retry).
+fn t_fresh(tool) = if tool.gated then "waiting" else "allowed"
+fn t_set_last(rs, s) = t_but_last(rs) + [s]
+fn t_run(e, rs, n) = if t_last(rs) == "allowed" && e.now then let r = t_run_if(e.now, {runs: n, state: "allowed"}, {dies: e.dies, kind: "act", limit: e.limit, outs: e.outs}) in {n: r.runs, rs: t_set_last(rs, r.state)} else {n: n, rs: rs}
+fn t_call(tool, e, rs, n) = let rs1 = if len(rs) == 0 then [t_fresh(tool)] else rs in if tool.rep && t_last(rs1) == "started" then if e.now then t_run(e, t_but_last(rs1) + ["failed", t_fresh(tool)], n) else {n: n, rs: rs1} else t_run(e, rs1, n)
+fn t_step(tool, s, e) = if e.kind == "call" then t_call(tool, e, s.rs, s.n) else if e.kind == "approve" then if t_last(s.rs) == "waiting" then {n: s.n, rs: t_set_last(s.rs, "allowed")} else s else if e.kind == "deny" then if t_last(s.rs) == "waiting" then {n: s.n, rs: t_set_last(s.rs, "denied")} else s else if e.kind == "resolve" then if t_last(s.rs) == "started" then {n: s.n, rs: t_set_last(s.rs, if e.ok then "done" else "failed")} else s else if tool.rep && t_last(s.rs) == "failed" then {n: s.n, rs: s.rs + [t_fresh(tool)]} else s
+fn t_life_of(tool, s, es) = fold(es, s, (a, e) => t_step(tool, a, e))
+# A tool and a run of events made from numbers.
+fn t_tool(k) = {gated: nat(k) % 2 == 1, rep: nat(k) % 4 >= 2}
+fn t_ev(k, xs) = let i = nat(k) % 9 in if i < 4 then {dies: i == 3, kind: "call", limit: nat(k) % 4, now: i != 2, outs: xs} else if i == 4 then {kind: "approve"} else if i == 5 then {kind: "deny"} else if i < 8 then {kind: "resolve", ok: i == 6} else {kind: "retry"}
+fn t_evs(seed, size, xs) = map(range(nat(size) % 9), i => t_ev(nat(seed) + i * 5 + i * i, xs))
+fn t_some(k, seed, size, xs) = t_life_of(t_tool(k), {n: 0, rs: []}, t_evs(seed, size, xs))
+test "a call that dies is left started; called again it is closed, asked again and run" = let tool = {gated: false, rep: true} in let died = t_step(tool, {n: 0, rs: []}, {dies: true, kind: "call", limit: 2, now: true, outs: [0, "yes"]}) in died == {n: 2, rs: ["started"]} && t_step(tool, died, {dies: false, kind: "call", limit: 2, now: false, outs: [0, "yes"]}) == died && t_step(tool, died, {dies: false, kind: "call", limit: 2, now: true, outs: [0, "yes"]}) == {n: 4, rs: ["failed", "done"]}
+test "a gated tool waits, is approved, runs once; a denial ends it" = let tool = {gated: true, rep: false} in let c = {dies: false, kind: "call", limit: 1, now: true, outs: ["yes"]} in t_life_of(tool, {n: 0, rs: []}, [c, {kind: "approve"}, c, c]) == {n: 1, rs: ["done"]} && t_life_of(tool, {n: 0, rs: []}, [c, {kind: "deny"}, c, {kind: "retry"}]) == {n: 0, rs: ["denied"]}
+law call_keeps_one_open(k: Int, seed: Int, size: Int, xs: List) = all(t_but_last(t_some(k, seed, size, xs).rs), s => s == "failed") proved "toolbox_call_keeps_one_open"
+law call_one_request_per_key(k: Int, seed: Int, size: Int, xs: List) = len(t_life_of({gated: nat(k) % 2 == 1, rep: false}, {n: 0, rs: []}, t_evs(seed, size, xs)).rs) <= 1 proved "toolbox_call_one_request_per_key"
+law retry_only_after_a_failure(k: Int, seed: Int, size: Int, xs: List) = let tool = t_tool(k) in let s = t_some(k, seed, size, xs) in t_step(tool, s, {kind: "retry"}) == (if tool.rep && t_last(s.rs) == "failed" then {n: s.n, rs: s.rs + [t_fresh(tool)]} else s) proved "toolbox_retry_only_after_a_failure"
+law call_refused_now_tries_nothing(k: Int, seed: Int, size: Int, limit: Int, dies: Bool, xs: List) = let s = t_some(k, seed, size, xs) in t_step(t_tool(k), s, {dies: dies, kind: "call", limit: small(limit), now: false, outs: xs}).n == s.n proved "toolbox_call_refused_now_tries_nothing"
+law call_waiting_tries_nothing(k: Int, seed: Int, size: Int, limit: Int, dies: Bool, xs: List) = let s = t_some(k, seed, size, xs) in t_last(s.rs) != "waiting" || t_step(t_tool(k), s, {dies: dies, kind: "call", limit: small(limit), now: true, outs: xs}).n == s.n proved "toolbox_call_waiting_tries_nothing"
