@@ -8,9 +8,11 @@ than the requester. Every request, approval, denial and completion is a level 2 
 
 import importlib.util
 import os
+import re
 from typing import Any, Dict, Optional, Tuple
 
-__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message"]
+__all__ = ["request", "approve", "deny", "start", "done", "fail", "status", "audit", "approval_message", "approvals", "requests", "checked", "check_message",
+           "carried", "carry_state"]
 
 _spec = importlib.util.spec_from_file_location(
     "uncode_level2_record",
@@ -148,9 +150,88 @@ def _step(rules: Rules, state: dict, r: dict, seal: str) -> str:
     return ""
 
 
+# ---- a log in several files (7 Dec 2026; specs/level-4/keeper/SPEC.md, "A log in several files") ----
+# A keeper may go on in a new file once its log is long. The first record of the new file is then
+# a carry record: what the gate had read from all the files before it. The gate takes its state
+# from that record and replays the rest of the file as before. A carry record anywhere else in a
+# log is refused like any record that is not the gate's.
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_OPEN = ("waiting", "allowed", "started")
+_ENDED = ("denied", "done", "failed")
+_ROW = ("approvals", "checked", "data", "id", "rule", "status", "what", "when", "who")
+_BAD_CARRY = "carry record is not well formed"
+
+
+def _is_id(x: Any) -> bool:
+    return isinstance(x, str) and _HEX64.fullmatch(x) is not None
+
+
+def carried(log) -> Optional[dict]:
+    """The detail of the carry record a log starts with, or None when it starts with none."""
+    if len(log) == 0 or not isinstance(log[0], dict):
+        return None
+    entry = log[0].get("entry")
+    detail = entry.get("detail") if isinstance(entry, dict) else None
+    return detail if isinstance(detail, dict) and detail.get("kind") == "carry" else None
+
+
+def _seed(state: dict, r: dict) -> str:
+    """Take the state from a carry record. Returns the reason it is refused, or "".
+    `open` holds every request that is waiting, allowed or started, in full, oldest first.
+    `finished` holds, by rule and by how it ended, the ids of the others in text order: of a
+    finished request the gate reads only its rule and that it is finished."""
+    d = r["detail"]
+    rows, ended = d.get("open"), d.get("finished")
+    if (r["who"], r["what"], r["rule"]) != ("keeper", "carry", "carry") or not isinstance(rows, list) or not isinstance(ended, dict):
+        return _BAD_CARRY
+    for row in rows:
+        if not isinstance(row, dict) or tuple(sorted(row)) != _ROW or not _is_id(row["id"]) or row["id"] in state:
+            return _BAD_CARRY
+        if not all(isinstance(row[key], str) and row[key] for key in ("who", "what", "rule")) or not _record.is_when(row["when"]):
+            return _BAD_CARRY
+        names = row["approvals"]
+        if row["status"] not in _OPEN or not isinstance(names, list) or not all(isinstance(a, str) and a for a in names) \
+                or len(set(names)) != len(names) or not (row["checked"] is None or isinstance(row["checked"], bool)):
+            return _BAD_CARRY
+        state[row["id"]] = [row["who"], row["rule"], row["status"], list(names), row["checked"]]
+    for rule, by in ended.items():
+        if not rule or not isinstance(by, dict) or not by:
+            return _BAD_CARRY
+        for how, ids in by.items():
+            if how not in _ENDED or not isinstance(ids, list) or not ids:
+                return _BAD_CARRY
+            last = ""
+            for rid in ids:
+                if not _is_id(rid) or rid <= last or rid in state:
+                    return _BAD_CARRY
+                state[rid], last = [None, rule, how, [], None], rid
+    return ""
+
+
+def carry_state(rules: Rules, log) -> dict:
+    """What a carry record written after this log holds of the gate's state: {open, finished}.
+    It is a function of the rules and the log alone, so whoever checks a log in several files
+    computes it again from the file before and compares. The log may itself start with a carry."""
+    rows = requests(rules, log)
+    before = carried(log)
+    ended = {rule: {how: list(ids) for how, ids in by.items()} for rule, by in before["finished"].items()} if before else {}
+    for row in rows:
+        if row["status"] in _ENDED:
+            ended.setdefault(row["rule"], {}).setdefault(row["status"], []).append(row["id"])
+    for by in ended.values():
+        for ids in by.values():
+            ids.sort()
+    return {"open": [row for row in rows if row["status"] in _OPEN], "finished": ended}
+
+
 def _replay(rules: Rules, log) -> Tuple[dict, int, str]:
     state: dict = {}
     for at, link in enumerate(log):
+        if at == 0 and carried(log) is not None:
+            reason = _seed(state, link["entry"])
+            if reason:
+                return state, 0, reason
+            continue
         reason = _step(rules, state, link["entry"], link["seal"])
         if reason:
             return state, at, reason
@@ -223,6 +304,10 @@ def _own(rules: Rules, log, request_id: str, when: str, what: str, detail: dict)
     q = _state(rules, log).get(request_id)
     if q is None:
         raise ValueError("gate: no such request")
+    if q[0] is None:
+        # A request that finished in an older file: the carry record holds its rule and how it
+        # ended, not who asked. It is refused as it would be with the whole history in one file.
+        raise ValueError("gate: " + ("not started" if detail["kind"] == "failure" else "not allowed"))
     return _put(rules, log, _record.make(q[0], what, q[1], when, detail))
 
 
@@ -259,9 +344,16 @@ def approvals(rules: Rules, log, request_id: str) -> list:
 
 
 def requests(rules: Rules, log) -> list:
-    """Every request in the log, oldest first, with where it stands and who has approved it."""
+    """Every request in the log, oldest first, with where it stands and who has approved it.
+    A log that starts with a carry record gives the open requests it carries first; the requests
+    that finished in older files are not in it (the keeper's `requests` reads those files)."""
     state = _state(rules, log)
     out = []
+    before = carried(log)
+    for row in (before["open"] if before else []):
+        q = state[row["id"]]
+        out.append({"id": row["id"], "who": row["who"], "what": row["what"], "rule": row["rule"], "when": row["when"],
+                    "data": row["data"], "status": q[2], "approvals": list(q[3]), "checked": q[4]})
     for link in log:
         e = link["entry"]
         if isinstance(e["detail"], dict) and e["detail"].get("kind") == "request":

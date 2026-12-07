@@ -6,7 +6,7 @@ load and save with the head checked, one writer at a time, the clock, the signin
 pattern for acting on the outside world at most once (specs/level-4/keeper/SPEC.md).
 
 As a command:
-  python3 keeper/__init__.py <log.json> <rules.json> init
+  python3 keeper/__init__.py <log.json> <rules.json> init [--limit <records>]     with a limit the log goes on in a new file once it holds that many
   ...  request --as <who> --what "<text>" --rule <rule> [--data '<json>']
   ...  pending | requests | audit
   ...  submit <inbox folder> --as <who> --what "<text>" --rule <rule> [--data '<json>']    ask from another machine: writes a slip
@@ -17,6 +17,7 @@ As a command:
   python3 keeper/__init__.py keygen <key file>
 """
 
+import bisect
 import datetime
 import errno
 import hashlib
@@ -32,7 +33,7 @@ import uuid
 from typing import Any, Callable, Optional, Tuple
 
 __all__ = ["KeeperError", "init", "open_log", "load", "save", "update", "lock_owner", "clear_dead_lock", "running", "now", "request", "answer", "check", "run_command", "act", "resolve",
-           "submit", "slips", "ingest",
+           "submit", "slips", "ingest", "parts", "set_limit",
            "requests", "pending", "find", "audit", "keygen", "read_key", "gate"]
 
 _spec = importlib.util.spec_from_file_location(
@@ -43,6 +44,13 @@ _spec.loader.exec_module(gate)
 _chain, _signature = gate._chain, gate._signature
 
 OPEN = ("waiting", "allowed", "started")
+
+# How many records a file of a log may hold before the keeper goes on in a new file, for a log
+# whose own file names no limit. None: such a log never rolls over. (7 Dec 2026: the owner's
+# default is 1000. It is not switched on here, because the toolbox and the kept machine of
+# level 5 read the whole history from the one file, which a rolled log no longer gives them:
+# see "A log in several files" in specs/level-4/keeper/SPEC.md.)
+DEFAULT_LIMIT = None
 
 
 class KeeperError(Exception):
@@ -210,9 +218,21 @@ def _settle(what: str, folder: str) -> None:
                         f"({err.strerror or err}): it is not known to survive a power cut") from None
 
 
-def _write_to(file: str, log, mode: Optional[int] = None) -> None:
+def _limit_ok(limit: Any) -> bool:
+    """A limit is a whole number of records, at least 2, or 0 for a log that never rolls over."""
+    return type(limit) is int and (limit == 0 or 2 <= limit <= MAX_WHOLE)
+
+
+def _write_to(file: str, log, mode: Optional[int] = None, limit: Optional[int] = None) -> None:
+    # A file that goes on from an older one keeps its records under "rolled", not "log": a
+    # keeper from before 7 Dec 2026 finds no "log" in it and refuses the file ("cannot read a
+    # log from ..."), where it would otherwise have taken the carry record for a bad record and
+    # refused good slips for it.
+    stored = {"rolled" if gate.carried(log) is not None else "log": list(log), "head": _chain.head(log)}
+    if limit is not None:
+        stored["limit"] = limit
     with open(file, "x", encoding="utf-8") as fh:  # a new file, never through a link
-        fh.write(_json_text({"log": list(log), "head": _chain.head(log)}, indent=1))
+        fh.write(_json_text(stored, indent=1))
         fh.write("\n")
         fh.flush()
         if mode is not None:
@@ -220,7 +240,7 @@ def _write_to(file: str, log, mode: Optional[int] = None) -> None:
         os.fsync(fh.fileno())
 
 
-def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = None) -> None:
+def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = None, limit: Optional[int] = None) -> None:
     # Until 29 Nov 2026 the save went through a fixed <log>.tmp, opened for writing, so a link put at that name by someone who could write to the log's folder had a file of the keeper's owner overwritten. Now a new file of this writer's own, created exclusively; one left by a writer that died is swept.
     # (6 Dec 2026: four things were wrong here. A disk error came out as a bare OSError. The new
     # file had the mode the system gives a new file, so a log its owner had made 0600 became 0644
@@ -234,7 +254,7 @@ def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = No
             mode = stat.S_IMODE(os.stat(path).st_mode)
         except OSError:
             mode = None
-        _write_to(tmp, log, mode)
+        _write_to(tmp, log, mode, limit)
         if lock is not None and _token(lock) != token:
             raise _locked(f"keeper: the lock of {path} was taken from this writer before it saved "
                           f"(it was cleared or deleted while the writer was alive); nothing was written")
@@ -252,15 +272,17 @@ def _write(path: str, log, lock: Optional[str] = None, token: Optional[str] = No
     _settle(f"the save of {path}", os.path.dirname(path))
 
 
-def _create(path: str) -> bool:
+def _create(path: str, limit: Optional[int] = None) -> bool:
     """Put an empty log at path only if nothing is there. True when this call made it.
     The log appears whole or not at all, and a log that exists is never replaced, however many
     programs start at the same moment. Until 25 Nov 2026 init checked and then wrote, through the
     file the writers use: two programs starting together crashed, and a late init could replace a
     log that already held records."""
+    if limit is not None and not _limit_ok(limit):
+        raise KeeperError("keeper: a limit is a whole number of records, at least 2, or 0 for a log that never rolls over")
     mine = _own(path + ".new.")
     try:
-        _write_to(mine, ())
+        _write_to(mine, (), None, limit)
     except OSError as err:
         try:
             os.remove(mine)
@@ -279,32 +301,66 @@ def _create(path: str) -> bool:
     return True
 
 
-def init(path: str) -> None:
-    """Create an empty log. Refused when the file exists: a log is never started over."""
-    if not _create(path):
+def init(path: str, limit: Optional[int] = None) -> None:
+    """Create an empty log. Refused when the file exists: a log is never started over.
+    With a limit, the log goes on in a new file once a file holds that many records."""
+    if not _create(path, limit):
         raise KeeperError(f"keeper: {path} exists; a log is never started over")
 
 
-def open_log(path: str) -> bool:
+def open_log(path: str, limit: Optional[int] = None) -> bool:
     """Make sure there is a log at path: create an empty one if nothing is there, otherwise check
     that what is there is a log. Safe to call from any number of programs at once. True when this
-    call created it."""
-    made = _create(path)
-    load(path)
+    call created it. The limit is given to a log this call creates and to no other."""
+    made = _create(path, limit)
+    _read_file(path)
     return made
 
 
-def load(path: str) -> tuple:
+def load(path: str, rolled: bool = False) -> tuple:
     """Read the log and check it against its recorded head. A log that holds a value no keeper
     writes (see MAX_WHOLE, MAX_DEPTH) is refused with the reason. (6 Dec 2026: such a log, written
-    by another language, made Python stop with a RecursionError, or be called cut by the others.)"""
+    by another language, made Python stop with a RecursionError, or be called cut by the others.)
+
+    (7 Dec 2026) A log may be in several files. load gives a log that is whole in one file, as it
+    always did, and refuses a file that goes on from an older one: a program that takes what it
+    is handed for the whole history would misread it. With rolled=True it gives that one file,
+    its carry record first; parts gives every file."""
+    log = _read_file(path)[0]
+    if not rolled and gate.carried(log) is not None:
+        raise KeeperError(f"keeper: {path} goes on from an older file (it starts with a carry record), and load reads a log "
+                          f"that is whole in one file: read every file with parts, or this one with load(path, rolled=True)")
+    return log
+
+
+def _carry_ok(d: dict) -> bool:
+    """Whether the detail of a carry record has the keeper's own fields; the gate judges the rest."""
+    slips = d.get("slips")
+    return (type(d.get("file")) is int and d["file"] >= 1 and gate._is_id(d.get("from"))
+            and type(d.get("records")) is int and d["records"] >= d["file"]
+            and isinstance(d.get("open"), list) and all(isinstance(row, dict) for row in d["open"])
+            and isinstance(d.get("finished"), dict)
+            and isinstance(slips, list) and all(gate._is_id(x) for x in slips)
+            and all(a < b for a, b in zip(slips, slips[1:])))
+
+
+def _read_file(path: str) -> tuple:
+    """One file of a log, checked against its recorded head: (the links, the limit it names or None).
+    The first file of a log is {"log": [...], "head"}; a file that goes on from an older one is
+    {"rolled": [...], "head"} and starts with a carry record. Either may name a "limit"."""
     try:
         with open(path, encoding="utf-8") as fh:
             stored = json.load(fh)
-        log, head = tuple(stored["log"]), stored["head"]
+        rolled = "rolled" in stored
+        if rolled == ("log" in stored):
+            raise KeyError("log")
+        log, head = tuple(stored["rolled" if rolled else "log"]), stored["head"]
+        limit = stored.get("limit")
+        if limit is not None and not _limit_ok(limit):
+            raise ValueError("limit")
     except RecursionError:
         raise KeeperError(f"keeper: {path}: {TOO_DEEP}") from None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise KeeperError(f"keeper: cannot read a log from {path}")
     for at, link in enumerate(log):
         reason = _unkept(link, _LINK_DEPTH)
@@ -313,20 +369,170 @@ def load(path: str) -> tuple:
     try:
         if _chain.head(log) != head:
             raise KeeperError(f"keeper: {path}: the log was cut or its head changed")
-    except (TypeError, KeyError, IndexError):
+        before = gate.carried(log)
+    except (TypeError, KeyError, IndexError, AttributeError):
         raise KeeperError(f"keeper: {path} does not hold a log")
-    return log
+    if rolled != (before is not None) or (before is not None and not _carry_ok(before)):
+        raise KeeperError(f"keeper: {path} does not hold a log")
+    return log, limit
 
 
-def save(path: str, log) -> None:
+def save(path: str, log, limit: Optional[int] = None) -> None:
+    """Write a whole log to path, as one file. The file names a limit only when one is given."""
     _keep_links(log)
-    _write(_real(path), log)
+    if limit is not None and not _limit_ok(limit):
+        raise KeeperError("keeper: a limit is a whole number of records, at least 2, or 0 for a log that never rolls over")
+    _write(_real(path), log, limit=limit)
 
 
-def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tuple:
-    """Load, change, save, with one writer at a time. Nothing is saved when change raises."""
+# ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
+def _slip_made(who: Any, what: Any, rule: Any, data: Any) -> Optional[str]:
+    """The id of the slip that ingest made this request of, or None when it made it of none: the
+    data is exactly {slip, asked_at, payload} and, put back together as a slip, has that very id."""
+    if not isinstance(data, dict) or sorted(data) != ["asked_at", "payload", "slip"]:
+        return None
+    try:
+        sid = _slip_id({"who": who, "what": what, "rule": rule, "data": data["payload"], "asked_at": data["asked_at"]})
+    except Exception:
+        return None
+    return sid if sid == data["slip"] else None
+
+
+def _carry(rules, old) -> tuple:
+    """The file that goes on from `old`, before anything is added to it: one carry record.
+    It holds what a call reads from the history and would no longer find: the number of the file
+    before and its last stamp; how many records all the files before hold; every open request in
+    full; of every finished request its id, under its rule and how it ended; and the ids of the
+    slips whose requests are finished. Its time is the time of the last record before it. It is a
+    function of the rules and of `old` alone, so a checker computes it again and compares."""
+    before = gate.carried(old)
+    rows = _gate(lambda: gate.requests(rules, old))
+    state = _gate(lambda: gate.carry_state(rules, old))
+    taken = set(before["slips"]) if before else set()
+    for row in rows:
+        if row["status"] not in OPEN:
+            sid = _slip_made(row["who"], row["what"], row["rule"], row["data"])
+            if sid:
+                taken.add(sid)
+    detail = {"kind": "carry", "file": (before["file"] if before else 0) + 1, "from": _chain.head(old),
+              "records": (before["records"] if before else 0) + len(old),
+              "open": state["open"], "finished": state["finished"], "slips": sorted(taken)}
+    entry = _gate(lambda: gate._record.make("keeper", "carry", "carry", old[-1]["entry"]["when"], detail))
+    return _chain.append((), entry)
+
+
+def _same_file(a: str, b: str) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _stale_copy(file: str, old) -> bool:
+    """Whether file holds an earlier length of this very log: what a roll-over that was killed
+    leaves behind when a keeper that does not roll has written to the log since."""
+    try:
+        links = _read_file(file)[0]
+    except KeeperError:
+        return False
+    return 0 < len(links) <= len(old) and links == tuple(old[:len(links)])
+
+
+def _keep_old(path: str, number: int, old) -> None:
+    """The first half of a roll-over: give the file of the log a second name, `<log>.<number>`,
+    and put that name on disk. Nothing is copied: the name is a hard link to the same file,
+    whose content was synced when it was saved. The name is made under a name of this writer's
+    own first and renamed into place, so `<log>.<number>` is this file or is not there. After
+    this the log is still not rolled: no file names `<log>.<number>` as the file before it."""
+    target = f"{path}.{number}"
+    mine = _own(path + ".tmp.")
+    try:
+        try:
+            os.link(path, mine)
+            if os.path.lexists(target) and not _same_file(target, path) and not _stale_copy(target, old):
+                raise KeeperError(f"keeper: cannot go on from {path} in a new file: {target} is in the way and is not "
+                                  f"an earlier length of this log; move it away")
+            os.replace(mine, target)
+        finally:
+            try:
+                os.remove(mine)  # still there when the name already was this file: such a rename does nothing
+            except OSError:
+                pass
+        _sync_dir(os.path.dirname(path))
+    except OSError as err:
+        raise KeeperError(f"keeper: cannot go on from {path} in a new file: {target} could not be put on disk "
+                          f"({err.strerror or err}); nothing was written")
+
+
+def parts(path: str) -> list:
+    """Every file of the log, oldest first, each as load gives a log: the newest is the file at
+    path, the others stand beside it as `<path>.1`, `<path>.2` and so on. Each file is checked
+    against its own head, and each must end at the stamp the carry record after it names and be
+    the file with the number that record names. A file that is missing is an error. What the
+    records and the carry records say is not judged here: audit does that."""
+    log = _read_file(path)[0]
     path = _real(path)
-    lock, deadline = path + ".lock", time.monotonic() + wait
+    out, before = [log], gate.carried(log)
+    while before is not None:
+        number, older = before["file"], f"{path}.{before['file']}"
+        if not os.path.lexists(older):
+            raise KeeperError(f"keeper: {older} is missing: the log goes on from it")
+        log = _read_file(older)[0]
+        if _chain.head(log) != before["from"]:
+            raise KeeperError(f"keeper: {older} does not end at the stamp the file after it names: it was changed, cut or replaced")
+        earlier = gate.carried(log)
+        if (earlier["file"] if earlier else 0) != number - 1:
+            raise KeeperError(f"keeper: {older} is not file {number} of the log")
+        out.append(log)
+        before = earlier
+    return out[::-1]
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal as the seals see it (in Python True == 1; in a seal it is not)."""
+    try:
+        return gate._record._hash.hash_value(a) == gate._record._hash.hash_value(b)
+    except Exception:
+        return False
+
+
+def _carry_fault(rules, before, log) -> str:
+    """What is wrong with the carry record `log` starts with, given the file before it, or "".
+    The carry record is not believed: it is computed again from the file before and compared."""
+    want, got = _carry(rules, before)[0]["entry"], log[0]["entry"]
+    if _same(want, got):
+        return ""
+    w, g = want["detail"], got["detail"]
+
+    def ended(d):
+        return {(rule, how, rid) for rule, by in d["finished"].items() for how, ids in by.items() for rid in ids}
+
+    extra, missing = sorted(ended(g) - ended(w)), sorted(ended(w) - ended(g))
+    if extra:
+        return f"the carry record claims a finished request the file before it does not show ({extra[0][2][:12]} as {extra[0][1]})"
+    if missing:
+        return f"the carry record leaves out a finished request of the file before it ({missing[0][2][:12]}, {missing[0][1]})"
+    wo, go = {row["id"]: row for row in w["open"]}, {row["id"]: row for row in g["open"]}
+    for rid in wo:
+        if rid not in go:
+            return f"the carry record drops an open request of the file before it ({rid[:12]})"
+        if not _same(wo[rid], go[rid]):
+            return f"the carry record alters an open request of the file before it ({rid[:12]})"
+    for rid in go:
+        if rid not in wo:
+            return f"the carry record holds an open request the file before it does not ({rid[:12]})"
+    if [row["id"] for row in w["open"]] != [row["id"] for row in g["open"]]:
+        return "the carry record does not hold the open requests in their order"
+    if not _same(w["slips"], g["slips"]):
+        return "the carry record does not hold the slips the file before it took"
+    if not _same(w["records"], g["records"]):
+        return "the carry record does not count the records before it rightly"
+    return "the carry record is not the one the file before it gives"
+
+
+def _lock(path: str, lock: str, wait: float) -> str:
+    """Take the lock of the log at path, waiting up to `wait` seconds. Returns this holder's token."""
+    deadline = time.monotonic() + wait
     while True:
         try:
             token = _take(lock)
@@ -344,14 +550,63 @@ def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0) -> tu
         except OSError as err:
             # Not a lock held by someone: the folder is missing or may not be written. Waiting will not help.
             raise KeeperError(f"keeper: cannot take the lock for {path}: {err.strerror or err}")
+    return token
+
+
+def update(path: str, change: Callable[[tuple], tuple], wait: float = 5.0, rules=None) -> tuple:
+    """Load, change, save, with one writer at a time. Nothing is saved when change raises.
+
+    (7 Dec 2026) A log may be in several files. A caller that gives the rules says it knows that:
+    change may then be handed the newest file alone, which starts with a carry record, and when
+    that file has reached its limit, a new file that holds the carry record alone. The log rolls
+    over only when change adds a record to it. Without the rules a log in several files is
+    refused, and a log in one file is never rolled over, however long it is."""
+    path = _real(path)
+    lock = path + ".lock"
+    token = _lock(path, lock, wait)
     try:
-        old = load(path)
-        log = change(old)
-        _keep_links(list(log)[len(old):])  # what this change adds; what was there was checked by load
-        _write(path, log, lock, token)
+        old, limit = _read_file(path)
+        if rules is None and gate.carried(old) is not None:
+            raise KeeperError(f"keeper: {path} goes on from an older file (it starts with a carry record), and update "
+                              f"without the rules reads a log that is whole in one file")
+        full = limit if limit is not None else DEFAULT_LIMIT
+        if rules is not None and full and len(old) >= full:
+            # The file is full. The change is tried on the file that would go on from it. Only
+            # when it adds a record is anything rolled: first the old file gets its name and that
+            # name is put on disk, then the new file takes the name of the log in one rename.
+            fresh = _carry(rules, old)
+            log = tuple(change(fresh))
+            if log[:1] != fresh:
+                raise KeeperError("keeper: a change may only add records to a log that goes on in a new file")
+            if len(log) > 1:
+                _keep_links(log)
+                _keep_old(path, gate.carried(fresh)["file"], old)
+                _write(path, log, lock, token, limit)
+                return log
+            log = old  # nothing was added: nothing rolls, and the file is saved as every update saves it
+        else:
+            log = change(old)
+            _keep_links(list(log)[len(old):])  # what this change adds; what was there was checked by load
+        _write(path, log, lock, token, limit)
         return log
     finally:
         # (6 Dec 2026: the release removed whatever lock file was there, also another writer's.)
+        _release(lock, token)
+
+
+def set_limit(path: str, limit: Optional[int], wait: float = 5.0) -> None:
+    """Say after how many records a file of this log is full (at least 2; 0: never; None: the
+    keeper's default). The limit is kept in the file of the log, beside its head, and every save
+    of this keeper keeps it. It decides when a writer rolls over, and nothing else: a checker
+    does not read it."""
+    if limit is not None and not _limit_ok(limit):
+        raise KeeperError("keeper: a limit is a whole number of records, at least 2, or 0 for a log that never rolls over")
+    path = _real(path)
+    lock = path + ".lock"
+    token = _lock(path, lock, wait)
+    try:
+        _write(path, _read_file(path)[0], lock, token, limit)
+    finally:
         _release(lock, token)
 
 
@@ -580,30 +835,80 @@ def now(log, at: Optional[str] = None) -> str:
 
 
 # ---- reading ----
+def _newest(path: str) -> tuple:
+    """The file at path: the whole log, or the newest file of a log in several."""
+    return _read_file(path)[0]
+
+
+def _count(log) -> int:
+    """How many records the log holds up to the end of this file, in all its files."""
+    before = gate.carried(log)
+    return (before["records"] if before else 0) + len(log)
+
+
 def requests(path: str, rules) -> list:
-    return _gate(lambda: gate.requests(rules, load(path)))
+    """Every request of the log, oldest first. For a log in several files every file is read."""
+    files = parts(path)
+    if len(files) == 1:
+        return _gate(lambda: gate.requests(rules, files[0]))
+    rows: dict = {}
+    for log in files:
+        for q in _gate(lambda: gate.requests(rules, log)):
+            rows[q["id"]] = q  # a request carried on is told again by each file, as it stood at that file's end
+    return list(rows.values())
 
 
 def pending(path: str, rules) -> list:
-    """The requests that still need something: an approval, to be run, or a person to resolve them."""
-    return [q for q in requests(path, rules) if q["status"] in OPEN]
+    """The requests that still need something: an approval, to be run, or a person to resolve them.
+    For a log in several files only the newest is read: every open request is in it."""
+    log = _newest(path)
+    return [q for q in _gate(lambda: gate.requests(rules, log)) if q["status"] in OPEN]
 
 
 def find(path: str, rules, prefix: str) -> dict:
-    """The one request whose id starts with prefix (at least 6 characters)."""
-    hits = [q for q in requests(path, rules) if isinstance(prefix, str) and len(prefix) >= 6 and q["id"].startswith(prefix)]
-    if len(hits) != 1:
-        raise KeeperError(f"keeper: {'no' if not hits else 'more than one'} request starts with {prefix!r} (give at least 6 characters)")
-    return hits[0]
+    """The one request whose id starts with prefix (at least 6 characters). For a request that
+    finished in an older file of the log, that file is found and read."""
+    log = _read_file(path)[0]
+    path = _real(path)
+    q = _find_in(rules, log, prefix)
+    if q["who"] is not None:
+        return q
+    for number in range(gate.carried(log)["file"], 0, -1):
+        older = f"{path}.{number}"
+        if not os.path.lexists(older):
+            raise KeeperError(f"keeper: {older} is missing: the log goes on from it")
+        part = _read_file(older)[0]
+        for row in _gate(lambda: gate.requests(rules, part)):
+            if row["id"] == q["id"]:
+                return row
+    raise KeeperError(f"keeper: the older files of {path} do not hold the request {q['id'][:12]} its carry record names")
 
 
 def audit(path: str, rules) -> dict:
-    """{ok, at, reason}: the head, every link, every rule and every signature, checked again."""
+    """{ok, at, reason}: the head, every link, every rule and every signature, checked again.
+    For a log in several files: every file, oldest first, each as a log of its own; that each
+    ends at the stamp the next one names; and that each carry record is exactly the one the file
+    before it gives, computed again here. `at` is then the position in the file the reason names."""
     try:
-        log = load(path)
+        files = parts(path)
     except KeeperError as err:
         return {"ok": False, "at": 0, "reason": str(err)}
-    return gate.audit(rules, log)
+    if len(files) == 1:
+        return gate.audit(rules, files[0])
+    real = _real(path)
+    for number, log in enumerate(files, 1):
+        verdict = gate.audit(rules, log)
+        if verdict["ok"] and number > 1:
+            try:
+                fault = _carry_fault(rules, files[number - 2], log)
+            except KeeperError as err:
+                fault = str(err)
+            if fault:
+                verdict = {"ok": False, "at": 0, "reason": fault}
+        if not verdict["ok"]:
+            name = real if number == len(files) else f"{real}.{number}"
+            return {"ok": False, "at": verdict["at"], "reason": f"{verdict['reason']} (in {name})"}
+    return {"ok": True, "at": -1, "reason": ""}
 
 
 def _gate(call):
@@ -619,7 +924,7 @@ def _gate(call):
 def request(path: str, rules, who: str, what: str, rule: str, data: Any = None, at: Optional[str] = None) -> str:
     """Record a request and return its id."""
     _keep(data)
-    log = update(path, lambda log: _gate(lambda: gate.request(rules, log, who, what, rule, now(log, at), data)))
+    log = update(path, lambda log: _gate(lambda: gate.request(rules, log, who, what, rule, now(log, at), data)), rules=rules)
     return _chain.head(log)
 
 
@@ -639,7 +944,7 @@ def answer(path: str, rules, kind: str, prefix: str, who: str, secret: Optional[
                 raise KeeperError("keeper: that is not a signing key")
         return _gate(lambda: (gate.approve if kind == "approve" else gate.deny)(rules, log, who, q["id"], when, sig))
 
-    log = update(path, change)
+    log = update(path, change, rules=rules)
     return _find_in(rules, log, prefix)
 
 
@@ -680,11 +985,24 @@ def check(path: str, rules, prefix: str, who: str, run: Callable[[dict], Tuple[b
                 raise KeeperError("keeper: that is not a signing key")
         return _gate(lambda: gate.checked(rules, log, who, q["id"], when, passed, evidence, sig))
 
-    return _find_in(rules, update(path, change), prefix)
+    return _find_in(rules, update(path, change, rules=rules), prefix)
 
 
 def _find_in(rules, log, prefix: str) -> dict:
-    hits = [q for q in _gate(lambda: gate.requests(rules, log)) if isinstance(prefix, str) and len(prefix) >= 6 and q["id"].startswith(prefix)]
+    """The one request in this file whose id starts with prefix. A request that finished in an
+    older file is in the carry record by its id, its rule and how it ended, and is given with
+    those and nothing else (who, what, when and data are None): enough to refuse it by name."""
+    known = isinstance(prefix, str) and len(prefix) >= 6
+    hits = [q for q in _gate(lambda: gate.requests(rules, log)) if known and q["id"].startswith(prefix)]
+    before = gate.carried(log)
+    if known and before is not None:
+        for rule, by in before["finished"].items():
+            for how, ids in by.items():
+                at = bisect.bisect_left(ids, prefix)
+                while at < len(ids) and ids[at].startswith(prefix):
+                    hits.append({"id": ids[at], "who": None, "what": None, "rule": rule, "when": None, "data": None,
+                                 "status": how, "approvals": [], "checked": None})
+                    at += 1
     if len(hits) != 1:
         raise KeeperError(f"keeper: {'no' if not hits else 'more than one'} request starts with {prefix!r} (give at least 6 characters)")
     return hits[0]
@@ -744,7 +1062,7 @@ def act(path: str, rules, prefix: str, effect: Callable[[dict], Any], at: Option
 
     try:
         try:
-            started = update(path, begin)
+            started = update(path, begin, rules=rules)
         except KeeperError as err:
             if getattr(err, "in_place", False):
                 # (8 Dec 2026) "start" is in the log and not known to be on disk: the effect must
@@ -785,7 +1103,7 @@ def running(path: str, prefix: str, rules=None) -> Optional[bool]:
     return owner["alive"]
 
 
-def _record_outcome(path: str, change, outcome_wait: float) -> None:
+def _record_outcome(path: str, change, outcome_wait: float, rules=None) -> None:
     """Save the outcome of an effect that has run. (6 Dec 2026: one wait of 5 seconds for the
     lock, and when another writer held it longer the request stayed started with this process
     alive, against "only a death leaves a request started". Now the save is tried again for
@@ -793,7 +1111,7 @@ def _record_outcome(path: str, change, outcome_wait: float) -> None:
     deadline = time.monotonic() + max(outcome_wait, 0.0)
     while True:
         try:
-            update(path, change, wait=max(0.0, min(5.0, deadline - time.monotonic())))
+            update(path, change, wait=max(0.0, min(5.0, deadline - time.monotonic())), rules=rules)
             return
         except KeeperError as err:
             if getattr(err, "locked", False) and time.monotonic() < deadline:
@@ -828,7 +1146,7 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outco
             reason = (str(err) or type(err).__name__)[:300]
             if made > 1:
                 reason = f"{reason[:270]} (after {made} attempts)"
-            _record_outcome(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)), outcome_wait)
+            _record_outcome(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), reason)), outcome_wait, rules)
             return {"ok": False, "reason": reason} if tries == 1 else {"ok": False, "reason": reason, "attempts": made}
     # The effect ran. If what it gave cannot be written to the log, the log still says done,
     # with a note in place of the result: "started" is kept for a process that died.
@@ -842,7 +1160,7 @@ def _act_started(path: str, rules, q: dict, effect, at, attempts, wait_ms, outco
     else:
         if unkept:
             recorded = {"result_not_recorded": unkept}
-    _record_outcome(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)), outcome_wait)
+    _record_outcome(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log, at), recorded)), outcome_wait, rules)
     return {"ok": True, "result": result} if tries == 1 else {"ok": True, "result": result, "attempts": made}
 
 
@@ -865,7 +1183,7 @@ def resolve(path: str, rules, prefix: str, who: str, *, done: Any = None, failed
             return _gate(lambda: gate.done(rules, log, q["id"], now(log, at), {"resolved_by": who, "found": done}))
         return _gate(lambda: gate.fail(rules, log, q["id"], now(log, at), f"resolved by {who}: {failed}"))
 
-    return _find_in(rules, update(path, change), prefix)
+    return _find_in(rules, update(path, change, rules=rules), prefix)
 
 
 # ---- slips: asking from a machine that does not hold the log ----
@@ -989,21 +1307,27 @@ def _has_slip(log, sid: str) -> bool:
     """Whether the log holds the request ingest made of this slip: a request whose data is
     {slip, asked_at, payload} and which, put back together as a slip, has this very id.
     (6 Dec 2026: any request whose data said {"slip": <id>} counted, so whoever could file a
-    request could make somebody else's slip vanish as "known" before it was ever taken.)"""
-    for link in log:
+    request could make somebody else's slip vanish as "known" before it was ever taken.)
+    (7 Dec 2026) In a file that goes on from an older one, the carry record says which slips the
+    older files took: by id for a request that is finished, and in the open request itself."""
+    before = gate.carried(log)
+    if before is not None:
+        taken = before["slips"]
+        at = bisect.bisect_left(taken, sid)
+        if at < len(taken) and taken[at] == sid:
+            return True
+        for row in before["open"]:
+            data = row.get("data")
+            if isinstance(data, dict) and data.get("slip") == sid and _slip_made(row.get("who"), row.get("what"), row.get("rule"), data) == sid:
+                return True
+    for link in (log[1:] if before is not None else log):
         entry = link["entry"]
         detail = entry["detail"]
         data = detail.get("data")
         if detail.get("kind") != "request" or not isinstance(data, dict) or data.get("slip") != sid:
             continue
-        if sorted(data) != ["asked_at", "payload", "slip"]:
-            continue
-        try:
-            if _slip_id({"who": entry["who"], "what": entry["what"], "rule": entry["rule"],
-                         "data": data["payload"], "asked_at": data["asked_at"]}) == sid:
-                return True
-        except Exception:
-            pass
+        if _slip_made(entry["who"], entry["what"], entry["rule"], data) == sid:
+            return True
     return False
 
 
@@ -1032,7 +1356,7 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
     report = {"taken": [], "refused": [], "known": 0}
     for item in slips(inbox):
         reason = item.get("problem")
-        if reason is None and _has_slip(load(path), item["id"]):  # it came round again: drop it quietly, before judging it
+        if reason is None and _has_slip(_newest(path), item["id"]):  # it came round again: drop it quietly, before judging it
             # (7 Dec 2026: "in the log" was taken as "safely stored". After a save whose folder
             # sync failed, the error was raised once; the next ingest found the slip here and
             # removed it, and nothing had ever synced the folder: a power cut could take the
@@ -1068,7 +1392,7 @@ def ingest(path: str, rules, inbox: str, accept: Optional[Callable[[dict], Optio
                     raise
 
             try:
-                log = update(path, change)
+                log = update(path, change, rules=rules)
             except KeeperError:
                 # (6 Dec 2026: every error but three known sentences was taken as a reason to refuse
                 # the slip, so a full disk, or a lock that could not be made, refused a good slip
@@ -1226,8 +1550,11 @@ def main(argv) -> int:
             return 2
         path, cmd, rest = argv[0], argv[2], argv[3:]
         if cmd == "init":
-            init(path)
-            _say(f"empty log at {path}")
+            limit = _flag(rest, "--limit")
+            if limit is not None and not (limit.isascii() and limit.isdigit()):
+                raise KeeperError("keeper: --limit needs a whole number of records")
+            init(path, int(limit) if limit is not None else None)
+            _say(f"empty log at {path}" + (f", a new file every {int(limit)} records" if limit and int(limit) else ""))
             return 0
         try:
             with open(argv[1], encoding="utf-8") as fh:
@@ -1274,22 +1601,22 @@ def main(argv) -> int:
             _say(f"{q['id'][:12]} {q['status']}")
         elif cmd == "start" and len(rest) == 1:
             q = find(path, rules, rest[0])
-            update(path, lambda log: _gate(lambda: gate.start(rules, log, q["id"], now(log))))
+            update(path, lambda log: _gate(lambda: gate.start(rules, log, q["id"], now(log))), rules=rules)
             _say(f"{q['id'][:12]} started")
         elif cmd == "done" and len(rest) >= 1:
             result = _flag(rest, "--result")
             q = find(path, rules, rest[0])
             update(path, lambda log: _gate(lambda: gate.done(rules, log, q["id"], now(log), _json(result)) if result is not None
-                                           else gate.done(rules, log, q["id"], now(log))))
+                                           else gate.done(rules, log, q["id"], now(log))), rules=rules)
             _say(f"{q['id'][:12]} done")
         elif cmd == "fail" and len(rest) >= 1:
             reason = _flag(rest, "--reason")
             q = find(path, rules, rest[0])
-            update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log), reason or "no reason given")))
+            update(path, lambda log: _gate(lambda: gate.fail(rules, log, q["id"], now(log), reason or "no reason given")), rules=rules)
             _say(f"{q['id'][:12]} failed")
         elif cmd == "audit":
             verdict = audit(path, rules)
-            _say(f"ok: {len(load(path))} record(s)" if verdict["ok"] else f"FAIL record {verdict['at']}: {verdict['reason']}")
+            _say(f"ok: {_count(_newest(path))} record(s)" if verdict["ok"] else f"FAIL record {verdict['at']}: {verdict['reason']}")
             return 0 if verdict["ok"] else 1
         else:
             print(__doc__)

@@ -17,6 +17,7 @@ tests named "storage:" in `keeper.test.ts` (TypeScript), each in the keeper's fo
 |---|---|---|
 | keeper, the log | every change of the log | `_write` (Python), `write` (TypeScript, Go) |
 | keeper, a new log | the empty log of `init` and `open_log` | `_create`, `create` |
+| keeper (Python), a log that goes on in a new file | a second name for the old file, then the new file | `_keep_old`, then `_write` (see "A log that goes on in a new file") |
 | keeper, slips and refused notes | one file each | `_write_new`, `writeNew` |
 | keeper, a new inbox | the folder `submit` makes when it is missing | `_make_dirs`, `makeDirs` |
 | nolo, the lock file | the frozen code of each intent | `save` in `implementations/nolo/nolo.py` |
@@ -180,6 +181,60 @@ made before it writes the first slip.
 | With the folder above synced, a crash leaves in the new folder what the model of one folder says | `storage_new_folder_synced_above` |
 | So a save into a new folder that has returned survives, once the folder above was synced | `storage_new_folder_saved_survives` |
 
+## A log that goes on in a new file (7 Dec 2026)
+
+A log whose file names a limit goes on in a new file once the file holds that many records
+(`specs/level-4/keeper/SPEC.md`, "A log in several files"; Python only so far). The storage
+rules are not changed for this: each file is saved whole by the four steps, as before, and no
+file is ever written in place. What is new is one more name. The old file must keep a name of
+its own, `<log>.<n>`, and the new file takes the name `<log>`.
+
+The steps of a roll-over, in the order of the code, under the lock:
+
+1. Link the file of the log to a name of this writer's own, `<log>.tmp.<pid>.<8 hex>.<tag>`. Nothing is copied or written: it is a second name for the same file.
+2. Rename that name to `<log>.<n>`.
+3. Sync the folder.
+4. Write the new file to a temporary file of this writer's own: the carry record and the one record the call adds.
+5. Sync the temporary file.
+6. Rename it to `<log>`.
+7. Sync the folder.
+
+Steps 4 to 7 are the four steps of every save. What is found after a kill, by the moment:
+
+| Killed | `<log>` | `<log>.<n>` | The log is | Left behind |
+|---|---|---|---|---|
+| before step 1 | the old file | not there | not rolled | nothing |
+| after step 1 | the old file | not there | not rolled | a second name of the log, `<log>.tmp.*`; `clear_dead_lock` removes it, and removing it changes nothing |
+| after step 2 or 3 | the old file | the same file | not rolled: no file names `<log>.<n>` as the file before it, so nothing reads it | `<log>.<n>`, a second name of the log, which costs no space; the next roll-over finds it is this very file and goes on from step 3 |
+| after step 4 or 5 | the old file | the same file | not rolled | the same, and the temporary file, which `clear_dead_lock` removes |
+| after step 6 | the new file | the old file, whole | rolled; a power cut may still bring back the row above | nothing |
+| after step 7 | the new file | the old file, whole | rolled, and it survives | nothing |
+
+So at every moment the next call finds one of two states, and both are good: the log in the old
+file alone, or the new file with the old file complete beside it. The call that was killed had
+not returned, so nothing that was promised is lost in either.
+
+Why this order, by the assumptions:
+
+- The old file is whole on disk before anything starts: it was the temporary file of an earlier save, synced before it was renamed (S2). Steps 1 and 2 add a name and write no content.
+- A reader sees the rename of step 6 only after the rename of step 2 (S1, and the order of the code), so a reader that finds the new file finds the old one.
+- After a power cut the disk holds the folder as it was at some moment (S7). If it holds the new file at `<log>` it holds `<log>.<n>`, which was made earlier.
+- Step 3 is not needed when S7 holds: step 7 would put both renames on disk. It is kept because the one state that would lose history is the new file on disk with no file before it, and with step 3 that state needs S3 and S7 both to fail. It costs one sync at each roll-over.
+- When step 3 fails, by the rule of "A folder sync that fails", the call ends in an error that says nothing was written, and the log is not rolled. When step 7 fails, the error is the one of every save: the new file is in place and not known to survive.
+
+Two things that follow from the second name:
+
+- `<log>.<n>` left by a killed roll-over is the log itself under another name. A keeper that does not roll (TypeScript, Go, or `update` without the rules) may write to the log after such a kill; `<log>.<n>` then holds an earlier length of the log. The next roll-over checks exactly that (the file holds the first records of the log, stamp for stamp) before it replaces it. Any other file at that name stops the roll-over with an error, and nothing is written.
+- The folder of the log must allow hard links, as it already must for the lock and for a new log.
+
+This is not in the Lean model: the model has one name and no link (see "What is not covered").
+It is tested: a real child process is killed at each of the seven moments above (before step 1,
+and after each of steps 1, 2, 3, 5, 6 and 7), and ten more times at moments chosen from outside
+while every save is a roll-over or next to one; after each kill the log is read, every file is
+checked, the old file is compared byte for byte with the log as it stood, and the next writer
+goes on (`test_keeper_rollover.py`). The sync of step 3 is made to fail and the log checked to be
+untouched. As everywhere here, a killed process is not a power cut.
+
 ## What is assumed of the disk and the operating system
 
 These are assumptions. Nothing in uncode proves or tests them. The theorems stand on them.
@@ -277,6 +332,7 @@ reads a key file.
 - Bytes that change on the disk by themselves (bit rot, a failing drive). S4 is assumed. The keeper's seals find such a change when the log is read; they do not undo it.
 - A sync of the temporary file that fails. The keeper reports the save as failed. What the disk then holds for that temporary file is unknown, and the named file is untouched.
 - The first save to a name that holds nothing. The model starts from a named file. The keeper makes a new log by link in place of rename, with the same four steps; the model does not include link.
+- The second name a roll-over gives the old file. The model has one name. The order of the steps is argued from S1, S2, S3 and S7 in "A log that goes on in a new file" and tried by real kills; it is not a theorem.
 - Two saves at once to the same name. The model has one writer. The keeper's lock keeps writers apart (`keeper_lock_*` in `Level4.lean`).
 - A crash of the machine while a second machine reads the same folder.
 - Who may write to the folder. A program that can write there can replace the named file whatever the keeper does.

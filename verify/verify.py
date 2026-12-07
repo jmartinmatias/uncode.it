@@ -26,8 +26,18 @@ def main(argv):
             rules = json.load(fh)
         with open(argv[0], encoding="utf-8") as fh:
             stored = json.load(fh)
-        out["records"], out["head"] = len(stored.get("log", [])), str(stored.get("head", ""))
-        verdict = brick(4, "keeper").audit(argv[0], rules)
+        # A log may be in several files (7 Dec 2026): the file given is the newest, its records are
+        # under "rolled", its first record says how many records the older files hold, and the
+        # older files stand beside it as <log>.1, <log>.2 and so on. The keeper's audit reads them
+        # all and computes every carry record again from the file before it.
+        links = stored.get("log", stored.get("rolled", []))
+        out["records"], out["head"] = len(links), str(stored.get("head", ""))
+        keeper = brick(4, "keeper")
+        carry = keeper.gate.carried(links) if "rolled" in stored else None
+        if carry is not None:
+            out["records"] += carry.get("records", 0) if type(carry.get("records")) is int else 0
+            out["files"] = carry.get("file", 0) + 1 if type(carry.get("file")) is int else 0
+        verdict = keeper.audit(argv[0], rules)
         out["ok"], out["reason"] = bool(verdict["ok"]), verdict["reason"]
         if not verdict["ok"]:
             out["at"] = verdict["at"]
