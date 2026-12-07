@@ -27,8 +27,8 @@ import (
 
 // DefaultLimit is how many records a file of a log may hold before the keeper goes on in a new
 // file, for a log whose own file names no limit. 0: such a log never rolls over. (The owner's
-// default is 1000. It is not switched on here, because the toolbox and the kept machine of level 5
-// read the whole history from the one file, which a rolled log no longer gives them.)
+// default is 1000. It is not switched on here: level 5 reads a log in several files since
+// 7 Dec 2026, and switching the default on is left to the owner's word.)
 var DefaultLimit = 0
 
 var errLimit = errors.New("keeper: a limit is a whole number of records, at least 2, or 0 for a log that never rolls over")

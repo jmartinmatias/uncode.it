@@ -15,6 +15,7 @@
  * A tool is a function of one argument, the `args` given to `ask`, which must be plain data. It may
  * return a promise.
  */
+import { lstatSync } from 'node:fs';
 import { hash } from '../../level-0/hash/index';
 import { Chain, head } from '../../level-1/chain/index';
 import * as gate from '../../level-3/gate/index';
@@ -67,18 +68,155 @@ const callData = (q: gate.RequestInfo): CallData | null => {
   return typeof d === 'object' && d !== null && !Array.isArray(d) && typeof d.tool === 'string' ? d : null;
 };
 
-/** The story of every tool call in the log, oldest first, or of one asker's calls. For whoever
- *  reads the log without holding the tools: a reviewer, a report, another program. */
-export function history(path: string, rules: Rules, who?: string): Story[] {
-  const log = guard(() => keeper.load(path));
-  const out = new Map<string, Story>();
-  for (const q of guard(() => gate.requests(rules, log))) {
-    const d = callData(q);
-    if (d && (who === undefined || q.who === who)) {
-      out.set(q.id, { id: q.id, who: q.who, key: d.key ?? null, tool: d.tool, rule: q.rule, args: d.args ?? null, status: q.status, asked_at: q.when,
-        approved_by: [...q.approvals], denied_by: null, started_at: null, ended_at: null, result: null, reason: null, resolved_by: null });
+// ---- a log in several files (7 Dec 2026; SPEC.md, "A log in several files") ----
+// A keeper's log may go on in a new file. The newest file starts with a carry record that holds
+// every open request in full; of a finished one its id, its rule and how it ended; and, under who
+// asked and the key, every finished request that was asked with a key, with the number of the
+// file it ended in. So, from the newest file alone:
+//   the requests of a key   are those the carry record names under it, those it carries open,
+//                           and those asked in the newest file;
+//   where a request stands  is in the newest file, which the carry record makes enough.
+// What the carry record does not hold of a finished call (its args, when it started and ended,
+// its result) is read from the one older file the carry record names, and from the files before
+// that one only when the call was started in one file and ended in a later one.
+const ASKED = new Map<string, unknown>(); // the id of a finished request -> the data it was asked with (an id is a stamp: it names one request)
+/** Forget what this process has read of older files: what a new process knows. For tests. */
+export const forget = (): void => ASKED.clear();
+
+type Data = Record<string, unknown>;
+type Entry = { who?: unknown; when?: unknown; what?: unknown; rule?: unknown; detail?: Data };
+const isObject = (x: unknown): x is Data => typeof x === 'object' && x !== null && !Array.isArray(x);
+const own = (x: unknown, name: string): unknown => (isObject(x) && Object.prototype.hasOwnProperty.call(x, name) ? x[name] : undefined);
+const detailOf = (link: unknown): Data | null => {
+  const detail = own(own(link, 'entry'), 'detail');
+  return isObject(detail) ? detail : null;
+};
+/** The key a request was asked with, when its data is an object with a text `key`. */
+const keyOf = (data: unknown): string | null => {
+  const key = own(data, 'key');
+  return typeof key === 'string' ? key : null;
+};
+type Carry = gate.Carried & { file: number; from: string; keys: Record<string, Record<string, [string, number][]>> };
+const carried = (log: Chain): Carry | null => gate.carried(log) as Carry | null;
+const there = (file: string): boolean => { try { lstatSync(file); return true; } catch { return false; } };
+/** One request of a key: its id, the data it was asked with, and the number of the older file it ended in (null: it is in the newest file). */
+type Keyed = [id: string, data: Data, file: number | null];
+
+/** The requests `who` asked with this key in these records: [id, data], oldest first. */
+function keyedIn(links: Chain, who: string, key: string): [string, Data][] {
+  const out: [string, Data][] = [];
+  for (const link of links) {
+    const detail = detailOf(link);
+    if (!detail || detail.kind !== 'request' || !isObject(detail.data)) continue;
+    if (keyOf(detail.data) === key && (link.entry as Entry).who === who) out.push([link.seal, detail.data]);
+  }
+  return out;
+}
+
+/** The older file with this number. When the stamp it must end at is known (the file after it
+ *  names it), it is checked. While a roll-over is under way (inside the keeper's update, or after
+ *  a kill half way through one) the file before the new one still stands at the name of the log,
+ *  and `<log>.<number>` is not there yet or holds an earlier length: then the file at the name of
+ *  the log is the one. */
+function olderFile(real: string, number: number, stamp: string | null): Chain {
+  const name = `${real}.${number}`;
+  for (const file of stamp !== null ? [name, real] : [name]) {
+    if (!there(file)) continue;
+    let part: Chain;
+    try {
+      part = keeper.load(file, true);
+    } catch (e) {
+      if (e instanceof keeper.KeeperError && file === name && stamp !== null) continue;
+      throw e;
+    }
+    if (stamp === null || head(part) === stamp) {
+      const earlier = carried(part);
+      if ((earlier ? earlier.file : 0) !== number - 1) throw new keeper.KeeperError(`keeper: ${file} is not file ${number} of the log`);
+      return part;
     }
   }
+  if (!there(name)) throw new keeper.KeeperError(`keeper: ${name} is missing: the log goes on from it`);
+  throw new keeper.KeeperError(`keeper: ${name} does not end at the stamp the file after it names: it was changed, cut or replaced`);
+}
+
+/** The older file with this number, of the log whose newest file is `log`. The file just before
+ *  the newest must end at the stamp the carry record names; an older one is read as the keeper's
+ *  `find` reads it, by its name and its own head. */
+function fileOf(path: string, log: Chain, number: number): Chain {
+  const before = carried(log)!;
+  return olderFile(keeper.real(path), number, before.file === number ? before.from : null);
+}
+
+/** The request with this id as one file holds it: { data }, from its request record or from the
+ *  carry record that carried it in; null when the file does not hold it. */
+function held(part: Chain, id: string): { data: unknown } | null {
+  for (const link of part) {
+    const detail = detailOf(link);
+    if (link.seal === id && detail && detail.kind === 'request') return { data: detail.data ?? null };
+  }
+  for (const row of carried(part)?.open ?? []) if (row.id === id) return { data: row.data };
+  return null;
+}
+
+/** The data a finished request was asked with, read from the file the carry record says it ended
+ *  in. Read once for each process: a finished request does not change. */
+function asked(path: string, log: Chain, id: string, number: number): unknown {
+  if (ASKED.has(id)) return ASKED.get(id);
+  const found = held(fileOf(path, log, number), id);
+  if (found === null) throw new keeper.KeeperError(`keeper: ${keeper.real(path)}.${number} does not hold the request ${id.slice(0, 12)} the carry record names under a key`);
+  ASKED.set(id, found.data);
+  return found.data;
+}
+
+/** What the carry record of the newest file names under this asker and key: [[id, file], ...]. */
+function endedIn(log: Chain, who: string, key: string): [string, number][] {
+  const pairs = own(own(carried(log)?.keys, who), key);
+  return Array.isArray(pairs) ? [...(pairs as [string, number][])] : [];
+}
+
+/** Every request `who` asked with this key in the whole log: [id, data, the number of the older
+ *  file it ended in, or null when it is in the newest file]. `log` is the newest file. First
+ *  those that ended in older files, in the order they ended; then those carried open; then those
+ *  asked in the newest file. That is the order they were asked in whenever a later request of a
+ *  key did not end in an earlier file than an earlier one, which the toolbox never writes: it
+ *  asks again under a key only when the request before it has ended. */
+function withKey(path: string, log: Chain, who: string, key: string): Keyed[] {
+  const out: Keyed[] = endedIn(log, who, key).map(([id, number]) => [id, asked(path, log, id, number) as Data, number]);
+  for (const row of carried(log)?.open ?? []) if (row.who === who && keyOf(row.data) === key) out.push([row.id, row.data as Data, null]);
+  for (const [id, data] of keyedIn(log, who, key)) out.push([id, data, null]);
+  return out;
+}
+
+/** Where a request stands, read from the newest file alone: the status of one that is in it, how
+ *  one that finished in an older file ended (the carry record says), or null. */
+function standing(rules: Rules, log: Chain, id: string): gate.Status | null {
+  for (const q of gate.requests(rules, log)) if (q.id === id) return q.status;
+  for (const by of Object.values(carried(log)?.finished ?? {})) {
+    for (const [how, ids] of Object.entries(by)) if (ids.includes(id)) return how as gate.Status;
+  }
+  return null;
+}
+
+/** The stories of the tool calls in these files of one log, oldest first, by request id. A
+ *  request carried from one file to the next is told once, as it stands in the last of them. */
+function stories(rules: Rules, files: Chain[], who?: string): Map<string, Story> {
+  const out = new Map<string, Story>();
+  for (const log of files) {
+    for (const q of gate.requests(rules, log)) {
+      const d = callData(q);
+      if (!d || (who !== undefined && q.who !== who)) continue;
+      const kept = out.get(q.id);
+      out.set(q.id, { id: q.id, who: q.who, key: d.key ?? null, tool: d.tool, rule: q.rule, args: d.args ?? null, status: q.status, asked_at: q.when,
+        approved_by: [...q.approvals], denied_by: kept?.denied_by ?? null, started_at: kept?.started_at ?? null, ended_at: kept?.ended_at ?? null,
+        result: kept?.result ?? null, reason: kept?.reason ?? null, resolved_by: kept?.resolved_by ?? null });
+    }
+    tell(out, log);
+  }
+  return out;
+}
+
+/** Add to the stories what the records of one file say of them. */
+function tell(out: Map<string, Story>, log: Chain): void {
   for (const link of log) {
     const entry = link.entry as { who: string; when: string; detail?: { kind?: string; ref?: string; result?: unknown; reason?: string } };
     const detail = entry?.detail;
@@ -98,7 +236,14 @@ export function history(path: string, rules: Rules, who?: string): Story[] {
       if (reason.startsWith('resolved by ') && reason.includes(': ')) story.resolved_by = reason.slice('resolved by '.length).split(': ')[0];
     }
   }
-  return [...out.values()];
+}
+
+/** The story of every tool call in the log, oldest first, or of one asker's calls. For whoever
+ *  reads the log without holding the tools: a reviewer, a report, another program. Every file of
+ *  the log is read: this is the whole history. */
+export function history(path: string, rules: Rules, who?: string): Story[] {
+  const files = guard(() => keeper.parts(path));
+  return [...guard(() => stories(rules, files, who)).values()];
 }
 
 /** One thing that happened, in the order it was written (see timeline). */
@@ -109,7 +254,7 @@ export type TimelineItem = { when: string; who: string; kind: string; id: string
  *  asked (tool, key, rule), approved, denied, checked (passed), started, done (result), failed (reason),
  *  resolved (done or failed), moved (machine, event, state), request (what, rule). Added 29 Nov 2026. */
 export function timeline(path: string, rules: Rules): TimelineItem[] {
-  const log = guard(() => keeper.load(path));
+  const log = guard(() => keeper.parts(path)).flat(); // every file; a carry record tells nothing
   const calls = new Map<string, { tool: string; key: string | null }>();
   const moves = new Map<string, { machine: string; event: unknown }>();
   const out: TimelineItem[] = [];
@@ -178,8 +323,57 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     throw new ToolboxError(`toolbox: tool '${tool}' is refused now: ${typeof answer === 'string' && answer ? answer : 'its onlyIf says no'}`);
   };
   const mine = (q: gate.RequestInfo): boolean => { const d = callData(q); return q.who === who && d !== null && kept.has(d.tool); };
-  const own = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));
-  const storyOf = (id: string): Story => own().find((s) => s.id === id)!;
+  const all = (): Story[] => history(path, rules, who).filter((s) => kept.has(s.tool));
+  /** The newest file of the log (the whole log, when it is in one file). */
+  const newest = (): Chain => guard(() => keeper.load(path, true));
+  /** This toolbox's requests that are waiting, allowed or started, oldest first: every one of them is in the newest file. */
+  const open = (): gate.RequestInfo[] => guard(() => keeper.pending(path, rules)).filter(mine);
+  /** This toolbox's calls with the key in the whole log, oldest first. */
+  const keyedCalls = (log: Chain, key: string): Keyed[] =>
+    guard(() => withKey(path, log, who, key)).filter((c) => typeof own(c[1], 'tool') === 'string' && kept.has(c[1].tool as string));
+  const statusOf = (id: string): gate.Status => {
+    const log = newest();
+    const status = guard(() => standing(rules, log, id));
+    if (status === null) throw new ToolboxError(`toolbox: no request ${id.slice(0, 12)} in ${path}`);
+    return status;
+  };
+  /** The story of one request of this toolbox. It is read from the files that hold it. One that
+   *  is in the newest file and was not started is read from that file alone. One that ended in an
+   *  older file is read from that file, which the carry record names under its key; without a
+   *  key, by going back from the newest file. Either way the files before are read only as far
+   *  back as its start, or its request when it never started. */
+  const storyOf = (id: string, key: string | null = null): Story => {
+    const files = guard((): Chain[] => {
+      const log = keeper.load(path, true);
+      const before = carried(log);
+      const top = (before ? before.file : 0) + 1;
+      if (top === 1) return [log];
+      const real = keeper.real(path);
+      /** Whether this file says how the request began: its request, its start or its denial. */
+      const told = (part: Chain): boolean => part.some((link) => {
+        const detail = detailOf(link);
+        return detail !== null && ((detail.kind === 'request' && link.seal === id) || ((detail.kind === 'start' || detail.kind === 'denial') && detail.ref === id));
+      });
+      const rows = new Map(gate.requests(rules, log).map((q) => [q.id, q.status]));
+      if (rows.get(id) === 'waiting' || rows.get(id) === 'allowed') return [log]; // nothing was done to it yet, and who approved it is carried with it
+      let found = [log], number = top;
+      if (!rows.has(id) && key !== null) {
+        const ended = endedIn(log, who, key).filter(([one]) => one === id).map(([, n]) => n);
+        if (ended.length) { // it ended in an older file, and the carry record says which
+          found = [fileOf(path, log, ended[0])];
+          number = ended[0];
+        }
+      }
+      while (number > 1 && !told(found[0])) {
+        number -= 1;
+        found.unshift(olderFile(real, number, carried(found[0])!.from));
+      }
+      return found;
+    });
+    const story = guard(() => stories(rules, files, who)).get(id);
+    if (!story) throw new ToolboxError(`toolbox: no request ${id.slice(0, 12)} of this toolbox in ${path}`);
+    return story;
+  };
 
   const ask = (tool: string, args: unknown = null, key: string | null = null, at?: string): string => {
     if (!kept.has(tool)) throw new ToolboxError(`toolbox: no tool '${tool}'`);
@@ -194,19 +388,17 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     let id = '';
     guard(() => keeper.update(path, (log: Chain) => {
       if (key !== null) { // asked again inside the lock: another process may have asked meanwhile
-        for (const q of gate.requests(rules, log)) {
-          const d = callData(q);
-          if (q.who === who && d && d.key === key) {
-            if (d.tool !== tool || hash(d.args ?? null) !== fingerprint) throw new ToolboxError(`toolbox: the key '${key}' was already used for a different call`);
-            id = q.id; // the newest request with this key: a repeatable call may have been asked again
-          }
+        gate.requests(rules, log); // the file must check out before anything is read from it
+        for (const [found, was] of withKey(path, log, who, key)) {
+          if (own(was, 'tool') !== tool || hash(own(was, 'args') ?? null) !== fingerprint) throw new ToolboxError(`toolbox: the key '${key}' was already used for a different call`);
+          id = found; // the newest request with this key: a repeatable call may have been asked again
         }
         if (id) return log;
       }
       const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), data);
       id = head(next);
       return next;
-    }));
+    }, undefined, rules));
     return id;
   };
 
@@ -230,12 +422,13 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
   // same key, in one write. If someone else got there first, nothing is written.
   const askAgain = (id: string, tool: string, args: unknown, key: string, at?: string): string => {
     guard(() => keeper.update(path, (log: Chain) => {
-      const q = gate.requests(rules, log).find((r) => r.id === id)!;
-      if (q.status !== 'started' || running.has(path + '\n' + id) || keeper.running(path, id) === true) return log;
+      const q = gate.requests(rules, log).find((r) => r.id === id);
+      // (no such request in this file: it has ended, and an older file holds it)
+      if (q === undefined || q.status !== 'started' || running.has(path + '\n' + id) || keeper.running(path, id) === true) return log;
       refuseUnlessNow(tool);
       const when = keeper.now(log, at);
       return gate.request(rules, gate.fail(rules, log, id, when, LEFT_STARTED), who, tool, kept.get(tool)!.rule, when, q.data);
-    }));
+    }, undefined, rules));
     return ask(tool, args, key, at);
   };
 
@@ -255,47 +448,46 @@ export function toolbox(path: string, rules: Rules, who: string, tools: Record<s
     run,
     async call(tool, args = null, key = null, at) {
       let id = ask(tool, args, key, at);
-      if (key !== null && kept.get(tool)!.repeatable && storyOf(id).status === 'started') id = askAgain(id, tool, args, key, at);
-      if (storyOf(id).status === 'allowed') await runIfStillAllowed(id, at);
-      return storyOf(id);
+      if (key !== null && kept.get(tool)!.repeatable && statusOf(id) === 'started') id = askAgain(id, tool, args, key, at);
+      if (statusOf(id) === 'allowed') await runIfStillAllowed(id, at);
+      return storyOf(id, key); // with its key, the file a finished call ended in is known from the carry record
     },
     async runAllowed(limit = 2, at) {
-      const ids = own().filter((s) => s.status === 'allowed').map((s) => s.id);
+      const ids = open().filter((q) => q.status === 'allowed').map((q) => q.id);
       let next = 0;
       const lane = async (): Promise<void> => {
         while (next < ids.length) await runIfStillAllowed(ids[next++], at, true); // a tool whose onlyIf says no is left allowed, for later
       };
       await Promise.all(Array.from({ length: Math.min(whole(limit), ids.length) }, lane));
-      const stories = new Map(own().map((s) => [s.id, s]));
-      return ids.map((id) => stories.get(id)!);
+      return ids.map((id) => storyOf(id));
     },
-    history: own,
+    history: all,
     retry(key, at) {
-      const stories = typeof key === 'string' && key ? own().filter((s) => s.key === key) : [];
-      if (!stories.length) throw new ToolboxError(`toolbox: no call of this toolbox has the key '${key}'`);
-      const tool = stories[stories.length - 1].tool;
+      const calls = typeof key === 'string' && key ? keyedCalls(newest(), key) : [];
+      if (!calls.length) throw new ToolboxError(`toolbox: no call of this toolbox has the key '${key}'`);
+      const tool = calls[calls.length - 1][1].tool as string;
       if (!kept.get(tool)!.repeatable) throw new ToolboxError(`toolbox: tool '${tool}' is not repeatable: its failure is final`);
       let id = '';
       guard(() => keeper.update(path, (log: Chain) => {
-        const mine = gate.requests(rules, log).filter((q) => q.who === who && callData(q)?.key === key);
-        const last = mine[mine.length - 1];
-        if (last.status !== 'failed') throw new ToolboxError(`toolbox: the newest call with the key '${key}' is ${last.status}, not failed`);
-        const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), last.data);
+        const [last, data] = withKey(path, log, who, key).slice(-1)[0];
+        const status = standing(rules, log, last);
+        if (status !== 'failed') throw new ToolboxError(`toolbox: the newest call with the key '${key}' is ${status}, not failed`);
+        const next = gate.request(rules, log, who, tool, kept.get(tool)!.rule, keeper.now(log, at), data);
         id = head(next);
         return next;
-      }));
+      }, undefined, rules));
       return storyOf(id);
     },
     story(keyOrId) {
-      const all = own();
-      const byKey = all.filter((s) => s.key === keyOrId).slice(-1);
-      const found = byKey.length ? byKey : all.filter((s) => keyOrId !== '' && s.id.startsWith(keyOrId));
+      const keyed = typeof keyOrId === 'string' && keyOrId ? keyedCalls(newest(), keyOrId) : [];
+      if (keyed.length) return storyOf(keyed[keyed.length - 1][0], keyOrId);
+      const found = all().filter((s) => keyOrId !== '' && s.id.startsWith(keyOrId));
       if (found.length !== 1) throw new ToolboxError(`toolbox: ${found.length ? 'more than one' : 'no'} call of this toolbox has the key or id '${keyOrId}'`);
       return found[0];
     },
     // A call a live process on this machine is running right now is busy, not stuck (keeper.running).
-    stuck: () => own().filter((s) => s.status === 'started' && keeper.running(path, s.id) !== true),
+    stuck: () => open().filter((q) => q.status === 'started' && keeper.running(path, q.id) !== true).map((q) => storyOf(q.id)),
   };
 }
 
-export default { toolbox, history, timeline, ToolboxError };
+export default { toolbox, history, timeline, forget, ToolboxError };

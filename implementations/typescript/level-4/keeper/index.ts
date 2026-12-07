@@ -25,9 +25,9 @@ const OPEN = ['waiting', 'allowed', 'started'];
 
 /** How many records a file of a log may hold before the keeper goes on in a new file, for a log
  *  whose own file names no limit. null: such a log never rolls over. (7 Dec 2026: the owner's
- *  default is 1000. It is not switched on here, because the toolbox and the kept machine of level
- *  5 read the whole history from the one file, which a rolled log no longer gives them: see "A log
- *  in several files" in specs/level-4/keeper/SPEC.md.) */
+ *  default is 1000. It is not switched on here: level 5 reads a log in several files since that
+ *  day, and switching the default on is left to the owner's word. See "A log in several files"
+ *  in specs/level-4/keeper/SPEC.md.) */
 export const DEFAULT_LIMIT: number | null = null;
 
 const wrap = <T>(call: () => T): T => {
@@ -118,7 +118,7 @@ function writeAll(fd: number, text: string): void {
 /** The file a log path stands for. (6 Dec 2026: a log path that was a symbolic link was replaced
  *  by a regular file at the first save, and the file it pointed to was left behind with the old
  *  log. Now the link is followed once, here, and the real file is the one locked and written.) */
-function real(path: string): string {
+export function real(path: string): string {
   try {
     return lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
   } catch {
@@ -332,8 +332,10 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 // records in a carry record, are whole numbers as written: 2, not 2.0 and not 2e0. The Python and
 // Go keepers refuse the other spellings, the stamps do not tell them apart, and JavaScript reads
 // both as the same number: so the text of the file is asked. Which names were written with a
-// fraction or an exponent is kept here, by the object that holds them.
-const COUNTS = ['limit', 'file', 'records'];
+// fraction or an exponent is kept here, by the object that holds them. (7 Dec 2026, the second
+// form of the carry record) The same for the `steps` of a machine, and for a number in a list,
+// kept by the list under its place: the file of a pair [id, file] under a key.
+const COUNTS = ['limit', 'file', 'records', 'steps'];
 const notWhole = new WeakMap<object, Set<string>>();
 // No number with a fraction or an exponent anywhere in the text: the usual file, read the fast way.
 const HAS_FRACTION = /[0-9]\.[0-9]|[0-9][eE][+-]?[0-9]+(?:[\s,}\]]|$)/;
@@ -343,7 +345,7 @@ type Reviver = (this: unknown, key: string, value: unknown, context?: { source?:
 export function parse(text: string): unknown {
   if (!HAS_FRACTION.test(text)) return JSON.parse(text);
   return (JSON.parse as (text: string, reviver: Reviver) => unknown)(text, function (key, value, context) {
-    if (typeof value === 'number' && COUNTS.includes(key) && typeof context?.source === 'string' && !/^-?[0-9]+$/.test(context.source) && typeof this === 'object' && this !== null) {
+    if (typeof value === 'number' && (COUNTS.includes(key) || Array.isArray(this)) && typeof context?.source === 'string' && !/^-?[0-9]+$/.test(context.source) && typeof this === 'object' && this !== null) {
       if (!notWhole.has(this)) notWhole.set(this, new Set());
       notWhole.get(this)!.add(key);
     }
@@ -352,19 +354,62 @@ export function parse(text: string): unknown {
 }
 
 /** Whether holder[key] is a whole number, and was written as one in the file parse read it from. */
-export const whole = (holder: Record<string, unknown>, key: string): boolean =>
-  typeof holder[key] === 'number' && Number.isInteger(holder[key]) && !notWhole.get(holder)?.has(key);
+export const whole = (holder: Record<string, unknown> | unknown[], key: string): boolean => {
+  const n = (holder as Record<string, unknown>)[key];
+  return typeof n === 'number' && Number.isInteger(n) && !notWhole.get(holder)?.has(key);
+};
 
 /** What the keeper adds to the gate's part of a carry record. */
-interface Carry extends gate.CarryState { kind: 'carry'; file: number; from: string; records: number; slips: string[] }
+interface Carry extends gate.CarryState {
+  kind: 'carry'; file: number; from: string; records: number; slips: string[];
+  keys: Record<string, Record<string, [string, number][]>>;
+  machines: Record<string, Record<string, Machine>>;
+}
+/** A machine in a carry record: the id of its last step, the number of the file it is in, how many steps. */
+interface Machine { last: string; file: number; steps: number }
 
 /** Whether the detail of a carry record has the keeper's own fields; the gate judges the rest. */
 function carryOk(d: Record<string, unknown>): boolean {
   const taken = d.slips;
   return whole(d, 'file') && (d.file as number) >= 1 && gate.isId(d.from) && whole(d, 'records') && (d.records as number) >= (d.file as number)
     && Array.isArray(d.open) && d.open.every(isObject) && isObject(d.finished)
-    && Array.isArray(taken) && taken.every(gate.isId) && taken.every((x, i) => i === 0 || taken[i - 1] < x);
+    && Array.isArray(taken) && taken.every(gate.isId) && taken.every((x, i) => i === 0 || taken[i - 1] < x)
+    && keysOk(d.keys, d.file as number) && machinesOk(d.machines, d.file as number);
 }
+
+/** Whether holder[key] is the number of a file before the one a carry record with `file` = top starts. */
+const fileOk = (holder: Record<string, unknown> | unknown[], key: string, top: number): boolean =>
+  whole(holder, key) && ((holder as Record<string, number>)[key]) >= 1 && ((holder as Record<string, number>)[key]) <= top;
+
+/** {who: {key: [[id, file], ...]}}: no empty part, and the files of one key never go down. */
+function keysOk(keys: unknown, top: number): boolean {
+  if (!isObject(keys)) return false;
+  for (const [who, by] of Object.entries(keys)) {
+    if (!who || !isObject(by) || Object.keys(by).length === 0) return false;
+    for (const ended of Object.values(by)) {
+      if (!Array.isArray(ended) || ended.length === 0) return false;
+      if (!ended.every((pair) => Array.isArray(pair) && pair.length === 2 && gate.isId(pair[0]) && fileOk(pair, '1', top))) return false;
+      if (ended.some((pair, i) => i > 0 && ended[i - 1][1] > pair[1])) return false;
+    }
+  }
+  return true;
+}
+
+/** {who: {machine: {last, file, steps}}}: the id of the last step, its file, how many steps. */
+function machinesOk(machines: unknown, top: number): boolean {
+  if (!isObject(machines)) return false;
+  for (const [who, by] of Object.entries(machines)) {
+    if (!who || !isObject(by) || Object.keys(by).length === 0) return false;
+    for (const m of Object.values(by)) {
+      if (!isObject(m) || Object.keys(m).sort().join() !== 'file,last,steps' || !gate.isId(m.last)
+        || !fileOk(m, 'file', top) || !whole(m, 'steps') || (m.steps as number) < 1) return false;
+    }
+  }
+  return true;
+}
+
+export const FIRST_FORM = 'starts with a carry record of the first form, without "keys" and "machines": no released keeper wrote '
+  + 'that form, and this keeper does not read it';
 
 /** The detail of the carry record a file read by readFile starts with, or null. */
 const carriedBy = (log: Chain): Carry | null => gate.carried(log) as Carry | null;
@@ -400,6 +445,10 @@ function readFile(path: string): { log: Chain; limit: number | null } {
   }
   if (actual !== stored) throw new KeeperError(`keeper: ${path}: the log was cut or its head changed`);
   const before = gate.carried(log);
+  const has = (name: string): boolean => Object.prototype.hasOwnProperty.call(before, name);
+  // (7 Dec 2026) The carry record gained two fields the day it was made. A log rolled over by
+  // the form of that morning was never in a release: it is refused, by name.
+  if (rolled && before !== null && !has('keys') && !has('machines')) throw new KeeperError(`keeper: ${path} ${FIRST_FORM}`);
   if (rolled !== (before !== null) || (before !== null && !carryOk(before))) throw new KeeperError(`keeper: ${path} does not hold a log`);
   return { log, limit };
 }
@@ -430,21 +479,63 @@ function slipMade(who: unknown, what: unknown, rule: unknown, data: unknown): st
  *  full; of every finished request its id, under its rule and how it ended; and the ids of the
  *  slips whose requests are finished. Its time is the time of the last record before it. It is a
  *  function of the rules and of `old` alone, so a checker computes it again and compares.
- *  The names stand in the order the Python keeper writes them: the files are the same. */
+ *  The names stand in the order the Python keeper writes them: the files are the same.
+ *
+ *  (7 Dec 2026, the same day) Two more fields, so that the toolbox and the kept machine of level 5
+ *  read the newest file and at most one older file, where they read every older file once:
+ *    keys      {who: {key: [[id, file], ...]}}: the finished requests whose data is an object
+ *              with a text `key`, under who asked and that key, each with the number of the file
+ *              it ended in, in the order they ended;
+ *    machines  {who: {machine: {last, file, steps}}}: for the requests that are done and whose
+ *              data is an object with a text `machine`: the id of the last of them, the number
+ *              of the file it was done in, and how many there are.
+ *  Both are what the carry record of `old` held, and what the requests that ended in `old` add,
+ *  taken in the order gate.requests gives them: those carried into `old` first, then those
+ *  asked in it. They are built in maps, so that an asker or a key named like a part of every
+ *  object ("__proto__") is a name like any other. */
 function carry(rules: Rules, old: Chain): Chain {
   const before = carriedBy(old);
   const rows = wrap(() => gate.requests(rules, old));
   const state = wrap(() => gate.carryState(rules, old));
+  const number = (before ? before.file : 0) + 1;
   const taken = new Set<string>(before ? before.slips : []);
+  const under = <T>(by: Record<string, Record<string, T>> | undefined, copy: (x: T) => T): Map<string, Map<string, T>> =>
+    new Map(Object.entries(by ?? {}).map(([who, names]) => [who, new Map(Object.entries(names).map(([name, x]) => [name, copy(x)]))]));
+  const keys = under(before?.keys, (ended) => ended.map((pair) => [pair[0], pair[1]] as [string, number]));
+  const machines = under(before?.machines, (m) => ({ ...m }));
+  const at = <T>(all: Map<string, Map<string, T>>, who: string, name: string, fresh: () => T): T => {
+    if (!all.has(who)) all.set(who, new Map());
+    const by = all.get(who)!;
+    if (!by.has(name)) by.set(name, fresh());
+    return by.get(name)!;
+  };
   for (const row of rows) {
     if (OPEN.includes(row.status)) continue;
     const id = slipMade(row.who, row.what, row.rule, row.data);
     if (id) taken.add(id);
+    const data = row.data;
+    if (!isObject(data)) continue;
+    const own = (name: string): unknown => Object.prototype.hasOwnProperty.call(data, name) ? data[name] : undefined;
+    const key = own('key'), machine = own('machine'), who = row.who as string;
+    if (typeof key === 'string') at(keys, who, key, () => []).push([row.id, number]);
+    if (row.status === 'done' && typeof machine === 'string') {
+      const m = at(machines, who, machine, () => ({ steps: 0, last: '', file: 0 })); // the names in the order the Python keeper writes them
+      m.last = row.id; m.file = number; m.steps += 1;
+    }
   }
-  const detail: Carry = { kind: 'carry', file: (before ? before.file : 0) + 1, from: head(old),
-    records: (before ? before.records : 0) + old.length, open: state.open, finished: state.finished, slips: [...taken].sort() };
+  const plain = <T>(all: Map<string, Map<string, T>>): Record<string, Record<string, T>> => named([...all].map(([who, by]) => [who, named([...by])]));
+  const detail: Carry = { kind: 'carry', file: number, from: head(old),
+    records: (before ? before.records : 0) + old.length, open: state.open, finished: state.finished, slips: [...taken].sort(),
+    keys: plain(keys), machines: plain(machines) };
   const entry = wrap(() => make('keeper', 'carry', 'carry', (old[old.length - 1].entry as { when: string }).when, detail));
   return append([], entry);
+}
+
+/** An object of these names, each a name of its own ("__proto__" too, which a plain assignment would lose). */
+function named<T>(pairs: [string, T][]): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [name, value] of pairs) Object.defineProperty(out, name, { value, enumerable: true, writable: true, configurable: true });
+  return out;
 }
 
 /** Whether a and b are names of one file. */
@@ -573,6 +664,42 @@ function carryFault(rules: Rules, before: Chain, log: Chain): string {
   if (w.open.map((row) => row.id).join() !== g.open.map((row) => row.id).join()) return 'the carry record does not hold the open requests in their order';
   if (!same(w.slips, g.slips)) return 'the carry record does not hold the slips the file before it took';
   if (!same(w.records, g.records)) return 'the carry record does not count the records before it rightly';
+  if (!same(w.keys, g.keys)) {
+    // each request named under a key, with the file it is said to have ended in (the smallest, when it is named twice)
+    const keyed = (d: Carry): Map<string, number> => {
+      const out = new Map<string, number>();
+      for (const by of Object.values(d.keys)) {
+        for (const pairs of Object.values(by)) for (const [id, number] of pairs) out.set(id, Math.min(out.get(id) ?? number, number));
+      }
+      return out;
+    };
+    const wk = keyed(w), gk = keyed(g);
+    const first = (from: Map<string, number>, other: Map<string, number>): string | undefined => [...from.keys()].filter((id) => !other.has(id)).sort(byText)[0];
+    const added = first(gk, wk), left = first(wk, gk);
+    if (added !== undefined) return `the carry record names under a key a request the files before it do not show (${added.slice(0, 12)})`;
+    if (left !== undefined) return `the carry record leaves out a request asked with a key (${left.slice(0, 12)})`;
+    for (const id of [...wk.keys()].sort(byText)) {
+      if (gk.get(id) !== wk.get(id)) return `the carry record names another file than the one a request ended in (${id.slice(0, 12)}: ${gk.get(id)} for ${wk.get(id)})`;
+    }
+    return 'the carry record does not hold the keys of the files before it';
+  }
+  if (!same(w.machines, g.machines)) {
+    type At = [string, string, Machine];
+    const moved = (d: Carry): At[] =>
+      Object.entries(d.machines).flatMap(([who, by]) => Object.entries(by).map(([name, m]): At => [who, name, m])).sort((a, b) => byText(a[0], b[0]) || byText(a[1], b[1]));
+    const wm = moved(w), gm = moved(g);
+    const find = (all: At[], at: At): Machine | undefined => all.find((x) => x[0] === at[0] && x[1] === at[1])?.[2];
+    for (const at of wm) {
+      const want = at[2], got = find(gm, at);
+      if (got === undefined) return `the carry record leaves out a machine of the files before it (last step ${want.last.slice(0, 12)})`;
+      if (got.last !== want.last) return `the carry record names a last step of a machine that is not its last (${got.last.slice(0, 12)} for ${want.last.slice(0, 12)})`;
+      if (got.file !== want.file) return `the carry record names another file than the one the last step of a machine is in (${want.last.slice(0, 12)}: ${got.file} for ${want.file})`;
+      if (got.steps !== want.steps) return `the carry record does not count the steps of a machine rightly (${want.last.slice(0, 12)}: ${got.steps} for ${want.steps})`;
+    }
+    for (const at of gm) {
+      if (find(wm, at) === undefined) return `the carry record holds a machine the files before it do not (last step ${at[2].last.slice(0, 12)})`;
+    }
+  }
   return 'the carry record is not the one the file before it gives';
 }
 

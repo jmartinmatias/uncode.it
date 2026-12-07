@@ -92,7 +92,7 @@ A rule's `approval` and `check`, when given, must be true or false. Anything els
 rules are typed and cannot hold such a value). `needs` keeps its rule, that anything which is not
 a whole number above one means one; Python now reads `2.0` as 2, as TypeScript does.
 
-### A log that starts with a carry record (7 Dec 2026, Python only so far)
+### A log that starts with a carry record (7 Dec 2026)
 The keeper (level 4) may go on in a new file once its log is long
 (`specs/level-4/keeper/SPEC.md`, "A log in several files"). The first record of such a file is a
 carry record: what the gate had read from all the files before it. The gate was changed for this,
@@ -126,7 +126,7 @@ because the gate alone replays a log and so the gate alone can start from a stat
 The rules are proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`):
 with who asked and who approved forgotten for every finished request, every record is answered as
 before, with the same reason. The model has no checks, no signatures and no lists of approvers.
-TypeScript and Go do not know a carry record yet: to them it is "not a gate record".
+The TypeScript and Go gates read a carry record too (7 Dec 2026, later the same day; this line said they did not).
 
 Rust and lunna (7 Dec 2026): both gates take their state from a carry record that stands first,
 refuse one that is not well formed or not first, give the carried open requests first in

@@ -23,9 +23,9 @@ have rolled. At the end of each case the carry record is looked at too (7 Dec 20
 it counts for the machine, with the steps done in the newest file, must be the steps the
 definition accepted; its last step must be a step done in the file it names; and a kept machine
 loaded afresh, which knows nothing but the files, must stand in the same state with the same
-context. Python and Go are compared here (Go since 7 Dec 2026, through scripts/machine_diff_go,
-which checks its carry record itself): the TypeScript kept machine refuses a rolled
-log. To switch one on, give it a runner of these cases and add it to ROLLERS.
+context. Python, TypeScript and Go are compared here (Go through scripts/machine_diff_go, which
+checks its carry record itself; TypeScript through scripts/machine_diff_ts.ts). The Rust and
+lunna models know no log in several files.
 
 Go runs the entry step of the starting state when a machine is made; TypeScript and Python do not
 (SPEC: "still different between languages"). So Go is compared with the definition started after
@@ -152,7 +152,7 @@ def run_python_roll(cases, limits, work):
     return kept
 
 
-ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
+ROLLERS = {"python": run_python_roll}  # TypeScript and Go are added below when they are there
 
 
 def run_go_roll(cases, limits, work):
@@ -219,6 +219,20 @@ def run_other(cases, cmd, cwd, work):
         sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
     got = json.loads(out.stdout)
     return got["plain"], got["kept"]
+
+
+def run_typescript_roll(cases, limits, work):
+    """TypeScript on a log in several files (7 Dec 2026): scripts/machine_diff_ts.ts, given the limits,
+    runs the cases as run_python_roll does and ends each as it does."""
+    cmd = ["npx", "tsx", os.path.join(ROOT, "scripts", "machine_diff_ts.ts")]
+    out = subprocess.run(cmd, cwd=ROOT, input=json.dumps({"work": work, "cases": cases, "limits": limits}), capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
+    return json.loads(out.stdout)["kept"]
+
+
+if shutil.which("node"):
+    ROLLERS["typescript"] = run_typescript_roll
 
 
 def main():

@@ -157,7 +157,7 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
   approval) is signed at the keeper's end.
 - **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
-  several files" below; Python only so far, and not for a log a toolbox or a kept machine uses).
+  several files" below; in Python, TypeScript and Go, and also for a log a toolbox or a kept machine uses).
   What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:
@@ -188,9 +188,9 @@ The `ingest` command prints one line for each slip taken, refused or skipped, an
 Every call loads, checks and rewrites the whole file, so a call costs time that grows with the
 log (`reports/measurements/2026-12-07.md`: 0.38 s for one request at 10 000 records in Python).
 The owner decided on 7 Dec 2026 that a keeper goes on in a new file once its log is long. This
-section is that design. It is in the Python keeper, the Python gate and the Python checker.
-TypeScript, Go and their checkers do not have it yet and refuse such a log (see "A keeper from
-before this change").
+section is that design. It is in the keepers, gates and checkers of Python, TypeScript and Go
+(all three since 7 Dec 2026; this paragraph first said Python alone). Rust and lunna have the
+gate and a model of the keeper that touches no file.
 
 ### The limit, and where it is kept
 A log rolls over when its file names a limit and holds that many records. The limit is a third
@@ -210,16 +210,14 @@ name in the file of the log, beside `log` and `head`: `{"log": [...], "head": ".
 - A TypeScript or Go keeper that saves the log writes `log` and `head` and drops the limit. The log
   then stops rolling over until the limit is set again; nothing else follows.
 
-**The default is not switched on.** The owner's default is 1 000 records. In this phase a log
-whose file names no limit never rolls over (`DEFAULT_LIMIT = None` in the Python keeper), for one
-reason found while reading the code: the toolbox and the kept machine of level 5 read the whole
-history from the one file (`keeper.load`, and the log handed to the change of `keeper.update`).
-The toolbox finds an earlier call with the same key that way, and the kept machine every move
-it made. After a roll-over those are in an older file, and a toolbox would run a finished call
-of the same key a second time. So, until level 5 reads a log in several files: a log rolls over
-only where someone set a limit, and the plain `load` and `update` refuse a rolled log (below), so
-that the toolbox and the kept machine stop with an error on such a log and do not misread it.
-Do not set a limit on a log that a toolbox or a kept machine uses.
+**The default is not switched on.** The owner's default is 1 000 records. A log whose file names
+no limit never rolls over (`DEFAULT_LIMIT = None` in the Python keeper, 0 in TypeScript and Go).
+The first reason is gone: the toolbox and the kept machine of level 5 read the whole history
+from the one file, and since 7 Dec 2026 they read a log in several files in Python, TypeScript
+and Go (their SPECs, "A log in several files"). What is left is the owner's word: switching the
+default on changes every log that names no limit, and that has not been decided. The plain
+`load` and `update` still refuse a rolled log, so that code written for one file stops with an
+error on such a log and does not misread it.
 
 ### The files
 The newest file has the name of the log. The older files stand beside it: `<log>.1` is the
@@ -277,13 +275,13 @@ The carry record is a function of the rules and of the file before it, and of no
 same file and rules give the same carry record, to the stamp. That is what lets a checker
 compute it again.
 
-### The keys and the machines (7 Dec 2026, Python and Go)
+### The keys and the machines (7 Dec 2026, Python, Go and TypeScript)
 Until this change the toolbox and the kept machine of level 5 read every older file once in each
 process, to find the calls of a key and the steps of a machine. With these two fields the first
 call of a process reads the newest file and at most the older file a field names (see their
 specs for the counts).
 
-How they are computed, in both languages, from the rules and the file before (`old`):
+How they are computed, in the three languages, from the rules and the file before (`old`):
 
 1. The number of the file before: `number` = the `file` of the carry record of `old`, plus 1; 1
    when `old` has no carry record.
@@ -327,7 +325,7 @@ is not well formed is not read: "keeper: <path> does not hold a log".
   records without `keys` and `machines`. No release wrote that form. This keeper does not read
   it and does not convert it: "keeper: <path> starts with a carry record of the first form,
   without "keys" and "machines": no released keeper wrote that form, and this keeper does not
-  read it". Python and Go say the same words. A carry record with one of the two fields and not
+  read it". Python, Go and TypeScript say the same words. A carry record with one of the two fields and not
   the other is not well formed ("does not hold a log").
 
 **Rust and lunna (7 Dec 2026).** Neither has a file keeper, so neither writes a carry record or
@@ -558,7 +556,7 @@ they are.
   not show, leaves one out, drops an open request, alters one, holds one nobody asked, names
   slips that were not taken, or counts the records wrongly;
 - then compare `keys` and `machines` with the ones computed, and say which is wrong, in these
-  words, the same in Python and Go, each followed by " (in <file>)":
+  words, the same in Python, Go and TypeScript, each followed by " (in <file>)":
 
 | What is wrong | The words |
 |---|---|
@@ -608,9 +606,6 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
   of the file before it, with a walk back through the older files for an id it does not know,
   would not grow; it was not built, because every refusal of an unknown id would then read every
   file.
-- **TypeScript, Go and their checkers refuse a rolled log.** `verify.sh` runs three checkers and
-  wants them to agree, so for a rolled log it answers "refused by typescript, go" until they are
-  changed. The Python checker alone accepts it: `python3 verify/verify.py <log> <rules>`.
 - **The older files are trusted by a writer** once the newest file holds; only `audit` reads them.
   A missing older file is found by `requests`, `find` (for a request in it) and `audit`, not by a write.
 - **Nothing removes or packs older files.** They are needed to check the log.
@@ -619,7 +614,7 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
 ### TypeScript (phase 2, 7 Dec 2026)
 The TypeScript keeper, the TypeScript gate and the TypeScript checker (`verify/verify.ts`) have
 this section since phase 2. Where a sentence above says "Python only" or "TypeScript ... refuse",
-this paragraph is the newer one for TypeScript; Go is as described above until its own port.
+this paragraph is the newer one for TypeScript. Go has it too (`rolled.go`).
 
 - The names: `init(path, limit?)`, `openLog(path, limit?)`, `setLimit(path, limit)` (`null` takes
   it away), `parts(path)`, `load(path, rolled = false)`, `save(path, log, limit?)`,
@@ -631,8 +626,20 @@ this paragraph is the newer one for TypeScript; Go is as described above until i
   (`implementations/typescript/level-4/keeper/rollover.cases.ts`).
 - The TypeScript checker follows the links, computes every carry record again, and refuses what
   the Python checker refuses, in the same words; `verify/selftest.py` holds both to that.
+- **The second form of the carry record** (the same day, after Python and Go): the TypeScript
+  keeper writes `keys` and `machines` as "The keys and the machines" says, refuses a carry
+  record whose two fields are not well formed, refuses the first form by name, and its `audit`
+  computes both fields again and names what is wrong in the words of the table under
+  "Checking". A machine is written with its names in the order Python writes them (`steps`,
+  `last`, `file`), so the files stay the same to the byte. The cases of the cross-language test
+  now ask every request with a key and as a step of a machine, and `verify/selftest.py` forges
+  the two fields in 16 ways and wants the TypeScript and Python checkers to refuse alike, with
+  the words asked for. An asker, a key or a machine named `__proto__`, `constructor` or
+  `toString` is a name like any other (tested: a plain JavaScript assignment under `__proto__`
+  writes nothing).
 - **A count is a whole number as written.** The limit of a file, and `file` and `records` of a
-  carry record, are taken only when written as whole numbers: `2`, not `2.0` or `2e0`, though
+  carry record, and since the second form the file of a pair under `keys`, and `file` and
+  `steps` of a machine, are taken only when written as whole numbers: `2`, not `2.0` or `2e0`, though
   both seal alike. Python refuses the other spellings by the kind of the number. JavaScript has
   one kind of number, so the TypeScript keeper asks the text of the file (`parse` and `whole` in
   the keeper; the checker uses them too): "does not hold a log" for the carry record, "cannot
@@ -644,7 +651,14 @@ this paragraph is the newer one for TypeScript; Go is as described above until i
      stands first under `finished` in a file TypeScript writes, and where it first came in one
      Python writes. The stamps are the same and each keeper reads and checks the other's file;
      the order of those names in the file differs. The same was already true of such names in `data`.
+     Since the second form it is also true of an asker, a key or a machine named so: of the keys
+     `"b"` and `"7"`, asked in that order, Python writes `b` first and TypeScript `7` (tested:
+     the files differ in that order alone, the stamps are the same, both checkers accept both).
   2. The sentence of the refusal names the call of the language: `load(path, true)`.
+- The TypeScript toolbox and kept machine (level 5) read and write a log in several files since
+  the second form (their SPECs, "TypeScript" under "A log in several files"). For them the
+  keeper now also gives `real(path)`, the file a log path stands for; it was there before and
+  was not given out.
 - Not ported: the command (`init --limit`), which only Python has.
 
 ### Rules proved (7 Dec 2026)
@@ -764,6 +778,20 @@ looked at). In each model: a failed (Rust) or denied (lunna) request not named b
 (tests, and 2 and 7 of 20 cases of the comparison); every request said to have ended in the
 first file (tests, 9 of 20 cases each); the facts carried into a file dropped (tests, 9 of 20
 cases each); `r_checks` believing the facts of a carry, and `r_true` believing them (tests).
+
+**TypeScript (7 Dec 2026, later).** The TypeScript keeper writes the second form and its runner
+of these cases (`scripts/keeper_diff_roll_ts.ts`) reports the keys and the machines of the last
+carry record as the Python runner does: 200 cases, 4 278 records, 635 roll-overs, all the same
+as the definition. Eleven faults were planted in the TypeScript keeper, one at a time, and its
+tests caught each: a step that failed counted as a step (3 tests; this comparison, 7 of 33
+cases); the keys of the carry record before not copied (38 tests; 9 of 33 cases; 14 cases of
+`verify/selftest.py`); a file written `1.0` taken as a count (1 test; 2 cases of the selftest);
+the machines of a carry record believed (6 tests; 5 cases of the selftest); the keys believed (8
+tests; 5 cases); the first form read as a record without keys (1 test; 1 case); the names of a
+machine written in another order than Python writes them (the 2 tests that compare the bytes);
+the file of a key one too small (38 tests; 12 of 33 cases; 9 cases of the selftest); the key of
+a request still open named (3 tests; 17 of 33 cases); the files of a key allowed to go down (1
+test); a name such as `__proto__` set by plain assignment (1 test).
 
 ## Why It Exists
 The first real use of the gate needed about 250 lines to store the log, find a request and handle

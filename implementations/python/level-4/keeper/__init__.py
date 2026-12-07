@@ -48,9 +48,9 @@ OPEN = ("waiting", "allowed", "started")
 
 # How many records a file of a log may hold before the keeper goes on in a new file, for a log
 # whose own file names no limit. None: such a log never rolls over. (7 Dec 2026: the owner's
-# default is 1000. It is not switched on here, because the toolbox and the kept machine of
-# level 5 read the whole history from the one file, which a rolled log no longer gives them:
-# see "A log in several files" in specs/level-4/keeper/SPEC.md.)
+# default is 1000. It is not switched on here: level 5 reads a log in several files since that
+# day, and switching the default on is left to the owner's word. See "A log in several files"
+# in specs/level-4/keeper/SPEC.md.)
 DEFAULT_LIMIT = None
 
 

@@ -30,10 +30,9 @@ definition answers a rolled log as it answers one file, so the answers wanted ar
 keys of the carry record are looked at too (7 Dec 2026): under the asker and the key it must name
 exactly the calls of that key that ended in the files before the newest, each with a file the
 call's last record is in, and a toolbox loaded afresh, which knows nothing but the files, must
-tell the same calls with the same endings. Python and Go are compared here (Go since 7 Dec 2026,
-through scripts/toolbox_diff_go, which looks at the keys of its carry record itself):
-the TypeScript toolbox refuses a rolled log. To switch one on, give it a runner of these
-cases (a case then has a "limit") and add it to ROLLERS.
+tell the same calls with the same endings. Python, TypeScript and Go are compared here (Go through
+scripts/toolbox_diff_go, which looks at the keys of its carry record itself; TypeScript through
+scripts/toolbox_diff_ts.ts). The Rust and lunna models know no log in several files.
 """
 import json
 import os
@@ -210,7 +209,7 @@ def run_python_roll(cases, work):
     return run_python(cases, work, rolled=True)
 
 
-ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
+ROLLERS = {"python": run_python_roll}  # TypeScript and Go are added below when they are there
 
 
 def run_go_roll(cases, work):
@@ -228,6 +227,12 @@ def run_other(cases, cmd, cwd, work):
     if out.returncode != 0:
         sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
     return json.loads(out.stdout)
+
+
+# TypeScript on a log in several files (7 Dec 2026): the same runner, which runs a case that has a
+# "limit" on a log that rolls over and ends it with what run_python(rolled=True) ends it with.
+if shutil.which("node"):
+    ROLLERS["typescript"] = lambda cases, work: run_other(cases, ["npx", "tsx", os.path.join(ROOT, "scripts", "toolbox_diff_ts.ts")], ROOT, work)
 
 
 def main():
