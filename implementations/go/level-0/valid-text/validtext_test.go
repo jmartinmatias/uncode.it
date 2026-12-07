@@ -166,19 +166,98 @@ func nested(depth int, leaf any) any {
 	return v
 }
 
-func TestValidValueLooksMaxDepthDown(t *testing.T) {
-	if ValidValue(nested(MaxDepth, "\xff")) {
-		t.Error("text MaxDepth levels down was not looked at")
+func nestedObjects(depth int, leaf any) any {
+	v := leaf
+	for i := 0; i < depth; i++ {
+		v = map[string]any{"k": v}
 	}
-	if !ValidValue(nested(MaxDepth+1, "\xff")) { // valid_text_value_limit_can_miss
-		t.Error("text below MaxDepth was looked at")
+	return v
+}
+
+// S7. Until 7 Dec 2026 this test said that text 1001 levels down was not looked at and the value
+// taken as valid (valid_text_value_limit_can_miss), and that a value that holds itself ended as
+// valid. Both are now refused: nothing that is not valid is accepted because it lies deep.
+func TestWithinTheLimitTheCheckIsExact(t *testing.T) { // valid_text_value_checked_exact_within
+	if MaxDepth != 200 {
+		t.Fatalf("MaxDepth is %d", MaxDepth)
 	}
-	if !ValidValue(nested(MaxDepth+50, "a")) { // valid_text_value_limit_accepts_valid
-		t.Error("a valid deep value was refused")
+	for _, nest := range []func(int, any) any{nested, nestedObjects} {
+		for _, depth := range []int{0, 1, MaxDepth - 1, MaxDepth} {
+			if TooDeep(nest(depth, "a"), MaxDepth) || !ValidValue(nest(depth, "a")) || !ValidValue(nest(depth, 1)) {
+				t.Errorf("a valid value %d deep was refused", depth)
+			}
+			if ValidValue(nest(depth, "\xff")) {
+				t.Errorf("text %d levels down was not looked at", depth)
+			}
+		}
+	}
+	if ValidValue(nested(MaxDepth-1, map[string]any{"k\xff": 1})) {
+		t.Error("a key at the very bottom was not looked at")
+	}
+}
+
+func TestBeyondTheLimitTheValueIsRefused(t *testing.T) { // valid_text_value_too_deep_refused, valid_text_value_checked_cannot_miss
+	for _, nest := range []func(int, any) any{nested, nestedObjects} {
+		for _, depth := range []int{MaxDepth + 1, MaxDepth + 2, 1001, 100_000} {
+			for _, leaf := range []any{"a", "\xff", 1, nil} {
+				if !TooDeep(nest(depth, leaf), MaxDepth) || ValidValue(nest(depth, leaf)) {
+					t.Errorf("a value %d deep with %q at the bottom was taken", depth, leaf)
+				}
+			}
+		}
+	}
+	if !TooDeep(nested(MaxDepth, []any{}), MaxDepth) || TooDeep(nested(MaxDepth-1, []any{}), MaxDepth) {
+		t.Error("an empty list does not count as a level")
+	}
+	if !TooDeep([]any{"\xff", nested(MaxDepth+1, "a")}, MaxDepth) || !TooDeep([]any{nested(MaxDepth+1, "a"), "\xff"}, MaxDepth) {
+		t.Error("too deep must not depend on what else the value holds")
 	}
 	loop := []any{"a", nil}
 	loop[1] = loop
-	if !ValidValue(loop) {
-		t.Error("a value that holds itself did not end as valid")
+	held := map[string]any{"a": 1}
+	held["self"] = held
+	if !TooDeep(loop, MaxDepth) || ValidValue(loop) || !TooDeep(held, MaxDepth) || ValidValue(held) {
+		t.Error("a value that holds itself was not too deep")
+	}
+}
+
+func TestTheLimitCanBeGiven(t *testing.T) {
+	l := func(items ...any) any { return items }
+	if TooDeep("a", 0) || !TooDeep(l(), 0) || TooDeep(l(l()), 2) || !TooDeep(l(l(l())), 2) {
+		t.Error("TooDeep with a limit of the caller's own")
+	}
+	if TooDeep(l(1, l(2, l(3)), map[string]any{"k": l(4)}), 3) || !TooDeep(l(1, l(2, l(3)), map[string]any{"k": l(l(4))}), 3) {
+		t.Error("TooDeep takes the deepest branch")
+	}
+	if !ValidValueWithin(l(l("a")), 2) || ValidValueWithin(l(l(l("a"))), 2) || ValidValueWithin(l(l("\xff")), 2) {
+		t.Error("ValidValueWithin")
+	}
+}
+
+func TestAValueThatIsWideOrSharedDoesNotTakeLong(t *testing.T) {
+	var v, bad, deep any = []any{"a"}, []any{"\xff"}, "a"
+	for i := 0; i < 60; i++ { // 2 to the 60 paths to the bottom, and 61 lists
+		v, bad = []any{v, v}, []any{bad, bad}
+	}
+	for i := 0; i < MaxDepth+1; i++ {
+		deep = []any{deep, deep}
+	}
+	if TooDeep(v, MaxDepth) || !ValidValue(v) || ValidValue(bad) || !TooDeep(deep, MaxDepth) || ValidValue(deep) {
+		t.Error("a list used twice at every level")
+	}
+	// a list reached first near the top and then again deeper down is counted at its deepest
+	shared := nested(MaxDepth-3, "a")
+	l := func(items ...any) any { return items }
+	if TooDeep(l(shared, l(l(shared))), MaxDepth) || !TooDeep(l(shared, l(l(l(l(shared))))), MaxDepth) || !TooDeep(l(l(l(l(l(shared)))), shared), MaxDepth) {
+		t.Error("a shared list is counted at its deepest")
+	}
+	// two lists that begin at the same place in memory are two lists
+	long := []any{"a", "\xff"}
+	if ValidValue([]any{long[:1], long}) || ValidValue([]any{long, long[:1]}) || !ValidValue([]any{long[:1], long[:1]}) {
+		t.Error("a list and a longer one that begins at the same place")
+	}
+	wide := make([]any, 200_000)
+	if !ValidValue(wide) || ValidValue(append(wide, "\xff")) {
+		t.Error("a wide list")
 	}
 }

@@ -181,3 +181,54 @@ def test_lunna_refuses_text_that_is_not_valid_unicode_too():
     assert run("is_record(%s)" % bad) == "false"
     assert run('try(() => add(demo, %s), m => m)' % bad) == '"record: not a record"'
     assert run("check(append(demo, %s)).reason" % bad) == '"not a record"'
+
+
+# ---- how deep the detail may be (7 Dec 2026) ----
+def nested(depth, leaf="a", obj=False):
+    v = leaf
+    for _ in range(depth):
+        v = {"k": v} if obj else [v]
+    return v
+
+
+DEEPEST = r.MAX_DETAIL_DEPTH
+
+
+def test_detail_up_to_the_limit_is_recorded_and_checks_out():
+    assert DEEPEST == 198
+    for obj in (False, True):
+        for depth in (DEEPEST - 1, DEEPEST):
+            rec = r.make("a", "x", "r", T5, nested(depth, obj=obj))
+            log = r.add(DEMO, rec)
+            assert r.is_record(rec) and r.check(log) == {"ok": True, "at": -1, "reason": ""}
+            assert r.by(log, "detail", nested(depth, obj=obj)) == [rec]
+            with pytest.raises(ValueError, match="not valid Unicode"):
+                r.make("a", "x", "r", T5, nested(depth, LONE, obj))
+            assert not r.is_record({**rec, "detail": nested(depth, LONE, obj)})
+    # shared vector: the same in TypeScript and Go
+    assert chain.head(r.add((), r.make("a", "x", "r", T0, nested(DEEPEST)))) == "ec4769db9ef80c12d7b6f5a9cc9c9b8fe2db5c0dcf5e1a8eb683cf2cf58532d7"
+
+
+@pytest.mark.parametrize("depth", [199, 200, 201, 480, 600, 1001, 100_000])
+def test_detail_deeper_than_the_limit_is_refused(depth):
+    # 7 Dec 2026: Python stopped with a bare RecursionError on valid detail about 490 levels deep,
+    # and Go took text that is not valid when it lay more than 1000 levels down
+    for obj in (False, True):
+        for leaf in ("a", LONE, 1):
+            with pytest.raises(ValueError, match="record: detail nested deeper than 198 lists and objects"):
+                r.make("a", "x", "r", T5, nested(depth, leaf, obj))
+            x = {"who": "a", "what": "x", "rule": "r", "when": T5, "detail": nested(depth, leaf, obj)}
+            assert not r.is_record(x)
+            with pytest.raises(ValueError, match="not a record"):
+                r.add(DEMO, x)
+            log = chain.append(DEMO, x) if depth <= 198 else DEMO + ({"entry": x, "prev": chain.head(DEMO), "seal": "0" * 64},)
+            assert r.check(log)["ok"] is False and r.check(log)["at"] == 3
+            assert r.receipt(log)["records"] == 3 and r.by(log, "who", "a") == []
+
+
+def test_detail_that_holds_itself_is_refused():
+    loop = ["a"]
+    loop.append(loop)
+    with pytest.raises(ValueError, match="nested deeper than 198"):
+        r.make("a", "x", "r", T5, loop)
+    assert not r.is_record({"who": "a", "what": "x", "rule": "r", "when": T5, "detail": loop})
