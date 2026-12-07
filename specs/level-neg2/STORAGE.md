@@ -30,6 +30,9 @@ Each of these saves in four steps:
 3. Rename the temporary file to the name. (A new log and a new key file are linked to the name instead, which fails when the name is taken.)
 4. Sync the folder.
 
+A new inbox is a folder and not a file: it is made, and then the folder above it is synced, which
+is step 4 alone (see "A folder made a moment ago").
+
 ## A folder sync that fails (the rule, 8 Dec 2026)
 
 Step 4 can fail. Until 8 Dec 2026 the keeper and nolo dropped every failure of it, and the save
@@ -68,6 +71,8 @@ not known to survive a power cut". What each caller does with it:
 | keeper `ingest`, taking a slip | the error is raised and the slip's file stays. The next `ingest` finds the slip in the log, counts it as known and removes the file |
 | keeper `ingest`, writing a refused note | the slip's file stays and is listed under `skipped`; the next `ingest` writes the note again |
 | keeper `submit` | the error is raised; the slip is in the inbox |
+| keeper `submit`, after making a missing inbox | the error is raised and no slip is written; the new inbox stays, empty |
+| keeper and nolo `keygen` | the new key file is removed and the error says no key was made ("cannot make a key at ..."): nobody had seen its public key |
 | keeper `init`, `open_log` | the error is raised; the empty log is at the name |
 | nolo, saving "started" before a command of an effect | the command is not run; the lock file says started, and a person resolves it |
 | nolo, saving the outcome of an effect | the error says the command ran and its outcome is in the lock file |
@@ -75,7 +80,7 @@ not known to survive a power cut". What each caller does with it:
 | nolo `format`, `edit` | the error is printed and the command ends with code 1; the source holds the new text, and `edit` has not checked it against the laws |
 
 In the model a save whose folder sync failed is a program that ran the first three steps and
-stopped: it has not returned. Two theorems say what the error says, and a third what can mend it.
+stopped: it has not returned. One theorem says what the error says, and a second what can mend it.
 
 | Rule | Lean |
 |---|---|

@@ -439,8 +439,8 @@ taken, so a key file that exists is never replaced, as before; the mode is 0600,
 the folder sync fails (under the rule above) the new key file is removed and `keygen` raises
 "cannot make a key at ...": nobody had seen the public key, so nothing is left half made.
 Two things this changes: the folder of the key file must allow hard links, as the folder of a log
-already must; and a `keygen` killed between the link and the removal of its own file leaves that
-file, holding the secret with mode 0600, beside the key file.
+already must; and a `keygen` killed before it removed its own file leaves that file, holding the
+secret with mode 0600, beside the key file or with no key file made.
 
 **A new inbox is put on disk.** `submit` makes the inbox when it is missing. It synced the inbox
 after writing the slip and not the folder above the inbox, so a power cut could take the first
