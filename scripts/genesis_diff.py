@@ -7,10 +7,12 @@ the gaps, each once and none of them a common word, or "domain-core" when there 
 no subsystem, or a spawn past the limit, is refused; the status adds up what was spawned) are about
 `Uncode.L7`'s `gnAnalyze`, `gnInitial` and `gnSpawn`. This runs those definitions, through Lean's
 interpreter (proofs/lean/diff/GenesisDiff.lean), beside the genesis in Python, TypeScript and Go,
-on random specs, and compares every answer. Not a proof that the code is right: a check that they
-agree.
+on random specs, and compares every answer. The Rust and lunna genesis are models of the analysis
+(pure functions; words are numbers, as in the Lean model): they answer every operation of every
+case. How the text of a spec is cut into words (capitals, commas, too short a section) is not theirs
+to answer: they are given the words. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/genesis_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/genesis_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import asyncio
 import importlib.util
@@ -19,7 +21,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -138,6 +140,46 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def run_models(cases):
+    """The Rust and lunna genesis are models of the analysis: a spec is its words as numbers (0 to
+    3 the common words, 999 "domain-core"), as the Lean driver reads it, not a text to cut."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level7", "genesis_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_genesis", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-7", "genesis.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    nums = lambda xs: ".".join("dc" if x == 999 else str(x) for x in xs) or "-"
+
+    def show(a):
+        return "%s %d/%d %d %s" % (",".join(nums(s["mapped"]) for s in a), fn("covered", a), len(a), fn("gaps", a), nums(fn("initial", a)))
+    rows = []
+    for c in cases:
+        known, spawned, said = tuple(c["known"]), (), []
+        for op in c["ops"]:
+            if op[0] == "s":
+                said.append("%d %d %d" % (len(spawned), fn("total_subs", spawned), fn("total_gaps", spawned)))
+                continue
+            sp = tuple(tuple(s) for s in op[1])
+            a = fn("analyze", known, sp)
+            if op[0] == "p":
+                nxt = fn("spawn", known, c["max"], spawned, sp)
+                if nxt is None:
+                    said.append("bad")
+                    continue
+                spawned, a = nxt, nxt[-1]
+            said.append(show(a) if len(a) else "bad")
+        rows.append(" ; ".join(said))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
@@ -151,12 +193,14 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "genesis_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "genesis_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     ops = sum(len(c["ops"]) for c in cases)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
+        note = "; given the words, not the text to cut" if lang.endswith("(model)") else ""
+        print("%-14s %d of %d cases agree with the Lean definition (%d operations%s)" % (lang, n - len(diffs), n, ops, note))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

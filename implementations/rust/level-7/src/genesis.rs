@@ -48,6 +48,24 @@ pub fn initial(subs: &[Sub]) -> Vec<u32> {
     }
 }
 
+/// The subsystems that name a known primitive, and those that name none: together, all of them.
+pub fn covered(subs: &[Sub]) -> usize {
+    subs.iter().filter(|s| !s.gap).count()
+}
+
+pub fn gaps(subs: &[Sub]) -> usize {
+    subs.iter().filter(|s| s.gap).count()
+}
+
+/// What the status adds up over everything spawned: the subsystems and the gaps.
+pub fn total_subs(spawned: &[Vec<Sub>]) -> usize {
+    spawned.iter().map(|a| a.len()).sum()
+}
+
+pub fn total_gaps(spawned: &[Vec<Sub>]) -> usize {
+    spawned.iter().map(|a| gaps(a)).sum()
+}
+
 /// Spawn: false (and nothing changes) when the spec has no subsystem or the limit is reached.
 pub fn spawn(known: &[u32], max: usize, spawned: &mut Vec<Vec<Sub>>, spec: &[Vec<u32>]) -> bool {
     let a = analyze(known, spec);
@@ -73,6 +91,9 @@ mod tests {
         assert!(!spawn(&[4, 5], 2, &mut sp, &[]));
         assert!(spawn(&[4, 5], 2, &mut sp, &[vec![6, 7]]));
         assert!(!spawn(&[4, 5], 2, &mut sp, &[vec![8]]));
+        // the status: 2 spawned, 3 subsystems, 2 of them gaps (`1 0 2` and `6 7`)
+        assert_eq!((sp.len(), total_subs(&sp), total_gaps(&sp)), (2, 3, 2));
+        assert_eq!((covered(&a), gaps(&a)), (1, 2));
     }
 
     #[test]
@@ -84,11 +105,10 @@ mod tests {
             let a = analyze(&known, &spec);
             // genesis_coverage
             assert_eq!(a.iter().map(|s| s.words.clone()).collect::<Vec<_>>(), spec.iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>());
-            let covered = a.iter().filter(|s| !s.gap).count();
-            let gaps = a.iter().filter(|s| s.gap).count();
-            assert_eq!(covered + gaps, a.len());
+            assert_eq!(covered(&a) + gaps(&a), a.len());
+            assert_eq!(gaps(&a), a.iter().filter(|s| s.mapped.is_empty()).count());
             // genesis_full_coverage_iff
-            assert_eq!(covered == a.len(), gaps == 0);
+            assert_eq!(covered(&a) == a.len(), gaps(&a) == 0);
             for s in &a {
                 // genesis_mapped_exact and genesis_gap_iff
                 for p in 0..16 {
@@ -114,7 +134,8 @@ mod tests {
                 let ok = spawn(&known, max, &mut sp, if k % 2 == 0 { &spec } else { &[] });
                 if ok {
                     assert_eq!(sp.len(), before.len() + 1);
-                    assert_eq!(sp.iter().map(|a| a.len()).sum::<usize>(), before.iter().map(|a| a.len()).sum::<usize>() + a.len());
+                    assert_eq!(total_subs(&sp), total_subs(&before) + a.len());
+                    assert_eq!(total_gaps(&sp), total_gaps(&before) + gaps(&a));
                 } else {
                     assert_eq!(sp, before);
                 }
