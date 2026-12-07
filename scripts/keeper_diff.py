@@ -27,9 +27,9 @@ rolls, which the `keeper_roll_*` theorems are about. After every record the Pyth
 real log, must have given the same answer (written, or refused for the same reason), stand in
 the same number of files and hold the same number of records in the newest; at the end every
 request must stand where the definition says, read from all the files, and the files must check
-out. Only Python is compared here: TypeScript and Go do not roll a log yet, and run the cases
-above on logs in one file. To switch one on, give it a runner of these cases and add it to
-ROLLERS.
+out. Python and TypeScript are compared here (TypeScript: scripts/keeper_diff_roll_ts.ts). Go
+does not roll a log yet, and runs the cases above on logs in one file. To switch it on, give it
+a runner of these cases and add it to ROLLERS.
 """
 import json
 import os
@@ -155,7 +155,18 @@ def run_python_roll(cases, work):
     return answers
 
 
-ROLLERS = {"python": run_python_roll}  # TypeScript and Go: not yet, see the top of this file
+def run_typescript_roll(cases, work):
+    data = json.dumps({"work": work, "rules": ROLL_RULES, "rule": ROLL_RULE, "reasons": REASONS, "cases": cases})
+    cmd = ["npx", "tsx", os.path.join(ROOT, "scripts", "keeper_diff_roll_ts.ts")]
+    out = subprocess.run(cmd, cwd=ROOT, input=data, capture_output=True, text=True, timeout=1800)
+    if out.returncode != 0:
+        sys.exit("%s failed:\n%s" % (" ".join(cmd), (out.stdout + out.stderr)[-2000:]))
+    return json.loads(out.stdout)
+
+
+ROLLERS = {"python": run_python_roll}  # Go: not yet, see the top of this file
+if shutil.which("node"):
+    ROLLERS["typescript"] = run_typescript_roll
 
 
 def run_python(cases, work):
