@@ -8,17 +8,18 @@ change is reported to each dependent, only when something is removed; deprecate 
 when the name was there) are about `Uncode.L7`'s `rgPublish`, `rgFind`, `rgResolve`,
 `rgDependents`, `rgBreaking` and `rgDeprecate`. This runs those definitions, through Lean's
 interpreter (proofs/lean/diff/RegistryDiff.lean), beside the registry in Python, TypeScript and Go,
-on random series of operations, and compares every answer. Not a proof that the code is right: a
-check that they agree.
+on random series of operations, and compares every answer. The Rust and lunna registries are models
+of the catalog (pure functions; names, languages and words are numbers, as in the Lean model): they
+answer every operation of every case. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/registry_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/registry_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import os
 import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -135,6 +136,59 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def run_models(cases):
+    """The Rust and lunna registries are models of the catalog: names, languages and words are
+    numbers (a tag k is k, a name k is 1000 + k, as the Lean driver has it), the catalog is a value."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level7", "registry_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_registry", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-7", "registry.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    show = lambda e: "%d/%d" % (e["name"], e["lang"])
+    show_all = lambda es: ",".join(show(e) for e in es) or "-"
+    show_nums = lambda xs: ",".join(map(str, xs)) or "-"
+    word = lambda w: int(w[1:]) + (1000 if w[0] == "n" else 0)
+    rows = []
+    for c in cases:
+        cat, said = (), []
+        for op in c["ops"]:
+            k = op[0]
+            if k == "p":
+                e = {"name": op[1], "lang": op[2], "level": op[3], "deps": tuple(op[4]),
+                     "words": tuple(op[5]) + (1000 + op[1],) + tuple(1000 + d for d in op[4]), "deprecated": False}
+                cat = fn("publish", cat, e)
+                said.append("ok" if fn("valid", e) is True else "bad")
+            elif k == "f":
+                said.append(show_all(fn("find", c["max"], tuple(word(w) for w in op[1:]), cat)))
+            elif k == "r":
+                e = fn("resolve", cat, op[1], None if op[2] == "-" else op[2])
+                said.append(show(e) if e is not None else "-")
+            elif k == "x":
+                d = fn("deprecate", cat, op[1])
+                cat = d["cat"]
+                said.append("true" if d["found"] is True else "false")
+            elif k == "k":
+                said.append(show_nums(fn("breaking", cat, op[1], tuple(op[2]))))
+            elif k == "e":
+                said.append(show_nums(fn("dependents", cat, op[1])))
+            elif k == "l":
+                said.append(show_all(e for e in cat if not e["deprecated"]))
+            else:  # status: every entry, the deprecated ones, the distinct dependencies of the live ones
+                live = [e for e in cat if not e["deprecated"]]
+                said.append("%d %d %d" % (len(cat), len(cat) - len(live), sum(len(set(e["deps"])) for e in live)))
+        rows.append(" ; ".join(said))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
@@ -145,12 +199,13 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "registry_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "registry_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     ops = sum(len(c["ops"]) for c in cases)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
+        print("%-14s %d of %d cases agree with the Lean definition (%d operations)" % (lang, n - len(diffs), n, ops))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])

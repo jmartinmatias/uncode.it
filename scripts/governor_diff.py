@@ -24,7 +24,14 @@ and every rule, conflict and count at the end, must agree. Ids are compared as t
 definition has no say in: a depth that is not a whole number of steps is the default 3, which
 this script tells Lean itself.
 
-    python3 scripts/governor_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+The Rust and lunna governors are models (pure functions; names are numbers, as in the Lean model):
+they answer both halves of every case, the cascades and the life of a rule. A check is given to
+them as its kind (fails under a score, always, never; one that fails to run or gives no verdict
+counts as always), where the other three are given a function; what is announced is what the
+model says an operation announces, no listener is called; and the depth that is not a whole
+number of steps is told to them as 3, as it is to Lean.
+
+    python3 scripts/governor_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -32,7 +39,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -209,6 +216,92 @@ def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
 
+def run_models(cases):
+    """The Rust and lunna governors are models: the cascade on a graph of numbers, and the life of a
+    rule as a state given and returned (a check is its kind, an announcement a value)."""
+    out = {}
+    if shutil.which("cargo"):
+        rows = rust_example("uncode-level8", "governor_diff", "".join(l + "\n" for l in [lean_line(c) for c in cases] + [life_line(c) for c in cases])).split("\n")
+        out["rust (model)"] = ["%s | %s" % (rows[i], rows[len(cases) + i]) for i in range(len(cases))]
+    spec = importlib.util.spec_from_file_location("lunna_governor", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-8", "governor.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    dash = lambda xs: ",".join(xs) or "-"
+
+    def cascades(c):
+        depth = c["depth"] if c["depth"] >= 0 else 3  # not a whole number of steps: the default, as Lean is told
+        g = tuple({"name": p["name"], "deps": tuple(p["deps"])} for p in c["prims"])
+        said, reached = [], 0
+        for r in c["roots"]:
+            if not any(p["name"] == r for p in g):
+                said.append("bad")
+                continue
+            # by distance, then by name as text, as the code orders names
+            found = sorted(fn("cascade", g, r, depth), key=lambda e: (e["d"], str(e["m"])))
+            reached += bool(found)
+            said.append(dash("%d:%d" % (e["m"], e["d"]) for e in found))
+        return " ; ".join(said) + " # %d" % reached
+
+    def check(word):
+        """The check a word names, as the Lean driver reads it; None when it is not a function."""
+        if word.startswith("lt."):
+            return {"kind": "below", "t": int(word[3:])}
+        return {"all": {"kind": "always", "t": 0}, "throw": {"kind": "always", "t": 0}, "junk": {"kind": "always", "t": 0},
+                "none": {"kind": "never", "t": 0}}.get(word)
+
+    def life(ops):
+        s, said = fn("run", ()), []
+        for text in ops:
+            w = text.split()
+            missing = False
+            if w[0] == "a":
+                op = {"kind": "add", "ok": w[1] == "n" and check(w[2]) is not None, "check": check(w[2]) or {"kind": "never", "t": 0}}
+            elif w[0] == "e":
+                op = {"kind": "evolve", "id": int(w[1]), "ok": check(w[2]) is not None, "check": check(w[2]) or {"kind": "never", "t": 0}}
+                missing = fn("find", s, int(w[1])) is None
+            elif w[0] == "d":
+                op = {"kind": "deprecate", "id": int(w[1])}
+                missing = fn("find", s, int(w[1])) is None
+            elif w[0] == "r":
+                op = {"kind": "register", "prims": tuple(int(x) for x in w[1].split(".")), "ok": w[2] == "g"}
+            elif w[0] == "s":
+                op = {"kind": "resolve", "id": int(w[1]), "ok": w[2] == "g"}
+                missing = not any(x["id"] == int(w[1]) for x in s["conflicts"])
+            else:
+                op = {"kind": "audit", "prims": tuple({"name": int(x.split(":")[0]), "score": int(x.split(":")[1])} for x in w[1].split(",") if x != "-")}
+            announced = dash(fn("heard", s, op))
+            t = fn("attempt", s, op)
+            if t is None:
+                said.append("%s %s" % ("missing" if missing else "refused", announced))
+                continue
+            if w[0] == "a":
+                answer = "+%d" % len(t["rules"])
+            elif w[0] == "e":
+                answer = "+%dv%d" % (len(t["rules"]), t["rules"][-1]["version"])
+            elif w[0] == "r":
+                answer = "+%d" % len(t["conflicts"])
+            elif w[0] in "ds":
+                answer = "ok"
+            else:
+                found = fn("findings", s, op["prims"])
+                answer = "%s p%d f%d" % (dash("%d@%d" % (f["id"], f["p"]["name"]) for f in found), fn("passed", s, op["prims"]), len(found))
+            said.append("%s %s" % (answer, announced))
+            s = t
+        said.append("S %s %s %d,%d,%d,%d,%d" % (
+            dash("%d:%d:%s" % (r["id"], r["version"], r["status"][0]) for r in s["rules"]),
+            dash("%d:%s" % (x["id"], "r" if x["resolved"] else "u") for x in s["conflicts"]),
+            fn("count", s, "active"), len(s["rules"]), len(s["conflicts"]), sum(1 for x in s["conflicts"] if x["resolved"]), s["audits"]))
+        return " ; ".join(said)
+
+    out["lunna (model)"] = ["%s | %s" % (cascades(c), life(c["ops"])) for c in cases]
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261129)
@@ -219,11 +312,12 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "governor_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "governor_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definitions (%d cascades, %d operations on rules, conflicts and audits)" % (
+        print("%-14s %d of %d cases agree with the Lean definitions (%d cascades, %d operations on rules, conflicts and audits)" % (
             lang, n - len(diffs), n, sum(len(c["roots"]) for c in cases), sum(len(c["ops"]) for c in cases)))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]), "|", life_line(cases[i]))

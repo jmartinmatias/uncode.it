@@ -8,9 +8,12 @@ accepted or rejected as the council says, and that is final) are about `Uncode.L
 `dsLevel`, `dsPropose` and `dsSubmit`. This runs those definitions, through Lean's interpreter
 (proofs/lean/diff/DiscovererDiff.lean), beside the discoverer in Python, TypeScript and Go, on
 random registries that are added and removed while gaps are scanned and proposals made and
-submitted, and compares every answer. Not a proof that the code is right: a check that they agree.
+submitted, and compares every answer. The Rust and lunna discoverers are models of the gaps and the
+proposals (pure functions; names are numbers, as in the Lean model; the council's verdict is given):
+they answer every operation of every case, on the pool the added registries make, which the driver
+keeps as the Lean driver does. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/discoverer_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/discoverer_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -18,7 +21,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -107,6 +110,53 @@ def run_python(cases, dm=None):
     return out
 
 
+def run_models(cases):
+    """The Rust and lunna discoverers are models of the gaps and the proposals: the added registries
+    and the proposals are kept here (and in the Rust driver) as the Lean driver keeps them; a
+    proposal that is no draft is refused before the model is asked, as there."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level8", "discoverer_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_discoverer", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-8", "discoverer.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+    rows = []
+    for c in cases:
+        regs = {k: tuple({"name": p["name"], "level": p["level"], "deps": tuple(p["deps"])} for p in ps) for k, ps in c["regs"].items()}
+        seen, props, said = [], (), []
+        for op in c["ops"]:
+            pool = tuple(p for k in seen for p in regs[k])
+            if op[0] == "o":
+                if op[1] not in seen:
+                    seen.append(op[1])
+                said.append("ok")
+            elif op[0] == "u":
+                said.append(str(op[1] in seen).lower())
+                seen = [k for k in seen if k != op[1]]
+            elif op[0] == "g":
+                said.append(",".join("%d-%d:%d:%d" % (g["a"], g["b"], fn("freq", pool, g["a"], g["b"]), fn("level", pool, g["a"], g["b"]))
+                                     for g in fn("gaps", c["th"], pool)) or "-")
+            elif op[0] == "p":
+                props = fn("propose", fn("gaps", c["th"], pool), props)
+                said.append(",".join("%d-%d:%s" % (q["pair"]["a"], q["pair"]["b"], q["status"]) for q in props) or "-")
+            else:
+                i = op[1] - 1
+                if 0 <= i < len(props) and props[i]["status"] == "draft":
+                    props = fn("submit", i, bool(op[2]), props)
+                    said.append(props[i]["status"])
+                else:
+                    said.append("refused")
+        rows.append(" ; ".join(said))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
@@ -117,13 +167,14 @@ def main():
         langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "discoverer_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "discoverer_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     ops = sum(len(c["ops"]) for c in cases)
     gaps = sum(row.count(":draft") + row.count(":accepted") + row.count(":rejected") for row in lean)
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d operations, %d proposals listed)" % (lang, n - len(diffs), n, ops, gaps))
+        print("%-14s %d of %d cases agree with the Lean definition (%d operations, %d proposals listed)" % (lang, n - len(diffs), n, ops, gaps))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
