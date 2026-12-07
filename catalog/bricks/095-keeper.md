@@ -9,13 +9,15 @@ Keep a gate's log in a file, so that programs and people can share one gate acro
 ## Interface
 
 ```
-init(path)                                             creates an empty log; refused when the file exists
-open_log(path)                     → created?          makes sure a log is there: creates an empty one if missing, never replaces one
+init(path, limit?)                                     creates an empty log; refused when the file exists
+open_log(path, limit?)             → created?          makes sure a log is there: creates an empty one if missing, never replaces one
+set_limit(path, limit)                                 after how many records the log goes on in a new file (Python; see "A log in several files")
+parts(path)                        → list of logs      every file of the log, oldest first (Python)
 lock_owner(path)                   → { pid, host, at, alive } or nothing     who holds the lock
 clear_dead_lock(path)              → cleared?          removes a lock left by a process on this machine that is gone
 load(path)                         → log               checks the log against its recorded head
 save(path, log)
-update(path, change)               → log               load, change, save, one writer at a time
+update(path, change, rules?)       → log               load, change, save, one writer at a time; with the rules (Python) it may roll the log over
 now(log, at?)                      → text              UTC time for the next record, never before the last one
 
 request(path, rules, who, what, rule, data?, at?)       → request id
@@ -35,6 +37,7 @@ audit(path, rules)                 → { ok, at, reason }
 
 Where:
   the file is JSON: { "log": [ { "entry", "prev", "seal" }, ... ], "head": "<64 hex>" }
+  it may name a limit, and a file that goes on from another has "rolled" where this has "log": see "A log in several files"
   rules are level 3 gate rules; as a file: { "<rule>": { "approval", "approvers", "needs", "keys" } }
 ```
 
@@ -48,7 +51,7 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 
 ## Rules proved
 
-29 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
+56 theorems in `proofs/lean/Uncode/Level4.lean`, proved in Lean on a small model written by hand from the spec. The code is tested against these rules; it is not proved. Each rule that has a sentence of its own:
 
 - `keeper_now_never_before_the_last_record`: The time given is never before the last record, whatever the clock says.
 - `keeper_now_is_the_clock_when_it_runs_forward`: When the clock has not gone back, the time given is the clock's.
@@ -72,6 +75,21 @@ Imports, in the TypeScript code: [hash](090-hash.md) (level 0), [chain](091-chai
 - `keeper_lock_loses_no_update`: With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.
 - `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
+- `rOn_final`: A finished request refuses every record, with the same reason whether or not who asked and who approved were forgotten.
+- `rStep_forget`: One record reads the same from a state and from what a carry holds of it: the same refusal with the same reason, or the same state as far as a carry holds it.
+- `rStep_alike`: Two states that a carry would hold alike answer one record alike.
+- `rReplay_alike`: And a whole log alike.
+- `keeper_roll_carry_reads_as_the_whole_history`: (i) The state read from a carry and the new file is the state read from the whole history.
+- `rReplay_no_restart`: Once a request is started, done or failed, no accepted history starts it again.
+- `rStep_start`: An accepted start leaves the request started.
+- `rReplay_starts_at_most_once`: In one file: an accepted history starts each request at most once.
+- `keeper_roll_starts_at_most_once`: (ii) At most once across a roll-over.
+- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it and what the whole history up to there implies, and the whole history is accepted when replayed from nothing.
+- `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
+- `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
+- `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
+- `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
+- `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
 
 ## How the code is held to the rules
 
@@ -99,7 +117,9 @@ Compared with the Lean definitions on random cases, in Python, TypeScript, Go, R
   supported: one of them must become an asker.
 - **A slip is not signed.** It says who asks; nothing proves it. What needs proof (a check, an
   approval) is signed at the keeper's end.
-- **It is not built for a long log.** Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
+- **It is not built for a long log, unless the log is given a limit** (7 Dec 2026: see "A log in
+  several files" below; Python only so far, and not for a log a toolbox or a kept machine uses).
+  What follows is a log in one file. Every write reads the whole file, checks every link and writes the whole file again; that check is what "no function writes to a cut log" rests on. Measured in Python: 0.002 s for a request and its act on an empty log, 0.03 s at 100 calls, 0.13 s at 400. Kept as it is (25 Nov 2026): an agent's tool calls take longer than that, and a faster format would change the one file three languages and three checkers share. When a log grows long, start a new one, and put the old log's head in the first request of the new one so that the two are tied together.
   Measured again on 29 Nov 2026, one write (a request) on a log already holding that many records,
   in each language, on this machine:
 

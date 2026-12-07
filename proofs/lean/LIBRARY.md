@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 875 definitions and 1429 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 907 definitions and 1456 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -1854,7 +1854,7 @@ Theorems:
 
 ## Level 4: all 8 bricks
 
-`import Uncode.Level4`, namespace `Uncode.L4`. 118 definitions, 109 theorems.
+`import Uncode.Level4`, namespace `Uncode.L4`. 150 definitions, 136 theorems.
 
 
 ### keeper: one log in a file, shared without losing or repeating anything
@@ -1884,6 +1884,38 @@ Definitions:
 - `kLockOk`: What stays true with the lock: at most one writer is inside, the one inside has a fresh copy, and the file holds one record per writer who finished.
 - `kNoLockA`: The same two writers without a lock: load, then save.
 - `kNoLockB`
+- `RStatus`: Where a request stands at the gate.
+- `RNo`: Why the gate refuses a record.
+- `RReq`: One request: who asked, how many approvals its rule needs (0: none), where it stands, who approved.
+- `RRec`: One record of the log: a request is asked, or someone answers, starts or ends the request named.
+- `RState`: What the gate reads from a log: each request by its key.
+- `rEmpty`: The state of an empty log.
+- `rPut`
+- `rId`: The request a record names.
+- `rOn`: One record on the request it names, in the order the gate asks its questions.
+- `rEvent`: A record that is not a new request, on the state.
+- `rStep`: One record on the state.
+- `rReplay`: A whole log, as the audit reads it: every record must be accepted.
+- `rFinal`: A request that will never change again.
+- `rForgetReq`: What a carry record keeps of one request: all of an open one; of a finished one its key (its place in the state), its rule and how it ended.
+- `rForget`: What a carry record holds of a state.
+- `rSeen`: A result as far as a call can read it: the refusal with its reason, or the state as a carry holds it.
+- `rIsStart`: A record that starts the request `id`.
+- `rStarts`: How many records of a history start the request `id`.
+- `rPast`: Started, done or failed: the effect has been let go.
+- `RFile`: One file of a log: the carry it starts with (none in the first file) and its records.
+- `rChecksFrom`: How a checker reads the files after the first: each from its own carry, never further back.
+- `rChecks`: The check of a log in several files, one file at a time.
+- `rTrueFrom`: What the files must mean: `S` is the state the whole history before `f` replays to, with nothing forgotten.
+- `rTrue`: The files tell one true history: replayed from nothing as one log, never reading a carry.
+- `rWhole`: The whole history of the files, as one log.
+- `rAnswer`: What a call is told: nothing when its record was written, or the reason it was refused.
+- `rCall`: A keeper with one file: a call that is refused writes nothing.
+- `rCalls`: The answers a keeper with one file gives to a run of calls.
+- `RKeeper`: A keeper that rolls: how many records its newest file holds, how many older files there are, and the state its gate reads from the newest file.
+- `rRolled`: The newest file as it would be after a roll-over: the carry record alone.
+- `rWrite`: One call on a keeper that rolls.
+- `rWrites`: The answers a keeper that rolls gives to a run of calls.
 
 Theorems:
 
@@ -1909,7 +1941,22 @@ Theorems:
 - `keeper_lock_loses_no_update`: With the lock no update is lost: in whatever order the two writers take their steps, the file holds exactly one record for each writer who has finished.
 - `keeper_lock_lets_one_writer_in`: With the lock at most one writer is between loading and saving.
 - `keeper_without_the_lock_an_update_is_lost`: Without the lock an update is lost: there is an order of steps after which both writers have finished and the file holds one record, not two.
-- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`
+- `rOn_final`: A finished request refuses every record, with the same reason whether or not who asked and who approved were forgotten.
+- `rStep_forget`: One record reads the same from a state and from what a carry holds of it: the same refusal with the same reason, or the same state as far as a carry holds it.
+- `rStep_alike`: Two states that a carry would hold alike answer one record alike.
+- `rReplay_alike`: And a whole log alike.
+- `keeper_roll_carry_reads_as_the_whole_history`: (i) The state read from a carry and the new file is the state read from the whole history.
+- `rReplay_no_restart`: Once a request is started, done or failed, no accepted history starts it again.
+- `rStep_start`: An accepted start leaves the request started.
+- `rReplay_starts_at_most_once`: In one file: an accepted history starts each request at most once.
+- `keeper_roll_starts_at_most_once`: (ii) At most once across a roll-over.
+- `keeper_roll_files_check_iff_the_history_is_true`: (iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it and what the whole history up to there implies, and the whole history is accepted when replayed from nothing.
+- `keeper_roll_checked_files_are_one_accepted_history`: Files that check out one at a time hold, end to end, a history the gate accepts as one log.
+- `keeper_roll_changes_no_answer`: (iv) Rolling changes no answer.
+- `keeper_roll_refused_call_changes_no_file`: A call that is refused rolls nothing and writes nothing.
+- `keeper_roll_file_stays_within_the_limit`: With a limit of at least 2, a file that is within the limit stays within it.
+- `keeper_roll_needs_the_finished_keys`: The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from "not allowed" to "no such request").
+- Without a sentence (the name says it, or it is a helper step): `kStamps_from`, `kIngest_cons`, `kIngest_known`, `kRunEvents_keeps`, `kTries_bounds`, `kLockOk_stepA`, `kLockOk_stepB`, `rForgetReq_idem`, `rForget_idem`, `rForget_put`, `rEvent_forget`, `rReplay_append`, `rOn_past`, `rStep_past`, `rChecksFrom_iff`, `rTrueFrom_whole`, `rRolled_alike`, `rAnswer_alike`, `rWrite_alike`
 
 ### task-engine: a workflow of steps that depend on each other, run in waves
 

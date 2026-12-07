@@ -3,8 +3,8 @@
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
   "bricks": 106,
-  "theorems": 1429,
-  "definitions": 875,
+  "theorems": 1456,
+  "definitions": 907,
   "links_between_bricks": 78
  },
  "bricks": [
@@ -14427,6 +14427,817 @@
       "Uncode.L4.kDisk0",
       "Uncode.L4.kNoLockA",
       "Uncode.L4.kNoLockB"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "RStatus",
+     "full": "Uncode.L4.RStatus",
+     "says": "Where a request stands at the gate.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "RNo",
+     "full": "Uncode.L4.RNo",
+     "says": "Why the gate refuses a record.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "RReq",
+     "full": "Uncode.L4.RReq",
+     "says": "One request: who asked, how many approvals its rule needs (0: none), where it stands, who approved.",
+     "uses": [
+      "Uncode.L4.RStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "RRec",
+     "full": "Uncode.L4.RRec",
+     "says": "One record of the log: a request is asked, or someone answers, starts or ends the request named.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "RState",
+     "full": "Uncode.L4.RState",
+     "says": "What the gate reads from a log: each request by its key.",
+     "uses": [
+      "Uncode.L4.RReq"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rEmpty",
+     "full": "Uncode.L4.rEmpty",
+     "says": "The state of an empty log.",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rPut",
+     "full": "Uncode.L4.rPut",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rId",
+     "full": "Uncode.L4.rId",
+     "says": "The request a record names.",
+     "uses": [
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rOn",
+     "full": "Uncode.L4.rOn",
+     "says": "One record on the request it names, in the order the gate asks its questions.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rEvent",
+     "full": "Uncode.L4.rEvent",
+     "says": "A record that is not a new request, on the state.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rPut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rStep",
+     "full": "Uncode.L4.rStep",
+     "says": "One record on the state.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rPut"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rReplay",
+     "full": "Uncode.L4.rReplay",
+     "says": "A whole log, as the audit reads it: every record must be accepted.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rFinal",
+     "full": "Uncode.L4.rFinal",
+     "says": "A request that will never change again.",
+     "uses": [
+      "Uncode.L4.RStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rForgetReq",
+     "full": "Uncode.L4.rForgetReq",
+     "says": "What a carry record keeps of one request: all of an open one; of a finished one its key (its place in the state), its rule and how it ended.",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.rFinal"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rForget",
+     "full": "Uncode.L4.rForget",
+     "says": "What a carry record holds of a state.",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForgetReq"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rSeen",
+     "full": "Uncode.L4.rSeen",
+     "says": "A result as far as a call can read it: the refusal with its reason, or the state as a carry holds it.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rForgetReq_idem",
+     "full": "Uncode.L4.rForgetReq_idem",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForgetReq"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rForget_idem",
+     "full": "Uncode.L4.rForget_idem",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rForgetReq_idem"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rForget_put",
+     "full": "Uncode.L4.rForget_put",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rPut"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rOn_final",
+     "full": "Uncode.L4.rOn_final",
+     "says": "A finished request refuses every record, with the same reason whether or not who asked and who approved were forgotten.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rOn"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rEvent_forget",
+     "full": "Uncode.L4.rEvent_forget",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rFinal",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rForget_idem",
+      "Uncode.L4.rForget_put",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rOn_final",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rSeen"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_forget",
+     "full": "Uncode.L4.rStep_forget",
+     "says": "One record reads the same from a state and from what a carry holds of it: the same refusal with the same reason, or the same state as far as a carry holds it.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEvent_forget",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForgetReq",
+      "Uncode.L4.rForget_idem",
+      "Uncode.L4.rForget_put",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_alike",
+     "full": "Uncode.L4.rStep_alike",
+     "says": "Two states that a carry would hold alike answer one record alike.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_forget"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rReplay_alike",
+     "full": "Uncode.L4.rReplay_alike",
+     "says": "And a whole log alike.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_alike"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rReplay_append",
+     "full": "Uncode.L4.rReplay_append",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_carry_reads_as_the_whole_history",
+     "full": "Uncode.L4.keeper_roll_carry_reads_as_the_whole_history",
+     "says": "(i) The state read from a carry and the new file is the state read from the whole history.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForget_idem",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_alike",
+      "Uncode.L4.rReplay_append",
+      "Uncode.L4.rSeen"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rIsStart",
+     "full": "Uncode.L4.rIsStart",
+     "says": "A record that starts the request `id`.",
+     "uses": [
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rStarts",
+     "full": "Uncode.L4.rStarts",
+     "says": "How many records of a history start the request `id`.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.rIsStart"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rPast",
+     "full": "Uncode.L4.rPast",
+     "says": "Started, done or failed: the effect has been let go.",
+     "uses": [
+      "Uncode.L4.RStatus"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rOn_past",
+     "full": "Uncode.L4.rOn_past",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rId",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rPast"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_past",
+     "full": "Uncode.L4.rStep_past",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rEvent",
+      "Uncode.L4.rId",
+      "Uncode.L4.rIsStart",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rOn_past",
+      "Uncode.L4.rPast",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rReplay_no_restart",
+     "full": "Uncode.L4.rReplay_no_restart",
+     "says": "Once a request is started, done or failed, no accepted history starts it again.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rIsStart",
+      "Uncode.L4.rPast",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rStarts",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_past"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rStep_start",
+     "full": "Uncode.L4.rStep_start",
+     "says": "An accepted start leaves the request started.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rOn",
+      "Uncode.L4.rPast",
+      "Uncode.L4.rPut",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rReplay_starts_at_most_once",
+     "full": "Uncode.L4.rReplay_starts_at_most_once",
+     "says": "In one file: an accepted history starts each request at most once.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.rIsStart",
+      "Uncode.L4.rPast",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_no_restart",
+      "Uncode.L4.rStarts",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_start"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_starts_at_most_once",
+     "full": "Uncode.L4.keeper_roll_starts_at_most_once",
+     "says": "(ii) At most once across a roll-over.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.keeper_roll_carry_reads_as_the_whole_history",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_starts_at_most_once",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rStarts"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "RFile",
+     "full": "Uncode.L4.RFile",
+     "says": "One file of a log: the carry it starts with (none in the first file) and its records.",
+     "uses": [
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rChecksFrom",
+     "full": "Uncode.L4.rChecksFrom",
+     "says": "How a checker reads the files after the first: each from its own carry, never further back.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rChecks",
+     "full": "Uncode.L4.rChecks",
+     "says": "The check of a log in several files, one file at a time.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rTrueFrom",
+     "full": "Uncode.L4.rTrueFrom",
+     "says": "What the files must mean: `S` is the state the whole history before `f` replays to, with nothing forgotten.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rTrue",
+     "full": "Uncode.L4.rTrue",
+     "says": "The files tell one true history: replayed from nothing as one log, never reading a carry.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RState",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rTrueFrom"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rChecksFrom_iff",
+     "full": "Uncode.L4.rChecksFrom_iff",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForget_idem",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_alike",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rTrueFrom"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_files_check_iff_the_history_is_true",
+     "full": "Uncode.L4.keeper_roll_files_check_iff_the_history_is_true",
+     "says": "(iii) A log in several files checks out, read one file at a time from its own carry, exactly when the files tell one true history: the first file has no carry, every later carry holds the last stamp of the file before it and what the whole history up to there implies, and the whole history is accepted when replayed from nothing.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RState",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rChecksFrom",
+      "Uncode.L4.rChecksFrom_iff",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rTrue",
+      "Uncode.L4.rTrueFrom"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rWhole",
+     "full": "Uncode.L4.rWhole",
+     "says": "The whole history of the files, as one log.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RRec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rTrueFrom_whole",
+     "full": "Uncode.L4.rTrueFrom_whole",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_append",
+      "Uncode.L4.rTrueFrom",
+      "Uncode.L4.rWhole"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_checked_files_are_one_accepted_history",
+     "full": "Uncode.L4.keeper_roll_checked_files_are_one_accepted_history",
+     "says": "Files that check out one at a time hold, end to end, a history the gate accepts as one log.",
+     "uses": [
+      "Uncode.L4.RFile",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.keeper_roll_files_check_iff_the_history_is_true",
+      "Uncode.L4.rChecks",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rReplay",
+      "Uncode.L4.rReplay_append",
+      "Uncode.L4.rTrue",
+      "Uncode.L4.rTrueFrom",
+      "Uncode.L4.rTrueFrom_whole",
+      "Uncode.L4.rWhole"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rAnswer",
+     "full": "Uncode.L4.rAnswer",
+     "says": "What a call is told: nothing when its record was written, or the reason it was refused.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rCall",
+     "full": "Uncode.L4.rCall",
+     "says": "A keeper with one file: a call that is refused writes nothing.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rCalls",
+     "full": "Uncode.L4.rCalls",
+     "says": "The answers a keeper with one file gives to a run of calls.",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rAnswer",
+      "Uncode.L4.rCall"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "RKeeper",
+     "full": "Uncode.L4.RKeeper",
+     "says": "A keeper that rolls: how many records its newest file holds, how many older files there are, and the state its gate reads from the newest file.",
+     "uses": [
+      "Uncode.L4.RState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rRolled",
+     "full": "Uncode.L4.rRolled",
+     "says": "The newest file as it would be after a roll-over: the carry record alone.",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.rForget"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rWrite",
+     "full": "Uncode.L4.rWrite",
+     "says": "One call on a keeper that rolls.",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rRolled",
+      "Uncode.L4.rStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "rWrites",
+     "full": "Uncode.L4.rWrites",
+     "says": "The answers a keeper that rolls gives to a run of calls.",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.rAnswer",
+      "Uncode.L4.rRolled",
+      "Uncode.L4.rWrite"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rRolled_alike",
+     "full": "Uncode.L4.rRolled_alike",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rForget_idem",
+      "Uncode.L4.rRolled"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rAnswer_alike",
+     "full": "Uncode.L4.rAnswer_alike",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rAnswer",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_alike"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "rWrite_alike",
+     "full": "Uncode.L4.rWrite_alike",
+     "says": "",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rCall",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rRolled",
+      "Uncode.L4.rRolled_alike",
+      "Uncode.L4.rSeen",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rStep_alike",
+      "Uncode.L4.rWrite"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_changes_no_answer",
+     "full": "Uncode.L4.keeper_roll_changes_no_answer",
+     "says": "(iv) Rolling changes no answer.",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rAnswer",
+      "Uncode.L4.rAnswer_alike",
+      "Uncode.L4.rCall",
+      "Uncode.L4.rCalls",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rRolled",
+      "Uncode.L4.rRolled_alike",
+      "Uncode.L4.rWrite",
+      "Uncode.L4.rWrite_alike",
+      "Uncode.L4.rWrites"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_refused_call_changes_no_file",
+     "full": "Uncode.L4.keeper_roll_refused_call_changes_no_file",
+     "says": "A call that is refused rolls nothing and writes nothing.",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rAnswer",
+      "Uncode.L4.rRolled",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rWrite"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_file_stays_within_the_limit",
+     "full": "Uncode.L4.keeper_roll_file_stays_within_the_limit",
+     "says": "With a limit of at least 2, a file that is within the limit stays within it.",
+     "uses": [
+      "Uncode.L4.RKeeper",
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RState",
+      "Uncode.L4.rForget",
+      "Uncode.L4.rRolled",
+      "Uncode.L4.rStep",
+      "Uncode.L4.rWrite"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "keeper_roll_needs_the_finished_keys",
+     "full": "Uncode.L4.keeper_roll_needs_the_finished_keys",
+     "says": "The finished keys are needed for the answers: a carry that left a finished request out would change what a later call is told (from \"not allowed\" to \"no such request\").",
+     "uses": [
+      "Uncode.L4.RNo",
+      "Uncode.L4.RRec",
+      "Uncode.L4.RReq",
+      "Uncode.L4.RState",
+      "Uncode.L4.RStatus",
+      "Uncode.L4.rAnswer",
+      "Uncode.L4.rEmpty",
+      "Uncode.L4.rPut"
      ]
     }
    ],
