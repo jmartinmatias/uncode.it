@@ -8,9 +8,12 @@ and a base URL and a path are joined with exactly one slash) are about `Uncode.L
 (proofs/lean/diff/ApiClientDiff.lean), beside the client in Python, TypeScript and Go, each talking
 to a fake service that answers from a list (200, 404, 503, a network error, a timeout), and
 compares each call's result and the tries that reached the service, and the URL the service saw.
+The api-client models in Rust and lunna (the service's answers are handed in as a list: there is
+no network, no transport and no timer) answer the same: each call's result and tries, and the
+joined URL, which for them is compared in every case, also when the first call is refused.
 Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/api_client_diff.py [cases] [seed]        needs lean on PATH; node and go when present
+    python3 scripts/api_client_diff.py [cases] [seed]        needs lean on PATH; node, go and cargo when present
 
 Delays between tries are 0 here; their growth (doubling) is checked by each language's tests.
 """
@@ -20,7 +23,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LEAN = os.path.join(ROOT, "proofs", "lean")
@@ -91,6 +94,36 @@ def run_python(cases, am=None):
     return out
 
 
+def run_models(cases):
+    """The api-client models in Rust and lunna: the answers are a list handed in, nothing is sent.
+    Each answer is the whole line of the Lean driver: the calls, `|`, the joined URL."""
+    out = {}
+    if shutil.which("cargo"):
+        printed = rust_example("uncode-level3", "api_client_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = printed.split("\n")[:len(cases)]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lunna_ad", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-3", "api_client.lunna")).env
+    fn = lambda name: (lambda *args: lunna.call(lunna.lookup(env, name, 0), list(args)))
+    names = {"o": "ok", "c": "c4", "s": "s5", "n": "net", "t": "tmo"}
+    words = {"ok": "ok", "client": "client", "refused": "refused", "s5": "s", "net": "n", "tmo": "t"}
+    points = lambda text: tuple(ord(ch) for ch in text)  # lunna cannot cut a text: the model joins lists of code points
+    rows = []
+    for c in cases:
+        f, outs, parts = 0, tuple(names[a] for a in c["answers"]), []
+        for _ in range(c["calls"]):
+            lunna.STEPS[0] = 0
+            r = fn("call")(c["k"], c["retries"], f, outs)
+            f, outs = r["f"], r["outs"]
+            parts.append("%s%d" % (words.get(r["result"], "?"), r["tries"]))
+        joined = "".join(chr(p) for p in fn("a_join")(points(c["base"]), points(c["path"])))
+        rows.append(",".join(parts) + "|" + joined)
+    out["lunna (model)"] = rows
+    return out
+
+
 def run_other(cmd, cwd, cases):
     return run_json(cmd, cwd, cases)
 
@@ -105,17 +138,23 @@ def main():
         langs["typescript"] = run_other(["npx", "tsx", os.path.join(ROOT, "scripts", "api_client_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_other(["go", "run", "."], os.path.join(ROOT, "scripts", "api_client_diff_go"), cases)
+    models = run_models(cases)
+    langs.update(models)
     bad = 0
     for lang, got in langs.items():
         diffs = []
         for i in range(n):
+            if lang in models:  # a model gives the Lean driver's whole line
+                if got[i] != lean[i]:
+                    diffs.append(i)
+                continue
             calls, joined = lean[i].split("|")
             # The service sees the joined URL; only the first call's path varies.
             # A first call refused at once sends nothing, so there is no URL to compare.
             if got[i]["calls"] != calls or (got[i]["url"] is not None and got[i]["url"] != joined):
                 diffs.append(i)
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition" % (lang, n - len(diffs), n))
+        print("%-14s %d of %d cases agree with the Lean definition%s" % (lang, n - len(diffs), n, " (the answers are handed in; no network or timer)" if lang in models else ""))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
