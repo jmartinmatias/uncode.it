@@ -167,6 +167,7 @@ class BugDetector:
         self._consecutive_failures = 0
         self._cb_open = False
         self._cb_reset_at: Optional[float] = None
+        self._cb_trying = False  # the trial's probe is out: it was let through the open circuit and has not landed
 
         # State machine for health
         self._sm = state_machine(
@@ -327,18 +328,37 @@ class BugDetector:
                 self._on_recovery(info)
 
     async def check(self) -> ProbeResult:
-        """One probe, by the same rules as the loop: while the circuit is open and its reset has not
-        passed nothing is probed (the reading says so and is not kept); after the reset one probe
-        decides. Until 29 Nov 2026 a manual check ignored the circuit, and the circuit waited by
-        the real clock only.
+        """One probe, by the same rules as the loop, which calls this: while the circuit is open and
+        its reset has not passed nothing is probed (the reading says so and is not kept); after the
+        reset one probe decides. Until 29 Nov 2026 a manual check ignored the circuit, and the
+        circuit waited by the real clock only.
+
+        That one probe is the trial, and there is one: while it is out, every other check, from
+        the loop or made by hand, probes nothing and is told `circuit open`. (7 Dec 2026: any check
+        that came while the trial was out probed too, so a dead target got two probes and each
+        outcome moved the circuit.) A result that lands on an open circuit and is not the trial's
+        (its probe was started before the circuit opened) is kept in the history and changes
+        nothing else. (It was handled as on a closed circuit: a failure opened the circuit again
+        and moved the wait; a reading raised KeyError or made the health healthy with the circuit
+        still open.) Lean: bAsk, bLand, bd_no_second_trial, bd_late_result_changes_nothing.
         """
         t = self._now_ms()
+        trial = False
         if self._cb_open:
-            if t < self._cb_reset_at:
+            if self._cb_trying or t < self._cb_reset_at:
                 return ProbeResult(value=None, response_ms=0, error=RuntimeError('circuit open'), timestamp=t / 1000)
+            self._cb_trying = trial = True
+        try:
             reading = await self._probe()
-            self._history.append(reading)
-            self._emitter.emit('probe', reading)
+        finally:
+            # also when the check is cancelled with its probe out: the next check may be the trial
+            if trial:
+                self._cb_trying = False
+        self._history.append(reading)
+        self._emitter.emit('probe', reading)
+        if self._cb_open:
+            if not trial:
+                return reading
             if reading.error is not None:
                 self._cb_reset_at = t + self._cb_reset_ms
                 return reading
@@ -348,9 +368,6 @@ class BugDetector:
             self._set_state('healthy')
             self._evaluate_rules(reading, t)
             return reading
-        reading = await self._probe()
-        self._history.append(reading)
-        self._emitter.emit('probe', reading)
         self._consecutive_failures = self._consecutive_failures + 1 if reading.error is not None else 0
         if self._consecutive_failures >= self._cb_threshold:
             self._cb_open = True

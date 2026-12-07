@@ -9,8 +9,16 @@ Run: `lake env lean --run diff/BugDetectorDiff.lean < cases.txt` (interpreted, n
 
 A line: `<cooldown> <threshold> <reset> <recover> ; <rules> ; <probes>`. A rule is a severity (`i`,
 `w`, `c`) and a mode: `p` (plain), `cN` (N in a row) or `wS.T` (T among the last S). A probe is
-`<time>:e` (the probe fails) or `<time>:<bits>` (rule i sees an anomaly when bit i is 1). Out, per
-probe: `-` when nothing was probed, else `<alerts>/<recoveries>/<health>`, rules by index.
+`<time>:e` (the probe fails) or `<time>:<bits>` (rule i sees an anomaly when bit i is 1): one whole
+check (`bStep`). Out, per probe: `-` when nothing was probed, else `<alerts>/<recoveries>/<health>`,
+rules by index.
+
+Checks that overlap (7 Dec 2026): `<time>:?` is a check that asks to probe (`bAsk`) and whose probe
+stays out; out `+` when it may probe, `-` when it is refused. `!<k>:e` or `!<k>:<bits>` lands the
+result of one of the probes still out: the k-th modulo how many are out, counted from 0 in the
+order they asked (`bLand`); out as for a whole check, or `.` when no probe is out. The line ends with ` #<a>,<b>`: how many checks were refused because the trial was
+out though the reset had passed, and how many results landed on an open circuit without being the
+trial's.
 -/
 
 open Uncode.L4
@@ -38,15 +46,32 @@ def healthName : BHealth → String
 
 def csv (xs : List Nat) : String := ",".intercalate (xs.map toString)
 
-def runOps (c : BCfg) : BSt → List String → List String
-  | _, [] => []
-  | st, w :: ws =>
+def readingOf (r : String) : Option (List Bool) := if r = "e" then none else some (r.toList.map (· == '1'))
+
+def said (st : BSt) (o : BOut) : String :=
+  if o.probed then s!"{csv o.alerts}/{csv o.recovered}/{healthName st.health}" else "-"
+
+/-- `out`: the probes still out, each with the time it asked at and whether it is the trial. -/
+def runOps (c : BCfg) : BSt → List (Nat × Bool) → Nat → Nat → List String → List String
+  | _, _, a, b, [] => [s!"#{a},{b}"]
+  | st, out, a, b, w :: ws =>
     match w.splitOn ":" with
     | [t, r] =>
-      let rd := if r = "e" then none else some (r.toList.map (· == '1'))
-      let (st', o) := bStep c st t.toNat! rd
-      (if o.probed then s!"{csv o.alerts}/{csv o.recovered}/{healthName st'.health}" else "-") :: runOps c st' ws
-    | _ => "?" :: runOps c st ws
+      if t.startsWith "!" then
+        let k := (t.drop 1).toNat! % out.length
+        match out[k]? with
+        | some (t0, trial) =>
+          let (st', o) := bLand c st trial t0 (readingOf r)
+          said st' o :: runOps c st' (out.eraseIdx k) a (if st.isOpen && !trial then b + 1 else b) ws
+        | none => "." :: runOps c st out a b ws
+      else if r = "?" then
+        let (st', go) := bAsk st t.toNat!
+        if go then "+" :: runOps c st' (out ++ [(t.toNat!, st.isOpen)]) a b ws
+        else "-" :: runOps c st' out (if st.trying && decide (st.reopenAt ≤ t.toNat!) then a + 1 else a) b ws
+      else
+        let (st', o) := bStep c st t.toNat! (readingOf r)
+        said st' o :: runOps c st' out (if st.trying && decide (st.reopenAt ≤ t.toNat!) then a + 1 else a) b ws
+    | _ => "?" :: runOps c st out a b ws
 
 def runCase (line : String) : String :=
   match line.splitOn ";" with
@@ -54,7 +79,7 @@ def runCase (line : String) : String :=
     match (words head).filterMap String.toNat? with
     | [cd, th, re, rc] =>
       let c : BCfg := ⟨(words rs).filterMap ruleOf, cd, th, re, rc⟩
-      " ".intercalate (runOps c (bStart c) (words ps))
+      " ".intercalate (runOps c (bStart c) [] 0 0 (words ps))
     | _ => "bad case"
   | _ => "bad case"
 

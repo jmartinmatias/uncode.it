@@ -50,3 +50,4 @@ Proved in `proofs/lean/Uncode/Level4.lean` (`bd_*`) on a model; implementations 
 - **Say the alarm is over only for an alarm that was on.**
 - **The overall state is the worst of the alarms that are on.**
 - **After enough failed attempts in a row, stop trying,** and wait the whole pause before trying once more.
+- **Try once, whoever asks (7 Dec 2026).** After the pause one attempt is made, and while it is under way nobody starts a second one beside it: a person who asks in that moment is told to wait, the same as the routine check. Its outcome alone decides whether work resumes or the pause starts again. An answer that arrives from an attempt begun before the stop changes nothing.

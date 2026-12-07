@@ -269,6 +269,7 @@ export function bugDetector(
   // the health back from dead.
   let _cbOpen = false
   let _cbReopenAt = 0
+  let _cbTrying = false // the trial's probe is out: let through the open circuit and not landed yet
   let _timer: ReturnType<typeof setInterval> | null = null
   let _running = false
 
@@ -395,15 +396,36 @@ export function bugDetector(
     emitterInst.emit('probe', reading)
   }
 
-  /** One probe, by the rules of the circuit; the loop and check() both use it. */
+  /**
+   * One probe, by the rules of the circuit; the loop and check() both use it.
+   *
+   * On an open circuit the first check to come once the reset has passed is the trial, and there is
+   * one: while its probe is out, every other check, from the loop or made by hand, probes nothing
+   * and is told `circuit open`. (7 Dec 2026: any check that came while the trial was out probed
+   * too, so a dead target got two probes and each outcome moved the circuit.) A result that lands
+   * on an open circuit and is not the trial's (its probe was started before the circuit opened) is
+   * kept in the history and changes nothing else. (It was handled as on a closed circuit: a failure
+   * opened the circuit again and moved the wait, a clean reading made the health healthy with the
+   * circuit still open.) Lean: bAsk, bLand, bd_no_second_trial, bd_late_result_changes_nothing.
+   */
   async function performProbe(): Promise<ProbeResult> {
     const t = clock()
+    let trial = false
     if (_cbOpen) {
-      if (t < _cbReopenAt) {
+      if (_cbTrying || t < _cbReopenAt) {
         return { value: undefined, responseMs: 0, error: new Error('circuit open'), timestamp: t }
       }
-      const reading = await probeOnce()
-      keep(reading)
+      _cbTrying = trial = true
+    }
+    let reading: ProbeResult
+    try {
+      reading = await probeOnce()
+    } finally {
+      if (trial) _cbTrying = false
+    }
+    keep(reading)
+    if (_cbOpen) {
+      if (!trial) return reading
       if (reading.error) {
         _cbReopenAt = t + cbResetMs
         return reading
@@ -415,8 +437,6 @@ export function bugDetector(
       evaluateRules(reading, t)
       return reading
     }
-    const reading = await probeOnce()
-    keep(reading)
     _consecutiveProbeFailures = reading.error ? _consecutiveProbeFailures + 1 : 0
     if (_consecutiveProbeFailures >= cbThreshold) {
       _cbOpen = true

@@ -507,3 +507,127 @@ async def test_a_check_that_starts_raising_leaves_its_rule_as_it_was():
     assert d.state() == 'healthy'
     await at(5, 'broken')   # a rule that was not active stays not active
     assert d.state() == 'healthy' and seen.count('error') == 3
+
+
+# ---- one trial on an open circuit, whoever asks (7 Dec 2026) ----
+# bd_no_second_trial, bd_trial_decides, bd_late_result_changes_nothing, bd_dropped_trial_frees_the_next
+
+def _slow_detector(threshold=1, reset=10):
+    """A detector whose probes stay out until the test lands them: `out` holds one future per probe."""
+    clock, out, seen = [0], [], {'alerts': [], 'opened': 0, 'changes': []}
+
+    async def probe():
+        f = asyncio.get_running_loop().create_future()
+        out.append(f)
+        return await f
+    d = bug_detector({'type': 'custom', 'probe': probe},
+                     [DetectionRule(name='bad', check=lambda r: r.value == 'bad', severity='warn')],
+                     lambda a: seen['alerts'].append(a.rule),
+                     BugDetectorOptions(cooldown_ms=0, cb_threshold=threshold, cb_reset_ms=reset, recovery_readings=1,
+                                        now=lambda: clock[0], on_state_change=lambda a, b: seen['changes'].append((a, b))))
+    d.on('circuit_open', lambda e: seen.__setitem__('opened', seen['opened'] + 1))
+    return d, clock, out, seen
+
+
+async def _ask(d):
+    task = asyncio.ensure_future(d.check())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    return task
+
+
+async def _land(task, f, value=None, error=None):
+    if error is not None:
+        f.set_exception(error)
+    else:
+        f.set_result(value)
+    return await task
+
+
+async def _dead(d, out):
+    task = await _ask(d)
+    await _land(task, out.pop(), error=RuntimeError('down'))
+    assert d.state() == 'dead'
+
+
+@pytest.mark.asyncio
+async def test_a_second_check_while_the_trial_is_out_probes_nothing():
+    # 7 Dec 2026: the loop's trial and a check made by hand both passed the open circuit once the
+    # reset was over, so a dead target got two probes, and each outcome moved the circuit
+    d, clock, out, seen = _slow_detector()
+    await _dead(d, out)
+    clock[0] = 10
+    trial = await _ask(d)
+    assert len(out) == 1
+    for t in (10, 11, 500):
+        clock[0] = t
+        second = await _ask(d)
+        assert second.done() and str(second.result().error) == 'circuit open'
+        assert len(out) == 1 and d.state() == 'dead'
+    # the trial fails: dead, and the wait starts again from the time the trial asked
+    clock[0] = 12
+    r = await _land(trial, out.pop(), error=RuntimeError('still down'))
+    assert str(r.error) == 'still down' and d.state() == 'dead' and seen['opened'] == 1
+    clock[0] = 19
+    assert str((await d.check()).error) == 'circuit open' and out == []
+    # the next trial succeeds: one probe, and the detector is back
+    clock[0] = 20
+    trial = await _ask(d)
+    second = await _ask(d)
+    assert len(out) == 1 and second.done() and str(second.result().error) == 'circuit open'
+    r = await _land(trial, out.pop(), value='bad')
+    assert r.value == 'bad' and d.state() == 'degraded' and seen['alerts'] == ['bad']
+    assert len(d.history()) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_result_that_lands_after_the_circuit_opened_changes_nothing():
+    # 7 Dec 2026: such a result was handled as if the circuit were closed: a failure opened it a
+    # second time and moved the wait, a reading raised KeyError out of check() or set the health
+    # to healthy with the circuit still open
+    for late in ('ok', 'bad', RuntimeError('down')):
+        d, clock, out, seen = _slow_detector()
+        first, second = await _ask(d), await _ask(d)
+        assert len(out) == 2
+        await _land(first, out.pop(0), error=RuntimeError('down'))
+        assert d.state() == 'dead' and seen['opened'] == 1
+        clock[0] = 5
+        r = await _land(second, out.pop(), **({'error': late} if isinstance(late, Exception) else {'value': late}))
+        assert (r.error is late) if isinstance(late, Exception) else (r.value == late)
+        assert d.state() == 'dead' and seen['opened'] == 1 and seen['alerts'] == [] and seen['changes'] == [('healthy', 'dead')]
+        assert len(d.history()) == 2
+        clock[0] = 9
+        assert str((await d.check()).error) == 'circuit open'  # the wait was not moved
+        clock[0] = 10
+        trial = await _ask(d)
+        assert len(out) == 1
+        await _land(trial, out.pop(), value='ok')
+        assert d.state() == 'healthy'
+
+
+@pytest.mark.asyncio
+async def test_a_trial_that_is_cancelled_does_not_hold_the_circuit():
+    d, clock, out, seen = _slow_detector()
+    await _dead(d, out)
+    clock[0] = 10
+    trial = await _ask(d)
+    trial.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await trial
+    out.clear()
+    assert d.state() == 'dead'
+    trial = await _ask(d)
+    assert len(out) == 1
+    await _land(trial, out.pop(), value='ok')
+    assert d.state() == 'healthy'
+
+
+@pytest.mark.asyncio
+async def test_checks_that_overlap_on_a_closed_circuit_all_count():
+    d, clock, out, seen = _slow_detector(threshold=3)
+    a, b = await _ask(d), await _ask(d)
+    assert len(out) == 2
+    await _land(b, out.pop(), value='bad')
+    assert d.state() == 'degraded' and seen['alerts'] == ['bad']
+    await _land(a, out.pop(), value='ok')
+    assert d.state() == 'healthy'

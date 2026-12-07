@@ -150,6 +150,9 @@ dead → healthy        (circuit breaker half-open test succeeds)
 - After `resetMs` → try one probe (half-open)
 - If succeeds → resume normal operation
 - If fails → back to dead, restart timer
+- That one probe is the trial, and there is one: a check that comes while the circuit is open,
+  from the loop or made by hand, probes nothing unless it is the trial (see "One trial, whoever
+  asks" below)
 
 ## Composition Trace (Proof of Ancestry)
 
@@ -193,7 +196,8 @@ The code is tested against these rules.
 
 Choices made where the spec was silent or the three languages differed (29 Nov 2026): the
 cooldown holds across recoveries; a check that fails to run sees no anomaly; a manual `check`
-follows the same rules as the loop; a windowed rule takes precedence over `consecutive`.
+follows the same rules as the loop (kept on 7 Dec 2026, and made true for checks that overlap);
+a windowed rule takes precedence over `consecutive`.
 
 Changed 6 Dec 2026:
 - **A check that fails to run changes nothing for its rule, and its error is emitted** (`error`
@@ -206,13 +210,81 @@ Changed 6 Dec 2026:
 - **`recoveryReadings` is 3 by default in all three languages.** On 30 Nov it had been set to 1
   everywhere (TypeScript had 3, fixed); "all rules pass for N consecutive readings" above is the
   rule, and one clean reading after a breach is not yet a recovery. Pass 1 to get the old default.
-- **Not changed, and still to decide: a manual `check` while the circuit is open.** It follows the
-  loop's rule and probes nothing until the reset time (300 s by default), so an operator's own
-  check cannot find out that the target is back. Making it the half-open trial (probe once; a
-  success revives, a failure restarts the wait) was tried on 6 Dec 2026 and taken out again:
-  `scripts/bug_detector_diff.py` drives the detector through manual checks and the Lean definition
-  (`Uncode.L4.bStep`) says nothing is probed while the circuit is open, so 210 of 800 cases
-  disagreed. The definition has to tell a manual check from a tick of the loop first.
+- **Left open on 6 Dec and decided on 7 Dec 2026 (next section): a manual `check` while the
+  circuit is open.** Making it the half-open trial at any time (probe once; a success revives, a
+  failure restarts the wait) was tried on 6 Dec 2026 and taken out again: 210 of 800 cases of
+  `scripts/bug_detector_diff.py` disagreed with the Lean definition, which says nothing is probed
+  while the circuit is open.
+
+### One trial, whoever asks (7 Dec 2026)
+The promise of the circuit is that a dead target is left alone for `resetMs` and then gets exactly
+one probe, whose outcome closes the circuit or opens it again. A check is two moments: it asks to
+probe, and later the result of its probe lands; the loop's tick and a `check` made by hand can
+overlap. The rule, the same for both:
+
+- **Before the reset has passed, a check probes nothing** and says so (`circuit open`,
+  `ErrCircuitOpen`). This holds for a manual check too, as chosen on 29 Nov.
+- **The first check to ask once the reset has passed is the trial. It counts as the one trial
+  whether the loop made it or a person did.**
+- **While the trial's probe is out, every other check is refused** in the same way, at whatever
+  time it asks. It does not probe, it is not kept in the history, and it changes nothing.
+- **The trial decides.** A failure keeps the detector dead and the wait starts again, counted from
+  the time the trial asked. A reading closes the circuit and goes through the rules.
+- **A result that lands on an open circuit and is not the trial's changes nothing.** Its probe was
+  started while the circuit was closed and another probe opened the circuit meanwhile. The reading
+  is given back to its caller and kept in the history; no count, no rule, no health and no wait
+  moves.
+- **A trial that ends with no result (in Python, a check that is cancelled) does not hold the
+  circuit:** the next check after the reset is the trial.
+
+Why a manual check is refused before the reset and is not an early trial: the trace above reads
+"Failure isolation: `if-then(isOpen, reject, apply(probe))`", so an open circuit rejects; the
+detector cannot tell an operator from a program that calls `check` in a loop, and if every such
+call probed, the wait would mean nothing for any caller that polls; and `resetMs` is the setting
+for how soon a dead target may be tried again, so an operator who wants to know sooner sets it
+lower. What an operator's check must not do is add a second probe beside the loop's trial, and it
+no longer does.
+
+What was wrong (class A, all three languages; found on 7 Dec 2026 by reading `check` beside the
+sentence "After `resetMs` → try one probe"): the circuit was looked at before the probe and not
+again, so every check that asked while the trial's probe was out probed too. With the loop running
+and one manual check, a dead target got two probes; in Go every check made in that moment probed. Each
+outcome then moved the circuit: one failed and restarted the wait, another succeeded and revived.
+And a result landing after the circuit had opened was handled as on a closed circuit: a failure
+opened the circuit a second time (a second `circuitOpen` event) and moved the wait; a reading made
+the health `healthy` with the circuit still open in TypeScript and Go, and in Python raised
+`KeyError` out of `check` when a warning or critical rule was met. The Lean definition had one
+step for a whole check, so it could not say any of this; it now has `bAsk`, `bLand` and `bDrop`,
+and `bStep` is a check with nothing in between.
+
+Proved in Lean on the model (`proofs/lean/Uncode/Level4.lean`):
+- `bd_trial_needs_the_reset`: a check let through on an open circuit asked after the reset, with no trial out, and is now the trial.
+- `bd_no_second_trial`, `bd_no_second_trial_however_many`: while the trial is out, any check at any time is refused and changes nothing, however many ask.
+- `bd_trial_decides`: after the trial lands no trial is out; a failure leaves the circuit open with the wait moved, a reading closes it.
+- `bd_late_result_changes_nothing`: a result that is not the trial's leaves an open circuit exactly as it was.
+- `bd_trial_only_while_open`: a trial is out only while the circuit is open.
+- `bd_dropped_trial_frees_the_next`: after a trial with no result, the next check after the reset is the trial.
+- `bd_whole_check_leaves_no_trial`: a check with nothing in between never leaves a trial out.
+- `bd_eval_keeps_the_circuit` (a step for the others): the rules do not touch the circuit.
+
+`bd_failed_retry_stays_dead` now says "when no trial is out". Checks that overlap on a closed
+circuit all count, each as its result lands; the model says so and the code is tested for it.
+Outside the model: which of two checks that ask at the same instant becomes the trial (Go decides
+under its lock).
+
+### Checks that overlap, against the definition (7 Dec 2026)
+`scripts/bug_detector_diff.py` now gives a third of its cases checks that overlap: a check whose
+probe stays out, and later the landing of one of the probes that are out, in any order, with half
+of the probes failing. Python, TypeScript and Go are driven with a probe that waits for the
+script; the models in Rust and lunna are asked through `ask` and `land`. In the test suite: 800
+cases (2975 alerts), 234 with overlap, 99 checks refused because the trial was out and 64 results
+landed late on an open circuit; all five agree with the definition.
+Ten planted faults were caught, nine of them on 300 cases: in Python a second check let through while
+the trial is out (15 disagreed), a late result taken as the trial's (9), a failed trial waiting one
+millisecond longer (2); in TypeScript the first (15) and a late result handled as on a closed circuit
+(9); in Go the first (15) and a failed trial never let go (17); in the Rust model the first (15); in
+the lunna model a late result taken as the trial's (12). The tenth was in the Lean definition (a
+failed trial that stays out): the theorems no longer build.
 
 ### The code against the definition itself (29 Nov 2026)
 `scripts/bug_detector_diff.py` runs the definition, through Lean's interpreter
