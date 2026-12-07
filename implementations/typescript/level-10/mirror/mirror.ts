@@ -1,12 +1,19 @@
 /**
  * mirror --- Level 10 Primitive (Conscience)
  *
- * Self-modeling engine. Attaches to systems, traces decisions with reasoning
- * chains, detects biases (systematic over-preferences), finds blind spots
- * (unknown unknowns), and produces journal entries for self-reflection.
+ * A mirror watches one system. Each decision traced is kept as it was given: what was decided, the
+ * chain of reasoning, the alternatives. From the decisions the mirror finds biases (the same
+ * preference again and again) and blind spots (what was never chosen, never tested, or dropped),
+ * and it writes journal entries of what it found.
  *
- * Composes from:
- *   - Level-9 philosopher   (structural questioning and what-if analysis)
+ * Spec: specs/level-10/mirror/SPEC.md. The rules are proved in Lean on a small model
+ * (proofs/lean/Uncode/Level10.lean, section `mirror`); this code is tested against them and
+ * compared with the Lean definitions by scripts/mirror_diff.py. It is not proved.
+ *
+ * Rewritten 7 Dec 2026: one design in every language (this one), and its faults fixed. Until then
+ * every detection added what it found to a list once more, a bias needed two decisions whatever
+ * the threshold, only the first pattern of a kind was reported, and a decision could be changed
+ * after it was traced.
  */
 
 // ---- Types ----------------------------------------------------------------
@@ -31,73 +38,53 @@ export interface TracedDecision {
   readonly alternatives: readonly string[]
 }
 
-/** Discriminated union for bias types. */
-export type Bias =
-  | ConfirmationBias
-  | RecencyBias
-  | AnchoringBias
-  | AvailabilityBias
+/** The kinds of bias, in the order they come among biases of the same frequency. */
+export type BiasKind = 'confirmation' | 'recency' | 'anchoring'
 
-export interface ConfirmationBias {
-  readonly kind: 'confirmation'
+interface BiasBase {
+  /** What the decisions share: the outcome key, the shared evidence joined by ", ", or the first step. */
   readonly pattern: string
+  /** How many decisions show it. */
   readonly frequency: number
+  /** Their ids, oldest first. */
   readonly affectedDecisions: readonly string[]
   readonly description: string
 }
 
-export interface RecencyBias {
-  readonly kind: 'recency'
-  readonly pattern: string
-  readonly frequency: number
-  readonly affectedDecisions: readonly string[]
-  readonly description: string
-}
+export interface ConfirmationBias extends BiasBase { readonly kind: 'confirmation' }
+export interface RecencyBias extends BiasBase { readonly kind: 'recency' }
+export interface AnchoringBias extends BiasBase { readonly kind: 'anchoring'; /** The same as `pattern`. */ readonly anchor: string }
 
-export interface AnchoringBias {
-  readonly kind: 'anchoring'
-  readonly anchor: string
-  readonly frequency: number
-  readonly affectedDecisions: readonly string[]
-  readonly description: string
-}
+export type Bias = ConfirmationBias | RecencyBias | AnchoringBias
 
-export interface AvailabilityBias {
-  readonly kind: 'availability'
-  readonly overweightedEvidence: string
-  readonly frequency: number
-  readonly affectedDecisions: readonly string[]
-  readonly description: string
-}
+/** The kinds of blind spot, most severe first. */
+export type BlindSpotKind = 'assumed' | 'unexplored' | 'neglected'
 
-/** Discriminated union for blind spot types. */
-export type BlindSpot =
-  | UnexploredBlindSpot
-  | AssumedBlindSpot
-  | NeglectedBlindSpot
+export interface AssumedBlindSpot {
+  readonly kind: 'assumed'
+  readonly assumption: string
+  readonly untested: true
+  readonly severity: 'high'
+}
 
 export interface UnexploredBlindSpot {
   readonly kind: 'unexplored'
   readonly area: string
   readonly reason: string
-  readonly severity: 'low' | 'medium' | 'high'
-}
-
-export interface AssumedBlindSpot {
-  readonly kind: 'assumed'
-  readonly assumption: string
-  readonly untested: boolean
-  readonly severity: 'low' | 'medium' | 'high'
+  readonly severity: 'medium'
 }
 
 export interface NeglectedBlindSpot {
   readonly kind: 'neglected'
   readonly topic: string
+  /** The timestamp of the last decision that had a step of this description. */
   readonly lastConsidered: number
-  readonly severity: 'low' | 'medium' | 'high'
+  readonly severity: 'low'
 }
 
-/** A journal entry capturing self-reflection. */
+export type BlindSpot = AssumedBlindSpot | UnexploredBlindSpot | NeglectedBlindSpot
+
+/** A journal entry: what the mirror had found when it was written. */
 export interface JournalEntry {
   readonly id: string
   readonly timestamp: number
@@ -120,7 +107,9 @@ export interface MirrorStatus {
   readonly attached: boolean
   readonly systemId: string
   readonly decisionsTraced: number
+  /** The biases of the last detection. */
   readonly biasesDetected: number
+  /** The blind spots of the last search. */
   readonly blindSpotsFound: number
   readonly journalEntries: number
 }
@@ -139,181 +128,192 @@ type Unsubscribe = () => void
 
 /** Configuration for the mirror. */
 export interface MirrorConfig {
-  /** Minimum decision count before bias detection triggers. Default 3. */
+  /** How many decisions must show a preference for it to be a bias. Default 3; a value that is not a whole number of 2 or more counts as 3. */
   readonly biasThreshold?: number
-  /** Maximum journal entries to retain. Default 100. */
+  /** Maximum journal entries to retain. Default 100; a value that is not a whole number of 1 or more counts as 100. */
   readonly maxJournalEntries?: number
+  /** The clock, in milliseconds. Default Date.now. */
+  readonly now?: () => number
 }
 
 /** The Mirror interface -- self-modeling engine. */
 export interface Mirror {
-  /** Attach to a system for observation. */
+  /** Attach to a system for observation. Refused while a system is attached. */
   attach(system: AttachableSystem): void
   /** Trace a decision with a reasoning chain. */
   traceDecision(description: string, outcome: string, chain: readonly ReasoningStep[], alternatives?: readonly string[]): TracedDecision
-  /** Detect biases across traced decisions. */
+  /** The biases the decisions show now, most frequent first. */
   detectBiases(): readonly Bias[]
-  /** Find blind spots based on decision patterns. */
+  /** The blind spots the decisions show now, most severe first. */
   findBlindSpots(): readonly BlindSpot[]
-  /** Produce a journal entry summarizing current self-reflection. */
+  /** Write a journal entry of what was last found. */
   writeJournal(title: string): JournalEntry
-  /** Get all traced decisions. */
+  /** All traced decisions, oldest first. */
   decisions(): readonly TracedDecision[]
-  /** Get all detected biases. */
+  /** The biases of the last detection. */
   biases(): readonly Bias[]
-  /** Get all found blind spots. */
+  /** The blind spots of the last search. */
   blindSpots(): readonly BlindSpot[]
-  /** Get all journal entries. */
+  /** The journal entries kept, oldest first. */
   journal(): readonly JournalEntry[]
   /** Current status. */
   status(): MirrorStatus
   /** Subscribe to events. */
   on<E extends MirrorEventName>(event: E, fn: (data: MirrorEventMap[E]) => void): Unsubscribe
-  /** Tear down. */
+  /** Forget everything. */
   destroy(): void
 }
 
 // ---- Pure helpers ---------------------------------------------------------
 
-let decisionCounter = 0
-const nextDecisionId = (): string => `dec-${++decisionCounter}-${Date.now()}`
+export const DEFAULT_BIAS_THRESHOLD = 3
+export const DEFAULT_MAX_JOURNAL_ENTRIES = 100
+/** A step below this confidence, with no evidence, is an untested assumption. */
+export const WEAK_CONFIDENCE = 0.3
 
-let journalCounter = 0
-const nextJournalId = (): string => `jrn-${++journalCounter}-${Date.now()}`
+const wholeAtLeast = (v: unknown, least: number, otherwise: number): number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= least ? v : otherwise
+
+/** The key of an outcome: its first three words, in lower case. Words are split at single spaces. */
+export const outcomeKey = (outcome: string): string => outcome.toLowerCase().split(' ').slice(0, 3).join(' ')
+
+/** The values in the order first seen, each with the ids of the decisions that have it. */
+const groups = (pairs: ReadonlyArray<readonly [string, string]>): Array<[string, string[]]> => {
+  const byKey = new Map<string, string[]>()
+  for (const [key, id] of pairs) {
+    const list = byKey.get(key)
+    if (list) list.push(id)
+    else byKey.set(key, [id])
+  }
+  return [...byKey]
+}
+
+const unique = (xs: readonly string[]): string[] => [...new Set(xs)]
+
+const evidenceOf = (d: TracedDecision): string[] => d.chain.flatMap((s) => s.evidence)
+
+/** The evidence that at least two of three decisions rely on, in the order first seen. */
+export const sharedEvidence = (a: TracedDecision, b: TracedDecision, c: TracedDecision): string[] => {
+  const ea = new Set(evidenceOf(a)), eb = new Set(evidenceOf(b)), ec = new Set(evidenceOf(c))
+  const inTwo = (e: string): boolean => (ea.has(e) ? 1 : 0) + (eb.has(e) ? 1 : 0) + (ec.has(e) ? 1 : 0) >= 2
+  return unique([...evidenceOf(a), ...evidenceOf(b), ...evidenceOf(c)].filter(inTwo))
+}
 
 /**
- * Analyze decisions for confirmation bias: repeatedly choosing outcomes
- * that align with the same pattern while ignoring alternatives.
+ * The biases a list of decisions shows, most frequent first; among those of the same frequency
+ * the confirmation ones, then recency, then anchoring, each in the order first seen.
+ * - confirmation: at least `threshold` decisions whose outcomes have the same key;
+ * - recency: some evidence is relied on by at least two of the last three decisions;
+ * - anchoring: at least `threshold` decisions whose chains start with the same step.
+ * With fewer than `threshold` decisions there is none.
  */
-const findConfirmationBias = (decisions: readonly TracedDecision[]): ConfirmationBias | null => {
-  const outcomeCounts = new Map<string, string[]>()
-  for (const d of decisions) {
-    const key = d.outcome.toLowerCase().split(' ').slice(0, 3).join(' ')
-    const list = outcomeCounts.get(key) ?? []
-    list.push(d.id)
-    outcomeCounts.set(key, list)
-  }
-  for (const [pattern, ids] of outcomeCounts) {
-    if (ids.length >= 2) {
-      return {
-        kind: 'confirmation',
-        pattern,
-        frequency: ids.length,
-        affectedDecisions: ids,
+export const findBiases = (decisions: readonly TracedDecision[], threshold: number = DEFAULT_BIAS_THRESHOLD): Bias[] => {
+  const th = wholeAtLeast(threshold, 2, DEFAULT_BIAS_THRESHOLD)
+  if (decisions.length < th) return []
+  const found: Bias[] = []
+
+  for (const [pattern, ids] of groups(decisions.map((d) => [outcomeKey(d.outcome), d.id] as const))) {
+    if (ids.length >= th) {
+      found.push({
+        kind: 'confirmation', pattern, frequency: ids.length, affectedDecisions: ids,
         description: `Repeated preference for outcomes matching '${pattern}' (${ids.length} times)`,
-      }
-    }
-  }
-  return null
-}
-
-/**
- * Analyze decisions for recency bias: recent decisions overly influence
- * current reasoning chains.
- */
-const findRecencyBias = (decisions: readonly TracedDecision[]): RecencyBias | null => {
-  if (decisions.length < 3) return null
-  const recent = decisions.slice(-3)
-  const evidenceSets = recent.map(d => d.chain.flatMap(s => s.evidence))
-  const sharedEvidence = evidenceSets[0].filter(
-    e => evidenceSets[1].includes(e) || evidenceSets[2].includes(e),
-  )
-  if (sharedEvidence.length > 0) {
-    return {
-      kind: 'recency',
-      pattern: `Recent decisions share evidence: [${sharedEvidence.join(', ')}]`,
-      frequency: recent.length,
-      affectedDecisions: recent.map(d => d.id),
-      description: `Last ${recent.length} decisions rely on overlapping evidence, suggesting recency bias`,
-    }
-  }
-  return null
-}
-
-/**
- * Analyze decisions for anchoring bias: first reasoning step in the chain
- * disproportionately shapes outcome.
- */
-const findAnchoringBias = (decisions: readonly TracedDecision[]): AnchoringBias | null => {
-  const firstStepDescriptions = new Map<string, string[]>()
-  for (const d of decisions) {
-    if (d.chain.length > 0) {
-      const anchor = d.chain[0].description
-      const list = firstStepDescriptions.get(anchor) ?? []
-      list.push(d.id)
-      firstStepDescriptions.set(anchor, list)
-    }
-  }
-  for (const [anchor, ids] of firstStepDescriptions) {
-    if (ids.length >= 2) {
-      return {
-        kind: 'anchoring',
-        anchor,
-        frequency: ids.length,
-        affectedDecisions: ids,
-        description: `Decisions anchored on '${anchor}' (${ids.length} decisions start from same premise)`,
-      }
-    }
-  }
-  return null
-}
-
-/**
- * Find unexplored areas based on what alternatives were never chosen.
- */
-const findUnexploredAreas = (decisions: readonly TracedDecision[]): UnexploredBlindSpot[] => {
-  const chosenOutcomes = new Set(decisions.map(d => d.outcome))
-  const allAlternatives = decisions.flatMap(d => d.alternatives)
-  const neverChosen = [...new Set(allAlternatives)].filter(a => !chosenOutcomes.has(a))
-
-  return neverChosen.map(area => ({
-    kind: 'unexplored' as const,
-    area,
-    reason: `Alternative '${area}' was listed but never selected`,
-    severity: 'medium' as const,
-  }))
-}
-
-/**
- * Find neglected topics: areas that appeared in early decisions but not in recent ones.
- */
-const findNeglectedTopics = (decisions: readonly TracedDecision[]): NeglectedBlindSpot[] => {
-  if (decisions.length < 4) return []
-  const midpoint = Math.floor(decisions.length / 2)
-  const early = decisions.slice(0, midpoint)
-  const late = decisions.slice(midpoint)
-
-  const earlyTopics = new Set(early.flatMap(d => d.chain.map(s => s.description)))
-  const lateTopics = new Set(late.flatMap(d => d.chain.map(s => s.description)))
-
-  const neglected: NeglectedBlindSpot[] = []
-  for (const topic of earlyTopics) {
-    if (!lateTopics.has(topic)) {
-      neglected.push({
-        kind: 'neglected',
-        topic,
-        lastConsidered: early[early.length - 1].timestamp,
-        severity: 'low',
       })
     }
   }
-  return neglected
+
+  if (decisions.length >= 3) {
+    const recent = decisions.slice(-3)
+    const shared = sharedEvidence(recent[0], recent[1], recent[2])
+    if (shared.length > 0) {
+      found.push({
+        kind: 'recency', pattern: shared.join(', '), frequency: 3, affectedDecisions: recent.map((d) => d.id),
+        description: 'Last 3 decisions rely on overlapping evidence, suggesting recency bias',
+      })
+    }
+  }
+
+  const firsts = decisions.filter((d) => d.chain.length > 0).map((d) => [d.chain[0].description, d.id] as const)
+  for (const [anchor, ids] of groups(firsts)) {
+    if (ids.length >= th) {
+      found.push({
+        kind: 'anchoring', pattern: anchor, anchor, frequency: ids.length, affectedDecisions: ids,
+        description: `Decisions anchored on '${anchor}' (${ids.length} decisions start from same premise)`,
+      })
+    }
+  }
+
+  // stable: those of the same frequency stay in the order above
+  return found.map((b, i) => ({ b, i })).sort((x, y) => y.b.frequency - x.b.frequency || x.i - y.i).map((x) => x.b)
+}
+
+/** The text a blind spot is about. */
+export const blindSpotSubject = (s: BlindSpot): string =>
+  s.kind === 'assumed' ? s.assumption : s.kind === 'unexplored' ? s.area : s.topic
+
+/**
+ * The blind spots a list of decisions shows, most severe first, each once:
+ * - assumed (high): the description of a step with a confidence below 0.3 and no evidence;
+ * - unexplored (medium): an alternative that is the outcome of no decision;
+ * - neglected (low), with four decisions or more: the description of a step of the first half of
+ *   the decisions that no step of the second half has.
+ */
+export const findBlindSpotsIn = (decisions: readonly TracedDecision[]): BlindSpot[] => {
+  const spots: BlindSpot[] = []
+
+  const weak = decisions.flatMap((d) => d.chain.filter((s) => s.confidence < WEAK_CONFIDENCE && s.evidence.length === 0))
+  for (const assumption of unique(weak.map((s) => s.description))) {
+    spots.push({ kind: 'assumed', assumption, untested: true, severity: 'high' })
+  }
+
+  const chosen = new Set(decisions.map((d) => d.outcome))
+  for (const area of unique(decisions.flatMap((d) => d.alternatives)).filter((a) => !chosen.has(a))) {
+    spots.push({ kind: 'unexplored', area, reason: `Alternative '${area}' was listed but never selected`, severity: 'medium' })
+  }
+
+  if (decisions.length >= 4) {
+    const midpoint = Math.floor(decisions.length / 2)
+    const early = decisions.slice(0, midpoint)
+    const late = new Set(decisions.slice(midpoint).flatMap((d) => d.chain.map((s) => s.description)))
+    for (const topic of unique(early.flatMap((d) => d.chain.map((s) => s.description)))) {
+      if (late.has(topic)) continue
+      let lastConsidered = 0
+      for (const d of early) if (d.chain.some((s) => s.description === topic)) lastConsidered = d.timestamp
+      spots.push({ kind: 'neglected', topic, lastConsidered, severity: 'low' })
+    }
+  }
+  return spots
+}
+
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
+
+/** A copy of a step that nothing can change, or an error saying what is wrong with it. */
+const frozenStep = (s: ReasoningStep, i: number): ReasoningStep => {
+  if (s === null || typeof s !== 'object') throw new Error(`Reasoning step ${i} must be an object`)
+  if (typeof s.description !== 'string') throw new Error(`Reasoning step ${i}: description must be a string`)
+  if (!isStrings(s.evidence)) throw new Error(`Reasoning step ${i}: evidence must be a list of strings`)
+  if (typeof s.confidence !== 'number' || !(s.confidence >= 0 && s.confidence <= 1)) {
+    throw new Error(`Reasoning step ${i}: confidence must be a number from 0 to 1`)
+  }
+  return Object.freeze({ ...s, evidence: Object.freeze([...s.evidence]) })
 }
 
 // ---- Implementation -------------------------------------------------------
 
 /** Create a mirror for self-modeling and reflection. */
 export const createMirror = (config: MirrorConfig = {}): Mirror => {
-  const {
-    biasThreshold = 3,
-    maxJournalEntries = 100,
-  } = config
+  const biasThreshold = wholeAtLeast(config.biasThreshold, 2, DEFAULT_BIAS_THRESHOLD)
+  const maxJournalEntries = wholeAtLeast(config.maxJournalEntries, 1, DEFAULT_MAX_JOURNAL_ENTRIES)
+  const now = typeof config.now === 'function' ? config.now : Date.now
 
   let system: AttachableSystem | null = null
-  const allDecisions: TracedDecision[] = []
-  const allBiases: Bias[] = []
-  const allBlindSpots: BlindSpot[] = []
-  const allJournal: JournalEntry[] = []
+  let allDecisions: TracedDecision[] = []
+  let lastBiases: Bias[] = []
+  let lastBlindSpots: BlindSpot[] = []
+  let allJournal: JournalEntry[] = []
+  let seenBiases = new Set<string>()
+  let seenBlindSpots = new Set<string>()
+  let decisionCounter = 0
+  let journalCounter = 0
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
 
   const emit = <E extends MirrorEventName>(event: E, data: MirrorEventMap[E]): void => {
@@ -335,14 +335,20 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
 
   const instance: Mirror = {
     attach(sys: AttachableSystem): void {
-      if (!sys.id || sys.id.length === 0) {
+      if (sys === null || typeof sys !== 'object') {
+        throw new Error('System must be an object with an id and a name')
+      }
+      if (typeof sys.id !== 'string' || sys.id.length === 0) {
         throw new Error('System id must be a non-empty string')
       }
-      if (!sys.name || sys.name.length === 0) {
+      if (typeof sys.name !== 'string' || sys.name.length === 0) {
         throw new Error('System name must be a non-empty string')
       }
-      system = sys
-      emit('system:attached', { system: sys })
+      // One mirror watches one system. Until 7 Dec 2026 a second attach took the place of the first
+      // and the decisions of the two systems were looked at as one.
+      if (system) throw new Error(`Already attached to system '${system.id}'. Call destroy() first.`)
+      system = Object.freeze({ ...sys })
+      emit('system:attached', { system })
     },
 
     traceDecision(
@@ -352,18 +358,26 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
       alternatives: readonly string[] = [],
     ): TracedDecision {
       const sys = ensureAttached()
-      if (chain.length === 0) {
+      // What is traced is checked here: until 7 Dec 2026 an outcome that was no string was taken,
+      // and every detection after it threw.
+      if (typeof description !== 'string') throw new Error('Decision description must be a string')
+      if (typeof outcome !== 'string') throw new Error('Decision outcome must be a string')
+      if (!Array.isArray(chain) || chain.length === 0) {
         throw new Error('Reasoning chain must contain at least one step')
       }
-      const decision: TracedDecision = {
-        id: nextDecisionId(),
+      if (!isStrings(alternatives)) throw new Error('Alternatives must be a list of strings')
+      // The decision is a copy that nothing can change: until 7 Dec 2026 it held the caller's own
+      // lists, so a caller that wrote to them afterwards changed what had been traced.
+      const steps = Object.freeze(chain.map(frozenStep))
+      const decision: TracedDecision = Object.freeze({
+        id: `dec-${++decisionCounter}`,
         systemId: sys.id,
-        timestamp: Date.now(),
+        timestamp: now(),
         description,
         outcome,
-        chain,
-        alternatives,
-      }
+        chain: steps,
+        alternatives: Object.freeze([...alternatives]),
+      })
       allDecisions.push(decision)
       emit('decision:traced', { decision })
       return decision
@@ -371,81 +385,49 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
 
     detectBiases(): readonly Bias[] {
       ensureAttached()
-      if (allDecisions.length < biasThreshold) return []
-
-      const detected: Bias[] = []
-
-      const confirmation = findConfirmationBias(allDecisions)
-      if (confirmation) detected.push(confirmation)
-
-      const recency = findRecencyBias(allDecisions)
-      if (recency) detected.push(recency)
-
-      const anchoring = findAnchoringBias(allDecisions)
-      if (anchoring) detected.push(anchoring)
-
-      for (const bias of detected) {
-        allBiases.push(bias)
-        emit('bias:detected', { bias })
-      }
-      return detected
+      const found = findBiases(allDecisions, biasThreshold)
+      const fresh = found.filter((b) => !seenBiases.has(`${b.kind}\u0000${b.kind === 'recency' ? '' : b.pattern}`))
+      for (const b of fresh) seenBiases.add(`${b.kind}\u0000${b.kind === 'recency' ? '' : b.pattern}`)
+      lastBiases = found
+      for (const bias of fresh) emit('bias:detected', { bias })
+      return [...found]
     },
 
     findBlindSpots(): readonly BlindSpot[] {
       ensureAttached()
-      const spots: BlindSpot[] = []
-
-      const unexplored = findUnexploredAreas(allDecisions)
-      spots.push(...unexplored)
-
-      const neglected = findNeglectedTopics(allDecisions)
-      spots.push(...neglected)
-
-      // Check for untested assumptions: low-confidence steps that were accepted
-      for (const d of allDecisions) {
-        for (const step of d.chain) {
-          if (step.confidence < 0.3 && step.evidence.length === 0) {
-            spots.push({
-              kind: 'assumed',
-              assumption: step.description,
-              untested: true,
-              severity: 'high',
-            })
-          }
-        }
-      }
-
-      for (const spot of spots) {
-        allBlindSpots.push(spot)
-        emit('blindspot:found', { blindSpot: spot })
-      }
-      return spots
+      const found = findBlindSpotsIn(allDecisions)
+      const fresh = found.filter((s) => !seenBlindSpots.has(`${s.kind}\u0000${blindSpotSubject(s)}`))
+      for (const s of fresh) seenBlindSpots.add(`${s.kind}\u0000${blindSpotSubject(s)}`)
+      lastBlindSpots = found
+      for (const blindSpot of fresh) emit('blindspot:found', { blindSpot })
+      return [...found]
     },
 
     writeJournal(title: string): JournalEntry {
       ensureAttached()
-      if (!title || title.length === 0) {
+      if (typeof title !== 'string' || title.length === 0) {
         throw new Error('Journal title must be a non-empty string')
       }
 
-      const recentBiases = allBiases.slice(-5)
-      const recentBlindSpots = allBlindSpots.slice(-5)
+      const biasesFound = [...lastBiases]
+      const blindSpotsFound = [...lastBlindSpots]
       const decisionCount = allDecisions.length
+      const kinds = unique(biasesFound.map((b) => b.kind))
 
       const reflection = decisionCount === 0
-        ? `No decisions traced yet. The system awaits observation.`
-        : `Reflected on ${decisionCount} decision(s). Found ${recentBiases.length} bias(es) and ${recentBlindSpots.length} blind spot(s). ` +
-          `Key patterns: ${recentBiases.map(b => b.kind).join(', ') || 'none detected'}.`
+        ? 'No decisions traced yet. The system awaits observation.'
+        : `Reflected on ${decisionCount} decision(s). Found ${biasesFound.length} bias(es) and ${blindSpotsFound.length} blind spot(s). ` +
+          `Key patterns: ${kinds.join(', ') || 'none detected'}.`
 
-      const entry: JournalEntry = {
-        id: nextJournalId(),
-        timestamp: Date.now(),
+      const entry: JournalEntry = Object.freeze({
+        id: `jrn-${++journalCounter}`,
+        timestamp: now(),
         title,
         reflection,
-        biasesFound: recentBiases,
-        blindSpotsFound: recentBlindSpots,
-        insightCount: recentBiases.length + recentBlindSpots.length,
-      }
+        biasesFound: Object.freeze(biasesFound),
+        blindSpotsFound: Object.freeze(blindSpotsFound),
+        insightCount: biasesFound.length + blindSpotsFound.length,
+      })
 
       allJournal.push(entry)
       if (allJournal.length > maxJournalEntries) {
@@ -460,11 +442,11 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
     },
 
     biases(): readonly Bias[] {
-      return [...allBiases]
+      return [...lastBiases]
     },
 
     blindSpots(): readonly BlindSpot[] {
-      return [...allBlindSpots]
+      return [...lastBlindSpots]
     },
 
     journal(): readonly JournalEntry[] {
@@ -476,8 +458,8 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
         attached: system !== null,
         systemId: system?.id ?? '',
         decisionsTraced: allDecisions.length,
-        biasesDetected: allBiases.length,
-        blindSpotsFound: allBlindSpots.length,
+        biasesDetected: lastBiases.length,
+        blindSpotsFound: lastBlindSpots.length,
         journalEntries: allJournal.length,
       }
     },
@@ -498,10 +480,14 @@ export const createMirror = (config: MirrorConfig = {}): Mirror => {
 
     destroy(): void {
       system = null
-      allDecisions.length = 0
-      allBiases.length = 0
-      allBlindSpots.length = 0
-      allJournal.length = 0
+      allDecisions = []
+      lastBiases = []
+      lastBlindSpots = []
+      allJournal = []
+      seenBiases = new Set()
+      seenBlindSpots = new Set()
+      decisionCounter = 0
+      journalCounter = 0
       eventHandlers.clear()
     },
   }

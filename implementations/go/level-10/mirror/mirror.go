@@ -1,183 +1,472 @@
-// Package mirror provides self-reflective observation — the Level 10
-// conscience primitive that allows a system to observe its own behaviour,
-// detect drift between intent and action, and produce corrective insights.
+// Package mirror is the level 10 mirror: it watches one system. Each decision
+// traced is kept as it was given: what was decided, the chain of reasoning, the
+// alternatives. From the decisions the mirror finds biases (the same preference
+// again and again) and blind spots (what was never chosen, never tested, or
+// dropped), and it writes journal entries of what it found.
 //
-// Composes from:
-//   - L9 philosopher patterns (assumption challenging)
-//   - L8 observer patterns (ecosystem monitoring)
-//   - L7 federation patterns (cross-system awareness)
-//   - L5 agent patterns (autonomous reasoning)
+// Spec: specs/level-10/mirror/SPEC.md. The rules are proved in Lean on a small
+// model (proofs/lean/Uncode/Level10.lean, section mirror); this code is tested
+// against them and compared with the Lean definitions by scripts/mirror_diff.py.
+// It is not proved.
+//
+// Rewritten 7 Dec 2026 to the design of the TypeScript mirror, the one nearest
+// to the spec. Until then this package was another brick under the same name:
+// it compared declared intents with observed actions and reported drift. None
+// of that is here now.
 package mirror
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
 
 // --- Types ---
 
-// Intent describes a declared goal or principle of the system.
-type Intent struct {
-	Name        string  `json:"name"`
-	Domain      string  `json:"domain"`
-	Description string  `json:"description"`
-	Weight      float64 `json:"weight"`
+// ReasoningStep is a single step in a reasoning chain.
+type ReasoningStep struct {
+	ID          string
+	Timestamp   time.Time
+	Description string
+	Evidence    []string
+	Confidence  float64
 }
 
-// Action represents an observed behaviour of the system.
-type Action struct {
-	Name      string    `json:"name"`
-	Domain    string    `json:"domain"`
-	Detail    string    `json:"detail"`
-	Timestamp time.Time `json:"timestamp"`
-	IntentRef string    `json:"intent_ref"`
-	Alignment float64   `json:"alignment"`
+// TracedDecision is a traced decision with its full reasoning chain.
+type TracedDecision struct {
+	ID           string
+	SystemID     string
+	Timestamp    time.Time
+	Description  string
+	Outcome      string
+	Chain        []ReasoningStep
+	Alternatives []string
 }
 
-// BehaviourSource is an interface for retrieving declared intents and
-// observed actions from a system under reflection.
-type BehaviourSource interface {
-	Intents(ctx context.Context) ([]Intent, error)
-	Actions(ctx context.Context) ([]Action, error)
-	Name() string
+// BiasKind is a kind of bias. Among biases of the same frequency the
+// confirmation ones come first, then recency, then anchoring.
+type BiasKind string
+
+const (
+	Confirmation BiasKind = "confirmation"
+	Recency      BiasKind = "recency"
+	Anchoring    BiasKind = "anchoring"
+)
+
+// Bias is a preference the decisions show. Pattern is what the decisions share:
+// the outcome key, the shared evidence joined by ", ", or the first step.
+// AffectedDecisions are their ids, oldest first.
+type Bias struct {
+	Kind              BiasKind
+	Pattern           string
+	Frequency         int
+	AffectedDecisions []string
+	Description       string
 }
 
-// Drift captures a divergence between intent and observed behaviour.
-type Drift struct {
-	Intent    string  `json:"intent"`
-	Action    string  `json:"action"`
-	Gap       float64 `json:"gap"`
-	Direction string  `json:"direction"`
+// BlindSpotKind is a kind of blind spot, here most severe first.
+type BlindSpotKind string
+
+const (
+	Assumed    BlindSpotKind = "assumed"
+	Unexplored BlindSpotKind = "unexplored"
+	Neglected  BlindSpotKind = "neglected"
+)
+
+// BlindSpot is what the decisions leave out. Subject is the assumption, the
+// area or the topic. Severity is "high", "medium" or "low". LastConsidered
+// (neglected only) is the time of the last decision that had a step of this
+// description. Reason is given for the unexplored ones.
+type BlindSpot struct {
+	Kind           BlindSpotKind
+	Subject        string
+	Severity       string
+	Reason         string
+	LastConsidered time.Time
 }
 
-// Insight is a corrective observation produced by self-reflection.
-type Insight struct {
-	Title       string  `json:"title"`
-	Description string  `json:"description"`
-	Severity    float64 `json:"severity"`
-	Drifts      []Drift `json:"drifts"`
+// JournalEntry is what the mirror had found when the entry was written.
+type JournalEntry struct {
+	ID              string
+	Timestamp       time.Time
+	Title           string
+	Reflection      string
+	BiasesFound     []Bias
+	BlindSpotsFound []BlindSpot
+	InsightCount    int
 }
 
-// Reflection captures a full self-observation cycle.
-type Reflection struct {
-	Drifts      []Drift   `json:"drifts"`
-	Insights    []Insight `json:"insights"`
-	Coherence   float64   `json:"coherence"`
-	ReflectedAt time.Time `json:"reflected_at"`
+// System is what the mirror attaches to.
+type System struct {
+	ID     string
+	Name   string
+	Domain string
 }
 
-// Status reports mirror state.
+// Status counts what the mirror holds. BiasesDetected and BlindSpotsFound are
+// those of the last look.
 type Status struct {
-	Sources          int `json:"sources"`
-	TotalReflections int `json:"total_reflections"`
-	TotalDrifts      int `json:"total_drifts"`
-	TotalInsights    int `json:"total_insights"`
+	Attached        bool
+	SystemID        string
+	DecisionsTraced int
+	BiasesDetected  int
+	BlindSpotsFound int
+	JournalEntries  int
 }
 
-// Event represents a mirror lifecycle event.
+// Event is what a listener gets. Type is "system:attached", "decision:traced",
+// "bias:detected", "blindspot:found" or "journal:written".
 type Event struct {
-	Type    string    `json:"type"`
-	Message string    `json:"message"`
-	Time    time.Time `json:"time"`
+	Type      string
+	System    *System
+	Decision  *TracedDecision
+	Bias      *Bias
+	BlindSpot *BlindSpot
+	Entry     *JournalEntry
+	Time      time.Time
 }
+
+// Errors.
+var (
+	ErrNotAttached     = errors.New("no system attached: call Attach first")
+	ErrAlreadyAttached = errors.New("a system is attached already: call Destroy first")
+	ErrInvalid         = errors.New("invalid")
+)
+
+const (
+	// DefaultBiasThreshold is how many decisions must show a preference for it to be a bias.
+	DefaultBiasThreshold = 3
+	// DefaultMaxJournalEntries is how many journal entries are kept.
+	DefaultMaxJournalEntries = 100
+	// WeakConfidence: a step below this confidence, with no evidence, is an untested assumption.
+	WeakConfidence = 0.3
+)
 
 // Option configures a Mirror.
 type Option func(*Mirror)
 
-// WithDriftThreshold sets the minimum gap to report a drift.
-func WithDriftThreshold(threshold float64) Option {
+// WithBiasThreshold sets how many decisions must show a preference for it to
+// be a bias. A value below 2 is ignored (the default, 3, stays).
+func WithBiasThreshold(n int) Option {
 	return func(m *Mirror) {
-		if threshold >= 0 && threshold <= 1 {
-			m.driftThreshold = threshold
+		if n >= 2 {
+			m.threshold = n
 		}
 	}
 }
 
-// WithMaxInsights caps the insights per reflection.
-func WithMaxInsights(n int) Option {
+// WithMaxJournalEntries sets how many journal entries are kept. A value below
+// 1 is ignored (the default, 100, stays).
+func WithMaxJournalEntries(n int) Option {
 	return func(m *Mirror) {
-		if n > 0 {
-			m.maxInsights = n
+		if n >= 1 {
+			m.maxJournal = n
 		}
 	}
 }
 
-// WithMinSeverity sets the minimum severity for an insight to be included.
-func WithMinSeverity(s float64) Option {
+// WithClock sets the clock. Default time.Now.
+func WithClock(now func() time.Time) Option {
 	return func(m *Mirror) {
-		if s >= 0 && s <= 1 {
-			m.minSeverity = s
+		if now != nil {
+			m.now = now
 		}
 	}
 }
 
-// --- Event Bus ---
+// --- Pure functions ---
 
-type eventBus struct {
-	mu     sync.RWMutex
-	subs   map[uint64]func(Event)
-	nextID uint64
+// OutcomeKey is the key of an outcome: its first three words, in lower case.
+// Words are split at single spaces.
+func OutcomeKey(outcome string) string {
+	words := strings.Split(strings.ToLower(outcome), " ")
+	if len(words) > 3 {
+		words = words[:3]
+	}
+	return strings.Join(words, " ")
 }
 
-func newEventBus() *eventBus {
-	return &eventBus{subs: make(map[uint64]func(Event))}
+func unique(xs []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, x := range xs {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
-func (b *eventBus) emit(e Event) {
-	e.Time = time.Now()
-	b.mu.RLock()
-	fns := make([]func(Event), 0, len(b.subs))
-	for _, fn := range b.subs {
-		fns = append(fns, fn)
-	}
-	b.mu.RUnlock()
-	for _, fn := range fns {
-		func() {
-			defer func() { recover() }()
-			fn(e)
-		}()
-	}
+type group struct {
+	key string
+	ids []string
 }
 
-func (b *eventBus) subscribe(fn func(Event)) func() {
-	b.mu.Lock()
-	id := b.nextID
-	b.nextID++
-	b.subs[id] = fn
-	b.mu.Unlock()
-	return func() {
-		b.mu.Lock()
-		delete(b.subs, id)
-		b.mu.Unlock()
+// groups gives the values in the order first seen, each with the ids of the decisions that have it.
+func groups(keys, ids []string) []group {
+	at := map[string]int{}
+	out := []group{}
+	for i, k := range keys {
+		j, ok := at[k]
+		if !ok {
+			j = len(out)
+			at[k] = j
+			out = append(out, group{key: k})
+		}
+		out[j].ids = append(out[j].ids, ids[i])
 	}
+	return out
+}
+
+func evidenceOf(d TracedDecision) []string {
+	out := []string{}
+	for _, s := range d.Chain {
+		out = append(out, s.Evidence...)
+	}
+	return out
+}
+
+func set(xs []string) map[string]bool {
+	out := map[string]bool{}
+	for _, x := range xs {
+		out[x] = true
+	}
+	return out
+}
+
+// SharedEvidence is the evidence that at least two of three decisions rely on,
+// in the order first seen.
+func SharedEvidence(a, b, c TracedDecision) []string {
+	ea, eb, ec := set(evidenceOf(a)), set(evidenceOf(b)), set(evidenceOf(c))
+	all := append(append(evidenceOf(a), evidenceOf(b)...), evidenceOf(c)...)
+	in := []string{}
+	for _, e := range all {
+		n := 0
+		for _, s := range []map[string]bool{ea, eb, ec} {
+			if s[e] {
+				n++
+			}
+		}
+		if n >= 2 {
+			in = append(in, e)
+		}
+	}
+	return unique(in)
+}
+
+// FindBiases gives the biases a list of decisions shows, most frequent first;
+// among those of the same frequency the confirmation ones, then recency, then
+// anchoring, each in the order first seen.
+//   - confirmation: at least threshold decisions whose outcomes have the same key;
+//   - recency: some evidence is relied on by at least two of the last three decisions;
+//   - anchoring: at least threshold decisions whose chains start with the same step.
+//
+// With fewer than threshold decisions there is none. A threshold below 2 counts as 3.
+func FindBiases(decisions []TracedDecision, threshold int) []Bias {
+	th := threshold
+	if th < 2 {
+		th = DefaultBiasThreshold
+	}
+	found := []Bias{}
+	if len(decisions) < th {
+		return found
+	}
+
+	keys, ids := []string{}, []string{}
+	for _, d := range decisions {
+		keys = append(keys, OutcomeKey(d.Outcome))
+		ids = append(ids, d.ID)
+	}
+	for _, g := range groups(keys, ids) {
+		if len(g.ids) >= th {
+			found = append(found, Bias{
+				Kind: Confirmation, Pattern: g.key, Frequency: len(g.ids), AffectedDecisions: g.ids,
+				Description: fmt.Sprintf("Repeated preference for outcomes matching '%s' (%d times)", g.key, len(g.ids)),
+			})
+		}
+	}
+
+	if n := len(decisions); n >= 3 {
+		shared := SharedEvidence(decisions[n-3], decisions[n-2], decisions[n-1])
+		if len(shared) > 0 {
+			found = append(found, Bias{
+				Kind: Recency, Pattern: strings.Join(shared, ", "), Frequency: 3,
+				AffectedDecisions: []string{decisions[n-3].ID, decisions[n-2].ID, decisions[n-1].ID},
+				Description:       "Last 3 decisions rely on overlapping evidence, suggesting recency bias",
+			})
+		}
+	}
+
+	keys, ids = []string{}, []string{}
+	for _, d := range decisions {
+		if len(d.Chain) > 0 {
+			keys = append(keys, d.Chain[0].Description)
+			ids = append(ids, d.ID)
+		}
+	}
+	for _, g := range groups(keys, ids) {
+		if len(g.ids) >= th {
+			found = append(found, Bias{
+				Kind: Anchoring, Pattern: g.key, Frequency: len(g.ids), AffectedDecisions: g.ids,
+				Description: fmt.Sprintf("Decisions anchored on '%s' (%d decisions start from same premise)", g.key, len(g.ids)),
+			})
+		}
+	}
+
+	// stable: those of the same frequency stay in the order above
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Frequency > found[j].Frequency })
+	return found
+}
+
+func hasTopic(d TracedDecision, topic string) bool {
+	for _, s := range d.Chain {
+		if s.Description == topic {
+			return true
+		}
+	}
+	return false
+}
+
+// FindBlindSpotsIn gives the blind spots a list of decisions shows, most severe
+// first, each once:
+//   - assumed (high): the description of a step with a confidence below 0.3 and no evidence;
+//   - unexplored (medium): an alternative that is the outcome of no decision;
+//   - neglected (low), with four decisions or more: the description of a step of the first
+//     half of the decisions that no step of the second half has.
+func FindBlindSpotsIn(decisions []TracedDecision) []BlindSpot {
+	spots := []BlindSpot{}
+
+	weak := []string{}
+	for _, d := range decisions {
+		for _, s := range d.Chain {
+			if s.Confidence < WeakConfidence && len(s.Evidence) == 0 {
+				weak = append(weak, s.Description)
+			}
+		}
+	}
+	for _, a := range unique(weak) {
+		spots = append(spots, BlindSpot{Kind: Assumed, Subject: a, Severity: "high"})
+	}
+
+	chosen := map[string]bool{}
+	alts := []string{}
+	for _, d := range decisions {
+		chosen[d.Outcome] = true
+		alts = append(alts, d.Alternatives...)
+	}
+	for _, a := range unique(alts) {
+		if !chosen[a] {
+			spots = append(spots, BlindSpot{Kind: Unexplored, Subject: a, Severity: "medium",
+				Reason: fmt.Sprintf("Alternative '%s' was listed but never selected", a)})
+		}
+	}
+
+	if len(decisions) >= 4 {
+		mid := len(decisions) / 2
+		early, late := decisions[:mid], decisions[mid:]
+		topics := []string{}
+		for _, d := range early {
+			for _, s := range d.Chain {
+				topics = append(topics, s.Description)
+			}
+		}
+		for _, t := range unique(topics) {
+			inLate := false
+			for _, d := range late {
+				if hasTopic(d, t) {
+					inLate = true
+					break
+				}
+			}
+			if inLate {
+				continue
+			}
+			var last time.Time
+			for _, d := range early {
+				if hasTopic(d, t) {
+					last = d.Timestamp
+				}
+			}
+			spots = append(spots, BlindSpot{Kind: Neglected, Subject: t, Severity: "low", LastConsidered: last})
+		}
+	}
+	return spots
+}
+
+// --- copies ---
+
+func copyStrings(xs []string) []string { return append([]string{}, xs...) }
+
+func copyDecision(d TracedDecision) TracedDecision {
+	chain := make([]ReasoningStep, len(d.Chain))
+	for i, s := range d.Chain {
+		s.Evidence = copyStrings(s.Evidence)
+		chain[i] = s
+	}
+	d.Chain = chain
+	d.Alternatives = copyStrings(d.Alternatives)
+	return d
+}
+
+func copyBias(b Bias) Bias {
+	b.AffectedDecisions = copyStrings(b.AffectedDecisions)
+	return b
+}
+
+func copyBiases(bs []Bias) []Bias {
+	out := make([]Bias, len(bs))
+	for i, b := range bs {
+		out[i] = copyBias(b)
+	}
+	return out
+}
+
+func copyEntry(e JournalEntry) JournalEntry {
+	e.BiasesFound = copyBiases(e.BiasesFound)
+	e.BlindSpotsFound = append([]BlindSpot{}, e.BlindSpotsFound...)
+	return e
 }
 
 // --- Mirror ---
 
-// Mirror observes a system's own behaviour, detects intent-action drift,
-// and produces corrective insights.
-type Mirror struct {
-	mu             sync.RWMutex
-	sources        map[string]BehaviourSource
-	reflections    []Reflection
-	driftThreshold float64
-	maxInsights    int
-	minSeverity    float64
-	events         *eventBus
+type listener struct {
+	id uint64
+	fn func(Event)
 }
 
-// New creates a Mirror with the given options.
+// Mirror watches one system. Safe for use from several goroutines.
+type Mirror struct {
+	mu              sync.Mutex
+	threshold       int
+	maxJournal      int
+	now             func() time.Time
+	system          *System
+	decisions       []TracedDecision
+	biases          []Bias
+	blindSpots      []BlindSpot
+	journal         []JournalEntry
+	seenBiases      map[string]bool
+	seenSpots       map[string]bool
+	decisionCounter int
+	journalCounter  int
+	listeners       map[string][]listener
+	nextID          uint64
+}
+
+// New creates a Mirror.
 func New(opts ...Option) *Mirror {
 	m := &Mirror{
-		sources:        make(map[string]BehaviourSource),
-		driftThreshold: 0.2,
-		maxInsights:    15,
-		minSeverity:    0.2,
-		events:         newEventBus(),
+		threshold:  DefaultBiasThreshold,
+		maxJournal: DefaultMaxJournalEntries,
+		now:        time.Now,
+		seenBiases: map[string]bool{},
+		seenSpots:  map[string]bool{},
+		listeners:  map[string][]listener{},
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -185,289 +474,267 @@ func New(opts ...Option) *Mirror {
 	return m
 }
 
-// AddSource registers a behaviour source for reflection.
-func (m *Mirror) AddSource(src BehaviourSource) error {
-	if src == nil {
-		return fmt.Errorf("source must not be nil")
-	}
-	name := src.Name()
-	if name == "" {
-		return fmt.Errorf("source name must not be empty")
-	}
-
+// emit calls the listeners of an event in the order they subscribed. A
+// listener that panics does not stop the others. Never called with the lock held.
+func (m *Mirror) emit(e Event) {
+	e.Time = time.Now()
 	m.mu.Lock()
-	m.sources[name] = src
+	fns := append([]listener(nil), m.listeners[e.Type]...)
 	m.mu.Unlock()
+	for _, l := range fns {
+		func() {
+			defer func() { _ = recover() }()
+			l.fn(e)
+		}()
+	}
+}
 
-	m.events.emit(Event{Type: "source:added", Message: name})
+// On listens to one kind of event. The function returned stops listening;
+// calling it twice does nothing more.
+func (m *Mirror) On(event string, fn func(Event)) func() {
+	m.mu.Lock()
+	m.nextID++
+	id := m.nextID
+	m.listeners[event] = append(m.listeners[event], listener{id, fn})
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		ls := m.listeners[event]
+		for i, l := range ls {
+			if l.id == id {
+				m.listeners[event] = append(append([]listener(nil), ls[:i]...), ls[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+// Attach attaches the mirror to a system. Its id and name must not be empty,
+// and no system may be attached already: one mirror watches one system.
+func (m *Mirror) Attach(s System) error {
+	if s.ID == "" {
+		return fmt.Errorf("%w: system id must not be empty", ErrInvalid)
+	}
+	if s.Name == "" {
+		return fmt.Errorf("%w: system name must not be empty", ErrInvalid)
+	}
+	m.mu.Lock()
+	if m.system != nil {
+		m.mu.Unlock()
+		return ErrAlreadyAttached
+	}
+	m.system = &s
+	m.mu.Unlock()
+	told := s
+	m.emit(Event{Type: "system:attached", System: &told})
 	return nil
 }
 
-// RemoveSource removes a behaviour source by name.
-func (m *Mirror) RemoveSource(name string) bool {
+// TraceDecision traces a decision with its reasoning chain. The chain must
+// have a step, and every confidence must be a number from 0 to 1. The decision
+// kept is a copy: writing to the slices given, or to the decision returned,
+// changes nothing traced.
+func (m *Mirror) TraceDecision(description, outcome string, chain []ReasoningStep, alternatives ...string) (TracedDecision, error) {
 	m.mu.Lock()
-	_, ok := m.sources[name]
-	if ok {
-		delete(m.sources, name)
+	if m.system == nil {
+		m.mu.Unlock()
+		return TracedDecision{}, ErrNotAttached
+	}
+	if len(chain) == 0 {
+		m.mu.Unlock()
+		return TracedDecision{}, fmt.Errorf("%w: reasoning chain must contain at least one step", ErrInvalid)
+	}
+	for i, s := range chain {
+		if math.IsNaN(s.Confidence) || s.Confidence < 0 || s.Confidence > 1 {
+			m.mu.Unlock()
+			return TracedDecision{}, fmt.Errorf("%w: reasoning step %d: confidence must be a number from 0 to 1", ErrInvalid, i)
+		}
+	}
+	m.decisionCounter++
+	d := copyDecision(TracedDecision{
+		ID:           fmt.Sprintf("dec-%d", m.decisionCounter),
+		SystemID:     m.system.ID,
+		Timestamp:    m.now(),
+		Description:  description,
+		Outcome:      outcome,
+		Chain:        chain,
+		Alternatives: alternatives,
+	})
+	m.decisions = append(m.decisions, d)
+	m.mu.Unlock()
+	told := copyDecision(d)
+	m.emit(Event{Type: "decision:traced", Decision: &told})
+	return copyDecision(d), nil
+}
+
+func biasID(b Bias) string {
+	if b.Kind == Recency { // there is one recency bias
+		return string(b.Kind) + "\x00"
+	}
+	return string(b.Kind) + "\x00" + b.Pattern
+}
+
+// DetectBiases gives the biases the decisions show now, most frequent first.
+// Each is told of once ("bias:detected").
+func (m *Mirror) DetectBiases() ([]Bias, error) {
+	m.mu.Lock()
+	if m.system == nil {
+		m.mu.Unlock()
+		return nil, ErrNotAttached
+	}
+	found := FindBiases(m.decisions, m.threshold)
+	fresh := []Bias{}
+	for _, b := range found {
+		if !m.seenBiases[biasID(b)] {
+			m.seenBiases[biasID(b)] = true
+			fresh = append(fresh, copyBias(b))
+		}
+	}
+	m.biases = found
+	m.mu.Unlock()
+	for i := range fresh {
+		m.emit(Event{Type: "bias:detected", Bias: &fresh[i]})
+	}
+	return copyBiases(found), nil
+}
+
+// FindBlindSpots gives the blind spots the decisions show now, most severe
+// first. Each is told of once ("blindspot:found").
+func (m *Mirror) FindBlindSpots() ([]BlindSpot, error) {
+	m.mu.Lock()
+	if m.system == nil {
+		m.mu.Unlock()
+		return nil, ErrNotAttached
+	}
+	found := FindBlindSpotsIn(m.decisions)
+	fresh := []BlindSpot{}
+	for _, s := range found {
+		id := string(s.Kind) + "\x00" + s.Subject
+		if !m.seenSpots[id] {
+			m.seenSpots[id] = true
+			fresh = append(fresh, s)
+		}
+	}
+	m.blindSpots = found
+	m.mu.Unlock()
+	for i := range fresh {
+		m.emit(Event{Type: "blindspot:found", BlindSpot: &fresh[i]})
+	}
+	return append([]BlindSpot{}, found...), nil
+}
+
+// WriteJournal writes a journal entry of what was last found. The title must
+// not be empty. Only the last entries, up to the capacity, are kept.
+func (m *Mirror) WriteJournal(title string) (JournalEntry, error) {
+	m.mu.Lock()
+	if m.system == nil {
+		m.mu.Unlock()
+		return JournalEntry{}, ErrNotAttached
+	}
+	if title == "" {
+		m.mu.Unlock()
+		return JournalEntry{}, fmt.Errorf("%w: journal title must not be empty", ErrInvalid)
+	}
+	kinds := []string{}
+	for _, b := range m.biases {
+		kinds = append(kinds, string(b.Kind))
+	}
+	patterns := strings.Join(unique(kinds), ", ")
+	if patterns == "" {
+		patterns = "none detected"
+	}
+	reflection := "No decisions traced yet. The system awaits observation."
+	if n := len(m.decisions); n > 0 {
+		reflection = fmt.Sprintf("Reflected on %d decision(s). Found %d bias(es) and %d blind spot(s). Key patterns: %s.",
+			n, len(m.biases), len(m.blindSpots), patterns)
+	}
+	m.journalCounter++
+	e := copyEntry(JournalEntry{
+		ID:              fmt.Sprintf("jrn-%d", m.journalCounter),
+		Timestamp:       m.now(),
+		Title:           title,
+		Reflection:      reflection,
+		BiasesFound:     m.biases,
+		BlindSpotsFound: m.blindSpots,
+		InsightCount:    len(m.biases) + len(m.blindSpots),
+	})
+	m.journal = append(m.journal, e)
+	if over := len(m.journal) - m.maxJournal; over > 0 {
+		m.journal = append([]JournalEntry{}, m.journal[over:]...)
 	}
 	m.mu.Unlock()
-
-	if ok {
-		m.events.emit(Event{Type: "source:removed", Message: name})
-	}
-	return ok
+	told := copyEntry(e)
+	m.emit(Event{Type: "journal:written", Entry: &told})
+	return copyEntry(e), nil
 }
 
-// Reflect runs a full self-observation cycle: fetch intents and actions,
-// detect drift, compute coherence, and generate insights.
-func (m *Mirror) Reflect(ctx context.Context) (*Reflection, error) {
-	select {
-	case <-ctx.Done():
-		return nil, fmt.Errorf("reflect cancelled: %w", ctx.Err())
-	default:
-	}
-
-	m.mu.RLock()
-	srcs := make(map[string]BehaviourSource, len(m.sources))
-	for k, v := range m.sources {
-		srcs[k] = v
-	}
-	m.mu.RUnlock()
-
-	if len(srcs) == 0 {
-		return nil, fmt.Errorf("no sources registered")
-	}
-
-	m.events.emit(Event{Type: "reflect:started", Message: fmt.Sprintf("%d sources", len(srcs))})
-
-	// Fetch intents and actions concurrently.
-	type result struct {
-		name    string
-		intents []Intent
-		actions []Action
-		err     error
-	}
-
-	ch := make(chan result, len(srcs))
-	for name, src := range srcs {
-		go func(n string, s BehaviourSource) {
-			intents, err := s.Intents(ctx)
-			if err != nil {
-				ch <- result{name: n, err: fmt.Errorf("intents: %w", err)}
-				return
-			}
-			actions, err := s.Actions(ctx)
-			if err != nil {
-				ch <- result{name: n, err: fmt.Errorf("actions: %w", err)}
-				return
-			}
-			ch <- result{name: n, intents: intents, actions: actions}
-		}(name, src)
-	}
-
-	var allIntents []Intent
-	var allActions []Action
-	var errs []string
-	for range srcs {
-		r := <-ch
-		if r.err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %s", r.name, r.err))
-			continue
-		}
-		allIntents = append(allIntents, r.intents...)
-		allActions = append(allActions, r.actions...)
-	}
-
-	if len(allIntents) == 0 && len(errs) > 0 {
-		return nil, fmt.Errorf("all sources failed: %w", fmt.Errorf("%s", joinStrings(errs, "; ")))
-	}
-
-	drifts := m.detectDrifts(allIntents, allActions)
-	coherence := m.computeCoherence(allActions)
-	insights := m.generateInsights(allIntents, drifts)
-
-	ref := Reflection{
-		Drifts:      drifts,
-		Insights:    insights,
-		Coherence:   coherence,
-		ReflectedAt: time.Now(),
-	}
-
+// Decisions gives copies of all traced decisions, oldest first.
+func (m *Mirror) Decisions() []TracedDecision {
 	m.mu.Lock()
-	m.reflections = append(m.reflections, ref)
-	m.mu.Unlock()
-
-	m.events.emit(Event{
-		Type:    "reflect:completed",
-		Message: fmt.Sprintf("%d drifts, %.2f coherence, %d insights", len(drifts), coherence, len(insights)),
-	})
-
-	return &ref, nil
+	defer m.mu.Unlock()
+	out := make([]TracedDecision, len(m.decisions))
+	for i, d := range m.decisions {
+		out[i] = copyDecision(d)
+	}
+	return out
 }
 
-// detectDrifts finds actions that diverge from their declared intents.
-func (m *Mirror) detectDrifts(intents []Intent, actions []Action) []Drift {
-	intentMap := make(map[string]Intent, len(intents))
-	for _, i := range intents {
-		intentMap[i.Name] = i
-	}
-
-	var drifts []Drift
-	for _, a := range actions {
-		if a.IntentRef == "" {
-			continue
-		}
-		intent, ok := intentMap[a.IntentRef]
-		if !ok {
-			continue
-		}
-
-		gap := 1.0 - a.Alignment
-		if gap < m.driftThreshold {
-			continue
-		}
-
-		direction := "under-delivering"
-		if a.Alignment < 0 {
-			direction = "contradicting"
-		}
-
-		_ = intent // used for lookup
-
-		drifts = append(drifts, Drift{
-			Intent:    a.IntentRef,
-			Action:    a.Name,
-			Gap:       gap,
-			Direction: direction,
-		})
-
-		m.events.emit(Event{Type: "drift:detected", Message: fmt.Sprintf("%s -> %s (gap %.2f)", a.IntentRef, a.Name, gap)})
-	}
-
-	sort.Slice(drifts, func(i, j int) bool {
-		return drifts[i].Gap > drifts[j].Gap
-	})
-
-	return drifts
+// Biases gives the biases of the last detection.
+func (m *Mirror) Biases() []Bias {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return copyBiases(m.biases)
 }
 
-// computeCoherence returns a 0-1 score of how well actions align with intents overall.
-func (m *Mirror) computeCoherence(actions []Action) float64 {
-	if len(actions) == 0 {
-		return 1.0
-	}
-
-	total := 0.0
-	for _, a := range actions {
-		if a.Alignment < 0 {
-			total += 0
-		} else {
-			total += a.Alignment
-		}
-	}
-
-	return total / float64(len(actions))
+// BlindSpots gives the blind spots of the last search.
+func (m *Mirror) BlindSpots() []BlindSpot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]BlindSpot{}, m.blindSpots...)
 }
 
-// generateInsights groups drifts by intent and produces corrective observations.
-func (m *Mirror) generateInsights(intents []Intent, drifts []Drift) []Insight {
-	intentMap := make(map[string]Intent, len(intents))
-	for _, i := range intents {
-		intentMap[i.Name] = i
+// Journal gives copies of the journal entries kept, oldest first.
+func (m *Mirror) Journal() []JournalEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]JournalEntry, len(m.journal))
+	for i, e := range m.journal {
+		out[i] = copyEntry(e)
 	}
-
-	// Group drifts by intent.
-	grouped := make(map[string][]Drift)
-	for _, d := range drifts {
-		grouped[d.Intent] = append(grouped[d.Intent], d)
-	}
-
-	var insights []Insight
-	for intentName, ds := range grouped {
-		if len(insights) >= m.maxInsights {
-			break
-		}
-
-		maxGap := 0.0
-		for _, d := range ds {
-			if d.Gap > maxGap {
-				maxGap = d.Gap
-			}
-		}
-
-		severity := maxGap
-		intent, ok := intentMap[intentName]
-		if ok {
-			severity = math.Min(maxGap*intent.Weight, 1.0)
-		}
-
-		if severity < m.minSeverity {
-			continue
-		}
-
-		desc := fmt.Sprintf("%d actions drifting from intent %q (max gap %.2f)", len(ds), intentName, maxGap)
-		if len(ds) == 1 {
-			desc = fmt.Sprintf("Action %q drifts from intent %q (gap %.2f)", ds[0].Action, intentName, maxGap)
-		}
-
-		insights = append(insights, Insight{
-			Title:       fmt.Sprintf("Drift from %q", intentName),
-			Description: desc,
-			Severity:    severity,
-			Drifts:      ds,
-		})
-
-		m.events.emit(Event{Type: "insight:generated", Message: intentName})
-	}
-
-	sort.Slice(insights, func(i, j int) bool {
-		return insights[i].Severity > insights[j].Severity
-	})
-
-	return insights
+	return out
 }
 
-// Reflections returns all reflection results.
-func (m *Mirror) Reflections() []Reflection {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	result := make([]Reflection, len(m.reflections))
-	copy(result, m.reflections)
-	return result
-}
-
-// Status returns the mirror's current status.
+// Status counts what the mirror holds.
 func (m *Mirror) Status() Status {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	totalDrifts := 0
-	totalInsights := 0
-	for _, r := range m.reflections {
-		totalDrifts += len(r.Drifts)
-		totalInsights += len(r.Insights)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := Status{
+		DecisionsTraced: len(m.decisions),
+		BiasesDetected:  len(m.biases),
+		BlindSpotsFound: len(m.blindSpots),
+		JournalEntries:  len(m.journal),
 	}
-
-	return Status{
-		Sources:          len(m.sources),
-		TotalReflections: len(m.reflections),
-		TotalDrifts:      totalDrifts,
-		TotalInsights:    totalInsights,
+	if m.system != nil {
+		s.Attached = true
+		s.SystemID = m.system.ID
 	}
+	return s
 }
 
-// On subscribes to mirror events. Returns an unsubscribe function.
-func (m *Mirror) On(fn func(Event)) func() {
-	return m.events.subscribe(fn)
-}
-
-func joinStrings(ss []string, sep string) string {
-	if len(ss) == 0 {
-		return ""
-	}
-	result := ss[0]
-	for _, s := range ss[1:] {
-		result += sep + s
-	}
-	return result
+// Destroy forgets the system, the decisions, what was found, the journal and
+// the listeners. The mirror is as new and can attach again.
+func (m *Mirror) Destroy() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.system = nil
+	m.decisions = nil
+	m.biases = nil
+	m.blindSpots = nil
+	m.journal = nil
+	m.seenBiases = map[string]bool{}
+	m.seenSpots = map[string]bool{}
+	m.decisionCounter = 0
+	m.journalCounter = 0
+	m.listeners = map[string][]listener{}
 }

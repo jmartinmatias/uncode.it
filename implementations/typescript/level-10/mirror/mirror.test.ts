@@ -3,17 +3,24 @@
  *
  * Self-contained test runner with passed/failed counters.
  * Run: npx tsx mirror.test.ts
+ *
+ * Rewritten 7 Dec 2026 with the brick. Of the 44 checks before, the 3 of the listeners are kept
+ * as they were; the 41 others are replaced by these, which follow the rules proved in Lean on a
+ * model (Level10.lean, `mirror_*`). A check marked [old: fails] fails on the code as it was.
  */
 
 import {
   createMirror,
+  findBiases,
+  findBlindSpotsIn,
+  outcomeKey,
+  blindSpotSubject,
   type Mirror,
-  type AttachableSystem,
   type ReasoningStep,
-  type TracedDecision,
+  type AttachableSystem,
   type Bias,
   type BlindSpot,
-  type JournalEntry,
+  type TracedDecision,
 } from './mirror'
 
 // ---- Test harness ---------------------------------------------------------
@@ -51,232 +58,257 @@ const sampleSystem: AttachableSystem = {
 }
 
 const makeStep = (desc: string, confidence = 0.8, evidence: readonly string[] = ['data']): ReasoningStep => ({
-  id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-  timestamp: Date.now(),
+  id: `step-${desc}`,
+  timestamp: 0,
   description: desc,
   evidence,
   confidence,
 })
 
-const traceMultiple = (mirror: Mirror, count: number, sharedOutcomePrefix = 'chose option'): void => {
-  for (let i = 0; i < count; i++) {
-    mirror.traceDecision(
-      `Decision ${i}`,
-      `${sharedOutcomePrefix} ${i % 2 === 0 ? 'A' : 'B'}`,
-      [makeStep('initial analysis', 0.8, ['shared-evidence']), makeStep(`step-${i}`)],
-      ['alt-X', 'alt-Y'],
-    )
-  }
+/** A mirror attached to the sample system, with a clock that says 1, 2, 3 and so on. */
+const attached = (config: { biasThreshold?: number; maxJournalEntries?: number } = {}): Mirror => {
+  let t = 0
+  const m = createMirror({ ...config, now: () => ++t })
+  m.attach(sampleSystem)
+  return m
 }
+
+/** Trace a decision of one step: outcome, first step, evidence, alternatives, confidence. */
+const trace = (m: Mirror, outcome: string, first = 'look', evidence: string[] = [], alternatives: string[] = [], confidence = 0.8): TracedDecision =>
+  m.traceDecision(`about ${outcome}`, outcome, [makeStep(first, confidence, evidence)], alternatives)
+
+const showBiases = (bs: readonly Bias[]): string => bs.map((b) => `${b.kind}:${b.pattern}:${b.frequency}`).join(' | ')
+const showSpots = (ss: readonly BlindSpot[]): string => ss.map((s) => `${s.kind}:${blindSpotSubject(s)}`).join(' | ')
 
 // ---- Tests ----------------------------------------------------------------
 
 console.log('mirror --- Level 10 Primitive (Conscience) Tests\n')
 
-// 1. Factory function returns valid mirror
-console.log('--- Creation ---')
-const m1 = createMirror()
-assert(typeof m1.attach === 'function', 'factory returns mirror with attach()')
-assert(typeof m1.traceDecision === 'function', 'factory returns mirror with traceDecision()')
-assert(typeof m1.detectBiases === 'function', 'factory returns mirror with detectBiases()')
-m1.destroy()
+console.log('--- Creation and attaching ---')
+{
+  const m = createMirror()
+  const s = m.status()
+  assert(!s.attached && s.systemId === '' && s.decisionsTraced === 0 && s.biasesDetected === 0 && s.blindSpotsFound === 0 && s.journalEntries === 0, 'a new mirror is attached to nothing and holds nothing')
+  assertThrows(() => m.traceDecision('d', 'o', [makeStep('s')]), 'tracing before attaching is refused')
+  assertThrows(() => m.detectBiases(), 'detecting before attaching is refused')
+  assertThrows(() => m.findBlindSpots(), 'searching before attaching is refused')
+  assertThrows(() => m.writeJournal('t'), 'writing before attaching is refused')
+  assertThrows(() => m.attach({ id: '', name: 'n', domain: 'd' }), 'an empty system id is refused')
+  assertThrows(() => m.attach({ id: 'i', name: '', domain: 'd' }), 'an empty system name is refused')
+  assertThrows(() => m.attach(null as unknown as AttachableSystem), 'no system is refused')
+  const heard: string[] = []
+  m.on('system:attached', (e) => heard.push(e.system.id))
+  m.attach(sampleSystem)
+  assert(m.status().attached && m.status().systemId === 'sys-1' && heard.join() === 'sys-1', 'attaching is told of and shows in the status')
+  let refused = false
+  try { m.attach({ id: 'sys-2', name: 'other', domain: 'd' }) } catch { refused = true }
+  assert(refused && m.status().systemId === 'sys-1' && heard.length === 1, 'attaching while a system is attached is refused and changes nothing [old: fails]')
+}
 
-// 2. Initial status is clean
-const m2 = createMirror()
-const s2 = m2.status()
-assert(s2.attached === false, 'initial status: not attached')
-assert(s2.systemId === '', 'initial status: empty system id')
-assert(s2.decisionsTraced === 0, 'initial status: zero decisions')
-assert(s2.biasesDetected === 0, 'initial status: zero biases')
-m2.destroy()
-
-// 3. Attach to system
-console.log('\n--- System attachment ---')
-const m3 = createMirror()
-m3.attach(sampleSystem)
-const s3 = m3.status()
-assert(s3.attached === true, 'system attached')
-assert(s3.systemId === 'sys-1', 'system id stored')
-m3.destroy()
-
-// 4. Empty system id throws
-const m4 = createMirror()
-assertThrows(
-  () => m4.attach({ ...sampleSystem, id: '' }),
-  'empty system id throws',
-)
-m4.destroy()
-
-// 5. Operations before attaching throw
-const m5 = createMirror()
-assertThrows(
-  () => m5.traceDecision('test', 'result', [makeStep('step')]),
-  'traceDecision without attach throws',
-)
-assertThrows(() => m5.detectBiases(), 'detectBiases without attach throws')
-m5.destroy()
-
-// 6. Trace a decision
 console.log('\n--- Decision tracing ---')
-const m6 = createMirror()
-m6.attach(sampleSystem)
-const chain6 = [makeStep('analyze'), makeStep('decide')]
-const d6 = m6.traceDecision('Pick framework', 'chose React', chain6, ['Vue', 'Svelte'])
-assert(d6.description === 'Pick framework', 'decision description stored')
-assert(d6.outcome === 'chose React', 'decision outcome stored')
-assert(d6.chain.length === 2, 'reasoning chain stored')
-assert(d6.alternatives.length === 2, 'alternatives stored')
-assert(d6.systemId === 'sys-1', 'decision linked to system')
-m6.destroy()
+{
+  const m = attached()
+  const heard: string[] = []
+  m.on('decision:traced', (e) => heard.push(e.decision.id))
+  const d = m.traceDecision('Pick framework', 'chose React', [makeStep('compare', 0.9, ['benchmarks']), makeStep('decide')], ['Vue', 'Svelte'])
+  assert(d.description === 'Pick framework' && d.outcome === 'chose React' && d.chain.length === 2 && d.alternatives.join() === 'Vue,Svelte' && d.systemId === 'sys-1', 'a decision is kept as it was given')
+  assert(d.id === 'dec-1' && trace(m, 'x').id === 'dec-2' && attached().traceDecision('d', 'o', [makeStep('s')]).id === 'dec-1', 'decisions are numbered from 1 in each mirror [old: fails]')
+  assert(d.timestamp === 1 && m.decisions()[1].timestamp === 2, 'a decision carries the time of the clock given')
+  assert(heard.join() === 'dec-1,dec-2' && m.decisions().map((x) => x.id).join() === 'dec-1,dec-2', 'decisions are told of and listed oldest first')
+  assertThrows(() => m.traceDecision('d', 'o', []), 'an empty chain is refused')
+  assert(m.traceDecision('d', 'o', [makeStep('s')]).alternatives.length === 0, 'the alternatives default to none')
 
-// 7. Empty reasoning chain throws
-const m7 = createMirror()
-m7.attach(sampleSystem)
-assertThrows(
-  () => m7.traceDecision('test', 'result', []),
-  'empty reasoning chain throws',
-)
-m7.destroy()
+  // the decision is a copy: writing to what was given changes nothing traced
+  const evidence = ['e1']
+  const chain = [{ id: 's', timestamp: 0, description: 'first', evidence, confidence: 0.5 }]
+  const alts = ['a1']
+  const kept = m.traceDecision('d', 'o', chain, alts)
+  chain.push(makeStep('later'))
+  chain[0].description = 'rewritten'
+  evidence.push('e2')
+  alts.push('a2')
+  const now = m.decisions().find((x) => x.id === kept.id)!
+  assert(now.chain.length === 1 && now.chain[0].description === 'first' && now.chain[0].evidence.join() === 'e1' && now.alternatives.join() === 'a1', 'writing to the lists given changes nothing traced [old: fails]')
+  let wrote = false
+  const had = now.chain.length
+  try { (now.chain as ReasoningStep[]).push(makeStep('x')); wrote = now.chain.length !== had } catch { /* frozen */ }
+  assert(!wrote, 'a traced decision cannot be written to [old: fails]')
 
-// 8. Detect confirmation bias
-console.log('\n--- Bias detection ---')
-const m8 = createMirror({ biasThreshold: 3 })
-m8.attach(sampleSystem)
-traceMultiple(m8, 4, 'chose option')
-const biases8 = m8.detectBiases()
-assert(biases8.length > 0, 'biases detected after threshold met')
-const hasConfirmation = biases8.some(b => b.kind === 'confirmation')
-assert(hasConfirmation, 'confirmation bias detected for repeated outcome patterns')
-m8.destroy()
+  // what is traced is checked when it is traced
+  const before = m.decisions().length
+  assertThrows(() => m.traceDecision('d', undefined as unknown as string, [makeStep('s')]), 'an outcome that is no string is refused [old: fails]')
+  assertThrows(() => m.traceDecision('d', 'o', [makeStep('s', NaN)]), 'a confidence that is not a number is refused [old: fails]')
+  assertThrows(() => m.traceDecision('d', 'o', [makeStep('s', 1.5)]), 'a confidence above 1 is refused [old: fails]')
+  assertThrows(() => m.traceDecision('d', 'o', [makeStep('s')], [1 as unknown as string]), 'an alternative that is no string is refused [old: fails]')
+  assert(m.decisions().length === before && m.detectBiases().length >= 0, 'a refused decision is not kept and detection still works')
+}
 
-// 9. No biases below threshold
-const m9 = createMirror({ biasThreshold: 10 })
-m9.attach(sampleSystem)
-traceMultiple(m9, 3)
-const biases9 = m9.detectBiases()
-assert(biases9.length === 0, 'no biases detected below threshold')
-m9.destroy()
+console.log('\n--- Biases ---')
+{
+  assert(outcomeKey('Chose Option A now') === 'chose option a' && outcomeKey('GO') === 'go' && outcomeKey('') === '', 'the key of an outcome is its first three words in lower case')
 
-// 10. Detect anchoring bias
-const m10 = createMirror({ biasThreshold: 2 })
-m10.attach(sampleSystem)
-const sharedAnchor = makeStep('always start here')
-m10.traceDecision('D1', 'result1', [sharedAnchor, makeStep('then1')], [])
-m10.traceDecision('D2', 'result2', [makeStep('always start here'), makeStep('then2')], [])
-m10.traceDecision('D3', 'result3', [makeStep('always start here'), makeStep('then3')], [])
-const biases10 = m10.detectBiases()
-const hasAnchoring = biases10.some(b => b.kind === 'anchoring')
-assert(hasAnchoring, 'anchoring bias detected for shared first step')
-m10.destroy()
+  // confirmation: the threshold is of the decisions that share the key
+  const m = attached()
+  trace(m, 'ship it now', 'a'); trace(m, 'ship it now', 'b'); trace(m, 'wait', 'c')
+  assert(showBiases(m.detectBiases()) === '', 'two decisions of a kind are no bias at the threshold of three [old: fails]')
+  trace(m, 'Ship it NOW please', 'd')
+  const bs = m.detectBiases()
+  assert(showBiases(bs) === 'confirmation:ship it now:3' && bs[0].affectedDecisions.join() === 'dec-1,dec-2,dec-4', 'three decisions of one key are a confirmation bias, of those decisions')
 
-// 11. Find unexplored blind spots
-console.log('\n--- Blind spot detection ---')
-const m11 = createMirror()
-m11.attach(sampleSystem)
-m11.traceDecision('D1', 'A', [makeStep('step1')], ['B', 'C'])
-m11.traceDecision('D2', 'A', [makeStep('step2')], ['D'])
-const spots11 = m11.findBlindSpots()
-const hasUnexplored = spots11.some(s => s.kind === 'unexplored')
-assert(hasUnexplored, 'unexplored blind spots found for never-chosen alternatives')
-m11.destroy()
+  const two = attached({ biasThreshold: 2 })
+  trace(two, 'x', 'a'); trace(two, 'x', 'b')
+  assert(showBiases(two.detectBiases()) === 'confirmation:x:2', 'the threshold can be two')
+  const one = attached({ biasThreshold: 1 })
+  trace(one, 'x', 'a'); trace(one, 'x', 'b')
+  assert(showBiases(one.detectBiases()) === '', 'a threshold that is not a whole number of two or more counts as three [old: fails]')
 
-// 12. Find assumed blind spots (low confidence, no evidence)
-const m12 = createMirror()
-m12.attach(sampleSystem)
-m12.traceDecision('D1', 'result', [makeStep('guess', 0.1, [])], [])
-const spots12 = m12.findBlindSpots()
-const hasAssumed = spots12.some(s => s.kind === 'assumed')
-assert(hasAssumed, 'assumed blind spot found for low-confidence unsubstantiated step')
-m12.destroy()
+  // every pattern, most frequent first
+  const all = attached({ biasThreshold: 2 })
+  for (const o of ['p', 'q', 'p', 'q', 'q']) trace(all, o, `step ${all.decisions().length}`)
+  assert(showBiases(all.detectBiases()) === 'confirmation:q:3 | confirmation:p:2', 'every pattern is reported, most frequent first [old: fails]')
 
-// 13. Write journal entry
+  // anchoring
+  const an = attached()
+  trace(an, 'o1', 'same premise'); trace(an, 'o2', 'same premise'); trace(an, 'o3', 'other')
+  assert(showBiases(an.detectBiases()) === '', 'two chains from one premise are no anchoring at the threshold of three [old: fails]')
+  trace(an, 'o4', 'same premise')
+  const ab = an.detectBiases()
+  assert(showBiases(ab) === 'anchoring:same premise:3' && ab[0].kind === 'anchoring' && ab[0].anchor === 'same premise', 'three chains from one premise are an anchoring bias')
+
+  // recency: evidence in at least two of the last three
+  const re = attached()
+  trace(re, 'o1', 's1', ['old']); trace(re, 'o2', 's2', ['x']); trace(re, 'o3', 's3', ['y', 'z', 'y']); trace(re, 'o4', 's4', ['z', 'y'])
+  const rb = re.detectBiases()
+  assert(showBiases(rb) === 'recency:y, z:3' && rb[0].affectedDecisions.join() === 'dec-2,dec-3,dec-4', 'evidence shared by the last two decisions is a recency bias, each piece once [old: fails]')
+  trace(re, 'o5', 's5', ['w'])
+  assert(showBiases(re.detectBiases()) === 'recency:y, z:3', 'the recency bias follows the last three decisions')
+  trace(re, 'o6', 's6', []); trace(re, 'o7', 's7', [])
+  assert(showBiases(re.detectBiases()) === '', 'no shared evidence in the last three, no recency bias')
+
+  // the order among those of the same frequency: confirmation, recency, anchoring
+  const tie = attached()
+  for (let i = 0; i < 3; i++) trace(tie, 'same', 'premise', ['e'])
+  assert(tie.detectBiases().map((b) => b.kind).join() === 'confirmation,recency,anchoring', 'of the same frequency: confirmation, recency, anchoring')
+  trace(tie, 'same', 'premise', [])
+  assert(showBiases(tie.detectBiases()) === 'confirmation:same:4 | anchoring:premise:4 | recency:e:3', 'a more frequent bias comes first')
+
+  // below the threshold there is nothing, whatever the last three share
+  const low = attached({ biasThreshold: 5 })
+  for (let i = 0; i < 4; i++) trace(low, `o${i}`, `s${i}`, ['e'])
+  assert(low.detectBiases().length === 0, 'with fewer decisions than the threshold there is no bias')
+
+  // the pure function
+  assert(findBiases([], 3).length === 0 && showBiases(findBiases(tie.decisions(), 4)) === 'confirmation:same:4 | anchoring:premise:4 | recency:e:3', 'findBiases gives the same from a list of decisions')
+}
+
+console.log('\n--- Detections do not pile up ---')
+{
+  const m = attached()
+  const told: string[] = []
+  m.on('bias:detected', (e) => told.push(`${e.bias.kind}:${e.bias.pattern}`))
+  for (let i = 0; i < 3; i++) trace(m, 'same', `s${i}`)
+  m.detectBiases(); m.detectBiases(); m.detectBiases()
+  assert(m.biases().length === 1 && m.status().biasesDetected === 1, 'detecting again does not list a bias again [old: fails]')
+  assert(told.join() === 'confirmation:same', 'a bias is told of once [old: fails]')
+  trace(m, 'same', 's3')
+  m.detectBiases()
+  assert(told.length === 1 && m.biases()[0].frequency === 4, 'a bias that grows is not told of again, and its frequency follows [old: fails]')
+  for (let i = 0; i < 3; i++) trace(m, 'other thing', `t${i}`)
+  m.detectBiases()
+  assert(told.join() === 'confirmation:same,confirmation:other thing' && m.biases().length === 2, 'a new bias is told of')
+
+  const s = attached()
+  const spotted: string[] = []
+  s.on('blindspot:found', (e) => spotted.push(`${e.blindSpot.kind}:${blindSpotSubject(e.blindSpot)}`))
+  trace(s, 'a', 'guess', [], ['b'], 0.1); trace(s, 'c', 'guess', [], ['b'], 0.2)
+  s.findBlindSpots(); s.findBlindSpots()
+  assert(showSpots(s.blindSpots()) === 'assumed:guess | unexplored:b' && s.status().blindSpotsFound === 2, 'searching again does not list a blind spot again, and each is listed once [old: fails]')
+  assert(spotted.join() === 'assumed:guess,unexplored:b', 'a blind spot is told of once [old: fails]')
+  trace(s, 'b', 'sure', ['proof'])
+  s.findBlindSpots()
+  assert(showSpots(s.blindSpots()) === 'assumed:guess', 'an alternative that is chosen at last is a blind spot no more [old: fails]')
+}
+
+console.log('\n--- Blind spots ---')
+{
+  const m = attached()
+  trace(m, 'a', 'weak with evidence', ['e'], [], 0.1)
+  trace(m, 'b', 'at the line', [], [], 0.3)
+  trace(m, 'c', 'just below', [], [], 0.29)
+  assert(showSpots(m.findBlindSpots()) === 'assumed:just below', 'an assumption is a step below 0.3 with no evidence')
+
+  const u = attached()
+  trace(u, 'a', 's', ['e'], ['b', 'c', 'b']); trace(u, 'c', 's', ['e'], ['a', 'd'])
+  const us = u.findBlindSpots()
+  assert(showSpots(us) === 'unexplored:b | unexplored:d' && us[0].kind === 'unexplored' && us[0].reason.includes("'b'"), 'an unexplored area is an alternative never chosen, each once')
+
+  // neglected: the first half against the second, from four decisions on
+  const n = attached()
+  trace(n, 'o1', 'security', ['e']); trace(n, 'o2', 'cost', ['e']); trace(n, 'o3', 'speed', ['e'])
+  assert(showSpots(n.findBlindSpots()) === '', 'with three decisions nothing is neglected')
+  trace(n, 'o4', 'cost', ['e'])
+  const ns = n.findBlindSpots()
+  assert(showSpots(ns) === 'neglected:security', 'a topic of the first half that the second half lacks is neglected')
+  trace(n, 'o5', 'speed', ['e']); trace(n, 'o6', 'speed', ['e'])
+  // six decisions: the first half is security, cost, speed; the second cost, speed, speed
+  const again = attached()
+  for (const t of ['security', 'cost', 'security', 'speed', 'cost', 'speed']) trace(again, `o-${again.decisions().length}`, t, ['e'])
+  const sp = again.findBlindSpots()
+  assert(showSpots(sp) === 'neglected:security' && sp[0].kind === 'neglected' && sp[0].lastConsidered === 3, 'last considered is the time of the last decision that had the topic [old: fails]')
+
+  // most severe first
+  const sev = attached()
+  trace(sev, 'o1', 'dropped', ['e'], ['never']); trace(sev, 'o2', 'kept', ['e']); trace(sev, 'o3', 'kept', ['e']); trace(sev, 'o4', 'hunch', [], [], 0)
+  const ss = sev.findBlindSpots()
+  assert(showSpots(ss) === 'assumed:hunch | unexplored:never | neglected:dropped' && ss.map((s) => s.severity).join() === 'high,medium,low', 'the blind spots come most severe first [old: fails]')
+  assert(showSpots(findBlindSpotsIn(sev.decisions())) === showSpots(ss) && findBlindSpotsIn([]).length === 0, 'findBlindSpotsIn gives the same from a list of decisions')
+}
+
 console.log('\n--- Journal ---')
-const m13 = createMirror()
-m13.attach(sampleSystem)
-traceMultiple(m13, 4)
-m13.detectBiases()
-m13.findBlindSpots()
-const j13 = m13.writeJournal('Daily reflection')
-assert(j13.title === 'Daily reflection', 'journal title stored')
-assert(j13.reflection.length > 0, 'journal reflection generated')
-assert(typeof j13.insightCount === 'number', 'insight count computed')
-assert(j13.biasesFound.length > 0 || j13.blindSpotsFound.length > 0, 'journal references found issues')
-m13.destroy()
+{
+  const m = attached()
+  const empty = m.writeJournal('Before anything')
+  assert(empty.id === 'jrn-1' && empty.reflection.startsWith('No decisions traced yet') && empty.insightCount === 0, 'an entry with no decisions says so')
+  assertThrows(() => m.writeJournal(''), 'an empty title is refused')
+  for (let i = 0; i < 4; i++) trace(m, 'same', 'premise', ['e'], [`alt${i}`, `more${i}`])
+  const quiet = m.writeJournal('Not looked yet')
+  assert(quiet.insightCount === 0 && quiet.reflection.includes('4 decision(s)') && quiet.reflection.includes('none detected'), 'an entry holds what was last found, nothing when nothing was looked for')
+  m.detectBiases(); m.findBlindSpots()
+  const e = m.writeJournal('Daily reflection')
+  assert(e.title === 'Daily reflection' && e.id === 'jrn-3' && e.timestamp === 7, 'an entry carries its title, number and time')
+  assert(e.biasesFound.length === 3 && e.blindSpotsFound.length === 8 && e.insightCount === 11, 'an entry holds every bias and blind spot last found, not the last five [old: fails]')
+  assert(e.reflection === 'Reflected on 4 decision(s). Found 3 bias(es) and 8 blind spot(s). Key patterns: confirmation, anchoring, recency.', 'the reflection counts what was found and names the kinds')
+  assert(m.journal().map((x) => x.id).join() === 'jrn-1,jrn-2,jrn-3' && m.status().journalEntries === 3, 'the journal is oldest first')
 
-// 14. Empty journal title throws
-const m14 = createMirror()
-m14.attach(sampleSystem)
-assertThrows(() => m14.writeJournal(''), 'empty journal title throws')
-m14.destroy()
+  const heard: string[] = []
+  const small = attached({ maxJournalEntries: 2 })
+  small.on('journal:written', (x) => heard.push(x.entry.title))
+  for (const t of ['Entry 1', 'Entry 2', 'Entry 3']) small.writeJournal(t)
+  assert(small.journal().map((x) => x.title).join() === 'Entry 2,Entry 3' && heard.length === 3, 'the journal keeps the last entries up to its capacity')
+  for (const bad of [0, -1, NaN, 1.5]) {
+    const j = attached({ maxJournalEntries: bad })
+    j.writeJournal('a'); j.writeJournal('b')
+    assert(j.journal().length === 2, `a capacity of ${bad} counts as the default${bad <= 0 ? ' [old: fails]' : ''}`)
+  }
+}
 
-// 15. Journal max entries respected
-const m15 = createMirror({ maxJournalEntries: 2 })
-m15.attach(sampleSystem)
-m15.writeJournal('Entry 1')
-m15.writeJournal('Entry 2')
-m15.writeJournal('Entry 3')
-assert(m15.journal().length === 2, 'max journal entries enforced')
-assert(m15.journal()[0].title === 'Entry 2', 'oldest entry evicted')
-m15.destroy()
-
-// 16. Event: decision:traced
-console.log('\n--- Events ---')
-const m16 = createMirror()
-const decEvents: TracedDecision[] = []
-m16.on('decision:traced', ({ decision }) => { decEvents.push(decision) })
-m16.attach(sampleSystem)
-m16.traceDecision('test', 'result', [makeStep('s')])
-assert(decEvents.length === 1, 'decision:traced event emitted')
-m16.destroy()
-
-// 17. Event: bias:detected
-const m17 = createMirror({ biasThreshold: 2 })
-const biasEvents: Bias[] = []
-m17.on('bias:detected', ({ bias }) => { biasEvents.push(bias) })
-m17.attach(sampleSystem)
-traceMultiple(m17, 4)
-m17.detectBiases()
-assert(biasEvents.length > 0, 'bias:detected events emitted')
-m17.destroy()
-
-// 18. Unsubscribe works
-const m18 = createMirror()
-let evtCount = 0
-const unsub = m18.on('decision:traced', () => { evtCount++ })
-m18.attach(sampleSystem)
-m18.traceDecision('d1', 'r1', [makeStep('s1')])
-assert(evtCount === 1, 'event received before unsubscribe')
-unsub()
-m18.traceDecision('d2', 'r2', [makeStep('s2')])
-assert(evtCount === 1, 'no event after unsubscribe')
-m18.destroy()
-
-// 19. Status reflects all counts
-console.log('\n--- Status ---')
-const m19 = createMirror({ biasThreshold: 2 })
-m19.attach(sampleSystem)
-traceMultiple(m19, 4)
-m19.detectBiases()
-m19.findBlindSpots()
-m19.writeJournal('Check')
-const s19 = m19.status()
-assert(s19.decisionsTraced === 4, 'status reflects decision count')
-assert(s19.biasesDetected > 0, 'status reflects bias count')
-assert(s19.journalEntries === 1, 'status reflects journal count')
-m19.destroy()
-
-// 20. Destroy clears all state
 console.log('\n--- Lifecycle ---')
-const m20 = createMirror()
-m20.attach(sampleSystem)
-m20.traceDecision('d', 'r', [makeStep('s')])
-m20.destroy()
-const s20 = m20.status()
-assert(s20.attached === false, 'destroy clears attached state')
-assert(s20.decisionsTraced === 0, 'destroy clears decisions')
-assert(s20.biasesDetected === 0, 'destroy clears biases')
-
-// ---- Summary --------------------------------------------------------------
+{
+  const m = attached()
+  let heard = 0
+  m.on('decision:traced', () => { heard++ })
+  for (let i = 0; i < 3; i++) trace(m, 'same', 'premise', ['e'], ['alt'])
+  m.detectBiases(); m.findBlindSpots(); m.writeJournal('j')
+  m.destroy()
+  const s = m.status()
+  assert(!s.attached && s.decisionsTraced === 0 && s.biasesDetected === 0 && s.blindSpotsFound === 0 && s.journalEntries === 0 && m.journal().length === 0, 'destroy forgets everything')
+  m.attach({ id: 'sys-2', name: 'second', domain: 'd' })
+  const told: string[] = []
+  m.on('bias:detected', (e) => told.push(e.bias.kind))
+  for (let i = 0; i < 3; i++) trace(m, 'same', 'premise')
+  m.detectBiases()
+  assert(heard === 3 && m.decisions()[0].id === 'dec-1' && m.decisions()[0].systemId === 'sys-2' && told.join() === 'confirmation,anchoring', 'after destroy the mirror is as new: it attaches, numbers from 1 and tells again [old: fails]')
+}
 
 console.log(`\n${'='.repeat(50)}`)
 // Added 29 Nov 2026: the emitter's rule (level 2): unsubscribing touches no one else, and doing it
@@ -294,16 +326,17 @@ console.log(`\n${'='.repeat(50)}`)
 }
 
 // Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
-// With a throwing listener first, the call does not throw and the next listener hears what it hears alone.
 {
-  const heard = (bad: boolean): number => {
+  const heard = (withBad: boolean): number => {
     let n = 0
     const f = () => { n++ }
     const o = createMirror(); const E = 'decision:traced'
-    if (bad) o.on(E, () => { throw new Error("listener fault") }); o.on(E, f)
-    try {
-    o.attach(sampleSystem); o.traceDecision('test', 'result', [makeStep('s')]) } catch { return -1 }
-    o.destroy(); return n
+    if (withBad) o.on(E, () => { throw new Error('listener fault') })
+    o.on(E, f)
+    let threw = false
+    o.attach(sampleSystem)
+    try { o.traceDecision('test', 'result', [makeStep('s')]) } catch { threw = true }
+    o.destroy(); return threw ? -1 : n
   }
   assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that throws does not stop the others or the call')
 }
