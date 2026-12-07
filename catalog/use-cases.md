@@ -63,7 +63,7 @@ check that except by trusting your program.
 [signature](bricks/092-signature.md), and `verify/verify.sh`.
 
 **What you get.** `verify/verify.sh <log.json> <rules.json> --head <stamp>` checks a gate log again
-with three independent programs, in three languages, that must agree. Whoever holds the head of a
+with three separate programs (Python, TypeScript, Go) that must agree. It needs no access to the machine that wrote the log, no secret key, and none of that machine's code. Whoever holds the head of a
 log holds its whole history: a changed entry, a removed entry or a reordered one shows.
 
 **Where it stops.** The proofs assume the hash does not collide. Signature is checked against the
@@ -118,7 +118,7 @@ Each step leaves the earlier ones as they are. Stop where the value stops for yo
 ## What does not scale yet
 
 - **Throughput.** The keeper lets one writer in at a time and rewrites the log file on a save. It is
-  built for approvals and effects, tens per second at most, not for request traffic.
+  built for approvals and effects, not for request traffic. Its speed has not been measured for this page.
 - **Size.** One log, one file. See case 2.
 - **Reach.** Nothing is on npm, PyPI or a Go proxy. You start from a checkout or a built package file.
 - **Levels 6 to 10.** They have code, specs, proved rules and tests, and no user. Their scores and
