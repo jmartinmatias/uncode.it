@@ -30,8 +30,8 @@ valid Unicode. The three disagreed, and that caused three recorded faults.
 **Where it went.** One level 0 brick, [valid-text](bricks/098-valid-text.md), with its own proof,
 under all three.
 
-**What it found.** Putting the copies side by side showed two more differences in record (rows of
-8 Dec 2026), and that the Python package builder skipped any brick with a dash in its name (row 648).
+**What it found.** Putting the copies side by side showed two more differences in record,
+and that the Python package builder skipped any brick with a dash in its name (row 648).
 
 **The test it had to pass first.** A shared brick is worth it when the copies have already
 disagreed. A window brick ("count events in the last N seconds") was considered the same week and
@@ -80,9 +80,9 @@ can be checked.
 
 ### A rule for what is handed out
 
-**The evidence.** In levels 8 to 10 the same fault was found brick after brick: the brick kept the
-caller's own object, or handed out its own, so a later change by the caller changed the brick's
-answers. Search `BUGS.md` for "copy" and "the caller's own".
+**The evidence.** The same fault was found brick after brick: the brick kept the caller's own
+object, or handed out its own, so a later change by the caller changed the brick's answers. 47 rows
+of `BUGS.md` are settled with the word "copy", across more than 30 bricks from level 1 to level 10.
 
 **The move.** One stated rule for every brick that keeps state: what comes in is copied, what goes
 out is a copy or cannot be written to. Then a test of that rule that every such brick runs, in
@@ -90,8 +90,9 @@ place of one hand-written test per brick.
 
 ### A rule for asking twice
 
-**The evidence.** "Results piled up across calls" was found in the philosopher, the synthesizer, the
-mirror and the narrative: a second call returned the first call's answers again.
+**The evidence.** Results that piled up across calls were found in the transcender, the synthesizer,
+the philosopher and the mirror (rows 558, 563, 581, 606): a second call returned the first call's
+answers again.
 
 **The move.** One property, run on every query function of every brick: asking twice with nothing
 changed in between gives the same answer. It is cheap to state and can be run by a generic harness.
@@ -99,7 +100,8 @@ changed in between gives the same answer. It is cheap to state and can be run by
 ### Ids that belong to an instance
 
 **The evidence.** Ids from a counter shared by the whole process, or from the clock, were replaced by
-ids numbered per instance in at least six bricks of levels 8 to 10.
+ids numbered per instance in five bricks of levels 8 to 10 (discoverer, philosopher, empathy,
+narrative, mirror).
 
 **The move.** One small id helper at level 1 or 2 with that behaviour proved, under the bricks that
 now each do it by hand. It must pass the same test as valid-text: only where the copies have

@@ -1,0 +1,118 @@
+# Where it can improve
+
+The open work, ordered by what it would be worth to someone using the bricks. Each item says what
+is wrong today, the evidence, and what "done" would look like. The lists a program can work out
+(bricks with no comparison, bricks nothing imports, bricks with most faults) are in
+[gaps.md](gaps.md). What waits on a decision of the owner is in `CHANGELOG.md` under "Not in this
+release".
+
+## 1. It cannot be installed from a registry
+
+**Today.** Nothing is on npm, PyPI or a Go proxy. The TypeScript and Python packages are built from
+a checkout (`scripts/build_packages.py`, `scripts/build_python_package.py`); Go and Rust are used by
+path. [using.md](using.md) has the steps.
+
+**Done when.** `npm install`, `pip install` and `go get` work, each release is cut from a passing
+suite, and the package versions match `CHANGELOG.md`. Publishing is the owner's decision, so the
+useful work before it is a release script that refuses to run on a failing suite.
+
+## 2. The code is tested against the rules, not proved
+
+**Today.** Each proof is about a small model written by hand from the spec. No proof reads the
+TypeScript, Python, Go or Rust code. For 43 bricks the Lean definition is run beside the code on
+random cases; for the other 55 the link between model and code is tests written by hand.
+[what-proved-means.md](what-proved-means.md) is exact about it.
+
+**Done when,** in steps:
+1. Every brick has a comparison with its Lean definition. Levels 0 to 2 are the gap and the
+   cheapest to close ([cross-pollination.md](cross-pollination.md) has a way to do it with one
+   driver).
+2. Each comparison has its planted-fault check recorded: which faults were planted and that each
+   was caught.
+3. For the audit trail only, code produced from the Lean definitions, or a proof about the code
+   itself in one language. This is research; nobody has started it.
+
+## 3. Two things are assumed
+
+**Today.** The audit trail assumes a seal that never collides (SHA-256) and a signature nobody can
+forge (Ed25519). Signature is checked against official test vectors, not proved. Each language uses
+its own library for both.
+
+**Done when.** The assumption is stated on every sheet that rests on it (it is, in the proofs), and
+the libraries used are listed per language with their versions. A proof of either is out of reach
+and is not asked for.
+
+## 4. Time, threads and the disk are models
+
+**Today.** For timeout, retry, race, debounce, throttle, defer and circuit-breaker the proof is
+about a machine where time is a number. The storage rules (level −2) are proved on a model of a
+disk; the code's use of the real one is tested on Linux only. The rule for a failed folder sync on
+Windows is written and has never been run on Windows.
+
+**Done when.** The suite runs on macOS and Windows in CI, and the timing tests that can fail on a
+busy machine are listed and made independent of the clock. One such test failed during the work of
+7 Dec 2026 when ten groups ran side by side.
+
+## 5. The log grows without end
+
+**Today.** A keeper log is one file. Appending to a chain copies the log, so building a log of n
+entries costs time that grows with n squared. Nothing rolls the log over.
+
+**Done when.** A keeper continues in a new file once its log is long, the three checkers in
+`verify/` follow the link from one file to the next, and the cost of an append is measured and
+stated. The design is chosen (decision 2 in `CHANGELOG.md`) and not started.
+
+## 6. Nothing is measured
+
+**Today.** There is no benchmark in the repository. No sheet states a speed or a size, and this
+catalog makes no such claim.
+
+**Done when.** One script measures, per language, the cost of a gate request, a keeper save and a
+toolbox call, at log lengths of 100, 10 000 and 1 000 000, and the numbers are written to the
+sheets with the machine and the date.
+
+## 7. The gate proves who approved, not who asked
+
+**Today.** With keys, every approval is signed by its approver. A request is not signed. A later
+passing check replaces an earlier failed one. Both are stated in the spec (row 514 of `BUGS.md`).
+
+**Done when.** Requests are signed. That changes the log format, so it needs a version of the
+format, the three checkers changed with it, and the owner's word.
+
+## 8. Levels 6 to 10 have rules and no user
+
+**Today.** The bricks of levels 6 to 10 (council, factory, evolver, registry, federation, genesis,
+observer, discoverer, governor, philosopher, synthesizer, transcender, mirror, empathy, narrative)
+have specs, code in six forms, proofs and comparisons. No program outside the repository uses
+them. At levels 8 to 10 the three languages had three different designs until December 2026; one
+was chosen per brick and the others were ported to it. The governor still keeps a part of its own
+in each language. The reasoning patterns of level 10 describe the earlier designs.
+
+**Done when.** One program that someone needs is written on them, as the errand runner was for the
+keeper, and its author's list of what was missing is turned into changes. Until then these bricks
+are a worked study, and the README says so.
+
+## 9. Bricks written from scratch that the specs call compositions
+
+**Today.** Read from the imports, 55 bricks import no other brick and are imported by none
+([lineage.md](lineage.md)). Many of their specs describe them as built from lower bricks.
+
+**Done when.** Each of those specs says one of two things and the code agrees: "built from these
+bricks", with the imports to show it, or "stands alone".
+
+## 10. Records that have fallen behind
+
+Small, and a good first change:
+
+- `docs/index.html`, `docs/taxonomy.html` and `docs/compose.html` do not list valid-text.
+- `council-scores/scores.json` has no entry for converge, hash, valid-text, chain, signature,
+  record, gate, keeper, or for any Rust or lunna version.
+- The Python command line of the keeper does not print the slips it skipped on `ingest`.
+- The repository has no `LICENSE` file. The README says MIT and `package.json` says ISC. Which one
+  holds is the owner's to say.
+
+## What is not on this list
+
+Faults. A fault that is found is fixed or written down the same day: `BUGS.md` has every one, with
+its class and how it was found, and `CHANGELOG.md` has the ones that wait. This page is for the
+things that are not faults and still stand between the library and wider use.
