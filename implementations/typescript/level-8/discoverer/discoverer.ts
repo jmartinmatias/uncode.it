@@ -99,9 +99,10 @@ export interface Discoverer {
   /** Generate proposals from detected gaps. Returns new proposals. */
   propose(): readonly Proposal[]
   /** Submit a draft proposal to the council for evaluation. */
-  submit(proposalId: string): Proposal
+  /** With no council given here or in the config it refuses. */
+  submit(proposalId: string, council?: CouncilEvaluator): Proposal
   /** Submit all draft proposals. */
-  submitAll(): readonly Proposal[]
+  submitAll(council?: CouncilEvaluator): readonly Proposal[]
   /** Get all proposals. */
   proposals(): readonly Proposal[]
   /** Get all detected gaps. */
@@ -117,7 +118,7 @@ export interface Discoverer {
 export interface DiscovererConfig {
   /** Minimum co-occurrence count to consider a pair a gap. Default 2. */
   readonly gapThreshold?: number
-  /** Council evaluator. If not provided, all proposals are auto-accepted. */
+  /** Council evaluator. With none here and none given to submit, submit refuses. */
   readonly council?: CouncilEvaluator
   /** Acceptance score threshold. Default 0.6. */
   readonly acceptanceThreshold?: number
@@ -125,106 +126,73 @@ export interface DiscovererConfig {
 
 // ---- Pure helpers ---------------------------------------------------------
 
-/**
- * Compute pair co-occurrence frequencies from a set of primitives.
- */
-const computePairFrequencies = (
-  primitives: readonly RegistryPrimitive[],
-): Map<string, { pair: readonly [string, string]; count: number }> => {
-  const pairMap = new Map<string, { pair: readonly [string, string]; count: number }>()
-
-  for (const prim of primitives) {
-    const deps = [...prim.composesFrom].sort()
-    for (let i = 0; i < deps.length; i++) {
-      for (let j = i + 1; j < deps.length; j++) {
-        const key = `${deps[i]}::${deps[j]}`
-        const existing = pairMap.get(key)
-        if (existing) {
-          pairMap.set(key, { pair: existing.pair, count: existing.count + 1 })
-        } else {
-          pairMap.set(key, { pair: [deps[i], deps[j]] as const, count: 1 })
-        }
-      }
-    }
-  }
-
-  return pairMap
-}
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /**
- * Find gaps: frequently co-occurring pairs that do not have a dedicated primitive.
+ * The gaps (Level8.lean, `dsGaps`): the pairs of two different names that at least `threshold`
+ * primitives compose from, that no primitive composes from alone, and whose joined name no
+ * primitive has; most frequent first, ties in the order of the names. Until 7 Dec 2026 a name
+ * listed twice in one composition made a pair with itself and counted the pair twice, and gaps of
+ * the same frequency came in the order they were met.
  */
 const findGaps = (
   primitives: readonly RegistryPrimitive[],
   threshold: number,
 ): Gap[] => {
-  const existingNames = new Set(primitives.map(p => p.name))
-  const pairFreqs = computePairFrequencies(primitives)
-  const gaps: Gap[] = []
-
-  for (const [, { pair, count }] of pairFreqs) {
-    if (count < threshold) continue
-
-    // Check if a primitive already exists that composes from exactly this pair
-    const alreadyCovered = primitives.some(
-      p => p.composesFrom.length === 2 &&
-        p.composesFrom.includes(pair[0]) &&
-        p.composesFrom.includes(pair[1]),
-    )
-    if (alreadyCovered) continue
-
-    const suggestedName = `${pair[0]}-${pair[1]}`
-    if (existingNames.has(suggestedName)) continue
-
-    // Suggested level: max level of the two constituents + 1
-    const maxLevel = Math.max(
-      ...primitives.filter(p => pair.includes(p.name)).map(p => p.level),
-      0,
-    )
-
-    gaps.push({
-      pair,
-      frequency: count,
-      suggestedName,
-      suggestedLevel: maxLevel + 1,
-    })
+  const names = new Set(primitives.map(p => p.name))
+  const sets = primitives.map(p => new Set(p.composesFrom))
+  const pairs = new Map<string, { a: string; b: string; count: number }>()
+  for (const set of sets) {
+    const deps = [...set].sort(byText)
+    for (let i = 0; i < deps.length; i++) {
+      for (let j = i + 1; j < deps.length; j++) {
+        const key = JSON.stringify([deps[i], deps[j]])
+        const entry = pairs.get(key) ?? { a: deps[i], b: deps[j], count: 0 }
+        entry.count++
+        pairs.set(key, entry)
+      }
+    }
   }
-
-  return gaps.sort((a, b) => b.frequency - a.frequency)
+  return [...pairs.values()]
+    .filter(e => e.count >= threshold)
+    .filter(e => !sets.some(set => set.size === 2 && set.has(e.a) && set.has(e.b)))
+    .filter(e => !names.has(`${e.a}-${e.b}`))
+    .sort((x, y) => y.count - x.count || byText(x.a, y.a) || byText(x.b, y.b))
+    .map(e => ({
+      pair: [e.a, e.b] as const,
+      frequency: e.count,
+      suggestedName: `${e.a}-${e.b}`,
+      suggestedLevel: Math.max(0, ...primitives.filter(p => p.name === e.a || p.name === e.b).map(p => p.level)) + 1,
+    }))
 }
 
-let proposalCounter = 0
-const nextProposalId = (): string => `proposal-${++proposalCounter}-${Date.now()}`
+const pairKey = (pair: readonly [string, string]): string => JSON.stringify(pair)
 
-// ---- Implementation -------------------------------------------------------
+// ---- Factory --------------------------------------------------------------
 
-/** Create a discoverer that autonomously finds gaps and proposes new primitives. */
 export function discoverer(config: DiscovererConfig = {}): Discoverer {
-  const {
-    gapThreshold = 2,
-    council,
-    acceptanceThreshold = 0.6,
-  } = config
+  const { council, acceptanceThreshold = 0.6 } = config
+  // a threshold that is not a whole number of 1 or more counts as 1 (the rule of rows 216 and 254)
+  const gapThreshold = config.gapThreshold === undefined ? 2
+    : Number.isInteger(config.gapThreshold) ? Math.max(1, config.gapThreshold) : 1
 
   const registries = new Map<string, DiscovererRegistry>()
   const detectedGaps: Gap[] = []
+  const seenPairs = new Set<string>()
   const allProposals: Proposal[] = []
   const proposalMap = new Map<string, Proposal>()
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
+  let proposalCounter = 0
 
   const emit = <E extends DiscovererEventName>(event: E, data: DiscovererEventMap[E]): void => {
     const handlers = eventHandlers.get(event)
     if (handlers) {
-      // A listener that throws does not stop the others or the call that emitted, as in the emitter
-      // (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make the
-      // next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
       for (const h of [...handlers]) {
         try { h(data) } catch { /* dropped, as the emitter does without onError */ }
       }
     }
   }
 
-  /** Collect all primitives from all registries. */
   const collectPrimitives = (): RegistryPrimitive[] => {
     const all: RegistryPrimitive[] = []
     for (const reg of registries.values()) {
@@ -235,7 +203,7 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
 
   const instance: Discoverer = {
     addRegistry(registry: DiscovererRegistry): void {
-      if (!registry.id || registry.id.length === 0) {
+      if (typeof registry.id !== 'string' || registry.id.length === 0) {
         throw new Error('Registry id must be a non-empty string')
       }
       if (registries.has(registry.id)) {
@@ -249,40 +217,30 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
     },
 
     scan(): readonly Gap[] {
-      const primitives = collectPrimitives()
-      const newGaps = findGaps(primitives, gapThreshold)
-
-      // De-duplicate against already detected gaps
-      const existingKeys = new Set(detectedGaps.map(g => `${g.pair[0]}::${g.pair[1]}`))
-      const fresh: Gap[] = []
-      for (const gap of newGaps) {
-        const key = `${gap.pair[0]}::${gap.pair[1]}`
-        if (!existingKeys.has(key)) {
-          detectedGaps.push(gap)
-          fresh.push(gap)
-          emit('gap:detected', { gap })
-        }
-      }
-
+      // The gaps are those of the primitives as they are now: a gap that a new primitive covers
+      // goes, and a frequency follows the registries. Until 7 Dec 2026 a gap once found stayed for
+      // good with the frequency of its first scan (the spec: "existing gaps are updated").
+      const now = findGaps(collectPrimitives(), gapThreshold)
+      detectedGaps.length = 0
+      detectedGaps.push(...now)
+      const fresh = now.filter(g => !seenPairs.has(pairKey(g.pair)))
+      for (const gap of fresh) seenPairs.add(pairKey(gap.pair))
+      for (const gap of fresh) emit('gap:detected', { gap })
       return fresh
     },
 
     propose(): readonly Proposal[] {
-      // Scan first to ensure gaps are up to date
       instance.scan()
 
-      // Create proposals for gaps that don't already have one
-      const proposedPairs = new Set(
-        allProposals.map(p => `${p.gap.pair[0]}::${p.gap.pair[1]}`),
-      )
+      // one proposal for a gap, whatever became of the first (`discoverer_one_proposal_per_gap`)
+      const proposedPairs = new Set(allProposals.map(p => pairKey(p.gap.pair)))
       const newProposals: Proposal[] = []
 
       for (const gap of detectedGaps) {
-        const key = `${gap.pair[0]}::${gap.pair[1]}`
-        if (proposedPairs.has(key)) continue
+        if (proposedPairs.has(pairKey(gap.pair))) continue
 
         const proposal: Proposal = {
-          id: nextProposalId(),
+          id: `proposal-${++proposalCounter}`,
           name: gap.suggestedName,
           level: gap.suggestedLevel,
           composesFrom: gap.pair,
@@ -296,13 +254,14 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
         allProposals.push(proposal)
         proposalMap.set(proposal.id, proposal)
         newProposals.push(proposal)
-        emit('proposal:created', { proposal })
       }
+      // told once all are in place, so that a listener that looks sees them all
+      for (const proposal of newProposals) emit('proposal:created', { proposal })
 
       return newProposals
     },
 
-    submit(proposalId: string): Proposal {
+    submit(proposalId: string, withCouncil?: CouncilEvaluator): Proposal {
       const proposal = proposalMap.get(proposalId)
       if (!proposal) {
         throw new Error(`Proposal '${proposalId}' not found`)
@@ -310,35 +269,48 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
       if (proposal.status !== 'draft') {
         throw new Error(`Proposal '${proposalId}' is not in draft status (current: ${proposal.status})`)
       }
+      // Only a council decides. Until 7 Dec 2026 a discoverer with no council accepted every
+      // proposal with a score of 1.0, which nobody had given.
+      const judge = withCouncil ?? council
+      if (!judge) {
+        throw new Error(`Proposal '${proposalId}' cannot be submitted: no council`)
+      }
 
       proposal.status = 'submitted'
       emit('proposal:submitted', { proposal })
 
-      // Evaluate via council
-      if (council) {
-        const verdict = council.evaluate(proposal)
-        proposal.evaluationScore = verdict.score
-        if (verdict.accepted && verdict.score >= acceptanceThreshold) {
-          proposal.status = 'accepted'
-          emit('proposal:accepted', { proposal, score: verdict.score })
-        } else {
-          proposal.status = 'rejected'
-          proposal.rejectionReason = verdict.feedback ?? `Score ${verdict.score} below threshold`
-          emit('proposal:rejected', { proposal, reason: proposal.rejectionReason })
+      // A council that throws, or whose answer is not a verdict, has decided nothing: the proposal
+      // is a draft again and can be submitted again. Until 7 Dec 2026 it stayed 'submitted' for good.
+      let verdict: CouncilVerdict
+      try {
+        verdict = judge.evaluate(proposal)
+        if (verdict === null || typeof verdict !== 'object' || typeof verdict.accepted !== 'boolean') {
+          throw new Error(`Proposal '${proposalId}': the council gave no verdict`)
         }
-      } else {
-        // No council -- auto-accept
-        proposal.evaluationScore = 1.0
+      } catch (err) {
+        proposal.status = 'draft'
+        throw err
+      }
+      const score = typeof verdict.score === 'number' && Number.isFinite(verdict.score) ? verdict.score : undefined
+      proposal.evaluationScore = score
+      if (verdict.accepted && score !== undefined && score >= acceptanceThreshold) {
         proposal.status = 'accepted'
-        emit('proposal:accepted', { proposal, score: 1.0 })
+        emit('proposal:accepted', { proposal, score })
+      } else {
+        proposal.status = 'rejected'
+        proposal.rejectionReason = typeof verdict.feedback === 'string' && verdict.feedback !== '' ? verdict.feedback
+          : !verdict.accepted ? 'Rejected by the council'
+          : score === undefined ? 'No score given'
+          : `Score ${score} below threshold ${acceptanceThreshold}`
+        emit('proposal:rejected', { proposal, reason: proposal.rejectionReason })
       }
 
       return proposal
     },
 
-    submitAll(): readonly Proposal[] {
+    submitAll(withCouncil?: CouncilEvaluator): readonly Proposal[] {
       const drafts = allProposals.filter(p => p.status === 'draft')
-      return drafts.map(p => instance.submit(p.id))
+      return drafts.map(p => instance.submit(p.id, withCouncil))
     },
 
     proposals(): readonly Proposal[] {
@@ -350,26 +322,15 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
     },
 
     status(): DiscovererStatus {
-      let accepted = 0
-      let rejected = 0
-      let draft = 0
-      let submitted = 0
-      for (const p of allProposals) {
-        switch (p.status) {
-          case 'accepted': accepted++; break
-          case 'rejected': rejected++; break
-          case 'draft': draft++; break
-          case 'submitted': submitted++; break
-        }
-      }
+      const count = (s: ProposalStatus): number => allProposals.filter(p => p.status === s).length
       return {
         registries: registries.size,
         gaps: detectedGaps.length,
         proposals: allProposals.length,
-        accepted,
-        rejected,
-        draft,
-        submitted,
+        accepted: count('accepted'),
+        rejected: count('rejected'),
+        draft: count('draft'),
+        submitted: count('submitted'),
       }
     },
 
@@ -378,7 +339,6 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
         eventHandlers.set(event, [])
       }
       const handlers = eventHandlers.get(event)!
-      // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
       const entry = (data: unknown) => (fn as (data: unknown) => void)(data)
       handlers.push(entry)
       return () => {
@@ -390,6 +350,7 @@ export function discoverer(config: DiscovererConfig = {}): Discoverer {
     destroy(): void {
       registries.clear()
       detectedGaps.length = 0
+      seenPairs.clear()
       allProposals.length = 0
       proposalMap.clear()
       eventHandlers.clear()

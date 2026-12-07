@@ -1,0 +1,36 @@
+# discoverer: a gap is a pattern of the observer (two different primitives that at least the
+# threshold of primitives compose from) that no primitive composes from alone and whose joined name
+# is free, most frequent first; the suggested level is one above the highest primitive of either
+# name; a gap gets one proposal, a draft; a council's verdict makes a draft accepted or rejected, and
+# that is final. This is the model the Lean proofs use (discoverer section of Level8.lean): names
+# are numbers, and the joined name of the pair (a, b) is 100 a + b.
+fn nth(xs, k) = fold(xs, {i: 0, v: nothing}, (a, x) => {i: a.i + 1, v: if a.i == k then x else a.v}).v
+fn in_list(xs, v) = any(xs, x => x == v)
+fn dedup(xs) = fold(xs, [], (a, x) => if in_list(a, x) then a else a + [x])
+fn freq(pool, a, b) = len(filter(pool, p => in_list(p.deps, a) && in_list(p.deps, b)))
+fn names(pool) = sort(dedup(fold(pool, [], (a, p) => a + p.deps)), compare)
+fn pairs(pool) = fold(names(pool), [], (acc, a) => acc + map(filter(names(pool), b => a < b), b => {a: a, b: b}))
+fn insert(pool, x, xs) = let r = fold(xs, {out: [], put: false}, (a, y) => if a.put == false && freq(pool, x.a, x.b) > freq(pool, y.a, y.b) then {out: a.out + [x, y], put: true} else {out: a.out + [y], put: a.put}) in if r.put then r.out else r.out + [x]
+fn patterns(th, pool) = fold(filter(pairs(pool), x => freq(pool, x.a, x.b) >= th), [], (acc, x) => insert(pool, x, acc))
+fn join(a, b) = 100 * a + b
+fn covered(pool, a, b) = any(pool, p => in_list(p.deps, a) && in_list(p.deps, b) && all(p.deps, d => d == a || d == b))
+fn taken(pool, n) = any(pool, p => p.name == n)
+fn gaps(th, pool) = filter(patterns(th, pool), x => covered(pool, x.a, x.b) == false && taken(pool, join(x.a, x.b)) == false)
+fn level(pool, a, b) = fold(filter(pool, p => p.name == a || p.name == b), 0, (m, p) => if p.level > m then p.level else m) + 1
+fn propose(gs, ps) = fold(gs, ps, (acc, g) => if any(acc, q => q.pair == g) then acc else acc + [{pair: g, status: "draft"}])
+fn submit(i, ok, ps) = map(range(len(ps)), j => let q = nth(ps, j) in if j == i && q.status == "draft" then {pair: q.pair, status: if ok then "accepted" else "rejected"} else q)
+fn count(ps, s) = len(filter(ps, q => q.status == s))
+fn nat(n) = if n < 0 then 0 - n else n
+fn prim(y) = {deps: map(range((y - y % 11) / 11 % 5), j => ((y - y % 13) / 13 + j * 7) % 5 + 1), level: (y - y % 23) / 23 % 6, name: if y % 9 == 0 then join((y - y % 3) / 3 % 3 + 1, (y - y % 5) / 5 % 3 + 3) else (y - y % 3) / 3 % 7 + 1}
+fn pool(seed) = let x = nat(seed) * 2654435761 in map(range(x % 9), k => prim(x + k * 40503))
+fn some_props(seed) = let p = pool(seed) in submit(0, nat(seed) % 2 == 0, propose(gaps(3, p), []))
+
+test "the case of the Lean runner" = let p = [{deps: [1, 2, 3], level: 1, name: 7}, {deps: [1, 2, 4], level: 1, name: 8}, {deps: [], level: 3, name: 1}, {deps: [], level: 5, name: 2}, {deps: [3, 4, 3], level: 2, name: 9}] in gaps(2, p) == [{a: 1, b: 2}] && gaps(1, p) == [{a: 1, b: 2}, {a: 1, b: 3}, {a: 1, b: 4}, {a: 2, b: 3}, {a: 2, b: 4}] && level(p, 1, 2) == 6 && level(p, 3, 4) == 1 && gaps(2, p + [{deps: [], level: 0, name: 102}]) == []
+law gap_exact(seed: Int, k: Int) = let p = pool(seed) in let th = nat(k) % 3 + 1 in all(range(7), a => all(range(7), b => in_list(gaps(th, p), {a: a, b: b}) == (a < b && any(p, c => in_list(c.deps, a)) && any(p, c => in_list(c.deps, b)) && freq(p, a, b) >= th && covered(p, a, b) == false && taken(p, join(a, b)) == false))) proved "discoverer_gap_exact"
+law gaps_ranked(seed: Int, k: Int) = let p = pool(seed) in let gs = gaps(nat(k) % 3 + 1, p) in all(range(len(gs)), i => i == 0 || freq(p, nth(gs, i - 1).a, nth(gs, i - 1).b) >= freq(p, nth(gs, i).a, nth(gs, i).b)) proved "discoverer_gaps_ranked"
+law level_is_above(seed: Int) = let p = pool(seed) in all(range(7), a => all(range(7), b => all(filter(p, c => c.name == a || c.name == b), c => c.level < level(p, a, b)) && (any(p, c => c.name == a || c.name == b) || level(p, a, b) == 1))) proved "discoverer_level_is_above"
+law propose_adds_drafts(seed: Int, k: Int) = let p = pool(seed) in let before = some_props(seed) in let gs = gaps(nat(k) % 3 + 1, p) in let after = propose(gs, before) in all(range(len(before)), i => nth(after, i) == nth(before, i)) && all(range(len(after)), i => i < len(before) || nth(after, i).status == "draft" && in_list(gs, nth(after, i).pair)) proved "discoverer_propose_adds_drafts"
+law one_proposal_per_gap(seed: Int, k: Int) = let p = pool(seed) in let gs = gaps(nat(k) % 3 + 1, p) in let after = propose(gs, some_props(seed)) in all(gs, g => len(filter(after, q => q.pair == g)) == 1) && propose(gs, after) == after proved "discoverer_one_proposal_per_gap"
+law submit_decides(seed: Int, k: Int, ok: Bool) = let ps = propose(gaps(1, pool(seed)), some_props(seed)) in let i = nat(k) % 4 in let done = submit(i, ok, ps) in len(done) == len(ps) && all(range(len(ps)), j => if j == i && nth(ps, j).status == "draft" then nth(done, j) == {pair: nth(ps, j).pair, status: if ok then "accepted" else "rejected"} else nth(done, j) == nth(ps, j)) proved "discoverer_submit_decides"
+law decided_is_final(seed: Int, k: Int, ok: Bool) = let ps = propose(gaps(1, pool(seed)), some_props(seed)) in let i = nat(k) % 4 in let done = submit(i, ok, ps) in submit(i, ok == false, done) == done proved "discoverer_decided_is_final"
+law status_adds_up(seed: Int, k: Int, ok: Bool) = let ps = submit(nat(k) % 4, ok, propose(gaps(1, pool(seed)), some_props(seed))) in count(ps, "draft") + count(ps, "accepted") + count(ps, "rejected") == len(ps) proved "discoverer_status_adds_up"

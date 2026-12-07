@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -201,6 +201,19 @@ def _traverse_dependents(
     return sorted(((n, d) for n, d in dist.items() if n != root), key=lambda nd: (nd[1], nd[0]))
 
 
+def _blank(text: Any) -> bool:
+    return not isinstance(text, str) or not text.strip()
+
+
+def _whole_depth(depth: Any) -> int:
+    """The cascade depth when it is a whole number of steps, 0 or more; otherwise the default, 3.
+    Until 7 Dec 2026 a negative depth reached nothing here and in TypeScript and gave 3 in Go, and
+    a depth that was not a whole number failed at the first cascade."""
+    if isinstance(depth, bool) or not isinstance(depth, int) or depth < 0:
+        return 3
+    return depth
+
+
 # -- Governor ----------------------------------------------------------------
 
 class Governor:
@@ -219,11 +232,12 @@ class Governor:
 
     __slots__ = (
         '_config', '_rules', '_conflicts', '_audit_reports',
-        '_cascades', '_handlers',
+        '_cascades', '_handlers', '_cascade_depth',
     )
 
     def __init__(self, config: Optional[GovernorConfig] = None) -> None:
         self._config: GovernorConfig = config or GovernorConfig()
+        self._cascade_depth: int = _whole_depth(self._config.cascade_depth)
         self._rules: Dict[str, GovernanceRule] = {}
         self._conflicts: Dict[str, Conflict] = {}
         self._audit_reports: List[AuditReport] = []
@@ -263,10 +277,13 @@ class Governor:
             The created rule.
 
         Raises:
-            ValueError: If name is empty.
+            ValueError: If name is empty, or check_fn cannot be called.
         """
-        if not name or not name.strip():
+        if _blank(name):
             raise ValueError('Rule name must not be empty')
+        # Until 7 Dec 2026 anything was taken as a check, and the audit that met it failed.
+        if not callable(check_fn):
+            raise ValueError('Rule check must be a function')
 
         now = time.monotonic()
         rule = GovernanceRule(
@@ -281,7 +298,7 @@ class Governor:
         self._rules[rule.id] = rule
 
         self._emit('rule:added', {'id': rule.id, 'name': name})
-        return rule
+        return replace(rule)
 
     def evolve_rule(
         self,
@@ -303,8 +320,16 @@ class Governor:
 
         Raises:
             KeyError: If rule not found.
+            ValueError: If the rule is not active, or new_check_fn cannot be called.
         """
         old = self._get_rule(rule_id)
+        # Only an active rule evolves. Until 7 Dec 2026 any rule did: evolving a deprecated rule
+        # brought it back as a new active version, and evolving a superseded one a second time
+        # left two active versions of the same rule.
+        if old.status != RuleStatus.ACTIVE:
+            raise ValueError(f'Rule {rule_id} is {old.status.value}, only an active rule evolves')
+        if not callable(new_check_fn):
+            raise ValueError('Rule check must be a function')
         old.status = RuleStatus.SUPERSEDED
         old.updated_at = time.monotonic()
 
@@ -326,7 +351,7 @@ class Governor:
             'new_id': new_rule.id,
             'version': new_rule.version,
         })
-        return new_rule
+        return replace(new_rule)
 
     def deprecate_rule(self, rule_id: str) -> GovernanceRule:
         """Deprecate a governance rule.
@@ -339,13 +364,18 @@ class Governor:
 
         Raises:
             KeyError: If rule not found.
+            ValueError: If the rule is not active.
         """
         rule = self._get_rule(rule_id)
+        # Only an active rule is deprecated. Until 7 Dec 2026 a superseded rule could be, which
+        # changed its state, and deprecating twice announced it twice.
+        if rule.status != RuleStatus.ACTIVE:
+            raise ValueError(f'Rule {rule_id} is {rule.status.value}, only an active rule is deprecated')
         rule.status = RuleStatus.DEPRECATED
         rule.updated_at = time.monotonic()
 
         self._emit('rule:deprecated', {'id': rule_id, 'name': rule.name})
-        return rule
+        return replace(rule)
 
     def _get_rule(self, rule_id: str) -> GovernanceRule:
         if rule_id not in self._rules:
@@ -353,15 +383,16 @@ class Governor:
         return self._rules[rule_id]
 
     def rules(self, active_only: bool = False) -> List[GovernanceRule]:
-        """Return governance rules.
+        """Return governance rules, in the order they were made.
+
+        Each is a copy: changing it changes nothing in the governor. Until 7 Dec 2026 they were
+        the governor's own rules, so a caller could set a deprecated rule back to active.
 
         Args:
             active_only: If True, only return ACTIVE rules.
         """
-        if active_only:
-            return [r for r in self._rules.values()
-                    if r.status == RuleStatus.ACTIVE]
-        return list(self._rules.values())
+        return [replace(r) for r in self._rules.values()
+                if not active_only or r.status == RuleStatus.ACTIVE]
 
     # -- Conflict resolution -------------------------------------------------
 
@@ -382,10 +413,20 @@ class Governor:
             The registered conflict.
 
         Raises:
-            ValueError: If fewer than 2 primitives.
+            ValueError: If fewer than 2 different primitives, an empty description, or a
+                severity that is not one of the four.
         """
-        if len(primitives) < 2:
-            raise ValueError('A conflict must involve at least 2 primitives')
+        # Two different names: until 7 Dec 2026 one primitive named twice was a conflict.
+        if len(set(primitives)) < 2:
+            raise ValueError('A conflict must involve at least 2 different primitives')
+        if _blank(description):
+            raise ValueError('A conflict must have a description')
+        # Checked before anything is kept: until 7 Dec 2026 a severity that was not one of the
+        # four was stored, and then the call failed while announcing it.
+        try:
+            severity = ConflictSeverity(severity)
+        except ValueError:
+            raise ValueError(f'Unknown conflict severity: {severity!r}') from None
 
         conflict = Conflict(
             id=_next_conflict_id(),
@@ -418,8 +459,15 @@ class Governor:
 
         Raises:
             KeyError: If conflict not found.
+            ValueError: If it is already resolved, or the resolution is empty.
         """
         old = self._get_conflict(conflict_id)
+        # Resolving is final, as it was in TypeScript. Until 7 Dec 2026 a second call replaced
+        # the first resolution and announced the conflict resolved again.
+        if old.resolved:
+            raise ValueError(f'Conflict {conflict_id} is already resolved')
+        if _blank(resolution):
+            raise ValueError('A resolution must say how the conflict was resolved')
         resolved = Conflict(
             id=old.id,
             primitives=old.primitives,
@@ -462,6 +510,7 @@ class Governor:
         Returns:
             Complete audit report.
         """
+        primitives = list(primitives)
         active_rules = self.rules(active_only=True)
         findings: List[AuditFinding] = []
         passed = 0
@@ -469,17 +518,29 @@ class Governor:
 
         for prim in primitives:
             for rule in active_rules:
-                violation = rule.check_fn(prim)
-                if violation is not None:
-                    findings.append(AuditFinding(
-                        rule_id=rule.id,
-                        primitive=prim.name,
-                        description=violation.description,
-                        severity=violation.severity,
-                    ))
-                    failed += 1
-                else:
+                # A check that raises, or answers with something that is neither None nor a
+                # violation with a text and one of the four severities, has not passed: it is
+                # a finding of severity error. Until 7 Dec 2026 it stopped the audit, which
+                # then reported nothing at all.
+                try:
+                    violation = rule.check_fn(prim)
+                except Exception as exc:
+                    violation = RuleViolation(rule.id, rule.name, prim.name,
+                                              f'the check failed: {exc}', AuditSeverity.ERROR)
+                if violation is None:
                     passed += 1
+                    continue
+                if not (isinstance(violation, RuleViolation) and isinstance(violation.description, str)
+                        and isinstance(violation.severity, AuditSeverity)):
+                    violation = RuleViolation(rule.id, rule.name, prim.name,
+                                              'the check gave no verdict', AuditSeverity.ERROR)
+                findings.append(AuditFinding(
+                    rule_id=rule.id,
+                    primitive=prim.name,
+                    description=violation.description,
+                    severity=violation.severity,
+                ))
+                failed += 1
 
         report = AuditReport(
             findings=findings,
@@ -537,7 +598,7 @@ class Governor:
         reached = _traverse_dependents(
             broken_primitive,
             graph,
-            self._config.cascade_depth,
+            self._cascade_depth,
         )
         affected = [n for n, _ in reached]
 
@@ -563,18 +624,20 @@ class Governor:
             detected_at=time.monotonic(),
             distances=tuple(reached),
         )
-        self._cascades.append(cascade)
-
-        self._emit('cascade:detected', {
-            'root': broken_primitive,
-            'affected_count': len(affected),
-            'impact': impact.value,
-        })
+        # A change that reaches nothing is not a cascade: it is not kept, counted or announced,
+        # as in TypeScript. Until 7 Dec 2026 it was all three here.
+        if affected:
+            self._cascades.append(cascade)
+            self._emit('cascade:detected', {
+                'root': broken_primitive,
+                'affected_count': len(affected),
+                'impact': impact.value,
+            })
 
         return cascade
 
     def cascades(self) -> List[CascadeBreakage]:
-        """Return all detected cascade breakages."""
+        """Return all detected cascade breakages: those that reached at least one primitive."""
         return list(self._cascades)
 
     # -- Status --------------------------------------------------------------

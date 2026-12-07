@@ -381,6 +381,160 @@ console.log(`\n${'='.repeat(50)}`)
   assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that unsubscribes itself does not make the next one skipped')
 }
 
+// ---- Added 7 Dec 2026: governance rules, registered conflicts, rule audits and status, the part
+// that is the same in Python, TypeScript and Go (Level8.lean, `governor_*`). Until that day this
+// governor had none of it, so each test below fails on the code as it was.
+{
+  const ok = () => null
+  const fails = () => ({ description: 'no', severity: 'warning' as const })
+  const pv = (name: string) => ({ name, level: 0, lang: 'typescript' })
+  const heard = (g: Governor, ...events: string[]): string[] => {
+    const said: string[] = []
+    for (const e of events) g.on(e as 'rule:added', () => { said.push(e) })
+    return said
+  }
+  const statuses = (g: Governor) => g.governanceRules().map((r) => r.status).join(',')
+
+  { // a deprecated rule does not evolve
+    const g = governor()
+    const rule = g.addGovernanceRule('a', 'd', fails)
+    g.deprecateRule(rule.id)
+    const said = heard(g, 'rule:superseded')
+    assertThrows(() => g.evolveRule(rule.id, fails), 'a deprecated rule does not evolve')
+    assert(g.status().rulesActive === 0 && g.status().rulesTotal === 1 && said.length === 0
+      && g.auditRules([pv('p')]).findings.length === 0, 'and it stays deprecated, and no audit applies it')
+  }
+  { // a superseded rule does not evolve again
+    const g = governor()
+    const first = g.addGovernanceRule('a', 'd', ok)
+    const second = g.evolveRule(first.id, ok)
+    assertThrows(() => g.evolveRule(first.id, ok), 'a superseded rule does not evolve again')
+    assert(g.governanceRules(true).map((r) => r.id).join() === second.id && g.status().rulesTotal === 2, 'and one version stays active')
+  }
+  { // only an active rule is deprecated
+    const g = governor()
+    const first = g.addGovernanceRule('a', 'd', ok)
+    g.evolveRule(first.id, ok)
+    const other = g.addGovernanceRule('b', 'd', ok)
+    g.deprecateRule(other.id)
+    const said = heard(g, 'rule:deprecated')
+    assertThrows(() => g.deprecateRule(first.id), 'a superseded rule is not deprecated')
+    assertThrows(() => g.deprecateRule(other.id), 'a deprecated rule is not deprecated again')
+    assertThrows(() => g.deprecateRule('rule-none'), 'an unknown rule is not deprecated')
+    assert(statuses(g) === 'superseded,active,deprecated' && said.length === 0, 'and nothing changed or was announced')
+  }
+  { // a rule handed out is a copy
+    const g = governor()
+    const rule = g.addGovernanceRule('a', 'd', fails)
+    g.deprecateRule(rule.id)
+    for (const held of [rule, g.governanceRules()[0]]) {
+      try { (held as { status: string }).status = 'active' } catch { /* frozen */ }
+    }
+    assert(g.status().rulesActive === 0 && g.auditRules([pv('p')]).findings.length === 0, 'a rule handed out cannot be set back to active')
+  }
+  { // a rule check must be a function, a name must not be blank
+    const g = governor()
+    assertThrows(() => g.addGovernanceRule('a', 'd', 5 as unknown as () => null), 'a rule check must be a function')
+    assertThrows(() => g.addGovernanceRule('  ', 'd', ok), 'a rule name must not be blank')
+    const rule = g.addGovernanceRule('a', 'd', ok)
+    assertThrows(() => g.evolveRule(rule.id, 'no' as unknown as () => null), 'an evolved check must be a function')
+    assert(statuses(g) === 'active', 'and the rule is still active')
+  }
+  { // evolving gives a new id and the next version
+    const g = governor()
+    const said = heard(g, 'rule:added', 'rule:superseded')
+    const first = g.addGovernanceRule('a', 'first', ok)
+    const second = g.evolveRule(first.id, ok)
+    const third = g.evolveRule(second.id, ok, 'third')
+    assert(new Set([first.id, second.id, third.id]).size === 3 && /^rule-\d{4,}$/.test(third.id), 'each version has its own id')
+    assert(g.governanceRules().map((r) => `${r.version}${r.status}${r.name}${r.description}`).join() ===
+      '1supersededafirst,2supersededafirst,3activeathird', 'evolving gives the next version, the same name, and supersedes the old one')
+    assert(said.join() === 'rule:added,rule:superseded,rule:superseded', 'adding and evolving are announced')
+  }
+  { // conflicts
+    const g = governor()
+    assertThrows(() => g.registerConflict(['a', 'a'], 'd'), 'a conflict needs two different primitives')
+    assertThrows(() => g.registerConflict(['a'], 'd'), 'a conflict needs two primitives')
+    assertThrows(() => g.registerConflict(['a', 'b'], '  '), 'a conflict needs a description')
+    assertThrows(() => g.registerConflict(['a', 'b'], 'd', 'bogus' as 'low'), 'an unknown severity registers nothing')
+    assert(g.status().conflictsTotal === 0, 'none of them was registered')
+    const said = heard(g, 'conflict:registered', 'conflict:resolved')
+    const c = g.registerConflict(['a', 'b'], 'd')
+    g.registerConflict(['a', 'c'], 'd', 'high')
+    assert(c.severity === 'medium' && !c.resolved && /^conflict-\d{4,}$/.test(c.id), 'a conflict is registered, medium by default')
+    assertThrows(() => g.resolveConflict(c.id, ''), 'a resolution needs words')
+    const done = g.resolveConflict(c.id, 'first')
+    assert(done.resolved && done.resolution === 'first', 'a conflict is resolved')
+    assertThrows(() => g.resolveConflict(c.id, 'second'), 'resolving a conflict is final')
+    assert(g.registeredConflicts()[0].resolution === 'first' && g.registeredConflicts(true).length === 1, 'the first resolution stays')
+    assert(g.status().conflictsTotal === 2 && g.status().conflictsResolved === 1, 'status counts the conflicts')
+    assert(said.join() === 'conflict:registered,conflict:registered,conflict:resolved', 'only what happened is announced')
+  }
+  { // a detected conflict also needs words to be resolved (it took none until 7 Dec 2026)
+    const g = governor()
+    g.addEcosystem(makeEcosystem('eco-a', [makePrimitive({ name: 'x', level: 1, ecosystemId: 'eco-a' })]))
+    g.addEcosystem(makeEcosystem('eco-b', [makePrimitive({ name: 'x', level: 2, ecosystemId: 'eco-b' })]))
+    const found = g.detectConflicts()
+    assertThrows(() => g.resolveConflict(found[0].id, ' '), 'a detected conflict is not resolved with no words')
+    assert(g.status().resolvedConflicts === 0, 'and it stays unresolved')
+  }
+  { // audit
+    const g = governor()
+    const bad = g.addGovernanceRule('boom', 'd', () => { throw new Error('broken check') })
+    g.addGovernanceRule('ok', 'd', ok)
+    const report = g.auditRules([pv('p'), pv('q')])
+    assert(report.findings.map((f) => `${f.ruleId === bad.id}${f.primitive}${f.severity}`).join() === 'truep' + 'error,trueq' + 'error',
+      'a check that throws is a finding and the audit goes on')
+    assert(report.passed === 2 && report.failed === 2 && g.status().auditsRun === 1, 'and the audit is counted')
+  }
+  {
+    const g = governor()
+    g.addGovernanceRule('yes', 'd', (() => true) as unknown as () => null)
+    g.addGovernanceRule('sev', 'd', (() => ({ description: 'd', severity: 'loud' })) as unknown as () => null)
+    const said = heard(g, 'audit:completed', 'audit:finding')
+    const report = g.auditRules([pv('p')])
+    assert(report.findings.map((f) => f.severity).join() === 'error,error', 'a check that gives no verdict is a finding')
+    assert(said.join() === 'audit:completed,audit:finding,audit:finding', 'an audit announces itself, then each finding')
+  }
+  {
+    const g = governor()
+    const a = g.addGovernanceRule('a', 'd', fails)
+    const b = g.addGovernanceRule('b', 'd', fails)
+    const c = g.addGovernanceRule('c', 'd', (p) => (p.name === 'q' ? fails() : null))
+    g.evolveRule(b.id, ok)
+    g.deprecateRule(a.id)
+    const r = g.auditRules([pv('p'), pv('q')])
+    assert(r.findings.length === 1 && r.findings[0].ruleId === c.id && r.findings[0].primitive === 'q', 'an audit applies the active rules only')
+    assert(r.rulesChecked === 2 && r.primitivesChecked === 2 && r.passed === 3 && r.failed === 1, 'an audit counts add up')
+    assert(g.ruleAuditReports().length === 1, 'the report is kept')
+  }
+  { // status
+    const g = governor()
+    const a = g.addGovernanceRule('a', 'd', ok)
+    const b = g.addGovernanceRule('b', 'd', ok)
+    g.evolveRule(a.id, ok)
+    g.deprecateRule(b.id)
+    const c1 = g.registerConflict(['a', 'b'], 'd')
+    g.registerConflict(['a', 'c'], 'd')
+    g.resolveConflict(c1.id, 'merged')
+    for (const bad of [() => g.deprecateRule(b.id), () => g.resolveConflict(c1.id, 'again'), () => g.evolveRule(a.id, ok)]) {
+      try { bad() } catch { /* refused */ }
+    }
+    g.auditRules([])
+    const s = g.status()
+    assert([s.rulesActive, s.rulesTotal, s.conflictsTotal, s.conflictsResolved, s.auditsRun].join() === '1,3,2,1,1', 'status counts add up')
+    assert(g.registeredConflicts(true).length + s.conflictsResolved === s.conflictsTotal, 'resolved and unresolved make the total')
+  }
+  { // cascade
+    const prims = [0, 1, 2, 3, 4, 5].map((k) => makePrimitive({ name: `p${k}`, composesFrom: k ? [`p${k - 1}`] : [], ecosystemId: 'e' }))
+    for (const depth of [-1, 1.5, NaN]) {
+      const g = governor({ cascadeDepth: depth })
+      g.addEcosystem(makeEcosystem('e', prims))
+      assert(g.detectCascade('p0').affected.map((x) => x.name).join() === 'p1,p2,p3', `a depth of ${depth} is the default, 3`)
+    }
+  }
+}
+
 console.log(`governor tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)
 console.log('='.repeat(50))
 

@@ -1,62 +1,73 @@
 # SCENARIOS: discoverer
 # HOLDOUT
 
-## S1: Analyze registry and find gaps
-- const disc = createDiscoverer({ registry: reg }); const result = disc.analyze(); result.scannedPrimitives > 0; result.gapsFound >= 0
+Rewritten on 7 Dec 2026 with the spec. `reg(prims)` is a registry with id "r" listing `prims`; `P(name, level, deps)` is a primitive.
 
-## S2: Analyze with no registry throws
-- const disc = createDiscoverer({}); disc.analyze() throws error about missing registry
+## S1: A pair two primitives compose from is a gap
+- d.addRegistry(reg([P("x", 1, ["a","b","c"]), P("y", 1, ["a","b","d"])])); d.scan() gives one gap: pair ["a","b"], frequency 2, suggestedName "a-b", suggestedLevel 1
 
-## S3: Analyze with explicit registry parameter
-- const disc = createDiscoverer({}); disc.analyze(otherRegistry); does not throw; uses otherRegistry
+## S2: Below the threshold there is no gap
+- Same registry with gapThreshold 3: d.scan() is []
 
-## S4: Gaps sorted by confidence descending
-- Analyze a registry with two gap-producing compositions. disc.gaps()[0].confidence >= disc.gaps()[1].confidence
+## S3: A name listed twice counts once
+- reg([P("x", 1, ["a","a","b","d"])]): d.scan() is [] (no pair of "a" with itself, and "a"+"b" seen once)
 
-## S5: Gap id is deterministic
-- Analyze registry where "pipeline" + "store" compose frequently. const id1 = disc.gaps().find(g => g.suggestedName includes "pipeline").id; analyze again; same id appears
+## S4: A covered pair is no gap
+- S1's registry plus P("ab", 2, ["b","a"]): d.scan() is []
 
-## S6: Re-analyze merges evidence rather than duplicating
-- disc.analyze(); const count1 = disc.gaps().length; disc.analyze(); disc.gaps().length === count1 (not doubled)
+## S5: A taken name is no gap
+- S1's registry plus P("a-b", 2, []): d.scan() is []
 
-## S7: Gaps below confidence threshold still stored
-- createDiscoverer({ confidenceThreshold: 0.9 }); analyze registry with a weak pattern (confidence 0.5). disc.gaps() includes it, but confidence < 0.9
+## S6: Most frequent first, ties by name
+- Pairs c+d seen 3 times, a+b and m+n twice: gaps come as c+d, a+b, m+n
 
-## S8: Propose generates spec content
-- Detect a high-confidence gap. const p = disc.propose(gap); p.specContent includes "# SPEC:"; p.scenariosContent includes "# SCENARIOS:"
+## S7: The level is one above the highest of the two
+- S1's registry plus P("a", 3, []) and P("b", 5, []): the gap's suggestedLevel is 6
 
-## S9: Propose on low-confidence gap throws
-- createDiscoverer({ confidenceThreshold: 0.8 }); detect gap with confidence 0.5. disc.propose(gap) throws error about confidence
+## S8: Registry ids
+- addRegistry with id "" throws; adding id "r" twice throws; removeRegistry("r") is true, then false
 
-## S10: Propose at max proposals limit throws
-- createDiscoverer({ maxProposals: 1 }); propose one gap successfully. disc.propose(secondGap) throws "max proposals"
+## S9: Registries are counted together
+- One registry holds x, another holds y (as in S1): after adding the first, scan() is []; after the second, scan() gives a+b
 
-## S11: Proposal status starts as draft
-- const p = disc.propose(gap); p.status === 'draft'
+## S10: A second scan tells of nothing new
+- S1; scan() again returns [] and emits no `gap:detected`; gaps() still has the gap
 
-## S12: Proposals sorted by status then createdAt
-- Create two proposals, submit one. disc.proposals()[0].status === 'draft' (draft before submitted)
+## S11: The gaps follow the registries
+- S1 with a registry that lists a growing array; add P("z", 1, ["a","b","e"]) and scan: gaps()[0].frequency is 3; add P("ab", 2, ["a","b"]) and scan: gaps() is []
 
-## S13: Submit proposal to council - accepted
-- Propose a gap. Mock council to return score 0.8. const r = await disc.submit(proposal, council); r.accepted === true; r.proposal.status === 'accepted'
+## S12: One proposal for a gap
+- S1; d.propose() returns one draft with id "proposal-1", name "a-b", composesFrom ["a","b"]; d.propose() again returns []
 
-## S14: Submit proposal to council - rejected
-- Propose a gap. Mock council to return score 0.4. const r = await disc.submit(proposal, council); r.accepted === false; r.proposal.status === 'rejected'
+## S13: A rejected gap is not proposed again
+- S12 with a council that rejects; submit; d.propose() returns [] and proposals() has one entry
 
-## S15: Submit non-draft proposal throws
-- Propose and submit (accepted). disc.submit(sameProposal, council) throws about resubmission
+## S14: No council, no decision
+- S12 with no council: d.submit("proposal-1") throws; the proposal is still a draft with no score
 
-## S16: gap:detected event fires
-- let events = []; disc.on("gap:detected", e => events.push(e)); disc.analyze(); events.length >= 1 for each new gap
+## S15: Accepted
+- Council returns { accepted: true, score: 0.8 }: status 'accepted', evaluationScore 0.8, events `proposal:submitted` then `proposal:accepted`
 
-## S17: proposal:created event fires
-- let events = []; disc.on("proposal:created", e => events.push(e)); disc.propose(gap); events.length === 1
+## S16: Rejected by the council
+- Council returns { accepted: false, score: 0.9, feedback: "no" }: status 'rejected', rejectionReason "no"
 
-## S18: proposal:accepted event fires on accept
-- disc.on("proposal:accepted", handler); submit proposal that council accepts. handler called once
+## S17: Rejected by the score
+- acceptanceThreshold 0.8, council returns { accepted: true, score: 0.79 }: status 'rejected', reason says the score is below the threshold
 
-## S19: proposal:rejected event fires on reject
-- disc.on("proposal:rejected", handler); submit proposal that council rejects. handler called once
+## S18: A score that is not a number does not accept
+- Council returns { accepted: true, score: NaN }: status 'rejected', no evaluationScore, reason "No score given"
 
-## S20: destroy clears all state
-- disc.analyze(); disc.propose(gap); disc.destroy(); disc.gaps().length === 0; disc.proposals().length === 0
+## S19: Decided is final
+- After S15, d.submit("proposal-1", rejectingCouncil) throws and the proposal is still accepted
+
+## S20: A council that fails decides nothing
+- Council throws: submit throws the same error, the proposal is a draft again, and a later submit with a working council decides it
+
+## S21: Unknown proposal
+- d.submit("proposal-9", council) throws
+
+## S22: The status adds up
+- Two gaps, both proposed, one accepted: status() is { registries: 1, gaps: 2, proposals: 2, draft: 1, submitted: 0, accepted: 1, rejected: 0 }
+
+## S23: Destroy
+- After destroy(): status() is all zeros and propose() returns []

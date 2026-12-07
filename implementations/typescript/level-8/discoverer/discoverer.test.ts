@@ -185,9 +185,11 @@ d12.addRegistry(makeRegistry('reg-auto', [
   makePrimitive({ name: 'b', level: 1, composesFrom: ['p', 'q', 'z4'] }),
 ]))
 d12.propose()
-const submitted12 = d12.submitAll()
-assert(submitted12.length > 0, 'submitAll returns submitted proposals')
-assert(submitted12[0].status === 'accepted', 'auto-accepted without council')
+// until 7 Dec 2026 a discoverer with no council accepted every proposal, with a score nobody gave
+assertThrows(() => d12.submitAll(), 'with no council a submit is refused')
+assert(d12.proposals().every(p => p.status === 'draft' && p.evaluationScore === undefined), 'and the proposals are still drafts, with no score')
+const submitted12 = d12.submitAll(acceptAllCouncil)
+assert(submitted12.length > 0 && submitted12[0].status === 'accepted', 'a council given to the call decides')
 d12.destroy()
 
 // 13. Submit with accept-all council
@@ -227,8 +229,9 @@ d16.addRegistry(makeRegistry('reg-double', [
 ]))
 d16.propose()
 const proposals16 = d16.proposals()
-d16.submit(proposals16[0].id)
-assertThrows(() => d16.submit(proposals16[0].id), 'submit non-draft proposal throws')
+d16.submit(proposals16[0].id, acceptAllCouncil)
+assertThrows(() => d16.submit(proposals16[0].id, rejectAllCouncil), 'submit non-draft proposal throws')
+assert(d16.proposals()[0].status === 'accepted', 'a decided proposal stays as decided')
 d16.destroy()
 
 // 17. Event: gap:detected
@@ -331,6 +334,65 @@ console.log(`\n${'='.repeat(50)}`)
     o.scan(); o.destroy(); return n
   }
   assert(heard(false) > 0 && heard(true) === heard(false), 'a listener that unsubscribes itself does not make the next one skipped')
+}
+
+// ---- The rules of Level8.lean (`discoverer_*`), 7 Dec 2026 -------------------
+console.log('\n--- Rules ---')
+{
+  const P = (name: string, level: number, composesFrom: string[]) => makePrimitive({ name, level, composesFrom })
+  const D = (prims: RegistryPrimitive[], cfg = {}) => { const d = discoverer({ gapThreshold: 2, ...cfg }); d.addRegistry(makeRegistry('r', prims)); return d }
+  const pairs = (gs: readonly Gap[]) => gs.map(g => `${g.pair[0]}+${g.pair[1]}:${g.frequency}`).join(' ')
+
+  // a name listed twice makes no pair with itself and does not count twice
+  assert(pairs(D([P('x', 1, ['a', 'a', 'b', 'd'])]).scan()) === '', 'one primitive listing a name twice is one sighting, not two')
+  assert(pairs(D([P('x', 1, ['a', 'a', 'b', 'd']), P('y', 1, ['b', 'a', 'c'])]).scan()) === 'a+b:2', 'and no pair of a name with itself')
+
+  // most frequent first, ties in the order of the names
+  const ranked = D([P('x', 1, ['m', 'n', 'q1']), P('y', 1, ['m', 'n', 'q2']), P('z', 1, ['c', 'd', 'q3']), P('w', 1, ['c', 'd', 'q4']), P('v', 1, ['c', 'd', 'q5']), P('u', 1, ['a', 'b', 'q6']), P('t', 1, ['b', 'a', 'q7'])])
+  assert(pairs(ranked.scan()) === 'c+d:3 a+b:2 m+n:2', 'gaps come most frequent first, ties in the order of the names')
+
+  // covered, and a taken name
+  assert(pairs(D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd']), P('ab', 2, ['b', 'a', 'a'])]).scan()) === '', 'a primitive composing from the two alone covers the pair, in any order and listed twice')
+  assert(pairs(D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd']), P('a-b', 2, [])]).scan()) === '', 'a pair whose joined name is taken is no gap')
+
+  // the level
+  const lv = D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd']), P('a', 3, []), P('b', 5, []), P('b', 2, [])])
+  assert(lv.scan()[0].suggestedLevel === 6, 'the suggested level is one above the highest primitive of either name')
+  assert(D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd'])]).scan()[0].suggestedLevel === 1, 'and 1 when neither is known')
+
+  // the gaps follow the registries
+  const prims = [P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd'])]
+  const live = discoverer({ gapThreshold: 2 }); live.addRegistry({ id: 'r', list: () => prims })
+  let told = 0; live.on('gap:detected', () => { told++ })
+  assert(pairs(live.scan()) === 'a+b:2' && told === 1, 'a first scan finds the gap and tells of it')
+  prims.push(P('z', 1, ['a', 'b', 'e']))
+  assert(pairs(live.scan()) === '' && pairs(live.gaps()) === 'a+b:3' && told === 1, 'a second scan tells of nothing new, and the frequency follows the registry')
+  prims.push(P('ab', 2, ['a', 'b']))
+  live.scan()
+  assert(pairs(live.gaps()) === '' && live.status().gaps === 0, 'a gap that a new primitive covers is a gap no more')
+
+  // proposals
+  const pr = D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd'])], { council: rejectAllCouncil })
+  const first = pr.propose()
+  assert(first.length === 1 && first[0].id === 'proposal-1' && first[0].status === 'draft', 'a gap gets one proposal, a draft, numbered by its discoverer')
+  pr.submit(first[0].id)
+  assert(pr.propose().length === 0 && pr.proposals().length === 1, 'a gap whose proposal was rejected gets no second one')
+  assert(discoverer().status().proposals === 0 && D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd'])]).propose()[0].id === 'proposal-1', 'each discoverer numbers its own proposals')
+
+  // the council
+  const boom = D([P('x', 1, ['a', 'b', 'c']), P('y', 1, ['a', 'b', 'd'])])
+  const id = boom.propose()[0].id
+  assertThrows(() => boom.submit(id, { evaluate: () => { throw new Error('council is down') } }), 'a council that throws is heard')
+  assert(boom.proposals()[0].status === 'draft', 'and the proposal is a draft again, not stuck as submitted')
+  assertThrows(() => boom.submit(id, { evaluate: () => Promise.resolve({ accepted: true, score: 1 }) as unknown as CouncilVerdict }), 'an answer that is no verdict is refused')
+  assert(boom.proposals()[0].status === 'draft', 'and decides nothing')
+  boom.submit(id, { evaluate: () => ({ accepted: true, score: NaN }) })
+  assert(boom.proposals()[0].status === 'rejected' && boom.proposals()[0].evaluationScore === undefined, 'a score that is not a number does not accept')
+  const s = boom.status()
+  assert(s.draft + s.submitted + s.accepted + s.rejected === s.proposals, 'the status adds up')
+
+  // the threshold
+  assert(pairs(D([P('x', 1, ['a', 'b'])], { gapThreshold: 0 }).scan()) === '' && pairs(D([P('x', 1, ['a', 'b', 'c'])], { gapThreshold: -3 }).scan()) === 'a+b:1 a+c:1 b+c:1', 'a threshold below 1 counts as 1')
 }
 
 console.log(`discoverer tests: ${passed} passed, ${failed} failed, ${passed + failed} total`)

@@ -4,18 +4,19 @@ Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand. Eac
 where the full account, the reason and how it was found are given.
 Anything marked **chosen** may differ from what a caller relied on; `reports/choices-to-review.md` lists those in full.
 
-## 0.1.1 (2026-12-06)
+## Unreleased
 
-Packages: `@uncode/core` 0.1.1 (TypeScript) and `uncode` 0.1.1 (Python), built in `packages/`; the Go and Rust code is
-used from the repository at branch `release-0.1.1`. The version before was 0.1.0.
+On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-30 changes since the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices): 22 faults fixed, 6 behaviours chosen where the spec was silent,
-1 parts added, 1 spec statements corrected.
+18 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits): 5 faults fixed, 9 behaviours chosen where the spec was silent,
+2 parts added, 2 spec statements corrected.
 
 ### Not in this release
 
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
-- Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.
+- Decision 11, what is left: levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Level 8 is done (rows 533 to 550).
+- Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
+- Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
 - Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.
 - Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).
@@ -23,6 +24,38 @@ used from the repository at branch `release-0.1.1`. The version before was 0.1.0
 - Registry: a search word does not match the start of a longer word (row 529). The Lean definition tests whole words and must change first.
 - Chain (level 1): `append` copies the log, so building a log of n entries still costs time growing with n squared, though row 522 removed the larger cost above it.
 - Keeper: lock files and leftover temporary files written by 0.1.0 are handled the old way and such leftovers are never swept; a number beyond ±(2^53-1), 1e300 included, is now refused where Python alone used to write it (row 517).
+
+### Level 8
+
+**discoverer**
+- fixed (Python, Go): The three languages held three different bricks under one name. [533]
+- fixed (TypeScript): A name listed twice in one composition made a pair with itself, and a pair was counted once for each way of meeting it, so one primitive could put a pair over the threshold alone. [534]
+- fixed (TypeScript): A gap once found stayed for good, with the frequency of its first scan: a pair that a new primitive now covered was still a gap and was still proposed. [535]
+- fixed (TypeScript): A council that threw left the proposal "submitted" for good: it could not be submitted again and nothing could decide it. [536]
+- chosen (TypeScript): With no council every submitted proposal was accepted with a score of 1.0 that nobody had given. [537]
+- chosen (Python, TypeScript, Go): Smaller choices of the common design: proposal ids are `proposal-N` counted in each discoverer (they came from one counter for the whole process, with the clock); a threshold that is not a whole number of 1 or more counts as 1 (the rule of rows 216 and 254); ... [538]
+- spec corrected (spec): SPEC.md and SCENARIOS.md described a design no language had: a confidence for each gap with a threshold, evidence records, `maxProposals`, a generated SPEC.md and SCENARIOS.md for each proposal, proposals sorted by status. [539]
+- added (Lean, Rust, lunna): The discoverer had no rules: 17 theorems (`discoverer_*`, on a model), the model in Rust and lunna, and scripts/discoverer_diff.py with its Lean, TypeScript and Go runners. [540]
+
+**governor**
+- added (TypeScript, Go): Only Python had governance rules with a check, registered conflicts and an audit of primitives against rules; TypeScript and Go had other parts under the same name. [541]
+- chosen (Python, TypeScript, Go): Evolving a deprecated rule brought it back as a new active version, and evolving a superseded rule again left two active versions; a superseded rule could be deprecated, and deprecating twice announced it twice. [542]
+- chosen (Python, TypeScript, Go): Rules handed out were the governor's own objects, so a caller could set a deprecated rule back to active. [543]
+- chosen (Python): Anything was accepted as a rule's check, and the audit that met it failed with TypeError; a conflict severity that was not one of the four was stored and the call then failed with AttributeError while announcing it. [544]
+- chosen (Python, TypeScript, Go): Resolving a resolved conflict replaced the first resolution and announced it again (TypeScript's own conflicts already refused); one primitive named twice counted as a conflict. [545]
+- fixed (Python, TypeScript): A conflict needed no description and a resolution no words, also for TypeScript's detected conflicts. [546]
+- chosen (Python, Go): A check that raised, or answered something that was no violation, stopped the audit, which then reported nothing at all. [547]
+- chosen (Python, Go): A change that reached nothing was kept, counted and announced as a cascade in Python, not in TypeScript; Go counted and announced no cascade at all. [548]
+- chosen (Python, TypeScript): A cascade depth below zero reached nothing in Python and TypeScript and meant 3 in Go; 1.5 failed in Python at the first cascade and was 1 in TypeScript. [549]
+- spec corrected (spec): SPEC.md and its 25 scenarios described `govern`, `stop`, `policies()`, `evolveRules(council, evidence)`, `resolve` with four strategies, `audit(level, language)` with an overall health, and a breakage probability; no language had any of it. [550]
+
+## 0.1.1 (2026-12-06)
+
+Packages: `@uncode/core` 0.1.1 (TypeScript) and `uncode` 0.1.1 (Python), built in `packages/`; the Go and Rust code is
+used from the repository at branch `release-0.1.1` (tag `v0.1.1`). The version before was 0.1.0.
+
+30 changes since the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices): 22 faults fixed, 6 behaviours chosen where the spec was silent,
+1 parts added, 1 spec statements corrected.
 
 ### Level 2
 
@@ -95,7 +128,7 @@ used from the repository at branch `release-0.1.1`. The version before was 0.1.0
 ## 0.1.0 (2026-11-30)
 
 Packages: `@uncode/core` 0.1.0 (TypeScript) and `uncode` 0.1.0 (Python), built in `packages/`; the Go and Rust code is
-used from the repository at branch `release-0.1.0`. The version before was 0.0.1.
+used from the repository at branch `release-0.1.0` (tag `v0.1.0`). The version before was 0.0.1.
 
 299 changes since 25 Nov 2026 (commit 508a12c): 157 faults fixed, 118 behaviours chosen where the spec was silent,
 21 parts added, 3 spec statements corrected.

@@ -2,10 +2,10 @@
  "about": "The Uncode Lean library as a graph. Bricks hold definitions and theorems; 'uses' lists what each one's checked statement and proof mention, as reported by Lean (proofs/lean/Graph.lean). The theorems are about hand-written models, not about code.",
  "lean": "leanprover/lean4:v4.33.0",
  "counts": {
-  "bricks": 89,
-  "theorems": 1000,
-  "definitions": 596,
-  "links_between_bricks": 59
+  "bricks": 90,
+  "theorems": 1049,
+  "definitions": 631,
+  "links_between_bricks": 60
  },
  "bricks": [
   {
@@ -17738,6 +17738,330 @@
     }
    ],
    "builds_on": [],
+   "used_by": [
+    "L8/discoverer"
+   ]
+  },
+  {
+   "id": "L8/discoverer",
+   "level": "8",
+   "file": "Uncode/Level8.lean",
+   "title": "discoverer",
+   "plain": "A gap is a pattern nothing is dedicated to; one proposal for each gap; a decided",
+   "decls": [
+    {
+     "kind": "definition",
+     "name": "DsPrim",
+     "full": "Uncode.L8.DsPrim",
+     "says": "A primitive as the discoverer sees it: its name, its level and what it composes from.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "dsOb",
+     "full": "Uncode.L8.dsOb",
+     "says": "The same primitives as the observer's contexts.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.ObPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsFreq",
+     "full": "Uncode.L8.dsFreq",
+     "says": "How many primitives compose from both `a` and `b`.",
+     "uses": [
+      "Uncode.L8.DsPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsCovered",
+     "full": "Uncode.L8.dsCovered",
+     "says": "Whether some primitive composes from `a` and `b` and from nothing else.",
+     "uses": [
+      "Uncode.L8.DsPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsTaken",
+     "full": "Uncode.L8.dsTaken",
+     "says": "Whether a primitive of that name is there.",
+     "uses": [
+      "Uncode.L8.DsPrim"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsGaps",
+     "full": "Uncode.L8.dsGaps",
+     "says": "The gaps: the patterns nothing is dedicated to and whose joined name is free.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.dsCovered",
+      "Uncode.L8.dsOb",
+      "Uncode.L8.dsTaken",
+      "Uncode.L8.obPatterns"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsLevel",
+     "full": "Uncode.L8.dsLevel",
+     "says": "The level suggested for a gap: one above the highest primitive named `a` or `b`, 1 when none is.",
+     "uses": [
+      "Uncode.L8.DsPrim"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ds_freq",
+     "full": "Uncode.L8.ds_freq",
+     "says": "",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.dsFreq",
+      "Uncode.L8.dsOb",
+      "Uncode.L8.obFreq"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_gap_exact",
+     "full": "Uncode.L8.discoverer_gap_exact",
+     "says": "A gap is exactly a pair of two different names, the smaller first, that at least `th` primitives compose from, that no primitive composes from alone, and whose joined name no primitive has.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.ObPrim",
+      "Uncode.L8.dsCovered",
+      "Uncode.L8.dsFreq",
+      "Uncode.L8.dsGaps",
+      "Uncode.L8.dsOb",
+      "Uncode.L8.dsTaken",
+      "Uncode.L8.ds_freq",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obPatterns",
+      "Uncode.L8.observer_pattern_exact"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_gaps_ranked",
+     "full": "Uncode.L8.discoverer_gaps_ranked",
+     "says": "The gaps come most frequent first.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.dsCovered",
+      "Uncode.L8.dsFreq",
+      "Uncode.L8.dsGaps",
+      "Uncode.L8.dsOb",
+      "Uncode.L8.dsTaken",
+      "Uncode.L8.ds_freq",
+      "Uncode.L8.obFreq",
+      "Uncode.L8.obPatterns",
+      "Uncode.L8.observer_patterns_ranked"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_covered_is_no_gap",
+     "full": "Uncode.L8.discoverer_covered_is_no_gap",
+     "says": "A pair that some primitive composes from, and from nothing else, is not a gap, however often the pair is seen.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.discoverer_gap_exact",
+      "Uncode.L8.dsCovered",
+      "Uncode.L8.dsFreq",
+      "Uncode.L8.dsGaps",
+      "Uncode.L8.dsTaken"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_taken_name_is_no_gap",
+     "full": "Uncode.L8.discoverer_taken_name_is_no_gap",
+     "says": "A pair whose joined name a primitive already has is not a gap.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.discoverer_gap_exact",
+      "Uncode.L8.dsCovered",
+      "Uncode.L8.dsFreq",
+      "Uncode.L8.dsGaps",
+      "Uncode.L8.dsTaken"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ds_foldl_max_ge",
+     "full": "Uncode.L8.ds_foldl_max_ge",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_level_is_above",
+     "full": "Uncode.L8.discoverer_level_is_above",
+     "says": "The suggested level is above every primitive that has one of the two names.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.dsLevel",
+      "Uncode.L8.ds_foldl_max_ge"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_level_of_unknown",
+     "full": "Uncode.L8.discoverer_level_of_unknown",
+     "says": "With no primitive of either name the suggested level is 1.",
+     "uses": [
+      "Uncode.L8.DsPrim",
+      "Uncode.L8.dsLevel"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "DsStatus",
+     "full": "Uncode.L8.DsStatus",
+     "says": "Where a proposal is: a draft, or decided by a council.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "DsProp",
+     "full": "Uncode.L8.DsProp",
+     "says": "A proposal: the gap it is for, and where it is.",
+     "uses": [
+      "Uncode.L8.DsStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsPropose",
+     "full": "Uncode.L8.dsPropose",
+     "says": "Propose: a draft for each gap that has no proposal yet, after the proposals there are.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "dsSubmit",
+     "full": "Uncode.L8.dsSubmit",
+     "says": "Submit the proposal at place `i` with a council's verdict: a draft becomes accepted or rejected; anything else, or no such proposal, changes nothing (the code refuses).",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "ds_propose_spec",
+     "full": "Uncode.L8.ds_propose_spec",
+     "says": "",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsPropose"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_propose_adds_drafts",
+     "full": "Uncode.L8.discoverer_propose_adds_drafts",
+     "says": "Proposing leaves every proposal there is as it was, and adds only drafts, for gaps.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsPropose",
+      "Uncode.L8.ds_propose_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_every_gap_proposed",
+     "full": "Uncode.L8.discoverer_every_gap_proposed",
+     "says": "After proposing, every gap has a proposal.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsPropose",
+      "Uncode.L8.ds_propose_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_one_proposal_per_gap",
+     "full": "Uncode.L8.discoverer_one_proposal_per_gap",
+     "says": "No gap gets two proposals, however often the discoverer proposes.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsPropose",
+      "Uncode.L8.ds_propose_spec"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_submit_keeps_pairs",
+     "full": "Uncode.L8.discoverer_submit_keeps_pairs",
+     "says": "Submitting never adds, removes or renames a proposal.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsSubmit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_submit_decides",
+     "full": "Uncode.L8.discoverer_submit_decides",
+     "says": "A draft that is submitted is accepted when the verdict is yes and rejected when it is no.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsSubmit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_decided_is_final",
+     "full": "Uncode.L8.discoverer_decided_is_final",
+     "says": "A proposal that is not a draft is never changed by a submit: accepted and rejected are final, and a second submit of the same proposal does nothing.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsSubmit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_submit_touches_one",
+     "full": "Uncode.L8.discoverer_submit_touches_one",
+     "says": "A submit changes no proposal but the one it names.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus",
+      "Uncode.L8.dsSubmit"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "discoverer_status_adds_up",
+     "full": "Uncode.L8.discoverer_status_adds_up",
+     "says": "The status adds up: every proposal is a draft, accepted or rejected, exactly one of them.",
+     "uses": [
+      "Uncode.L8.DsProp",
+      "Uncode.L8.DsStatus"
+     ]
+    }
+   ],
+   "builds_on": [
+    "L8/observer"
+   ],
    "used_by": []
   },
   {
@@ -17850,6 +18174,684 @@
       "Uncode.L8.GvReach",
       "Uncode.L8.governor_cascade_exact",
       "Uncode.L8.gvCascade"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GvStatus",
+     "full": "Uncode.L8.GvStatus",
+     "says": "Where a governance rule is in its life.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "GvRule",
+     "full": "Uncode.L8.GvRule",
+     "says": "A governance rule: its id, its version, its state, and its check, as whether a primitive breaks it.",
+     "uses": [
+      "Uncode.L8.GvStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GvConflict",
+     "full": "Uncode.L8.GvConflict",
+     "says": "A registered conflict: its id and whether it is resolved.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "GvState",
+     "full": "Uncode.L8.GvState",
+     "says": "What a governor keeps: its rules and its conflicts, each in the order they were made, and how many audits it has run.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvRule"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvEmpty",
+     "full": "Uncode.L8.gvEmpty",
+     "says": "A new governor.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvFind",
+     "full": "Uncode.L8.gvFind",
+     "says": "The rule with this id.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvMark",
+     "full": "Uncode.L8.gvMark",
+     "says": "Move the active rule with this id to another state.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvAdd",
+     "full": "Uncode.L8.gvAdd",
+     "says": "Add a rule: active, version 1, the next id.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvEvolve",
+     "full": "Uncode.L8.gvEvolve",
+     "says": "Evolve an active rule: it becomes superseded, and a new active rule with the next id and the next version is made.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvDeprecate",
+     "full": "Uncode.L8.gvDeprecate",
+     "says": "Deprecate an active rule.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvRegister",
+     "full": "Uncode.L8.gvRegister",
+     "says": "Register a conflict between at least two different primitives: unresolved, the next id.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvResolve",
+     "full": "Uncode.L8.gvResolve",
+     "says": "Resolve an unresolved conflict.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvActive",
+     "full": "Uncode.L8.gvActive",
+     "says": "The active rules, in the order they were made.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvFindings",
+     "full": "Uncode.L8.gvFindings",
+     "says": "What an audit finds: each active rule a primitive breaks, with that primitive; primitive by primitive and, for each, rule by rule.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvActive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvPassed",
+     "full": "Uncode.L8.gvPassed",
+     "says": "How many checks of an audit passed.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvActive"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvAudit",
+     "full": "Uncode.L8.gvAudit",
+     "says": "An audit is counted; it changes no rule and no conflict.",
+     "uses": [
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GvOp",
+     "full": "Uncode.L8.GvOp",
+     "says": "What can be asked of a governor.",
+     "uses": []
+    },
+    {
+     "kind": "definition",
+     "name": "gvTry",
+     "full": "Uncode.L8.gvTry",
+     "says": "One operation: the new state, or nothing when it is refused.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvAdd",
+      "Uncode.L8.gvAudit",
+      "Uncode.L8.gvDeprecate",
+      "Uncode.L8.gvEvolve",
+      "Uncode.L8.gvRegister",
+      "Uncode.L8.gvResolve"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvStep",
+     "full": "Uncode.L8.gvStep",
+     "says": "One operation; a refused one changes nothing.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvRun",
+     "full": "Uncode.L8.gvRun",
+     "says": "Operations one after the other.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvHeard",
+     "full": "Uncode.L8.gvHeard",
+     "says": "What an operation announces: nothing when it is refused; an audit announces itself, then each finding.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvFindings",
+      "Uncode.L8.gvTry"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "gvCount",
+     "full": "Uncode.L8.gvCount",
+     "says": "How many rules are in a state.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GvIds",
+     "full": "Uncode.L8.GvIds",
+     "says": "The ids are 1, 2, 3 and so on, in the order the rules were made.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_mark_keeps",
+     "full": "Uncode.L8.gv_mark_keeps",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvMark"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_try_keeps",
+     "full": "Uncode.L8.gv_try_keeps",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gvTry",
+      "Uncode.L8.gv_mark_keeps"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_inactive_for_good",
+     "full": "Uncode.L8.governor_inactive_for_good",
+     "says": "A rule that is deprecated or superseded is there for good, exactly as it is: nothing done afterwards makes it active again, or changes it at all.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gvStep",
+      "Uncode.L8.gvTry",
+      "Uncode.L8.gv_try_keeps"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_audit_exact",
+     "full": "Uncode.L8.governor_audit_exact",
+     "says": "An audit finds a rule with a primitive exactly when the primitive is one it was given and an active rule with that id fails on it.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFindings"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_split",
+     "full": "Uncode.L8.gv_split",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_audit_counts",
+     "full": "Uncode.L8.governor_audit_counts",
+     "says": "In an audit every active rule is checked on every primitive: the checks that passed and the findings together are the primitives times the active rules.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvActive",
+      "Uncode.L8.gvFindings",
+      "Uncode.L8.gvPassed",
+      "Uncode.L8.gv_split"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_mark_ids",
+     "full": "Uncode.L8.gv_mark_ids",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvMark"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_mark_length",
+     "full": "Uncode.L8.gv_mark_length",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvMark"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_range_snoc",
+     "full": "Uncode.L8.gv_range_snoc",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_try_ids",
+     "full": "Uncode.L8.gv_try_ids",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gvTry",
+      "Uncode.L8.gv_mark_ids",
+      "Uncode.L8.gv_mark_length",
+      "Uncode.L8.gv_range_snoc"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_run_ids",
+     "full": "Uncode.L8.gv_run_ids",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gvStep",
+      "Uncode.L8.gvTry",
+      "Uncode.L8.gv_try_ids"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_ids_in_order",
+     "full": "Uncode.L8.governor_ids_in_order",
+     "says": "Whatever a new governor is asked, the ids of its rules are 1, 2, 3 and so on in the order the rules were made: no two rules share an id.",
+     "uses": [
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvEmpty",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gv_run_ids"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_inj",
+     "full": "Uncode.L8.gv_inj",
+     "says": "",
+     "uses": []
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_ids_nodup",
+     "full": "Uncode.L8.gv_ids_nodup",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_inactive_never_applied",
+     "full": "Uncode.L8.governor_inactive_never_applied",
+     "says": "A rule that is deprecated or superseded is not applied by an audit: no finding carries its id.",
+     "uses": [
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.governor_audit_exact",
+      "Uncode.L8.gvFindings",
+      "Uncode.L8.gv_ids_nodup",
+      "Uncode.L8.gv_inj"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_find_some",
+     "full": "Uncode.L8.gv_find_some",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvFind"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_evolve_next_version",
+     "full": "Uncode.L8.governor_evolve_next_version",
+     "says": "Evolving succeeds only on an active rule.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvEvolve",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gv_find_some"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_mark_none",
+     "full": "Uncode.L8.gv_mark_none",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvMark"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_mark_count",
+     "full": "Uncode.L8.gv_mark_count",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gv_mark_none"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_add_counts",
+     "full": "Uncode.L8.governor_add_counts",
+     "says": "Adding a rule makes one more rule and one more active rule.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvAdd",
+      "Uncode.L8.gvCount"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_evolve_counts",
+     "full": "Uncode.L8.governor_evolve_counts",
+     "says": "Evolving a rule makes one more rule and leaves the number of active rules as it was: one version takes the place of the other.",
+     "uses": [
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvCount",
+      "Uncode.L8.gvEvolve",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gv_find_some",
+      "Uncode.L8.gv_ids_nodup",
+      "Uncode.L8.gv_mark_count",
+      "Uncode.L8.gv_mark_length"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_deprecate_counts",
+     "full": "Uncode.L8.governor_deprecate_counts",
+     "says": "Deprecating a rule leaves the number of rules as it was and makes one active rule fewer.",
+     "uses": [
+      "Uncode.L8.GvIds",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvCount",
+      "Uncode.L8.gvDeprecate",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gv_find_some",
+      "Uncode.L8.gv_ids_nodup",
+      "Uncode.L8.gv_mark_count",
+      "Uncode.L8.gv_mark_length"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_status_rules_add_up",
+     "full": "Uncode.L8.governor_status_rules_add_up",
+     "says": "The counts of a status add up: every rule is active, deprecated or superseded, and only one of the three.",
+     "uses": [
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvCount"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_status_conflicts_add_up",
+     "full": "Uncode.L8.governor_status_conflicts_add_up",
+     "says": "The resolved conflicts and the unresolved ones together are all the conflicts.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gv_split"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_audits_counted",
+     "full": "Uncode.L8.governor_audits_counted",
+     "says": "The audits a status counts are the audits that were asked for: nothing else changes the count.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gvStep"
+     ]
+    },
+    {
+     "kind": "definition",
+     "name": "GvDone",
+     "full": "Uncode.L8.GvDone",
+     "says": "Whether the conflict with this id is there and resolved.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvState"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_resolve_fun",
+     "full": "Uncode.L8.gv_resolve_fun",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvConflict"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_try_done",
+     "full": "Uncode.L8.gv_try_done",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvDone",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvRule",
+      "Uncode.L8.GvState",
+      "Uncode.L8.GvStatus",
+      "Uncode.L8.gvFind",
+      "Uncode.L8.gvMark",
+      "Uncode.L8.gvTry",
+      "Uncode.L8.gv_resolve_fun"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "gv_run_done",
+     "full": "Uncode.L8.gv_run_done",
+     "says": "",
+     "uses": [
+      "Uncode.L8.GvDone",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gvStep",
+      "Uncode.L8.gvTry",
+      "Uncode.L8.gv_try_done"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_resolve_final",
+     "full": "Uncode.L8.governor_resolve_final",
+     "says": "Resolving a conflict is final: once it has been resolved, whatever is done afterwards, resolving it again is refused.",
+     "uses": [
+      "Uncode.L8.GvConflict",
+      "Uncode.L8.GvDone",
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvResolve",
+      "Uncode.L8.gvRun",
+      "Uncode.L8.gv_resolve_fun",
+      "Uncode.L8.gv_run_done"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_refused_changes_nothing",
+     "full": "Uncode.L8.governor_refused_changes_nothing",
+     "says": "An operation that is refused changes nothing.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvStep",
+      "Uncode.L8.gvTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_refused_is_silent",
+     "full": "Uncode.L8.governor_refused_is_silent",
+     "says": "An operation that is refused announces nothing.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvFindings",
+      "Uncode.L8.gvHeard",
+      "Uncode.L8.gvTry"
+     ]
+    },
+    {
+     "kind": "theorem",
+     "name": "governor_audit_announces",
+     "full": "Uncode.L8.governor_audit_announces",
+     "says": "An audit announces itself once, then each of its findings once.",
+     "uses": [
+      "Uncode.L8.GvOp",
+      "Uncode.L8.GvState",
+      "Uncode.L8.gvFindings",
+      "Uncode.L8.gvHeard"
      ]
     }
    ],
