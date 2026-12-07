@@ -2,7 +2,7 @@
 
 Written by `scripts/build_changelog.py` from `BUGS.md`; do not edit by hand.
 
-141 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
+159 rows of class B since row 203: the spec was silent or unclear and a behaviour was chosen. Each was tested, none
 was reviewed by anyone but the author of the change. To overturn one, say its number.
 
 | Row | Brick | Languages | What was chosen | Why |
@@ -148,3 +148,21 @@ was reviewed by anyone but the author of the change. To overturn one, say its nu
 | 572 | synthesizer | Python, TypeScript, Go | Scores were floating-point and rounded differently in each language. Scores are whole thousandths, and the share of connections is one ratio (the sum of the smaller counts over the sum of the larger), so it is exact. | Spec silent. |
 | 574 | synthesizer | Python, TypeScript, Go | A mapping did not say whether the relationships are carried over. It now gives `preserved` and `exact`, the pattern file's test of an isomorphism. Python loses its tags, its exact, partial and analogical classes, its asymmetry gaps and its quality tiers, which only it had. | Spec silent. |
 | 593 | philosopher | Python, TypeScript, Go | Choices made where the three differed or the spec said nothing, all written in the spec: impact lines in whole numbers; a dependency on something not in the system is allowed and asked about; a dependency on the same level counts as a violation; the changes of a proposal are simulated one by one and a proposal with a bad change keeps nothing; five kinds of question with their weights; depth 5 by default, 0 meaning the default; Python's status lifecycle is dropped. | Spec silent. |
+| 602 | mirror | Python, TypeScript, Go | Blind spots came in no stated order. They come most severe first: assumed, unexplored, neglected. | Spec silent. |
+| 603 | mirror | TypeScript | A second `attach` silently replaced the system and mixed the decisions of the two. It is refused. | Spec silent. |
+| 604 | mirror | TypeScript | `maxJournalEntries` of 0 or less emptied the journal and a value that was no number left it without bound; `biasThreshold` 1 flagged everything. A value that makes no sense counts as the default (100, 3). | Spec silent. |
+| 605 | mirror | TypeScript | Ids came from counters shared by all mirrors plus the clock. They are `dec-N` and `jrn-N` from 1 in each mirror, and `destroy` leaves the mirror as new. | Spec silent. |
+| 606 | mirror | TypeScript | A journal entry held the last five of the piled-up lists. It holds all of what was last found. | Spec silent. |
+| 607 | mirror | TypeScript | Biases and blind spots handed out could be written to by the caller. They are frozen. | Spec silent. |
+| 613 | empathy | TypeScript | A user who had asked nothing was rated advanced. Advanced and expert need a complex query. | Spec silent. |
+| 614 | empathy | TypeScript | Ids of goals, frustrations and recommendations came from counters shared by all engines and from the clock. They are fixed ids, and `rec-n` in each engine. | Spec silent. |
+| 617 | empathy | TypeScript | First seen and last seen, of a user and of a frustration, were the first and last to arrive, not the earliest and latest times. | Spec silent. |
+| 618 | empathy | TypeScript | A blank user id, an unknown kind, complexity or sentiment, and a time that was no number were accepted. They are refused and leave no trace. | Spec silent. |
+| 619 | empathy | TypeScript | The caller's object was kept as it was, so a later change by the caller changed the history. A copy is taken on `observe` and handed out by `interactions()`. | Spec silent. |
+| 620 | empathy | TypeScript | `maxRecommendations` 0 gave none and a value that was no number gave all. A value that is not a whole number of 1 or more counts as the default, 10. | Spec silent. |
+| 624 | empathy | Python, TypeScript, Go | Choices where the spec said nothing, all written in the spec: no profile below the threshold, and `anticipate` then refuses; `destroy` leaves the engine usable and a second one does nothing; the lines between the levels of expertise are in whole numbers, so the three languages agree; Go options below 1 are ignored. | Spec silent. |
+| 637 | narrative | TypeScript | A blank id or title, an unknown kind and a time that was no number were accepted. They are refused. | Spec silent. |
+| 638 | narrative | TypeScript | The caller's object was the history, so changing its id freed the id for another event. A frozen copy is kept. | Spec silent. |
+| 639 | narrative | TypeScript | The progress of an arc rose with every call, by a step that depended on unrelated events. It is removed, with the scope drift built on it and the status `drifted`, which was never set. | Spec silent. |
+| 641 | narrative | TypeScript | Ids came from counters shared by all narratives. They are `arc-N` and `rpt-N` in each narrative, never used twice, also after `destroy`; an empty origin, destination or trajectory is refused. | Spec silent. |
+| 642 | narrative | Python | In the new code a whole-number time too large for a float raised OverflowError. It is taken as a time. | Spec silent. |

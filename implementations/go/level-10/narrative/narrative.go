@@ -1,19 +1,23 @@
-// Package narrative provides coherent storytelling — the Level 10
-// conscience primitive that weaves a system's history, decisions, and
-// values into an explainable narrative, enabling accountability and
-// transparent reasoning about past and future actions.
+// Package narrative keeps the story of a system: the events chronicled, the
+// chapters they fall into, the arcs that say where the system came from, where
+// it is heading and where it means to go, the arcs whose heading has left
+// their mission (drift), and a report of how much of a period fits an arc.
 //
-// Composes from:
-//   - L9 philosopher patterns (foundational reasoning)
-//   - L8 observer patterns (historical awareness)
-//   - L7 federation patterns (cross-system context)
-//   - L5 agent patterns (autonomous interpretation)
-//   - L4 pipeline patterns (sequential composition)
+// Rewritten 7 Dec 2026 to the one design of the three languages
+// (specs/level-10/narrative/SPEC.md). Until then this package was another
+// brick under the same name: it read episodes from registered sources, counted
+// the values they named as themes and made one arc for each domain. It had no
+// chapter, no drift and no report.
+//
+// The rules are proved in Lean on a small model
+// (proofs/lean/Uncode/Level10.lean, narrative_*). This code is tested against
+// them and compared with the Lean definitions; it is not proved.
 package narrative
 
 import (
-	"context"
+	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -22,160 +26,395 @@ import (
 
 // --- Types ---
 
-// Episode is a discrete event in the system's history.
-type Episode struct {
-	Name      string    `json:"name"`
-	Domain    string    `json:"domain"`
-	Detail    string    `json:"detail"`
-	Outcome   string    `json:"outcome"`
-	Values    []string  `json:"values"`
-	Timestamp time.Time `json:"timestamp"`
+// The kinds of an event.
+const (
+	Milestone = "milestone"
+	Incident  = "incident"
+	Shift     = "shift"
+	Discovery = "discovery"
+)
+
+// The statuses of an arc.
+const (
+	Active    = "active"
+	Completed = "completed"
+	Abandoned = "abandoned"
+)
+
+// DefaultChapterMinEvents is the least number of events a chapter has before
+// a shift ends it, when none is given.
+const DefaultChapterMinEvents = 10
+
+// DefaultDriftThreshold is the deviation above which an arc drifts, when none
+// is given.
+const DefaultDriftThreshold = 0.3
+
+// ChronicleEvent is an event of the story. Kind is "milestone", "incident",
+// "shift" or "discovery". A shift says that the story turns to something
+// else: it is where a chapter can end. An incident counts as unresolved
+// unless Resolved is true. The other fields are kept and not read.
+type ChronicleEvent struct {
+	Kind         string  `json:"kind"`
+	ID           string  `json:"id"`
+	Timestamp    float64 `json:"timestamp"`
+	Title        string  `json:"title"`
+	Description  string  `json:"description"`
+	Significance string  `json:"significance"`
+	Severity     string  `json:"severity"`
+	Resolved     bool    `json:"resolved"`
+	From         string  `json:"from"`
+	To           string  `json:"to"`
+	Impact       string  `json:"impact"`
 }
 
-// HistorySource is an interface for retrieving episodes from a system's past.
-type HistorySource interface {
-	Episodes(ctx context.Context) ([]Episode, error)
-	Name() string
+// Chapter is a stretch of the story between two shifts. Open is true for the
+// last chapter.
+type Chapter struct {
+	ID        string           `json:"id"`
+	Title     string           `json:"title"`
+	StartTime float64          `json:"start_time"`
+	EndTime   float64          `json:"end_time"`
+	Events    []ChronicleEvent `json:"events"`
+	Summary   string           `json:"summary"`
+	Theme     string           `json:"theme"`
+	Open      bool             `json:"open"`
 }
 
-// Theme is a recurring pattern identified across episodes.
-type Theme struct {
-	Name      string   `json:"name"`
-	Episodes  []string `json:"episodes"`
-	Frequency int      `json:"frequency"`
-	Sentiment string   `json:"sentiment"`
+// ArcStep is one event put on an arc, and where the arc was heading after it.
+type ArcStep struct {
+	EventID    string `json:"event_id"`
+	Trajectory string `json:"trajectory"`
 }
 
-// Arc represents a narrative arc — a coherent sequence of episodes
-// that tells a story about the system's evolution.
+// Arc says where it started, where it is heading now, and where it means to
+// go. Coherence is the share of the words of the trajectory that are words of
+// the origin or the destination.
 type Arc struct {
-	Title       string    `json:"title"`
-	Description string    `json:"description"`
-	Episodes    []string  `json:"episodes"`
-	Themes      []string  `json:"themes"`
-	Moral       string    `json:"moral"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Origin      string    `json:"origin"`
+	Trajectory  string    `json:"trajectory"`
+	Destination string    `json:"destination"`
+	Events      []string  `json:"events"`
+	Steps       []ArcStep `json:"steps"`
+	Status      string    `json:"status"`
 	Coherence   float64   `json:"coherence"`
-	StartTime   time.Time `json:"start_time"`
-	EndTime     time.Time `json:"end_time"`
 }
 
-// Chronicle captures a full narrative synthesis.
-type Chronicle struct {
-	Episodes     []Episode `json:"episodes"`
-	Themes       []Theme   `json:"themes"`
-	Arcs         []Arc     `json:"arcs"`
-	Summary      string    `json:"summary"`
-	ChronicledAt time.Time `json:"chronicled_at"`
+// Drift is an active arc whose heading has left its mission. Direction is the
+// words of the trajectory that are not of the mission; Causes the events of
+// the last unbroken run of steps that deviate.
+type Drift struct {
+	ArcID       string   `json:"arc_id"`
+	Description string   `json:"description"`
+	Deviation   float64  `json:"deviation"`
+	Severity    string   `json:"severity"`
+	Direction   []string `json:"direction"`
+	Causes      []string `json:"causes"`
 }
 
-// Status reports narrative engine state.
+// Report says how much of a period fits an arc.
+type Report struct {
+	ID               string    `json:"id"`
+	Timestamp        time.Time `json:"timestamp"`
+	Title            string    `json:"title"`
+	Start            float64   `json:"start"`
+	End              float64   `json:"end"`
+	EventsReviewed   int       `json:"events_reviewed"`
+	ChaptersReviewed int       `json:"chapters_reviewed"`
+	ArcsTracked      int       `json:"arcs_tracked"`
+	DriftsDetected   int       `json:"drifts_detected"`
+	Value            string    `json:"value"`
+	ValueAssessment  string    `json:"value_assessment"`
+	CoherenceScore   float64   `json:"coherence_score"`
+	Unaligned        []string  `json:"unaligned"`
+	Insights         []string  `json:"insights"`
+}
+
+// Status counts what the narrative holds.
 type Status struct {
-	Sources         int `json:"sources"`
-	TotalChronicles int `json:"total_chronicles"`
-	TotalThemes     int `json:"total_themes"`
-	TotalArcs       int `json:"total_arcs"`
+	EventsChronicled int `json:"events_chronicled"`
+	ChaptersFormed   int `json:"chapters_formed"`
+	ArcsTracked      int `json:"arcs_tracked"`
+	ArcsDrifting     int `json:"arcs_drifting"`
+	ReportsGenerated int `json:"reports_generated"`
 }
 
-// Event represents a narrative lifecycle event.
+// Event is what a listener gets. Type is "event:chronicled",
+// "chapter:formed", "arc:updated", "drift:detected" or "report:generated",
+// and the field of that kind is set.
 type Event struct {
-	Type    string    `json:"type"`
-	Message string    `json:"message"`
-	Time    time.Time `json:"time"`
+	Type       string
+	Chronicled *ChronicleEvent
+	Chapter    *Chapter
+	Arc        *Arc
+	Drift      *Drift
+	Report     *Report
+	Time       time.Time
 }
 
-// Option configures a Narrative engine.
+// What the calls refuse.
+var (
+	ErrEmptyID       = errors.New("event must have a non-empty id")
+	ErrEmptyTitle    = errors.New("title must be a non-empty string")
+	ErrUnknownKind   = errors.New("event kind is not known")
+	ErrBadTimestamp  = errors.New("timestamp must be a number")
+	ErrDuplicate     = errors.New("event already chronicled")
+	ErrEmptyName     = errors.New("arc name must be a non-empty string")
+	ErrEmptyMission  = errors.New("arc origin and destination must be non-empty strings")
+	ErrArcNotFound   = errors.New("arc not found")
+	ErrArcNotActive  = errors.New("arc is not active")
+	ErrEventNotFound = errors.New("event not found in chronicle")
+	ErrEventOnArc    = errors.New("event is already on the arc")
+	ErrEmptyHeading  = errors.New("trajectory must be a non-empty string")
+	ErrBadPeriod     = errors.New("report start must be a number before end")
+)
+
+// Option configures a Narrative.
 type Option func(*Narrative)
 
-// WithMinFrequency sets the minimum episode frequency for a theme to be extracted.
-func WithMinFrequency(n int) Option {
+// WithChapterMinEvents sets how many events a chapter has before a shift ends
+// it. A number below 1 is not taken.
+func WithChapterMinEvents(n int) Option {
 	return func(nar *Narrative) {
-		if n > 0 {
-			nar.minFrequency = n
+		if n >= 1 {
+			nar.minEvents = n
 		}
 	}
 }
 
-// WithMaxArcs caps the arcs per chronicle.
-func WithMaxArcs(n int) Option {
+// WithDriftThreshold sets the deviation above which an arc drifts. A number
+// that is not from 0 to 1 is not taken.
+func WithDriftThreshold(t float64) Option {
 	return func(nar *Narrative) {
-		if n > 0 {
-			nar.maxArcs = n
+		if t >= 0 && t <= 1 {
+			nar.threshold = t
 		}
 	}
 }
 
-// WithMinCoherence sets the minimum coherence for an arc to be included.
-func WithMinCoherence(c float64) Option {
-	return func(nar *Narrative) {
-		if c >= 0 && c <= 1 {
-			nar.minCoherence = c
+// --- Pure helpers ---
+
+func blank(text string) bool {
+	return strings.Trim(text, " \t\n\r") == ""
+}
+
+func contains(xs []string, x string) bool {
+	for _, y := range xs {
+		if y == x {
+			return true
 		}
 	}
+	return false
 }
 
-// --- Event Bus ---
-
-type eventBus struct {
-	mu     sync.RWMutex
-	subs   map[uint64]func(Event)
-	nextID uint64
-}
-
-func newEventBus() *eventBus {
-	return &eventBus{subs: make(map[uint64]func(Event))}
-}
-
-func (b *eventBus) emit(e Event) {
-	e.Time = time.Now()
-	b.mu.RLock()
-	fns := make([]func(Event), 0, len(b.subs))
-	for _, fn := range b.subs {
-		fns = append(fns, fn)
+// Tokens gives the different words of a text, in the order they first come:
+// letters A to Z are made small, and every other character below U+0080 that
+// is not a letter or a digit ends a word. The rule of the transcender
+// (level 9).
+func Tokens(text string) []string {
+	out := []string{}
+	word := []rune{}
+	flush := func() {
+		if len(word) > 0 {
+			if w := string(word); !contains(out, w) {
+				out = append(out, w)
+			}
+			word = word[:0]
+		}
 	}
-	b.mu.RUnlock()
-	for _, fn := range fns {
-		func() {
-			defer func() { recover() }()
-			fn(e)
-		}()
+	for _, r := range text {
+		if r >= 'A' && r <= 'Z' {
+			r += 32
+		}
+		if r >= 128 || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			word = append(word, r)
+		} else {
+			flush()
+		}
 	}
+	flush()
+	return out
 }
 
-func (b *eventBus) subscribe(fn func(Event)) func() {
-	b.mu.Lock()
-	id := b.nextID
-	b.nextID++
-	b.subs[id] = fn
-	b.mu.Unlock()
-	return func() {
-		b.mu.Lock()
-		delete(b.subs, id)
-		b.mu.Unlock()
+// StrayWords gives the words of trajectory that are neither of origin nor of
+// destination.
+func StrayWords(origin, destination, trajectory string) []string {
+	mission := append(Tokens(origin), Tokens(destination)...)
+	out := []string{}
+	for _, w := range Tokens(trajectory) {
+		if !contains(mission, w) {
+			out = append(out, w)
+		}
 	}
+	return out
+}
+
+// Deviation is the share of the words of trajectory that are stray, 0 to 1;
+// 0 when it has no word.
+func Deviation(origin, destination, trajectory string) float64 {
+	total := len(Tokens(trajectory))
+	if total == 0 {
+		return 0
+	}
+	return float64(len(StrayWords(origin, destination, trajectory))) / float64(total)
+}
+
+// ByTime gives the events in the order of their time; those of the same time
+// in the order given.
+func ByTime(events []ChronicleEvent) []ChronicleEvent {
+	out := append([]ChronicleEvent{}, events...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
+	return out
+}
+
+// SplitChapters cuts the events, already in the order of their time, into
+// chapters: a shift event starts a new chapter when the chapter before it has
+// at least minEvents events, and joins it otherwise.
+func SplitChapters(sorted []ChronicleEvent, minEvents int) [][]ChronicleEvent {
+	out := [][]ChronicleEvent{}
+	current := []ChronicleEvent{}
+	for _, e := range sorted {
+		if e.Kind == Shift && len(current) > 0 && len(current) >= minEvents {
+			out = append(out, current)
+			current = []ChronicleEvent{}
+		}
+		current = append(current, e)
+	}
+	if len(current) > 0 {
+		out = append(out, current)
+	}
+	return out
+}
+
+var themes = map[string]string{
+	Milestone: "Progress and Achievement",
+	Incident:  "Challenges and Resolution",
+	Shift:     "Transition and Change",
+	Discovery: "Exploration and Learning",
+}
+
+func countKind(events []ChronicleEvent, kind string) int {
+	n := 0
+	for _, e := range events {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// deriveTheme is the theme of the kind most events have; among equals, the
+// kind that comes first in the chapter.
+func deriveTheme(events []ChronicleEvent) string {
+	dominant, most := "", 0
+	for _, e := range events {
+		if c := countKind(events, e.Kind); c > most {
+			dominant, most = e.Kind, c
+		}
+	}
+	if t, ok := themes[dominant]; ok {
+		return t
+	}
+	return "Diverse Activity"
+}
+
+func summarize(events []ChronicleEvent) string {
+	parts := []string{}
+	if c := countKind(events, Milestone); c > 0 {
+		parts = append(parts, fmt.Sprintf("%d milestone(s)", c))
+	}
+	if c := countKind(events, Incident); c > 0 {
+		parts = append(parts, fmt.Sprintf("%d incident(s)", c))
+	}
+	if c := countKind(events, Shift); c > 0 {
+		parts = append(parts, fmt.Sprintf("%d shift(s)", c))
+	}
+	if c := countKind(events, Discovery); c > 0 {
+		parts = append(parts, fmt.Sprintf("%d discovery(ies)", c))
+	}
+	return fmt.Sprintf("%d events chronicled: %s.", len(events), strings.Join(parts, ", "))
+}
+
+func severityOf(dev float64) string {
+	if dev > 0.8 {
+		return "high"
+	}
+	if dev > 0.6 {
+		return "medium"
+	}
+	return "low"
+}
+
+func finite(x float64) bool {
+	return !math.IsNaN(x) && !math.IsInf(x, 0)
+}
+
+var assessments = map[string]string{
+	"unknown":  "Unknown value: nothing was chronicled in the period",
+	"high":     "High value delivery: system narrative is coherent and progressing",
+	"moderate": "Moderate value delivery: some narrative fragmentation detected",
+	"low":      "Low value delivery: significant narrative fragmentation, recommend review",
 }
 
 // --- Narrative ---
 
-// Narrative weaves a system's history into explainable stories,
-// extracting themes and constructing arcs for accountability.
-type Narrative struct {
-	mu           sync.RWMutex
-	sources      map[string]HistorySource
-	chronicles   []Chronicle
-	minFrequency int
-	maxArcs      int
-	minCoherence float64
-	events       *eventBus
+type listener struct {
+	id uint64
+	fn func(Event)
 }
 
-// New creates a Narrative engine with the given options.
+type arcRecord struct {
+	id, name, origin, destination string
+	steps                         []ArcStep
+	status                        string
+}
+
+func (a *arcRecord) trajectory() string {
+	if len(a.steps) == 0 {
+		return a.origin
+	}
+	return a.steps[len(a.steps)-1].Trajectory
+}
+
+func (a *arcRecord) view() Arc {
+	trajectory := a.trajectory()
+	total := len(Tokens(trajectory))
+	coherence := 1.0
+	if total > 0 {
+		coherence = float64(total-len(StrayWords(a.origin, a.destination, trajectory))) / float64(total)
+	}
+	events := []string{}
+	for _, s := range a.steps {
+		events = append(events, s.EventID)
+	}
+	return Arc{
+		ID: a.id, Name: a.name, Origin: a.origin, Trajectory: trajectory, Destination: a.destination,
+		Events: events, Steps: append([]ArcStep{}, a.steps...), Status: a.status, Coherence: coherence,
+	}
+}
+
+// Narrative keeps the story of a system. Safe for use from several
+// goroutines.
+type Narrative struct {
+	mu            sync.Mutex
+	minEvents     int
+	threshold     float64
+	events        []ChronicleEvent
+	arcs          []*arcRecord
+	reports       int
+	arcCounter    int
+	reportCounter int
+	listeners     map[string][]listener
+	nextID        uint64
+}
+
+// New creates a Narrative with the given options.
 func New(opts ...Option) *Narrative {
 	n := &Narrative{
-		sources:      make(map[string]HistorySource),
-		minFrequency: 2,
-		maxArcs:      10,
-		minCoherence: 0.3,
-		events:       newEventBus(),
+		minEvents: DefaultChapterMinEvents,
+		threshold: DefaultDriftThreshold,
+		listeners: map[string][]listener{},
 	}
 	for _, opt := range opts {
 		opt(n)
@@ -183,331 +422,377 @@ func New(opts ...Option) *Narrative {
 	return n
 }
 
-// AddSource registers a history source for chronicling.
-func (n *Narrative) AddSource(src HistorySource) error {
-	if src == nil {
-		return fmt.Errorf("source must not be nil")
-	}
-	name := src.Name()
-	if name == "" {
-		return fmt.Errorf("source name must not be empty")
-	}
-
+// emit calls the listeners of an event in the order they subscribed. A
+// listener that panics does not stop the others. Never called with the lock held.
+func (n *Narrative) emit(e Event) {
+	e.Time = time.Now()
 	n.mu.Lock()
-	n.sources[name] = src
+	fns := append([]listener(nil), n.listeners[e.Type]...)
 	n.mu.Unlock()
+	for _, l := range fns {
+		func() {
+			defer func() { _ = recover() }()
+			l.fn(e)
+		}()
+	}
+}
 
-	n.events.emit(Event{Type: "source:added", Message: name})
+// On listens to one kind of event. The function returned stops listening;
+// calling it twice does nothing more.
+func (n *Narrative) On(event string, fn func(Event)) func() {
+	n.mu.Lock()
+	n.nextID++
+	id := n.nextID
+	n.listeners[event] = append(n.listeners[event], listener{id, fn})
+	n.mu.Unlock()
+	return func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		ls := n.listeners[event]
+		for i, l := range ls {
+			if l.id == id {
+				n.listeners[event] = append(append([]listener(nil), ls[:i]...), ls[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+// Chronicle records an event. It refuses an empty id or title, an unknown
+// kind, a timestamp that is not a number, and an id already there.
+func (n *Narrative) Chronicle(event ChronicleEvent) error {
+	if blank(event.ID) {
+		return ErrEmptyID
+	}
+	if blank(event.Title) {
+		return fmt.Errorf("event %q: %w", event.ID, ErrEmptyTitle)
+	}
+	if _, ok := themes[event.Kind]; !ok {
+		return fmt.Errorf("event %q, kind %q: %w", event.ID, event.Kind, ErrUnknownKind)
+	}
+	if !finite(event.Timestamp) {
+		return fmt.Errorf("event %q: %w", event.ID, ErrBadTimestamp)
+	}
+	n.mu.Lock()
+	for _, e := range n.events {
+		if e.ID == event.ID {
+			n.mu.Unlock()
+			return fmt.Errorf("event %q: %w", event.ID, ErrDuplicate)
+		}
+	}
+	n.events = append(n.events, event)
+	n.mu.Unlock()
+	n.emit(Event{Type: "event:chronicled", Chronicled: &event})
 	return nil
 }
 
-// RemoveSource removes a history source by name.
-func (n *Narrative) RemoveSource(name string) bool {
-	n.mu.Lock()
-	_, ok := n.sources[name]
-	if ok {
-		delete(n.sources, name)
-	}
-	n.mu.Unlock()
-
-	if ok {
-		n.events.emit(Event{Type: "source:removed", Message: name})
-	}
-	return ok
+// groups is the events cut into chapters. Called with the lock held.
+func (n *Narrative) groups() [][]ChronicleEvent {
+	return SplitChapters(ByTime(n.events), n.minEvents)
 }
 
-// Chronicle runs a full narrative synthesis: gather episodes, extract
-// themes, construct arcs, and compose a summary.
-func (n *Narrative) Chronicle(ctx context.Context) (*Chronicle, error) {
-	select {
-	case <-ctx.Done():
-		return nil, fmt.Errorf("chronicle cancelled: %w", ctx.Err())
-	default:
-	}
-
-	n.mu.RLock()
-	srcs := make(map[string]HistorySource, len(n.sources))
-	for k, v := range n.sources {
-		srcs[k] = v
-	}
-	n.mu.RUnlock()
-
-	if len(srcs) == 0 {
-		return nil, fmt.Errorf("no sources registered")
-	}
-
-	n.events.emit(Event{Type: "chronicle:started", Message: fmt.Sprintf("%d sources", len(srcs))})
-
-	// Fetch episodes concurrently.
-	type result struct {
-		name     string
-		episodes []Episode
-		err      error
-	}
-
-	ch := make(chan result, len(srcs))
-	for name, src := range srcs {
-		go func(nm string, s HistorySource) {
-			episodes, err := s.Episodes(ctx)
-			ch <- result{name: nm, episodes: episodes, err: err}
-		}(name, src)
-	}
-
-	var allEpisodes []Episode
-	var errs []string
-	for range srcs {
-		r := <-ch
-		if r.err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %s", r.name, r.err))
-			continue
-		}
-		allEpisodes = append(allEpisodes, r.episodes...)
-	}
-
-	if len(allEpisodes) == 0 && len(errs) > 0 {
-		return nil, fmt.Errorf("all sources failed: %w", fmt.Errorf("%s", strings.Join(errs, "; ")))
-	}
-
-	// Sort episodes chronologically.
-	sort.Slice(allEpisodes, func(i, j int) bool {
-		return allEpisodes[i].Timestamp.Before(allEpisodes[j].Timestamp)
-	})
-
-	themes := n.extractThemes(allEpisodes)
-	arcs := n.constructArcs(allEpisodes, themes)
-	summary := n.composeSummary(allEpisodes, themes, arcs)
-
-	chronicle := Chronicle{
-		Episodes:     allEpisodes,
-		Themes:       themes,
-		Arcs:         arcs,
-		Summary:      summary,
-		ChronicledAt: time.Now(),
-	}
-
-	n.mu.Lock()
-	n.chronicles = append(n.chronicles, chronicle)
-	n.mu.Unlock()
-
-	n.events.emit(Event{
-		Type:    "chronicle:completed",
-		Message: fmt.Sprintf("%d episodes, %d themes, %d arcs", len(allEpisodes), len(themes), len(arcs)),
-	})
-
-	return &chronicle, nil
-}
-
-// extractThemes identifies recurring value patterns across episodes.
-func (n *Narrative) extractThemes(episodes []Episode) []Theme {
-	// Count value occurrences and track which episodes reference them.
-	type valueInfo struct {
-		episodes []string
-		positive int
-		negative int
-	}
-	valueMap := make(map[string]*valueInfo)
-
-	for _, ep := range episodes {
-		for _, v := range ep.Values {
-			info, ok := valueMap[v]
-			if !ok {
-				info = &valueInfo{}
-				valueMap[v] = info
-			}
-			info.episodes = append(info.episodes, ep.Name)
-			if ep.Outcome == "positive" || ep.Outcome == "success" {
-				info.positive++
-			} else if ep.Outcome == "negative" || ep.Outcome == "failure" {
-				info.negative++
-			}
-		}
-	}
-
-	var themes []Theme
-	for value, info := range valueMap {
-		if len(info.episodes) < n.minFrequency {
-			continue
-		}
-
-		sentiment := "neutral"
-		if info.positive > info.negative {
-			sentiment = "positive"
-		} else if info.negative > info.positive {
-			sentiment = "negative"
-		}
-
-		themes = append(themes, Theme{
-			Name:      value,
-			Episodes:  info.episodes,
-			Frequency: len(info.episodes),
-			Sentiment: sentiment,
+func (n *Narrative) chaptersLocked() []Chapter {
+	groups := n.groups()
+	out := []Chapter{}
+	for i, g := range groups {
+		out = append(out, Chapter{
+			ID: fmt.Sprintf("ch-%d", i+1), Title: fmt.Sprintf("Chapter %d", i+1),
+			StartTime: g[0].Timestamp, EndTime: g[len(g)-1].Timestamp, Events: g,
+			Summary: summarize(g), Theme: deriveTheme(g), Open: i == len(groups)-1,
 		})
-
-		n.events.emit(Event{Type: "theme:extracted", Message: value})
 	}
-
-	sort.Slice(themes, func(i, j int) bool {
-		return themes[i].Frequency > themes[j].Frequency
-	})
-
-	return themes
+	return out
 }
 
-// constructArcs groups episodes by domain into narrative arcs.
-func (n *Narrative) constructArcs(episodes []Episode, themes []Theme) []Arc {
-	// Build theme lookup.
-	themesByEpisode := make(map[string][]string)
-	for _, th := range themes {
-		for _, ep := range th.Episodes {
-			themesByEpisode[ep] = append(themesByEpisode[ep], th.Name)
+// Chapters gives the chapters as they are now, the oldest first.
+func (n *Narrative) Chapters() []Chapter {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.chaptersLocked()
+}
+
+// FormChapters gives the chapters as they are now, and "chapter:formed" for
+// each.
+func (n *Narrative) FormChapters() []Chapter {
+	chapters := n.Chapters()
+	for i := range chapters {
+		n.emit(Event{Type: "chapter:formed", Chapter: &chapters[i]})
+	}
+	return chapters
+}
+
+// Events gives the events, in the order they were chronicled.
+func (n *Narrative) Events() []ChronicleEvent {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]ChronicleEvent{}, n.events...)
+}
+
+// TrackArc starts an arc. It refuses an empty name, origin or destination.
+func (n *Narrative) TrackArc(name, origin, destination string) (Arc, error) {
+	if blank(name) {
+		return Arc{}, ErrEmptyName
+	}
+	if blank(origin) || blank(destination) {
+		return Arc{}, ErrEmptyMission
+	}
+	n.mu.Lock()
+	n.arcCounter++
+	record := &arcRecord{id: fmt.Sprintf("arc-%d", n.arcCounter), name: name, origin: origin, destination: destination, status: Active}
+	n.arcs = append(n.arcs, record)
+	arc := record.view()
+	n.mu.Unlock()
+	n.emit(Event{Type: "arc:updated", Arc: &arc})
+	return arc, nil
+}
+
+// active finds an arc that is active. Called with the lock held.
+func (n *Narrative) active(arcID string) (*arcRecord, error) {
+	for _, a := range n.arcs {
+		if a.id == arcID {
+			if a.status != Active {
+				return nil, fmt.Errorf("arc %q (status: %s): %w", arcID, a.status, ErrArcNotActive)
+			}
+			return a, nil
 		}
 	}
+	return nil, fmt.Errorf("arc %q: %w", arcID, ErrArcNotFound)
+}
 
-	// Group episodes by domain.
-	domainEpisodes := make(map[string][]Episode)
-	for _, ep := range episodes {
-		domainEpisodes[ep.Domain] = append(domainEpisodes[ep.Domain], ep)
+// AdvanceArc puts an event on an active arc, with where the arc is heading
+// now. It refuses an arc that is not there or not active, an event that was
+// not chronicled or is on the arc already, and an empty trajectory.
+func (n *Narrative) AdvanceArc(arcID, eventID, trajectory string) (Arc, error) {
+	n.mu.Lock()
+	arc, err := n.active(arcID)
+	if err != nil {
+		n.mu.Unlock()
+		return Arc{}, err
 	}
-
-	var arcs []Arc
-	for domain, eps := range domainEpisodes {
-		if len(arcs) >= n.maxArcs {
+	known := false
+	for _, e := range n.events {
+		if e.ID == eventID {
+			known = true
 			break
 		}
-
-		epNames := make([]string, len(eps))
-		themeSet := make(map[string]bool)
-		var startTime, endTime time.Time
-		positiveCount := 0
-
-		for i, ep := range eps {
-			epNames[i] = ep.Name
-			for _, th := range themesByEpisode[ep.Name] {
-				themeSet[th] = true
-			}
-			if i == 0 || ep.Timestamp.Before(startTime) {
-				startTime = ep.Timestamp
-			}
-			if i == 0 || ep.Timestamp.After(endTime) {
-				endTime = ep.Timestamp
-			}
-			if ep.Outcome == "positive" || ep.Outcome == "success" {
-				positiveCount++
-			}
+	}
+	if !known {
+		n.mu.Unlock()
+		return Arc{}, fmt.Errorf("event %q: %w", eventID, ErrEventNotFound)
+	}
+	for _, s := range arc.steps {
+		if s.EventID == eventID {
+			n.mu.Unlock()
+			return Arc{}, fmt.Errorf("event %q, arc %q: %w", eventID, arcID, ErrEventOnArc)
 		}
+	}
+	if blank(trajectory) {
+		n.mu.Unlock()
+		return Arc{}, ErrEmptyHeading
+	}
+	arc.steps = append(arc.steps, ArcStep{EventID: eventID, Trajectory: trajectory})
+	updated := arc.view()
+	n.mu.Unlock()
+	n.emit(Event{Type: "arc:updated", Arc: &updated})
+	return updated, nil
+}
 
-		arcThemes := make([]string, 0, len(themeSet))
-		for th := range themeSet {
-			arcThemes = append(arcThemes, th)
-		}
-		sort.Strings(arcThemes)
+func (n *Narrative) closeArc(arcID, status string) (Arc, error) {
+	n.mu.Lock()
+	arc, err := n.active(arcID)
+	if err != nil {
+		n.mu.Unlock()
+		return Arc{}, err
+	}
+	arc.status = status
+	updated := arc.view()
+	n.mu.Unlock()
+	n.emit(Event{Type: "arc:updated", Arc: &updated})
+	return updated, nil
+}
 
-		// Coherence: how consistent are the outcomes within this domain.
-		coherence := 0.5
-		if len(eps) > 0 {
-			ratio := float64(positiveCount) / float64(len(eps))
-			// High coherence if outcomes are consistently positive or negative.
-			coherence = 2.0 * abs(ratio-0.5)
-		}
+// CompleteArc closes an active arc as completed.
+func (n *Narrative) CompleteArc(arcID string) (Arc, error) {
+	return n.closeArc(arcID, Completed)
+}
 
-		if coherence < n.minCoherence {
+// AbandonArc closes an active arc as abandoned.
+func (n *Narrative) AbandonArc(arcID string) (Arc, error) {
+	return n.closeArc(arcID, Abandoned)
+}
+
+// Arcs gives the arcs, in the order they were started.
+func (n *Narrative) Arcs() []Arc {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := []Arc{}
+	for _, a := range n.arcs {
+		out = append(out, a.view())
+	}
+	return out
+}
+
+// drifts is the active arcs that drift. Called with the lock held.
+func (n *Narrative) drifts() []Drift {
+	out := []Drift{}
+	for _, a := range n.arcs {
+		if a.status != Active {
 			continue
 		}
-
-		moral := fmt.Sprintf("The %s domain evolved through %d episodes", domain, len(eps))
-		if positiveCount > len(eps)/2 {
-			moral = fmt.Sprintf("The %s domain shows a pattern of positive outcomes across %d episodes", domain, len(eps))
-		} else if positiveCount < len(eps)/2 {
-			moral = fmt.Sprintf("The %s domain reveals recurring challenges across %d episodes", domain, len(eps))
+		trajectory := a.trajectory()
+		dev := Deviation(a.origin, a.destination, trajectory)
+		if !(dev > n.threshold) {
+			continue
 		}
-
-		arcs = append(arcs, Arc{
-			Title:       fmt.Sprintf("The %s story", domain),
-			Description: fmt.Sprintf("Narrative arc covering %d episodes in the %s domain", len(eps), domain),
-			Episodes:    epNames,
-			Themes:      arcThemes,
-			Moral:       moral,
-			Coherence:   coherence,
-			StartTime:   startTime,
-			EndTime:     endTime,
+		from := len(a.steps)
+		for from > 0 && Deviation(a.origin, a.destination, a.steps[from-1].Trajectory) > n.threshold {
+			from--
+		}
+		causes := []string{}
+		for _, s := range a.steps[from:] {
+			causes = append(causes, s.EventID)
+		}
+		direction := StrayWords(a.origin, a.destination, trajectory)
+		out = append(out, Drift{
+			ArcID: a.id,
+			Description: fmt.Sprintf("Arc '%s' is heading to '%s', away from '%s': %d of its %d word(s) are not of its mission",
+				a.name, trajectory, a.destination, len(direction), len(Tokens(trajectory))),
+			Deviation: dev, Severity: severityOf(dev), Direction: direction, Causes: causes,
 		})
-
-		n.events.emit(Event{Type: "arc:constructed", Message: domain})
 	}
-
-	sort.Slice(arcs, func(i, j int) bool {
-		return arcs[i].Coherence > arcs[j].Coherence
-	})
-
-	return arcs
+	return out
 }
 
-// composeSummary builds a textual summary of the chronicle.
-func (n *Narrative) composeSummary(episodes []Episode, themes []Theme, arcs []Arc) string {
-	if len(episodes) == 0 {
-		return "No episodes recorded."
+// DetectDrift gives the active arcs that drift now, and "drift:detected" for
+// each.
+func (n *Narrative) DetectDrift() []Drift {
+	n.mu.Lock()
+	drifts := n.drifts()
+	n.mu.Unlock()
+	for i := range drifts {
+		n.emit(Event{Type: "drift:detected", Drift: &drifts[i]})
 	}
+	return drifts
+}
 
-	var parts []string
-
-	parts = append(parts, fmt.Sprintf("Chronicle of %d episodes", len(episodes)))
-
-	if len(themes) > 0 {
-		themeNames := make([]string, 0, len(themes))
-		for _, th := range themes {
-			themeNames = append(themeNames, th.Name)
+// GenerateReport reports on the events from start to end, both counted. It
+// refuses an empty title, and a start that is not a number before end.
+func (n *Narrative) GenerateReport(title string, start, end float64) (Report, error) {
+	if blank(title) {
+		return Report{}, ErrEmptyTitle
+	}
+	if !finite(start) || !finite(end) || start >= end {
+		return Report{}, ErrBadPeriod
+	}
+	n.mu.Lock()
+	onArc := map[string]bool{}
+	kept, completed := 0, 0
+	for _, a := range n.arcs {
+		if a.status == Abandoned {
+			continue
 		}
-		if len(themeNames) > 3 {
-			themeNames = themeNames[:3]
-			themeNames = append(themeNames, fmt.Sprintf("and %d more", len(themes)-3))
+		kept++
+		if a.status == Completed {
+			completed++
 		}
-		parts = append(parts, fmt.Sprintf("with themes: %s", strings.Join(themeNames, ", ")))
+		for _, s := range a.steps {
+			onArc[s.EventID] = true
+		}
+	}
+	total, milestones, unresolved := 0, 0, 0
+	unaligned := []string{}
+	for _, e := range n.events {
+		if e.Timestamp < start || e.Timestamp > end {
+			continue
+		}
+		total++
+		if !onArc[e.ID] {
+			unaligned = append(unaligned, e.ID)
+		}
+		if e.Kind == Milestone {
+			milestones++
+		}
+		if e.Kind == Incident && !e.Resolved {
+			unresolved++
+		}
+	}
+	coherence := 0.0
+	if total > 0 {
+		coherence = float64(total-len(unaligned)) / float64(total)
+	}
+	drifts := len(n.drifts())
+	within := 0
+	for _, g := range n.groups() {
+		if g[0].Timestamp >= start && g[len(g)-1].Timestamp <= end {
+			within++
+		}
 	}
 
-	if len(arcs) > 0 {
-		parts = append(parts, fmt.Sprintf("across %d narrative arcs", len(arcs)))
+	insights := []string{}
+	if milestones > 0 {
+		insights = append(insights, fmt.Sprintf("%d milestone(s) achieved in period", milestones))
+	}
+	if unresolved > 0 {
+		insights = append(insights, fmt.Sprintf("%d unresolved incident(s) require attention", unresolved))
+	}
+	if len(unaligned) > 0 {
+		insights = append(insights, fmt.Sprintf("%d event(s) of the period fit no arc", len(unaligned)))
+	}
+	if completed > 0 {
+		insights = append(insights, fmt.Sprintf("%d narrative arc(s) completed", completed))
+	}
+	if drifts > 0 {
+		insights = append(insights, fmt.Sprintf("%d arc(s) drifting -- review mission alignment", drifts))
+	}
+	if total == 0 {
+		insights = append(insights, "Nothing was chronicled in the period")
+	}
+	if len(insights) == 0 {
+		insights = append(insights, "System is operating within expected narrative bounds")
 	}
 
-	return strings.Join(parts, " ") + "."
+	value := "low"
+	switch {
+	case total == 0:
+		value = "unknown"
+	case coherence >= 0.7:
+		value = "high"
+	case coherence >= 0.4:
+		value = "moderate"
+	}
+	n.reportCounter++
+	report := Report{
+		ID: fmt.Sprintf("rpt-%d", n.reportCounter), Timestamp: time.Now(), Title: title, Start: start, End: end,
+		EventsReviewed: total, ChaptersReviewed: within, ArcsTracked: kept, DriftsDetected: drifts,
+		Value: value, ValueAssessment: assessments[value], CoherenceScore: coherence,
+		Unaligned: unaligned, Insights: insights,
+	}
+	n.reports++
+	n.mu.Unlock()
+	n.emit(Event{Type: "report:generated", Report: &report})
+	return report, nil
 }
 
-// Chronicles returns all chronicle results.
-func (n *Narrative) Chronicles() []Chronicle {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	result := make([]Chronicle, len(n.chronicles))
-	copy(result, n.chronicles)
-	return result
-}
-
-// Status returns the narrative engine's current status.
+// Status counts what the narrative holds.
 func (n *Narrative) Status() Status {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-
-	totalThemes := 0
-	totalArcs := 0
-	for _, c := range n.chronicles {
-		totalThemes += len(c.Themes)
-		totalArcs += len(c.Arcs)
-	}
-
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	return Status{
-		Sources:         len(n.sources),
-		TotalChronicles: len(n.chronicles),
-		TotalThemes:     totalThemes,
-		TotalArcs:       totalArcs,
+		EventsChronicled: len(n.events),
+		ChaptersFormed:   len(n.groups()),
+		ArcsTracked:      len(n.arcs),
+		ArcsDrifting:     len(n.drifts()),
+		ReportsGenerated: n.reports,
 	}
 }
 
-// On subscribes to narrative events. Returns an unsubscribe function.
-func (n *Narrative) On(fn func(Event)) func() {
-	return n.events.subscribe(fn)
-}
-
-func abs(f float64) float64 {
-	if f < 0 {
-		return -f
-	}
-	return f
+// Destroy forgets the events, the arcs, the count of reports and the
+// listeners. The narrative can be used again.
+func (n *Narrative) Destroy() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.events = nil
+	n.arcs = nil
+	n.reports = 0
+	n.listeners = map[string][]listener{}
 }

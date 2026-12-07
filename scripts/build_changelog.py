@@ -19,14 +19,14 @@ CLASS = {"A": "fixed", "B": "chosen", "C": "added", "L": "spec corrected"}
 # The releases, newest first: version, date, first row, last row (None: to the end), what came before.
 # For the next one: close the newest with its last row and add a line above it.
 RELEASES = [
-    ("Unreleased", "", 533, None, "release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), and level 9 (philosopher, synthesizer, transcender)"),
+    ("Unreleased", "", 533, None, "release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative)"),
     ("0.1.1", "2026-12-06", 503, 532, "the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices)"),
     ("0.1.0", "2026-11-30", FIRST, 502, "25 Nov 2026 (commit 508a12c)"),
 ]
 # What is known and not done in the newest release. Edit here.
 STILL_OPEN = [
     "Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.",
-    "Decision 11, what is left: level 10 does not match its spec; the spec is to be rewritten to the code and the clear parts proved. Levels 8 and 9 are done (rows 533 to 593).",
+    "Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.",
     "Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.",
     "Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.",
     "Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.",

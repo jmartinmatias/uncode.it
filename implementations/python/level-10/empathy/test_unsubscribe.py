@@ -15,7 +15,7 @@ _spec.loader.exec_module(_mod)
 
 
 def test_one_unsubscribe_called_twice_leaves_the_other_subscription():
-    obj = _mod.empathy('u')
+    obj = _mod.empathy()
     calls = []
     f = lambda data: calls.append(data)  # noqa: E731
     unsub = obj.on('x', f)
@@ -28,7 +28,7 @@ def test_one_unsubscribe_called_twice_leaves_the_other_subscription():
 
 def test_a_listener_that_raises_does_not_stop_the_others():
     # Added 29 Nov 2026: the emitter's scenario "a handler that throws does not stop the others", as in Go.
-    obj = _mod.empathy('u')
+    obj = _mod.empathy()
     calls = []
 
     def bad(data):
@@ -41,7 +41,7 @@ def test_a_listener_that_raises_does_not_stop_the_others():
 
 
 def test_a_listener_that_unsubscribes_itself_does_not_make_the_next_one_skipped():
-    obj = _mod.empathy('u')
+    obj = _mod.empathy()
     calls = []
     holder = {}
     holder['u'] = obj.on('x', lambda data: holder['u']())
