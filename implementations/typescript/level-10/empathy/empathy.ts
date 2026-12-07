@@ -1,20 +1,28 @@
 /**
- * empathy --- Level 10 Primitive (Conscience)
+ * empathy: level 10 primitive.
  *
- * User modeling engine. Observes interactions, builds user profiles
- * (expertise level, preferences, goals, frustrations), anticipates needs
- * based on patterns, and generates adaptation recommendations.
+ * A model of each user, built from what the user was seen to do and from nothing else. The engine
+ * observes interactions (queries, navigations, errors, feedback), keeps the newest of each user,
+ * and from those works out a profile (expertise, preferences, goals, frustrations), the needs the
+ * profile points to, most certain first, and one recommendation for each of the most certain needs.
  *
- * Composes from:
- *   - Level-9 philosopher   (deep questioning of user needs)
+ * One design in TypeScript, Python and Go since 7 Dec 2026 (specs/level-10/empathy/SPEC.md). The
+ * rules are proved in Lean on a model (proofs/lean/Uncode/Level10.lean, `empathy_*`).
+ *
+ * Imports no other brick.
  */
 
 // ---- Types ----------------------------------------------------------------
 
-/** Expertise levels for user profiling. */
+/** Expertise levels, lowest first. */
 export type ExpertiseLevel = 'novice' | 'intermediate' | 'advanced' | 'expert'
 
-/** Discriminated union for interaction types. */
+export type Complexity = 'simple' | 'moderate' | 'complex'
+export type Sentiment = 'positive' | 'neutral' | 'negative'
+export type Severity = 'low' | 'medium' | 'high'
+export type Priority = 'low' | 'medium' | 'high' | 'critical'
+
+/** What a user was seen to do. */
 export type Interaction =
   | QueryInteraction
   | NavigationInteraction
@@ -26,7 +34,7 @@ export interface QueryInteraction {
   readonly userId: string
   readonly timestamp: number
   readonly content: string
-  readonly complexity: 'simple' | 'moderate' | 'complex'
+  readonly complexity: Complexity
 }
 
 export interface NavigationInteraction {
@@ -51,19 +59,19 @@ export interface FeedbackInteraction {
   readonly kind: 'feedback'
   readonly userId: string
   readonly timestamp: number
-  readonly sentiment: 'positive' | 'neutral' | 'negative'
+  readonly sentiment: Sentiment
   readonly content: string
 }
 
-/** A user preference inferred from interactions. */
+/** A preference read from the interactions. */
 export interface UserPreference {
-  readonly category: string
+  readonly category: 'navigation' | 'query-complexity'
   readonly value: string
   readonly confidence: number
   readonly observedCount: number
 }
 
-/** A user goal inferred from interaction patterns. */
+/** A goal read from the interactions. */
 export interface UserGoal {
   readonly id: string
   readonly description: string
@@ -71,16 +79,16 @@ export interface UserGoal {
   readonly relatedInteractions: number
 }
 
-/** A user frustration detected from error/feedback patterns. */
+/** A frustration read from repeated errors or negative feedback. */
 export interface UserFrustration {
   readonly id: string
   readonly description: string
-  readonly severity: 'low' | 'medium' | 'high'
+  readonly severity: Severity
   readonly occurrences: number
   readonly lastSeen: number
 }
 
-/** Full user profile built from observations. */
+/** The profile of a user: what the kept interactions say and nothing more. */
 export interface UserProfile {
   readonly userId: string
   readonly expertise: ExpertiseLevel
@@ -92,56 +100,25 @@ export interface UserProfile {
   readonly lastSeen: number
 }
 
-/** Discriminated union for anticipated need types. */
-export type AnticipatedNeed =
-  | GuidanceNeed
-  | SimplificationNeed
-  | AdvancedNeed
-  | RecoveryNeed
-
-export interface GuidanceNeed {
-  readonly kind: 'guidance'
+/** A need the profile points to. */
+export interface AnticipatedNeed {
+  readonly kind: 'guidance' | 'recovery' | 'advanced' | 'simplification'
   readonly userId: string
   readonly area: string
   readonly confidence: number
   readonly reason: string
 }
 
-export interface SimplificationNeed {
-  readonly kind: 'simplification'
-  readonly userId: string
-  readonly area: string
-  readonly confidence: number
-  readonly reason: string
-}
-
-export interface AdvancedNeed {
-  readonly kind: 'advanced'
-  readonly userId: string
-  readonly area: string
-  readonly confidence: number
-  readonly reason: string
-}
-
-export interface RecoveryNeed {
-  readonly kind: 'recovery'
-  readonly userId: string
-  readonly area: string
-  readonly confidence: number
-  readonly reason: string
-}
-
-/** An adaptation recommendation for a user. */
+/** One recommendation, made from one need. */
 export interface AdaptationRecommendation {
   readonly id: string
   readonly userId: string
   readonly title: string
   readonly description: string
-  readonly priority: 'low' | 'medium' | 'high' | 'critical'
+  readonly priority: Priority
   readonly need: AnticipatedNeed
 }
 
-/** Status summary of the empathy engine. */
 export interface EmpathyStatus {
   readonly usersTracked: number
   readonly totalInteractions: number
@@ -150,7 +127,6 @@ export interface EmpathyStatus {
   readonly recommendationsGenerated: number
 }
 
-/** Event map for empathy events. */
 export interface EmpathyEventMap {
   'interaction:observed': { interaction: Interaction }
   'profile:updated': { profile: UserProfile }
@@ -161,399 +137,354 @@ export interface EmpathyEventMap {
 type EmpathyEventName = keyof EmpathyEventMap
 type Unsubscribe = () => void
 
-/** Configuration for the empathy engine. */
 export interface EmpathyConfig {
-  /** Minimum interactions before building a profile. Default 3. */
+  /** The fewest kept interactions a user needs to have a profile. Default 3. */
   readonly profileThreshold?: number
-  /** Maximum recommendations per anticipation run. Default 10. */
+  /** The most recommendations of one call. Default 10. */
   readonly maxRecommendations?: number
+  /** How many interactions are kept for each user, the newest. Default 200. */
+  readonly profileDepth?: number
 }
 
-/** The Empathy interface -- user modeling engine. */
 export interface Empathy {
-  /** Observe a user interaction. */
+  /** Record one interaction. Throws on one that is not well formed; nothing is kept of it. */
   observe(interaction: Interaction): void
-  /** Build or update a user profile. */
+  /** The profile of a user. Throws when the user has fewer kept interactions than the threshold. */
   buildProfile(userId: string): UserProfile
-  /** Anticipate user needs based on observed patterns. */
+  /** The needs of a user, most certain first. Throws when the user has no profile. */
   anticipateNeeds(userId: string): readonly AnticipatedNeed[]
-  /** Generate adaptation recommendations for a user. */
+  /** One recommendation for each of the most certain needs. Throws when the user has no profile. */
   generateRecommendations(userId: string): readonly AdaptationRecommendation[]
-  /** Get a user's profile if built. */
+  /** The profile of a user, or null when the user has none. */
   profile(userId: string): UserProfile | null
-  /** Get all observed interactions for a user. */
+  /** The kept interactions of a user, oldest first. */
   interactions(userId: string): readonly Interaction[]
-  /** Get all profiles. */
+  /** Every profile, the user seen last first. */
   profiles(): readonly UserProfile[]
-  /** Current status. */
   status(): EmpathyStatus
-  /** Subscribe to events. */
   on<E extends EmpathyEventName>(event: E, fn: (data: EmpathyEventMap[E]) => void): Unsubscribe
-  /** Tear down. */
+  /** Forget everything. The engine can be used again. */
   destroy(): void
 }
 
 // ---- Pure helpers ---------------------------------------------------------
 
-let goalCounter = 0
-const nextGoalId = (): string => `goal-${++goalCounter}-${Date.now()}`
+export const DEFAULT_PROFILE_THRESHOLD = 3
+export const DEFAULT_MAX_RECOMMENDATIONS = 10
+export const DEFAULT_PROFILE_DEPTH = 200
 
-let frustrationCounter = 0
-const nextFrustrationId = (): string => `frus-${++frustrationCounter}-${Date.now()}`
+const KINDS = ['query', 'navigation', 'error', 'feedback']
+const COMPLEXITIES = ['simple', 'moderate', 'complex']
+const SENTIMENTS = ['positive', 'neutral', 'negative']
 
-let recCounter = 0
-const nextRecId = (): string => `rec-${++recCounter}-${Date.now()}`
+/** Not a text, or nothing but spaces, tabs and line ends. */
+const blank = (text: unknown): boolean => typeof text !== 'string' || /^[ \t\n\r]*$/.test(text)
+
+/** A whole number of at least 1, or the fallback. */
+const atLeastOne = (x: unknown, fallback: number): number =>
+  typeof x === 'number' && Number.isInteger(x) && x >= 1 ? x : fallback
+
+/** Why an interaction cannot be observed, or null when it can. */
+export const refusal = (i: unknown): string | null => {
+  if (i === null || typeof i !== 'object') return 'Interaction must be an object'
+  const x = i as Record<string, unknown>
+  if (blank(x.userId)) return 'Interaction must have a non-empty userId'
+  if (typeof x.kind !== 'string' || !KINDS.includes(x.kind)) return 'Interaction kind must be query, navigation, error or feedback'
+  if (typeof x.timestamp !== 'number' || !Number.isFinite(x.timestamp)) return 'Interaction timestamp must be a finite number'
+  if (x.kind === 'query' && (typeof x.complexity !== 'string' || !COMPLEXITIES.includes(x.complexity))) {
+    return 'Query complexity must be simple, moderate or complex'
+  }
+  if (x.kind === 'feedback' && (typeof x.sentiment !== 'string' || !SENTIMENTS.includes(x.sentiment))) {
+    return 'Feedback sentiment must be positive, neutral or negative'
+  }
+  return null
+}
+
+/** The different texts of a list, in the order they first come, each with how often it comes. */
+const tally = (xs: readonly string[]): Array<[string, number]> => {
+  const counts = new Map<string, number>()
+  for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1)
+  return [...counts]
+}
+
+const queriesOf = (ints: readonly Interaction[]): QueryInteraction[] =>
+  ints.filter((i): i is QueryInteraction => i.kind === 'query')
+const navsOf = (ints: readonly Interaction[]): NavigationInteraction[] =>
+  ints.filter((i): i is NavigationInteraction => i.kind === 'navigation')
+const errorsOf = (ints: readonly Interaction[]): ErrorInteraction[] =>
+  ints.filter((i): i is ErrorInteraction => i.kind === 'error')
 
 /**
- * Infer expertise level from interaction patterns.
+ * The expertise the interactions show. Whole numbers only, so that every language draws the line
+ * at the same place: errors are under a tenth of all when `errors * 10 < all`.
+ * Without a complex query nobody is advanced or expert: there is nothing to show it.
  */
-const inferExpertise = (interactions: readonly Interaction[]): ExpertiseLevel => {
-  const queries = interactions.filter((i): i is QueryInteraction => i.kind === 'query')
-  const errors = interactions.filter((i): i is ErrorInteraction => i.kind === 'error')
-
-  const complexCount = queries.filter(q => q.complexity === 'complex').length
-  const simpleCount = queries.filter(q => q.complexity === 'simple').length
-  const errorRate = interactions.length > 0 ? errors.length / interactions.length : 0
-
-  if (complexCount > simpleCount && errorRate < 0.1) return 'expert'
-  if (complexCount >= simpleCount && errorRate < 0.2) return 'advanced'
-  if (errorRate > 0.4) return 'novice'
+export const inferExpertise = (ints: readonly Interaction[]): ExpertiseLevel => {
+  const queries = queriesOf(ints)
+  const complex = queries.filter(q => q.complexity === 'complex').length
+  const simple = queries.filter(q => q.complexity === 'simple').length
+  const errors = errorsOf(ints).length
+  const all = ints.length
+  if (complex > simple && errors * 10 < all) return 'expert'
+  if (complex >= simple && complex > 0 && errors * 5 < all) return 'advanced'
+  if (errors * 5 > all * 2) return 'novice'
   return 'intermediate'
 }
 
-/**
- * Extract preferences from interaction patterns.
- */
-const extractPreferences = (interactions: readonly Interaction[]): UserPreference[] => {
+/** A destination gone to at least twice is a preference; so is the complexity asked most often. */
+export const extractPreferences = (ints: readonly Interaction[]): UserPreference[] => {
   const preferences: UserPreference[] = []
-
-  // Navigation preferences
-  const navs = interactions.filter((i): i is NavigationInteraction => i.kind === 'navigation')
-  const destinations = new Map<string, number>()
-  for (const nav of navs) {
-    destinations.set(nav.to, (destinations.get(nav.to) ?? 0) + 1)
-  }
-  for (const [dest, count] of destinations) {
+  const navs = navsOf(ints)
+  for (const [dest, count] of tally(navs.map(n => n.to))) {
     if (count >= 2) {
-      preferences.push({
-        category: 'navigation',
-        value: dest,
-        confidence: Math.min(count / navs.length, 1),
-        observedCount: count,
-      })
+      preferences.push({ category: 'navigation', value: dest, confidence: count / navs.length, observedCount: count })
     }
   }
-
-  // Query complexity preference
-  const queries = interactions.filter((i): i is QueryInteraction => i.kind === 'query')
-  if (queries.length > 0) {
-    const complexities = new Map<string, number>()
-    for (const q of queries) {
-      complexities.set(q.complexity, (complexities.get(q.complexity) ?? 0) + 1)
-    }
-    let maxComplexity = 'simple'
-    let maxCount = 0
-    for (const [c, count] of complexities) {
-      if (count > maxCount) {
-        maxComplexity = c
-        maxCount = count
-      }
-    }
-    preferences.push({
-      category: 'query-complexity',
-      value: maxComplexity,
-      confidence: maxCount / queries.length,
-      observedCount: maxCount,
-    })
+  const queries = queriesOf(ints)
+  let best: [string, number] | null = null
+  for (const entry of tally(queries.map(q => q.complexity))) {
+    // the first seen among equals
+    if (best === null || entry[1] > best[1]) best = entry
   }
-
+  if (best !== null) {
+    preferences.push({ category: 'query-complexity', value: best[0], confidence: best[1] / queries.length, observedCount: best[1] })
+  }
   return preferences
 }
 
-/**
- * Infer user goals from interaction patterns.
- */
-const inferGoals = (interactions: readonly Interaction[]): UserGoal[] => {
+/** Three different destinations make an exploring goal; two complex queries make a learning goal. */
+export const inferGoals = (ints: readonly Interaction[]): UserGoal[] => {
   const goals: UserGoal[] = []
-
-  // Navigation patterns suggest exploration goals
-  const navs = interactions.filter((i): i is NavigationInteraction => i.kind === 'navigation')
-  const uniqueDestinations = new Set(navs.map(n => n.to))
-  if (uniqueDestinations.size >= 3) {
+  const navs = navsOf(ints)
+  const destinations = tally(navs.map(n => n.to)).map(([d]) => d)
+  if (destinations.length >= 3) {
     goals.push({
-      id: nextGoalId(),
-      description: `Exploring multiple areas: ${[...uniqueDestinations].slice(0, 3).join(', ')}`,
-      progress: Math.min(uniqueDestinations.size / 5, 1),
+      id: 'goal:explore',
+      description: `Exploring multiple areas: ${destinations.slice(0, 3).join(', ')}`,
+      progress: Math.min(destinations.length, 5) / 5,
       relatedInteractions: navs.length,
     })
   }
-
-  // Complex queries suggest learning goals
-  const complexQueries = interactions.filter(
-    (i): i is QueryInteraction => i.kind === 'query' && i.complexity === 'complex',
-  )
-  if (complexQueries.length >= 2) {
+  const complex = queriesOf(ints).filter(q => q.complexity === 'complex').length
+  if (complex >= 2) {
     goals.push({
-      id: nextGoalId(),
+      id: 'goal:learn',
       description: 'Deepening understanding through complex queries',
-      progress: Math.min(complexQueries.length / 5, 1),
-      relatedInteractions: complexQueries.length,
+      progress: Math.min(complex, 5) / 5,
+      relatedInteractions: complex,
     })
   }
-
   return goals
 }
 
-/**
- * Detect user frustrations from error and feedback patterns.
- */
-const detectFrustrations = (interactions: readonly Interaction[]): UserFrustration[] => {
-  const frustrations: UserFrustration[] = []
+const latest = (xs: readonly { timestamp: number }[]): number =>
+  xs.reduce((m, x) => (x.timestamp > m ? x.timestamp : m), xs[0].timestamp)
+const earliest = (xs: readonly { timestamp: number }[]): number =>
+  xs.reduce((m, x) => (x.timestamp < m ? x.timestamp : m), xs[0].timestamp)
 
-  // Repeated errors
-  const errors = interactions.filter((i): i is ErrorInteraction => i.kind === 'error')
-  const errorTypes = new Map<string, ErrorInteraction[]>()
-  for (const e of errors) {
-    const list = errorTypes.get(e.errorType) ?? []
-    list.push(e)
-    errorTypes.set(e.errorType, list)
-  }
-  for (const [type, errs] of errorTypes) {
-    if (errs.length >= 2) {
+/** An error type seen at least twice is a frustration; so is any negative feedback. */
+export const detectFrustrations = (ints: readonly Interaction[]): UserFrustration[] => {
+  const frustrations: UserFrustration[] = []
+  const errors = errorsOf(ints)
+  for (const [type, n] of tally(errors.map(e => e.errorType))) {
+    if (n >= 2) {
       frustrations.push({
-        id: nextFrustrationId(),
-        description: `Repeated ${type} errors (${errs.length} occurrences)`,
-        severity: errs.length >= 4 ? 'high' : errs.length >= 3 ? 'medium' : 'low',
-        occurrences: errs.length,
-        lastSeen: errs[errs.length - 1].timestamp,
+        id: `frustration:error:${type}`,
+        description: `Repeated ${type} errors (${n} occurrences)`,
+        severity: n >= 4 ? 'high' : n >= 3 ? 'medium' : 'low',
+        occurrences: n,
+        lastSeen: latest(errors.filter(e => e.errorType === type)),
       })
     }
   }
-
-  // Negative feedback
-  const negFeedback = interactions.filter(
-    (i): i is FeedbackInteraction => i.kind === 'feedback' && i.sentiment === 'negative',
-  )
-  if (negFeedback.length >= 1) {
+  const negative = ints.filter((i): i is FeedbackInteraction => i.kind === 'feedback' && i.sentiment === 'negative')
+  if (negative.length >= 1) {
     frustrations.push({
-      id: nextFrustrationId(),
-      description: `Negative feedback: ${negFeedback[0].content}`,
-      severity: negFeedback.length >= 3 ? 'high' : negFeedback.length >= 2 ? 'medium' : 'low',
-      occurrences: negFeedback.length,
-      lastSeen: negFeedback[negFeedback.length - 1].timestamp,
+      id: 'frustration:feedback',
+      description: `Negative feedback: ${negative[0].content}`,
+      severity: negative.length >= 3 ? 'high' : negative.length >= 2 ? 'medium' : 'low',
+      occurrences: negative.length,
+      lastSeen: latest(negative),
     })
   }
-
   return frustrations
+}
+
+/** The profile of a user from the kept interactions, which must not be empty. */
+export const profileOf = (userId: string, ints: readonly Interaction[]): UserProfile => ({
+  userId,
+  expertise: inferExpertise(ints),
+  preferences: extractPreferences(ints),
+  goals: inferGoals(ints),
+  frustrations: detectFrustrations(ints),
+  interactionCount: ints.length,
+  firstSeen: earliest(ints),
+  lastSeen: latest(ints),
+})
+
+/** The needs the interactions point to, most certain first; equals in the order they are found. */
+export const needsOf = (userId: string, ints: readonly Interaction[]): AnticipatedNeed[] => {
+  const expertise = inferExpertise(ints)
+  const needs: AnticipatedNeed[] = []
+  if (expertise === 'novice') {
+    needs.push({
+      kind: 'guidance', userId, area: 'general', confidence: 0.9,
+      reason: 'User expertise level is novice, likely needs step-by-step guidance',
+    })
+  }
+  for (const f of detectFrustrations(ints)) {
+    if (f.severity !== 'low') {
+      needs.push({
+        kind: 'recovery', userId, area: f.description, confidence: f.severity === 'high' ? 0.9 : 0.7,
+        reason: `User frustrated by: ${f.description}`,
+      })
+    }
+  }
+  const queries = queriesOf(ints)
+  if ((expertise === 'expert' || expertise === 'advanced') && queries.filter(q => q.complexity === 'complex').length >= 2) {
+    needs.push({
+      kind: 'advanced', userId, area: 'complex-queries', confidence: 0.8,
+      reason: 'User frequently makes complex queries, may benefit from advanced tools',
+    })
+  }
+  if (expertise === 'intermediate' && queries.filter(q => q.complexity === 'simple').length >= 3) {
+    needs.push({
+      kind: 'simplification', userId, area: 'interface', confidence: 0.6,
+      reason: 'User makes many simple queries despite intermediate expertise',
+    })
+  }
+  // Array.prototype.sort is stable: equals stay in the order found
+  return needs.sort((a, b) => b.confidence - a.confidence)
+}
+
+/** The priority of a need of that confidence. */
+export const priorityOf = (confidence: number): Priority =>
+  confidence >= 0.9 ? 'critical' : confidence >= 0.7 ? 'high' : confidence >= 0.5 ? 'medium' : 'low'
+
+const TITLES: Record<AnticipatedNeed['kind'], string> = {
+  guidance: 'Provide guided onboarding',
+  simplification: 'Simplify interface for user',
+  advanced: 'Unlock advanced features',
+  recovery: 'Address user frustration',
 }
 
 // ---- Implementation -------------------------------------------------------
 
-/** Create an empathy engine for user modeling. */
+/** Create an empathy engine. */
 export const createEmpathy = (config: EmpathyConfig = {}): Empathy => {
-  const {
-    profileThreshold = 3,
-    maxRecommendations = 10,
-  } = config
+  const cfg = config === null || typeof config !== 'object' ? {} : config
+  const profileThreshold = atLeastOne(cfg.profileThreshold, DEFAULT_PROFILE_THRESHOLD)
+  const maxRecommendations = atLeastOne(cfg.maxRecommendations, DEFAULT_MAX_RECOMMENDATIONS)
+  const profileDepth = atLeastOne(cfg.profileDepth, DEFAULT_PROFILE_DEPTH)
 
+  // users in the order they were first seen; a Map keeps that order
   const userInteractions = new Map<string, Interaction[]>()
-  const userProfiles = new Map<string, UserProfile>()
-  const allNeeds: AnticipatedNeed[] = []
-  const allRecommendations: AdaptationRecommendation[] = []
   const eventHandlers = new Map<string, Array<(data: unknown) => void>>()
+  let needsAnticipated = 0
+  let recommendationsGenerated = 0
 
   const emit = <E extends EmpathyEventName>(event: E, data: EmpathyEventMap[E]): void => {
     const handlers = eventHandlers.get(event)
     if (handlers) {
       // A listener that throws does not stop the others or the call that emitted, as in the emitter
       // (level 2) and in Go; and the list is copied, so a listener that unsubscribes does not make the
-      // next one skipped. Until 29 Nov 2026 the error came out of the call, after its work was done.
+      // next one skipped.
       for (const h of [...handlers]) {
         try { h(data) } catch { /* dropped, as the emitter does without onError */ }
       }
     }
   }
 
-  const totalInteractionCount = (): number => {
-    let count = 0
-    for (const [, list] of userInteractions) {
-      count += list.length
+  /** The kept interactions of a user who has a profile; throws otherwise. */
+  const profiled = (userId: string): Interaction[] => {
+    const ints = userInteractions.get(userId)
+    if (!ints || ints.length === 0) {
+      throw new Error(`No interactions observed for user '${userId}'`)
     }
-    return count
+    if (ints.length < profileThreshold) {
+      throw new Error(`Not enough interactions for user '${userId}' (need ${profileThreshold}, have ${ints.length})`)
+    }
+    return ints
   }
 
-  const instance: Empathy = {
+  const needsFor = (userId: string): AnticipatedNeed[] => {
+    const needs = needsOf(userId, profiled(userId))
+    needsAnticipated += needs.length
+    for (const need of needs) emit('need:anticipated', { need })
+    return needs
+  }
+
+  return {
     observe(interaction: Interaction): void {
-      if (!interaction.userId || interaction.userId.length === 0) {
-        throw new Error('Interaction must have a non-empty userId')
+      const why = refusal(interaction)
+      if (why !== null) throw new Error(why)
+      // a copy: what the caller does with its object afterwards changes nothing here
+      const kept: Interaction = { ...interaction }
+      let list = userInteractions.get(kept.userId)
+      if (!list) {
+        list = []
+        userInteractions.set(kept.userId, list)
       }
-      const list = userInteractions.get(interaction.userId) ?? []
-      list.push(interaction)
-      userInteractions.set(interaction.userId, list)
-      emit('interaction:observed', { interaction })
+      list.push(kept)
+      if (list.length > profileDepth) list.splice(0, list.length - profileDepth)
+      emit('interaction:observed', { interaction: { ...kept } })
+      if (list.length >= profileThreshold) {
+        emit('profile:updated', { profile: profileOf(kept.userId, list) })
+      }
     },
 
     buildProfile(userId: string): UserProfile {
-      const ints = userInteractions.get(userId)
-      if (!ints || ints.length === 0) {
-        throw new Error(`No interactions observed for user '${userId}'`)
-      }
-      if (ints.length < profileThreshold) {
-        throw new Error(`Not enough interactions for user '${userId}' (need ${profileThreshold}, have ${ints.length})`)
-      }
-
-      const expertise = inferExpertise(ints)
-      const preferences = extractPreferences(ints)
-      const goals = inferGoals(ints)
-      const frustrations = detectFrustrations(ints)
-
-      const profile: UserProfile = {
-        userId,
-        expertise,
-        preferences,
-        goals,
-        frustrations,
-        interactionCount: ints.length,
-        firstSeen: ints[0].timestamp,
-        lastSeen: ints[ints.length - 1].timestamp,
-      }
-
-      userProfiles.set(userId, profile)
-      emit('profile:updated', { profile })
-      return profile
+      return profileOf(userId, profiled(userId))
     },
 
     anticipateNeeds(userId: string): readonly AnticipatedNeed[] {
-      const profile = userProfiles.get(userId)
-      if (!profile) {
-        throw new Error(`No profile built for user '${userId}'. Call buildProfile() first.`)
-      }
-
-      const needs: AnticipatedNeed[] = []
-
-      // Novice users need guidance
-      if (profile.expertise === 'novice') {
-        needs.push({
-          kind: 'guidance',
-          userId,
-          area: 'general',
-          confidence: 0.9,
-          reason: 'User expertise level is novice, likely needs step-by-step guidance',
-        })
-      }
-
-      // Users with frustrations need recovery
-      for (const f of profile.frustrations) {
-        if (f.severity === 'high' || f.severity === 'medium') {
-          needs.push({
-            kind: 'recovery',
-            userId,
-            area: f.description,
-            confidence: f.severity === 'high' ? 0.9 : 0.7,
-            reason: `User frustrated by: ${f.description}`,
-          })
-        }
-      }
-
-      // Expert users may need advanced features
-      if (profile.expertise === 'expert' || profile.expertise === 'advanced') {
-        const complexQueries = (userInteractions.get(userId) ?? []).filter(
-          (i): i is QueryInteraction => i.kind === 'query' && i.complexity === 'complex',
-        )
-        if (complexQueries.length >= 2) {
-          needs.push({
-            kind: 'advanced',
-            userId,
-            area: 'complex-queries',
-            confidence: 0.8,
-            reason: 'User frequently makes complex queries, may benefit from advanced tools',
-          })
-        }
-      }
-
-      // Users with simple queries may need simplification
-      const simpleQueries = (userInteractions.get(userId) ?? []).filter(
-        (i): i is QueryInteraction => i.kind === 'query' && i.complexity === 'simple',
-      )
-      if (simpleQueries.length >= 3 && profile.expertise === 'intermediate') {
-        needs.push({
-          kind: 'simplification',
-          userId,
-          area: 'interface',
-          confidence: 0.6,
-          reason: 'User makes many simple queries despite intermediate expertise',
-        })
-      }
-
-      for (const need of needs) {
-        allNeeds.push(need)
-        emit('need:anticipated', { need })
-      }
-
-      return needs
+      return needsFor(userId)
     },
 
     generateRecommendations(userId: string): readonly AdaptationRecommendation[] {
-      const profile = userProfiles.get(userId)
-      if (!profile) {
-        throw new Error(`No profile built for user '${userId}'. Call buildProfile() first.`)
-      }
-
-      const needs = instance.anticipateNeeds(userId)
-      const recs: AdaptationRecommendation[] = []
-
-      for (const need of needs) {
-        if (recs.length >= maxRecommendations) break
-
-        const priority: 'low' | 'medium' | 'high' | 'critical' =
-          need.confidence >= 0.9 ? 'critical' :
-          need.confidence >= 0.7 ? 'high' :
-          need.confidence >= 0.5 ? 'medium' : 'low'
-
-        const titleMap: Record<AnticipatedNeed['kind'], string> = {
-          guidance: 'Provide guided onboarding',
-          simplification: 'Simplify interface for user',
-          advanced: 'Unlock advanced features',
-          recovery: 'Address user frustration',
-        }
-
-        recs.push({
-          id: nextRecId(),
-          userId,
-          title: titleMap[need.kind],
-          description: need.reason,
-          priority,
-          need,
-        })
-      }
-
-      for (const rec of recs) {
-        allRecommendations.push(rec)
-        emit('recommendation:generated', { recommendation: rec })
-      }
-
+      const recs: AdaptationRecommendation[] = needsFor(userId).slice(0, maxRecommendations).map(need => ({
+        id: `rec-${++recommendationsGenerated}`,
+        userId,
+        title: TITLES[need.kind],
+        description: need.reason,
+        priority: priorityOf(need.confidence),
+        need,
+      }))
+      for (const rec of recs) emit('recommendation:generated', { recommendation: rec })
       return recs
     },
 
     profile(userId: string): UserProfile | null {
-      return userProfiles.get(userId) ?? null
+      const ints = userInteractions.get(userId)
+      return ints && ints.length >= profileThreshold ? profileOf(userId, ints) : null
     },
 
     interactions(userId: string): readonly Interaction[] {
-      return [...(userInteractions.get(userId) ?? [])]
+      return (userInteractions.get(userId) ?? []).map(i => ({ ...i }))
     },
 
     profiles(): readonly UserProfile[] {
-      return [...userProfiles.values()]
+      const all: UserProfile[] = []
+      for (const [userId, ints] of userInteractions) {
+        if (ints.length >= profileThreshold) all.push(profileOf(userId, ints))
+      }
+      // stable: users seen last at the same time stay in the order they were first seen
+      return all.sort((a, b) => b.lastSeen - a.lastSeen)
     },
 
     status(): EmpathyStatus {
+      let total = 0
+      let built = 0
+      for (const [, list] of userInteractions) {
+        total += list.length
+        if (list.length >= profileThreshold) built++
+      }
       return {
         usersTracked: userInteractions.size,
-        totalInteractions: totalInteractionCount(),
-        profilesBuilt: userProfiles.size,
-        needsAnticipated: allNeeds.length,
-        recommendationsGenerated: allRecommendations.length,
+        totalInteractions: total,
+        profilesBuilt: built,
+        needsAnticipated,
+        recommendationsGenerated,
       }
     },
 
@@ -561,24 +492,22 @@ export const createEmpathy = (config: EmpathyConfig = {}): Empathy => {
       if (!eventHandlers.has(event)) {
         eventHandlers.set(event, [])
       }
-      const handlers = eventHandlers.get(event)!
-      // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes it and no other, and a second call does nothing. Until 29 Nov 2026 it removed the first entry holding the same function: with one function subscribed twice, unsubscribing one twice removed both.
+      // Each subscription is its own entry, as in the emitter (level 2), so its unsubscribe removes
+      // it and no other, and a second call does nothing.
       const entry = (data: unknown) => (fn as (data: unknown) => void)(data)
-      handlers.push(entry)
+      eventHandlers.get(event)!.push(entry)
       return () => {
-        const idx = handlers.indexOf(entry)
-        if (idx !== -1) handlers.splice(idx, 1)
+        const handlers = eventHandlers.get(event)
+        const idx = handlers ? handlers.indexOf(entry) : -1
+        if (idx !== -1) handlers!.splice(idx, 1)
       }
     },
 
     destroy(): void {
       userInteractions.clear()
-      userProfiles.clear()
-      allNeeds.length = 0
-      allRecommendations.length = 0
       eventHandlers.clear()
+      needsAnticipated = 0
+      recommendationsGenerated = 0
     },
   }
-
-  return instance
 }
