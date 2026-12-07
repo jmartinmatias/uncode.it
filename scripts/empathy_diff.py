@@ -10,9 +10,14 @@ of them; the profiles come the user seen last first) are about `Uncode.L10.emOf`
 interpreter (proofs/lean/diff/EmpathyDiff.lean), beside the empathy in Python, TypeScript and Go,
 on random runs (several users mixed, times out of order and equal, more interactions than the
 depth, users below the threshold, interactions that must be refused) and compares every answer.
-Not a proof that the code is right: a check that they agree.
+The Rust and lunna empathies are models of these rules (pure functions; users, destinations and
+error types are numbers, as in the Lean model): they answer every part of every case from the
+interactions that are well formed. That an interaction that is not well formed (no user, a kind,
+a complexity or a sentiment that does not exist, a time that is no number) is refused is left out
+for them: a model is given numbers and has nothing to refuse, and the Lean definitions are not
+given these either. Not a proof that the code is right: a check that they agree.
 
-    python3 scripts/empathy_diff.py [cases] [seed]   needs lean on PATH; node and go when present
+    python3 scripts/empathy_diff.py [cases] [seed]   needs lean on PATH; node, go and cargo when present
 """
 import importlib.util
 import os
@@ -20,7 +25,7 @@ import random
 import shutil
 import sys
 
-from diff_common import lean_rows, run_json
+from diff_common import lean_rows, run_json, rust_example
 
 ROOT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
 CX = ["simple", "moderate", "complex"]
@@ -154,6 +159,58 @@ def run_python(cases, em=None):
     return out
 
 
+def run_models(cases):
+    """The Rust and lunna empathies are models: every answer is a function of the well formed
+    interactions, which are all they are given (as the Lean driver)."""
+    out = {}
+    if shutil.which("cargo"):
+        text = rust_example("uncode-level10", "empathy_diff", "".join(lean_line(c) + "\n" for c in cases))
+        out["rust (model)"] = text.split("\n")[:len(cases)]
+    spec = importlib.util.spec_from_file_location("lunna_empathy", os.path.join(ROOT, "implementations", "lunna", "lunna.py"))
+    lunna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lunna)
+    sys.setrecursionlimit(100000)
+    env = lunna.load(os.path.join(ROOT, "implementations", "lunna", "level-10", "empathy.lunna")).env
+
+    def fn(name, *args):
+        lunna.STEPS[0] = 0
+        return lunna.call(lunna.lookup(env, name, 0), list(args))
+
+    def millionths(n, d):
+        return (2 * n * 1000000 + d) // (2 * d) if d else 0   # as Lean divides by nothing
+
+    def src(t):
+        return "fb" if t is None else "e%d" % t
+    rows = []
+    for c in cases:
+        # in the lunna model the value of a feedback is 1 when it is negative
+        obs = tuple({"i": {"k": k, "ts": ts, "v": (1 if v == 2 else 0) if k == "f" else v}, "u": u}
+                    for u, ts, k, v in c["obs"] if k != "x")
+        parts = []
+        for u in fn("users", obs):
+            xs = fn("of", c["depth"], obs, u)
+            head = "%d k%d" % (u, len(xs))
+            if len(xs) < c["th"]:
+                parts.append(head)
+                continue
+            navs, q, cx = len(fn("dests", xs)), fn("queries", xs), fn("cx_pref", xs)
+            parts.append(" ".join([
+                head,
+                "x%d" % fn("expertise", xs),
+                "t%d-%d" % (fn("first_seen", xs), fn("last_seen", xs)),
+                "p" + (",".join("%d:%d:%d" % (x["d"], x["n"], millionths(x["n"], navs)) for x in fn("nav_prefs", xs)) or "-"),
+                "c" + ("-" if cx is None else "%d:%d:%d" % (cx, fn("count", q, cx), millionths(fn("count", q, cx), len(q)))),
+                "g" + (",".join("%s:%d:%d" % ("l" if g["learn"] else "e", g["progress"], g["related"]) for g in fn("goals", xs)) or "-"),
+                "f" + (",".join("%s:%d:%d:%d" % (src(f["src"]), f["n"], f["sev"], f["last"]) for f in fn("frustrations", xs)) or "-"),
+                "n" + (",".join("%d:%d" % (n["kind"], n["conf"]) + ("" if n["fr"] is None else ":" + src(n["fr"]["src"]))
+                                for n in fn("needs", xs)) or "-"),
+                "r" + (".".join(str(fn("priority", n["conf"])) for n in fn("recs", c["cap"], xs)) or "-"),
+            ]))
+        rows.append((" | ".join(parts) or "-") + " ; O " + (".".join(map(str, fn("profiles", c["depth"], c["th"], obs))) or "-"))
+    out["lunna (model)"] = rows
+    return out
+
+
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 800
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 20261207)
@@ -164,6 +221,7 @@ def main():
         langs["typescript"] = run_json(["npx", "tsx", os.path.join(ROOT, "scripts", "empathy_diff_ts.ts")], ROOT, cases)
     if shutil.which("go"):
         langs["go"] = run_json(["go", "run", "."], os.path.join(ROOT, "scripts", "empathy_diff_go"), cases)
+    langs.update(run_models(cases))
     bad = 0
     seen = sum(sum(1 for o in c["obs"] if o[2] != "x") for c in cases)
     turned = sum(sum(1 for o in c["obs"] if o[2] == "x") for c in cases)
@@ -173,8 +231,11 @@ def main():
     for lang, got in langs.items():
         diffs = [i for i in range(n) if got[i] != lean[i]]
         bad += len(diffs)
-        print("%-10s %d of %d cases agree with the Lean definition (%d interactions, %d more refused, %d profiles, %d needs)"
-              % (lang, n - len(diffs), n, seen, turned, profiles, needs))
+        model = lang.endswith("(model)")
+        print("%-14s %d of %d cases agree with the Lean definition (%d interactions, %s, %d profiles, %d needs)"
+              % (lang, n - len(diffs), n, seen,
+                 "the %d to refuse left out: a model has nothing to refuse" % turned if model else "%d more refused" % turned,
+                 profiles, needs))
         for i in diffs[:4]:
             print("   case:", lean_line(cases[i]))
             print("   lean:", lean[i])
