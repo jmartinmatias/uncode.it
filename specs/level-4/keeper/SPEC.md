@@ -378,6 +378,37 @@ computes ten carry records again: 1.3 s for the eleven files, against 0.33 s for
 - **Nothing removes or packs older files.** They are needed to check the log.
 - **One limit per log**, counted in records, not bytes.
 
+### TypeScript (phase 2, 7 Dec 2026)
+The TypeScript keeper, the TypeScript gate and the TypeScript checker (`verify/verify.ts`) have
+this section since phase 2. Where a sentence above says "Python only" or "TypeScript ... refuse",
+this paragraph is the newer one for TypeScript; Go is as described above until its own port.
+
+- The names: `init(path, limit?)`, `openLog(path, limit?)`, `setLimit(path, limit)` (`null` takes
+  it away), `parts(path)`, `load(path, rolled = false)`, `save(path, log, limit?)`,
+  `update(path, change, waitMs?, rules?)`, `count(log)`; in the gate `carried(log)` and
+  `carryState(rules, log)`. `DEFAULT_LIMIT` is `null`: not switched on, as in Python.
+- The same steps at the same times give the same files in Python and TypeScript, byte for byte,
+  and each keeper goes on from a log the other rolled. Tested by letting the two take turns on one
+  log, three calls each, and comparing every file with the files one keeper alone writes
+  (`implementations/typescript/level-4/keeper/rollover.cases.ts`).
+- The TypeScript checker follows the links, computes every carry record again, and refuses what
+  the Python checker refuses, in the same words; `verify/selftest.py` holds both to that.
+- **A count is a whole number as written.** The limit of a file, and `file` and `records` of a
+  carry record, are taken only when written as whole numbers: `2`, not `2.0` or `2e0`, though
+  both seal alike. Python refuses the other spellings by the kind of the number. JavaScript has
+  one kind of number, so the TypeScript keeper asks the text of the file (`parse` and `whole` in
+  the keeper; the checker uses them too): "does not hold a log" for the carry record, "cannot
+  read a log from" for the limit, as in Python. The same numbers anywhere else, in `data` also
+  under these names, are read as they always were. Passed to `init` or `setLimit` in a program,
+  2.0 is 2 in JavaScript and is taken.
+- Two things differ, both from the language and neither chosen:
+  1. A JavaScript object gives names that look like whole numbers first. A rule named `"7"`
+     stands first under `finished` in a file TypeScript writes, and where it first came in one
+     Python writes. The stamps are the same and each keeper reads and checks the other's file;
+     the order of those names in the file differs. The same was already true of such names in `data`.
+  2. The sentence of the refusal names the call of the language: `load(path, true)`.
+- Not ported: the command (`init --limit`), which only Python has.
+
 ### Rules proved (7 Dec 2026)
 Proved in Lean on a model (`keeper_roll_*` in `proofs/lean/Uncode/Level4.lean`); the code is
 tested against these rules, not proved. The model: requests are numbers; the gate keeps for each

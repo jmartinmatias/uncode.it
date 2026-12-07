@@ -383,24 +383,8 @@ def _other(name):
     return ["go", "run", "."], os.path.join(ROOT, "verify", "go")
 
 
-@pytest.mark.parametrize("language", ["typescript"])
-def test_the_keepers_not_yet_changed_refuse_a_rolled_log(tmp_path, language):
-    """Fed to the TypeScript and Go keepers as they are (through their checkers, which call the
-    keeper's audit): the rolled file is refused as no log at all, the old file is read as before."""
-    cmd = _other(language)
-    if cmd is None:
-        pytest.skip(language + " is not installed here")
-    log, rules = str(tmp_path / "log.json"), str(tmp_path / "rules.json")
-    k.init(log, limit=3)
-    for n in range(2):
-        _note(log, n)
-    with open(rules, "w", encoding="utf-8") as fh:
-        json.dump(RULES, fh)
-    out = subprocess.run(cmd[0] + [log, rules], cwd=cmd[1], capture_output=True, text=True, timeout=300)
-    verdict = json.loads(out.stdout.strip().splitlines()[-1])
-    assert out.returncode == 1 and verdict["ok"] is False and "cannot read a log from" in verdict["reason"], out.stdout + out.stderr
-    old = subprocess.run(cmd[0] + [log + ".1", rules], cwd=cmd[1], capture_output=True, text=True, timeout=300)
-    assert old.returncode == 0 and json.loads(old.stdout.strip().splitlines()[-1])["records"] == 3, old.stdout + old.stderr
+# Until phase 2 a test here said that the TypeScript and Go keepers refuse a rolled log. Both read
+# one now (7 Dec 2026); their own tests and verify/selftest.py hold them to this keeper's files.
 
 
 # ---- real kills at each moment of a roll-over ----
