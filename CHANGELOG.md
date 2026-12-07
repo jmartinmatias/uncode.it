@@ -8,13 +8,13 @@ Anything marked **chosen** may differ from what a caller relied on; `reports/cho
 
 On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.
 
-61 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), and level 9 (philosopher, synthesizer, transcender): 31 faults fixed, 17 behaviours chosen where the spec was silent,
-8 parts added, 5 spec statements corrected.
+112 changes since release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits), level 9 (philosopher, synthesizer, transcender) and level 10 (mirror, empathy, narrative): 55 faults fixed, 35 behaviours chosen where the spec was silent,
+14 parts added, 8 spec statements corrected.
 
 ### Not in this release
 
 - Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.
-- Decision 11, what is left: level 10 does not match its spec; the spec is to be rewritten to the code and the clear parts proved. Levels 8 and 9 are done (rows 533 to 593).
+- Decision 11 is done: levels 8, 9 and 10 have one design each, specs written to the code and the clear rules proved (rows 533 to 644). The files under `implementations/reasoning/level-10/` still describe the earlier ideas of mirror and narrative.
 - Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.
 - Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.
 - Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.
@@ -99,6 +99,65 @@ On `main` or a branch, in no package yet. Levels 8 and above are in no package i
 - chosen (TypeScript): A threshold that was not a number silently mapped nothing. [560]
 - chosen (Python, TypeScript, Go): The three cut a text into words differently. [561]
 - spec corrected (spec): SPEC.md described a fourth design: promises, universal patterns, confidence, transcriptions, `specDetail`. [562]
+
+### Level 10
+
+**empathy**
+- fixed (TypeScript): Needs came unsorted, so a cap kept the first found, not the most certain. [610]
+- fixed (TypeScript): A stored profile went stale as new interactions came in. [611]
+- fixed (TypeScript): The profile handed out was the engine's own object, so a caller could change it. [612]
+- chosen (TypeScript): A user who had asked nothing was rated advanced. [613]
+- chosen (TypeScript): Ids of goals, frustrations and recommendations came from counters shared by all engines and from the clock. [614]
+- added (TypeScript): Interactions were kept without bound. `profileDepth` (200) is new; the newest are kept. [615]
+- fixed (TypeScript): `profiles()` came in the order the profiles were built. [616]
+- chosen (TypeScript): First seen and last seen, of a user and of a frustration, were the first and last to arrive, not the earliest and latest times. [617]
+- chosen (TypeScript): A blank user id, an unknown kind, complexity or sentiment, and a time that was no number were accepted. [618]
+- chosen (TypeScript): The caller's object was kept as it was, so a later change by the caller changed the history. [619]
+- chosen (TypeScript): `maxRecommendations` 0 gave none and a value that was no number gave all. [620]
+- fixed (TypeScript): `profile:updated` was announced only by a `buildProfile` called by hand; the spec says `observe` announces it. [621]
+- added (TypeScript): Every need and recommendation ever made was kept in memory. [622]
+- added (Python, Go): Python (one user fed with signals set by hand) and Go (agent viewpoints and conflicts) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 34 tests replaced by 52 and Go's 23 by 25. [623]
+- chosen (Python, TypeScript, Go): Choices where the spec said nothing, all written in the spec: no profile below the threshold, and `anticipate` then refuses; `destroy` leaves the engine usable and a second one does nothing; the lines between the levels of expertise are in whole numbers, so ... [624]
+- spec corrected (spec): SPEC.md asked for decay, expertise by topic, `adapt(system)`, promises and a `destroy` that throws; no language had them. [625]
+
+**mirror**
+- fixed (TypeScript): Every `detectBiases` and `findBlindSpots` added its findings again, so the lists and the events doubled on each call. [594]
+- fixed (TypeScript): A bias needed 2 decisions whatever `biasThreshold` said. [595]
+- fixed (TypeScript): Only the first pattern of a kind was reported. [596]
+- fixed (TypeScript): The recency check looked only at the evidence of the first of the last three decisions, so evidence shared by the last two was missed, and a duplicate was listed twice. [597]
+- fixed (TypeScript): A traced decision held the caller's own lists, so it could be changed afterwards. [598]
+- fixed (TypeScript): An outcome that was no text was accepted and every later detection threw; a confidence that was no number was accepted. [599]
+- fixed (TypeScript): `lastConsidered` was the time of the last early decision, not of the last decision that had the topic. [600]
+- fixed (TypeScript): The same untested assumption was listed once for every step, and an alternative that was later chosen stayed listed for ever. [601]
+- chosen (Python, TypeScript, Go): Blind spots came in no stated order. They come most severe first: assumed, unexplored, neglected. [602]
+- chosen (TypeScript): A second `attach` silently replaced the system and mixed the decisions of the two. [603]
+- chosen (TypeScript): `maxJournalEntries` of 0 or less emptied the journal and a value that was no number left it without bound; `biasThreshold` 1 flagged everything. [604]
+- chosen (TypeScript): Ids came from counters shared by all mirrors plus the clock. [605]
+- chosen (TypeScript): A journal entry held the last five of the piled-up lists. [606]
+- chosen (TypeScript): Biases and blind spots handed out could be written to by the caller. [607]
+- added (Python, TypeScript, Go): Python (a register of capabilities and limitations) and Go (declared intents against observed actions) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 31 tests replaced by 24 and Go's 24 by 28. [608]
+- spec corrected (spec): SPEC.md described a fourth design: wrapping `decide`, detach, reflect, selfModelAccuracy, strengths from 0 to 1, a journal entry for each decision. [609]
+
+**narrative**
+- fixed (TypeScript): Chapters were cut every 10 events, not where the story turns. [626]
+- fixed (TypeScript): `chapters()` was stale after a chronicle, and a report counted 0 chapters unless `formChapters` had been called. [627]
+- fixed (TypeScript): Chapter ids changed on every call. They are `ch-N` by place. [628]
+- fixed (TypeScript): `maxEventsPerChapter` of 0 looped for ever, and a negative value or one that was no number threw. [629]
+- fixed (TypeScript): Each `detectDrift` counted the same drift again: 3 after three calls. [630]
+- fixed (TypeScript): One event could be put on an arc any number of times. [631]
+- fixed (TypeScript): Words were cut at spaces only, so `Fast, reliable database.` drifted from `fast database`, and a repeated word counted each time. [632]
+- fixed (TypeScript): An arc wholly off its mission did not drift before it had 3 events, and any shift event on an arc was a "sudden drift" even when on mission. [633]
+- fixed (TypeScript): Coherence was rounded, so 199 aligned events of 200 gave 1. [634]
+- fixed (TypeScript): A period with no event, and a period that was no number, reported `High value delivery`. [635]
+- fixed (TypeScript): `completeArc` closed an arc a second time and announced it, and `driftsDetected` in a report was every detection ever made. [636]
+- chosen (TypeScript): A blank id or title, an unknown kind and a time that was no number were accepted. [637]
+- chosen (TypeScript): The caller's object was the history, so changing its id freed the id for another event. [638]
+- chosen (TypeScript): The progress of an arc rose with every call, by a step that depended on unrelated events. [639]
+- added (Python, TypeScript, Go): The status `abandoned` could not be reached. [640]
+- chosen (TypeScript): Ids came from counters shared by all narratives. [641]
+- chosen (Python): In the new code a whole-number time too large for a float raised OverflowError. [642]
+- added (Python, Go): Python (chapters opened by hand, turning points, tension by the clock) and Go (episodes from sources, themes, one arc for each domain) were other bricks under this name; both are rewritten wholly to the TypeScript design, Python's 27 tests replaced by 70 and ... [643]
+- spec corrected (spec): SPEC.md described a fourth design: one arc, coherence as a cosine, stakeholders, promises. [644]
 
 ## 0.1.1 (2026-12-06)
 
