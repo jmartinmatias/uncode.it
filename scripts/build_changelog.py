@@ -19,13 +19,16 @@ CLASS = {"A": "fixed", "B": "chosen", "C": "added", "L": "spec corrected"}
 # The releases, newest first: version, date, first row, last row (None: to the end), what came before.
 # For the next one: close the newest with its last row and add a line above it.
 RELEASES = [
-    ("0.1.1", "2026-12-06", 503, None, "the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices)"),
+    ("Unreleased", "", 533, None, "release 0.1.1: level 8 finished on 7 Dec 2026 (discoverer, and the governor's rules, conflicts and audits)"),
+    ("0.1.1", "2026-12-06", 503, 532, "the deeper review of 6 Dec 2026 (security, the keeper's lock and write path, the 118 choices)"),
     ("0.1.0", "2026-11-30", FIRST, 502, "25 Nov 2026 (commit 508a12c)"),
 ]
 # What is known and not done in the newest release. Edit here.
 STILL_OPEN = [
     "Decision 2, the long log: a keeper that continues in a new file once its log is long (choice B). Not started; it adds to the keeper and its three checkers and changes nothing that works today.",
-    "Decision 11: discoverer, the rest of governor, and levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Not started; no code changes.",
+    "Decision 11, what is left: levels 9 and 10 do not match their specs; the specs are to be rewritten to the code and the clear parts proved. Level 8 is done (rows 533 to 550).",
+    "Governor: each language keeps a part of its own beside the common one (TypeScript: factories, weights, detected conflicts, structural audit; Go: policies and actions; Python: impact). Those parts are described in the spec and neither proved nor compared.",
+    "Governor, seen and left: TypeScript's `status().audits` stops at 50; Go's `PolicyRequireTag` is checked by nothing and `Approve` and `Promote` keep nothing; Python's `auto_deprecate_on_cascade` and `conflict_resolution_strategy` are read by nothing; rule audit reports are kept without limit.",
     "Decision 4, held for the owner: the recommended default was to make Python's `Nothing` count as true again. That undoes row 208, which was made to match row 199 (`Err` counts as false), the owner's own earlier word, and brings back `if cache.get(key):` reading a miss as a hit. Not applied without a second yes. The review of 6 Dec also recommends leaving it as it is.",
     "Gate: a request is not signed, so with keys the gate proves who approved and not who asked (row 514 states it; the code is unchanged). Signing requests changes the log format and needs the owner's word.",
     "Gate: a later passing check replaces an earlier failed one (row 514 states it; unchanged).",
@@ -86,10 +89,13 @@ def changelog(rs):
         mine = [r for r in rs if r["n"] >= first and (last is None or r["n"] <= last)]
         counts = {c: sum(r["class"] == c for r in mine) for c in CLASS}
         before = RELEASES[i + 1][0] if i + 1 < len(RELEASES) else "0.0.1"
-        out += [f"## {version} ({date})", "",
-                f"Packages: `@uncode/core` {version} (TypeScript) and `uncode` {version} (Python), built in `packages/`; the Go and Rust code is",
-                f"used from the repository at branch `release-{version}`. The version before was {before}.", "",
-                f"{len(mine)} changes since {since}: {counts['A']} faults fixed, {counts['B']} behaviours chosen where the spec was silent,",
+        if version == "Unreleased":
+            out += ["## Unreleased", "", "On `main` or a branch, in no package yet. Levels 8 and above are in no package in any case.", ""]
+        else:
+            out += [f"## {version} ({date})", "",
+                    f"Packages: `@uncode/core` {version} (TypeScript) and `uncode` {version} (Python), built in `packages/`; the Go and Rust code is",
+                    f"used from the repository at branch `release-{version}` (tag `v{version}`). The version before was {before}.", ""]
+        out += [f"{len(mine)} changes since {since}: {counts['A']} faults fixed, {counts['B']} behaviours chosen where the spec was silent,",
                 f"{counts['C']} parts added, {counts['L']} spec statements corrected.", ""]
         if i == 0:
             out += ["### Not in this release", ""] + ["- " + line for line in STILL_OPEN] + [""]

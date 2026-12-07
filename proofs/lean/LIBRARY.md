@@ -1,6 +1,6 @@
 # Uncode: a Lean library of small, proved models of software bricks
 
-`Uncode` is a Lean 4 library. It holds 596 definitions and 1000 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
+`Uncode` is a Lean 4 library. It holds 631 definitions and 1049 theorems: small models of common building blocks, from the smallest (compose, retry, timeout, result, option, a circuit breaker) up to the ones an agent runs on (a tamper-evident log, an approval gate, a queue, a worker, a log kept in a file, a toolbox, a workflow that survives a restart) and the rules proved about them. It needs nothing but Lean itself: no Mathlib, no other package.
 
 ## What it is for
 
@@ -2272,9 +2272,9 @@ Theorems:
 - `genesis_status`: The status adds up the spawned analyses: a spawn adds its subsystems and its gaps.
 - Without a sentence (the name says it, or it is a helper step): `gn_nodup_eraseDups`
 
-## Level 8: observer and the governor's cascade
+## Level 8: all 3 bricks
 
-`import Uncode.Level8`, namespace `Uncode.L8`. 15 definitions, 20 theorems.
+`import Uncode.Level8`, namespace `Uncode.L8`. 50 definitions, 69 theorems.
 
 
 ### observer: a pattern is a pair that enough contexts compose from, most frequent first; merge
@@ -2304,6 +2304,41 @@ Theorems:
 - `observer_no_outlier_when_equal`: When every score is the same there is no outlier.
 - Without a sentence (the name says it, or it is a helper step): `ob_insert_mem`, `ob_fold_mem`, `ob_insert_sorted`, `ob_fold_sorted`, `ob_sum_shift`, `ob_sq_shift`, `ob_rep_sum`, `ob_rep_sq`
 
+### discoverer: a gap is a pattern nothing is dedicated to; one proposal for each gap; a decided
+
+
+Definitions:
+
+- `DsPrim`: A primitive as the discoverer sees it: its name, its level and what it composes from.
+- `dsOb`: The same primitives as the observer's contexts.
+- `dsFreq`: How many primitives compose from both `a` and `b`.
+- `dsCovered`: Whether some primitive composes from `a` and `b` and from nothing else.
+- `dsTaken`: Whether a primitive of that name is there.
+- `dsGaps`: The gaps: the patterns nothing is dedicated to and whose joined name is free.
+- `dsLevel`: The level suggested for a gap: one above the highest primitive named `a` or `b`, 1 when none is.
+- `DsStatus`: Where a proposal is: a draft, or decided by a council.
+- `DsProp`: A proposal: the gap it is for, and where it is.
+- `dsPropose`: Propose: a draft for each gap that has no proposal yet, after the proposals there are.
+- `dsSubmit`: Submit the proposal at place `i` with a council's verdict: a draft becomes accepted or rejected; anything else, or no such proposal, changes nothing (the code refuses).
+
+Theorems:
+
+- `discoverer_gap_exact`: A gap is exactly a pair of two different names, the smaller first, that at least `th` primitives compose from, that no primitive composes from alone, and whose joined name no primitive has.
+- `discoverer_gaps_ranked`: The gaps come most frequent first.
+- `discoverer_covered_is_no_gap`: A pair that some primitive composes from, and from nothing else, is not a gap, however often the pair is seen.
+- `discoverer_taken_name_is_no_gap`: A pair whose joined name a primitive already has is not a gap.
+- `discoverer_level_is_above`: The suggested level is above every primitive that has one of the two names.
+- `discoverer_level_of_unknown`: With no primitive of either name the suggested level is 1.
+- `discoverer_propose_adds_drafts`: Proposing leaves every proposal there is as it was, and adds only drafts, for gaps.
+- `discoverer_every_gap_proposed`: After proposing, every gap has a proposal.
+- `discoverer_one_proposal_per_gap`: No gap gets two proposals, however often the discoverer proposes.
+- `discoverer_submit_keeps_pairs`: Submitting never adds, removes or renames a proposal.
+- `discoverer_submit_decides`: A draft that is submitted is accepted when the verdict is yes and rejected when it is no.
+- `discoverer_decided_is_final`: A proposal that is not a draft is never changed by a submit: accepted and rejected are final, and a second submit of the same proposal does nothing.
+- `discoverer_submit_touches_one`: A submit changes no proposal but the one it names.
+- `discoverer_status_adds_up`: The status adds up: every proposal is a draft, accepted or rejected, exactly one of them.
+- Without a sentence (the name says it, or it is a helper step): `ds_freq`, `ds_foldl_max_ge`, `ds_propose_spec`
+
 ### governor: a change reaches exactly what a path of dependents reaches within the depth, at its
 
 
@@ -2314,6 +2349,30 @@ Definitions:
 - `gvSeen`: What a change to `root` reaches in at most `k` steps (`root` itself at 0 steps).
 - `GvReach`: `m` is reached in exactly `k` steps along "is composed from by".
 - `gvCascade`: The cascade of a change to `root` within `depth` steps: each primitive it reaches, other than `root`, with the fewest steps it takes.
+- `GvStatus`: Where a governance rule is in its life.
+- `GvRule`: A governance rule: its id, its version, its state, and its check, as whether a primitive breaks it.
+- `GvConflict`: A registered conflict: its id and whether it is resolved.
+- `GvState`: What a governor keeps: its rules and its conflicts, each in the order they were made, and how many audits it has run.
+- `gvEmpty`: A new governor.
+- `gvFind`: The rule with this id.
+- `gvMark`: Move the active rule with this id to another state.
+- `gvAdd`: Add a rule: active, version 1, the next id.
+- `gvEvolve`: Evolve an active rule: it becomes superseded, and a new active rule with the next id and the next version is made.
+- `gvDeprecate`: Deprecate an active rule.
+- `gvRegister`: Register a conflict between at least two different primitives: unresolved, the next id.
+- `gvResolve`: Resolve an unresolved conflict.
+- `gvActive`: The active rules, in the order they were made.
+- `gvFindings`: What an audit finds: each active rule a primitive breaks, with that primitive; primitive by primitive and, for each, rule by rule.
+- `gvPassed`: How many checks of an audit passed.
+- `gvAudit`: An audit is counted; it changes no rule and no conflict.
+- `GvOp`: What can be asked of a governor.
+- `gvTry`: One operation: the new state, or nothing when it is refused.
+- `gvStep`: One operation; a refused one changes nothing.
+- `gvRun`: Operations one after the other.
+- `gvHeard`: What an operation announces: nothing when it is refused; an audit announces itself, then each finding.
+- `gvCount`: How many rules are in a state.
+- `GvIds`: The ids are 1, 2, 3 and so on, in the order the rules were made.
+- `GvDone`: Whether the conflict with this id is there and resolved.
 
 Theorems:
 
@@ -2321,4 +2380,20 @@ Theorems:
 - `governor_cascade_exact`: A primitive is in the cascade exactly when it is not the changed one and a path of at most `depth` steps reaches it; its distance is the fewest steps of any such path.
 - `governor_root_not_affected`: The changed primitive is never in its own cascade, even when the graph loops back to it.
 - `governor_cascade_monotone`: A deeper look never loses what a shallower one found, and finds it at the same distance.
-- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`
+- `governor_inactive_for_good`: A rule that is deprecated or superseded is there for good, exactly as it is: nothing done afterwards makes it active again, or changes it at all.
+- `governor_audit_exact`: An audit finds a rule with a primitive exactly when the primitive is one it was given and an active rule with that id fails on it.
+- `governor_audit_counts`: In an audit every active rule is checked on every primitive: the checks that passed and the findings together are the primitives times the active rules.
+- `governor_ids_in_order`: Whatever a new governor is asked, the ids of its rules are 1, 2, 3 and so on in the order the rules were made: no two rules share an id.
+- `governor_inactive_never_applied`: A rule that is deprecated or superseded is not applied by an audit: no finding carries its id.
+- `governor_evolve_next_version`: Evolving succeeds only on an active rule.
+- `governor_add_counts`: Adding a rule makes one more rule and one more active rule.
+- `governor_evolve_counts`: Evolving a rule makes one more rule and leaves the number of active rules as it was: one version takes the place of the other.
+- `governor_deprecate_counts`: Deprecating a rule leaves the number of rules as it was and makes one active rule fewer.
+- `governor_status_rules_add_up`: The counts of a status add up: every rule is active, deprecated or superseded, and only one of the three.
+- `governor_status_conflicts_add_up`: The resolved conflicts and the unresolved ones together are all the conflicts.
+- `governor_audits_counted`: The audits a status counts are the audits that were asked for: nothing else changes the count.
+- `governor_resolve_final`: Resolving a conflict is final: once it has been resolved, whatever is done afterwards, resolving it again is refused.
+- `governor_refused_changes_nothing`: An operation that is refused changes nothing.
+- `governor_refused_is_silent`: An operation that is refused announces nothing.
+- `governor_audit_announces`: An audit announces itself once, then each of its findings once.
+- Without a sentence (the name says it, or it is a helper step): `gv_mem_dependents`, `gv_mark_keeps`, `gv_try_keeps`, `gv_split`, `gv_mark_ids`, `gv_mark_length`, `gv_range_snoc`, `gv_try_ids`, `gv_run_ids`, `gv_inj`, `gv_ids_nodup`, `gv_find_some`, `gv_mark_none`, `gv_mark_count`, `gv_resolve_fun`, `gv_try_done`, `gv_run_done`
