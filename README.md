@@ -72,12 +72,37 @@ the asker approves it. The start is noted before the act, and by default a reque
 after a crash is never acted on again: a person looks at it. And it is written to
 a log that anyone can check again without trusting the machine that wrote it.
 
-| If you build | Use | Read |
-|---|---|---|
-| an agent that calls tools | toolbox on a keeper log: every call allowed by a rule, approved where needed, done once | [use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate) |
-| a workflow that must survive a kill | kept-machine: the state is in the same log as the effects | [use case 2](catalog/use-cases.md#2-a-workflow-that-is-where-it-was-after-a-restart) |
-| anything whose actions must be checkable later | `verify/`: three separate programs re-check a log from two files | [use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you) |
-| calls to models and tools that fail in known ways | retry, timeout, fallback, circuit-breaker: the decision rules proved, with time as a number | [use case 4](catalog/use-cases.md#4-calls-to-models-and-tools-that-fail-in-known-ways) |
+**1. An agent that pays, sends or publishes.**
+An agent decides at three in the morning to pay an invoice. With the toolbox, the payment tool runs
+only if its rule allows it, and where the rule says so, only after a person other than the asker has
+approved. The start is noted before the payment is tried. If the machine dies in between, the agent
+does not pay again by itself: a person looks at it.
+Start from `examples/agent-harness/`. Stops at: the log records what was asked, allowed and noted,
+not what happened at the bank; a request is not signed, so the log proves who approved, not who
+asked. [Use case 1](catalog/use-cases.md#1-every-tool-call-goes-through-a-gate).
+
+**2. A job of several steps that is killed halfway.**
+A release bot has built and tested a version and is killed before it publishes. With kept-machine
+the only state is the log, so a new process finds the job at the step where the last one left it,
+and a step that already had an effect is not repeated by itself.
+Start from `examples/release-bot/`, whose test kills the bot at random moments and runs two bots on
+one log. Stops at: one writer at a time, one file on one machine or a shared folder, no server.
+[Use case 2](catalog/use-cases.md#2-a-workflow-that-is-where-it-was-after-a-restart).
+
+**3. An auditor who does not trust your program.**
+You hand over two files, the log and the rules, and one stamp. `verify/verify.sh` checks the log
+again with three separate programs (Python, TypeScript, Go) that must agree, with no access to your
+machine, your keys or your code. A changed, removed or reordered entry shows.
+Stops at: it checks the records, not the outside world; it rests on nobody finding two records with
+the same SHA-256 stamp; the rules file and the stamp must reach the auditor by a route you do not
+control. [Use case 3](catalog/use-cases.md#3-a-log-someone-else-can-check-without-trusting-you).
+
+**4. A call to a model or an API that times out.**
+A model call fails or is rate limited. retry, timeout, fallback and circuit-breaker give stated
+answers: how many attempts, which error comes out, how long is waited in total, the same in
+TypeScript, Python and Go. One import, no log, no keys: the cheapest case to adopt.
+Stops at: in the proofs time is a number, not a clock.
+[Use case 4](catalog/use-cases.md#4-calls-to-models-and-tools-that-fail-in-known-ways).
 
 [catalog/use-cases.md](catalog/use-cases.md) gives each case with what is proved, what is only
 tested and where it stops, and the order to adopt them in.

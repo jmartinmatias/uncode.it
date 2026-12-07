@@ -55,8 +55,8 @@ is recorded as a single move of the workflow.
 **Start from.** `examples/release-bot/`: a bot that ships a version, with a publish that needs a
 signed approval. Its test kills it at random moments and runs two bots on one log.
 
-**Where it stops.** The log grows without bound; a keeper that continues in a new file once its log
-is long is decided and not built.
+**Where it stops.** A long log can continue in a new file, but only when a limit is set: the limit
+is off by default. One writer at a time on a log.
 
 ## 3. A log someone else can check without trusting you
 
