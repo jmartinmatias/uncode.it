@@ -670,6 +670,50 @@ mod tests {
         files
     }
 
+    /// The laws below compare the model with itself, so the gate on numbers is pinned here: one
+    /// run that reaches every refusal, in the order the gate asks its questions (`rOn`, `rStep`).
+    #[test]
+    fn the_gate_on_numbers_answers_each_record() {
+        use RNo::*;
+        let run = [
+            (RRec::Ask { id: 0, who: 1, needs: 2 }, None),
+            (RRec::Ask { id: 0, who: 1, needs: 0 }, Some(Known)),
+            (RRec::Approve { id: 9, a: 2 }, Some(Unknown)),
+            (RRec::Approve { id: 0, a: 1 }, Some(SelfApproval)),
+            (RRec::Approve { id: 0, a: 2 }, None),
+            (RRec::Approve { id: 0, a: 2 }, Some(Twice)),
+            (RRec::Start { id: 0, a: 1 }, Some(NotAllowed)),
+            (RRec::Approve { id: 0, a: 3 }, None),
+            (RRec::Approve { id: 0, a: 4 }, Some(AlreadyDecided)),
+            (RRec::Deny { id: 0, a: 4 }, Some(AlreadyDecided)),
+            (RRec::Start { id: 0, a: 2 }, Some(WrongActor)),
+            (RRec::Fail { id: 0, a: 1 }, Some(NotStarted)),
+            (RRec::Start { id: 0, a: 1 }, None),
+            (RRec::Start { id: 0, a: 1 }, Some(NotAllowed)),
+            (RRec::Done { id: 0, a: 2 }, Some(WrongActor)),
+            (RRec::Fail { id: 0, a: 2 }, Some(WrongActor)),
+            (RRec::Fail { id: 0, a: 1 }, None),
+            (RRec::Done { id: 0, a: 1 }, Some(NotAllowed)),
+            (RRec::Ask { id: 1, who: 1, needs: 0 }, None),
+            (RRec::Approve { id: 1, a: 2 }, Some(NoApprovalNeeded)),
+            (RRec::Deny { id: 1, a: 2 }, Some(NoApprovalNeeded)),
+            (RRec::Done { id: 1, a: 1 }, None),
+            (RRec::Ask { id: 2, who: 1, needs: 1 }, None),
+            (RRec::Deny { id: 2, a: 1 }, Some(SelfApproval)),
+            (RRec::Deny { id: 2, a: 2 }, None),
+            (RRec::Start { id: 2, a: 1 }, Some(NotAllowed)),
+        ];
+        let recs: Vec<RRec> = run.iter().map(|x| x.0).collect();
+        let want: Vec<Option<RNo>> = run.iter().map(|x| x.1).collect();
+        assert_eq!(r_calls(&RState::new(), &recs), want);
+        for limit in 0..6 {
+            assert_eq!(r_writes(limit, &RKeeper::default(), &recs), want); // keeper_roll_changes_no_answer
+        }
+        let (_, s) = accepted(&RState::new(), &recs);
+        assert_eq!(s.values().map(|q| q.status).collect::<Vec<_>>(), vec![RStatus::Failed, RStatus::Done, RStatus::Denied]);
+        assert_eq!(s[&0].approvals, vec![2, 3]);
+    }
+
     #[test]
     fn what_a_carry_holds() {
         let open = RReq { who: 3, needs: 2, status: RStatus::Waiting, approvals: vec![1] };

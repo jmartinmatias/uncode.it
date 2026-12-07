@@ -961,7 +961,7 @@ mod tests {
                 by.insert(how.to_string(), Value::List(list));
             }
         };
-        let (r1, r2, r5) = (ids[0].clone(), ids[1].clone(), ids[4].clone());
+        let (r1, r2) = (ids[0].clone(), ids[1].clone());
         type Change<'a> = Box<dyn Fn(&mut BTreeMap<String, Value>) + 'a>;
         let changes: Vec<(&str, Change)> = vec![
             ("open is not a list", Box::new(|d| drop(d.insert("open".into(), Value::Nothing)))),
@@ -976,7 +976,7 @@ mod tests {
             ("an approver twice", Box::new(|d| row_with(d, "approvals", Some(Value::List(vec![s("person:ana"), s("person:ana")]))))),
             ("checked that is not yes, no or nothing", Box::new(|d| row_with(d, "checked", Some(s("yes"))))),
             ("a finished id that is also open", Box::new({ let r2 = r2.clone(); move |d| ended(d, "two", "done", vec![s(&r2)]) })),
-            ("finished ids out of order", Box::new({ let (a, b) = (r1.clone(), r5.clone()); move |d| ended(d, "free", "done", if a < b { vec![s(&b), s(&a)] } else { vec![s(&a), s(&b)] }) })),
+            ("finished ids out of order", Box::new({ let a = r1.clone(); move |d| ended(d, "free", "done", vec![s(&a), s(&"0".repeat(64))]) })),
             ("a finished id twice", Box::new({ let a = r1.clone(); move |d| ended(d, "free", "done", vec![s(&a), s(&a)]) })),
             ("an empty list of finished ids", Box::new(|d| ended(d, "one", "done", vec![]))),
             ("an ending that is none", Box::new({ let a = "f".repeat(64); move |d| ended(d, "one", "started", vec![s(&a)]) })),
@@ -989,5 +989,6 @@ mod tests {
         }
         assert_eq!(forged("agent:pay-1", &|_| {}).0, found(0, BAD_CARRY)); // written by someone who is not the keeper
         assert!(forged("keeper", &|_| {}).0.ok); // and the record as it was is taken
+        assert!(forged("keeper", &|d| ended(d, "free", "done", vec![s(&"0".repeat(64)), s(&ids[0])])).0.ok); // the same two ids in text order too
     }
 }
