@@ -72,7 +72,7 @@ entries costs time that grows with n squared. Nothing rolls the log over.
 `verify/` follow the link from one file to the next, and the cost of an append is measured and
 stated. The design is chosen (decision 2 in `CHANGELOG.md`) and not started.
 
-## 6. Nothing is measured
+## 6. The first measurement is not one to trust yet
 
 Item 5 says the log gets slow. How slow? That is a question with a number for an answer, and the
 number is not yet one to trust.
@@ -104,7 +104,7 @@ them. At levels 8 to 10 the three languages had three different designs until De
 was chosen per brick and the others were ported to it. The governor still keeps a part of its own
 in each language.
 
-The first such trial was made on 7 Dec 2026: the catalog's own data was put into the registry
+The first trial of that kind, a use outside a brick's own tests, was made on 7 Dec 2026: the catalog's own data was put into the registry
 (`examples/catalog-on-registry/`). Its lineage answers were right for every brick it held, and it
 refused the 9 bricks above level 7; that limit is lifted (row 662) and the catalog generator now
 takes "Used by" from the registry. The README there lists seven points still open.

@@ -130,7 +130,7 @@ Each step leaves the earlier ones as they are. Stop where the value stops for yo
 Better to read this here than to find it out with a real log.
 
 - **Throughput.** The keeper lets one writer in at a time and rewrites the log file on a save. It is
-  built for approvals and effects, not for request traffic. Its speed has not been measured for this page.
+  built for approvals and effects, not for request traffic. A first measurement is in `reports/measurements/`: a request grows with the length of the log.
 - **Size.** One log, one file. See case 2.
 - **Reach.** Nothing is on npm, PyPI or a Go proxy. You start from a checkout or a built package file.
 - **Levels 6 to 10.** They have code, specs, proved rules and tests, and no user. Their scores and
