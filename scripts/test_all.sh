@@ -38,7 +38,7 @@ t_go() { local bad; bad=$(gofmt -l implementations/go scripts) && [ -z "$bad" ] 
 t_rust() { cargo clippy -q --manifest-path implementations/rust/Cargo.toml --workspace --all-targets -- -D warnings || { echo "rust: clippy found faults"; return 1; }
     cargo test --manifest-path implementations/rust/Cargo.toml; }
 t_lunna() { "$PY" implementations/lunna/lunna.py test implementations/lunna && "$PY" implementations/lunna/names_selftest.py && "$PY" implementations/lunna/parse_selftest.py && "$PY" implementations/lunna/host_selftest.py; }
-t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check; }
+t_readme() { "$PY" scripts/check_readme_counts.py && "$PY" scripts/build_changelog.py --check && "$PY" scripts/build_catalog.py --check; }
 t_package() { "$PY" scripts/build_packages.py --verify && "$PY" scripts/build_python_package.py --verify; }
 t_verify() { "$PY" verify/selftest.py &&
     # Writers in Python, TypeScript and Go on one log at once, some killed (29 Nov 2026).
