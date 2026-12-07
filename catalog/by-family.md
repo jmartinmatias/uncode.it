@@ -1,6 +1,6 @@
 # By family
 
-A family is the kind of job a brick does, across levels. The table is `catalog/data/families.json`. Written by `scripts/build_catalog.py`.
+If you know the job you need done and not the name of the brick, start here. A family is the kind of job a brick does, across levels. The table is `catalog/data/families.json`. Written by `scripts/build_catalog.py`.
 
 ## Functions
 

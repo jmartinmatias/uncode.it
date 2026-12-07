@@ -1,6 +1,6 @@
 # By level
 
-A brick may import only bricks of lower levels (and, in a few places, of its own). Written by `scripts/build_catalog.py`.
+The same bricks, one level at a time, from the smallest up. A brick may import only bricks of lower levels (and, in a few places, of its own). Written by `scripts/build_catalog.py`.
 
 ## Level 0: Axioms
 

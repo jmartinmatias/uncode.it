@@ -1,8 +1,13 @@
 # Cross-pollination
 
-Ideas that started in one part of the project and were carried to another, with what each move
-found. Then the moves that have not been made and look worth making. The first list is a record;
-the second is a list of invitations.
+Here is something that happened in this repository. Hash, record and the keeper each had to deal
+with text that is not valid Unicode, and each had its own check. The three disagreed, and that
+caused three recorded faults. What settled it was one small brick under all three.
+
+A good idea in one corner of a project is usually a good idea in another, if somebody carries it
+there. This page keeps track of the carrying: ideas that started in one part of the project and
+were taken to another, with what each move found. Then the moves that have not been made and look
+worth making. The first list is a record; the second is a list of invitations.
 
 ## Moves already made
 
@@ -24,6 +29,8 @@ record search, row 645) and showed two gaps in the scripts' own cases.
 time and check that each is caught. A comparison that catches no planted fault proves nothing.
 
 ### From three bricks to one: valid-text
+
+This is the story the page opened with.
 
 **Where it started.** Hash, record and the keeper each had their own check of text that is not
 valid Unicode. The three disagreed, and that caused three recorded faults.
@@ -76,8 +83,8 @@ patterns to the code.
 
 ## Moves not made yet
 
-Each of these is a pattern that already shows in the records. The evidence is given so the claim
-can be checked.
+Now the invitations. Each of these is a pattern that already shows in the records. The evidence is
+given so that you can check the claim before you spend an afternoon on it.
 
 ### A rule for what is handed out
 

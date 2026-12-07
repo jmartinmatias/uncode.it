@@ -1,7 +1,9 @@
 # Contributing
 
-How to change a brick, add one, or add a language, and what a change must carry to be merged. The
-rules are few and each exists because its absence caused a recorded fault.
+So you have found something wrong, or something missing, and you would like to put it right. Good.
+This page is how to change a brick, add one, or add a language, and what a change must carry to be
+merged. The rules are few, and none of them is there for tidiness: each exists because its absence
+caused a recorded fault.
 
 ## Set up
 
@@ -25,11 +27,15 @@ npm test
 scripts/test_all.sh python go
 ```
 
-The groups are: typescript, python, go, rust, lunna, nolo, readme, package, verify, lean. The lean
-group needs `lake` on the PATH; without it the proofs and all 46 comparisons are skipped, so check
-the output for `SKIP lean` before you trust a green run.
+The groups are: typescript, python, go, rust, lunna, nolo, readme, package, verify, lean. One trap
+is worth knowing before you start. The lean group needs `lake` on the PATH; without it the proofs
+and all 46 comparisons are skipped, so check the output for `SKIP lean` before you trust a green
+run.
 
 ## What a brick is made of
+
+A brick is not one file. It has the seven parts below, and a change to one of them usually owes
+something to the others.
 
 | Part | Where | Checked by |
 |---|---|---|
@@ -67,10 +73,10 @@ python3 scripts/build_catalog.py
 
 ## To add a brick
 
-Add one only when the need has shown itself: two bricks already do the same thing by hand and
-have disagreed, or a program written on the library had to write it twice. A brick proposed
-because it seems useful is declined ([cross-pollination.md](cross-pollination.md) has both kinds
-of case).
+This is the one place where the answer is usually no. Add a brick only when the need has shown
+itself: two bricks already do the same thing by hand and have disagreed, or a program written on
+the library had to write it twice. A brick proposed because it seems useful is declined
+([cross-pollination.md](cross-pollination.md) has both kinds of case).
 
 1. Write `SPEC.md` and `SCENARIOS.md`. State every rule so that a test can fail it.
 2. Write the Lean model and one theorem per rule. No `sorry`, no new axiom.
@@ -96,11 +102,11 @@ python3 scripts/build_catalog.py
 
 ## To add a language
 
-Start with the audit trail, not level 0: hash, valid-text, chain, signature, record, gate. Those
-six are enough to read and check a log written by any other language, and `verify/` and
-`scripts/mixed_writers.py` will tell you at once whether yours agrees with the other three.
-A language that only models the rules, as Rust and lunna do, takes handlers, files and clocks as
-values; say which kind yours is.
+You might think the place to begin is level 0, with the smallest bricks. It is not. Start with the
+audit trail: hash, valid-text, chain, signature, record, gate. Those six are enough to read and
+check a log written by any other language, and `verify/` and `scripts/mixed_writers.py` will tell
+you at once whether yours agrees with the other three. A language that only models the rules, as
+Rust and lunna do, takes handlers, files and clocks as values; say which kind yours is.
 
 ## How to write
 
