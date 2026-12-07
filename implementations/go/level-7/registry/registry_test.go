@@ -402,3 +402,99 @@ func TestWordsAreCutAtEveryCharacterThatIsNotALetterOrADigit(t *testing.T) {
 		}
 	}
 }
+
+// --- The search, 7 Dec 2026: the start of a word, rare words, the name ---
+
+func described(t *testing.T, pairs ...string) *Registry {
+	t.Helper()
+	r := New(Config{})
+	for i := 0; i < len(pairs); i += 2 {
+		p := prim(pairs[i])
+		p.Description = pairs[i+1]
+		mustPublish(t, r, p)
+	}
+	return r
+}
+
+func namesOf(r *Registry, q string) string {
+	got := []string{}
+	for _, e := range r.Find(q) {
+		got = append(got, e.Primitive.Name)
+	}
+	return strings.Join(got, ",")
+}
+
+// row 529: "approve" found nothing in a registry whose gate is described with "approval"
+func TestAQueryWordMatchesAWordWithTheSameFirstFiveCharacters(t *testing.T) {
+	r := described(t, "gate", "Asks for approval before an action runs",
+		"validator", "Checks input against a schema", "identity", "Returns its input")
+	for _, c := range [][2]string{{"approve", "gate"}, {"approval", "gate"}, {"valid", "validator"}, {"validation", "validator"},
+		{"vali", ""}, {"id", ""}, {"ident", "identity"}, {"schematic", "validator"}, {"scheme", "validator"}, {"school", ""},
+		{"appro", "gate"}, {"apply", ""}} {
+		if got := namesOf(r, c[0]); got != c[1] {
+			t.Errorf("Find(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// "𝒜" is one letter (two units in UTF-16, four bytes in UTF-8): "𝒜bcd" has four characters
+func TestTheFiveCharactersAreCountedAsCharacters(t *testing.T) {
+	r := described(t, "one", "\U0001d49cbcdxyz", "two", "naïveté")
+	for _, c := range [][2]string{{"\U0001d49cbcd", ""}, {"\U0001d49cbcdx", "one"}, {"naïve", "two"}, {"NAÏVE", "two"}} {
+		if got := namesOf(r, c[0]); got != c[1] {
+			t.Errorf("Find(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// README of examples/catalog-on-registry, point 3: "that" and "a" brought unrelated bricks in
+func TestARareWordWeighsMoreThanACommonOne(t *testing.T) {
+	r := described(t, "compose", "a function that applies one function after another",
+		"constant", "a function that always gives one value",
+		"partial", "a function that has some arguments fixed",
+		"journal", "survives crash: every write is on disk first")
+	// 4 live entries: "that" and "a" are in 3 (weight 1 each), "survives" and "crash" in 1 (weight 4 each)
+	for _, q := range []string{"log that survives a crash", "that survives a crash"} { // "log" matches nothing
+		if got := namesOf(r, q); got != "journal,compose,constant,partial" {
+			t.Errorf("Find(%q) = %q", q, got)
+		}
+	}
+	if got := namesOf(r, "that that that a a a crash"); !strings.HasPrefix(got, "journal,") { // a word twice counts once
+		t.Errorf("a repeated word counted more than once: %q", got)
+	}
+}
+
+// point 4: "retry" listed fallback before retry, both holding the word once
+func TestASearchForANameListsThatBrickFirst(t *testing.T) {
+	r := described(t, "fallback", "what to do when a retry gives up", "retry", "tries again after a failure",
+		"door", "the gateway of a house, with a retry", "api-gateway", "one door for every request")
+	for _, c := range [][2]string{{"retry", "retry,fallback,door"}, {"gateway", "api-gateway,door"}} {
+		if got := namesOf(r, c[0]); got != c[1] {
+			t.Errorf("Find(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+	if got := namesOf(r, "api gateway"); !strings.HasPrefix(got, "api-gateway") {
+		t.Errorf("Find(api gateway) = %q", got)
+	}
+}
+
+// the weights are worked out from all live entries, so any change of the catalog changes them
+func TestAPublishOrADeprecateMakesEveryCachedSearchStale(t *testing.T) {
+	r := described(t, "a1", "red", "b1", "blue")
+	if got := namesOf(r, "red blue"); got != "a1,b1" { // 2 and 2: the order of publishing
+		t.Errorf("first: %q", got)
+	}
+	for _, n := range []string{"c1", "d1"} {
+		p := prim(n)
+		p.Description = "red"
+		mustPublish(t, r, p)
+	}
+	if got := namesOf(r, "red blue"); got != "b1,a1,c1,d1" { // 4 live: blue weighs 4, red 1
+		t.Errorf("after two more: %q", got)
+	}
+	r.Deprecate("c1")
+	r.Deprecate("d1")
+	if got := namesOf(r, "red blue"); got != "a1,b1" {
+		t.Errorf("after the deprecations: %q", got)
+	}
+}

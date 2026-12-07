@@ -60,3 +60,15 @@
 
 ## S20: MaxResults limits output
 - registry({ maxResults: 2 }); publish 5 matching primitives; reg.find("matching-query").length <= 2
+
+## S21: The start of a word matches (7 Dec 2026)
+- Publish "gate" (description "Asks for approval before an action runs") and "identity". reg.find("approve") returns "gate". reg.find("valid") returns an entry described with "validator". reg.find("id") returns [] ("id" has fewer than five characters and is not "identity").
+
+## S22: A rare word weighs more than a common one
+- Publish three entries whose descriptions hold "a" and "that", then one that holds "survives" and "crash". reg.find("log that survives a crash") lists the last one first: with 4 live entries "that" and "a" weigh 1 each (4 div 3), "survives" and "crash" 4 each (4 div 1).
+
+## S23: A search for a name lists that entry first
+- Publish "fallback" (description "what to do when a retry gives up"), then "retry". reg.find("retry") returns "retry" before "fallback": the word counts twice in a name.
+
+## S24: Any change of the catalog makes a cached search stale
+- Publish "a1" (description "red") and "b1" ("blue"). reg.find("red blue") returns a1, b1. Publish "c1" and "d1" (both "red"). reg.find("red blue") returns b1, a1, c1, d1. Deprecate "c1" and "d1". reg.find("red blue") returns a1, b1.

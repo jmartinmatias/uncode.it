@@ -114,11 +114,43 @@ def _words(meta: PrimitiveMetadata) -> Set[str]:
     return set(_tokenize(' '.join([meta.name, meta.description, *meta.tags, *meta.composes_from])))
 
 
-def _match_score(tokens: List[str], meta: PrimitiveMetadata) -> int:
-    """How many of the query's words are words of the primitive. Until 29 Nov 2026 a query word
-    matched any part of a word ('id' matched 'identity')."""
-    words = _words(meta)
-    return sum(1 for t in tokens if t in words)
+PREFIX = 5
+
+
+def _matches(a: str, b: str) -> bool:
+    """A query word matches an entry word when they are equal, or when their first five characters
+    are the same (7 Dec 2026: "approve" finds "approval", "valid" finds "validator"). A word of fewer
+    than five characters matches whole words only ("id" does not match "identity"). Characters are
+    counted in the lowered words, as code points. Until 7 Dec 2026: equal words only."""
+    return a == b or (len(a) >= PREFIX and a[:PREFIX] == b[:PREFIX])
+
+
+def _hits(words: Set[str], token: str) -> bool:
+    return token in words or any(_matches(token, w) for w in words)
+
+
+def _distinct(tokens: List[str]) -> List[str]:
+    return list(dict.fromkeys(tokens))
+
+
+def _scores(tokens: List[str], live: List[RegistryEntry]) -> List[int]:
+    """The score of each live entry, in the order given: the sum, over the distinct query words that
+    match one of its words, of the word's weight, twice when the word matches a word of its name.
+    The weight of a word is the number of live entries divided by the number of live entries it
+    matches (whole division), so a rare word weighs more and a word that matches nothing weighs
+    nothing. (Until 7 Dec 2026 the score was the number of query words among the entry's words:
+    "that" weighed as much as "crash", and a name as much as a word of a description.)"""
+    words = [_words(e.primitive) for e in live]
+    name_words = [set(_tokenize(e.primitive.name)) for e in live]
+    scores = [0] * len(live)
+    for token in _distinct(tokens):
+        hit = [i for i in range(len(live)) if _hits(words[i], token)]
+        if not hit:
+            continue
+        weight = len(live) // len(hit)
+        for i in hit:
+            scores[i] += weight * (2 if _hits(name_words[i], token) else 1)
+    return scores
 
 
 # -- Registry ----------------------------------------------------------------
@@ -151,6 +183,8 @@ class Registry:
             except Exception as exc:
                 logging.getLogger(__name__).warning("Error in event listener for '%s': %s", event, exc)
 
+    # A publish or a deprecate changes the number of live entries and the entries a word matches, so
+    # the weight of every word: every cached search is stale, not only those that named the entry.
     def _invalidate_cache(self) -> None:
         self._search_cache.clear()
 
@@ -198,15 +232,8 @@ class Registry:
             self._emit('search:hit', {'query': query, 'results': len(cached)})
             return [self._copy(e) for e in cached]
 
-        tokens = _tokenize(query)
-        scored = []
-        for entry in self._catalog.values():
-            if entry.deprecated:
-                continue
-            score = _match_score(tokens, entry.primitive)
-            if score > 0:
-                scored.append((score, entry))
-
+        live = [e for e in self._catalog.values() if not e.deprecated]
+        scored = [(score, entry) for score, entry in zip(_scores(_tokenize(query), live), live) if score > 0]
         scored.sort(key=lambda x: x[0], reverse=True)  # stable: ties in catalog order
         results = [e for _, e in scored[:self._config.max_results]]
 

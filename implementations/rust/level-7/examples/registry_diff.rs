@@ -1,6 +1,6 @@
 //! Rust registry model on the cases of scripts/registry_diff.py, one per line, as the Lean driver
 //! (proofs/lean/diff/RegistryDiff.lean) reads them: `<max results> ; <op> ; <op> ...` with the ops
-//! `p <name> <lang> <level> <deps> <tags>`, `f <words>`, `r <name> <lang or ->`, `x <name>`,
+//! `p <name> <lang> <level> <deps> <tags>`, `f <words>` (a word is a number, as a name and a tag are), `r <name> <lang or ->`, `x <name>`,
 //! `k <name> <new deps>`, `e <name>`, `l` and `s`. Prints the answer of each op, ` ; ` between them.
 use std::io::{self, BufRead, Write};
 use uncode_level7::registry::{breaking, dependents, deprecate, find, publish, resolve, valid, Entry};
@@ -10,16 +10,6 @@ fn nums(s: &str) -> Vec<u32> {
         Vec::new()
     } else {
         s.split('.').filter_map(|x| x.parse().ok()).collect()
-    }
-}
-
-/// A search word: a tag `w<k>` is `k`, a name `n<k>` is `1000 + k`, as the Lean driver has it.
-fn word(s: &str) -> Option<u32> {
-    let k: u32 = s[1..].parse().ok()?;
-    match &s[..1] {
-        "n" => Some(1000 + k),
-        "w" => Some(k),
-        _ => None,
     }
 }
 
@@ -56,14 +46,14 @@ fn main() {
                 "p" => {
                     let deps = nums(w[4]);
                     let mut words = nums(w[5]);
-                    words.push(1000 + n(1));
-                    words.extend(deps.iter().map(|d| 1000 + d));
-                    let e = Entry { name: n(1), lang: n(2), level: n(3), deps, words, deprecated: false };
+                    words.push(n(1));
+                    words.extend(deps.iter().copied());
+                    let e = Entry { name: n(1), lang: n(2), level: n(3), deps, words, name_words: vec![n(1)], deprecated: false };
                     publish(&mut cat, &e);
                     if valid(&e) { "ok" } else { "bad" }.to_string()
                 }
                 "f" => {
-                    let q: Vec<u32> = w[1..].iter().filter_map(|s| word(s)).collect();
+                    let q: Vec<u32> = w[1..].iter().filter_map(|s| s.parse().ok()).collect();
                     show_all(find(max, &q, &cat).iter())
                 }
                 "r" => resolve(&cat, n(1), if w[2] == "-" { None } else { Some(n(2)) }).map(show).unwrap_or("-".to_string()),

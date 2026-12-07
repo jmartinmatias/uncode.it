@@ -20,13 +20,13 @@ func nameOf(n int) string {
 	if n == 0 {
 		return ""
 	}
-	if n >= 90 {
+	if n >= 90 && n < 100 {
 		return fmt.Sprintf("c:%d", n)
 	}
-	return fmt.Sprintf("n%d", n)
+	return strconv.Itoa(n)
 }
 
-func num(s string) string { return s[1:] }
+func num(s string) string { return s }
 
 func show(e *registry.Entry) string { return num(e.Primitive.Name) + "/" + e.Primitive.Lang[1:] }
 
@@ -78,7 +78,7 @@ func main() {
 			case "p":
 				tags := []string{}
 				for _, t := range asInts(op[5]) {
-					tags = append(tags, "w"+strconv.Itoa(t))
+					tags = append(tags, strconv.Itoa(t))
 				}
 				_, err := reg.Publish(registry.PrimitiveMetadata{Name: nameOf(asInt(op[1])), Lang: "L" + strconv.Itoa(asInt(op[2])),
 					Level: asInt(op[3]), Version: 1, ComposesFrom: names(asInts(op[4])), Tags: tags})
@@ -90,7 +90,7 @@ func main() {
 			case "f":
 				words := make([]string, 0, len(op)-1)
 				for _, w := range op[1:] {
-					words = append(words, asStr(w))
+					words = append(words, strconv.Itoa(asInt(w)))
 				}
 				said = append(said, showAll(reg.Find(strings.Join(words, " "))))
 			case "r":

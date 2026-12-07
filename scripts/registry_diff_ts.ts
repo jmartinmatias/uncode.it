@@ -4,8 +4,8 @@ import { registry } from '../implementations/typescript/level-7/registry/registr
 
 type Case = { max: number; ops: any[][] };
 const cases = JSON.parse(readFileSync(0, 'utf8')) as Case[];
-const nameOf = (n: number) => (n === 0 ? '' : n >= 90 ? `c:${n}` : `n${n}`);
-const num = (s: string) => Number(s.slice(1));
+const nameOf = (n: number) => (n === 0 ? '' : n >= 90 && n < 100 ? `c:${n}` : String(n));
+const num = (s: string) => Number(s);
 const show = (e: any) => `${num(e.primitive.name)}/${e.primitive.lang.slice(1)}`;
 const showAll = (es: any[]) => es.map(show).join(',') || '-';
 const showNums = (xs: string[]) => xs.map(num).join(',') || '-';
@@ -18,7 +18,7 @@ for (const c of cases) {
       case 'p':
         try {
           reg.publish({ name: nameOf(op[1]), level: op[3], lang: `L${op[2]}`, version: 1, composesFrom: op[4].map(nameOf),
-            tags: op[5].map((t: number) => `w${t}`), description: '' });
+            tags: op[5].map((t: number) => String(t)), description: '' });
           said.push('ok');
         } catch { said.push('bad'); }
         break;

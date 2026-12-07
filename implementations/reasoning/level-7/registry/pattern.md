@@ -34,6 +34,7 @@ A consulting firm maintains a registry of its methodologies. When a new partner 
 - Stale registry — capabilities evolve but their registry entries don't, leading to false expectations
 - Over-cataloging — tracking so much metadata that maintaining the registry becomes a burden
 - Search blind spots — important capabilities that are poorly tagged and therefore never found
+- A rare word that is there by accident: the search weighs letters and counts, not meaning, so one unusual word in a description can outrank several common words that were meant
 - Dependency paralysis — the dependency graph becomes so interconnected that nothing can safely change
 
 ## Composes With
@@ -47,7 +48,7 @@ A consulting firm maintains a registry of its methodologies. When a new partner 
 ## Rules Proved (29 Nov 2026)
 Proved in `proofs/lean/Uncode/Level7.lean` (`registry_*`) on a model; implementations are tested against them.
 - **Refuse a malformed entry whole:** it changes nothing.
-- **Search only what is live, best match first, and match whole words.**
+- **Search only what is live, best match first.** Since 7 Dec 2026: a word finds a word that starts the same way (five characters or more in common; a shorter word finds whole words only), a rare word counts for more than a common one, and a word in a capability's name counts twice. A word that is in no entry changes nothing. Equal scores keep the order the entries came in.
 - **Never hand out a retired entry,** by search or by name.
 - **Work out who depends on what from the catalog as it is now,** not from what was recorded when each entry came in.
 - **Warn exactly those who depend on what a change would remove.**
