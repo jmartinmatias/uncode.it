@@ -50,7 +50,7 @@ m.events()                         → list of { id, n, event, payload, key, whe
   acted and before the event was recorded, the event is not in the log and will be sent again.
   Things that must happen at most once go through the keeper's `act`, or the toolbox.
 - **Three log entries per event.** A long-running machine makes a long log; see the keeper's
-  note on long logs.
+  note on long logs, and "A log in several files" below (Python reads one; TypeScript and Go refuse it).
 
 ## Binding a tool to a stage (25 Nov 2026)
 `only_in(states...)` gives a function that says yes while the machine is in one of those states and otherwise gives the reason ("'release' is in 'preparing', not in 'publishing'"). It is what the toolbox's `only_if` asks, so a tool is bound to a stage of the workflow with `"only_if": machine.only_in("publishing")`. The state is read from the log each time, so the binding holds across restarts and for every process on the log. In TypeScript `onlyIn`, in Go `OnlyIn`. No rule of this brick is proved for it; the toolbox's rules say what a refused tool does.
@@ -78,7 +78,7 @@ A refused event is an `Err` (falsy) and writes nothing. What is wrong with the c
 ## Where it exists
 | Language | |
 |---|---|
-| Python | the brick (`uncode.kept_machine`) |
+| Python | the brick (`uncode.kept_machine`); it alone reads a log in several files (7 Dec 2026) |
 | TypeScript | the brick (`level-5/kept-machine/index`): `keptMachine(path, rules, who, name, config, rule)`. The log is the same file, and the same events at the same times give the same head as in Python (`fixture-head.txt`) |
 | Go | the brick (`level-5/kept-machine`). States and events are text and the context is a map; inside a guard or action a number is always a float64, because the context is copied through JSON whenever the machine is read. Go's state machine gives guards and actions the context only: a payload is recorded but they do not see it. `Send` gives the state, whether it was accepted, why not, and a separate error for what is wrong with the call or the log. The same events, sent without a payload, give the same head as in Python (`fixture-head-plain.txt`) |
 | Rust | the model the rules are proved on (`level-5/src/kept_machine.rs`), as lunna; not the brick, which reads and writes a file |
@@ -103,6 +103,84 @@ definition, and the log holds exactly one record per accepted event, as `kmLog` 
 fault, a refused event still written to the log, first got through: state and context were right,
 and the count of records was not compared yet. Now it is, and the fault is caught (381 of 400
 cases disagreed).
+
+## A log in several files (7 Dec 2026, Python)
+A keeper's log may go on in a new file once it holds a set number of records
+(`specs/level-4/keeper/SPEC.md`, "A log in several files"). Until 7 Dec 2026 the kept machine
+read the whole history from the one file and refused a rolled log: a step of a machine is a
+finished request, and the carry record a new file starts with holds of a finished request only
+its id, its rule and how it ended, so the newest file alone does not say where a machine is.
+The Python kept machine now reads a log in several files. TypeScript and Go still refuse one.
+
+### What the kept machine reads from the history, and where it now comes from
+| What is read | Who reads it | Where it comes from on a rolled log |
+|---|---|---|
+| the last step of the machine: the state and the context it led to | `state`, `context`, `can`, `only_in`, `send` | found by walking back: the newest file first, then the one before it, and no further than the first file that holds a step of this machine. An older file never changes, so each is read once by each process and what it says of machines is kept in memory. Not in the carry record |
+| how many steps the machine made (the number `n` of the next) | `send` | every file: the count of each, kept in memory once read |
+| whether an event was recorded under a key, and which | `send` with a key, `send_outcome` | every file, kept in memory once read |
+| every step | `events()` | every file, each time |
+| the time of the last record, the last stamp | every accepted event | the carry record (the keeper's business) |
+
+So a step, once the process has read the older files, reads the newest file once, and a look
+at the state reads it once, whatever the length of the history (counted in the tests: 3 reads
+for a look, a step with a new key and a step with an old key, after 3 files or after 21; one
+more when the step is the one that rolls the log over). A new process that only looks at the
+state reads back to the machine's last step and no further.
+
+### What stays the same
+- Every answer: on a rolled log each event is accepted or refused, and leaves the state, the
+  context and the list of steps, as on the same history in one file. A refused event writes
+  nothing and rolls nothing. An event recorded under a key in an older file is not sent again.
+- A step is three records written together, so all three are in one file. A file may then
+  hold two records more than its limit.
+- A log in one file is read and written as before. No test from before this change had its
+  expectation changed.
+
+### Kills
+A real kill (SIGKILL) at each of the 7 moments of the roll-over a step makes: up to the rename
+of the new file the step is not in the log and the machine is where it was; from it on the
+step is in the log whole. Either way the next process sends the step again under its key and
+it is in the log once. Also 8 kills from outside at moments nobody chose, on a log that rolls
+at every step: every step counted once, and the log checks out after each.
+
+### What it does not do yet
+- **The first step of a process reads every older file once** (a key is new, and a step has
+  its number, only by all of them), and so does a look at a machine that never moved. Fixing
+  that needs the carry record to hold, for each asker and machine, the id of its last step, the
+  number of the file that holds it and how many steps there were, and the keys of its steps
+  (see the toolbox's spec, "What it does not do yet", for `keys`): a change of the file format
+  of the log, designed and not built on 7 Dec 2026 because the format was being ported to
+  TypeScript and Go the same day.
+- **A step asked for in one file and done in a later one** cannot be written by this brick. A
+  log where the keeper was used by hand to write one is read all the same; when two such steps
+  share a key, which of them is "the first" may differ from a log in one file.
+- **The older files are trusted**, as the keeper's writers trust them.
+
+### Rules proved (7 Dec 2026)
+Proved in Lean on a model (`kept_roll_*` in `proofs/lean/Uncode/Level5.lean`); the code is
+tested against these rules, not proved. The model: each file is the list of the states the
+machine reached in it; no carry record, no keeper, no disk, no memory of files read.
+- **Walking back through the files finds the last record of the whole log**
+  (`kept_roll_walk_back_finds_the_last_record`), so **a step on a log in several files is the
+  step on the whole log** (`kept_roll_step_is_the_step_on_the_whole_log`).
+- **The walk reads no further back than the first file that holds a record of the machine**
+  (`kept_roll_walk_stops_at_the_first_record`).
+- **An event recorded under a key in any file is not recorded again**
+  (`kept_roll_key_in_an_older_file_is_once`).
+
+`scripts/machine_diff.py` runs a third as many event lists again on a log that rolls over after
+2 to 6 records, with another writer's records between the events and every third event sent
+twice under a key: 133 cases in the test suite, 851 events, 507 roll-overs, every answer and
+every count of steps the one the Lean definition gives. Five faults were planted one at a time in the Python kept machine and taken out again (the comparison run with 30 rolled cases): the machine looked for in the newest file alone (18 tests failed, 24 of 30 cases disagreed); a key looked for in the newest file alone (10 tests, 10 cases); the number of a step counted from the newest file alone (13 tests; the comparison does not read the number and did not see it); the file being rolled over not read while the roll-over is under way (19 tests; the comparison stopped with an error); what was read of an older file kept under the name of the log and not under its stamp (the walk back then goes round for ever: the tests and the comparison did not end and were stopped by hand, which is a failure but not a clean one).
+
+### What the other languages need
+TypeScript and Go, once their keeper reads a rolled log: `send` calls the keeper's update with
+the rules; the last step found by walking back, the count and the keys from every file, with
+what was read of an older file kept by its last stamp; `events` over every file; the file at
+the name of the log read as the file before while a roll-over is under way; then the tests of
+`test_kept_machine_rollover.py` in their style and a runner in `ROLLERS` of `machine_diff.py`.
+The models in Rust and lunna keep the log as a list in memory: they need `kmWalk` over a list
+of lists if the rolled cases are to be compared for them.
 
 ## Measured (25 Nov 2026)
 The agent harness (`examples/agent-harness/`) was rewritten first on the toolbox and then on this
