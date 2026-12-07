@@ -114,3 +114,21 @@ func EqualsFunc[T any](opt1, opt2 Option[T], eqFn func(T, T) bool) bool {
 	}
 	return eqFn(opt1.value, opt2.value)
 }
+
+// FromNullable makes an option from a value that may be null. In Go that value is a
+// pointer: nil gives None, any other pointer is wrapped as it is (not copied).
+// Some(nil) stays a Some: this is the function that turns nil into None.
+func FromNullable[T any](p *T) Option[*T] {
+	if p == nil {
+		return None[*T]()
+	}
+	return Some(p)
+}
+
+// ToNullable gives the pointer back: None and Some(nil) both give nil.
+func ToNullable[T any](opt Option[*T]) *T {
+	if !opt.hasValue {
+		return nil
+	}
+	return opt.value
+}
