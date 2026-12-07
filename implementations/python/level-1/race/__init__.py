@@ -94,8 +94,17 @@ def race_settled(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B
         raise TypeError("race_settled() requires at least one function")
 
     async def _runner(input_value: A) -> B:
+        # Failures in the order they arrive. Two that land between two looks of the loop below come
+        # back from ``asyncio.wait`` together, and their place in ``fns`` says nothing about which
+        # was last (7 Dec 2026).
+        arrived: list[BaseException] = []
+
         async def _call(fn: Callable[..., Any]) -> B:
-            return await _settle(fn(input_value))
+            try:
+                return await _settle(fn(input_value))
+            except Exception as exc:
+                arrived.append(exc)
+                raise
 
         tasks = [asyncio.create_task(_call(fn)) for fn in fns]
         pending: set[asyncio.Task[B]] = set(tasks)
@@ -109,6 +118,8 @@ def race_settled(*fns: Callable[[A], Awaitable[B]]) -> Callable[[A], Awaitable[B
                     _let_run(pending)
                     return task.result()
                 last_exc = exc
+        if arrived:
+            last_exc = arrived[-1]
 
         if last_exc is not None:
             raise last_exc

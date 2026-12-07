@@ -199,14 +199,19 @@ class TestProvedRules:
 
     @pytest.mark.asyncio
     async def test_s11_settled_all_fail_gives_the_last_failure_to_arrive(self):
+        # The order is fixed by an event, not by two sleeps: on a loaded machine the 5 ms sleep could
+        # start more than 25 ms after the 30 ms one and end after it (seen 7 Dec 2026).
         late = ValueError("A")
+        b_failed = asyncio.Event()
 
         async def a(x):
-            await asyncio.sleep(0.03)
+            await b_failed.wait()
+            await asyncio.sleep(0)
             raise late
 
         async def b(x):
-            await asyncio.sleep(0.005)
+            await asyncio.sleep(0)
+            b_failed.set()
             raise ValueError("B")
 
         with pytest.raises(ValueError) as caught:
